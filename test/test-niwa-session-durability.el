@@ -5736,5 +5736,35 @@ holder identity is recorded by an owner lease acquired before the call."
   :doc "before-time scratch remains non-authoritative during real acquisition"
   'before-time)
 
+(niwa-deftest niwa-session-durability--ensure-lease-directory
+  (:doc "ensures the lease directory in one program and names an invalid lease")
+  (let* ((root (make-temp-file "niwa-ensure-lease-" t))
+         (lease (file-name-concat root ".lease"))
+         (programs 0)
+         (count (lambda (original &rest args)
+                  (cl-incf programs)
+                  (apply original args))))
+    (unwind-protect
+        (progn
+          (advice-add 'niwa-session-control-fs-run-program :around count)
+          (niwa-session-durability--ensure-lease-directory lease)
+          (niwa-session-durability--ensure-lease-directory lease)
+          (should (file-directory-p lease))
+          (should (= 2 programs))
+          (delete-directory lease)
+          (dolist (make (list (lambda () (write-region "" nil lease nil 'silent))
+                              (lambda () (make-symbolic-link root lease))))
+            (funcall make)
+            (should (string-prefix-p
+                     "Invalid portable session lease"
+                     (cadr (should-error
+                            (niwa-session-durability--ensure-lease-directory lease)))))
+            (delete-file lease))
+          (should-error (niwa-session-durability--ensure-lease-directory
+                         (file-name-concat root "missing" ".lease"))
+                        :type 'niwa-session-control-fs-absent))
+      (advice-remove 'niwa-session-control-fs-run-program count)
+      (delete-directory root t))))
+
 (provide 'test-niwa-session-durability)
 ;;; test-niwa-session-durability.el ends here

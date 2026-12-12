@@ -2673,7 +2673,17 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
     (setf (niwa-session-save-path session) directory)
     (unwind-protect
         (progn
-          (should (niwa-session-persistence-lock-acquire directory "*lease*" session))
+          (let* ((programs 0)
+                 (count (lambda (original &rest args)
+                          (cl-incf programs)
+                          (apply original args))))
+            (advice-add 'niwa-session-control-fs-run-program :around count)
+            (unwind-protect
+                (should (niwa-session-persistence-lock-acquire directory "*lease*" session))
+              (advice-remove 'niwa-session-control-fs-run-program count))
+            ;; Legacy probe, lease directory, observation, claim, settle, the
+            ;; head's listing and read, and a clock no transaction keeps.
+            (should (= 8 programs)))
           (should (niwa-session-durability-lease-owned-p session))
           (should-not (file-exists-p (file-name-concat directory ".lock")))
           (niwa-session-persistence-lock-release directory session)

@@ -781,19 +781,23 @@ A released or merely expired lease is not proof of process death."
          (niwa-session-durability--holder-dead-p head))))
 
 (defun niwa-session-durability--ensure-lease-directory (directory)
-  "Ensure that lease generation DIRECTORY exists."
-  (niwa-session-control-fs-physical-path directory)
-  (cond
-   ((niwa-session-control-fs-directory-p directory))
-   ((niwa-session-control-fs-path-exists-p directory)
-    (error "Invalid portable session lease: %s" directory))
-   (t
-    (condition-case nil
-        (niwa-session-control-fs-make-directory directory)
-      (file-already-exists nil))
-    (niwa-session-control-fs-physical-path directory)
-    (unless (niwa-session-control-fs-directory-p directory)
-      (error "Could not create portable session lease: %s" directory)))))
+  "Ensure that lease generation DIRECTORY exists, in one target program.
+A symlink or non-directory at DIRECTORY is an invalid lease; a directory
+that is still missing after creation could not be created."
+  (let* ((directory (niwa-session-control-fs-physical-path directory))
+         (results (niwa-session-control-fs-run-program
+                   (list (list :op 'make-directory :path directory :optional t)
+                         (list :op 'directory-p :path directory :optional t))))
+         (made (car results))
+         (checked (cadr results)))
+    (cond
+     ((eq 'ok (plist-get checked :status)))
+     ;; The `directory' verb's exits for a symlink or another kind of file.
+     ((memq (plist-get checked :code) '(68 69))
+      (error "Invalid portable session lease: %s" directory))
+     ((memq (plist-get made :status) '(ok conflict))
+      (error "Could not create portable session lease: %s" directory))
+     (t (niwa-session-control-fs-program-value made)))))
 
 (defun niwa-session-durability--write-generation (directory record)
   "Atomically replace RECORD's own generation below DIRECTORY."
@@ -1398,7 +1402,7 @@ refuses expired foreign leases and any acquisition that needs confirmation."
           (cond
            ((null existing)
             (niwa-session-durability--claim-next
-             directory nil buffer-name))
+             directory nil buffer-name nil nil nil nil observed))
            ((not (niwa-session-durability-valid-lease-p existing))
             (error "Invalid portable session lease: %s" directory))
            ((and (equal niwa-session-durability--client-id

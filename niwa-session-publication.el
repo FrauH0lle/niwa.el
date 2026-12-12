@@ -2217,7 +2217,12 @@ interrupted adoption is harmless."
           (file-name-as-directory (niwa-session-save-path session)))
          (previous
           (or (niwa-session-publication session)
-              (niwa-session-publication-read session-dir)))
+              ;; The head commit below requires the bound lease's head, so
+              ;; reading the lease head again could only fail it sooner.
+              (if-let* ((lease (niwa-session-lease session)))
+                  (when-let* ((head (plist-get lease :publication-head)))
+                    (niwa-session-publication-read session-dir head))
+                (niwa-session-publication-read session-dir))))
          (entries
           (unless (plist-get marker :replace)
             (niwa-session-publication--raw-artifacts

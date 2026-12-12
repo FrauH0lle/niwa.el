@@ -976,8 +976,14 @@ to `niwa-session-artifacts-save' after it updates the prompt and snapshot maps."
                           (expand-file-name segment-path)))
         (setq buffer-file-name segment-path))
       (niwa-session-artifacts-disown-save-machinery)
-      (unless (niwa-session-artifacts-artifact-present-p
-               session (file-name-nondirectory segment-path))
+      ;; An owned lease without a publication head has published nothing.  A
+      ;; wrong answer only marks the buffer for a save, which proves authority.
+      (unless (and (let ((lease (niwa-session-lease session)))
+                     (or (niwa-session-publication session)
+                         (not (eq 'owned (plist-get lease :state)))
+                         (plist-get lease :publication-head)))
+                   (niwa-session-artifacts-artifact-present-p
+                    session (file-name-nondirectory segment-path)))
         (set-buffer-modified-p t)))
     save-path))
 

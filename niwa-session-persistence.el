@@ -742,7 +742,11 @@ already registered the session-owned data buffer."
 SESSION supplies the live owner.  Return nil when another client owns the
 lease, permitting read-only inspection; legacy pre-lease state is refused.
 With NO-PROMPT, do not ask for storage consent or lease takeover."
-  (niwa-session-codec-authority-mode-for-path session-dir session)
+  ;; The acquisition below refuses a legacy `.lock' itself; a known mode
+  ;; needs no second probe of it.
+  (if-let* ((mode (and session (niwa-session-authority-mode-for-session session))))
+      (niwa-session-codec-validate-authority-mode mode)
+    (niwa-session-codec-authority-mode-for-path session-dir session))
   (when session
     (niwa-session-durability-disclose session no-prompt))
   (niwa-session-durability-lease-acquire session-dir buffer-name session nil nil no-prompt))
