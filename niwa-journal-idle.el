@@ -76,7 +76,8 @@ disables the timer."
 
 (defconst niwa-journal-idle--busy-retry-seconds 5
   "Seconds before a due idle seal first retries behind busy session publication.
-Each further retry doubles the delay, up to one seal period.")
+Each further retry doubles the delay, up to one seal period.  It also floors
+every retry, so a zero-minute period cannot make them immediate.")
 
 (defvar niwa-journal-idle--inhibit-scheduling nil
   "Non-nil suppresses idle sealing and maintenance during exit or isolated tests.")
@@ -138,22 +139,26 @@ DELAY is the previous retry delay behind busy session publication."
        (lambda ()
          (when (and (not niwa-journal-idle--inhibit-scheduling)
                     (niwa-journal-idle--quiet-p session buffer turn))
-           (cond
-            ;; Only explicit retry or abandonment clears recovery work, and
-            ;; the seal's lease gate refuses until then: wait a whole period.
-            ((niwa-session-pending-publication session)
-             (niwa-journal-idle--start-seal-period session buffer turn))
-            ;; The gate drains publication synchronously; agents publishing
-            ;; meanwhile can keep it draining until its deadline.
-            ((niwa-session-publication-busy-p session)
-             (let ((next (if delay
-                             (min (* 2 delay) (* 60 (or niwa-journal-seal-idle-minutes 20)))
-                           niwa-journal-idle--busy-retry-seconds)))
+           (let ((period (max niwa-journal-idle--busy-retry-seconds
+                              (* 60 (or niwa-journal-seal-idle-minutes 20)))))
+             (cond
+              ;; Only explicit retry or abandonment clears recovery work, and
+              ;; the seal's lease gate refuses until then: wait a whole period.
+              ((niwa-session-pending-publication session)
                (puthash session
-                        (run-at-time next nil #'niwa-journal-idle--seal-due
-                                     session buffer turn next)
-                        niwa-journal-idle--seal-timers)))
-            (t (niwa-journal-capture-seal-and-schedule session buffer 'idle)))))))
+                        (run-at-time period nil #'niwa-journal-idle--seal-due
+                                     session buffer turn)
+                        niwa-journal-idle--seal-timers))
+              ;; The gate drains publication synchronously; agents publishing
+              ;; meanwhile can keep it draining until its deadline.
+              ((niwa-session-publication-busy-p session)
+               (let ((next (if delay (min (* 2 delay) period)
+                             niwa-journal-idle--busy-retry-seconds)))
+                 (puthash session
+                          (run-at-time next nil #'niwa-journal-idle--seal-due
+                                       session buffer turn next)
+                          niwa-journal-idle--seal-timers)))
+              (t (niwa-journal-capture-seal-and-schedule session buffer 'idle))))))))
      ((and (buffer-live-p buffer)
            (eq buffer (niwa-session-root-buffer session))
            (eql turn (niwa-session-turn-count session)))
