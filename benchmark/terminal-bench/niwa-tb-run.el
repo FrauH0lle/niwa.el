@@ -44,10 +44,13 @@
 (defvar niwa-tb--out (file-name-as-directory (expand-file-name (niwa-tb--env "NIWA_TB_OUT"))))
 (make-directory niwa-tb--out t)
 
-;; State goes to a throwaway user directory so the trial never touches the
-;; user's sessions, memory or registry.  The journal is off: digests would
-;; spend model calls outside the task.
-(defvar niwa-user-dir (file-name-concat niwa-tb--out "niwa-user/"))
+;; Shared agents roots resolve through HOME independently of `niwa-user-dir'.
+(defconst niwa-tb--home
+  (make-temp-file (file-name-concat niwa-tb--out "home-") t))
+(setenv "HOME" niwa-tb--home)
+(setenv "XDG_STATE_HOME" nil)
+(setq user-emacs-directory (expand-file-name "~/.emacs.d/"))
+;; Journal digests would spend model calls outside the task.
 (defvar niwa-journal-enabled nil)
 (defvar gptel-log-level 'info)
 ;; The trial container is disposable, so session state may live in it.
@@ -72,8 +75,24 @@
                                   t 'silent)))))))
 
 (require 'niwa)
+(require 'niwa-plugin-registry)
+(require 'niwa-skills-core)
 (require 'gptel-openai-oauth)
 (niwa-install)
+
+(defun niwa-tb--check-isolation ()
+  "Reject user configuration outside the fresh trial home."
+  (when niwa-journal-enabled
+    (error "Journal enabled for Terminal-Bench"))
+  (let ((roots (append (list niwa-user-dir user-emacs-directory (niwa-plugins-dir))
+                       niwa-plugin-extra-roots)))
+    ;; Relative memory and skill roots belong to the task workspace.
+    (dolist (dir (append niwa-memory-dirs niwa-skill-dirs))
+      (when (file-name-absolute-p dir)
+        (push (substitute-in-file-name dir) roots)))
+    (dolist (dir roots)
+      (unless (file-in-directory-p (expand-file-name dir) niwa-tb--home)
+        (error "Terminal-Bench user root outside trial home: %s" dir)))))
 
 (defvar niwa-tb--events nil
   "Reverse chronological (TIME . OUTCOME) settlement records.")
@@ -196,6 +215,7 @@ headers of the configured setup, including niwa's session routing."
          (start (float-time))
          (timed-out nil)
          session buffer quiet-since)
+    (niwa-tb--check-isolation)
     (setq gptel-stream (plist-get config :stream))
     (niwa-tb--log "workspace %s, %s:%s effort %s preset %s"
                   root (gptel-backend-name backend) model effort preset)
