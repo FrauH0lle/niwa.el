@@ -567,19 +567,21 @@ they can be activated without duplicating or losing the deferred work."
          (timer-activate timer))))
    niwa-transport--pending))
 
-(defun niwa-transport--retry (timer key path thunk on-cancel)
+(defun niwa-transport--retry (timer key path thunk on-cancel &optional origin)
   "Re-attempt KEY's THUNK for PATH only while TIMER owns the pending entry.
 Preserve ON-CANCEL when the retry must wait again.  A cancelled timer can
-still be delivered after a suspended timer list is restored."
+still be delivered after a suspended timer list is restored.  ORIGIN only
+names the work in lag telemetry and is carried to a later retry."
   (when (eq timer (car (gethash key niwa-transport--pending)))
     (remhash key niwa-transport--pending)
-    (niwa-transport-run-when-idle key path thunk on-cancel)))
+    (niwa-transport-run-when-idle key path thunk on-cancel nil origin)))
 
 ;; Every deferred continuation runs through this one timer function, so
-;; event-loop lag telemetry names the THUNK argument it runs instead.
-(put 'niwa-transport--retry 'niwa-telemetry-delegate 3)
+;; event-loop lag telemetry names the work it runs instead: ORIGIN when the
+;; scheduler supplied one, else THUNK.
+(put 'niwa-transport--retry 'niwa-telemetry-delegate '(5 3))
 
-(defun niwa-transport-run-when-idle (key path thunk &optional on-cancel delay)
+(defun niwa-transport-run-when-idle (key path thunk &optional on-cancel delay origin)
   "Call THUNK once PATH's transport is idle and no control locks are held here.
 
 Control locks held by a durable section of this process count as busy, so
@@ -592,6 +594,7 @@ THUNK runs immediately when the transport is already idle, because a filter or
 sentinel is only unsafe when it nests.  ON-CANCEL runs if queued work is
 cancelled before THUNK starts. Non-nil DELAY queues the first attempt by that
 many seconds even when transport is idle, retaining the same cancellation owner.
+ORIGIN, when THUNK only wraps other work, is that work, for lag telemetry.
 Return non-nil when work was accepted; disabled transport drops late work."
   (when niwa-transport--enabled-p
     (if (or delay (niwa-transport-busy-p path) niwa-transport--section)
@@ -599,7 +602,7 @@ Return non-nil when work was accepted; disabled transport drops late work."
           (let ((timer (timer-create)))
             (timer-set-time timer (time-add nil (or delay niwa-transport-retry-seconds)))
             (timer-set-function timer #'niwa-transport--retry
-                                (list timer key path thunk on-cancel))
+                                (list timer key path thunk on-cancel origin))
             (timer-activate timer)
             (puthash key (cons timer on-cancel) niwa-transport--pending)))
       ;; An idle call fulfills the coalesced work with its current thunk.
@@ -653,7 +656,7 @@ running as one batch."
            (attempt ()
              (when (eq timer (gethash key table))
                (unless (niwa-transport-run-when-idle
-                        (list tag key) path #'run #'forget)
+                        (list tag key) path #'run #'forget nil thunk)
                  (forget)))))
         (setq timer (niwa-transport-run-at-time
                      0 #'niwa-transport--idle-attempt #'attempt thunk))

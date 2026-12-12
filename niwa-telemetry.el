@@ -808,16 +808,19 @@ non-primitive function alone."
   "Return a label for FUNCTION called with ARGUMENTS.
 A closure is labelled `closure:' plus the functions it calls, which names
 what it does rather than where it was created.  A named function whose
-`niwa-telemetry-delegate' property is an argument index runs the
-function at that index; its label continues with that function's, after
-`>', since the trampoline alone does not say what work ran."
+`niwa-telemetry-delegate' property is an argument index, or a list of them
+tried in order, runs the function at that index; its label continues with
+that function's, after `>', since the trampoline alone does not say what
+work ran."
   (cond
    ((and (symbolp function) function)
-    (let* ((index (get function 'niwa-telemetry-delegate))
-           (delegate (and (natnump index) (nth index arguments))))
-      (if (and delegate (functionp delegate))
+    (let ((index (seq-find (lambda (index)
+                                (and (natnump index)
+                                     (functionp (nth index arguments))))
+                              (ensure-list (get function 'niwa-telemetry-delegate)))))
+      (if index
           (concat (symbol-name function) ">"
-                  (niwa-telemetry--lag-function-name delegate nil))
+                  (niwa-telemetry--lag-function-name (nth index arguments) nil))
         (symbol-name function))))
    ((when-let* ((callees (niwa-telemetry--lag-closure-callees function)))
       (concat "closure:" (mapconcat #'symbol-name callees ","))))

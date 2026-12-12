@@ -741,15 +741,22 @@
                    (niwa-telemetry--lag-function-name
                     'niwa-transport--retry
                     (list (timer-create) '(execution-delivery 1) nil thunk nil)))))
-  :doc "names idle-scheduled work by its thunk, not by the transport check"
+  :doc "names idle-scheduled work by its thunk inline and after a busy-transport retry"
   (let ((niwa-transport--enabled-p t)
-        (table (make-hash-table :test #'equal)))
+        (table (make-hash-table :test #'equal))
+        (thunk (eval '(lambda () (niwa-telemetry-flush nil)) t)))
     (unwind-protect
-        (should (equal "niwa-transport--idle-attempt>closure:niwa-telemetry-flush"
-                       (niwa-telemetry--lag-callback-name
-                        (niwa-transport-schedule-idle
-                         table 'key 'telemetry-test default-directory
-                         (eval '(lambda () (niwa-telemetry-flush nil)) t)))))
+        (let ((attempt (niwa-transport-schedule-idle
+                        table 'key 'telemetry-test default-directory thunk)))
+          (should (equal "niwa-transport--idle-attempt>closure:niwa-telemetry-flush"
+                         (niwa-telemetry--lag-callback-name attempt)))
+          ;; A busy transport queues the attempt's internal continuation.
+          (let ((niwa-transport--section t))
+            (apply (timer--function attempt) (timer--args attempt)))
+          (should (equal "niwa-transport--retry>closure:niwa-telemetry-flush"
+                         (niwa-telemetry--lag-callback-name
+                          (car (gethash '(telemetry-test key)
+                                        niwa-transport--pending))))))
       (niwa-transport-cancel-idle table 'telemetry-test))))
 
 ;; `niwa-telemetry-measure' records nothing for a batch Emacs's lag
