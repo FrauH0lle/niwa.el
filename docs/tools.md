@@ -667,6 +667,10 @@ parent needs no lookup. Other capabilities, including ListAgents and configured
 wrapped tools, remain discoverable.
 User extras use `niwa-preset-extra-tool-specs` and
 `niwa-agent-extra-tool-specs`; an explicitly native extra remains native.
+A native `(:tool NAME :description TEXT)` spec offers a copy of NAME's provider
+tool with TEXT as its description, leaving the registered tool and its
+permissions unchanged; the lean presets (`niwa-lean`, `niwa-bash`) use it for
+short descriptions that point to the `niwa://tools/` manuals.
 
 Each conversation receives a retained **specialist tool listing**: every catalog
 tool its current role and request may call through live Eval, excluding native

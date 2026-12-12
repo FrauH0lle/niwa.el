@@ -477,9 +477,13 @@
   :doc "keeps lean description copies until a registration invalidates them"
   (let ((specs '((:tool "Read" :description "Short."))))
     (niwa-tools-register)
-    (let ((first (car (plist-get (niwa-tool-resolve-gptel specs) :active))))
+    (let* ((active (plist-get (niwa-tool-resolve-gptel specs) :active))
+           (first (car active)))
       (should (equal "Short." (gptel-tool-description first)))
-      (should (eq first (car (plist-get (niwa-tool-resolve-gptel specs) :active))))
+      (let ((again (plist-get (niwa-tool-resolve-gptel specs) :active)))
+        (should (eq first (car again)))
+        ;; Callers own the list they receive.
+        (should-not (eq active again)))
       (niwa-tools-register)
       (should-not (eq first (car (plist-get (niwa-tool-resolve-gptel specs) :active))))))
 

@@ -439,28 +439,31 @@ Convenience wrapper around `niwa-tool-resolve' that extracts the
 
 An active (:tool NAME :description TEXT) spec yields a copy of NAME's
 provider tool that offers TEXT as its description; `niwa-tool-for-gptel'
-still maps the copy to the registered tool.  Results share the
-`niwa-tool-resolve' memo table, so copies keep their identity until a
-registration invalidates it."
-  (with-memoization (gethash (cons :gptel specs) niwa-tool--resolve-cache)
-    (let ((resolved (niwa-tool-resolve specs))
-          descriptions)
-      (dolist (spec specs)
-        (when-let* (((eq (car-safe spec) :tool))
-                    (text (plist-get (cddr spec) :description)))
-          (push (cons (car (niwa-tool--resolve-one spec)) text) descriptions)))
-      (list :active
-            (mapcar (lambda (tool)
-                      (let ((provider (niwa-tool-gptel-tool tool))
-                            (text (alist-get tool descriptions nil nil #'eq)))
-                        (if (not text)
-                            provider
-                          (setq provider (gptel--copy-tool provider))
-                          (setf (gptel-tool-description provider) text)
-                          provider)))
-                    (plist-get resolved :active))
-            :discoverable (mapcar #'niwa-tool-gptel-tool
-                                  (plist-get resolved :discoverable))))))
+still maps the copy to the registered tool.  Copies share the
+`niwa-tool-resolve' memo table, so they keep their identity until a
+registration invalidates it; the returned lists are fresh."
+  (let ((resolved (niwa-tool-resolve specs))
+        descriptions)
+    (dolist (spec specs)
+      (when-let* (((eq (car-safe spec) :tool))
+                  (text (plist-get (cddr spec) :description)))
+        (push (cons (car (niwa-tool--resolve-one spec)) text) descriptions)))
+    (list :active
+          (mapcar (lambda (tool)
+                    (let ((provider (niwa-tool-gptel-tool tool))
+                          (text (alist-get tool descriptions nil nil #'eq)))
+                      (if (not text)
+                          provider
+                        (with-memoization
+                            (gethash (list :gptel (niwa-tool-category tool)
+                                           (niwa-tool-name tool) text)
+                                     niwa-tool--resolve-cache)
+                          (let ((copy (gptel--copy-tool provider)))
+                            (setf (gptel-tool-description copy) text)
+                            copy)))))
+                  (plist-get resolved :active))
+          :discoverable (mapcar #'niwa-tool-gptel-tool
+                                (plist-get resolved :discoverable)))))
 
 
 ;;
