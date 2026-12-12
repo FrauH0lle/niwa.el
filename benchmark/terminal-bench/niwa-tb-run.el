@@ -86,6 +86,7 @@
 (require 'niwa-plugin-registry)
 (require 'niwa-skills-core)
 (require 'gptel-openai-oauth)
+(require 'gptel-openai-extras)
 (niwa-install)
 
 (defun niwa-tb--check-isolation ()
@@ -128,25 +129,31 @@
 
 (defun niwa-tb--backend (config)
   "Register and return the backend described by exported CONFIG.
-The export carries a fixed auth header and no refresh token.  Rebuild the
-token gptel's own OAuth header function reads, so the trial sends the
-headers of the configured setup, including niwa's session routing."
-  (unless (eq (plist-get config :type) 'gptel-openai-oauth)
-    (error "Unsupported backend type: %S" (plist-get config :type)))
-  (let* ((options (copy-sequence (plist-get config :backend-options)))
-         (fixed (plist-get options :header))
-         (access (string-remove-prefix "Bearer " (cdr (assoc "Authorization" fixed))))
-         (account (cdr (assoc "ChatGPT-Account-Id" fixed)))
-         backend)
-    (cl-remf options :header)
-    (setq backend (apply #'gptel-make-openai-oauth (plist-get config :name)
-                         :models (plist-get config :models) options))
-    (setf (gptel-openai-oauth-token backend)
-          (list :access_token access
-                :expires_at (niwa-tb--jwt-expiry access)
-                :id_token (list :https://api.openai.com/auth
-                                (list :chatgpt_account_id account))))
-    backend))
+A DeepSeek export carries its API key among the backend options.  An
+OpenAI OAuth export carries a fixed auth header and no refresh token;
+rebuild the token gptel's own OAuth header function reads, so the trial
+sends the headers of the configured setup, including niwa's session
+routing."
+  (let ((options (copy-sequence (plist-get config :backend-options)))
+        (name (plist-get config :name))
+        (models (plist-get config :models)))
+    (pcase (plist-get config :type)
+      ('gptel-deepseek
+       (apply #'gptel-make-deepseek name :models models options))
+      ('gptel-openai-oauth
+       (let* ((fixed (plist-get options :header))
+              (access (string-remove-prefix "Bearer " (cdr (assoc "Authorization" fixed))))
+              (account (cdr (assoc "ChatGPT-Account-Id" fixed)))
+              backend)
+         (cl-remf options :header)
+         (setq backend (apply #'gptel-make-openai-oauth name :models models options))
+         (setf (gptel-openai-oauth-token backend)
+               (list :access_token access
+                     :expires_at (niwa-tb--jwt-expiry access)
+                     :id_token (list :https://api.openai.com/auth
+                                     (list :chatgpt_account_id account))))
+         backend))
+      (type (error "Unsupported backend type: %S" type)))))
 
 (defun niwa-tb--quiet-p (session buffer)
   "Return non-nil when SESSION in BUFFER has no outstanding work."
@@ -255,9 +262,14 @@ headers of the configured setup, including niwa's session routing."
                    :backend-type (symbol-name (type-of gptel-backend))
                    :model (plist-get data :model)
                    :reasoning (plist-get data :reasoning)
+                   ;; Chat Completions backends such as DeepSeek.
+                   :thinking (plist-get data :thinking)
+                   :reasoning-effort (plist-get data :reasoning_effort)
                    :stream (plist-get data :stream)
                    :tool-count (length (plist-get data :tools))
-                   :tools (mapcar (lambda (tool) (plist-get tool :name))
+                   :tools (mapcar (lambda (tool)
+                                    (or (plist-get tool :name)
+                                        (plist-get (plist-get tool :function) :name)))
                                   (plist-get data :tools))
                    :instructions-chars (length (plist-get data :instructions))
                    :first-input-role (plist-get first :role)
