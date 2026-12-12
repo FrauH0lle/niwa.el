@@ -55,6 +55,9 @@
 ;; keep the host Docker config; TRAMP's client wrapper supplies DOCKER_HOST.
 (defconst niwa-tb--home
   (make-temp-file (file-name-concat niwa-tb--out "home-") t))
+;; Emacs abbreviates a startup directory under HOME to "~/...", which would
+;; no longer resolve once HOME moves; later subprocesses run there.
+(setq default-directory (expand-file-name default-directory))
 (setenv "HOME" niwa-tb--home)
 (setenv "XDG_STATE_HOME" nil)
 (setq user-emacs-directory (expand-file-name "~/.emacs.d/"))
