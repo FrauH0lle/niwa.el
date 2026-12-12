@@ -130,6 +130,24 @@
                           :exp)))
     (error 0.0)))
 
+(defvar niwa-tb--secrets nil
+  "Credential strings from the provider export, redacted from error output.")
+
+(defun niwa-tb--remember-secrets (config)
+  "Record the API key or OAuth access token in CONFIG and return CONFIG."
+  (let* ((options (plist-get config :backend-options))
+         (auth (cdr (assoc "Authorization" (plist-get options :header)))))
+    (dolist (secret (list (plist-get options :key) auth
+                          (and auth (string-remove-prefix "Bearer " auth))))
+      (when (and (stringp secret) (not (string-empty-p secret)))
+        (push secret niwa-tb--secrets)))
+    config))
+
+(defun niwa-tb--redact (text)
+  "Return TEXT with every recorded credential replaced by [redacted]."
+  (dolist (secret niwa-tb--secrets text)
+    (setq text (string-replace secret "[redacted]" text))))
+
 (defun niwa-tb--backend (config)
   "Register and return the backend described by exported CONFIG.
 A DeepSeek export carries its API key among the backend options.  An
@@ -214,10 +232,11 @@ routing."
 
 (defun niwa-tb--run ()
   "Run the trial and return the exit status."
-  (let* ((config (prog1 (with-temp-buffer
-                          (insert-file-contents niwa-tb--provider-file)
-                          (read (current-buffer)))
-                   (delete-file niwa-tb--provider-file)))
+  (let* ((config (niwa-tb--remember-secrets
+                  (prog1 (with-temp-buffer
+                           (insert-file-contents niwa-tb--provider-file)
+                           (read (current-buffer)))
+                    (delete-file niwa-tb--provider-file))))
          (backend (niwa-tb--backend config))
          (model (niwa-tb--env "NIWA_TB_MODEL"))
          (effort (intern (niwa-tb--env "NIWA_TB_EFFORT" "high")))
@@ -257,8 +276,15 @@ routing."
                  (data (plist-get info :data))
                  (gptel-backend (plist-get info :backend))
                  (headers (gptel--maybe-funcall (gptel-backend-header gptel-backend) info))
-                 (first (and (> (length (plist-get data :input)) 0)
-                             (aref (plist-get data :input) 0))))
+                 ;; Chat Completions sends the system prompt as the first of
+                 ;; its :messages; report it as instructions, like Responses.
+                 (messages (plist-get data :messages))
+                 (system (and (> (length messages) 0)
+                              (equal (plist-get (aref messages 0) :role) "system")
+                              (aref messages 0)))
+                 (input (or (plist-get data :input)
+                            (if system (seq-drop messages 1) messages)))
+                 (first (and (> (length input) 0) (aref input 0))))
             (niwa-tb--write-json
              "dry-run.json"
              (list :backend (gptel-backend-name gptel-backend)
@@ -274,12 +300,13 @@ routing."
                                     (or (plist-get tool :name)
                                         (plist-get (plist-get tool :function) :name)))
                                   (plist-get data :tools))
-                   :instructions-chars (length (plist-get data :instructions))
+                   :instructions-chars (length (or (plist-get data :instructions)
+                                                   (plist-get system :content)))
                    :first-input-role (plist-get first :role)
                    :first-input-chars (length (plist-get first :content))
                    :input-roles (mapcar (lambda (item) (plist-get item :role))
-                                        (plist-get data :input))
-                   :input-chars (length (gptel--json-encode (plist-get data :input)))
+                                        input)
+                   :input-chars (length (gptel--json-encode input))
                    :tools-chars (length (gptel--json-encode (plist-get data :tools)))
                    :prompt-cache-key (plist-get data :prompt_cache_key)
                    :header-names (mapcar #'car headers)
@@ -335,12 +362,16 @@ routing."
  (condition-case err
      (handler-bind ((error (lambda (_)
                              (with-temp-file (file-name-concat niwa-tb--out "backtrace.txt")
-                               (require (quote backtrace)) (insert (backtrace-to-string))))))
+                               (require (quote backtrace))
+                               ;; No line limit, so no credential is cut short of redaction.
+                               (let ((backtrace-line-length 0))
+                                 (insert (niwa-tb--redact (backtrace-to-string))))))))
        (niwa-tb--run))
    (error
-    (niwa-tb--log "failed: %s" (error-message-string err))
+    (niwa-tb--log "failed: %s" (niwa-tb--redact (error-message-string err)))
     (ignore-errors
-      (niwa-tb--write-json "result.json" (list :error (error-message-string err))))
+      (niwa-tb--write-json "result.json"
+                           (list :error (niwa-tb--redact (error-message-string err)))))
     1)))
 
 (provide 'niwa-tb-run)
