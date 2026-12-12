@@ -154,16 +154,17 @@ requests give up after `niwa-pin-timeout' seconds."
          (id (cl-incf niwa-pin--next-id))
          (slow (or (equal (plist-get request :op) "write")
                    (plist-get request :expected)))
-         (deadline (+ (float-time)
-                      (if slow niwa-pin-write-timeout niwa-pin-timeout)))
          ;; Helper I/O must not change the coding a caller just read with.
          (last-coding-system-used last-coding-system-used)
-         reply)
+         deadline reply)
     (puthash id :awaiting replies)
     (unwind-protect
         (progn
           (process-send-string
            process (concat (json-serialize (append (list :id id) request)) "\n"))
+          ;; Sending a large write can itself take long; time only the answer.
+          (setq deadline (+ (float-time)
+                            (if slow niwa-pin-write-timeout niwa-pin-timeout)))
           (while (and (eq :awaiting (setq reply (gethash id replies)))
                       (process-live-p process)
                       (< (float-time) deadline))
@@ -175,7 +176,9 @@ requests give up after `niwa-pin-timeout' seconds."
         (when (and slow live) (delete-process process))
         (signal 'niwa-pin-refused
                 (list (cond
-                       ((not live) "the path pin helper exited")
+                       ((not live)
+                        (concat "the path pin helper exited"
+                                (and slow "; the file may or may not have changed")))
                        (slow (format "the path pin helper did not finish \
 within %s seconds and was stopped; the file may or may not have changed"
                                      niwa-pin-write-timeout))
@@ -203,12 +206,18 @@ within %s seconds and was stopped; the file may or may not have changed"
                                      (niwa-collapse-leading-slashes
                                       (file-local-name path))))))
          (pin (plist-get reply :pin))
-         (name (concat prefix (plist-get reply :path))))
+         (name (concat prefix (plist-get reply :path)))
+         (helper (alist-get prefix niwa-pin--helpers nil nil #'equal)))
     (niwa-pin--flush name)
     (cons name
           (lambda ()
-            (ignore-errors
-              (niwa-pin--request prefix (list :op "release" :pin pin)))))))
+            ;; A pin dies with its helper.  A successor must not be started
+            ;; for it, nor asked to close its own pin of the same number.
+            (when (and (process-live-p helper)
+                       (eq helper (alist-get prefix niwa-pin--helpers
+                                             nil nil #'equal)))
+              (ignore-errors
+                (niwa-pin--request prefix (list :op "release" :pin pin))))))))
 
 (defun niwa-pin-call-with-file (path function)
   "Call FUNCTION while opens of PATH resolve to its pinned inode.

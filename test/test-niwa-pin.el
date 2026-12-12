@@ -424,10 +424,12 @@ sys.stdin.readline()
 "
    (lambda (directory)
      (skip-unless (executable-find "python3"))
-     (let ((start (float-time)))
-       (should-error (niwa-pin-write-file-atomically
-                      (file-name-concat directory "out") "DATA")
-                     :type 'niwa-pin-refused)
+     (let* ((start (float-time))
+            (err (should-error (niwa-pin-write-file-atomically
+                                (file-name-concat directory "out") "DATA")
+                               :type 'niwa-pin-refused)))
+       (should (string-match-p "exited; the file may or may not have changed"
+                               (cadr err)))
        (should (< (- (float-time) start) 3)))))
   :doc "a write gives up at its own limit and stops the silent helper"
   (test-niwa-pin--call-with-stub-helper
@@ -445,6 +447,19 @@ time.sleep(60)
        (should (string-match-p "did not finish within 0.2 seconds" (cadr err)))
        (should (< (- (float-time) start) 5))
        (should-not (process-live-p (alist-get nil niwa-pin--helpers))))))
+  :doc "a write's limit starts once its request is sent"
+  (test-niwa-pin--call-with-stub-helper
+   ;; The helper reads nothing at first, so sending 2 MB outlasts the limit.
+   "import json, sys, time
+time.sleep(0.6)
+for line in sys.stdin:
+    print(json.dumps({'id': json.loads(line)['id'], 'ok': True}), flush=True)
+"
+   (lambda (directory)
+     (skip-unless (executable-find "python3"))
+     (let ((niwa-pin-write-timeout 0.3))
+       (should (niwa-pin-write-file-atomically
+                (file-name-concat directory "out") (make-string 2000000 ?x))))))
   :doc "a request reaches a helper that another live thread started"
   (test-niwa-pin--call-with-stub-helper
    "import json, sys
@@ -475,6 +490,24 @@ for line in sys.stdin:
            (setq released t)
            (condition-notify gate))
          (thread-join worker))))))
+
+(niwa-deftest niwa-pin--acquire
+  (:doc "a release after its helper died starts no successor")
+  (test-niwa-pin--call-with-stub-helper
+   "import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    print(json.dumps({'id': request['id'], 'ok': True, 'pin': 3,
+                      'path': request.get('path', '')}), flush=True)
+"
+   (lambda (directory)
+     (skip-unless (executable-find "python3"))
+     (let* ((pin (niwa-pin--acquire (file-name-concat directory "stub.py")))
+            (helper (alist-get nil niwa-pin--helpers)))
+       (should (process-live-p helper))
+       (delete-process helper)
+       (funcall (cdr pin))
+       (should (eq helper (alist-get nil niwa-pin--helpers)))))))
 
 (niwa-deftest niwa-pin-write-race ()
   ,test
