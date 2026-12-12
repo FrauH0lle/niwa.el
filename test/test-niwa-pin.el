@@ -428,7 +428,37 @@ sys.stdin.readline()
        (should-error (niwa-pin-write-file-atomically
                       (file-name-concat directory "out") "DATA")
                      :type 'niwa-pin-refused)
-       (should (< (- (float-time) start) 3))))))
+       (should (< (- (float-time) start) 3)))))
+  :doc "a request reaches a helper that another live thread started"
+  (test-niwa-pin--call-with-stub-helper
+   "import json, sys
+for line in sys.stdin:
+    print(json.dumps({'id': json.loads(line)['id'], 'ok': True}), flush=True)
+"
+   (lambda (_directory)
+     (skip-unless (executable-find "python3"))
+     (let* ((script niwa-pin--script)
+            (mutex (make-mutex))
+            (gate (make-condition-variable mutex))
+            released process
+            (worker
+             (make-thread
+              (lambda ()
+                ;; A thread sees global values, not this test's bindings.
+                (let ((niwa-pin--script script) (niwa-pin--helpers nil))
+                  (setq process (niwa-pin--helper nil)))
+                ;; Stay alive without waiting on the helper.
+                (with-mutex mutex
+                  (while (not released) (condition-wait gate)))))))
+       (unwind-protect
+           (progn
+             (niwa-test--await 5 "Helper never started" process)
+             (setf (alist-get nil niwa-pin--helpers) process)
+             (should (niwa-pin--request nil '(:op "file" :path "x"))))
+         (with-mutex mutex
+           (setq released t)
+           (condition-notify gate))
+         (thread-join worker))))))
 
 (niwa-deftest niwa-pin-write-race ()
   ,test

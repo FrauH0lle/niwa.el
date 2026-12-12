@@ -34,6 +34,10 @@
 (declare-function niwa-tools-offered-providers "niwa-tools" (tools))
 (autoload 'niwa-tools-offered-providers "niwa-tools")
 
+;; `niwa-transport'
+(declare-function niwa-transport-accept-process-output "niwa-transport" (&rest args))
+(autoload 'niwa-transport-accept-process-output "niwa-transport")
+
 (autoload 'niwa-session-persistence-autosave-soon "niwa-session-persistence")
 
 (defconst niwa-acp-turn--lost-reply-limit 8
@@ -330,14 +334,14 @@ for it; duplicate or late continuations cannot start a cancelled turn."
                                      (alist-get :process (niwa-acp-client connection))))
                        ((process-live-p process)))
              (if (not (niwa-transport-process-paused-p process))
-                 (accept-process-output process 0 nil 1)
+                 (niwa-transport-accept-process-output process 0 nil 1)
                ;; A paced agent holds the frames the CLI wrote before this
                ;; call; continue it and give them a moment to arrive.  The
                ;; continue event itself ends a wait, so wait for output.
                (niwa-acp--wake connection)
                (let ((deadline (+ (float-time) 0.05)))
                  (while (and (< (float-time) deadline)
-                             (not (accept-process-output
+                             (not (niwa-transport-accept-process-output
                                    process (- deadline (float-time)) nil 1))))))))
          (enqueue-later (operation &optional terminal reject)
            (read-available)

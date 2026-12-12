@@ -1157,6 +1157,29 @@
       (thread-join worker)
       (when (process-live-p process) (delete-process process)))))
 
+(niwa-deftest niwa-transport-accept-process-output/process-guard
+  (:doc "production code waits on a specific process only through the wrapper")
+  ;; A raw wait signals when another live thread created the process.  List
+  ;; a form that only names the function as (FILE . DEFUN).
+  (let ((allowed '(("niwa-telemetry.el" . niwa-telemetry--lag-dispatched-in-observer-p)))
+        found)
+    (dolist (file (directory-files niwa-transport-test--root t "\\`niwa.*\\.el\\'"))
+      (with-temp-buffer
+        (insert-file-contents file)
+        (condition-case nil
+            (while t
+              (let* ((form (read (current-buffer)))
+                     (hit (cons (file-name-nondirectory file)
+                                (and (consp form) (nth 1 form)))))
+                (named-let walk ((form form))
+                  (when (consp form)
+                    (when (and (eq (car form) 'accept-process-output)
+                               (car-safe (cdr-safe form)))
+                      (push hit found))
+                    (while (consp form) (walk (pop form)))))))
+          (end-of-file nil))))
+    (should (equal nil (cl-set-difference found allowed :test #'equal)))))
+
 (provide 'test-niwa-transport)
 
 ;;; test-niwa-transport.el ends here

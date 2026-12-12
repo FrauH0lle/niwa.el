@@ -237,6 +237,34 @@
       (when (functionp cancel) (funcall cancel))
       (delete-directory root t)))))
 
+(niwa-deftest niwa-execution-spool--worker
+  (:doc "a canceller stops a worker that another live thread started")
+  (let* ((root (make-temp-file "niwa-spool-thread-" t))
+         (script (file-name-concat root "worker.py"))
+         (mutex (make-mutex))
+         (gate (make-condition-variable mutex))
+         released cancel worker)
+    (skip-unless (executable-find "python3"))
+    (unwind-protect
+        (progn
+          (with-temp-file script (insert "import time\ntime.sleep(60)\n"))
+          (setq worker
+                (make-thread
+                 (lambda ()
+                   ;; A thread sees global values, not this test's bindings.
+                   (let ((niwa-execution-spool--worker script))
+                     (setq cancel (niwa-execution-spool--worker nil #'ignore)))
+                   ;; Stay alive without waiting on the worker process.
+                   (with-mutex mutex
+                     (while (not released) (condition-wait gate))))))
+          (niwa-test--await 5 "Worker never started" cancel)
+          (should (progn (funcall cancel) t)))
+      (with-mutex mutex
+        (setq released t)
+        (condition-notify gate))
+      (when worker (thread-join worker))
+      (delete-directory root t))))
+
 (niwa-deftest niwa-execution-spool-worker-startup
   (:doc "signalling and nil worker startup release buffers, timers, temporaries and registry")
   (dolist (failure '(signal nil))

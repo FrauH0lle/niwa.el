@@ -25,6 +25,7 @@
 (autoload 'niwa-execution-target-native-path "niwa-execution-target")
 
 ;; `niwa-transport'
+(declare-function niwa-transport-accept-process-output "niwa-transport" (&rest args))
 (declare-function niwa-transport-busy-p "niwa-transport" (&optional path))
 (declare-function niwa-transport-call-with-spawn-channel
                   "niwa-transport" (remote direct-async thunk))
@@ -36,6 +37,7 @@
 (declare-function niwa-transport-run-when-idle
                   "niwa-transport" (key path thunk &optional on-cancel))
 (defvar niwa-transport-remote-direct-async)
+(autoload 'niwa-transport-accept-process-output "niwa-transport")
 (autoload 'niwa-transport-busy-p "niwa-transport")
 (autoload 'niwa-transport-call-with-spawn-channel "niwa-transport")
 (autoload 'niwa-transport-run-at-time "niwa-transport")
@@ -679,7 +681,7 @@ after the owned process group settles, so EOF is not guaranteed."
                        (delete-process process))))
                   (while (and (< (float-time) deadline)
                               (process-live-p process)
-                              (accept-process-output process 0.01 nil 1))))
+                              (niwa-transport-accept-process-output process 0.01 nil 1))))
               (when (process-live-p process)
                 (set-process-filter process filter)))))))))
 
@@ -787,7 +789,7 @@ deferred work, so that case deletes immediately rather than leak."
   (unless (niwa-execution-process--child-finished-p child)
     (when-let* ((process (niwa-execution-process--child-process child))
                 ((memq (process-status process) '(exit signal))))
-      (while (accept-process-output process 0.01 nil 1)))
+      (while (niwa-transport-accept-process-output process 0.01 nil 1)))
     (niwa-execution-process--drain-stderr child)
     (when-let* ((pending (niwa-execution-process--child-pipeline-buffer child)))
       (setf (niwa-execution-process--child-pipeline-marker child) nil

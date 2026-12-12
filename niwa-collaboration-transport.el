@@ -46,10 +46,12 @@ See relay/README.md for what changes with it.")
 (autoload 'niwa-collaboration--random-bytes "niwa-collaboration")
 
 ;; `niwa-transport'
+(declare-function niwa-transport-accept-process-output "niwa-transport" (&rest args))
 (declare-function niwa-transport-busy-p "niwa-transport" (&optional path))
 (declare-function niwa-transport-cancel-pending "niwa-transport" (&optional key))
 (declare-function niwa-transport-run-when-idle
                   "niwa-transport" (key path thunk &optional on-cancel delay))
+(autoload 'niwa-transport-accept-process-output "niwa-transport")
 (autoload 'niwa-transport-busy-p "niwa-transport")
 (autoload 'niwa-transport-cancel-pending "niwa-transport")
 (autoload 'niwa-transport-run-when-idle "niwa-transport")
@@ -320,7 +322,7 @@ unmasked, which is exactly the frame a server must refuse."
         ;; Emacs runs due timers before reading waiting output, so after a
         ;; long busy spell the pongs may be queued unread: read them first.
         (ignore-errors
-          (accept-process-output (websocket-conn ws) 0 nil 1)))
+          (niwa-transport-accept-process-output (websocket-conn ws) 0 nil 1)))
       (cond
        ;; Reading the queued input closed the connection itself.
        ((not (eq ws (plist-get transport :ws))))

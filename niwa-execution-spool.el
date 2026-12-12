@@ -72,10 +72,10 @@ the editor.  A two-minute deadline bounds abandoned worker resources."
                  (when (and (processp process) (process-live-p process))
                    (delete-process process)
                    ;; Observe exit before callers remove worker scratch paths.
-                   (accept-process-output process 0.01)
+                   (niwa-transport-accept-process-output process 0.01)
                    (let ((deadline (+ (float-time) 1)))
                      (while (and (process-live-p process) (< (float-time) deadline))
-                       (accept-process-output process 0.01)))))))
+                       (niwa-transport-accept-process-output process 0.01)))))))
     (unless python (error "'python3' not installed"))
     (setq buffer (generate-new-buffer " *niwa-spool-worker*"))
     (condition-case err

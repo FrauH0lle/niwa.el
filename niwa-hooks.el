@@ -2392,7 +2392,8 @@ wrote, never hook output or an exception text: those stay in the hook log."
                                (not settled) (not completion-requested)
                                (< (float-time) deadline)
                                (ignore-errors
-                                 (accept-process-output stderr-process 0 nil t)))))
+                                 (niwa-transport-accept-process-output
+                                  stderr-process 0 nil t)))))
                (let ((code (process-exit-status proc)))
                  (cond
                   ((eq (process-status proc) 'signal)

@@ -25,6 +25,10 @@
 (define-error 'niwa-pin-stale "Destination changed during the transaction" 'niwa-pin-untouched)
 (define-error 'niwa-pin-replaced "Destination was replaced after publication" 'niwa-pin-no-rollback)
 
+;; `niwa-transport'
+(declare-function niwa-transport-accept-process-output "niwa-transport" (&rest args))
+(autoload 'niwa-transport-accept-process-output "niwa-transport")
+
 ;; `tramp'
 (declare-function tramp-dissect-file-name "tramp" (name &optional nodefault))
 (declare-function tramp-file-name-localname "tramp" (vec))
@@ -117,7 +121,7 @@ changes the real path behind TRAMP's back.  DIRECTORY-P flushes a subtree."
           (let ((deadline (+ (float-time) niwa-pin-timeout)))
             (while (and (not (process-get process 'niwa-pin-ready))
                         (process-live-p process) (< (float-time) deadline))
-              (accept-process-output process .05))
+              (niwa-transport-accept-process-output process .05))
             (unless (process-get process 'niwa-pin-ready)
               (when (process-live-p process) (delete-process process))
               (signal 'niwa-pin-refused '("Path pin helper did not become ready"))))
@@ -156,7 +160,7 @@ to read or write file contents; other requests also give up after
           (while (and (eq :awaiting (setq reply (gethash id replies)))
                       (process-live-p process)
                       (or (null deadline) (< (float-time) deadline)))
-            (accept-process-output process 0.05)))
+            (niwa-transport-accept-process-output process 0.05)))
       (remhash id replies))
     (cond
      ((eq reply :awaiting)
