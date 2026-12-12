@@ -1999,7 +1999,9 @@ record only that context was added, without duplicating the body."
   (json-serialize (niwa-hooks--json-encode-value event-plist)))
 
 (defun niwa-hooks--failure-decision (handler reason)
-  "Return failure decision for HANDLER and REASON."
+  "Return failure decision for HANDLER and REASON.
+REASON reaches the model and the parent agent, so it must be a message niwa
+wrote, never hook output or an exception text: those stay in the hook log."
   (if (plist-get handler :fail-closed)
       (list :continue nil :stop-reason reason)
     nil))
@@ -2198,7 +2200,8 @@ record only that context was added, without duplicating the body."
          (stdout-truncated nil)
          (stderr-truncated nil)
          (stdin-ready (not remote))
-         input process stderr-cap-timer stderr-process timer)
+         ;; A process error's text goes to the hook log only.
+         input process stderr-cap-timer stderr-process timer detail)
     (cl-labels
         ((truncation-marker ()
            (format "\n... Hook output truncated at %d character limit."
@@ -2300,10 +2303,10 @@ record only that context was added, without duplicating the body."
                                  :hook-error)
                       (progn
                         (setq log-status 'parse-error)
+                        (setq detail (plist-get decision :hook-error))
                         (setq decision
                               (niwa-hooks--failure-decision
-                               handler
-                               (plist-get decision :hook-error))))
+                               handler "Hook output was not valid JSON")))
                     (setq log-status 'ok)))
                  ('block
                   (setq log-status 'block)
@@ -2323,15 +2326,12 @@ record only that context was added, without duplicating the body."
                   (setq log-status 'error)
                   (setq decision
                         (niwa-hooks--failure-decision
-                         handler
-                         (or reason
-                             (string-trim
-                              (if (string-empty-p stderr) stdout stderr))
-                             "Hook command failed")))))
+                         handler (or reason "Hook command failed")))))
                (niwa-hooks--log
                 session
                 (niwa-hooks--log-entry
                  event event-plist handler log-status
+                :error detail
                  :elapsed elapsed
                  :exit-status status
                  :stdout-preview (substring stdout 0 (min 1000 (length stdout)))
@@ -2356,7 +2356,8 @@ record only that context was added, without duplicating the body."
                  (error
                   (if (memq (process-status process) '(exit signal))
                       (process-exited process "")
-                    (finish 'error (error-message-string err))))))))
+                   (setq detail (error-message-string err))
+                   (finish 'error "Hook command failed")))))))
          (receive-output (_proc chunk)
            (unless (or settled completion-requested (string-empty-p chunk))
              (if stdin-ready
@@ -2474,7 +2475,8 @@ record only that context was added, without duplicating the body."
                         (receive-output process pending))))
                   (send-input))
               (error
-               (finish 'error (error-message-string err)))))
+               (setq detail (error-message-string err))
+               (finish 'error "Hook command failed"))))
         ;; Acquisition can yield before assigning the returned handle.  Teardown
         ;; may already have run; collect those late resources without redelivery.
         (when (or settled completion-requested)
@@ -2510,7 +2512,8 @@ stable public event payload."
                      session
                      (niwa-hooks--log-entry
                       event event-plist handler 'error :error reason))
-                    (niwa-hooks--failure-decision handler reason))
+                    (niwa-hooks--failure-decision
+                     handler "Hook returned an invalid decision"))
                 (niwa-hooks--log
                  session
                  (niwa-hooks--log-entry
@@ -2521,14 +2524,14 @@ stable public event payload."
              session
              (niwa-hooks--log-entry
               event event-plist handler 'error :error reason))
-            (niwa-hooks--failure-decision handler reason)))
+            (niwa-hooks--failure-decision handler "Hook function is not defined")))
       (error
        (let ((reason (error-message-string err)))
          (niwa-hooks--log
           session
           (niwa-hooks--log-entry
            event event-plist handler 'error :error reason))
-         (niwa-hooks--failure-decision handler reason))))))
+         (niwa-hooks--failure-decision handler "Hook function failed"))))))
 
 (defun niwa-hooks--run-handlers
     (event handlers event-plist session request decision callback

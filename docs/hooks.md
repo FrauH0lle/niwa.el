@@ -350,7 +350,9 @@ Command exit code handling:
 
 Handlers may set `:fail-closed t`.  For those handlers, timeout,
 unparseable required output, or non-zero failure blocks the triggering
-operation with a hook-failure reason.  The default remains fail-open so a
+operation with a hook-failure reason.  That reason is a fixed niwa message,
+such as the timeout or exit status; raw output, parse errors and exception
+text stay in the hook log.  The default remains fail-open so a
 broken formatter or notification script does not strand normal work.
 
 ## Pipeline integration

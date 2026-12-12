@@ -67,14 +67,21 @@
             (kill-buffer (niwa-agent-record-conversation-buffer record))))))))
 
 (niwa-deftest niwa-agent-control-spawn/claude-hook-stop (:quiet t)
-  ;; A fail-closed PreToolUse hook times out and stops the child's turn.
-  (niwa-engine-test--with-claude-session
+  ;; A fail-closed PreToolUse hook stops the child's turn: it times out, or
+  ;; its output is not a decision.  Only niwa's own reason reaches the parent.
+  (pcase-dolist (`(,command ,reason)
+                 '(("sleep 5" "Hook timed out after 1 seconds")
+                   ("cat >/dev/null; printf '[\"PRIVATE_MARKER\"]'"
+                    "Hook output was not valid JSON")))
+   (niwa-engine-test--with-claude-session
     (let ((file (file-name-concat root "evidence.txt"))
+          ;; User hooks run here; keep them inside the fixture.
+          (user-emacs-directory (file-name-as-directory root))
           (niwa-hooks-slow-threshold nil)
           (niwa-hook-rules
-           '((PreToolUse
+           `((PreToolUse
               ((:matcher "Read"
-                :hooks ((:type command :command "sleep 5" :timeout 1
+                :hooks ((:type command :command ,command :timeout 1
                          :fail-closed t)))))))
           (launches 0) record invocation)
       (write-region "Evidence" nil file nil 'silent)
@@ -98,8 +105,18 @@
               (niwa-agent-invocation-runtime-settled-p invocation))
             (should (eq 'completed (niwa-agent-record-settled-outcome record)))
             (should (string-suffix-p
-                     "[Stopped before a final answer: PreToolUse hook stopped the turn: Hook timed out after 1 seconds]"
+                     (format "[Stopped before a final answer: PreToolUse hook stopped the turn: %s]"
+                             reason)
                      (niwa-agent-record-settled-result record)))
+            ;; Raw hook output stays in the hook log, out of the result and transcript.
+            (should-not (string-search "PRIVATE_MARKER" (niwa-agent-record-settled-result record)))
+            (should-not (string-search "PRIVATE_MARKER" (niwa-engine-test--evidence)))
+            (with-current-buffer (niwa-agent-record-conversation-buffer record)
+              (should-not (string-search "PRIVATE_MARKER" (buffer-string))))
+            (when (string-search "PRIVATE_MARKER" command)
+              ;; Not vacuous: the hook did print it, and the log keeps it.
+              (should (string-search "PRIVATE_MARKER"
+                                     (format "%S" (niwa-session-hook-log session)))))
             ;; The parent resumes it; without the stop its answer carries no note.
             (setq niwa-hook-rules nil)
             (niwa-agent-control-send-message session "/root/guarded" "Continue.")
@@ -112,7 +129,7 @@
             (should-not (string-search "Stopped before"
                                        (niwa-agent-record-settled-result record))))
         (when (and record (buffer-live-p (niwa-agent-record-conversation-buffer record)))
-          (kill-buffer (niwa-agent-record-conversation-buffer record)))))))
+          (kill-buffer (niwa-agent-record-conversation-buffer record))))))))
 
 (niwa-deftest niwa-agent-control-send-message/claude-edited-history (:quiet t)
   (dolist (phase '(completed compacted active reopened))

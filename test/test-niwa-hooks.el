@@ -90,6 +90,10 @@
   "Return a deny decision for hook cases."
   '(:permission-decision deny :permission-reason "blocked"))
 
+(defun niwa-hooks-test--private-failure-fn (_event)
+  "Fail with text that must stay in the hook log."
+  (error "PRIVATE_MARKER"))
+
 (defun niwa-hooks-test--rewrite-fn (_event)
   "Return updated input for hook cases."
   '(:updated-input (:command "echo rewritten")))
@@ -3365,6 +3369,27 @@ Return the words the hook scripts logged to ROOT's log file."
       (dolist (proc children)
         (when (process-live-p proc) (delete-process proc)))
       (delete-directory root t)))
+
+  :doc "a failure's raw output or exception text stays in the hook log"
+  (pcase-dolist (`(,hook ,reason)
+                 `(((:type command :command "cat >/dev/null; printf '[\"PRIVATE_MARKER\"]'")
+                    "Hook output was not valid JSON")
+                   ((:type elisp :function niwa-hooks-test--private-failure-fn)
+                    "Hook function failed")))
+    (let* ((root (make-temp-file "niwa-hooks-private-failure" t))
+           (session (niwa-hooks-test--session root))
+           (niwa-hooks-slow-threshold nil)
+           (niwa-hook-rules
+            `((PreToolUse ((:matcher "Bash" :hooks ((,@hook :fail-closed t))))))))
+      (unwind-protect
+          (let ((decision (niwa-hooks-test--await
+                           (lambda (callback)
+                             (niwa-hooks-run-event
+                              'PreToolUse '(:tool-name "Bash") callback session)))))
+            (should (equal decision (list :continue nil :stop-reason reason)))
+            (should (string-search "PRIVATE_MARKER"
+                                   (plist-get (car (niwa-session-hook-log session)) :error))))
+        (delete-directory root t))))
 
   :doc "transport-deferred completion stays cancellable before the next handler"
   (dolist (cancel-p '(nil t))
