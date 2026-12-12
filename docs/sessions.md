@@ -2130,6 +2130,8 @@ failure retains the frozen batch as pending publication before reporting the
 save-failed cue. When publication retains work for recovery, it warns once per
 batch and cause and signals `niwa-session-publication-pending` for errors; a
 retained quit still propagates as `quit`.
+When Clear or Rename rolls back and discards the pending changes, it signals
+`niwa-session-publication-rolled-back` with the cause instead of suggesting a retry.
 Further checkpoints do not blindly retry it: retry, explicit
 or from mutation admission, or abandonment resolves recovery first. Retry installs the frozen candidate
 without repeating the failed acknowledgement. Unlike failed mailbox delivery,

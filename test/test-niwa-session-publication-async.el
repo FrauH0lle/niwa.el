@@ -2945,6 +2945,24 @@ checkpoint candidate onto the marker.  Return the acknowledgements."
          (when (eq 'unrelated (cadr case))
            (should-not (niwa-session-pending-publication session)))
          (niwa-session-publication-clear-transient session)))))
+  :doc "an unrelated autosave quit still warns with a checkpoint already pending"
+  (test-niwa-publication-async--fixture
+   (lambda (session buffer)
+     (test-niwa-publication-async--pending session buffer)
+     (let ((pending (niwa-session-pending-publication session))
+           (warnings 0) fired)
+       (should (plist-get pending :batches))
+       (cl-letf (((symbol-function 'niwa-session-artifacts-save)
+                  (lambda (&rest _) (setq fired t) (signal 'quit nil)))
+                 ((symbol-function 'niwa-diagnostic-warning)
+                  (lambda (_scope _type message &rest _)
+                    (when (string-prefix-p "Could not auto-save" message)
+                      (cl-incf warnings)))))
+         (niwa-session-persistence-autosave-buffer buffer))
+       (should fired)
+       (should (= 1 warnings))
+       (should (eq pending (niwa-session-pending-publication session)))
+       (niwa-session-publication-clear-transient session))))
   :doc "r5 #6 another failure with the retained failure's text still warns"
   (test-niwa-publication-async--fixture
    (lambda (session buffer)
