@@ -389,7 +389,9 @@ test('dropped files upload whole into the folder on screen, with progress and re
     await notice(page, /huge\.iso is over the 16 MB upload limit/);
     assert.equal(sent(page, 'file-upload').length, uploads + 1);
     assert.equal(page.host.files.has('docs/huge.iso'), false);
-    assert.equal(await page.locator('#files-status').isVisible(), false);
+    // The refresh after an upload shows "Loading…" until the host lists the
+    // folder; only then is the status clear.
+    await page.locator('#files-status').waitFor({state: 'hidden'});
 
     // Another tab's drop is not an upload.
     await page.locator('#lobby-tab-sessions').click();
