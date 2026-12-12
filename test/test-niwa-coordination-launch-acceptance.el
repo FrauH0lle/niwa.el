@@ -251,7 +251,7 @@ With NATIVE, omit the saved model only in the ACP startup reply."
                                                         trace "session/set_config_option"))))
             (should (seq-some (lambda (payload) (string-search ":model \"co-main\"" payload)) payloads)))
           (niwa-test--await 10 "Task turn did not settle"
-            (not (buffer-local-value 'niwa--current-request task)))
+            (not (niwa-turn-busy-p task)))
           (should (zerop (cl-count-if (lambda (payload) (string-search marker (format "%S" payload)))
                                      (if native (niwa-coordination-launch-test--wire trace "session/prompt" t)
                                        payloads))))
@@ -277,7 +277,7 @@ With NATIVE, omit the saved model only in the ACP startup reply."
                           (funcall offer session task)
                           (niwa-test--await 10 "Follow-up did not consume or refuse its assignment"
                             (and (not (niwa-agent-control-session-mail-record session (concat "request:" follow-id)))
-                                 (not (buffer-local-value 'niwa--current-request task))))
+                                 (not (niwa-turn-busy-p task))))
                           follow-id))
                       (wire-count (text)
                         (cl-count-if
