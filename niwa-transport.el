@@ -626,11 +626,29 @@ Return non-nil when work was accepted; disabled transport drops late work."
   "Non-nil once the running background job found a control lock held.
 Its scheduler retries it, so the job's own failure reports stay silent.")
 
+(defvar niwa-transport--try-locks nil
+  "Non-nil while the scheduled background job itself is running.
+Bound separately from `niwa-transport--background-running', which must stay
+set inside the job's waits so that no second job starts there.")
+
 (defun niwa-transport-try-locks-p ()
   "Return non-nil when control locks must be tried rather than awaited.
 Scheduled background work is opportunistic: a lock another process holds
-reschedules it instead of blocking the editor until the holder finishes."
-  niwa-transport--background-running)
+reschedules it instead of blocking the editor until the holder finishes.
+Timers and process callbacks inside the job's waits are not the job; see
+`niwa-transport-accept-process-output'."
+  niwa-transport--try-locks)
+
+(defun niwa-transport-accept-process-output (&rest args)
+  "Call `accept-process-output' with ARGS outside the background job's scope.
+A timer, filter or sentinel that runs during the wait inherits dynamic
+bindings; it is not the background job, so it must await locks and report
+failures normally.  Every wait niwa code can make inside a scheduled job
+goes through this.  Residual risk: a wait inside code niwa does not own,
+such as TRAMP's, still exposes callbacks to the job's scope."
+  (let ((niwa-transport--try-locks nil)
+        (niwa-transport-background-contended nil))
+    (apply #'accept-process-output args)))
 
 (defun niwa-transport-contended (lock)
   "Refuse background work because another process holds LOCK.
@@ -638,6 +656,12 @@ Its scheduler retries the same opportunity even when the job's own error
 handling consumes this signal."
   (setq niwa-transport-background-contended t)
   (signal 'niwa-transport-contended (list lock)))
+
+(defun niwa-transport--background-call (thunk)
+  "Call THUNK as the background job, trying control locks."
+  (let ((niwa-transport--try-locks t))
+    (condition-case nil (funcall thunk)
+      (niwa-transport-contended nil))))
 
 (defun niwa-transport--idle-attempt (attempt _thunk)
   "Call ATTEMPT, which runs _THUNK inline when its transport is idle."
@@ -656,9 +680,10 @@ entry, or a disabled transport removes KEY without calling THUNK.  Return the
 timer, or nil when KEY already has pending work. Already-due background jobs
 leave at least 10 ms between calls and wait for pending input instead of
 running as one batch.  THUNK tries control locks instead of awaiting them,
-see `niwa-transport-try-locks-p'; a held lock retries it a second later."
+see `niwa-transport-try-locks-p'; a held lock retries it after a delay that
+doubles from one second to a minute."
   (unless (gethash key table)
-    (let (timer)
+    (let (timer (backoff 1))
       (cl-labels
           ((forget ()
              (when (eq timer (gethash key table)) (remhash key table)))
@@ -674,14 +699,14 @@ see `niwa-transport-try-locks-p'; a held lock retries it a second later."
                  (unwind-protect
                      (let ((niwa-transport--background-running t)
                            (niwa-transport-background-contended nil))
-                       (condition-case nil (funcall thunk)
-                         (niwa-transport-contended nil))
+                       (niwa-transport--background-call thunk)
                        ;; Holders keep locks for seconds; a faster retry only
-                       ;; spawns refused programs.  The thunk may have queued
-                       ;; its own successor.
+                       ;; spawns refused programs, and one may never release.
+                       ;; The thunk may have queued its own successor.
                        (when (and niwa-transport-background-contended (not (gethash key table)))
                          (puthash key timer table)
-                         (timer-set-time timer (time-add nil 1))
+                         (timer-set-time timer (time-add nil backoff))
+                         (setq backoff (min 60 (* 2 backoff)))
                          (timer-activate timer)))
                    (setq niwa-transport--background-resume-at (+ (float-time) .01))))))
            (attempt ()

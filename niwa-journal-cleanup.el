@@ -465,7 +465,7 @@ kill a child holding claims or steal another owner's claim."
         (message "niwa: waiting for journal cleanup")
         (while (and (eq job (gethash root niwa-journal-cleanup--pending))
                     (< (float-time) deadline))
-          (accept-process-output nil .05))))))
+          (niwa-transport-accept-process-output nil .05))))))
 
 ;;;###autoload
 (defun niwa-journal-cleanup-schedule (workspace &optional force)

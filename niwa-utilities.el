@@ -631,17 +631,23 @@ attribution from an earlier human projection is replaced, not stacked."
 
 (defvar niwa-transport-background-contended)
 
+(defun niwa-diagnostic--retried-p ()
+  "Return non-nil inside a background job a held lock refused; it is retried.
+Callbacks in the job's waits see this unset, see
+`niwa-transport-accept-process-output'."
+  (bound-and-true-p niwa-transport-background-contended))
+
 (defun niwa-diagnostic-message (scope format-string &rest args)
   "Report FORMAT-STRING and ARGS as a message attributed to SCOPE.
 Background work refused by a held lock is retried and reports nothing."
-  (unless (bound-and-true-p niwa-transport-background-contended)
+  (unless (niwa-diagnostic--retried-p)
     (message "%s" (apply #'niwa-diagnostic-format scope format-string args))))
 
 (defun niwa-diagnostic-warning (scope type message &optional level buffer-name)
   "Report MESSAGE attributed to SCOPE using `display-warning'.
 TYPE, LEVEL and BUFFER-NAME retain their `display-warning' meanings.
 Background work refused by a held lock is retried and reports nothing."
-  (unless (bound-and-true-p niwa-transport-background-contended)
+  (unless (niwa-diagnostic--retried-p)
     (display-warning type (niwa-diagnostic-format scope "%s" message)
                      level buffer-name)))
 
@@ -685,7 +691,7 @@ Background work refused by a held lock neither reports nor uses up KEY."
   (let ((text (apply #'niwa-diagnostic-format scope format args))
         (key (cons scope key)))
     (cond
-     ((bound-and-true-p niwa-transport-background-contended))
+     ((niwa-diagnostic--retried-p))
      ((gethash key niwa--warn-once-table)
         (let ((inhibit-message t))
           (message "%s" text)))

@@ -123,6 +123,35 @@
             (should (< (nth 2 attempt) 1)))
           (should-not shown)
           (should (= 2 (hash-table-count table)))
+          ;; A lock that stays held backs off: the second refusal waits two seconds.
+          (with-timeout (10 (ert-fail "Background work never retried while held"))
+            (while (< (cl-count 'helper attempts :key #'car) 2) (accept-process-output nil .02)))
+          (should (< 1.5 (- (float-time (timer--time (gethash 'helper table))) (float-time)) 2.1))
+          ;; A timer or process filter firing inside a job's wait is not the
+          ;; job: it keeps the bounded wait.
+          (dolist (via '(timer filter))
+            (let (nested)
+              (cl-flet ((callback (&rest _)
+                          (unless (cdr nested)
+                            (push (niwa-transport-try-locks-p) nested)
+                            (push (condition-case err
+                                      (let ((niwa-session-control-fs--lock-budget .3))
+                                        (niwa-session-control-fs-call-with-locks (list lock) #'ignore))
+                                    (error (car err)))
+                                  nested))))
+                (niwa-transport-schedule-idle
+                 table via 'test-contended nil
+                 (lambda ()
+                   (push (niwa-transport-try-locks-p) nested)
+                   (if (eq via 'timer)
+                       (run-at-time 0 nil #'callback)
+                     (make-process :name "niwa-nested-filter" :noquery t :connection-type 'pipe
+                                   :command '("echo" "x") :filter #'callback))
+                   (with-timeout (5 nil)
+                     (while (< (length nested) 3) (niwa-transport-accept-process-output nil .02)))))
+                (with-timeout (10 (ert-fail "Nested callback never ran"))
+                  (while (< (length nested) 3) (accept-process-output nil .02)))
+                (should (equal (list via 'file-error nil t) (cons via nested))))))
           (delete-process holder)
           (with-timeout (10 (ert-fail "Background work never retried"))
             (while (< (cl-count 'done attempts :key #'cadr) 2) (accept-process-output nil .02)))

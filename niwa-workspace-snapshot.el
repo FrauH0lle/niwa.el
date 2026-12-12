@@ -10,6 +10,8 @@
 (require 'niwa-structs)
 (require 'subr-x)
 
+(autoload 'niwa-transport-accept-process-output "niwa-transport")
+
 (autoload 'niwa-session-artifacts-sessions-dir "niwa-session-artifacts")
 
 (defvar niwa-workspace-snapshot-directory nil
@@ -66,8 +68,8 @@ Nil STORE permits read-only access to the project repository and ignore rules."
               (while (process-live-p proc)
                 (let ((remaining (- niwa-workspace-snapshot--deadline (float-time))))
                   (unless (> remaining 0) (signal 'niwa-workspace-snapshot-timeout nil))
-                  (accept-process-output proc remaining nil 1)))
-              (accept-process-output proc 0 nil 1)
+                  (niwa-transport-accept-process-output proc remaining nil 1)))
+              (niwa-transport-accept-process-output proc 0 nil 1)
               (when (<= niwa-workspace-snapshot--deadline (float-time))
                 (signal 'niwa-workspace-snapshot-timeout nil))
               (unless (eq (process-exit-status proc) 0)

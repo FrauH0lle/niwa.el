@@ -1018,8 +1018,8 @@ as one remote operation for `niwa-transport-busy-p'."
                (niwa-session-control-fs--send-request-buffer process))
              (niwa-session-control-fs--send-eof process)
              (while (or (process-live-p process)
-                        (accept-process-output process 0 nil 1))
-               (accept-process-output process 0.05 nil 1))
+                        (niwa-transport-accept-process-output process 0 nil 1))
+               (niwa-transport-accept-process-output process 0.05 nil 1))
              (process-exit-status process))
          (when (process-live-p process)
            (delete-process process))
@@ -1347,7 +1347,7 @@ Background work tried LOCK without waiting, so it reports contention."
       (when (and (process-get process 'ready) (not (process-get process 'busy)))
         ;; Classic container ttys need an explicit close before disconnect.
         (ignore-errors (process-send-string process "close\n")
-                       (accept-process-output process .1 nil 1)))
+                       (niwa-transport-accept-process-output process .1 nil 1)))
       (when (process-live-p process) (delete-process process)))
     (when (buffer-live-p (process-buffer process)) (kill-buffer (process-buffer process)))))
 
@@ -1370,7 +1370,7 @@ Call ON-TIMEOUT on expiry, defaulting to a lock acquisition error."
         (when (and remaining (<= remaining 0))
           (if on-timeout (funcall on-timeout)
             (niwa-session-control-fs--lock-timeout (process-get process 'lock))))
-        (accept-process-output process remaining nil 1))
+        (niwa-transport-accept-process-output process remaining nil 1))
       (goto-char (point-max)))
     (goto-char (match-beginning 0))))
 
@@ -1777,7 +1777,7 @@ cannot do for programs launched earlier.  Return non-nil when none remain."
   (let ((deadline (+ (float-time) (or seconds 10))))
     (while (and niwa-session-control-fs--async-jobs
                 (< (float-time) deadline))
-      (accept-process-output nil 0.02))
+      (niwa-transport-accept-process-output nil 0.02))
     (null niwa-session-control-fs--async-jobs)))
 
 (defvar niwa-session-control-fs--orphaned-staged nil

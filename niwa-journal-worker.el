@@ -228,7 +228,7 @@ worker (or signalling only its group) leaves their filesystem work alive."
             (while (and (process-live-p process)
                         (not (member (alist-get 'state (process-attributes pid)) '("T" "Z")))
                         (< (float-time) until))
-              (accept-process-output process .01 nil 1))
+              (niwa-transport-accept-process-output process .01 nil 1))
             (when (and (process-live-p process)
                        (not (member (alist-get 'state (process-attributes pid)) '("T" "Z"))))
               (error "Journal worker did not stop"))
@@ -251,7 +251,7 @@ worker (or signalling only its group) leaves their filesystem work alive."
                                     (not (equal "Z" (alist-get 'state attributes))))))
                            (list-system-processes))))
               (while (and (running-p) (< (float-time) until))
-                (accept-process-output process .01 nil 1))
+                (niwa-transport-accept-process-output process .01 nil 1))
               (when (running-p) (error "Journal subprocesses did not stop"))))
         (when (process-live-p process) (delete-process process))))))
 

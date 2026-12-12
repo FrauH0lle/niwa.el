@@ -237,7 +237,7 @@ TOKEN authorizes only the preparation currently running for this session."
       (if-let* ((job (niwa-session-publication-job session)))
           (niwa-session-publication--advance-soon job)
         (niwa-session-publication--schedule session))
-      (accept-process-output nil 0.01))))
+      (niwa-transport-accept-process-output nil 0.01))))
   t)
 
 (defun niwa-session-publication-stopping (session)
