@@ -1214,16 +1214,29 @@ Return (t VALUE), or (nil . ERROR) when THUNK signalled."
              (lambda ()
                (with-current-buffer buffer
                  (let ((default-directory "/relay-test/")
-                       (coding-system-for-write 'utf-8-unix))
-                   (niwa-transport--handler-advice
-                    (lambda (&rest args)
-                      (setq seen (list (current-thread) (current-buffer)
-                                       default-directory coding-system-for-write
-                                       (niwa-transport-nested-p)))
-                      (cons 'ran args))
-                    'operation "name")))))))
-      (should (equal '(t (ran operation "name")) result))
-      (should (equal (list main-thread buffer "/relay-test/" 'utf-8-unix t) seen))))
+                       (coding-system-for-write 'utf-8-unix)
+                       (inhibit-read-only t)
+                       (non-essential t)
+                       (inhibit-file-name-handlers '(ignore))
+                       (inhibit-file-name-operation 'operation)
+                       (last-coding-system-used 'undecided))
+                   (list
+                    (niwa-transport--handler-advice
+                     (lambda (&rest args)
+                       (setq seen (list (current-thread) (current-buffer)
+                                        default-directory coding-system-for-write
+                                        inhibit-read-only non-essential
+                                        inhibit-file-name-handlers
+                                        inhibit-file-name-operation
+                                        (niwa-transport-nested-p)))
+                       (setq last-coding-system-used 'utf-8-dos)
+                       (cons 'ran args))
+                     'operation "name")
+                    last-coding-system-used)))))))
+      (should (equal '(t ((ran operation "name") utf-8-dos)) result))
+      (should (equal (list main-thread buffer "/relay-test/" 'utf-8-unix
+                           t t '(ignore) 'operation t)
+                     seen))))
 
   :doc "raises the operation's signal in the worker"
   (should (equal '(nil file-missing "Opening" "gone")
@@ -1231,6 +1244,32 @@ Return (t VALUE), or (nil . ERROR) when THUNK signalled."
                   (lambda ()
                     (niwa-transport--handler-advice
                      (lambda () (signal 'file-missing '("Opening" "gone"))))))))
+
+  :doc "delivers a throw to the worker's own catch"
+  (should (equal '(t thrown)
+                 (niwa-transport-test--in-worker
+                  (lambda ()
+                    (catch 'niwa-transport-test
+                      (niwa-transport--handler-advice
+                       (lambda () (throw 'niwa-transport-test 'thrown))))))))
+
+  :doc "settles the worker when a throw leaves through the main thread's wait"
+  (let* (result
+         (worker
+          (make-thread
+           (lambda ()
+             (setq result
+                   (condition-case err
+                       (let ((niwa-transport-relay-to-main-thread t))
+                         (niwa-transport--handler-advice
+                          (lambda () (throw 'niwa-transport-test nil))))
+                     (error err)))))))
+    (catch 'niwa-transport-test
+      (with-timeout (5 (ert-fail "The operation never threw"))
+        (while t (accept-process-output nil 0.01))))
+    (with-timeout (5 (ert-fail "The worker was left waiting"))
+      (while (thread-live-p worker) (accept-process-output nil 0.01)))
+    (should (equal '(error "Remote operation was cut short") result)))
 
   :doc "hands a process the operation started to the worker"
   (let (process)
@@ -1255,10 +1294,12 @@ Return (t VALUE), or (nil . ERROR) when THUNK signalled."
                     (let ((niwa-transport-relay-to-main-thread t))
                       (niwa-transport--handler-advice
                        (lambda () (setq ran t))))))))
-    (let ((niwa-transport--depth 1)
-          (niwa-transport-retry-seconds 0.01))
-      (dotimes (_ 10) (accept-process-output nil 0.01))
-      (should-not ran))
+    ;; A real frame: its exit arms what the frame held back.
+    (niwa-transport-call-as-remote-operation
+     (lambda ()
+       (let ((niwa-transport-retry-seconds 0.01))
+         (dotimes (_ 10) (accept-process-output nil 0.01))
+         (should-not ran))))
     (with-timeout (5 (ert-fail "The held operation never ran"))
       (while (thread-live-p worker) (accept-process-output nil 0.01)))
     (should ran))
@@ -1272,8 +1313,10 @@ Return (t VALUE), or (nil . ERROR) when THUNK signalled."
     (thread-join worker)
     (should (eq worker thread))))
 
-(niwa-deftest niwa-transport-run-on-main-thread
-  (:doc "ends the wait the main thread is already in")
+(niwa-deftest niwa-transport-run-on-main-thread ()
+  ,test
+  (test)
+  :doc "ends the wait the main thread is already in"
   (let (asked ran)
     (skip-unless (executable-find "cat"))
     (niwa-transport-prepare-main-thread-wake)
@@ -1285,7 +1328,37 @@ Return (t VALUE), or (nil . ERROR) when THUNK signalled."
     (accept-process-output nil 3)
     (with-timeout (5 (ert-fail "The main thread never ran the function"))
       (while (not ran) (accept-process-output nil 0.01)))
-    (should (< (- ran asked) 1))))
+    (should (< (- ran asked) 1)))
+
+  :doc "runs on the main thread although another thread's waits run the timers"
+  (let (waker)
+    (skip-unless (executable-find "cat"))
+    (niwa-transport-prepare-main-thread-wake)
+    (setq waker niwa-transport--waker)
+    (unwind-protect
+        ;; With the helper and without: another thread sees only the global.
+        (dolist (helper (list waker nil))
+          (setq niwa-transport--waker helper)
+          (let* (ran
+                 (sleeper (make-thread
+                           (lambda () (dotimes (_ 30) (sleep-for 0.01))))))
+            (make-thread
+             (lambda ()
+               (niwa-transport-run-on-main-thread
+                (lambda () (setq ran (current-thread))))))
+            ;; Joining serves no timers; the sleeper's waits do.
+            (thread-join sleeper)
+            (with-timeout (5 (ert-fail "The function never ran"))
+              (while (not ran) (accept-process-output nil 0.01)))
+            (should (eq main-thread ran))))
+      (setq niwa-transport--waker waker))))
+
+(niwa-deftest niwa-transport-prepare-main-thread-wake
+  (:doc "starts no helper while the transport is uninstalled")
+  (let ((niwa-transport--enabled-p nil)
+        (niwa-transport--waker nil))
+    (niwa-transport-prepare-main-thread-wake)
+    (should-not niwa-transport--waker)))
 
 (provide 'test-niwa-transport)
 

@@ -395,10 +395,14 @@ connection while the worker's command was in flight. The worker therefore
 binds `niwa-transport-relay-to-main-thread`, and the handler advice hands
 each outermost TRAMP file operation to the main thread through
 `niwa-transport-run-when-idle`, waiting for its value or signal. A timer armed
-in one thread does not end the wait another thread is already in, so
-`niwa-transport-run-on-main-thread` also writes one byte to an echoing helper
-process owned by the main thread; its output ends that wait. Live Eval
-hands tool dispatch and its result to the main thread the same way.
+in one thread does not end the wait another thread is already in, and a
+timer runs in whichever thread is waiting when it falls due. A worker that
+calls `niwa-transport-run-on-main-thread` therefore queues its function and
+writes one byte to an echoing helper process owned by the main thread. The
+output ends that wait, and the helper's filter, which only the main thread
+runs, arms the timer there. A function whose timer still fires in another
+thread is handed over again. Live Eval hands tool dispatch and its result to
+the main thread the same way.
 
 `niwa-transport-with-exclusive-connection` suspends existing timers the
 same way. `niwa--timer-pending-p` counts a suspended timer as armed. A
