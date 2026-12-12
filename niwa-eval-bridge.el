@@ -17,11 +17,13 @@
 (autoload 'niwa-tool-media-reference-items "niwa-tool-media")
 (autoload 'niwa-tools--current-context "niwa-tools")
 (autoload 'niwa-tools--eval-roster "niwa-tools")
-(autoload 'niwa-transport-run-at-time "niwa-transport")
+(autoload 'niwa-transport-prepare-main-thread-wake "niwa-transport")
+(autoload 'niwa-transport-run-on-main-thread "niwa-transport")
 (autoload 'niwa-view-capture-window-configuration "niwa-view-viewport")
 (declare-function niwa-view-stream-handle-tool-progress "niwa-view-stream" (event))
 (defvar epg-pinentry-mode)
 (defvar niwa-tools--current-engine)
+(defvar niwa-transport-relay-to-main-thread)
 (defvar read-eval)
 
 (defvar niwa-eval-bridge--call nil
@@ -93,6 +95,8 @@ registration."
          (ready (make-condition-variable mutex))
          (direct (and expression (niwa-eval-bridge--direct-tool expression)))
          (order 0) calls side-channel pending-cancel cancelled settled worker layout)
+    ;; Loads the transport before the worker binds its relay variable.
+    (niwa-transport-prepare-main-thread-wake)
     (cl-labels
         ((facts ()
            (append (list :kind 'eval
@@ -178,14 +182,14 @@ registration."
                (set-process-thread process nil)))
            (let (outcome)
              (with-mutex mutex
-               (niwa-transport-run-at-time
-                0 (lambda ()
-                    (unless cancelled
-                      (dispatch name args
-                                (lambda (result)
-                                  (with-mutex mutex
-                                    (setq outcome result)
-                                    (condition-notify ready)))))))
+               (niwa-transport-run-on-main-thread
+                (lambda ()
+                  (unless cancelled
+                    (dispatch name args
+                              (lambda (result)
+                                (with-mutex mutex
+                                  (setq outcome result)
+                                  (condition-notify ready)))))))
                (while (not (or outcome cancelled)) (condition-wait ready)))
              (when cancelled (signal 'quit nil))
              (when preserve-ui (setq layout (niwa-view-capture-window-configuration)))
@@ -211,6 +215,10 @@ registration."
                                                  '(epg-pinentry-mode))
                                       '(error)
                                     (let ((default-directory directory)
+                                          ;; TRAMP is not thread-safe: the main
+                                          ;; thread runs this form's remote file
+                                          ;; operations.
+                                          (niwa-transport-relay-to-main-thread t)
                                           (niwa-eval-bridge--call #'call))
                                       (when preserve-ui
                                         (setq layout (niwa-view-capture-window-configuration)))
@@ -218,12 +226,12 @@ registration."
                               (quit (list :status 'error :result "Error: Eval interrupted"))
                               (error (list :status 'error :result (error-message-string err))))
                           (restore-layout))))
-                   (niwa-transport-run-at-time
-                    0 (lambda ()
-                        (unless cancelled
-                          (setq settled t)
-                          (when calls (progress 'terminal))
-                          (funcall callback (receipt envelope))))))))
+                   (niwa-transport-run-on-main-thread
+                    (lambda ()
+                      (unless cancelled
+                        (setq settled t)
+                        (when calls (progress 'terminal))
+                        (funcall callback (receipt envelope))))))))
              "Niwa live Eval"))
       (list :cancel
             (lambda ()

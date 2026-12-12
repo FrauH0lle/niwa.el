@@ -215,6 +215,16 @@ mode `error` for the form. A key passphrase cached by gpg-agent still works.
 A symmetric file, such as a symmetric `~/.authinfo.gpg`, always fails in live
 Eval, because loopback never caches symmetric passphrases.
 
+A live Eval form's remote file operations run on the main thread. TRAMP has
+no thread support, so each TRAMP file operation the form makes waits in the
+worker while the main thread runs it, once no other remote command is in
+flight. The operation runs in the form's current buffer and sees the form's
+`default-directory`, `coding-system-for-read`, `coding-system-for-write` and
+`process-environment`; it does not see any other variable the form binds
+with `let`. A process such an operation starts belongs to the worker, like a
+local process the form starts. A form that calls TRAMP's internal functions
+directly, instead of file functions, is not covered.
+
 Batch Eval starts a separate, unconfined `emacs -Q --batch` process for each
 call, with the session working directory and the editor's current load path.
 It does not share editor buffers, definitions, or the live tool bridge. It

@@ -1186,6 +1186,107 @@
           (end-of-file nil))))
     (should (equal nil (cl-set-difference found allowed :test #'equal)))))
 
+(defun niwa-transport-test--in-worker (thunk)
+  "Run THUNK in a thread that relays its remote operations.
+Return (t VALUE), or (nil . ERROR) when THUNK signalled."
+  (let* (result
+         (worker
+          (make-thread
+           (lambda ()
+             (setq result
+                   (condition-case err
+                       (let ((niwa-transport-relay-to-main-thread t))
+                         (list t (funcall thunk)))
+                     (t (cons nil err))))))))
+    (with-timeout (5 (ert-fail "The relaying worker never finished"))
+      (while (thread-live-p worker) (accept-process-output nil 0.01)))
+    result))
+
+(niwa-deftest niwa-transport--relay ()
+  ,test
+  (test)
+  :doc "runs a worker's handler frame on the main thread, in the worker's context"
+  (with-temp-buffer
+    (let* ((buffer (current-buffer))
+           seen
+           (result
+            (niwa-transport-test--in-worker
+             (lambda ()
+               (with-current-buffer buffer
+                 (let ((default-directory "/relay-test/")
+                       (coding-system-for-write 'utf-8-unix))
+                   (niwa-transport--handler-advice
+                    (lambda (&rest args)
+                      (setq seen (list (current-thread) (current-buffer)
+                                       default-directory coding-system-for-write
+                                       (niwa-transport-nested-p)))
+                      (cons 'ran args))
+                    'operation "name")))))))
+      (should (equal '(t (ran operation "name")) result))
+      (should (equal (list main-thread buffer "/relay-test/" 'utf-8-unix t) seen))))
+
+  :doc "raises the operation's signal in the worker"
+  (should (equal '(nil file-missing "Opening" "gone")
+                 (niwa-transport-test--in-worker
+                  (lambda ()
+                    (niwa-transport--handler-advice
+                     (lambda () (signal 'file-missing '("Opening" "gone"))))))))
+
+  :doc "hands a process the operation started to the worker"
+  (let (process)
+    (skip-unless (executable-find "cat"))
+    (unwind-protect
+        (should (equal '(t t)
+                       (niwa-transport-test--in-worker
+                        (lambda ()
+                          (setq process
+                                (niwa-transport--handler-advice
+                                 (lambda ()
+                                   (make-process :name "niwa-relay-child"
+                                                 :command '("cat") :noquery t
+                                                 :connection-type 'pipe))))
+                          (eq (process-thread process) (current-thread))))))
+      (when process (delete-process process))))
+
+  :doc "holds the operation while the main thread is inside a remote command"
+  (let* (ran
+         (worker (make-thread
+                  (lambda ()
+                    (let ((niwa-transport-relay-to-main-thread t))
+                      (niwa-transport--handler-advice
+                       (lambda () (setq ran t))))))))
+    (let ((niwa-transport--depth 1)
+          (niwa-transport-retry-seconds 0.01))
+      (dotimes (_ 10) (accept-process-output nil 0.01))
+      (should-not ran))
+    (with-timeout (5 (ert-fail "The held operation never ran"))
+      (while (thread-live-p worker) (accept-process-output nil 0.01)))
+    (should ran))
+
+  :doc "leaves a thread that did not ask where it is"
+  (let* (thread
+         (worker (make-thread
+                  (lambda ()
+                    (niwa-transport--handler-advice
+                     (lambda () (setq thread (current-thread))))))))
+    (thread-join worker)
+    (should (eq worker thread))))
+
+(niwa-deftest niwa-transport-run-on-main-thread
+  (:doc "ends the wait the main thread is already in")
+  (let (asked ran)
+    (skip-unless (executable-find "cat"))
+    (niwa-transport-prepare-main-thread-wake)
+    (make-thread
+     (lambda ()
+       (setq asked (float-time))
+       (niwa-transport-run-on-main-thread (lambda () (setq ran (float-time))))))
+    ;; A timer armed by the worker alone would leave this wait to run out.
+    (accept-process-output nil 3)
+    (with-timeout (5 (ert-fail "The main thread never ran the function"))
+      (while (not ran) (accept-process-output nil 0.01)))
+    (should (< (- ran asked) 1))))
+
 (provide 'test-niwa-transport)
 
 ;;; test-niwa-transport.el ends here

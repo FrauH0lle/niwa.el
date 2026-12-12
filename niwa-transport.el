@@ -89,6 +89,24 @@ control check does during redisplay.")
 (defvar niwa-transport--enabled-p nil
   "Whether transport integration should return when TRAMP reloads.")
 
+(defvar niwa-transport-relay-to-main-thread nil
+  "Non-nil in a thread whose TRAMP file operations run on the main thread.
+
+TRAMP has no thread support.  Emacs locks a connection process to the
+thread that opened it, so another thread cannot wait for its output; and
+with the process unlocked, the main thread's timers and commands would
+still send on the same connection while a worker's command is in flight.
+Neither TRAMP's connection lock nor the handler depth above stops that:
+the lock covers one wait or one send, and a dynamic binding in one thread
+is invisible in another.
+
+A worker binds this around the code it runs.  Each outermost TRAMP file
+operation then waits in the worker while the main thread runs it, once
+the transport is idle, like any other deferred work.")
+
+(defvar niwa-transport--waker nil
+  "Process whose output ends the main thread's wait, or nil.")
+
 (defun niwa-transport-call-as-remote-operation (thunk)
   "Call THUNK counted as one remote operation in flight.
 
@@ -106,9 +124,16 @@ that `niwa-transport-busy-p' sees it exactly as it sees a handler call."
         (niwa-transport--release-held-timers)))))
 
 (defun niwa-transport--handler-advice (original &rest args)
-  "Count one TRAMP handler frame around ORIGINAL applied to ARGS."
-  (niwa-transport-call-as-remote-operation
-   (lambda () (apply original args))))
+  "Count one TRAMP handler frame around ORIGINAL applied to ARGS.
+A thread that set `niwa-transport-relay-to-main-thread' has the main
+thread run the frame."
+  (let ((frame (lambda ()
+                 (niwa-transport-call-as-remote-operation
+                  (lambda () (apply original args))))))
+    (if (and niwa-transport-relay-to-main-thread
+             (not (eq (current-thread) main-thread)))
+        (niwa-transport--relay frame)
+      (funcall frame))))
 
 (defun niwa-transport-call-with-spawn-channel (remote direct-async thunk)
   "Call THUNK, which spawns a process, through REMOTE's selected channel.
@@ -161,6 +186,9 @@ Paced processes continue."
   (when niwa-transport--pause-guard
     (delete-process niwa-transport--pause-guard)
     (setq niwa-transport--pause-guard nil))
+  (when niwa-transport--waker
+    (delete-process niwa-transport--waker)
+    (setq niwa-transport--waker nil))
   (setq niwa-transport--enabled-p nil)
   (niwa-transport--detach)
   (when (boundp 'tramp-unload-hook)
@@ -757,6 +785,88 @@ doubles from one second to a minute."
       (clrhash niwa-transport--pending)
       (dolist (on-cancel cancellers)
         (ignore-errors (funcall on-cancel))))))
+
+
+;;
+;;; Worker threads
+
+(defconst niwa-transport--relayed-variables
+  '(default-directory coding-system-for-read coding-system-for-write
+    process-environment)
+  "Dynamic variables a relayed operation takes from the calling thread.
+The main thread sees none of the caller's `let' bindings, so the ones a
+file operation commonly reads travel by value.  Any other is not carried.")
+
+(defun niwa-transport-prepare-main-thread-wake ()
+  "Start the helper with which another thread wakes the main thread.
+
+A timer armed in one thread does not end the wait another thread is
+already in, so work handed to the main thread that way would start only
+when something else woke it.  The helper echoes a byte, and process
+output does end the wait.  Call this on the main thread: Emacs locks the
+helper to the thread that starts it, so only that thread reads the echo.
+Without `cat' the work still runs, at the main thread's next wakeup."
+  (unless (process-live-p niwa-transport--waker)
+    (setq niwa-transport--waker
+          (ignore-errors
+            (let ((default-directory "/"))
+              (make-process :name "niwa-wake" :command '("cat")
+                            :connection-type 'pipe :noquery t
+                            :filter #'ignore :sentinel #'ignore))))))
+
+(defun niwa-transport-run-on-main-thread (function)
+  "Call FUNCTION on the main thread as soon as it is free, from any thread."
+  (niwa-transport-run-at-time 0 function)
+  (when (and (not (eq (current-thread) main-thread))
+             (process-live-p niwa-transport--waker))
+    (ignore-errors (process-send-string niwa-transport--waker "\n"))))
+
+(defun niwa-transport--relay (function)
+  "Call FUNCTION on the main thread and return its value in this thread.
+
+FUNCTION runs in this thread's current buffer, with this thread's values
+of `niwa-transport--relayed-variables', once the transport is idle.  A
+signal it raises, a quit included, is raised here instead.  A process it
+returns is handed to this thread, as if this thread had started it."
+  (let* ((buffer (current-buffer))
+         (values (mapcar #'symbol-value niwa-transport--relayed-variables))
+         (caller (current-thread))
+         (mutex (make-mutex "Niwa relay"))
+         (ready (make-condition-variable mutex))
+         outcome abandoned)
+    (cl-labels
+        ((settle (result)
+           (with-mutex mutex
+             (setq outcome result)
+             (condition-notify ready)))
+         (refuse ()
+           (settle '(nil error "Remote transport stopped before the operation ran")))
+         (run ()
+           (unless abandoned
+             (settle
+              (condition-case err
+                  (with-current-buffer buffer
+                    (cl-progv niwa-transport--relayed-variables values
+                      (let ((value (save-match-data (funcall function))))
+                        (when (and (processp value) (thread-live-p caller))
+                          (set-process-thread value caller))
+                        (list t value))))
+                (t (cons nil err)))))))
+      (unwind-protect
+          (with-mutex mutex
+            (niwa-transport-run-on-main-thread
+             (lambda ()
+               (unless (or abandoned
+                           ;; A key of its own: relayed operations never coalesce.
+                           (niwa-transport-run-when-idle (make-symbol "relay") nil
+                                                         #'run #'refuse))
+                 (refuse))))
+            (while (not outcome) (condition-wait ready)))
+        ;; A cancelled caller leaves; the operation must not start after it.
+        (setq abandoned t)))
+    (if (car outcome)
+        (cadr outcome)
+      (signal (cadr outcome) (cddr outcome)))))
 
 (niwa-transport-install)
 

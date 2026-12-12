@@ -387,6 +387,19 @@ fires once; its callers check that their work is current. Agent conversation
 saves refused as busy are requeued through `niwa-transport-run-when-idle`
 rather than dropped.
 
+The depth counter and TRAMP's lock describe one thread. Live Eval runs its
+form in a worker thread, and TRAMP has no thread support: Emacs locks a
+connection process to the thread that opened it, and with the process
+unlocked the main thread's timers and commands would still send on that
+connection while the worker's command was in flight. The worker therefore
+binds `niwa-transport-relay-to-main-thread`, and the handler advice hands
+each outermost TRAMP file operation to the main thread through
+`niwa-transport-run-when-idle`, waiting for its value or signal. A timer armed
+in one thread does not end the wait another thread is already in, so
+`niwa-transport-run-on-main-thread` also writes one byte to an echoing helper
+process owned by the main thread; its output ends that wait. Live Eval
+hands tool dispatch and its result to the main thread the same way.
+
 `niwa-transport-with-exclusive-connection` suspends existing timers the
 same way. `niwa--timer-pending-p` counts a suspended timer as armed. A
 pending retry is therefore not activated a second time on the section's

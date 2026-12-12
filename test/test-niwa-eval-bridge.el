@@ -13,6 +13,7 @@
                            "helpers"))
 (require 'niwa-agent-control)
 (require 'niwa-agents)
+(require 'niwa-eval-bridge)
 (require 'niwa-execution)
 (require 'niwa-hooks)
 (require 'niwa-mcp-tools)
@@ -339,6 +340,28 @@
         (should (string-match-p "Result:\nowner nil" (plist-get receipt :result))))
     (when (processp niwa-eval-test--process) (delete-process niwa-eval-test--process))
     (setq niwa-eval-test--process nil)))
+
+(ert-deftest niwa-eval-live-reaches-a-connection-the-main-thread-opened ()
+  (niwa-test--with-local-shell-tramp nil
+    (let* ((root (file-name-as-directory (make-temp-file "niwa-eval-remote-" t)))
+           (remote (format "/niwamock:%s:%s" (system-name) root)))
+      (unwind-protect
+          (progn
+            ;; Emacs locks the connection to the thread that opens it.
+            (should (file-directory-p remote))
+            (let ((receipt
+                   (niwa-eval-test--receipt
+                    (format "(let ((default-directory %S))
+                               (write-region \"relayed\" nil \"eval.txt\" nil 'silent)
+                               (with-temp-buffer
+                                 (insert-file-contents \"eval.txt\")
+                                 (buffer-string)))"
+                            remote)
+                    #'ignore)))
+              (should (string-match-p "Result:\n\"relayed\"" (plist-get receipt :result)))
+              (should (eq 'success (plist-get receipt :status)))
+              (should (file-exists-p (expand-file-name "eval.txt" root)))))
+        (delete-directory root t)))))
 
 (ert-deftest niwa-eval-batch-rejects-remote-target-at-execution ()
   (let* ((target (niwa-execution-target-create "/ssh:user@host:/srv/project/"))
