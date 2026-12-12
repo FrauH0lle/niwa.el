@@ -1129,6 +1129,34 @@
           (end-of-file nil))))
     (should (equal nil (cl-set-difference found allowed :test #'equal)))))
 
+(niwa-deftest niwa-transport-accept-process-output
+  (:doc "waits on a process that another live thread created")
+  (let* ((mutex (make-mutex))
+         (gate (make-condition-variable mutex))
+         released process worker)
+    (skip-unless (executable-find "cat"))
+    (setq worker
+          (make-thread
+           (lambda ()
+             (setq process (make-process :name "niwa-thread-wait" :command '("cat")
+                                         :connection-type 'pipe :noquery t))
+             (process-send-eof process)
+             ;; Stay alive without waiting on the process.
+             (with-mutex mutex
+               (while (not released) (condition-wait gate))))))
+    (unwind-protect
+        (progn
+          (while (not process) (thread-yield))
+          (with-timeout (5 (ert-fail "Process never exited"))
+            (while (process-live-p process)
+              (niwa-transport-accept-process-output process 0.01)))
+          (should (eq (process-status process) 'exit)))
+      (with-mutex mutex
+        (setq released t)
+        (condition-notify gate))
+      (thread-join worker)
+      (when (process-live-p process) (delete-process process)))))
+
 (provide 'test-niwa-transport)
 
 ;;; test-niwa-transport.el ends here

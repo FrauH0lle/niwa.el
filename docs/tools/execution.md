@@ -199,6 +199,12 @@ possible; continuing does not replay the form or undo completed effects. Lisp
 runs with the editor's authority and is not sandboxed; Eval must not be used
 to work around a tool denial.
 
+Live Eval cannot prompt the user. It runs in a worker thread, so a minibuffer
+question, `y-or-n-p` or passphrase prompt signals `inhibited-interaction`
+instead of waiting there. When `epg-pinentry-mode` is `loopback`, GnuPG runs
+with pinentry mode `error` for the form: a cached passphrase still works and
+an uncached one fails at once.
+
 Batch Eval starts a separate, unconfined `emacs -Q --batch` process for each
 call, with the session working directory and the editor's current load path.
 It does not share editor buffers, definitions, or the live tool bridge. It

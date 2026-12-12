@@ -20,6 +20,7 @@
 (autoload 'niwa-transport-run-at-time "niwa-transport")
 (autoload 'niwa-view-capture-window-configuration "niwa-view-viewport")
 (declare-function niwa-view-stream-handle-tool-progress "niwa-view-stream" (event))
+(defvar epg-pinentry-mode)
 (defvar niwa-tools--current-engine)
 (defvar read-eval)
 
@@ -181,11 +182,22 @@ registration."
                         (unwind-protect
                             (condition-case err
                                 (with-current-buffer buffer
-                                  (let ((default-directory directory)
-                                        (niwa-eval-bridge--call #'call))
-                                    (when preserve-ui
-                                      (setq layout (niwa-view-capture-window-configuration)))
-                                    (funcall evaluate (lambda () calls))))
+                                  ;; A prompt here would wait in this thread,
+                                  ;; which then runs the editor's timers and
+                                  ;; sentinels; fail it instead.  A loopback
+                                  ;; pinentry is such a prompt, but epg leaves
+                                  ;; gpg waiting when it fails, so make gpg
+                                  ;; refuse an uncached passphrase itself.
+                                  (cl-progv (and (eq (bound-and-true-p epg-pinentry-mode)
+                                                     'loopback)
+                                                 '(epg-pinentry-mode))
+                                      '(error)
+                                    (let ((default-directory directory)
+                                          (inhibit-interaction t)
+                                          (niwa-eval-bridge--call #'call))
+                                      (when preserve-ui
+                                        (setq layout (niwa-view-capture-window-configuration)))
+                                      (funcall evaluate (lambda () calls)))))
                               (quit (list :status 'error :result "Error: Eval interrupted"))
                               (error (list :status 'error :result (error-message-string err))))
                           (restore-layout))))

@@ -696,7 +696,11 @@ EVALUATE reports whether the form dispatched any tool calls."
                    (if (and (stringp result) (funcall evaluate)) result (format "%S" result))
                    (with-current-buffer standard-output (buffer-string))
                    result-format (string-join (nreverse messages) "\n")
-                   backtrace (and err (format "%S: %S" (car err) (cdr err)))))))
+                   backtrace
+                   (and err
+                        (if (eq (car err) 'inhibited-interaction)
+                            "inhibited-interaction: live Eval cannot prompt the user; supply the value in the expression"
+                          (format "%S: %S" (car err) (cdr err))))))))
       (kill-buffer standard-output))))
 
 (defun niwa-tool-exec--eval-batch-script

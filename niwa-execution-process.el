@@ -689,6 +689,7 @@ after the owned process group settles, so EOF is not guaranteed."
               ((buffer-live-p buffer))
               (process (get-buffer-process buffer)))
     (setf (niwa-execution-process--child-stderr-process child) process)
+    (set-process-thread process nil)
     (set-process-query-on-exit-flag process nil)
     (set-process-sentinel process #'ignore)
     (set-process-filter
@@ -1082,6 +1083,11 @@ a target-side wrapper appends stderr to a temporary file instead, which
             (setf (niwa-execution-process--child-group-id child)
                   (process-id
                    (niwa-execution-process--child-process child))))
+          ;; A timer can launch this child inside a worker thread's wait, such
+          ;; as live Eval's.  Emacs locks a process to its creating thread and
+          ;; refuses a wait on it from any other, so let every thread serve
+          ;; this one and its stderr pipe.
+          (set-process-thread (niwa-execution-process--child-process child) nil)
           (niwa-execution-process--attach-stderr child)
           (let ((process (niwa-execution-process--child-process child)))
             (when (and (not (niwa-execution-process--child-service-p child))

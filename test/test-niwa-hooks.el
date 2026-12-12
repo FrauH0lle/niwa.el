@@ -2950,7 +2950,47 @@ Return the words the hook scripts logged to ROOT's log file."
         (niwa-request-drain-cancellers request)
         (niwa-request-drain-cancellers next-request)
         (delete-directory root t)
-        (niwa-workspace-clear-registry)))))
+        (niwa-workspace-clear-registry))))
+
+  :doc "a command hook started in a parked worker thread completes on the main thread"
+  (skip-unless (not (eq system-type 'windows-nt)))
+  (let* ((root (make-temp-file "niwa-hooks-thread" t))
+         (session (niwa-hooks-test--session root))
+         (request
+          (niwa-request--create
+           :session session
+           :hook-rules
+           `((PreToolUse
+              ((:hooks ((:type command :source user :source-root ,root
+                         :command "cat >/dev/null" :timeout 30))))))))
+         (mutex (make-mutex))
+         (gate (make-condition-variable mutex))
+         released worker)
+    (unwind-protect
+        (with-temp-buffer
+          (setq-local niwa--current-request request)
+          ;; The worker inherits this buffer; it must end before the buffer.
+          (unwind-protect
+              (niwa-hooks-test--await
+               (lambda (callback)
+                 (setq worker
+                       (make-thread
+                        (lambda ()
+                          (niwa-hooks-run-event
+                           'PreToolUse '(:tool-name "Bash") callback session)
+                          ;; Stay alive without dispatching, as a live Eval
+                          ;; bridge wait does: only the main thread can reap.
+                          (with-mutex mutex
+                            (while (not released) (condition-wait gate))))))))
+            (with-mutex mutex
+              (setq released t)
+              (condition-notify gate))
+            (when worker (thread-join worker)))
+          (should (eq (plist-get (car (niwa-session-hook-log session)) :status)
+                      'ok)))
+      (niwa-request-drain-cancellers request)
+      (delete-directory root t)
+      (niwa-workspace-clear-registry))))
 
 (niwa-deftest niwa-hooks-run-event/remote-stdin-readiness
   (:quiet t)

@@ -2383,11 +2383,13 @@ wrote, never hook output or an exception text: those stay in the hook log."
              ;; final bytes may still be pending when this sentinel runs.
              ;; A surviving writer must not monopolize this sentinel, even
              ;; when the user disabled output truncation.
+             ;; A failed drain must not keep the exit status from `finish'.
              (let ((deadline (+ (float-time) 0.05)))
                (while (and stderr-process (not stderr-truncated)
                            (not settled) (not completion-requested)
                            (< (float-time) deadline)
-                           (accept-process-output stderr-process 0 nil t))))
+                           (ignore-errors
+                             (accept-process-output stderr-process 0 nil t)))))
              (let ((code (process-exit-status proc)))
                (cond
                 ((eq (process-status proc) 'signal)
@@ -2452,6 +2454,13 @@ wrote, never hook output or an exception text: those stay in the hook log."
                          :file-handler t
                          :noquery t
                          :sentinel (if remote #'ignore #'process-exited)))
+                  ;; Emacs locks a process to the thread that created it and
+                  ;; refuses a wait on it from any other.  A timer can start
+                  ;; this hook inside a worker thread's wait, such as live
+                  ;; Eval's, and the sentinel runs in whichever thread waits
+                  ;; next; let either one read and reap the child.
+                  (dolist (child (list process stderr-process))
+                    (when (processp child) (set-process-thread child nil)))
                   (when remote
                     ;; TRAMP drains stderr after the supplied sentinel.
                     (add-function :after (process-sentinel process)

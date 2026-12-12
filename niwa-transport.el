@@ -645,9 +645,14 @@ A timer, filter or sentinel that runs during the wait inherits dynamic
 bindings; it is not the background job, so it must await locks and report
 failures normally.  Every wait niwa code can make inside a scheduled job
 goes through this.  Residual risk: a wait inside code niwa does not own,
-such as TRAMP's, still exposes callbacks to the job's scope."
+such as TRAMP's, still exposes callbacks to the job's scope.
+
+A process named in ARGS is first released from the thread that created
+it: a timer can start one inside a worker thread's wait, and Emacs refuses
+a wait on a process locked to another thread."
   (let ((niwa-transport--try-locks nil)
         (niwa-transport-background-contended nil))
+    (when (processp (car args)) (set-process-thread (car args) nil))
     (apply #'accept-process-output args)))
 
 (defun niwa-transport-contended (lock)

@@ -299,6 +299,22 @@
     (should (eq 'success (plist-get receipt :status)))
     (should (string-match-p "Result:\n42" (plist-get receipt :result)))))
 
+(ert-deftest niwa-eval-live-refuses-prompts ()
+  (require 'epg-config)
+  (let ((pinentry (default-value 'epg-pinentry-mode)))
+    (unwind-protect
+        (progn
+          ;; The worker thread sees only global values, not a `let' here.
+          (setq-default epg-pinentry-mode 'loopback)
+          (dolist (form '("(read-passwd \"Passphrase: \")" "(y-or-n-p \"Go on? \")"))
+            (let ((receipt (niwa-eval-test--receipt form #'ignore)))
+              (should (eq 'error (plist-get receipt :status)))
+              (should (string-match-p "live Eval cannot prompt"
+                                      (plist-get receipt :result)))))
+          (let ((receipt (niwa-eval-test--receipt "epg-pinentry-mode" #'ignore)))
+            (should (string-match-p "Result:\nerror" (plist-get receipt :result)))))
+      (setq-default epg-pinentry-mode pinentry))))
+
 (ert-deftest niwa-eval-batch-rejects-remote-target-at-execution ()
   (let* ((target (niwa-execution-target-create "/ssh:user@host:/srv/project/"))
          (session (niwa-session--create :execution-target target)))
