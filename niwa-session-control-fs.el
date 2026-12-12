@@ -630,10 +630,10 @@ before the operation ran."
    ;; Encode before command substitution, since shell variables drop NULs.
    ;; This preserves arbitrary target diagnostics without a temporary file.
    "control_program() {\n"
-   "pause_file=$1; lock_directory=$2; archive_reads=$3; shift 3\n"
+   "pause_file=$1; lock_directory=$2; lock_wait=$3; archive_reads=$4; shift 4\n"
    "if [[ -n $held ]]; then\n"
    "  [[ $lock_directory == \"$held\" && $held -ef /proc/self/fd/7 ]] || exit 70\n"
-   "elif [[ -n $lock_directory ]]; then take_lock \"$lock_directory\" 20; fi\n"
+   "elif [[ -n $lock_directory ]]; then take_lock \"$lock_directory\" \"$lock_wait\"; fi\n"
    "exec 3>&1\n"
    "set -o pipefail\n"
    "program_status=0\n"
@@ -1330,7 +1330,9 @@ every five-second transfer poll would drown them.")
          (niwa-session-control-fs-lock-session-close niwa-session-control-fs--local-helper)))))
 
 (defun niwa-session-control-fs--lock-timeout (lock)
-  "Refuse acquisition of LOCK without signalling any potential holder."
+  "Refuse acquisition of LOCK without signalling any potential holder.
+Background work tried LOCK without waiting, so it reports contention."
+  (when (niwa-transport-try-locks-p) (niwa-transport-contended lock))
   (signal 'file-error
           (list (concat "Control lock wait expired"
                         (when niwa-session-control-fs--lock-holder
@@ -1408,7 +1410,9 @@ Call ON-TIMEOUT on expiry, defaulting to a lock acquisition error."
                                            "IFS= read -r -d '' lock || exit 71; "
                                            "set -- --helper \"$lock\" \"$2\"; eval \"$s\"")
                                    "control-helper" (number-to-string (length script))
-                                   (format "%.6f" (max 0 (- deadline (float-time))))))))))
+                                   ;; DEADLINE still bounds startup; only the lock is tried.
+                                   (if (niwa-transport-try-locks-p) "0"
+                                     (format "%.6f" (max 0 (- deadline (float-time)))))))))))
           (process-put process 'lock lock)
           (process-put process 'remote remote)
           (niwa-session-control-fs--helper-wait process "\\`input\0\\'" deadline)
@@ -1534,8 +1538,9 @@ LOCK-DIRECTORY, when non-nil, holds an exclusive target-side `flock' on its
 pinned directory descriptor for the entire program. Cooperating mutations must
 use the same physical directory. A live lock session instead of a directory
 sends this request to that exact owner without affecting reentrant calls.
-Process death releases the lock; waiting is
-bounded to 20 seconds. This requires the target's `flock' executable.
+Process death releases the lock; waiting is bounded to 20 seconds, and
+scheduled background work does not wait, see `niwa-transport-try-locks-p'.
+This requires the target's `flock' executable.
 
 OPERATIONS is a list of plists.  `:op' names one of
 `niwa-session-control-fs--program-verbs', `:path' is the absolute target
@@ -1648,6 +1653,7 @@ LOCK-DIRECTORY is its optional target-side lock."
                       (make-temp-file ".niwa-control-fs-program-")))
              (flags (list (or niwa-session-control-fs--test-pause-file "")
                           (if lock-directory (file-local-name lock-directory) "")
+                          (if (niwa-transport-try-locks-p) "0" "20")
                           nil))
              (output (generate-new-buffer " *niwa-control-fs-output*")))
         (with-current-buffer output (set-buffer-multibyte nil))
@@ -1696,6 +1702,8 @@ LOCK-DIRECTORY is its optional target-side lock."
                                flags arguments))))))
                          (text (with-current-buffer output (buffer-string))))
                     (unless (and (integerp status) (zerop status))
+                      (when (and (eql status 79) lock-directory (not owner) (niwa-transport-try-locks-p))
+                        (niwa-transport-contended lock-directory))
                       ;; The resolved interpreters are the only cached input, so a
                       ;; program that failed as a whole retries their lookup.
                       (remhash (or remote "")
@@ -2045,7 +2053,7 @@ block Emacs writing the program to a pipe.  Oversized requests fail closed."
                                               niwa-session-control-fs--program-script
                                               "niwa-session-control-fs"
                                               (or niwa-session-control-fs--test-pause-file "")
-                                              (if lock-directory (file-local-name lock-directory) "") "0")
+                                              (if lock-directory (file-local-name lock-directory) "") "20" "0")
                                         arguments) " "))))
                             (arguments
                                (append
@@ -2053,12 +2061,12 @@ block Emacs writing the program to a pipe.  Oversized requests fail closed."
                                       niwa-session-control-fs--program-script
                                       "niwa-session-control-fs"
                                       (or niwa-session-control-fs--test-pause-file "")
-                                      (if lock-directory (file-local-name lock-directory) "") "0")
+                                      (if lock-directory (file-local-name lock-directory) "") "20" "0")
                                 arguments))
                             (t (list bash "-p" "-c"
                                    niwa-session-control-fs--pipe-bootstrap
                                    bash (or niwa-session-control-fs--test-pause-file "")
-                                   (if lock-directory (file-local-name lock-directory) "") "0")))
+                                   (if lock-directory (file-local-name lock-directory) "") "20" "0")))
                            :connection-type 'pipe :coding 'no-conversion
                            :file-handler (not ssh) :noquery t
                            :sentinel

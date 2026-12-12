@@ -21,6 +21,10 @@ an explicit lock, another client can interleave between operations. Exclusive
 mutual exclusion may supply a pinned lock directory; the program holds its
 `flock` across all operations. Journal settlement and curated-memory mutation
 use that boundary under [ADR 0117](0117-publish-journal-results-from-fenced-outcomes.md).
+Acquisition waits up to 20 seconds, except in scheduled background work. That
+work only tries the lock; when another process holds it, the scheduler retries
+a second later. A synchronous wait for a slow holder, such as another editor or
+a journal child, otherwise froze the editor for its whole duration.
 
 Creating a directory with missing parents takes one program. Each ancestor
 below the root is an optional creation through its own pinned parent. An

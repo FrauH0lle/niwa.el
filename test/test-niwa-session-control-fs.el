@@ -71,6 +71,54 @@
           (dolist (lock locks) (should (= 0 (call-process "flock" nil nil nil "-n" lock "true")))))
       (delete-directory root t))))
 
+(niwa-deftest niwa-session-control-fs-call-with-locks/background-contention
+  (:doc "scheduled work refuses a lock another process holds at once and retries; foreground still waits")
+  (let* ((root (make-temp-file "niwa-lock-contended-" t))
+         (lock (file-name-concat root "lock"))
+         (niwa-transport--enabled-p t)
+         (table (make-hash-table :test #'equal))
+         holder attempts)
+    (make-directory lock)
+    (unwind-protect
+        (progn
+          ;; One process holds the lock, so killing it releases the lock.
+          (setq holder (make-process :name "niwa-lock-holder" :noquery t :connection-type 'pipe
+                                     :command (list "bash" "-c" "exec 9<\"$1\"; flock -x 9; exec sleep 60" "_" lock)))
+          (with-timeout (5 (ert-fail "Holder never took the lock"))
+            (while (= 0 (call-process "flock" nil nil nil "-n" lock "true")) (sleep-for .02)))
+          (let ((niwa-session-control-fs--lock-budget .6) (start (float-time)))
+            (should-error (niwa-session-control-fs-call-with-locks (list lock) #'ignore) :type 'file-error)
+            (should (>= (- (float-time) start) .5)))
+          (dolist (key '(helper program))
+            (niwa-transport-schedule-idle
+             table key 'test-contended nil
+             (lambda ()
+               (let ((start (float-time)))
+                 ;; Like the real jobs, this one consumes its own errors.
+                 (push (list key (condition-case err
+                                     (progn
+                                       (if (eq key 'helper)
+                                           (niwa-session-control-fs-call-with-locks (list lock) #'ignore)
+                                         (niwa-session-control-fs-run-program
+                                          (list (list :op 'list-directory :path root)) lock))
+                                       'done)
+                                   (error (car err)))
+                             (- (float-time) start))
+                       attempts)))))
+          (with-timeout (10 (ert-fail "Background work never attempted"))
+            (while (< (length attempts) 2) (accept-process-output nil .02)))
+          (dolist (attempt attempts)
+            (should (eq 'niwa-transport-contended (nth 1 attempt)))
+            (should (< (nth 2 attempt) 1)))
+          (should (= 2 (hash-table-count table)))
+          (delete-process holder)
+          (with-timeout (10 (ert-fail "Background work never retried"))
+            (while (< (cl-count 'done attempts :key #'cadr) 2) (accept-process-output nil .02)))
+          (should (= 0 (hash-table-count table))))
+      (when (process-live-p holder) (delete-process holder))
+      (niwa-transport-cancel-idle table 'test-contended)
+      (delete-directory root t))))
+
 (niwa-deftest niwa-session-control-fs-call-with-locks/idle-work
   (:doc "idle work offered during two-lock setup, the callback and teardown runs once, after both locks are free")
   (let* ((root (make-temp-file "niwa-lock-idle-" t))

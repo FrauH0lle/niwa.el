@@ -431,7 +431,7 @@
             (niwa-memory-decision-schedule-recovery workspace)
             (let ((successor (gethash (niwa-memory-store--claim-directory workspace)
                                      niwa-memory-decision--recovery-pending)))
-              (funcall (timer--function timer))
+              (apply (timer--function timer) (timer--args timer))
               (should (eq successor (gethash (niwa-memory-store--claim-directory workspace)
                                              niwa-memory-decision--recovery-pending))))
             (niwa-memory-decision-stop-recovery))
