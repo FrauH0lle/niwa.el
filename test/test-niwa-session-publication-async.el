@@ -2679,11 +2679,8 @@ checkpoint candidate onto the marker.  Return the acknowledgements."
       "*thief*" generation 'active (plist-get head :publication-head) nil
       (plist-get head :renewed-at)))))
 
-(defun test-niwa-publication-async--pending-batches (session buffer two)
-  "Leave SESSION with pending marker batch A and, when TWO, fixed batch B.
-A is BUFFER's retained checkpoint.  Return the pending batches in replay
-order."
-  (test-niwa-publication-async--pending session buffer nil t)
+(defun test-niwa-publication-async--pending-batches (session two)
+  "Return SESSION's pending marker batch A and, when TWO, stage fixed batch B."
   (let ((pending (niwa-session-pending-publication session)))
     (when two
       (plist-put pending :batches
@@ -3011,8 +3008,59 @@ first and then reading the records, and `post' at the first clock reading
 after that observation, in the public admission wrapper.  INJECTIONS replaces
 the default set.")
 
-(defun test-niwa-publication-async--interleave (point injection two)
+(defun test-niwa-publication-async--recovery-rows (seed buffer)
+  "Fail one real submission on SEED and BUFFER; return a fresh fixture per row."
+  (let ((snapshot (make-temp-file "recovery-" t)) warning)
+    (cl-letf (((symbol-function 'niwa-diagnostic-warning)
+               (lambda (_scope _type message &rest _)
+                 (when (string-prefix-p "Critical session publication failed" message)
+                   (should-not warning)
+                   (setq warning message)))))
+      (test-niwa-publication-async--pending seed buffer nil t))
+    (should warning)
+    (niwa-session-durability--cancel-renewal seed)
+    ;; Preserve absolute paths in staged sources, leases and manifests.
+    (let* ((batch (car (plist-get (niwa-session-pending-publication seed) :batches)))
+           (paths (list (directory-file-name (niwa-session-save-path seed))
+                        (directory-file-name (plist-get batch :directory))))
+           (ledger (list (cons (plist-get batch :directory) warning))))
+      (dolist (path paths)
+        (should (file-in-directory-p path temporary-file-directory))
+        (rename-file path (file-name-as-directory snapshot)))
+      (lambda (body)
+        (dolist (path paths)
+          (when (file-directory-p path) (delete-directory path t))
+          (copy-directory (file-name-concat snapshot (file-name-nondirectory path)) path t))
+        (let* ((session (copy-niwa-session seed))
+               (niwa--session nil) ; Hide the seed from exit queries.
+               (lease (niwa-session-lease seed))
+               (timers (append timer-list timer-idle-list))
+               (niwa-session-publication--generation-cache
+                (copy-hash-table niwa-session-publication--generation-cache))
+               (niwa-session-publication--facts-cache
+                (copy-hash-table niwa-session-publication--facts-cache)))
+          ;; Include checkpoint records, retaining the shared epoch symbol.
+          (setf (niwa-session-checkpoint-state session)
+                (copy-tree (niwa-session-checkpoint-state seed) t)
+                (niwa-session-pending-publication session)
+                (copy-tree (niwa-session-pending-publication seed) t)
+                (niwa-session-publication session) (copy-tree (niwa-session-publication seed)))
+          (unwind-protect
+              (with-temp-buffer
+                (org-mode)
+                (insert-buffer-substring buffer)
+                (setq-local niwa--session session)
+                (niwa-session-set-root-buffer session (current-buffer))
+                (niwa-session-durability--bind-lease
+                 session lease (plist-get lease :state) (plist-get lease :bytes))
+                (funcall body session (current-buffer) ledger))
+            (niwa-session-durability--cancel-renewal session)
+            (dolist (timer (seq-difference (append timer-list timer-idle-list) timers))
+              (cancel-timer timer))))))))
+
+(defun test-niwa-publication-async--interleave (fixture point injection two)
   "Disturb one recovery at POINT with INJECTION over one or TWO batches.
+FIXTURE supplies an independent copy of the failed submission.
 TWO `landed' instead leaves one batch whose head already landed, and the
 disturbed recovery is mutation admission adopting it; `landed-retry' leaves
 the same and the disturbed recovery is an explicit retry.
@@ -3029,8 +3077,8 @@ undisturbed one."
         (landed-retry (eq two 'landed-retry))
         (two (eq two t))
         fired violations)
-    (test-niwa-publication-async--fixture
-     (lambda (session buffer)
+    (funcall fixture
+     (lambda (session buffer ledger)
        (let* ((directory (niwa-session-save-path session))
               (after-path (file-name-concat directory "notes/after.txt"))
               (nested-path (file-name-concat directory "notes/nested.txt"))
@@ -3039,7 +3087,8 @@ undisturbed one."
               (commit (symbol-function 'niwa-session-durability-commit-publication-head))
               (recover (symbol-function 'niwa-session-publication--recover))
               (record (symbol-function 'niwa-session-publication--record-pending))
-              (commits 0) (nested-recoveries 0) ledger recorded
+              (commits 0) (nested-recoveries 0)
+              (recorded (plist-get (niwa-session-pending-publication session) :batches))
               armed injecting taken-over reentry batches following
               observing landing admitted final unreadable observed
               old-path old-bytes
@@ -3173,8 +3222,7 @@ undisturbed one."
                            (prog1 (apply inner arguments)
                              (when (and now (eq 'after (cadr spec)))
                                (funcall disturb))))))))
-           (setq batches (test-niwa-publication-async--pending-batches
-                          session buffer two))
+           (setq batches (test-niwa-publication-async--pending-batches session two))
            (when (or landed landed-retry)
              (setq landing t)
              (condition-case nil (niwa-session-publication-retry session) (quit nil))
@@ -3321,20 +3369,30 @@ undisturbed one."
   (test)
   :doc "every yield point x {quit, takeover, reentry} x {one, two batches} keeps the invariants"
   (let (rows reached)
-    (dolist (point (mapcar #'car test-niwa-publication-async--yield-points))
-      (dolist (injection (or (nth 4 (assq point test-niwa-publication-async--yield-points))
-                             '(quit takeover takeover-quit reentry teardown)))
-        (dolist (two (cond ((memq point '(final-clock final-read post-clock)) '(landed))
-                           ((eq point 'observed-rebind) '(landed-retry))
-                           ((eq injection 'takeover) '(nil t landed))
-                           (t '(nil t))))
-          (pcase-let ((`(,fired . ,violations)
-                       (test-niwa-publication-async--interleave point injection two)))
-            (when fired (cl-pushnew point reached))
-            (when violations
-              (push (list point injection (pcase two ('nil 'one) ('t 'two) (_ two))
-                          violations)
-                    rows))))))
+    (dolist (spec test-niwa-publication-async--yield-points)
+      (test-niwa-publication-async--fixture
+       (lambda (session buffer)
+         (let ((fixture (test-niwa-publication-async--recovery-rows session buffer))
+               (point (car spec)))
+           (dolist (injection (or (nth 4 spec) '(quit takeover takeover-quit reentry teardown)))
+             ;; Adoption skips publication.  Keep barrier as the clean landed
+             ;; control instead of repeating it at every skipped write.
+             (dolist (two (cond ((memq point '(final-clock final-read post-clock)) '(landed))
+                                ((eq point 'observed-rebind) '(landed-retry))
+                                ((and (eq injection 'takeover)
+                                      (not (memq point '(reservation artifact commit
+                                                                     committed finish))))
+                                 '(nil t landed))
+                                (t '(nil t))))
+               (pcase-let ((`(,fired . ,violations)
+                            (test-niwa-publication-async--interleave fixture point injection two)))
+                 (when fired (cl-pushnew point reached))
+                 (unless (eq fired (not (and (eq point 'barrier) (eq two 'landed))))
+                   (push (list 'unexpected-reachability fired) violations))
+                 (when violations
+                   (push (list point injection (pcase two ('nil 'one) ('t 'two) (_ two))
+                               violations)
+                         rows)))))))))
     ;; Printed whole: ERT elides nested lists.
     (should (equal "" (let ((print-level nil) (print-length nil))
                         (if rows (format "%S" rows) ""))))
