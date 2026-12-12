@@ -3,4 +3,4 @@
 ;; first 16 hex digits of the SHA-256 of native/*.c in byte order), mapping
 ;; each architecture to its module's SHA-256.
 ;; `niwa-native-install' loads a download only when it matches.
-(("92d5ae8d323bc7c2" ("aarch64" . "70681cb1cdb0df12878f2b657148b3bf7f18c8d9391f6b2fd0a6e4a439e9459f") ("x86_64" . "fc428aa241b1faf7f061d7bf2f71c61c09d7e22a474a74789ecf2e8d7ac764ff")))
+(("04c72bdb7f13a9aa" ("aarch64" . "9c9a22e7da30d6d59fc2def551411ac053d6358124105ff7b43ce70656dbba61") ("x86_64" . "172819c255b09c9909a5d17d7431e7b6d82aa926b9326429d954a125e01ea667")))
