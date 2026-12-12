@@ -3033,14 +3033,15 @@ the default set.")
           (copy-directory (file-name-concat snapshot (file-name-nondirectory path)) path t))
         (let* ((session (copy-niwa-session seed))
                (niwa--session nil) ; Hide the seed from exit queries.
-               (lease (niwa-session-lease seed))
+               (lease (niwa-session-checkpoint--copy (niwa-session-lease seed)))
                (timers (append timer-list timer-idle-list))
                (niwa-session-publication--generation-cache
                 (copy-hash-table niwa-session-publication--generation-cache))
                (niwa-session-publication--facts-cache
                 (copy-hash-table niwa-session-publication--facts-cache)))
           ;; Include checkpoint records, retaining the shared epoch symbol.
-          (setf (niwa-session-checkpoint-state session)
+          (setf (niwa-session-lease session) lease
+                (niwa-session-checkpoint-state session)
                 (copy-tree (niwa-session-checkpoint-state seed) t)
                 (niwa-session-pending-publication session)
                 (copy-tree (niwa-session-pending-publication seed) t)
@@ -3380,6 +3381,7 @@ undisturbed one."
              (dolist (two (cond ((memq point '(final-clock final-read post-clock)) '(landed))
                                 ((eq point 'observed-rebind) '(landed-retry))
                                 ((and (eq injection 'takeover)
+                                      ;; On dff7b191 these five landed rows never fired.
                                       (not (memq point '(reservation artifact commit
                                                                      committed finish))))
                                  '(nil t landed))
