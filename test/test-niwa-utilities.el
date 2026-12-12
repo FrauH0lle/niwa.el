@@ -686,6 +686,20 @@ every byte and error.  Other files are read normally."
                          (niwa-library-source-directory elc))))
       (delete-directory root t))))
 
+(niwa-deftest niwa--bounded-print
+  (:doc "prints shared and circular structure once and cuts long text")
+  (let ((shared (record 'node "leaf"))
+        (ring (list 1 2))
+        (marker "... [truncated]"))
+    ;; Printed plainly, 18 levels of sharing take megabytes.
+    (dotimes (_ 18) (setq shared (record 'node shared shared)))
+    (nconc ring ring)
+    (should (equal "(a \"b\" 3)" (niwa--bounded-print '(a "b" 3))))
+    (should (< (length (niwa--bounded-print shared)) 1000))
+    (should (string-match-p "#1#" (niwa--bounded-print ring)))
+    (should (equal (concat (make-string niwa--bounded-print-chars ?x) marker)
+                   (niwa--bounded-print (make-symbol (make-string 5000 ?x)))))))
+
 (niwa-deftest niwa--diagnostic-value
   (:doc "copies nested data and preserves diagnostic keyword normalization")
   (let ((value (list :duplicate 1 :duplicate 2 :tail)))

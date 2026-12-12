@@ -2683,6 +2683,15 @@ Return the words the hook scripts logged to ROOT's log file."
 		   (should (string-match-p "not-json"
 					   (alist-get 'callback payload)))))
 
+(niwa-deftest niwa-hooks--event-json/bounded-values
+  (:doc "a value that shares structure cannot inflate the payload")
+  (let ((shared (record 'node "leaf")))
+    ;; Printed plainly, 18 levels of sharing take megabytes.
+    (dotimes (_ 18) (setq shared (record 'node shared shared)))
+    (should (< (length (niwa-hooks--event-json
+                        (list :tool-input (list :value shared))))
+               3000))))
+
 (niwa-deftest niwa-hooks-format-context
   (:doc "escapes event names and delimiter-looking body text")
   (should

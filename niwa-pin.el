@@ -44,6 +44,12 @@
 (defvar niwa-pin-timeout 10
   "Seconds to wait for one pin helper answer.")
 
+(defvar niwa-pin-write-timeout 120
+  "Seconds to wait for a pin helper write or guarded delete.
+Such a request may read or write file contents, also across TRAMP, so it
+gets longer than `niwa-pin-timeout'.  A helper still silent then is
+stopped, so its write cannot land after the failure was reported.")
+
 (defvar niwa-pin--helpers nil
   "Alist of execution-target prefix (nil when local) to its helper process.")
 
@@ -140,15 +146,16 @@ changes the real path behind TRAMP's back.  DIRECTORY-P flushes a subtree."
 (defun niwa-pin--request (prefix request)
   "Send REQUEST to PREFIX's helper and return its answer plist.
 Signal `niwa-pin-refused' when the helper refuses or does not answer.
-A write or guarded delete waits while the helper lives because it may need
-to read or write file contents; other requests also give up after
-`niwa-pin-timeout' seconds."
+A write or guarded delete may need to read or write file contents, so it
+waits `niwa-pin-write-timeout' seconds and then stops the helper; other
+requests give up after `niwa-pin-timeout' seconds."
   (let* ((process (niwa-pin--helper prefix))
          (replies (process-get process 'niwa-pin-replies))
          (id (cl-incf niwa-pin--next-id))
-         (deadline (unless (or (equal (plist-get request :op) "write")
-                               (plist-get request :expected))
-                     (+ (float-time) niwa-pin-timeout)))
+         (slow (or (equal (plist-get request :op) "write")
+                   (plist-get request :expected)))
+         (deadline (+ (float-time)
+                      (if slow niwa-pin-write-timeout niwa-pin-timeout)))
          ;; Helper I/O must not change the coding a caller just read with.
          (last-coding-system-used last-coding-system-used)
          reply)
@@ -159,15 +166,20 @@ to read or write file contents; other requests also give up after
            process (concat (json-serialize (append (list :id id) request)) "\n"))
           (while (and (eq :awaiting (setq reply (gethash id replies)))
                       (process-live-p process)
-                      (or (null deadline) (< (float-time) deadline)))
+                      (< (float-time) deadline))
             (niwa-transport-accept-process-output process 0.05)))
       (remhash id replies))
     (cond
      ((eq reply :awaiting)
-      (signal 'niwa-pin-refused
-              (list (if (process-live-p process)
-                        "the path pin helper did not answer"
-                      "the path pin helper exited"))))
+      (let ((live (process-live-p process)))
+        (when (and slow live) (delete-process process))
+        (signal 'niwa-pin-refused
+                (list (cond
+                       ((not live) "the path pin helper exited")
+                       (slow (format "the path pin helper did not finish \
+within %s seconds and was stopped; the file may or may not have changed"
+                                     niwa-pin-write-timeout))
+                       (t "the path pin helper did not answer"))))))
      ((not (plist-get reply :ok))
       ;; A failed write also names the parent directories it could not remove.
       (signal (cond ((plist-get reply :stale) 'niwa-pin-stale)

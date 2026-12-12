@@ -1532,7 +1532,7 @@ also autosaves, and it reaches here from the same process sentinel."
    ((symbolp handler) (symbol-name handler))
    ((byte-code-function-p handler) "#<byte-code>")
    ((functionp handler) "#<function>")
-   (t (format "%S" handler))))
+   (t (niwa--bounded-print handler))))
 
 (defun niwa--safe-fsm-handler (handler)
   "Return a wrapper to run FSM HANDLER without aborting sibling handlers."

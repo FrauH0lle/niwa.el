@@ -1804,7 +1804,12 @@ EVENT labels each generated hook event block."
    (secure-hash
     'sha256
     (prin1-to-string
-     (mapcar (lambda (key) (cons key (plist-get handler key)))
+     (mapcar (lambda (key)
+               (let ((value (plist-get handler key)))
+                 ;; A closure must not print in full for every log entry.
+                 (cons key (if (or (symbolp value) (stringp value))
+                               value
+                             (niwa--bounded-print value)))))
              '(:type :source :plugin-name :function :command))))
    0 20))
 
@@ -1992,7 +1997,8 @@ record only that context was added, without duplicating the body."
    ((symbolp value)
     (symbol-name value))
    (t
-    (format "%S" value))))
+    ;; A hook payload must not grow with whatever object reached the event.
+    (niwa--bounded-print value))))
 
 (defun niwa-hooks--event-json (event-plist)
   "Return JSON string for EVENT-PLIST."
@@ -2532,7 +2538,8 @@ stable public event payload."
                  (niwa-hooks--log-entry
                   event event-plist handler 'ok :decision decision))
                 normalized))
-          (let ((reason (format "Unknown hook function: %S" fn)))
+          (let ((reason (format "Unknown hook function: %s"
+                                (niwa--bounded-print fn))))
             (niwa-hooks--log
              session
              (niwa-hooks--log-entry

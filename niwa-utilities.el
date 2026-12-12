@@ -715,6 +715,24 @@ Background work refused by a held lock neither reports nor uses up KEY."
 ;;
 ;;; Plain data
 
+(defconst niwa--bounded-print-chars 2000
+  "Most characters `niwa--bounded-print' keeps before its marker.")
+
+(defun niwa--bounded-print (value)
+  "Return VALUE printed for a log, an error or a payload, bounded in size.
+Shared and circular structure prints once, long and deep collections are
+cut, and text past `niwa--bounded-print-chars' gives way to a marker.
+Printed plainly, a closure or struct that shares structure can take
+gigabytes: each level of sharing doubles the text."
+  (let* ((print-circle t)
+         (print-length 50)
+         (print-level 8)
+         (text (prin1-to-string value)))
+    (if (> (length text) niwa--bounded-print-chars)
+        (concat (substring text 0 niwa--bounded-print-chars)
+                "... [truncated]")
+      text)))
+
 (defun niwa--diagnostic-value (value)
   "Return a disk-log-safe representation of VALUE without mutating it.
 Keep ordinary Lisp data; stringify runtime objects.  Keyword lists retain
@@ -742,7 +760,7 @@ the last value for duplicate keys and supply nil for a missing final value."
     (vconcat (mapcar #'niwa--diagnostic-value
                      (append value nil))))
    (t
-   (format "%S" value))))
+    (niwa--bounded-print value))))
 
 (defun niwa--diagnostic-entry-text (entry)
   "Return sanitized diagnostic ENTRY in its durable line format."

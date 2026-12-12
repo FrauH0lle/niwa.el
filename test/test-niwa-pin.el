@@ -381,7 +381,7 @@ for line in sys.stdin:
        (advice-add 'niwa-pin--filter :after watch)
        (unwind-protect
            (progn
-             ;; A write waits while the helper lives: the helper stays silent
+             ;; A write gets its own, longer limit: the helper stays silent
              ;; for twice the timeout, a real-clock offset the write outlasts.
              (let ((released nil) (started (float-time)))
                (setq timer (run-at-time (* 2 niwa-pin-timeout) nil
@@ -429,6 +429,22 @@ sys.stdin.readline()
                       (file-name-concat directory "out") "DATA")
                      :type 'niwa-pin-refused)
        (should (< (- (float-time) start) 3)))))
+  :doc "a write gives up at its own limit and stops the silent helper"
+  (test-niwa-pin--call-with-stub-helper
+   "import sys, time
+sys.stdin.readline()
+time.sleep(60)
+"
+   (lambda (directory)
+     (skip-unless (executable-find "python3"))
+     (let* ((niwa-pin-write-timeout 0.2)
+            (start (float-time))
+            (err (should-error (niwa-pin-write-file-atomically
+                                (file-name-concat directory "out") "DATA")
+                               :type 'niwa-pin-refused)))
+       (should (string-match-p "did not finish within 0.2 seconds" (cadr err)))
+       (should (< (- (float-time) start) 5))
+       (should-not (process-live-p (alist-get nil niwa-pin--helpers))))))
   :doc "a request reaches a helper that another live thread started"
   (test-niwa-pin--call-with-stub-helper
    "import json, sys

@@ -319,7 +319,7 @@ neutral preview.  TOOL is used only for the tool name in the message."
     (let ((name (and (consp step) (eq 'lambda (car step))
                      "<lambda>")))
       (or name "<anonymous>")))
-   (t (format "%S" step))))
+   (t (niwa--bounded-print step))))
 
 (defun niwa-pipeline--format-failure (reason)
   "Format a `fail' REASON into the `Error: REASON' tool-result string.
@@ -328,7 +328,7 @@ REASON is typically a plain string.  Falls through to `%S' for any other
 value so a misbehaving step still produces a legible error."
   (cond
    ((stringp reason) (format "Error: %s" reason))
-   (t (format "Error: %S" reason))))
+   (t (format "Error: %s" (niwa--bounded-print reason)))))
 
 (defun niwa-pipeline--copy-display-value (value)
   "Copy display VALUE, isolating mutable strings and nested vectors."
