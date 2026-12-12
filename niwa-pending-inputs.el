@@ -12,6 +12,10 @@
 ;; again: queued follow-ups first, then a turn for background work that
 ;; reported (an agent report, finished command or Monitor event), otherwise an
 ;; active Goal's continuation.
+;;
+;; Reserve an event wake before gptel transforms and recheck it at
+;; admission.  Failed startup, WAIT and settlement release only
+;; their own wake; abort cancels whichever wake is preparing.
 
 ;;; Code:
 
@@ -1482,6 +1486,34 @@ A refused wake records its gate once per change of reason."
 (defvar-local niwa-pending-inputs--event-wake-reservation nil
   "Identity of the event wake preparing a gptel request in this buffer.")
 
+(defun niwa-pending-inputs-event-wake-context-p (context)
+  "Return non-nil if CONTEXT carries an event-wake reservation."
+  (and (listp context) (plist-get context :wake-reservation) t))
+
+(defun niwa-pending-inputs-reserve-event-wake (context)
+  "Reserve CONTEXT's event wake in this buffer, replacing any held reservation.
+Return non-nil for a wake, otherwise do nothing and return nil.
+`niwa-pending-inputs--wake-for-event' refuses an already held wake."
+  (when (niwa-pending-inputs-event-wake-context-p context)
+    (setq-local niwa-pending-inputs--event-wake-reservation (plist-get context :wake-reservation))
+    t))
+
+(defun niwa-pending-inputs-release-event-wake (buffer context)
+  "Release only CONTEXT's own wake in BUFFER and return non-nil if released."
+  (when (and (niwa-pending-inputs-event-wake-context-p context) (buffer-live-p buffer))
+    (with-current-buffer buffer
+      (when (eq (plist-get context :wake-reservation) niwa-pending-inputs--event-wake-reservation)
+        (setq niwa-pending-inputs--event-wake-reservation nil)
+        t))))
+
+(defun niwa-pending-inputs-cancel-event-wake (buffer)
+  "Cancel any wake preparing in BUFFER and return non-nil if cancelled."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when niwa-pending-inputs--event-wake-reservation
+        (setq niwa-pending-inputs--event-wake-reservation nil)
+        t))))
+
 (defun niwa-pending-inputs--prune-event-wakes (session &optional initially-held)
   "Prune SESSION's wakes, excluding INITIALLY-HELD IDs from this turn.
 Return the eligible mailbox, held IDs and whether Inbox needs a retry."
@@ -1500,8 +1532,8 @@ Return the eligible mailbox, held IDs and whether Inbox needs a retry."
 
 (define-error 'niwa-stale-event-wake "Background wake is no longer eligible")
 
-(defun niwa-pending-inputs--assert-event-wake-current (context)
-  "Refuse gptel's prepared wake CONTEXT if it can no longer start a turn."
+(defun niwa-pending-inputs-assert-event-wake-current (context)
+  "Signal `niwa-stale-event-wake' if prepared CONTEXT can no longer start a turn."
   (let* ((data-buffer (current-buffer))
          (reservation (plist-get context :wake-reservation))
          (session (car reservation)) (view-buffer (cadr reservation)))

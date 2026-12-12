@@ -127,6 +127,8 @@
 (autoload 'niwa-memory-pass-schedule "niwa-memory-pass")
 
 ;; `niwa-pending-inputs'
+(autoload 'niwa-pending-inputs-assert-event-wake-current "niwa-pending-inputs")
+(autoload 'niwa-pending-inputs-release-event-wake "niwa-pending-inputs")
 (declare-function niwa-pending-inputs-cockpit-holds-p
                   "niwa-pending-inputs" (session))
 (declare-function niwa-pending-inputs-offer-event-after-turn
@@ -244,9 +246,6 @@
 
 ;; `niwa-workspace'
 (declare-function niwa-workspace "niwa-workspace" (&optional buffer))
-
-(declare-function niwa-pending-inputs--assert-event-wake-current
-                  "niwa-pending-inputs" (context))
 
 
 ;;
@@ -543,7 +542,7 @@ recovery state alone."
             (list :buffer (current-buffer) :niwa-request-id id
                   :workspace-capture capture :workspace-before before :niwa-request request)))
     (when-let* ((wake-context (plist-get options :wake-context)))
-      (niwa-pending-inputs--assert-event-wake-current wake-context)
+      (niwa-pending-inputs-assert-event-wake-current wake-context)
       (when niwa-implementation-policy--admission-preparation
         (niwa-implementation-policy-assert-preparation
          niwa-implementation-policy--admission-preparation)))
@@ -1358,22 +1357,13 @@ touch.  The buffer remains busy until this deferred chain finishes."
 (declare-function niwa-workspace-router-complete-turn "niwa-workspace-router" (fsm))
 (autoload 'niwa-workspace-router-complete-turn "niwa-workspace-router")
 
-(defvar niwa-pending-inputs--event-wake-reservation)
-
 (defun niwa--turn-release-wake-reservation (fsm)
   "Release FSM's own event-wake reservation, if it still holds it.
 Settlement reaches here from every terminal state, so a wake turn that ends
 before WAIT cannot block later wakes.  A newer reservation is left alone.
 This does not re-offer: a failing wake must not trigger itself again."
-  (when-let* ((info (niwa-engine-info fsm))
-              (context (plist-get info :context))
-              ((listp context))
-              (reservation (plist-get context :wake-reservation))
-              (buffer (plist-get info :buffer))
-              ((buffer-live-p buffer)))
-    (with-current-buffer buffer
-      (when (eq reservation niwa-pending-inputs--event-wake-reservation)
-        (setq niwa-pending-inputs--event-wake-reservation nil)))))
+  (when-let* ((info (niwa-engine-info fsm)))
+    (niwa-pending-inputs-release-event-wake (plist-get info :buffer) (plist-get info :context))))
 
 (defun niwa--complete-turn (fsm)
   "Run the canonical successful top-level turn transaction for FSM.

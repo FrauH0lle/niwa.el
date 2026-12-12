@@ -73,7 +73,8 @@
 (defvar niwa-implementation-policy--admission-preparation)
 
 ;; `niwa-pending-inputs'
-(defvar niwa-pending-inputs--event-wake-reservation)
+(autoload 'niwa-pending-inputs-event-wake-context-p "niwa-pending-inputs")
+(autoload 'niwa-pending-inputs-release-event-wake "niwa-pending-inputs")
 
 ;; `niwa-note-conversation'
 (declare-function niwa-note-conversation-setup "niwa-note-conversation" ())
@@ -856,7 +857,7 @@ alist with niwa-specific handlers added:
                                            (plist-get info :niwa-implementation-preparation)))
                                 (niwa-implementation-policy-assert-preparation preparation))
                               (let* ((context (plist-get info :context))
-                                     (wake-context (and (listp context) (plist-get context :wake-reservation) context))
+                                     (wake-context (and (niwa-pending-inputs-event-wake-context-p context) context))
                                      (adopt
                                      (lambda (request)
                                        (setf (niwa-request-fsm request) fsm)
@@ -921,14 +922,10 @@ alist with niwa-specific handlers added:
               (list (lambda (fsm)
                       (let* ((info (gptel-fsm-info fsm))
                              (context (plist-get info :context))
-                             (reservation (and (listp context) (plist-get context :wake-reservation)))
                              (buffer (plist-get info :buffer)))
                         (unwind-protect
                             (niwa-preset--guard-preparation fsm wait-handlers)
-                          (when (and reservation (buffer-live-p buffer))
-                            (with-current-buffer buffer
-                              (when (eq reservation niwa-pending-inputs--event-wake-reservation)
-                                (setq niwa-pending-inputs--event-wake-reservation nil)))))))))))
+                          (niwa-pending-inputs-release-event-wake buffer context))))))))
   handlers)
 
 

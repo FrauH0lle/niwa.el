@@ -119,7 +119,9 @@
 (autoload 'niwa-execution-target-remote-p "niwa-execution-target")
 
 ;; `niwa-pending-inputs'
-(defvar niwa-pending-inputs--event-wake-reservation)
+(autoload 'niwa-pending-inputs-cancel-event-wake "niwa-pending-inputs")
+(autoload 'niwa-pending-inputs-release-event-wake "niwa-pending-inputs")
+(autoload 'niwa-pending-inputs-reserve-event-wake "niwa-pending-inputs")
 (defvar niwa-view--pending-guest-attribution)
 (defvar niwa-view--turn-guest-attribution)
 
@@ -1045,9 +1047,7 @@ BUF defaults to the current buffer if not specified."
   (with-current-buffer (or buf (current-buffer))
     (when-let* ((chat-buffer (niwa--active-chat-buffer))
                 (_ (buffer-live-p chat-buffer)))
-      (with-current-buffer chat-buffer
-        (when (bound-and-true-p niwa-pending-inputs--event-wake-reservation)
-          (setq niwa-pending-inputs--event-wake-reservation nil)))
+      (niwa-pending-inputs-cancel-event-wake chat-buffer)
       (unwind-protect
           (progn
 	    ;; Stop the spinner in the view buffer.  Unrelated to the
@@ -1303,10 +1303,9 @@ TRIGGER identifies an automatic submission across asynchronous preparation."
    model-input
    (lambda ()
      (let* ((context (if (listp trigger) trigger (list :turn-trigger trigger)))
-            (reservation (plist-get context :wake-reservation))
-            (wake-model-context (and reservation niwa-skills--pending-request-context))
+            (reserved (niwa-pending-inputs-reserve-event-wake context))
+            (wake-model-context (and reserved niwa-skills--pending-request-context))
             submitted)
-       (when reservation (setq-local niwa-pending-inputs--event-wake-reservation reservation))
        (unwind-protect
            (prog1 (gptel-request nil :context context :stream gptel-stream
                                  :transforms gptel-prompt-transform-functions
@@ -1315,8 +1314,8 @@ TRIGGER identifies an automatic submission across asynchronous preparation."
          ;; The model transform has copied the override into the prompt buffer.
          (when (and wake-model-context (eq wake-model-context niwa-skills--pending-request-context))
            (setq-local niwa-skills--pending-request-context nil))
-         (when (and reservation (not submitted) (eq reservation niwa-pending-inputs--event-wake-reservation))
-           (setq niwa-pending-inputs--event-wake-reservation nil)))))
+         (when (and reserved (not submitted))
+           (niwa-pending-inputs-release-event-wake (current-buffer) context)))))
    nil trigger))
 
 (defun niwa--implement-plan (action-plist)
