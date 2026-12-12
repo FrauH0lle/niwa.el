@@ -291,9 +291,21 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
       (dolist (engine '(gptel acp))
         (niwa-inbox-test--start-fault cut fault engine)))))
 
+(defmacro niwa-inbox-test--with-recovery-workspace (&rest body)
+  "Run BODY in an Inbox workspace and drain publications before teardown."
+  (declare (indent 0) (debug t))
+  `(niwa-inbox-test--with-workspace
+     (unwind-protect (progn ,@body)
+       ;; Reconciliation can resume a recipient after its buffer is killed.
+       (cl-loop for (_ . buffer) in (niwa--workspace-sessions workspace)
+                for session = (buffer-local-value 'niwa--session buffer)
+                when (equal (niwa-workspace-root (niwa-session-workspace session))
+                            (niwa-workspace-root workspace))
+                do (niwa-session-publication-barrier session)))))
+
 (defun niwa-inbox-test--recovery-case (scenario engine)
   "Exercise SCENARIO through ENGINE after a durable Inbox effect."
-  (niwa-inbox-test--with-workspace
+  (niwa-inbox-test--with-recovery-workspace
     (let ((source (list t)) acks verdicts
           (thread "thread")
           (settings (niwa-workspace-inbox-connection-settings workspace connection)))
