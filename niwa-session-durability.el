@@ -1207,11 +1207,19 @@ The session and its lease directory may be deleted; their parent must survive."
   (niwa-session-control-fs-physical-path
    (file-name-concat directory ".." "..")))
 
-(defun niwa-session-durability--claim-next
+(defun niwa-session-durability--claim-next (&rest args)
+  "Claim the next generation as `niwa-session-durability--claim' does.
+ARGS are its arguments.  Return only the claimed record, or nil."
+  (car (apply #'niwa-session-durability--claim args)))
+
+(defun niwa-session-durability--claim
     (directory expected buffer-name
                &optional status unsettled-mutation-p unsettled-mutation
                transfer-generation observed)
   "Claim DIRECTORY's next generation after EXPECTED for BUFFER-NAME.
+Return (RECORD . NAMES) on success and nil otherwise.  NAMES is the listing
+of DIRECTORY the claim program took after its activation, or nil when that
+listing failed.
 
 The candidate fences older writers as soon as its exclusive generation file
 appears.  It becomes active only if EXPECTED remained byte-for-byte unchanged;
@@ -1221,8 +1229,7 @@ UNSETTLED-MUTATION instead of preserving EXPECTED's value.
 TRANSFER-GENERATION explicitly opens that request round; otherwise a
 same-owner successor preserves EXPECTED's round.  OBSERVED is a lease
 observation the caller already took of DIRECTORY, which replaces this
-function's own.  A successful claim program also lists DIRECTORY after its
-activation; that listing is recorded in OBSERVED as `:claimed-names'."
+function's own."
   (let* ((status (or status 'active))
          (lock-directory (niwa-session-durability--lease-lock-directory directory))
          ;; One observation answers the clock and the known generations.
@@ -1303,13 +1310,11 @@ activation; that listing is recorded in OBSERVED as `:claimed-names'."
                             (list :op 'delete-file :path path :optional t))
                           older)
                   (list (list :op 'list-directory :path directory :optional t)))))
-         (note-listing
+         (listed
           (lambda (results)
             (let ((listing (car (last results))))
-              (setq observed
-                    (plist-put observed :claimed-names
-                               (and (eq 'ok (plist-get listing :status))
-                                    (plist-get listing :value)))))))
+              (and (eq 'ok (plist-get listing :status))
+                   (plist-get listing :value)))))
          (abort
           (lambda ()
             (setq candidate (plist-put candidate :status 'aborted))
@@ -1357,8 +1362,7 @@ activation; that listing is recorded in OBSERVED as `:claimed-names'."
            (t
             (niwa-session-control-fs-program-value (nth 0 settled))
             (niwa-session-control-fs-program-value (nth 1 settled))
-            (funcall note-listing settled)
-            candidate)))
+            (cons candidate (funcall listed settled)))))
       ;; The fencing create and the predecessor reads are one program: the
       ;; create is first, so a lost race skips the reads.
       (let* ((results
@@ -1384,8 +1388,7 @@ activation; that listing is recorded in OBSERVED as `:claimed-names'."
                           (funcall settle) lock-directory)))
             (niwa-session-control-fs-program-value (car settled))
             (niwa-session-control-fs-program-value (cadr settled))
-            (funcall note-listing settled))
-          candidate)
+            (cons candidate (funcall listed settled))))
          (t (funcall abort)))))))
 
 (defun niwa-session-durability--owned-lease-record-p
@@ -1452,11 +1455,15 @@ refuses expired foreign leases and any acquisition that needs confirmation."
          (existing (niwa-session-durability--strict-lease-head
                     directory
                     (niwa-session-durability--observed-names observed)))
+         ;; The listing a first claim took after its activation, if any.
+         (claimed-names nil)
          (lease
           (cond
            ((null existing)
-            (niwa-session-durability--claim-next
-             directory nil buffer-name nil nil nil nil observed))
+            (let ((claim (niwa-session-durability--claim
+                          directory nil buffer-name nil nil nil nil observed)))
+              (setq claimed-names (cdr claim))
+              (car claim)))
            ((not (niwa-session-durability-valid-lease-p existing))
             (error "Invalid portable session lease: %s" directory))
            ((and (equal niwa-session-durability--client-id
@@ -1567,7 +1574,7 @@ refuses expired foreign leases and any acquisition that needs confirmation."
     ;; A claim's own trailing listing proves its record is still the head
     ;; when nothing newer is listed; otherwise the head is read.
     (let* ((current (or (niwa-session-durability--observed-head
-                         lease (plist-get observed :claimed-names))
+                         lease claimed-names)
                         (niwa-session-durability--strict-lease-head directory)))
            (current-now (niwa-session-durability-target-time directory))
            (owned
