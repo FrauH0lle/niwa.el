@@ -41,7 +41,7 @@
               (should (= 3 (plist-get (car events) :output-tokens)))
               (should (equal (plist-get (car events) :call-id)
                              (plist-get (cadr events) :call-id)))))
-        ;; The refused launch leaves its sessionless spool registered.
+        ;; Remove after fixing “Remote edited-file reminders lose their diff”.
         (niwa-execution-teardown-all)
         (unless installed (niwa-telemetry-usage-uninstall))))))
 

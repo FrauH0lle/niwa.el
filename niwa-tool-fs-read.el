@@ -80,6 +80,7 @@ hands its errors here.")
     niwa-tool-fs-read--cleanups
     niwa-tool-fs-read--resource-address
     niwa-tool-fs-read--local-media-copy
+    niwa-tool-fs-read--scratch-directory
     niwa--session
     temporary-file-directory
     default-directory)
@@ -91,7 +92,8 @@ BODY receives the continuation that settles the Read with a result.  An
 error BODY signals before its first helper propagates to the caller; one
 raised in a helper continuation settles the Read as an error result.
 Either way the Read's temporary media copies are released."
-  (let* ((niwa-tool-fs-read--synchronous nil)
+  (let* ((caller (mapcar #'symbol-value niwa-tool-fs-read--continuation-variables))
+         (niwa-tool-fs-read--synchronous nil)
          (cleanups (list nil))
          (settled nil)
          (release (lambda ()
@@ -102,7 +104,9 @@ Either way the Read's temporary media copies are released."
                    (unless settled
                      (setq settled t)
                      (funcall release)
-                     (funcall deliver value))))
+                     ;; Delivery can resume the provider inside a local converter callback.
+                     (cl-progv niwa-tool-fs-read--continuation-variables caller
+                       (funcall deliver value)))))
          (niwa-tool-fs-read--cleanups cleanups)
          (niwa-tool-fs-read--fail
           (lambda (err)

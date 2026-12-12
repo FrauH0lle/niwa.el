@@ -38,10 +38,14 @@ RUN takes the arguments of `niwa-execution-run-helper'."
 (defun test-niwa-tool-fs-read--settle (body)
   "Run Read BODY, which takes a continuation, and return its settled result.
 An error result is signalled, as a Read that failed before waiting does."
-  (let (settled)
-    (niwa-tool-fs-read--run body (lambda (value) (setq settled (list value))))
+  (let ((session niwa--session) (directory default-directory) settled)
+    (niwa-tool-fs-read--run
+     body (lambda (value) (setq settled (list value niwa--session default-directory))))
     (with-timeout (30 (ert-fail "Read never settled"))
       (while (not settled) (accept-process-output nil 0.02)))
+    ;; Delivery can dispatch the next provider before the media helper returns.
+    (should (eq session (nth 1 settled)))
+    (should (equal directory (nth 2 settled)))
     (let ((value (car settled)))
       (if (and (listp value) (eq 'error (plist-get value :status)))
           (error "%s" (string-remove-prefix "Error: " (plist-get value :result)))
