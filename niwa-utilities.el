@@ -377,14 +377,16 @@ that inhibit quitting, and the helper's own settlement needs that loop."
         (when start-error (settle (list :error start-error)))
         cancel))))
 
-(defun niwa--diff-label (side filepath)
-  "Return the unified-diff label for SIDE of FILEPATH.
-SIDE is \"a\" or \"b\".  Those prefixes are a git-patch convention for a
-repository-relative path; prepending one to an absolute path spells it
-`a//home/user/file', so an absolute FILEPATH is labelled as itself."
-  (if (file-name-absolute-p filepath)
-      filepath
-    (concat side "/" filepath)))
+(defun niwa--diff-label-argument (side filepath content labels-real)
+  "Return the diff label option for SIDE of FILEPATH with CONTENT.
+Use the real label even for empty content when LABELS-REAL is non-nil."
+  ;; Keep display text inside the option: only the two snapshot operands
+  ;; name files on the helper's target, even when FILEPATH is remote.
+  (concat "--label="
+          (cond ((and (not labels-real) (string-empty-p (or content "")))
+                 "/dev/null")
+                ((file-name-absolute-p filepath) filepath)
+                (t (concat side "/" filepath)))))
 
 (defun niwa-generate-diff
     (original modified filepath callback &optional labels-real settlement)
@@ -425,15 +427,9 @@ must finish even after its producer request was cancelled."
                 error))
      "niwa-diff"
      (list "diff" "-u"
-           "--label" (if (or labels-real
-                             (and original (not (string-empty-p original))))
-                         (niwa--diff-label "a" filepath)
-                       "/dev/null")
-           "--label" (if (or labels-real
-                             (and modified (not (string-empty-p modified))))
-                         (niwa--diff-label "b" filepath)
-                       "/dev/null")
-           orig-file mod-file)
+           (niwa--diff-label-argument "a" filepath original labels-real)
+           (niwa--diff-label-argument "b" filepath modified labels-real)
+           "--" orig-file mod-file)
      (list orig-file mod-file) nil nil settlement)))
 
 

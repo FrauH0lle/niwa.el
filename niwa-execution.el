@@ -656,7 +656,7 @@ SCOPE overrides SESSION's diagnostic ownership for sessionless helpers."
            :token (gensym "execution-process-")
            :workdir workdir))
          (state (niwa-execution--state-for-session session))
-         child)
+         child started)
     (setq
      child
      (niwa-execution-process-create
@@ -685,10 +685,17 @@ SCOPE overrides SESSION's diagnostic ownership for sessionless helpers."
     (setf (niwa-execution--record-child record) child)
     (puthash (niwa-execution--record-token record) record
              (niwa-execution--state-records state))
-    (and (niwa-execution-process-start
-          child :name name :command command :coding 'no-conversion
-          :timeout timeout)
-         child)))
+    (unwind-protect
+        (setq started
+              (niwa-execution-process-start
+               child :name name :command command :coding 'no-conversion
+               :timeout timeout))
+      ;; A rejected argv can signal before terminal settlement.  A launch
+      ;; that settled inline already removed its record before the callback.
+      (when (and (not started)
+                 (gethash (niwa-execution--record-token record)
+                          (niwa-execution--state-records state)))
+        (niwa-execution--cleanup-record record)))))
 
 
 ;;

@@ -19,20 +19,25 @@
   (niwa-retry-test--with-http (list niwa-retry-test--success)
     (let ((niwa-telemetry-enabled t)
           (installed (advice-member-p #'niwa-telemetry-usage--dispatch 'gptel--handle-wait))
-          continued)
+          (find-executable (symbol-function 'executable-find))
+          failure)
       (unwind-protect
           (progn
             (niwa-telemetry-usage-install)
             (with-current-buffer data-buf
-              ;; The local helper rejects a remote label synchronously.  As in
-              ;; edited-file preparation, send even when the diff is unavailable.
-              (niwa-generate-diff
-               "old\n" "new\r\n" "/niwamock:trial:/meeting.ics"
-               (lambda (_diff _error)
-                 (setq continued t)
-                 (gptel--fsm-transition fsm))))
+              ;; A missing diff resumes the provider inline, before the
+              ;; helper returns.  Keep curl available for the real request.
+              (cl-letf (((symbol-function 'executable-find)
+                         (lambda (name &optional remote)
+                           (unless (equal name "diff")
+                             (funcall find-executable name remote)))))
+                (niwa-generate-diff
+                 "old\n" "new\r\n" "/niwamock:trial:/meeting.ics"
+                 (lambda (_diff err)
+                   (setq failure err)
+                   (gptel--fsm-transition fsm)))))
+            (should (eq 'file-missing (car failure)))
             (niwa-retry-test--drain-native)
-            (should continued)
             (should (= 1 finished))
             (should (= 3 (plist-get (plist-get (gptel-fsm-info fsm) :tokens) :output)))
             (let ((events (seq-filter (lambda (e) (eq (plist-get e :event) 'provider-call))
@@ -41,8 +46,6 @@
               (should (= 3 (plist-get (car events) :output-tokens)))
               (should (equal (plist-get (car events) :call-id)
                              (plist-get (cadr events) :call-id)))))
-        ;; Remove after fixing “Remote edited-file reminders lose their diff”.
-        (niwa-execution-teardown-all)
         (unless installed (niwa-telemetry-usage-uninstall))))))
 
 (niwa-deftest niwa-gptel-retry-dispatch ()

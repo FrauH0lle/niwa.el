@@ -5,7 +5,10 @@
 ;;; Code:
 
 (require 'saveplace)
+(require 'niwa-execution)
 (require 'niwa-execution-target)
+(require 'niwa-file-state)
+(require 'niwa-reminders)
 (require 'niwa-session-control-fs)
 (require 'niwa-structs)
 (require 'niwa-tool-render-data)
@@ -2037,6 +2040,26 @@ CAPTURE, when non-nil, is called with the stub's arguments."
     (should (= 1 (length settled)))
     (should (equal '(error "No helper") (nth 2 (car settled)))))
 
+  :doc "rejects a foreign file operand without leaving a record or spool"
+  (let* ((root (make-temp-file "niwa-rejected-" t))
+         (temporary-file-directory (file-name-as-directory root))
+         (niwa-execution--orphan-state (niwa-execution--new-state))
+         (foreign "/niwamock:trial:/meeting.ics"))
+    (unwind-protect
+        ;; After `--', even a literal `--label' is a file operand.
+        (dolist (command (list (list "diff" "-u" (concat "--label=" foreign)
+                                     "--" foreign "/dev/null")
+                               (list "diff" "-u" "--" "--label" foreign)))
+          (let (errors)
+            (niwa-start-helper-capturing-output
+             (lambda (_exit _output err) (push err errors))
+             "niwa-diff" command (list foreign) nil nil)
+            (should (equal '(niwa-execution-target-error) (mapcar #'car errors)))
+            (should (hash-table-empty-p
+                     (niwa-execution--state-records niwa-execution--orphan-state)))
+            (should-not (directory-files root nil directory-files-no-dot-files-regexp))))
+      (delete-directory root t)))
+
   :doc "settles with an error when the helper's owner is torn down"
   (let (settled)
     (cl-letf (((symbol-function 'niwa-execution-start-helper)
@@ -2085,6 +2108,32 @@ CAPTURE, when non-nil, is called with the stub's arguments."
     (should (string-match-p "^\\+c$" (car settled)))
     (should (equal '("") (test-niwa-utilities--diff "same\n" "same\n" "file.txt"))))
 
+  :doc "carries both remote labels and the changed lines into the edited-file reminder"
+  (niwa-test--with-local-shell-tramp '("trial")
+    (let* ((root (format "/niwamock:trial:%s" default-directory))
+           (file (file-name-concat root "meeting.ics"))
+           (local (file-local-name file))
+           (session (niwa-skills-test--make-session "remote" root))
+           (cache (niwa-workspace-file-cache (niwa-session-workspace session))))
+      (should (niwa-execution-target-remote-p (niwa-session-execution-target session)))
+      (niwa-session-add-reminder session (niwa-reminders-make-edited-file))
+      (with-temp-file local (insert "old\n"))
+      (niwa-file-cache-put cache (niwa-file-state-from-file file))
+      (with-temp-file local (insert "updated\n"))
+      (set-file-times local (time-add (current-time) 2))
+      (with-temp-buffer
+        (setq-local niwa--session session)
+        (let ((fsm (gptel-make-fsm :info (list :buffer (current-buffer)))) batch)
+          (niwa-reminders-prepare-edited-files
+           fsm (lambda (owner) (setq batch (niwa-reminders-collect owner))))
+          (with-timeout (10 (ert-fail "Diff never settled"))
+            (while (not batch) (accept-process-output nil 0.02)))
+          (let* ((entry (car (plist-get batch :entries)))
+                 (body (plist-get entry :body)))
+            (should (eq 'edited-file (plist-get entry :type)))
+            (should (string-search (format "--- %s\n+++ %s\n" file file) body))
+            (should (string-search "\n-old\n+updated\n" body)))))))
+
   :doc "reports a failed helper as an error and removes its spools"
   (let (spools)
     (cl-letf (((symbol-function 'niwa-execution-start-helper)
@@ -2104,17 +2153,18 @@ CAPTURE, when non-nil, is called with the stub's arguments."
   (dolist (case '(("src/file.el" "a/src/file.el" "b/src/file.el")
                   ("/home/user/file.el" "/home/user/file.el"
                    "/home/user/file.el")))
-    (let (captured)
-      (cl-letf (((symbol-function 'niwa-execution-start-helper)
-                 (test-niwa-utilities--stub-helper
-                  '(:exit-code 1 :output "unified diff")
-                  (lambda (args) (setq captured args)))))
-        (test-niwa-utilities--diff "old" "new" (car case)))
-      (let ((command (nth 1 captured)))
-        (should (equal (list "diff" "-u"
-                             "--label" (nth 1 case)
-                             "--label" (nth 2 case))
-                       (seq-take command 6))))))
+    (let ((settled (test-niwa-utilities--diff "old" "new" (car case))))
+      (should-not (cdr settled))
+      (should (string-prefix-p (format "--- %s\n+++ %s\n" (nth 1 case) (nth 2 case))
+                               (car settled)))))
+
+  :doc "labels empty snapshots as /dev/null unless real labels are requested"
+  (should (string-prefix-p "--- /dev/null\n+++ b/new\n"
+                           (car (test-niwa-utilities--diff nil "added" "new"))))
+  (should (string-prefix-p "--- a/old\n+++ /dev/null\n"
+                           (car (test-niwa-utilities--diff "removed" "" "old"))))
+  (should (string-prefix-p "--- a/new\n+++ b/new\n"
+                           (car (test-niwa-utilities--diff "" "added" "new" t))))
 
   :doc "spools Unicode and literal cache bytes without asking for a coding system"
   (let* ((old "Old \u03bb \u2192\n")
