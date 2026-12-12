@@ -2737,6 +2737,28 @@ Return the words the hook scripts logged to ROOT's log file."
      '(:source plugin :plugin-name "ponytail" :function inject)
      '(:additional-context ("a" "b") :system-message "active")))))
 
+(niwa-deftest niwa-hooks-stop-reason (:quiet t)
+  ,test
+  (test)
+  :doc "only explicit stops return a reason, independent of permission"
+  (dolist (row '((nil nil)
+                 ((:stop-reason "ignored") nil)
+                 ((:continue t) nil)
+                 ((:continue t :stop-reason "ignored") nil)
+                 ((:continue nil) "fallback")
+                 ((:continue nil :stop-reason "halt") "halt")
+                 ((:permission-decision deny) nil)
+                 ((:continue nil :system-message "info"
+                   :permission-reason "denied") "fallback")))
+    (let* ((niwa-pre-tool-use-functions (list (lambda (_) (car row))))
+           (decision (niwa-hooks-test--await
+                      (lambda (done)
+                        (niwa-hooks-run-event 'PreToolUse nil done)))))
+      (should (equal decision (car row)))
+      (should (equal (niwa-hooks-stop-reason decision "fallback") (cadr row)))))
+  :doc "malformed input cannot stop a turn"
+  (should-not (niwa-hooks-stop-reason '(bad nil :continue nil) "fallback")))
+
 (niwa-deftest niwa-hooks-merge-decisions
 		 (:doc "merges contexts and keeps restrictive permission and stop precedence")
 		 (progn

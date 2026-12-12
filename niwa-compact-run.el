@@ -75,6 +75,7 @@
                   "niwa-hooks"
                   (event event-plist callback
                          &optional session workspace request invocation))
+(declare-function niwa-hooks-stop-reason "niwa-hooks" (decision fallback))
 
 ;; `niwa-journal-capture'
 (declare-function niwa-journal-capture-checkpoint "niwa-journal-capture" (session buffer))
@@ -424,12 +425,9 @@ rather than escaping, because the caller may be an asynchronous hook."
             :transcript-path (plist-get target :transcript-path))
            (lambda (decision)
              (unless (niwa-compact-run--state-settled state)
-               (if (and (plist-member decision :continue)
-                        (not (plist-get decision :continue)))
-                   (niwa-compact-run--finish
-                    state
-                    (or (plist-get decision :stop-reason)
-                        "PreCompact hook stopped compaction"))
+               (if-let* ((reason (niwa-hooks-stop-reason
+                                  decision "PreCompact hook stopped compaction")))
+                   (niwa-compact-run--finish state reason)
                  (let* ((context
                          (niwa-hooks-additional-context-string
                           decision 'PreCompact))

@@ -136,6 +136,7 @@
                   "niwa-hooks"
                   (event event-plist callback
                          &optional session workspace request invocation))
+(declare-function niwa-hooks-stop-reason "niwa-hooks" (decision fallback))
 (autoload 'niwa-hooks-context-audit-records "niwa-hooks")
 (autoload 'niwa-hooks-context-entries "niwa-hooks")
 (autoload 'niwa-hooks-decision-reason "niwa-hooks")
@@ -832,9 +833,9 @@ blocked transition."
          (prompt-context
           (niwa-hooks-context-entries
            prompt-decision 'UserPromptSubmit)))
-    (when (and (plist-member prompt-decision :continue)
-               (not (plist-get prompt-decision :continue))
-               on-hook-context)
+    (when (and on-hook-context
+               (niwa-hooks-stop-reason
+                prompt-decision "UserPromptSubmit hook stopped agent task"))
       (funcall on-hook-context
                (append pending-hook-context prompt-context)))
     (niwa-agent-runtime--prepared-turn
@@ -843,14 +844,11 @@ blocked transition."
 (defun niwa-agent-runtime--prepared-turn
     (prompt start-decision prompt-decision pending-hook-context)
   "Build one final agent task from PROMPT and its hook decisions."
-  (when (and (plist-member start-decision :continue)
-             (not (plist-get start-decision :continue)))
-    (error "%s" (or (plist-get start-decision :stop-reason)
-                    "SubagentStart hook stopped sub-agent")))
-  (when (and (plist-member prompt-decision :continue)
-             (not (plist-get prompt-decision :continue)))
-    (error "%s" (or (plist-get prompt-decision :stop-reason)
-                    "UserPromptSubmit hook stopped agent task")))
+  (when-let* ((reason (or (niwa-hooks-stop-reason
+                           start-decision "SubagentStart hook stopped sub-agent")
+                          (niwa-hooks-stop-reason
+                           prompt-decision "UserPromptSubmit hook stopped agent task"))))
+    (error "%s" reason))
   (when-let* ((msg (plist-get prompt-decision :system-message)))
     (message "niwa: %s" msg))
   (let* ((submitted
@@ -913,11 +911,10 @@ plist carrying either `:turn' and `:start-hook-audits' or `:error'."
                          (niwa-hooks-context-audit-records
                           start-decision 'SubagentStart
                           'subagent-context t))
-                   (when (and (plist-member start-decision :continue)
-                              (not (plist-get start-decision :continue)))
-                     (error "%s"
-                            (or (plist-get start-decision :stop-reason)
-                                "SubagentStart hook stopped sub-agent")))
+                   (when-let* ((reason (niwa-hooks-stop-reason
+                                        start-decision
+                                        "SubagentStart hook stopped sub-agent")))
+                     (error "%s" reason))
                    (niwa-hooks-run-event
                     'UserPromptSubmit
                     (niwa-hooks-event-plist

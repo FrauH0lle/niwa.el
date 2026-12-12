@@ -75,6 +75,7 @@
                          scoped-rules))
 (declare-function niwa-hooks-sanitize-final-decision
                   "niwa-hooks" (event decision &optional scope))
+(declare-function niwa-hooks-stop-reason "niwa-hooks" (decision fallback))
 (autoload 'niwa-hooks-additional-context-string "niwa-hooks")
 (autoload 'niwa-hooks-decision-reason "niwa-hooks")
 (autoload 'niwa-hooks-event-plist "niwa-hooks")
@@ -858,11 +859,9 @@ sanitized `UserPromptExpansion' hook decision."
            (setq decision
                  (niwa-hooks-sanitize-final-decision
                   'UserPromptExpansion decision scope))
-           (if (and (plist-member decision :continue)
-                    (not (plist-get decision :continue)))
-               (fail 'hook-blocked
-                     (or (plist-get decision :stop-reason)
-                         "UserPromptExpansion hook stopped skill"))
+           (if-let* ((reason (niwa-hooks-stop-reason
+                              decision "UserPromptExpansion hook stopped skill")))
+               (fail 'hook-blocked reason)
              (niwa-skills--display-event
               scope display-callback `(:event done :skill ,skill-name))
              (funcall finish

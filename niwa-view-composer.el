@@ -88,6 +88,7 @@
 			 workspace request invocation))
 (declare-function niwa-hooks-sanitize-final-decision
                   "niwa-hooks" (event decision &optional scope))
+(declare-function niwa-hooks-stop-reason "niwa-hooks" (decision fallback))
 (autoload 'niwa-hooks-event-plist "niwa-hooks")
 
 ;; `niwa-implementation-policy'
@@ -2435,18 +2436,16 @@ input."
                      (setq decision
                            (niwa-hooks-sanitize-final-decision
                             'UserPromptSubmit decision scope))
-                     (cond
-                      ((and (plist-member decision :continue)
-                            (not (plist-get decision :continue)))
+                     (pcase (niwa-hooks-stop-reason decision "no reason provided")
+                      ((and reason (pred identity))
                        (niwa-prompt-submission-cancel submission)
                        (niwa-hooks-record-session-context
                         session decision 'UserPromptSubmit)
                        (when blocked-callback
                          (funcall blocked-callback))
-                       (niwa-diagnostic-message (niwa-diagnostic-scope session) "prompt blocked by hook: %s"
-                                (or (plist-get decision :stop-reason)
-                                    "no reason provided")))
-                      (t
+                       (niwa-diagnostic-message (niwa-diagnostic-scope session)
+                                                "prompt blocked by hook: %s" reason))
+                      (_
                        (when-let* ((msg (plist-get decision :system-message)))
                          (message "niwa: %s" msg))
                        (let* ((submitted

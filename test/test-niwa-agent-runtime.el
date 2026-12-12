@@ -747,6 +747,7 @@
                     (cl-incf submit-count)
                     (if (= submit-count 1)
                         '(:continue nil
+                          :system-message "info" :permission-reason "denied"
                           :additional-context ("carry this context"))
                       '(:updated-input "Rewritten accepted task"
                         :additional-context ("current context")))))))
@@ -761,15 +762,18 @@
                     (setf (niwa-agent-invocation-runtime-fsm invocation)
                           'provider-fsm)
                     'provider-fsm)))
-              (should-error
-               (niwa-agent-runtime-dispatch
-                nil "Continue" "Blocked task"
-                :path "/root/explore"
-                :frozen-configuration configuration
-                :retained-id "explorer--test"
-                :retained-buffer agent-buffer
-                :retained-transcript "agents/explorer.chat.org"
-                :on-hook-context (lambda (entries) (setq pending entries))))
+              (should
+               (equal
+                (should-error
+                 (niwa-agent-runtime-dispatch
+                  nil "Continue" "Blocked task"
+                  :path "/root/explore"
+                  :frozen-configuration configuration
+                  :retained-id "explorer--test"
+                  :retained-buffer agent-buffer
+                  :retained-transcript "agents/explorer.chat.org"
+                  :on-hook-context (lambda (entries) (setq pending entries))))
+                '(error "UserPromptSubmit hook stopped agent task")))
               (should (= 2 (length (niwa-session-recovery-issues session))))
               (with-current-buffer agent-buffer
                 (should-not (string-match-p "Blocked task" (buffer-string))))

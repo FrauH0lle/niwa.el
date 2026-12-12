@@ -1464,6 +1464,18 @@ boundary stays defensive at one owner."
                (format "Could not parse hook JSON: %s"
                        (error-message-string err))))))))
 
+(defun niwa-hooks--stop-p (decision)
+  "Return non-nil if sanitized DECISION explicitly stops processing."
+  (and (plist-member decision :continue)
+       (not (plist-get decision :continue))))
+
+(defun niwa-hooks-stop-reason (decision fallback)
+  "Return DECISION's stop reason or FALLBACK, nil unless it stops.
+FALLBACK must be a string.  A permission denial alone is not a stop."
+  (let ((decision (niwa-hooks--safe-decision decision)))
+    (when (niwa-hooks--stop-p decision)
+      (or (plist-get decision :stop-reason) fallback))))
+
 (defun niwa-hooks-merge-decisions (base next)
   "Merge hook decision NEXT into BASE and return the new decision."
   (let ((base (copy-sequence
@@ -1473,8 +1485,7 @@ boundary stays defensive at one owner."
       ;; Any handler's stop wins, as in Claude Code: a later
       ;; `continue: true' must not cancel it.
       (when (and (plist-member next :continue)
-                 (not (and (plist-member base :continue)
-                           (not (plist-get base :continue)))))
+                 (not (niwa-hooks--stop-p base)))
         (setq base (plist-put base :continue (plist-get next :continue))))
       (dolist (key '(:stop-reason :system-message :permission-reason
 				  :updated-input :updated-result))
@@ -1498,8 +1509,7 @@ boundary stays defensive at one owner."
     (or (and (memq event '(UserPromptSubmit UserPromptExpansion
                                             PreToolUse
                                             PreCompact SubagentStart))
-             (plist-member decision :continue)
-             (not (plist-get decision :continue)))
+             (niwa-hooks--stop-p decision))
         (and (eq event 'PreToolUse)
              (eq (plist-get decision :permission-decision) 'deny)))))
 
@@ -1837,8 +1847,7 @@ Return a release token, or nil when LEASE no longer applies."
 (defun niwa-hooks--decision-blocking-p (decision)
   "Return non-nil when DECISION blocks the triggering operation."
   (let ((decision (niwa-hooks--safe-decision decision)))
-    (or (and (plist-member decision :continue)
-             (not (plist-get decision :continue)))
+    (or (niwa-hooks--stop-p decision)
         (eq (plist-get decision :permission-decision) 'deny))))
 
 (defun niwa-hooks-decision-reason (decision)

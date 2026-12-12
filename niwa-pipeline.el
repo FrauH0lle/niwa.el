@@ -986,21 +986,14 @@ permission or handler work begins."
    (when-let* ((reason (niwa-hooks-decision-reason decision)))
      (list :reason reason))))
 
-(defun niwa-pipeline--hook-stop-p (decision)
-  "Return non-nil when hook DECISION asks to stop processing."
-  (and (plist-member decision :continue)
-       (not (plist-get decision :continue))))
-
 (defun niwa-pipeline--stop-turn-for-hook (context event decision)
   "End CONTEXT's turn at its tool boundary for EVENT's stopping DECISION.
 A root turn also pauses its active Goal, whose continuation would otherwise
 restart the stopped work."
-  (when-let* ((fsm (plist-get context :engine))
+  (when-let* ((stop (niwa-hooks-stop-reason decision "no reason given"))
+              (fsm (plist-get context :engine))
               ((niwa-turn-end-at-boundary fsm 'hook-stop)))
-    (let ((reason (format "%s hook stopped the turn: %s"
-                          event
-                          (or (plist-get decision :stop-reason)
-                              "no reason given"))))
+    (let ((reason (format "%s hook stopped the turn: %s" event stop)))
       (unless (plist-get context :invocation)
         (setf (niwa-engine-info fsm)
               (plist-put (niwa-engine-info fsm) :niwa-hook-stop-reason reason))
@@ -1026,7 +1019,7 @@ but it cannot grant authority."
      'PreToolUse
      (niwa-hooks-tool-event-plist 'PreToolUse context)
      (lambda (decision)
-       (let ((stopped-p (niwa-pipeline--hook-stop-p decision))
+       (let ((stopped-p (niwa-hooks-stop-reason decision "no reason given"))
              (denied-p
               (eq (plist-get decision :permission-decision) 'deny)))
          (cond
@@ -1586,8 +1579,7 @@ explicit `:updated-result' changes the model-visible tool result."
      (lambda (decision)
        (let ((context (niwa-hooks-record-tool-context
                        context decision event)))
-         (when (niwa-pipeline--hook-stop-p decision)
-           (niwa-pipeline--stop-turn-for-hook context event decision))
+         (niwa-pipeline--stop-turn-for-hook context event decision)
          (setq context
                (niwa-hooks-record-tool-audit
                 context
