@@ -44,7 +44,15 @@
 (defvar niwa-tb--out (file-name-as-directory (expand-file-name (niwa-tb--env "NIWA_TB_OUT"))))
 (make-directory niwa-tb--out t)
 
+(defconst niwa-tb--provider-file
+  (expand-file-name (niwa-tb--env "NIWA_TB_PROVIDER")))
+(unless (and (file-regular-p niwa-tb--provider-file)
+             (file-readable-p niwa-tb--provider-file))
+  (error "NIWA_TB_PROVIDER is missing or unreadable: %s" niwa-tb--provider-file))
+
 ;; Shared agents roots resolve through HOME independently of `niwa-user-dir'.
+;; Only batch Emacs and its children change home.  Harbor and run-niwa.sh
+;; keep the host Docker config; TRAMP's client wrapper supplies DOCKER_HOST.
 (defconst niwa-tb--home
   (make-temp-file (file-name-concat niwa-tb--out "home-") t))
 (setenv "HOME" niwa-tb--home)
@@ -84,7 +92,7 @@
   "Reject user configuration outside the fresh trial home."
   (when niwa-journal-enabled
     (error "Journal enabled for Terminal-Bench"))
-  (let ((roots (append (list niwa-user-dir user-emacs-directory (niwa-plugins-dir))
+  (let ((roots (append (list niwa-user-dir (niwa-plugins-dir))
                        niwa-plugin-extra-roots)))
     ;; Relative memory and skill roots belong to the task workspace.
     (dolist (dir (append niwa-memory-dirs niwa-skill-dirs))
@@ -196,11 +204,10 @@ headers of the configured setup, including niwa's session routing."
 
 (defun niwa-tb--run ()
   "Run the trial and return the exit status."
-  (let* ((config-file (niwa-tb--env "NIWA_TB_PROVIDER"))
-         (config (prog1 (with-temp-buffer
-                          (insert-file-contents config-file)
+  (let* ((config (prog1 (with-temp-buffer
+                          (insert-file-contents niwa-tb--provider-file)
                           (read (current-buffer)))
-                   (delete-file config-file)))
+                   (delete-file niwa-tb--provider-file)))
          (backend (niwa-tb--backend config))
          (model (niwa-tb--env "NIWA_TB_MODEL"))
          (effort (intern (niwa-tb--env "NIWA_TB_EFFORT" "high")))
