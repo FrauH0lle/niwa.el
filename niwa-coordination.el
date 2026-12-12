@@ -8,6 +8,9 @@
 ;; directly.  Nothing of the requester's transcript, identity or credentials
 ;; is copied: the task receives the assignment text only.
 ;;
+;; `niwa-coordination-launch-resolved-task' lets the Router replay a saved
+;; launch without resolving it again or reaching into private task setup.
+;;
 ;; Bodies live in one place, the recipient's durable root mailbox: a REQUEST
 ;; for the task, a REPORT for the requester, each committed by
 ;; `niwa-agent-control-enqueue-session-mail' under a stable id (`request:ID',

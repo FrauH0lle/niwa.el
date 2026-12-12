@@ -814,6 +814,22 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                     (observer (niwa-workspace-inbox--resolve-session workspace id))
                     (task (cdr (niwa-coordination-launch-task workspace "Later task" nil))))
                (niwa-inbox-test--take-router chat engine 1)
+               ;; Lose the chat ID between Router authorization and subscriber validation.
+               (let* ((before (record))
+                      (lead (niwa-workspace-inbox-router-lead workspace before))
+                      (file (niwa-coordination--file workspace))
+                      (backup (concat file ".held")))
+                 (should (niwa-workspace-router-authorized-p chat (cons connection thread)))
+                 (rename-file file backup)
+                 (unwind-protect
+                     (progn
+                       (should-error (niwa-coordination-workspace-chat-id workspace) :type 'file-error)
+                       (let ((err (should-error (niwa-workspace-inbox-route-to-observers
+                                                 workspace before lead (list id)) :type 'user-error)))
+                         (should (equal (error-message-string err)
+                                        "Choose a writable root session in this workspace and execution target")))
+                       (should (equal before (record))))
+                   (rename-file backup file)))
                (should (niwa-workspace-router-subscribe chat (cons connection thread) id))
                (should-not (niwa-workspace-inbox-route workspace connection thread))
                ;; The chosen session gets the lead the Router chat already read.

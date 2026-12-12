@@ -4,6 +4,12 @@
 ;; The local Inbox store owns one revisioned record per source thread.
 ;; Live offers supply facts; mailbox copies are not admission.  Reconcile
 ;; derives effects from current records and claim is the only uptake gate.
+;;
+;; The Router uses `niwa-workspace-inbox-router-lead',
+;; `niwa-workspace-inbox-bounded-event' and
+;; `niwa-workspace-inbox-router-lead-current-p' to project and verify mail
+;; without reading private offer state.  `niwa-workspace-inbox-assignment-revocation'
+;; keeps the decision about whether a route still holds with the thread record.
 
 ;;; Code:
 
@@ -1511,6 +1517,7 @@ Return the committed record or nil if the offer changed."
 (defun niwa-workspace-inbox-route-to-observers (workspace thread lead ids &optional seen)
   "Subscribe IDS to THREAD's offered LEAD in WORKSPACE without a task.
 SEEN lists subscribers who read this revision.  Return nil on a stale offer."
+  ;; Only the owner chat can route, so its target is the caller's target.
   (let ((target (niwa-workspace-inbox--chat-target workspace)))
     (dolist (id ids) (niwa-workspace-inbox--prepare-observer workspace id target)))
   (niwa-workspace-inbox--decide-route workspace thread lead nil nil ids seen))
