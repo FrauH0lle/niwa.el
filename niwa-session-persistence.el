@@ -204,7 +204,6 @@
 (autoload 'niwa-session-publication-submit "niwa-session-publication")
 (autoload 'niwa-session-publication-publish "niwa-session-publication")
 (autoload 'niwa-session-publication-read "niwa-session-publication")
-(defvar niwa-session-publication--reported)
 
 ;; `niwa-session-recovery'
 (defvar niwa-session-recovery--mutation-cache)
@@ -855,23 +854,22 @@ cleared on the next successful save.  Surfaced by
 `niwa-session-persistence-header-segment' so the user has a
 visible cue in addition to the `display-warning'.")
 
-(defun niwa-session-persistence--note-autosave-failure (buffer err &optional scope)
+(defun niwa-session-persistence--note-autosave-failure
+    (buffer err &optional scope session before)
   "Mark BUFFER's auto-save failed with ERR and warn using captured SCOPE.
 A refusal because publication is already pending only keeps the mark:
 recording that publication warned with its cause, and every later save
-meets the same refusal.  So does the failure this synchronous autosave just
-retained as pending, which `niwa-session-publication--reported' names: the
-publication re-signals the very error it recorded.  Other failures still
-warn, even with the same text or data."
+meets the same refusal.  For synchronous saves compare SESSION's pending
+record with BEFORE to recognize a newly retained quit."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (setq-local niwa-session--save-failed t)
       (force-mode-line-update)))
   (unless (or (eq 'niwa-session-publication-pending (car-safe err))
-              (when-let* ((reported (car-safe (bound-and-true-p
-                                               niwa-session-publication--reported))))
-                (and (eq (car reported) (car-safe err))
-                     (eq (cdr reported) (cdr-safe err)))))
+              (and (eq 'quit (car-safe err)) session
+                   (let ((pending (niwa-session-pending-publication session)))
+                     (and (not (eq pending before))
+                          (eq 'quit (car-safe (plist-get pending :error)))))))
     (niwa-diagnostic-warning (or scope (niwa-diagnostic-scope buffer))
      'niwa
      (format "Could not auto-save %s: %s"
@@ -914,8 +912,8 @@ deferred save runs with its own."
                          buffer err scope))
                       token))
         (let ((inhibit-quit t)
-              ;; Which failure the publication below already reported.
-              (niwa-session-publication--reported (list nil)))
+              (session niwa--session)
+              (before (niwa-session-pending-publication niwa--session)))
           (condition-case err
               (let* ((agent niwa--agent-invocation)
                      (portable (niwa-session-codec-portable-authority-p
@@ -952,7 +950,7 @@ deferred save runs with its own."
                 (force-mode-line-update)
                 saved)
             ((error quit)
-             (niwa-session-persistence--note-autosave-failure buffer err scope)
+             (niwa-session-persistence--note-autosave-failure buffer err scope session before)
              nil)))))))))
 
 (defvar niwa-session-persistence--autosaves (make-hash-table :test #'eq)

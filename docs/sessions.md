@@ -2127,7 +2127,10 @@ save. It clears the buffer's modified flag only if its character-change tick
 still matches the frozen bytes; model output or user edits during publication
 remain modified for the next checkpoint. A definitive pre-head checkpoint
 failure retains the frozen batch as pending publication before reporting the
-save-failed cue. Further checkpoints do not blindly retry it: retry, explicit
+save-failed cue. When publication retains work for recovery, it warns once per
+batch and cause and signals `niwa-session-publication-pending` for errors; a
+retained quit still propagates as `quit`.
+Further checkpoints do not blindly retry it: retry, explicit
 or from mutation admission, or abandonment resolves recovery first. Retry installs the frozen candidate
 without repeating the failed acknowledgement. Unlike failed mailbox delivery,
 checkpoint recovery does not discard its frozen bytes. Explicit manual saves,

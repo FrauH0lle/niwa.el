@@ -539,7 +539,9 @@
               (should-error
                (niwa-compact-target--agent-apply
                 target "## Goal\n- Continue" nil nil nil)
-               :type 'file-error))
+               :type 'niwa-session-publication-pending)
+              (should (eq 'file-error
+                          (car (plist-get (niwa-session-pending-publication session) :error)))))
           (set-file-modes directory #o700))
         (should (equal original-live (buffer-string)))
         (should (equal original-canonical

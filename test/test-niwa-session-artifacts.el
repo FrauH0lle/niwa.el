@@ -3954,9 +3954,9 @@ rotation never saves through a rebound temporary visited filename or prompts"
                           (should-error
                            (niwa-session-artifacts-publish-sidecar-state
                             session buffer)
-                           :type 'file-error)
-                          (should
-                           (niwa-session-pending-publication session)))
+                           :type 'niwa-session-publication-pending)
+                          (let ((pending (niwa-session-pending-publication session)))
+                            (should (eq 'file-error (car (plist-get pending :error))))))
                       (mapc (lambda (path) (set-file-modes path #o700))
                             directories))
                     (should

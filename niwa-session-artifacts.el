@@ -191,7 +191,8 @@
 (declare-function niwa-session-publication-barrier "niwa-session-publication" (session &optional token))
 (declare-function niwa-session-publication-committed-p "niwa-session-publication" (session artifacts))
 (declare-function niwa-session-publication-defer "niwa-session-publication" (session preparation &optional failure token))
-(declare-function niwa-session-publication-discard-rolled-back "niwa-session-publication" (session))
+(declare-function niwa-session-publication-discard-rolled-back
+                  "niwa-session-publication" (session &optional failure))
 (declare-function niwa-session-publication-logical-path-p "niwa-session-publication" (path))
 (declare-function niwa-session-publication-prune-committed "niwa-session-publication" (session artifacts))
 (declare-function niwa-session-publication-publish "niwa-session-publication" (session artifacts &optional require-commit prepared token))
@@ -3218,7 +3219,7 @@ CLEAR also closes the current chat and rearms automatic naming."
                     old-segment)
                    (goto-char (min old-point (point-max)))
                    (set-buffer-modified-p old-modified-p)
-                   (niwa-session-publication-discard-rolled-back session))))
+                   (niwa-session-publication-discard-rolled-back session err))))
                (signal (car err) (cdr err))))
           (let ((inhibit-quit t))
             (when (and clear committed)

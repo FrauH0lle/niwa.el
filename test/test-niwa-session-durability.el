@@ -2375,10 +2375,11 @@ holder identity is recorded by an owner lease acquired before the call."
               (should-error
                (niwa-session-publication-publish
                 session (list (list :path target :content "critical")))
-               :type 'file-error))
+               :type 'niwa-session-publication-pending))
             (let* ((pending (niwa-session-pending-publication session))
                    (batch (car (plist-get pending :batches)))
                    (recovery (plist-get batch :directory)))
+              (should (eq 'file-error (car (plist-get pending :error))))
               (should (file-directory-p recovery))
               (niwa-test--with-captured-diagnostics nil
                 (niwa-session-durability-lease-release
@@ -3891,10 +3892,11 @@ holder identity is recorded by an owner lease acquired before the call."
                     (list :path second :content "second")
                     (list :path sidecar :content "sidecar"
                           :commit-marker t)))
-             :type 'file-error))
+             :type 'niwa-session-publication-pending))
           (let* ((pending (niwa-session-pending-publication session))
                  (batch (car (plist-get pending :batches)))
                  (recovery (plist-get batch :directory)))
+            (should (eq 'file-error (car (plist-get pending :error))))
             (should (file-directory-p recovery))
             (should-error
              (niwa-session-artifacts-assert-mutation-authority session)
@@ -3940,10 +3942,11 @@ holder identity is recorded by an owner lease acquired before the call."
             (should-error
              (niwa-session-publication-publish
               session (list (list :path target :content "state")))
-             :type 'file-error))
+             :type 'niwa-session-publication-pending))
           (let* ((pending (niwa-session-pending-publication session))
                  (recovery
                   (plist-get (car (plist-get pending :batches)) :directory)))
+            (should (eq 'file-error (car (plist-get pending :error))))
             (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
               (niwa-test--with-captured-diagnostics nil
                 (should
@@ -4474,10 +4477,12 @@ holder identity is recorded by an owner lease acquired before the call."
                 (should-error
                  (niwa-session-artifacts-publish-agent-terminal-state
                   invocation)
-                 :type 'file-error))))
+                 :type 'niwa-session-publication-pending))))
           (let* ((pending (niwa-session-pending-publication session))
                  (batches (plist-get pending :batches))
                  (artifacts (plist-get (car batches) :artifacts)))
+            (should (equal '(file-error "Injected agent generation failure")
+                           (plist-get pending :error)))
             (should (= 1 (length batches)))
             (should
              (equal (list transcript sidecar)

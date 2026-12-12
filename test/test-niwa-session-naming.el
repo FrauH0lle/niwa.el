@@ -334,6 +334,20 @@ Each call is a plist of :backend, :model, :effort, :prompt, :callback,
     (niwa-session-naming-consider session "Fix this")
     (should-not niwa-session-naming--cancel)))
 
+(defun test-niwa-session-naming--check-rollback (session reason operation)
+  "Check OPERATION reports discarded work after SESSION's failure with REASON."
+  (let ((discard (symbol-function 'niwa-session-publication-discard-rolled-back))
+        cause)
+    (cl-letf (((symbol-function 'niwa-session-publication-discard-rolled-back)
+               (lambda (owner &rest args)
+                 (setq cause (plist-get (niwa-session-pending-publication owner) :error))
+                 (apply discard owner args))))
+      (let ((err (should-error (funcall operation) :type 'user-error)))
+        (should (equal (list 'file-error reason) cause))
+        (should-not (niwa-session-pending-publication session))
+        (should (equal (format "Operation failed; pending changes discarded: %S" reason)
+                       (error-message-string err)))))))
+
 (niwa-deftest niwa-session-naming-clear (:quiet t)
   ,test (test)
   :doc "clear preserves the title across resume and names the latest segment from new input"
@@ -452,7 +466,8 @@ Each call is a plist of :backend, :model, :effort, :prompt, :callback,
                  (lambda (_artifact)
                    (setq injected t)
                    (signal 'file-error '("Injected sidecar publication failure")))))
-        (should-error (niwa-cmd--clear nil) :type 'file-error))
+        (test-niwa-session-naming--check-rollback
+         session "Injected sidecar publication failure" (lambda () (niwa-cmd--clear nil))))
       (should injected)
       (should (equal head (plist-get (niwa-session-publication session) :head)))
       (should (= 1 (niwa-session-current-segment session)))
@@ -941,9 +956,9 @@ Each call is a plist of :backend, :model, :effort, :prompt, :callback,
                             (ignore artifact publish-artifact)
                             (signal 'file-error
                                     '("Injected Rename publication failure")))))
-                      (should-error
-                       (niwa-session-naming-rename session buffer "renamed")
-                       :type 'file-error))
+                      (test-niwa-session-naming--check-rollback
+                       session "Injected Rename publication failure"
+                       (lambda () (niwa-session-naming-rename session buffer "renamed"))))
                     (should (file-directory-p session-dir))
                     (should-not (file-directory-p new-save-path))
                     (should (equal session-dir

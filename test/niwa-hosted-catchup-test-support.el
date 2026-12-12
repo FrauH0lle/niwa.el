@@ -91,10 +91,15 @@ Uses the repository's NIWA_TEST_SSH_ROOT/NIWA_TEST_SSH_CONFIG contract."
                   (should (string-search "after" (buffer-string)))
                   (should buffer-read-only)
                   ;; Precise refusal: the follower's lease is not renewable.
-                  (should (equal '(user-error "Portable session lease could not be renewed for publication")
-                                 (should-error (niwa-session-publication-publish
-                                                niwa--session
-                                                (list (list :path segment :content "forged\n"))))))
+                  (let ((reason "Portable session lease could not be renewed for publication"))
+                    (should (equal (list 'niwa-session-publication-pending reason)
+                                   (should-error (niwa-session-publication-publish
+                                                  niwa--session
+                                                  (list (list :path segment :content "forged\n")))
+                                                 :type 'user-error)))
+                    (should (equal (list 'user-error reason)
+                                   (plist-get (niwa-session-pending-publication niwa--session)
+                                              :error))))
                   (let ((head (niwa-session-durability-lease-head
                                (niwa-session-durability--lease-path session-dir))))
                     (should (equal owner-id (plist-get head :client-id)))

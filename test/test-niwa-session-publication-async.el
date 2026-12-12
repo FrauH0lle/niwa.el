@@ -2870,11 +2870,45 @@ checkpoint candidate onto the marker.  Return the acknowledgements."
          (should (eq t (funcall publish)))
          (should (file-exists-p path)))))))
 
+(niwa-deftest niwa-session-publication-publish/retained-failure (:quiet t)
+  ,test
+  (test)
+  :doc "admission, reservation and commit retain the cause and signal one pending refusal"
+  (dolist (point '(niwa-session-durability-lease-owned-p
+                   niwa-session-durability-call-with-reserved-lease
+                   niwa-session-durability-commit-publication-head))
+    (test-niwa-publication-async--fixture
+     (lambda (session buffer)
+       (let ((artifacts (test-niwa-publication-async--transcript-artifacts
+                         session buffer "segment-9.chat.org" "checkpoint"))
+             (cause (list "Injected publication failure")))
+         (cl-letf (((symbol-function point)
+                    (lambda (&rest _) (signal 'error cause))))
+           (let ((err (should-error (niwa-session-publication-publish session artifacts)
+                                    :type 'niwa-session-publication-pending)))
+             (should (equal (cdr err) cause))
+             (should (equal (plist-get (niwa-session-pending-publication session) :error)
+                            (cons 'error cause)))))
+         (niwa-session-publication-clear-transient session)))))
+  :doc "a retained commit quit still reaches the synchronous caller as quit"
+  (test-niwa-publication-async--fixture
+   (lambda (session buffer)
+     (cl-letf (((symbol-function 'niwa-session-durability-commit-publication-head)
+                (lambda (&rest _) (signal 'quit nil))))
+       (should (condition-case nil
+                   (niwa-session-publication-publish
+                    session (test-niwa-publication-async--transcript-artifacts
+                             session buffer "segment-9.chat.org" "checkpoint"))
+                 (quit t)
+                 (:success nil)))
+       (should (equal '(quit) (plist-get (niwa-session-pending-publication session) :error))))
+     (niwa-session-publication-clear-transient session))))
+
 (niwa-deftest niwa-session-persistence-autosave-buffer/retained-failure (:quiet t)
   ,test
   (test)
   :doc "#6 a synchronous autosave whose failure was retained warns once, from either entry point"
-  (dolist (case '((autosave pending) (fallback pending) (autosave unrelated)))
+  (dolist (case '((autosave pending) (fallback pending) (autosave quit) (autosave unrelated)))
     (test-niwa-publication-async--fixture
      (lambda (session buffer)
        (let ((critical 0) (autosave 0))
@@ -2888,7 +2922,9 @@ checkpoint candidate onto the marker.  Return the acknowledgements."
                             ((string-prefix-p "Could not auto-save" message)
                              (cl-incf autosave)))))
                    ((symbol-function 'niwa-session-durability-commit-publication-head)
-                    (lambda (&rest _) (error "Injected head failure")))
+                    (lambda (&rest _)
+                      (if (eq 'quit (cadr case)) (signal 'quit nil)
+                        (error "Injected head failure"))))
                    ((symbol-function 'niwa-session-artifacts-save)
                     (if (eq 'unrelated (cadr case))
                         (lambda (&rest _) (error "Unrelated save failure"))
@@ -2900,10 +2936,14 @@ checkpoint candidate onto the marker.  Return the acknowledgements."
              (niwa-session-persistence-autosave-buffer buffer)))
          (should (buffer-local-value 'niwa-session--save-failed buffer))
          ;; Control: a failure nobody retained still warns, exactly once.
-         (should (equal (if (eq 'pending (cadr case)) '(1 0) '(0 1))
+         (should (equal (if (eq 'unrelated (cadr case)) '(0 1) '(1 0))
                         (list critical autosave)))
-         (should (eq (eq 'pending (cadr case))
-                     (and (niwa-session-pending-publication session) t)))
+         (should (equal (pcase (cadr case)
+                          ('pending '(error "Injected head failure"))
+                          ('quit '(quit)))
+                        (plist-get (niwa-session-pending-publication session) :error)))
+         (when (eq 'unrelated (cadr case))
+           (should-not (niwa-session-pending-publication session)))
          (niwa-session-publication-clear-transient session)))))
   :doc "r5 #6 another failure with the retained failure's text still warns"
   (test-niwa-publication-async--fixture

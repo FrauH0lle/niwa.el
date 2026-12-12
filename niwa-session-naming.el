@@ -41,7 +41,7 @@
 
 ;; `niwa-session-publication'
 (declare-function niwa-session-publication-discard-rolled-back
-                  "niwa-session-publication" (session))
+                  "niwa-session-publication" (session &optional failure))
 
 ;; `niwa-telemetry'
 (autoload 'niwa-telemetry-record "niwa-telemetry")
@@ -117,7 +117,7 @@ Either kind resolves a retained naming-failure notice."
                                         (intern (plist-get notice :category))
                                         (plist-get notice :message) nil))
              (when (niwa-session-codec-portable-authority-p session)
-               (niwa-session-publication-discard-rolled-back session))
+               (niwa-session-publication-discard-rolled-back session err))
              (signal (car err) (cdr err)))
          (setq failure err))))
     (with-current-buffer buffer

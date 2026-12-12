@@ -574,13 +574,15 @@ and its segment path."
                                                   :content (niwa-session-artifacts-printed-value stale)))))))
                         (2 (error "Injected queued publication failure")))
                       (apply write-generation args))))
-           (should (equal '(error "Injected queued publication failure")
+           (should (equal '(niwa-session-publication-pending
+                            "Injected queued publication failure")
                           (should-error
                            (niwa-session-publication-publish
                             session (list (list :path path :commit-marker t :checkpoint candidate
                                                 :content (niwa-session-artifacts-printed-value raw))))))))
          (should (= calls 2))
-         (should (niwa-session-pending-publication session))
+         (should (equal '(error "Injected queued publication failure")
+                        (plist-get (niwa-session-pending-publication session) :error)))
          ;; The first commit retired this id, but the failed successor still
          ;; owns frozen bytes.  Its suppression proof must survive until retry.
          (should-not (niwa-session-checkpoint-release-proofs session))
@@ -1038,13 +1040,16 @@ and its segment path."
                   (lambda (&rest _) (cl-incf commits) t)))
          (should
           (equal
-           '(error "Checkpoint candidate belongs to a different owner epoch")
+           '(niwa-session-publication-pending
+             "Checkpoint candidate belongs to a different owner epoch")
            (should-error
             (niwa-session-publication-publish
              session
              (list (list :path (file-name-concat session-dir "session.meta.eld")
                          :commit-marker t :checkpoint candidate
                          :content (niwa-session-artifacts-printed-value raw))))))))
+       (should (equal '(error "Checkpoint candidate belongs to a different owner epoch")
+                      (plist-get (niwa-session-pending-publication session) :error)))
        (should (zerop commits))
        (should (equal head (plist-get (niwa-session-publication session) :head)))
        (niwa-session-publication-clear-transient session)))))

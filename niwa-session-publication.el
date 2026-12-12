@@ -371,11 +371,7 @@ ABANDONED explicitly discards recovery instead of retaining a failed checkpoint.
                                 (niwa-session-publication-uncommitted-batches session)
                                 (list retained)))))
                 (setf (niwa-session-publication-uncommitted-batches session) nil)
-                (niwa-session-publication--record-pending session recovery err)
-                ;; Recording warned already: consumers see the typed refusal,
-                ;; whose data keeps the cause, and need not warn again.
-                (setq err (list 'niwa-session-publication-pending
-                                (error-message-string err)))))
+                (setq err (niwa-session-publication--retain-failure session recovery err t))))
             ;; Arbitrary producer callbacks inherit no transaction observations
             ;; or explicit preparation ownership token.
             (unwind-protect
@@ -1010,11 +1006,6 @@ cost a process start inside every committing publication."
                 (file-error nil)))))
       (niwa-session-publication--delete-batch batch))))
 
-(defvar niwa-session-publication--reported nil
-  "A cell a synchronous caller binds to learn which failure was reported.
-Recording pending publication sets its car to the error it retained, which
-the recording already reported; nil outside such a caller.")
-
 (defun niwa-session-publication--record-pending (session batches err)
   "Retain BATCHES as SESSION recovery after publication error ERR.
 Warn once per retained batch and cause: each batch keeps the set of causes
@@ -1022,31 +1013,39 @@ already reported until it is consumed, so a retry of the same BATCHES that
 fails with any cause seen before reports nothing new, while another cause or
 newly retained work still warns.  After control loss nothing is retained:
 `niwa-session-control-transfer-taken-over' discards unpublished work for
-good, so BATCHES are deleted instead.  A retained ERR is noted in
-`niwa-session-publication--reported'."
+good, so BATCHES are deleted instead.  Return the retained reason or nil."
   (if (niwa-session-publication--takeover-error session)
-      (niwa-session-publication--delete-batches batches)
-   (let ((reason (error-message-string err)))
-    (when (consp niwa-session-publication--reported)
-      (setcar niwa-session-publication--reported err))
-    (setf (niwa-session-pending-publication session)
-          (list :batches batches
-                :failed-at (format-time-string "%FT%T%z")
-                :reason reason
-                :error err))
-    (when (or (null batches)
-              (cl-notevery (lambda (batch) (member reason (plist-get batch :reported)))
-                           batches))
-      (dolist (batch batches)
-        (plist-put batch :reported (cons reason (plist-get batch :reported))))
-      (niwa-diagnostic-warning (niwa-diagnostic-scope session)
-       'niwa
-       (format
-        (concat "Critical session publication failed: %s. "
-                "The completed work is retained locally; retry or explicitly "
-                "abandon recovery before starting another turn.")
-        reason)
-       :error)))))
+      (progn (niwa-session-publication--delete-batches batches) nil)
+    (let ((reason (error-message-string err)))
+      (setf (niwa-session-pending-publication session)
+            (list :batches batches
+                  :failed-at (format-time-string "%FT%T%z")
+                  :reason reason
+                  :error err))
+      (when (or (null batches)
+                (cl-notevery (lambda (batch) (member reason (plist-get batch :reported)))
+                             batches))
+        (dolist (batch batches)
+          (plist-put batch :reported (cons reason (plist-get batch :reported))))
+        (niwa-diagnostic-warning (niwa-diagnostic-scope session)
+         'niwa
+         (format
+          (concat "Critical session publication failed: %s. "
+                  "The completed work is retained locally; retry or explicitly "
+                  "abandon recovery before starting another turn.")
+          reason)
+         :error))
+      reason)))
+
+(defun niwa-session-publication--retain-failure (session batches err &optional async)
+  "Retain SESSION's BATCHES and return the condition to propagate for ERR.
+Only an ASYNC acknowledgement reports a retained quit as pending;
+synchronous callers must still receive the quit itself."
+  (if (eq (car err) 'niwa-session-publication-pending) err
+    (let ((reason (niwa-session-publication--record-pending session batches err)))
+      (if (and reason (or async (not (eq (car err) 'quit))))
+          (list 'niwa-session-publication-pending reason)
+        err))))
 
 
 (defun niwa-session-publication--current-session ()
@@ -2580,7 +2579,7 @@ as the reservation that opens a publication does."
          (setf (niwa-session-publication-uncommitted-batches session) nil
                (niwa-session-publication-queue session) nil)
          (when recovery
-           (niwa-session-publication--record-pending session recovery err)))
+           (setq err (niwa-session-publication--retain-failure session recovery err))))
        (signal (car err) (cdr err))))))
 
 (defun niwa-session-publication--publish-critical-batches (session batches &optional token)
@@ -2638,8 +2637,8 @@ as the reservation that opens a publication does."
                        nil
                        (niwa-session-publication-queue session) nil)
                  (when recovery
-                   (niwa-session-publication--record-pending
-                    session recovery err)))))
+                   (setq err (niwa-session-publication--retain-failure
+                              session recovery err))))))
            (signal (car err) (cdr err))))
         (plist-get outcome :result))
     (niwa-session-checkpoint-release-proofs session)))
@@ -2729,8 +2728,8 @@ REQUIRE-COMMIT is its commit requirement."
              (if (or committed-p
                      (not (niwa-session-publication--batch-live-p batch)))
                  (niwa-session-publication--delete-batch batch)
-               (niwa-session-publication--record-pending
-                session (list batch) err)))
+               (setq err (niwa-session-publication--retain-failure
+                          session (list batch) err))))
            (if (and committed-p require-commit)
                (progn
                  (niwa-diagnostic-warning (niwa-diagnostic-scope session)
@@ -2990,14 +2989,21 @@ SCOPE captures diagnostic ownership before recovery work starts."
        :warning)
       t)))
 
-(defun niwa-session-publication-discard-rolled-back (session)
+(define-error 'niwa-session-publication-rolled-back
+  "Operation failed; pending changes discarded" 'user-error)
+
+(defun niwa-session-publication-discard-rolled-back (session &optional failure)
   "Discard SESSION recovery after its caller fully rolled back an operation.
 
 The operation must have started without pending publication and restored all
 pre-operation session and project state.  This function touches no target
-state or publication head."
-  (niwa-session-publication-clear-transient session)
-  (niwa-session-recovery-refresh-session-buffers session)
+state or publication head.  If FAILURE reports the discarded publication,
+signal its cause with rollback advice instead of suggesting a retry."
+  (let ((pending (niwa-session-pending-publication session)))
+    (niwa-session-publication-clear-transient session)
+    (niwa-session-recovery-refresh-session-buffers session)
+    (when (and pending (eq (car-safe failure) 'niwa-session-publication-pending))
+      (signal 'niwa-session-publication-rolled-back (list (plist-get pending :reason)))))
   t)
 
 (defun niwa-session-publication-status (session)

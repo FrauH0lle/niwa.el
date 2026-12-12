@@ -139,7 +139,8 @@
 ;; `niwa-session-publication'
 (declare-function niwa-session-publication--files-sha256
                   "niwa-session-publication" (paths))
-(declare-function niwa-session-publication-discard-rolled-back "niwa-session-publication" (session))
+(declare-function niwa-session-publication-discard-rolled-back
+                  "niwa-session-publication" (session &optional failure))
 (declare-function niwa-session-publication-generation-summaries
                   "niwa-session-publication" (session-dir &optional limit))
 (declare-function niwa-session-publication-head-facts
