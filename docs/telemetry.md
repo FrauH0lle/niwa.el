@@ -260,9 +260,14 @@ cancellation releases the fence and leaves the machine retryable.
   a child process. A closure is
   labelled `closure:` plus the function it calls, preferring a `niwa-`
   one: that names what it does, not where it was created. One that calls
-  only primitives is named `anonymous`. Each settled request adds an `event-loop-lag-summary`
+  only primitives is named `anonymous`. Work deferred through
+  `niwa-transport-schedule-idle` or a transport retry is named after its
+  trampoline and the deferred work, such as
+  `niwa-transport--idle-attempt>closure:niwa-journal-capture-seal-and-schedule`.
+  `:active-turns` is the session's number of active agent turns, absent for
+  memory-pass windows. Each settled request adds an `event-loop-lag-summary`
   with the counts above 200, 500 and 1000 ms, the maximum, and how many had
-  input pending. Wait time the CPU profiler cannot see, such as a blocking
+  input pending, and `:active-turns` at settlement. Wait time the CPU profiler cannot see, such as a blocking
   remote command, shows up here;
 - `memory-sample` at most every five minutes from the same heartbeat, into
   one watched session: the process's resident memory `:rss-kb`, `:buffers`

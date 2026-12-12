@@ -616,6 +616,14 @@ Return non-nil when work was accepted; disabled transport drops late work."
 (defvar niwa-transport--background-resume-at 0
   "Earliest client time for the next scheduled background opportunity.")
 
+(defun niwa-transport--idle-attempt (attempt _thunk)
+  "Call ATTEMPT, which runs _THUNK inline when its transport is idle."
+  (funcall attempt))
+
+;; The attempt runs THUNK inline, so lag telemetry names THUNK: a stall here
+;; otherwise reads `closure:niwa-transport-run-when-idle' for every caller.
+(put 'niwa-transport--idle-attempt 'niwa-telemetry-delegate 1)
+
 (defun niwa-transport-schedule-idle (table key tag path thunk)
   "Run THUNK once for KEY after the current command, when PATH's transport is idle.
 TABLE maps KEY to its pending timer until THUNK starts or the work is
@@ -647,7 +655,8 @@ running as one batch."
                (unless (niwa-transport-run-when-idle
                         (list tag key) path #'run #'forget)
                  (forget)))))
-        (setq timer (niwa-transport-run-at-time 0 #'attempt))
+        (setq timer (niwa-transport-run-at-time
+                     0 #'niwa-transport--idle-attempt #'attempt thunk))
         (puthash key timer table)
         timer))))
 

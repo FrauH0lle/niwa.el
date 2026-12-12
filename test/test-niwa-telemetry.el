@@ -7,6 +7,7 @@
 ;;; Code:
 
 (require 'gptel)
+(require 'niwa-agent-control)
 (require 'niwa-session-diagnostics)
 (require 'niwa-agents)
 (require 'niwa-native)
@@ -454,6 +455,7 @@
     (unwind-protect
         (progn
           (niwa-telemetry-record session 'request-start :request-id "request-2")
+          (setf (niwa-session-agent-reservations session) (list 'first 'second))
           (dolist (delay '(0.3 0.7 1.5 0.05))
             (setq niwa-telemetry--lag-due (- (float-time) delay)
                   niwa-telemetry--lag-gc (cons (- gcs-done 3) (- gc-elapsed 0.25))
@@ -476,8 +478,10 @@
             (should (= 250 (plist-get (car lags) :gc-ms)))
             (should (= 2 (plist-get (car lags) :timer-gc-count)))
             (should (= 400 (plist-get (car lags) :timer-gc-ms)))
+            (should (= 2 (plist-get (car lags) :active-turns)))
             (should-not (plist-get (car lags) :dropped-keys))
             (should (equal "request-2" (plist-get summary :request-id)))
+            (should (= 2 (plist-get summary :active-turns)))
             (should (= 3 (plist-get summary :over-200-ms)))
             (should (= 2 (plist-get summary :over-500-ms)))
             (should (= 1 (plist-get summary :over-1000-ms)))
@@ -736,7 +740,17 @@
     (should (equal "niwa-transport--retry>closure:niwa-telemetry-flush"
                    (niwa-telemetry--lag-function-name
                     'niwa-transport--retry
-                    (list (timer-create) '(execution-delivery 1) nil thunk nil))))))
+                    (list (timer-create) '(execution-delivery 1) nil thunk nil)))))
+  :doc "names idle-scheduled work by its thunk, not by the transport check"
+  (let ((niwa-transport--enabled-p t)
+        (table (make-hash-table :test #'equal)))
+    (unwind-protect
+        (should (equal "niwa-transport--idle-attempt>closure:niwa-telemetry-flush"
+                       (niwa-telemetry--lag-callback-name
+                        (niwa-transport-schedule-idle
+                         table 'key 'telemetry-test default-directory
+                         (eval '(lambda () (niwa-telemetry-flush nil)) t)))))
+      (niwa-transport-cancel-idle table 'telemetry-test))))
 
 ;; `niwa-telemetry-measure' records nothing for a batch Emacs's lag
 ;; windows unless a test installs one; these install theirs directly.

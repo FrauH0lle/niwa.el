@@ -23,6 +23,9 @@
 (defvar gptel-log-level)
 (defvar gptel-version)
 
+;; `niwa-agent-control'
+(declare-function niwa-agent-control--active-count "niwa-agent-control" (session))
+
 ;; `niwa-agents'
 (declare-function niwa-agent-invocation-p "niwa-agents" (cl-x))
 (declare-function niwa-agent-invocation-parent-session
@@ -142,7 +145,7 @@ profile file larger and cost a little more per sample."
 (defconst niwa-telemetry--allowed-keys
   '(:adapter-exit-code :adapter-signal :queued-handover :resend :since-end-turn-ms
     :since-send-ms
-    :abort-plan-approval :active-work-paused :admitted :allocated-kb
+    :abort-plan-approval :active-turns :active-work-paused :admitted :allocated-kb
     :application-duration-ms :application-recovery-round-trip-ms :artifact-count
     :agent-id :agent-path :agent-type :aggressive :artifacts-directory
     :artifacts-local :attempt-generation :backend :baseline-marker-position
@@ -992,6 +995,11 @@ other windows with the wrong background."
   (advice-remove 'niwa-transport-call-as-remote-operation
                  #'niwa-telemetry--lag-time-remote))
 
+(defun niwa-telemetry--active-turns (owner)
+  "Return OWNER's active agent turns when OWNER is a session, else nil."
+  (and (niwa-session-p owner) (fboundp 'niwa-agent-control--active-count)
+       (niwa-agent-control--active-count owner)))
+
 (defun niwa-telemetry--lag-request (session event request-id)
   "Open or close SESSION's lag window for request EVENT with REQUEST-ID."
   (pcase event
@@ -1010,7 +1018,8 @@ other windows with the wrong background."
             :over-500-ms (or (plist-get counts :over-500-ms) 0)
             :over-1000-ms (or (plist-get counts :over-1000-ms) 0)
             :max-ms (or (plist-get counts :max-ms) 0)
-            :input-pending (or (plist-get counts :input-pending) 0)))
+            :input-pending (or (plist-get counts :input-pending) 0)
+            :active-turns (niwa-telemetry--active-turns session)))
          (setf (alist-get session niwa-telemetry--lag-windows nil nil #'eq)
                (list :request-id (plist-get window :request-id)
                      :until (+ (float-time) niwa-telemetry--lag-tail)
@@ -1171,6 +1180,7 @@ never reports settling."
                        :delay-ms (round (* 1000 delay))
                        :input-pending input-pending
                        :settled (and (plist-get window :until) t)
+                       :active-turns (niwa-telemetry--active-turns (car entry))
                        :command-name (and (symbolp this-command) this-command
                                           (symbol-name this-command))
                        ;; Collection anywhere since the previous heartbeat:
