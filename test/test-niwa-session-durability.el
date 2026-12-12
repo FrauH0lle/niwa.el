@@ -134,6 +134,7 @@ Publication retry requires it; the fixture's placeholder never matches."
           (make-directory dir)
           (should (equal '(:head nil :now nil :owned nil)
                          (niwa-session-durability-lease-authority dir)))
+          (niwa-session-durability-assert-cleanup-safe root)
           (should (niwa-session-durability-lease-acquire root "owner"))
           (let* ((authority (niwa-session-durability-lease-authority dir))
                  (head (plist-get authority :head))
@@ -231,7 +232,8 @@ Publication retry requires it; the fixture's placeholder never matches."
           (dotimes (_ 3) (niwa-session-transfer-poll owner))
           (should (= 0 programs))
           ;; A request changes the mailbox and is seen on the next poll.
-          (let ((niwa-session-durability--client-id (make-string 64 ?b)))
+          (let ((niwa-session-durability--client-id (make-string 64 ?b))
+                (niwa-session-transfer-prompt-timeout 120))
             (should (niwa-session-control-transfer-request requester)))
           (should (eq 'requested
                       (plist-get (niwa-session-transfer-poll owner) :state)))
@@ -247,6 +249,12 @@ Publication retry requires it; the fixture's placeholder never matches."
           (should (eq 'requested
                       (plist-get (niwa-session-transfer-poll owner) :state)))
           (let ((niwa-session-durability--client-id (make-string 64 ?b)))
+            (should-error (niwa-session-transfer-decide owner 'grant)))
+          (let ((request (plist-get (niwa-session-control-transfer owner) :request))
+                (niwa-session-durability--observed-time
+                 (1+ (plist-get (niwa-session-lease owner) :expires-at))))
+            (should (< niwa-session-durability--observed-time
+                       (plist-get request :deadline)))
             (should-error (niwa-session-transfer-decide owner 'grant)))
           (setq programs 0)
           (should (eq 'grant (plist-get (niwa-session-transfer-decide owner 'grant)
