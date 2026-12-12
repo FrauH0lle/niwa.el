@@ -2972,8 +2972,10 @@ after settlement finishes and the normal delivery holds clear; it cannot steer
 the completed turn or start a new request before its history is published.
 
 An idle send whose asynchronous preparation or prompt hook finishes after
-another turn took the session is queued the same way, before its prompt
-reaches the transcript.
+another turn took the session, or while a turn is settling, is queued the same
+way, before its prompt reaches the transcript. Its `UserPromptSubmit` hook
+runs again when the follow-up is finally sent, so a hook with side effects
+fires twice and may decide differently the second time.
 
 The interaction zone shows up to three compact previews per category. Click or
 `RET` on an entry expands its input locally, with one entry open at a time.
