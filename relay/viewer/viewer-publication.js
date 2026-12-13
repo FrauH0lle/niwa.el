@@ -1,9 +1,10 @@
-/* viewer-publication.js -- exact review, approval and rejection of draft pull requests */
+/* viewer-publication.js -- exact review, approval and rejection of draft pull requests and public replies */
 'use strict';
 
 (() => {
-  // The workspace lobby's list of staged draft pull requests and the exact
-  // review dialog.  The host sends "publication-list" whenever the set
+  // The workspace lobby's list of staged draft pull requests and public
+  // reply drafts, and the exact review dialog.  The host sends
+  // "publication-list" whenever the set
   // changes, answers a view with "publication" and a decision with
   // "publication-decision".  Approving sends back the hash of the request
   // the owner was shown, so the host refuses anything that changed since.
@@ -53,12 +54,38 @@
       renderDialog();
     }
 
+    // A reply draft: the exact text, where it goes and that it will be public.
+    function renderReply(form, v, actions) {
+      form.append(el('h2', '', `Public reply: ${v.title || v.threadId || ''}`), el('p', 'sheet-note', v.disclosure));
+      section(form, 'Status', v.status, false);
+      if (v.status === 'unknown') form.append(el('p', 'sheet-note',
+        'Posting could not be confirmed. Check the thread before trying again.'));
+      section(form, 'Destination', `${v.connection}, thread ${v.threadId}`);
+      section(form, 'Exact text to post', v.text);
+      if (review.error) {
+        const error = el('p', 'sheet-note', review.error);
+        error.setAttribute('role', 'alert');
+        form.append(error);
+      }
+      if (v.open && review.canDecide) {
+        if (v.canPost) button(actions, 'Approve and post this reply publicly', 'btn',
+                              () => decide('approve'), review.busy);
+        else form.append(el('p', 'sheet-note', 'This reply cannot be posted now. You can reject it.'));
+        button(actions, 'Reject', 'btn danger', () => decide('reject'), review.busy);
+      } else if (v.open) {
+        form.append(el('p', 'sheet-note', 'Approval needs the host owner link. You can read the exact reply here.'));
+      }
+    }
+
     function renderDialog() {
       if (!review) { dialog?.remove(); dialog = null; return; }
       const v = review.view;
+      const reply = v.kind === 'reply';
+      if (dialog && dialog.reply !== reply) { dialog.remove(); dialog = null; }
       if (!dialog) {
         dialog = el('dialog', 'sheet');
-        dialog.setAttribute('aria-label', 'Draft pull request review');
+        dialog.reply = reply;
+        dialog.setAttribute('aria-label', reply ? 'Public reply review' : 'Draft pull request review');
         dialog.addEventListener('close', event => {
           if (event.target === dialog) { review = null; renderDialog(); }
         });
@@ -66,6 +93,15 @@
       }
       const form = el('form', 'sheet-form');
       form.addEventListener('submit', event => event.preventDefault());
+      if (reply) {
+        const actions = el('div', 'sheet-actions');
+        renderReply(form, v, actions);
+        button(actions, 'Close', 'btn quiet', () => dialog.close());
+        form.append(actions);
+        dialog.replaceChildren(form);
+        if (!dialog.open) dialog.showModal();
+        return;
+      }
       form.append(el('h2', '', `${v.expectedRemoteHead ? 'Draft PR update' : 'Draft pull request'}: ${v.title || ''}`),
                   el('p', 'sheet-note', v.disclosure));
       section(form, 'Status', v.reason ? `${v.status} (${v.reason})` : v.status, false);
@@ -105,18 +141,24 @@
     }
 
     function renderList() {
-      const visible = items.filter(item => item.open || ['publishing', 'unknown', 'published', 'refused', 'gone'].includes(item.status));
+      const visible = items.filter(item => item.open ||
+        ['publishing', 'unknown', 'published', 'sending', 'sent', 'refused', 'gone'].includes(item.status));
       if (!visible.length) { container.replaceChildren(); return; }
       const rows = visible.map(item => {
+        const reply = item.kind === 'reply';
         const row = el('div', 'lobby-row');
         const text = el('div', '');
         text.append(el('div', 'lobby-name', item.title || item.branch),
-                    el('div', 'lobby-meta', `${item.repository} · ${item.branch} · ${item.status}`));
+                    el('div', 'lobby-meta', reply ? `Public reply · ${item.connection} · ${item.threadId} · ${item.status}`
+                      : `${item.repository} · ${item.branch} · ${item.status}`));
         row.append(text);
-        button(row, item.open ? 'Review draft PR' : 'View details', 'btn', () => post({t: 'publication-view', id: item.id}));
+        button(row, item.open ? (reply ? 'Review draft reply' : 'Review draft PR') : 'View details', 'btn',
+               () => post({t: 'publication-view', id: item.id}));
         return row;
       });
-      container.replaceChildren(el('h2', 'lobby-heading', 'Draft pull requests'), ...rows);
+      const replies = visible.filter(item => item.kind === 'reply').length;
+      container.replaceChildren(el('h2', 'lobby-heading', !replies ? 'Draft pull requests'
+        : replies === visible.length ? 'Draft replies' : 'Drafts awaiting review'), ...rows);
     }
 
     return {
@@ -129,7 +171,7 @@
       // An answer to a view or a decision.
       reply(answer) {
         if (answer?.t === 'publication') {
-          if (answer.ok !== true || !answer.view) { notice(answer.message || 'This draft pull request is unavailable.'); return; }
+          if (answer.ok !== true || !answer.view) { notice(answer.message || 'This draft is unavailable.'); return; }
           const kept = review?.view.id === answer.view.id ? review.error : '';
           review = {view: answer.view, canDecide: answer.canDecide === true, error: kept, busy: false};
           renderDialog();
@@ -142,6 +184,8 @@
         if (answer.ok === true) {
           if (review === current) { review = null; renderDialog(); }
           if (answer.status === 'rejected') notice('Rejected. Nothing was sent.');
+          else if (current.view.kind === 'reply') notice(answer.status === 'sent' ? 'Reply posted.'
+            : 'Approved. Waiting for confirmation that the reply was posted.');
           else if (answer.status === 'published') notice(current.view.expectedRemoteHead
             ? 'Draft pull request updated.' : 'Draft pull request opened.');
           else notice('Approved. Waiting for confirmation from the publisher.');

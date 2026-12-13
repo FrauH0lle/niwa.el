@@ -99,6 +99,10 @@ never reach a different connection's adapter.")
 
 ;;; State helpers
 
+(defvar niwa-workspace-outbox-changed-functions nil
+  "Abnormal hook run with (WORKSPACE) after the Outbox store is written.
+A failing function is reported and never stops the write.")
+
 (defun niwa-workspace-outbox--file (workspace)
   "Return WORKSPACE's Outbox state file path."
   (file-name-concat (niwa-workspace-state-dir workspace) "state" "outbox.eld"))
@@ -117,6 +121,11 @@ Uses `niwa--write-private-data-file', which binds `print-length' and
 `print-level' to nil around its own write: an ambient small value of
 either must never silently truncate a send record on disk."
   (niwa--write-private-data-file (niwa-workspace-outbox--file workspace) store)
+  (dolist (fn niwa-workspace-outbox-changed-functions)
+    (condition-case err (funcall fn workspace)
+      (error (niwa-diagnostic-warning
+              (niwa-diagnostic-scope workspace) 'niwa
+              (format "Outbox change hook failed: %s" (error-message-string err)) :warning))))
   store)
 
 (defun niwa-workspace-outbox--update (workspace send-id fn)
@@ -505,7 +514,7 @@ approve a draft if a sender is registered.  The text cannot be edited here."
         (insert (niwa-workspace-outbox-describe workspace send-id) "\n\n")
         (when (eq 'draft-only (plist-get record :status))
           (if (niwa-workspace-outbox-adapter workspace (plist-get record :connection))
-              (let ((hash (secure-hash 'sha256 (plist-get record :text))))
+              (let ((hash (niwa-workspace-outbox-review-hash record)))
                 (insert-text-button
                  "[Approve and post exactly this reply publicly]"
                  'action (lambda (_) (niwa-workspace-outbox--review-approve workspace send-id hash))
@@ -514,19 +523,36 @@ approve a draft if a sender is registered.  The text cannot be edited here."
       (goto-char (point-min))
       (pop-to-buffer (current-buffer)))))
 
+(defun niwa-workspace-outbox-review-hash (record)
+  "Return the hash of what a reviewer sees of send RECORD: destination and text."
+  (secure-hash 'sha256 (json-serialize (vector (plist-get record :connection)
+                                               (plist-get record :thread-id)
+                                               (plist-get record :text)))))
+
+(defun niwa-workspace-outbox-approve-reviewed (workspace send-id hash)
+  "Approve and deliver draft SEND-ID in WORKSPACE if HASH still matches it.
+HASH is `niwa-workspace-outbox-review-hash' of what the reviewer saw.  Signal a
+`user-error' for anything else, including a draft that is no longer a draft, so
+a repeated approval cannot post twice.  Approval and delivery recheck the
+policy and the binding.  Return the send's status afterwards, or `held'."
+  (let ((record (or (niwa-workspace-outbox-find-send workspace send-id)
+                    (user-error "No such Outbox send"))))
+    (unless (equal hash (niwa-workspace-outbox-review-hash record))
+      (user-error "Draft %s changed since it was shown" send-id))
+    (unless (eq 'draft-only (plist-get record :status))
+      (user-error "This reply is no longer a draft (%s)" (niwa-workspace-outbox--status-label record)))
+    ;; Approval refuses with plain errors; the reviewer needs the reason.
+    (condition-case err (niwa-workspace-outbox-approve workspace send-id)
+      (error (user-error "%s" (error-message-string err))))
+    (let ((outcome (niwa-workspace-outbox-deliver
+                    workspace send-id (niwa-workspace-outbox-adapter workspace (plist-get record :connection)))))
+      (if (eq outcome 'held) 'held
+        (plist-get (niwa-workspace-outbox-find-send workspace send-id) :status)))))
+
 (defun niwa-workspace-outbox--review-approve (workspace send-id hash)
-  "Approve and deliver SEND-ID in WORKSPACE if its text still matches HASH.
-Approval and delivery recheck the draft, the current policy and the binding."
-  (unless (equal hash (secure-hash 'sha256 (plist-get (niwa-workspace-outbox-find-send
-                                                       workspace send-id)
-                                                      :text)))
-    (user-error "Draft %s changed since it was shown" send-id))
+  "Ask, then approve and deliver SEND-ID in WORKSPACE if HASH still matches."
   (when (yes-or-no-p "Post exactly this reply publicly? ")
-    (niwa-workspace-outbox-approve workspace send-id)
-    (niwa-workspace-outbox-deliver
-     workspace send-id
-     (niwa-workspace-outbox-adapter
-      workspace (plist-get (niwa-workspace-outbox-find-send workspace send-id) :connection)))))
+    (niwa-workspace-outbox-approve-reviewed workspace send-id hash)))
 
 ;;; Deliver
 

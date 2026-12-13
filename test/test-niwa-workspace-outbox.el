@@ -456,6 +456,21 @@ writer that bound neither.")
       (should-error (niwa-workspace-outbox-deliver workspace (plist-get b :id) adapter))
       (should (eq 'draft-only (niwa-outbox-test--status workspace b))))))
 
+(niwa-deftest niwa-workspace-outbox-approve-reviewed/posts-only-what-was-shown-once ()
+  (niwa-outbox-test--with-workspace
+    (niwa-outbox-test--reviewed workspace connection adapter t)
+    (niwa-outbox-test--setup-bound-thread workspace connection "th-ar" "sess-ar")
+    (let* ((draft (niwa-outbox-test--stage workspace connection "ev-ar" "text" "sess-ar" "th-ar"))
+           (id (plist-get draft :id)) (shown (niwa-workspace-outbox-review-hash draft)))
+      ;; The destination is part of what was reviewed, not just the text.
+      (should-not (equal shown (niwa-workspace-outbox-review-hash (plist-put (copy-sequence draft) :thread-id "th-other"))))
+      (should-error (niwa-workspace-outbox-approve-reviewed workspace id "stale") :type 'user-error)
+      (should-not (niwa-recording-test--posts adapter))
+      (niwa-workspace-outbox-approve-reviewed workspace id shown)
+      (niwa-test--await 5 "Reviewed send did not settle" (eq 'sent (niwa-outbox-test--status workspace draft)))
+      (should-error (niwa-workspace-outbox-approve-reviewed workspace id shown) :type 'user-error)
+      (should (equal '("text") (mapcar (lambda (r) (plist-get r :text)) (niwa-recording-test--posts adapter)))))))
+
 (niwa-deftest niwa-workspace-outbox-approve/needs-explicit-policy-and-a-sender ()
   (niwa-outbox-test--with-workspace
     (niwa-outbox-test--setup-bound-thread workspace connection "th-np" "sess-np")

@@ -138,4 +138,36 @@ const exact = {id: 'p1', status: 'pending', title: 'Add version', repository: 'o
   assert.deepEqual(notices, ['Draft pull request opened.']);
 }
 
+// A public reply draft shows its exact text, destination and warning; approval carries the hash.
+{
+  const reply = {id: 'send:1', kind: 'reply', status: 'draft-only', connection: 'github', threadId: 'issue:1',
+    title: 'Fixed in the draft PR.', text: 'Fixed in the draft PR. <b>x</b>', hash: 'rh-1', open: true, canPost: true,
+    disclosure: 'Approving posts this text PUBLICLY.'};
+  const {container, body, view, sent, notices} = build();
+  view.frame({items: [item, {id: 'send:1', kind: 'reply', status: 'draft-only', connection: 'github',
+    threadId: 'issue:1', title: reply.title, open: true}]});
+  assert.match(textOf(container), /Drafts awaiting review/);
+  assert.match(textOf(container), /Public reply · github · issue:1 · draft-only/);
+  byText(container, 'Review draft reply').dispatch('click');
+  assert.deepEqual(sent.at(-1), {t: 'publication-view', id: 'send:1'});
+  view.reply({t: 'publication', ok: true, canDecide: true, view: reply});
+  const text = textOf(body);
+  for (const needle of ['PUBLICLY', 'github, thread issue:1', reply.text]) assert.ok(text.includes(needle), needle);
+  assert.equal(find(body, node => node.tagName === 'b').length, 0);
+  const sentBefore = sent.length;
+  byText(body, 'Close').dispatch('click');
+  assert.equal(sent.length, sentBefore, 'closing sends nothing');
+  view.reply({t: 'publication', ok: true, canDecide: true, view: reply});
+  byText(body, 'Approve and post this reply publicly').dispatch('click');
+  assert.deepEqual(sent.at(-1), {t: 'publication-approve', id: 'send:1', reqId: 1, hash: 'rh-1'});
+  view.reply({t: 'publication-decision', reqId: 1, ok: true, status: 'sent'});
+  assert.deepEqual(notices, ['Reply posted.']);
+  // No decision without host authority or when the host says it cannot post.
+  view.reply({t: 'publication', ok: true, canDecide: false, view: reply});
+  assert.equal(byText(body, 'Approve and post this reply publicly'), undefined);
+  view.reply({t: 'publication', ok: true, canDecide: true, view: {...reply, canPost: false}});
+  assert.equal(byText(body, 'Approve and post this reply publicly'), undefined);
+  assert.ok(byText(body, 'Reject'));
+}
+
 console.log('collaboration viewer publication tests passed');
