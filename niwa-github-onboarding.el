@@ -51,6 +51,9 @@ Set the same path as NIWA_GITHUB_APP_DIR in the connector's environment."
   "Pending verification per workspace state directory.  Memory only.")
 (defvar niwa-github-onboarding--timers (make-hash-table :test #'equal)
   "Token renewal timers by workspace state directory.")
+(defvar niwa-github-onboarding--selections (make-hash-table :test #'equal)
+  "Latest repository selection per workspace state directory.  Memory only.
+A bind that finishes for any earlier selection is dropped.")
 (defvar niwa-github-onboarding--renewals (make-hash-table :test #'equal)
   "Last renewal outcome by workspace state directory.
 Each value is (:ok BOOL :at TIME :error TEXT).")
@@ -202,6 +205,7 @@ Call REPLY with the result."
   "Bind the verified user's chosen repository from FRAME in WORKSPACE."
   (let* ((key (niwa-workspace-state-dir workspace))
          (flow (gethash key niwa-github-onboarding--flows))
+         (selection (list nil))
          (installation (plist-get frame :installation))
          (repository (plist-get frame :repository))
          (choice (cl-find-if (lambda (row) (and (equal (plist-get row :installation_id) installation)
@@ -212,10 +216,15 @@ Call REPLY with the result."
       (niwa-github-onboarding--fail reply "A repository is already connected. Disconnect it first"))
      ((or (null choice) (> (float-time) (or (plist-get flow :expires) 0)))
       (niwa-github-onboarding--fail reply "Choose a repository GitHub verified for you"))
-     (t (niwa-github-onboarding--run
+     (t (puthash key selection niwa-github-onboarding--selections)
+        (niwa-github-onboarding--run
          (list :op "bind" :installation_id installation :repository_id repository)
          (lambda (result)
            (cond
+            ;; A later selection, or a binding made meanwhile, wins; this result is stale.
+            ((or (not (eq selection (gethash key niwa-github-onboarding--selections)))
+                 (niwa-github-onboarding--read workspace))
+             (niwa-github-onboarding--fail reply "Another selection replaced this one"))
             ((not (eq (plist-get result :ok) t)) (funcall reply result))
             ((> (length (plist-get result :gaps)) 0)
              (funcall reply (list :ok t :status "gaps" :gaps (vconcat (plist-get result :gaps)))))
@@ -251,8 +260,12 @@ Return nil unless the workspace root is a Git work tree whose origin is that
 repository, so a reconnected owner does not clone over files already there."
   (let* ((root (directory-file-name (expand-file-name (niwa-workspace-root workspace))))
          (default-directory (file-name-as-directory root))
+         ;; Only the root itself: not a symlinked root, and a `.git' that does not lead elsewhere.
+         (contained (and (not (file-symlink-p root))
+                         (equal (file-truename (expand-file-name ".git" root))
+                                (expand-file-name ".git" (file-truename root)))))
          (url (with-temp-buffer
-                (and (file-directory-p ".git")
+                (and contained (file-directory-p ".git")
                      (zerop (process-file "git" nil t nil "remote" "get-url" "origin"))
                      (string-trim (buffer-string)))))
          (head (with-temp-buffer

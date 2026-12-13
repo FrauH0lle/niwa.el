@@ -3,7 +3,7 @@
 Reads one `publish` message on stdin and prints the result fields for `publish_result`. NIWA_GITHUB_APP_CLIENT_ID,
 NIWA_GITHUB_APP_KEY and NIWA_GITHUB_BINDING (the owner-verified binding.json) come from the host environment. The
 destination is the verified binding, never the message. The write token lives in this process and one git
-child's environment, is requested only when a message arrives, and is revoked afterwards.
+child's environment, is requested only when a message arrives, and a revocation is attempted afterwards (best effort).
 """
 
 import hashlib
@@ -16,10 +16,9 @@ import subprocess
 import sys
 import tempfile
 from urllib.parse import quote
-from urllib.request import Request, build_opener
 
-from main import API, HTTP, NoRedirect
-from onboarding import GITHUB, Onboarding, git_env
+from main import HTTP
+from onboarding import GITHUB, Onboarding, git_env, revoke
 from wire import FetchError, NETWORK_ERRORS, Rejected, marker
 
 BRANCH = re.compile(r"niwa/[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*\Z")
@@ -139,6 +138,14 @@ def publish(message, app, binding, git_base=GITHUB):
         token, repository = app.mint(binding, "publish")
     except (ValueError, FetchError) + NETWORK_ERRORS:
         return dict(state="not_sent", error="No publishing credential for the bound repository")
+    try:
+        return publish_with(m, app, token, repository, git_base)
+    finally:
+        revoke(token, app.opener)  # Best effort; the token expires within the hour regardless.
+
+
+def publish_with(m, app, token, repository, git_base):
+    """Publish with the already minted TOKEN. The caller revokes it, whatever happens here."""
     http = HTTP(token, app.opener)
     name, branch, head, expected = repository["full_name"], m["branch"], m["head_sha"], m["expected_remote_head"]
     stamp = marker(m["send_id"])
@@ -203,8 +210,6 @@ def publish(message, app, binding, git_base=GITHUB):
                     thread_id=f"pr:{pull['number']}")
     except Refused as err:
         return dict(state="not_sent", error=str(err))
-    finally:
-        revoke(token, app.opener)
 
 
 COMMENTS = re.compile(r"https://api\.github\.com/repos/([^/]+/[^/]+)/issues/[1-9][0-9]*/comments\Z")
@@ -213,7 +218,7 @@ COMMENTS = re.compile(r"https://api\.github\.com/repos/([^/]+/[^/]+)/issues/[1-9
 def reply(message, app, binding):
     """Post one approved reply as an issue or pull request comment on the bound repository.
 
-    The token allows Issues write on that repository only, exists for this one call and is revoked after."""
+    The token allows Issues write on that repository only and exists for this one call; revocation is then attempted."""
     destination, body = message.get("destination"), message.get("body")
     found = COMMENTS.fullmatch(destination) if isinstance(destination, str) else None
     if not found or found[1].lower() != binding["full_name"].lower() or not isinstance(body, str) or not body:
@@ -229,17 +234,6 @@ def reply(message, app, binding):
         return dict(state=err.state, error=err.error)
     finally:
         revoke(token, app.opener)
-
-
-def revoke(token, opener=None):
-    request = Request(API + "/installation/token", method="DELETE", headers={
-        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
-        "User-Agent": "Niwa-GitHub-Publisher"})
-    try:
-        with (opener or build_opener(NoRedirect()).open)(request, timeout=12):
-            pass
-    except (OSError, ValueError):
-        pass  # shortcut: an unrevoked token still expires within the hour; alert on repeated failures.
 
 
 if __name__ == "__main__":

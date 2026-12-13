@@ -335,6 +335,22 @@ names the original PR number; the update's title and body are notes for the
 reviewer, not edits to the PR. Only the commits are pushed. Merging stays with
 a human.
 
+#### What the GitHub signer does and does not guarantee
+
+For a repository connected from the browser, a separate signer process holds
+the App key and mints a token for each approved publication or reply. The
+signer keeps tokens away from the model and restricts writes to the bound
+repository and to one comment or one draft pull request per call. After it
+mints a token it attempts to revoke it on every path. That revocation is best
+effort: a failed request is ignored, and an unrevoked token still expires
+within the hour.
+
+Whether an owner approved is enforced by the Niwa daemon, not by the signer.
+The daemon runs as the same account as the AI, so a compromised session could
+ask the signer directly. The deployment remains the trust boundary, consistent
+with [permissions](permissions.md). The signer does not verify approval
+evidence.
+
 ## Connector packages and wire protocol
 
 A package has a `niwa-connector.json` with `name`, `version`, `protocol: 1`,

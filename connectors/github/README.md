@@ -77,8 +77,8 @@ helpers on the host, ideally as an account the agent cannot read:
 
 ```text
 onboarding.py  App key -> verify user/installation/repository, clone, renew issue token
-publish.py     App key -> approved bundle -> pushed niwa/ branch + draft PR, token revoked
-               App key -> approved reply  -> one issue or PR comment, token revoked
+publish.py     App key -> approved bundle -> pushed niwa/ branch + draft PR, revocation attempted
+               App key -> approved reply  -> one issue or PR comment, revocation attempted
 ```
 
 Both read `NIWA_GITHUB_APP_CLIENT_ID` and `NIWA_GITHUB_APP_KEY` (a PEM path) from
@@ -116,7 +116,9 @@ It blocks the connector while it runs (up to 15 minutes).
 The watcher's own token stays read-only. With `NIWA_GITHUB_PUBLISH_COMMAND` set,
 an owner-approved reply on an issue or pull request is also posted by
 `publish.py`: for that one reply it mints a token with Issues write on the bound
-repository only, posts the one comment and revokes the token. Discussions are not
+repository only, posts the one comment and then attempts to revoke the token
+(best effort: a failed revocation is ignored, and the token expires within the
+hour). Every helper that mints a token does the same. Discussions are not
 posted this way. Connections created by self-service connect default to
 **Reviewed** replies, so nothing is posted without the owner approving the
 exact text; the App needs **Issues** write for this.

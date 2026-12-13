@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
@@ -241,6 +242,13 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(result["state"], "unknown")
         revoke("t", lambda request, timeout: (_ for _ in ()).throw(OSError()))
 
+
+    def test_publish_attempts_revocation_even_when_it_fails_unexpectedly(self):
+        message = self.message(self.base, self.commit("2\n"))
+        with unittest.mock.patch("publish.publish_with", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                self.run_publish(message)
+        self.assertEqual(self.forge.revoked, ["Bearer writetoken"])
 
     def test_reply_posts_with_a_per_call_issues_token_and_revokes_it(self):
         self.forge.granted = dict(issues="write", metadata="read")

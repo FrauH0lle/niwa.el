@@ -18,7 +18,7 @@ from urllib.parse import quote, urlencode
 from urllib.request import Request, build_opener
 
 from issue_token import assertion, renew
-from main import HTTP, NEXT, NoRedirect, check_repo
+from main import API, HTTP, NEXT, NoRedirect, check_repo
 from wire import FetchError, NETWORK_ERRORS
 
 GITHUB = "https://github.com"
@@ -65,6 +65,18 @@ def check_binding(binding):
             and positive(binding.get("repository_id"))):
         raise ValueError("Invalid GitHub binding")
     check_repo(binding.get("full_name"))
+
+
+def revoke(token, opener=None):
+    """Ask GitHub to revoke an installation TOKEN. Best effort: a failure is ignored."""
+    request = Request(API + "/installation/token", method="DELETE", headers={
+        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+        "User-Agent": "Niwa-GitHub-Onboarding"})
+    try:
+        with (opener or build_opener(NoRedirect()).open)(request, timeout=12):
+            pass
+    except (OSError, ValueError):
+        pass  # shortcut: an unrevoked token still expires within the hour.
 
 
 def git_env(token):
@@ -121,11 +133,16 @@ class Onboarding:
         wanted = PRESETS[preset]
         grant, _, _ = self.app().call(f"/app/installations/{installation_id}/access_tokens",
                                       payload=dict(repository_ids=[repository_id], permissions=wanted))
-        [repository] = grant["repositories"]
-        granted = grant["permissions"].copy()
-        if repository["id"] != repository_id or granted.pop("metadata", "read") != "read" or granted != wanted:
-            raise ValueError("Unexpected GitHub App token scope")
-        return grant["token"], repository
+        token = grant["token"]
+        try:
+            [repository] = grant["repositories"]
+            granted = grant["permissions"].copy()
+            if repository["id"] != repository_id or granted.pop("metadata", "read") != "read" or granted != wanted:
+                raise ValueError("Unexpected GitHub App token scope")
+        except BaseException:
+            revoke(token, self.opener)  # Minted but unusable: do not leave it behind.
+            raise
+        return token, repository
 
     def bind(self, installation_id, repository_id):
         """Check the installation still covers the repository and report what the App may do."""
@@ -139,7 +156,10 @@ class Onboarding:
             return result
         token, repository = self.token(installation_id, repository_id, "clone")
         login = installation["app_slug"] + "[bot]"
-        bot, _, _ = HTTP(token, self.opener).call("/users/" + quote(login, safe=""))
+        try:
+            bot, _, _ = HTTP(token, self.opener).call("/users/" + quote(login, safe=""))
+        finally:
+            revoke(token, self.opener)
         if bot["type"] != "Bot" or bot["login"].lower() != login:
             raise ValueError("Invalid GitHub App bot account")
         return dict(result, repository=dict(id=repository_id, full_name=repository["full_name"],
@@ -150,6 +170,7 @@ class Onboarding:
         check_binding(binding)
         token, repository = self.token(binding["installation_id"], binding["repository_id"], preset)
         if repository["full_name"].lower() != binding["full_name"].lower():
+            revoke(token, self.opener)
             raise ValueError("Repository was renamed or transferred; connect it again")
         return token, repository
 
@@ -160,29 +181,35 @@ class Onboarding:
         The host sets NIWA_GITHUB_HANDOFF_DIR to a directory the owner can read and empty; without
         it (a desktop) the temporary directory serves."""
         token, repository = self.mint(binding, "clone")
-        env = git_env(token)
-        with tempfile.TemporaryDirectory(prefix="niwa-clone-") as work:
-            checkout = os.path.join(work, "repo")
-            git = lambda *args: subprocess.run(["git", *args], env=env, check=True, capture_output=True,
-                                               text=True, timeout=600).stdout.strip()
-            git("clone", "--quiet", "--", f"{self.git_base}/{repository['full_name']}.git", checkout)
-            head = git("-C", checkout, "rev-parse", "HEAD")
-            branch = git("-C", checkout, "symbolic-ref", "--short", "HEAD")
-            fd, bundle = tempfile.mkstemp(dir=os.environ.get("NIWA_GITHUB_HANDOFF_DIR"), prefix="clone-",
-                                          suffix=".bundle")
-            os.close(fd)
-            try:
-                git("-C", checkout, "bundle", "create", bundle, "--all")
-                os.chmod(bundle, 0o644)  # The owner reads and removes it.
-            except BaseException:
-                os.unlink(bundle)
-                raise
+        try:
+            env = git_env(token)
+            with tempfile.TemporaryDirectory(prefix="niwa-clone-") as work:
+                checkout = os.path.join(work, "repo")
+                git = lambda *args: subprocess.run(["git", *args], env=env, check=True, capture_output=True,
+                                                   text=True, timeout=600).stdout.strip()
+                git("clone", "--quiet", "--", f"{self.git_base}/{repository['full_name']}.git", checkout)
+                head = git("-C", checkout, "rev-parse", "HEAD")
+                branch = git("-C", checkout, "symbolic-ref", "--short", "HEAD")
+                fd, bundle = tempfile.mkstemp(dir=os.environ.get("NIWA_GITHUB_HANDOFF_DIR"), prefix="clone-",
+                                              suffix=".bundle")
+                os.close(fd)
+                try:
+                    git("-C", checkout, "bundle", "create", bundle, "--all")
+                    os.chmod(bundle, 0o644)  # The owner reads and removes it.
+                except BaseException:
+                    os.unlink(bundle)
+                    raise
+        finally:
+            revoke(token, self.opener)
         return dict(bundle=bundle, head=head, branch=branch)
 
     def renew(self, binding, directory):
         """Refresh the read-only issue feed token for the bound repository only."""
-        self.mint(binding, "clone")  # Proves the repository ID still names this repository.
-        renew(self.client_id, self.key, binding["full_name"], directory)
+        token, _ = self.mint(binding, "clone")  # Proves the repository ID still names this repository.
+        try:
+            renew(self.client_id, self.key, binding["full_name"], directory)
+        finally:
+            revoke(token, self.opener)
         return {}
 
 

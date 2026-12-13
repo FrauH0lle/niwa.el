@@ -346,6 +346,64 @@ FILES is the repository content; the workspace root holds only `.niwa'."
           ;; Otherwise the owner is still asked to clone, which refuses to replace files.
           (should-not checkout))))))
 
+(defun niwa-github-test--verify (workspace)
+  "Give WORKSPACE a verified flow with the one repository choice."
+  (puthash (niwa-workspace-state-dir workspace)
+           (list :user '(:id 11 :login "tester") :expires (+ (float-time) 600)
+                 :choices (plist-get niwa-github-test--verified :choices))
+           niwa-github-onboarding--flows))
+
+(ert-deftest niwa-github-onboarding-the-latest-selection-wins-whatever-order-the-helper-answers ()
+  (dolist (order '(oldest-first newest-first))
+    (niwa-github-test--with-workspace nil
+      (niwa-github-test--held
+        (niwa-github-test--verify workspace)
+        (let ((select '(:action "select" :installation 42 :repository 400)) older newer)
+          (niwa-github-onboarding-act workspace select (lambda (r) (setq older r)))
+          (niwa-github-onboarding-act workspace select (lambda (r) (setq newer r)))
+          (when (eq order 'newest-first) (setq held (reverse held)))
+          (release niwa-github-test--bound)
+          (when (eq order 'newest-first) (should (plist-get newer :binding)) (should-not older))
+          (release niwa-github-test--bound)
+          ;; Whichever answer arrives first, only the newer selection binds.
+          (should (plist-get newer :binding))
+          (should (eq (plist-get older :ok) :json-false))
+          (should (string-match-p "Another selection" (plist-get older :error)))
+          (should (niwa-github-onboarding-binding workspace)))))))
+
+(ert-deftest niwa-github-onboarding-adoption-stays-inside-the-workspace-root ()
+  (dolist (case '(plain symlinked-git symlinked-root))
+    (niwa-github-test--with-workspace (list niwa-github-test--bound)
+      (let ((outside (make-temp-file "niwa-gh-outside-" t))
+            (real root))
+        (unwind-protect
+            (progn
+              (niwa-github-test--git outside "init" "-q" "-b" "main")
+              (with-temp-file (file-name-concat outside "a.txt") (insert "x"))
+              (niwa-github-test--git outside "add" "-A")
+              (niwa-github-test--git outside "commit" "-q" "-m" "one")
+              (niwa-github-test--git outside "remote" "add" "origin" "https://github.com/acme/widget.git")
+              (pcase case
+                ('plain (delete-directory outside t) (setq outside nil)
+                        (niwa-github-test--git root "init" "-q" "-b" "main")
+                        (with-temp-file (file-name-concat root "a.txt") (insert "x"))
+                        (niwa-github-test--git root "add" "-A")
+                        (niwa-github-test--git root "commit" "-q" "-m" "one")
+                        (niwa-github-test--git root "remote" "add" "origin" "https://github.com/acme/widget.git"))
+                ('symlinked-git (make-symbolic-link (file-name-concat outside ".git") (file-name-concat root ".git")))
+                ('symlinked-root (let ((link (concat (directory-file-name real) "-link")))
+                                   (make-symbolic-link outside link)
+                                   (setq root (file-name-as-directory link)
+                                         workspace (niwa-workspace--create :type 'project :root root :id "gh-test")))))
+              (niwa-github-test--verify workspace)
+              (act '(:action "select" :installation 42 :repository 400))
+              (let ((checkout (plist-get (plist-get result :binding) :checkout)))
+                (if (eq case 'plain)
+                    (should checkout)
+                  (should-not checkout))))
+          (when (eq case 'symlinked-root) (ignore-errors (delete-file (directory-file-name root))))
+          (when outside (delete-directory outside t)))))))
+
 (ert-deftest niwa-github-onboarding-resume-renews-only-a-bound-watched-workspace ()
   (niwa-github-test--with-workspace (list '(:ok t) '(:ok t))
     (let ((names nil))

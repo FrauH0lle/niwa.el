@@ -11,7 +11,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "connector"))
-from onboarding import Onboarding, main
+from onboarding import Onboarding, main, revoke
 
 PERMISSIONS = dict(contents="read", issues="read", pull_requests="read", metadata="read")
 
@@ -33,6 +33,7 @@ class Forge:
         self.full_name = "acme/widget"
         self.scope_id = 400
         self.suspended = None
+        self.revoked = []
 
     def __call__(self, request, timeout):
         uri = urlsplit(request.full_url)
@@ -57,6 +58,9 @@ class Forge:
                 dict(id=400, full_name="acme/widget", private=True),
                 dict(id=401, full_name="acme/old", private=False, archived=True)]))
         assert auth.startswith("Bearer ") and auth != "Bearer usertoken"
+        if path == "/installation/token":
+            self.revoked.append(auth)
+            return Response({})
         if path == "/app/installations/42":
             return Response(dict(id=42, app_slug="garden", suspended_at=self.suspended,
                                  permissions=self.permissions))
@@ -141,6 +145,34 @@ class OnboardingTest(unittest.TestCase):
                 self.app.mint(broken, "clone")
         self.forge.granted = dict(contents="write", pull_requests="write", metadata="read")
         self.assertEqual(self.app.mint(self.binding, "publish")[0], "scopedtoken")
+
+    def test_every_minted_token_gets_a_revocation_attempt(self):
+        """Best effort: each path after minting asks GitHub to revoke, whatever else happens."""
+        token = ["Bearer scopedtoken"]
+        self.app.bind(42, 400)
+        self.assertEqual(self.forge.revoked, token)
+        for bad in (dict(scope_id=401), dict(full_name="acme/renamed"), dict(granted=dict(contents="write"))):
+            forge = Forge()
+            for key, value in bad.items():
+                setattr(forge, key, value)
+            with self.assertRaises(ValueError):
+                Onboarding("client", self.key, forge).mint(self.binding, "clone")
+            self.assertEqual(forge.revoked, token, bad)
+        app, _ = self.origin({"VERSION": "1\n"})
+        before = len(self.forge.revoked)
+        with patch.dict(os.environ, NIWA_GITHUB_HANDOFF_DIR=tempfile.mkdtemp()):
+            Path(app.clone(self.binding)["bundle"]).unlink()
+            app.git_base = "file:///nonexistent"
+            with self.assertRaises(subprocess.SubprocessError):
+                app.clone(self.binding)
+        self.assertEqual(len(self.forge.revoked) - before, 2, "a successful and a failed clone")
+        before = len(self.forge.revoked)
+        with patch("onboarding.renew", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            self.app.renew(self.binding, "/nonexistent")
+        self.assertEqual(len(self.forge.revoked) - before, 1)
+        # A revocation that fails never hides the real outcome.
+        self.app.opener = lambda request, timeout: (_ for _ in ()).throw(OSError("offline"))
+        revoke("t", self.app.opener)
 
     def origin(self, files):
         remote = Path(tempfile.mkdtemp())
