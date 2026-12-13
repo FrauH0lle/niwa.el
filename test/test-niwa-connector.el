@@ -399,6 +399,41 @@ Return its exit status; a connector refusal exits with 73."
             (should (equal [1] (gethash "authors" (niwa-connector--instance-values new))))
             (should (= 2 (length (niwa-workspace-outbox-notices workspace))))))))))
 
+(niwa-deftest niwa-connections--set-enabled/pause-stops-intake-until-resumed (:quiet t)
+  (niwa-coordination-test--with-workspace
+    (niwa-recording-test--with-processes
+      (niwa-connector-install niwa-recording-test--root)
+      (let* ((package (niwa-connector-read-package (niwa-connector--installed-root "recording")))
+             (description (json-parse-string
+                           (concat "{\"source_fields\":[\"repo\"],\"fields\":{\"repo\":{\"type\":\"string\",\"default\":\"one\"}},"
+                                   "\"inbox\":{\"start_rules\":[{\"name\":\"mention\",\"when\":{\"mentions_agent\":true}}]}}")))
+             (config (json-parse-string "{\"connector\":\"recording\",\"enabled\":true,\"values\":{}}"))
+             (effective (niwa-connections--effective package description (gethash "values" config)))
+             (late (json-serialize '(:type "event" :event_id "late" :facts (:body "after pause")))))
+        (niwa--write-file-atomically (niwa-connector-package-settings package) (json-serialize description))
+        (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t)))
+          (niwa-connections--save workspace "repo" config effective))
+        (let ((instance (niwa-connections--instance workspace "repo")))
+          (niwa-recording-test--wait (lambda () (niwa-workspace-adapter-available-p instance)))
+          (niwa-recording-test--offer instance '(:event-id "live" :facts (:body "before pause")))
+          (should (niwa-workspace-inbox-find-receipt workspace "repo" "live"))
+          (niwa-connections--set-enabled workspace "repo" nil)
+          ;; A poll result that arrives after the pause reaches no Inbox.
+          (should (eq 'stopping (niwa-connector--instance-phase instance)))
+          (niwa-connector--dispatch instance (niwa-connector--instance-process instance) late)
+          (niwa-recording-test--wait (lambda () (not (niwa-connections--instance workspace "repo"))))
+          (should-not (niwa-workspace-inbox-find-receipt workspace "repo" "late"))
+          ;; The pause is saved, so a restart and a reconnect stay stopped.
+          (should (eq :false (gethash "enabled" (cdr (niwa-connections--snapshot workspace "repo")))))
+          (niwa-connections-activate-workspace workspace)
+          (niwa-connections--sync workspace "repo")
+          (should-not (niwa-connections--instance workspace "repo"))
+          (niwa-connections--set-enabled workspace "repo" t)
+          (let ((resumed (niwa-connections--instance workspace "repo")))
+            (niwa-recording-test--wait (lambda () (niwa-workspace-adapter-available-p resumed)))
+            (niwa-recording-test--offer resumed '(:event-id "again" :facts (:body "after resume")))
+            (should (niwa-workspace-inbox-find-receipt workspace "repo" "again"))))))))
+
 (niwa-deftest niwa-connections--save/reply-guidance-owner-direct-chat-pending (:quiet t)
   (niwa-coordination-test--with-workspace
     (niwa-recording-test--with-processes

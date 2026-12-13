@@ -765,6 +765,18 @@ PACKAGE and DESCRIPTION constrain what can be pinned."
     (puthash "values" values config)
     (niwa-connections--save workspace connection config active nil rev)))
 
+(defun niwa-connections--set-enabled (workspace connection enabled &optional rev)
+  "Pause (ENABLED nil) or resume CONNECTION in WORKSPACE.
+Write the saved flag first, so a restart keeps it, then stop and re-sync the
+process.  Signal instead of returning when the flag cannot be saved.  REV,
+if non-nil, must still match the file."
+  (niwa-workspace-writer-require workspace)
+  (pcase-let ((`(,current . ,config) (niwa-connections--snapshot workspace connection)))
+    (puthash "enabled" (if enabled t :false) config)
+    (niwa-connections--write workspace connection config (or rev current))
+    (niwa-connector-stop workspace connection
+                         (lambda () (niwa-connections--sync workspace connection)))))
+
 (defun niwa-connections--delegate-thread (workspace connection thread-id)
   "Prompt the owner to delegate THREAD-ID on CONNECTION in WORKSPACE."
   (let ((assignment (read-string (format "Assignment for %s on %s: " thread-id connection))))
@@ -897,11 +909,7 @@ PACKAGE and DESCRIPTION constrain what can be pinned."
     (insert "  ")
     (insert-text-button (if enabled "Pause" "Resume") 'action
                         (lambda (_)
-                          (niwa-workspace-writer-require workspace)
-                          (puthash "enabled" (if enabled :false t) config)
-                          (niwa-connections--write workspace connection config rev)
-                          (niwa-connector-stop workspace connection
-                                               (lambda () (niwa-connections--sync workspace connection)))
+                          (niwa-connections--set-enabled workspace connection (not enabled) rev)
                           (niwa-connections workspace)))
     (insert "  ")
     (insert-text-button

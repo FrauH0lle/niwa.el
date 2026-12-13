@@ -27,6 +27,10 @@
 (declare-function niwa-connections--browser-action "niwa-connector-settings" (workspace frame reply))
 (declare-function niwa-connections--browser-connectors "niwa-connector-settings" ())
 (declare-function niwa-connections--names "niwa-connector-settings" (workspace))
+(declare-function niwa-connections--snapshot "niwa-connector-settings" (workspace connection))
+(declare-function niwa-connections--set-enabled "niwa-connector-settings" (workspace connection enabled &optional rev))
+(declare-function niwa-connections--instance "niwa-connector-settings" (workspace connection))
+(declare-function niwa-connector--instance-phase "niwa-connector" (instance))
 
 (defcustom niwa-github-onboarding-command nil
   "Command (a list of strings) that runs the trusted onboarding helper, or nil.
@@ -118,6 +122,16 @@ Keys: :user-id :user-login :installation-id :repository-id :repository
       (process-send-string process (json-serialize request))
       (process-send-eof process))))
 
+(defun niwa-github-onboarding--connection-p (workspace)
+  "Return non-nil when WORKSPACE has a \"github\" connection, paused or not."
+  (require 'niwa-connector-settings)
+  (member "github" (niwa-connections--names workspace)))
+
+(defun niwa-github-onboarding--watching-p (workspace)
+  "Return non-nil when WORKSPACE's \"github\" connection is not paused."
+  (and (niwa-github-onboarding--connection-p workspace)
+       (eq t (gethash "enabled" (cdr (niwa-connections--snapshot workspace "github")) t))))
+
 (defun niwa-github-onboarding--status (workspace)
   "Return the owner-visible state of WORKSPACE as a plist."
   (let ((binding (niwa-github-onboarding-binding workspace))
@@ -130,9 +144,7 @@ Keys: :user-id :user-login :installation-id :repository-id :repository
                       (list :user user :choices (plist-get flow :choices)
                             :installUrl (plist-get flow :install-url)))
           :renewal (gethash (niwa-workspace-state-dir workspace) niwa-github-onboarding--renewals)
-          :watching (if (and binding (progn (require 'niwa-connector-settings)
-                                            (member "github" (niwa-connections--names workspace))))
-                        t :json-false))))
+          :watching (if (and binding (niwa-github-onboarding--watching-p workspace)) t :json-false))))
 
 (defun niwa-github-onboarding--fail (reply message)
   "Call REPLY with a failure carrying MESSAGE."
@@ -270,8 +282,7 @@ Record the outcome for the status and call CALLBACK with the helper's reply."
 (defun niwa-github-onboarding-resume (workspace)
   "Resume renewal for WORKSPACE's bound, watched repository after restart."
   (when (and (niwa-github-onboarding--read workspace) niwa-github-onboarding-app-directory
-             (progn (require 'niwa-connector-settings)
-                    (member "github" (niwa-connections--names workspace))))
+             (niwa-github-onboarding--watching-p workspace))
     (niwa-github-onboarding-renew workspace)
     (niwa-github-onboarding--arm workspace)))
 
@@ -297,22 +308,49 @@ FRAME may carry the owner's `:accept' digest; call REPLY with the result."
          (if (not (eq (plist-get result :ok) t))
              (funcall reply result)
            (niwa-github-onboarding--arm workspace)
-           (niwa-connections--browser-action
-            workspace (list :connector "github" :name "github" :action "create" :values values
-                            :schema (plist-get connector :schema) :accept (plist-get frame :accept))
-            reply))))))))
+           (if (niwa-github-onboarding--connection-p workspace)
+               ;; Reauthorised after a disconnect: the paused connection keeps its Inbox history,
+               ;; takes the verified settings, and only then runs again.
+               (niwa-connections--browser-action
+                workspace (list :name "github" :action "save" :values values :accept (plist-get frame :accept)
+                                :rev (car (niwa-connections--snapshot workspace "github")))
+                (lambda (saved)
+                  (if (not (eq (plist-get saved :ok) t))
+                      (funcall reply saved)
+                    (condition-case err
+                        (progn (niwa-connections--set-enabled workspace "github" t) (funcall reply saved))
+                      (error (niwa-github-onboarding--fail reply (error-message-string err)))))))
+             (niwa-connections--browser-action
+              workspace (list :connector "github" :name "github" :action "create" :values values
+                              :schema (plist-get connector :schema) :accept (plist-get frame :accept))
+              reply)))))))))
+
+(defun niwa-github-onboarding--pause (workspace)
+  "Stop WORKSPACE's \"github\" watcher and keep it stopped across restarts.
+Signal unless the watcher is saved as paused and no longer reading."
+  (when (niwa-github-onboarding--connection-p workspace)
+    (niwa-connections--set-enabled workspace "github" nil)
+    (when-let* ((instance (niwa-connections--instance workspace "github")))
+      (unless (eq 'stopping (niwa-connector--instance-phase instance))
+        (error "The watcher is still running")))))
 
 (defun niwa-github-onboarding--disconnect (workspace reply)
-  "Forget WORKSPACE's binding and call REPLY.
-The checkout and the connection stay untouched."
-  (let ((key (niwa-workspace-state-dir workspace)))
-    (when-let* ((timer (gethash key niwa-github-onboarding--timers))) (cancel-timer timer))
-    (remhash key niwa-github-onboarding--timers)
-    (remhash key niwa-github-onboarding--renewals)
-    (remhash key niwa-github-onboarding--flows)
-    (delete-file (niwa-github-onboarding--file workspace))
-    (funcall reply (append (list :remains "The checkout and any GitHub connection stay until you pause or delete them.")
-                           (niwa-github-onboarding--status workspace)))))
+  "Pause WORKSPACE's watcher, then forget its binding and call REPLY.
+The checkout, tasks and Inbox history stay.  If the watcher cannot be paused,
+nothing is forgotten and REPLY gets the failure."
+  (let ((key (niwa-workspace-state-dir workspace))
+        (failure (condition-case err (progn (niwa-github-onboarding--pause workspace) nil)
+                   (error (error-message-string err)))))
+    (if failure
+        (niwa-github-onboarding--fail
+         reply (format "Could not pause watching: %s. Nothing was disconnected." failure))
+      (when-let* ((timer (gethash key niwa-github-onboarding--timers))) (cancel-timer timer))
+      (remhash key niwa-github-onboarding--timers)
+      (remhash key niwa-github-onboarding--renewals)
+      (remhash key niwa-github-onboarding--flows)
+      (delete-file (niwa-github-onboarding--file workspace))
+      (funcall reply (append (list :remains "Watching is paused. The checkout, tasks and history stay.")
+                             (niwa-github-onboarding--status workspace))))))
 
 (defun niwa-github-onboarding-act (workspace frame reply)
   "Apply the owner-authorized FRAME in WORKSPACE and call REPLY with a plist."
