@@ -73,22 +73,83 @@ Helper calls consume REPLIES in order and are recorded in `requests'."
     (act '(:action "select" :installation 42 :repository 400))
     (should (string-match-p "already connected" (plist-get result :error)))))
 
-(ert-deftest niwa-github-onboarding-clone-never-replaces-a-checkout ()
-  (niwa-github-test--with-workspace
-      (list '(:ok t :path "/x/widget" :head "abc"))
-    (niwa-github-onboarding--write
-     workspace (list :version 1 :github_user '(:id 11 :login "tester") :installation_id 42
-                     :repository '(:id 400 :full_name "acme/widget") :bot '(:login "garden[bot]" :id 91)))
+(defun niwa-github-test--git (directory &rest args)
+  "Run git ARGS in DIRECTORY and return its trimmed output."
+  (with-temp-buffer
+    (let ((default-directory (file-name-as-directory directory)))
+      (unless (zerop (apply #'process-file "git" nil t nil "-c" "user.name=t" "-c" "user.email=t@example.com" args))
+        (error "Git %S failed: %s" args (buffer-string)))
+      (string-trim (buffer-string)))))
+
+(defun niwa-github-test--bundle (app files)
+  "Return (BUNDLE HEAD) for a repository of FILES, bundled into directory APP.
+FILES is an alist of relative names and text, as the helper would leave it."
+  (let ((origin (make-temp-file "niwa-gh-origin-" t)))
+    (niwa-github-test--git origin "init" "-q" "-b" "main")
+    (pcase-dolist (`(,name . ,text) files)
+      (make-directory (file-name-directory (expand-file-name name origin)) t)
+      (with-temp-file (expand-file-name name origin) (insert text)))
+    (niwa-github-test--git origin "add" "-A")
+    (niwa-github-test--git origin "commit" "-q" "-m" "one")
+    (let ((bundle (expand-file-name "clone-1.bundle" app)))
+      (niwa-github-test--git origin "bundle" "create" "-q" bundle "--all")
+      (prog1 (list bundle (niwa-github-test--git origin "rev-parse" "HEAD"))
+        (delete-directory origin t)))))
+
+(defmacro niwa-github-test--with-bundle (files &rest body)
+  "Run BODY with `bundle', `head' and a helper that answers a clone with them.
+FILES is the repository content; the workspace root holds only `.niwa'."
+  (declare (indent 1) (debug t))
+  `(let ((app (make-temp-file "niwa-gh-handoff-" t)))
+     (unwind-protect
+         (niwa-github-test--with-workspace nil
+           (let* ((made (niwa-github-test--bundle app ,files))
+                  (bundle (car made)) (head (cadr made)))
+             (make-directory (file-name-concat root ".niwa") t)
+             (with-temp-file (file-name-concat root ".niwa" "mine") (insert "keep"))
+             (setq replies (list (list :ok t :bundle bundle :head head :branch "main")))
+             (niwa-github-test--bind workspace)
+             (cl-flet ((wait () (with-timeout (10 (ert-fail "Checkout did not finish"))
+                                  (while (null result) (accept-process-output nil 0.05)))))
+               ,@body)))
+       (delete-directory app t))))
+
+(ert-deftest niwa-github-onboarding-clone-checks-out-the-bundle-and-never-replaces-it ()
+  (niwa-github-test--with-bundle '(("VERSION" . "1\n") ("src/a.py" . "x\n"))
     (act '(:action "clone"))
+    (wait)
     (let ((request (car requests)))
       (should (equal (plist-get request :op) "clone"))
-      (should (equal (plist-get request :destination) (directory-file-name root)))
+      (should-not (plist-member request :destination))
       (should (equal (plist-get request :binding) '(:installation_id 42 :repository_id 400 :full_name "acme/widget"))))
-    (should (equal (plist-get (plist-get (niwa-github-onboarding-binding workspace) :checkout) :status) "ready"))
-    (setq requests nil)
+    (should (equal (plist-get (plist-get result :binding) :checkout)
+                   (list :path (directory-file-name root) :status "ready" :head head)))
+    (should (equal (niwa-github-test--git root "rev-parse" "HEAD") head))
+    (should (equal (niwa-github-test--git root "config" "remote.origin.url") "https://github.com/acme/widget.git"))
+    (should (equal (niwa-github-test--git root "status" "--porcelain") ""))
+    (should (equal "keep" (with-temp-buffer (insert-file-contents (file-name-concat root ".niwa" "mine")) (buffer-string))))
+    (should-not (file-exists-p bundle))
+    ;; A retry is refused before the helper is asked again.
+    (setq requests nil result nil)
     (act '(:action "clone"))
     (should (string-match-p "already" (plist-get result :error)))
     (should-not requests)))
+
+(ert-deftest niwa-github-onboarding-clone-refuses-what-it-would-replace ()
+  (dolist (case '((files ("VERSION" . "1\n")) (wrong-head ("VERSION" . "1\n")) (niwa-state (".niwa/x" . "tracked\n"))))
+    (niwa-github-test--with-bundle (cdr case)
+      (pcase (car case)
+        ('files (with-temp-file (file-name-concat root "notes.txt") (insert "mine")))
+        ('wrong-head (plist-put (car replies) :head (make-string 40 ?0))))
+      (act '(:action "clone"))
+      (wait)
+      (should (eq (plist-get result :ok) :json-false))
+      (should-not (plist-get (niwa-github-onboarding-binding workspace) :checkout))
+      (should-not (file-exists-p (file-name-concat root ".git")))
+      (should-not (file-exists-p bundle))
+      (should (equal "keep" (with-temp-buffer (insert-file-contents (file-name-concat root ".niwa" "mine")) (buffer-string))))
+      (should (equal (sort (directory-files root nil directory-files-no-dot-files-regexp) #'string<)
+                     (if (eq (car case) 'files) '(".niwa" "notes.txt") '(".niwa")))))))
 
 (ert-deftest niwa-github-onboarding-gaps-and-unknown-actions-bind-nothing ()
   (niwa-github-test--with-workspace

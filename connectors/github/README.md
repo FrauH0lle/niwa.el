@@ -91,11 +91,15 @@ the second, with `NIWA_GITHUB_BINDING` set to the workspace's
 The owner enters a one-time code on github.com; GitHub tells the helper who they
 are and which repositories they reach through the App, and only those can be
 chosen. Emacs stores a binding record without credentials, never a user token.
-The clone goes into the workspace root only when it holds nothing but `.niwa`
-(files are never replaced) and is authorized with a one-repository, read-only
-token passed through git's environment. Initial renewal must succeed before the
+The helper clones privately with a one-repository, read-only token passed
+through git's environment and leaves a code-only bundle in
+`NIWA_GITHUB_HANDOFF_DIR` (the temporary directory if unset; the Emacs user
+reads and removes it, and the host purges old files). Emacs checks it out as the
+workspace owner, only when the root holds nothing but `.niwa` (files are never
+replaced), after confirming the bundle's revision; `origin` is the plain https
+URL. Initial renewal must succeed before the
 read-only connection is created for the verified user; renewal resumes after a
-restart. Disconnect stops renewal and keeps the checkout and connection.
+restart. Disconnect pauses the connection, stops renewal and keeps the checkout and history.
 
 `publish.py` accepts only an approved `publish` message for the bound repository
 and `niwa/` branches. It verifies the bundle in a scratch repository, pushes one

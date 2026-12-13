@@ -233,6 +233,52 @@ Call REPLY with the result."
           :repository_id (plist-get (plist-get record :repository) :id)
           :full_name (plist-get (plist-get record :repository) :full_name))))
 
+(defconst niwa-github-onboarding--checkout-script
+  "set -e
+cd \"$1\"
+git init -q -b \"$4\"
+trap 'rm -rf .git' EXIT
+git fetch -q \"$2\" '+refs/heads/*:refs/remotes/origin/*'
+test \"$(git rev-parse \"origin/$4\")\" = \"$5\"
+if git ls-tree --name-only \"origin/$4\" | grep -qx .niwa; then exit 4; fi
+git remote add origin \"$3\"
+git checkout -q -B \"$4\" \"origin/$4\" --
+git branch -q --set-upstream-to=\"origin/$4\"
+printf '\\n/.niwa/\\n' >> .git/info/exclude
+trap - EXIT"
+  "Shell script that checks a verified bundle out into an empty workspace root.
+Arguments: root, bundle, plain origin URL, branch, expected HEAD.  A failure
+removes the `.git' it created and replaces no existing file.")
+
+(defun niwa-github-onboarding--checkout (destination full-name result callback)
+  "Check out RESULT's bundle into DESTINATION as the current user.
+Call CALLBACK with nil, or with a message when nothing was checked out.  The
+helper holds the token and cannot write the workspace, so the clone arrives as a
+code-only bundle; the origin stays the plain https URL of FULL-NAME.  The bundle
+is removed either way."
+  (let* ((bundle (plist-get result :bundle)) (head (plist-get result :head)) (branch (plist-get result :branch))
+         (problem
+          (cond
+           ((not (and (stringp bundle) (string-match-p "/clone-[^/]*\\.bundle\\'" bundle)
+                      (file-regular-p bundle) (not (file-symlink-p bundle))))
+            "The GitHub helper returned no usable checkout")
+           ((not (and (stringp head) (string-match-p "\\`[0-9a-f]\\{40,64\\}\\'" head)
+                      (stringp branch) (string-match-p "\\`[A-Za-z0-9_][A-Za-z0-9._/-]*\\'" branch)))
+            "The GitHub helper returned an unusable revision")
+           ((seq-difference (directory-files destination nil directory-files-no-dot-files-regexp) '(".niwa"))
+            "The workspace already has files, so nothing was checked out"))))
+    (if problem
+        (progn (when (stringp bundle) (ignore-errors (delete-file bundle))) (funcall callback problem))
+      (make-process
+       :name "niwa-github-checkout" :noquery t :connection-type 'pipe
+       :command (list "sh" "-c" niwa-github-onboarding--checkout-script "niwa-checkout" destination bundle
+                      (format "https://github.com/%s.git" full-name) branch head)
+       :sentinel (lambda (process _event)
+                   (unless (process-live-p process)
+                     (ignore-errors (delete-file bundle))
+                     (funcall callback (unless (zerop (process-exit-status process))
+                                         "The repository could not be checked out here. Nothing was replaced."))))))))
+
 (defun niwa-github-onboarding--clone (workspace reply)
   "Clone the bound repository into WORKSPACE through the helper.
 Call REPLY with the new status."
@@ -244,14 +290,19 @@ Call REPLY with the new status."
      ((null request) (niwa-github-onboarding--fail reply "Connect a repository first"))
      ((plist-get record :checkout) (niwa-github-onboarding--fail reply "The repository is already checked out"))
      (t (niwa-github-onboarding--run
-         (list :op "clone" :binding request :destination destination)
+         (list :op "clone" :binding request)
          (lambda (result)
            (if (not (eq (plist-get result :ok) t))
                (funcall reply result)
-             (niwa-github-onboarding--write
-              workspace (plist-put record :checkout (list :path (plist-get result :path) :status "ready"
-                                                          :head (plist-get result :head))))
-             (funcall reply (niwa-github-onboarding--status workspace)))))))))
+             (niwa-github-onboarding--checkout
+              destination (plist-get request :full_name) result
+              (lambda (failure)
+                (if failure
+                    (niwa-github-onboarding--fail reply failure)
+                  (niwa-github-onboarding--write
+                   workspace (plist-put record :checkout (list :path destination :status "ready"
+                                                               :head (plist-get result :head))))
+                  (funcall reply (niwa-github-onboarding--status workspace))))))))))))
 
 (defun niwa-github-onboarding-renew (workspace &optional callback)
   "Refresh WORKSPACE's read-only issue token through the helper.

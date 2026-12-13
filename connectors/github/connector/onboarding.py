@@ -10,7 +10,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -73,27 +72,6 @@ def git_env(token):
     return dict(PATH=os.environ.get("PATH", "/usr/bin:/bin"), HOME="/nonexistent", GIT_TERMINAL_PROMPT="0",
                 GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_COUNT="1",
                 GIT_CONFIG_KEY_0="http.extraheader", GIT_CONFIG_VALUE_0="Authorization: Basic " + basic)
-
-
-def adopt(checkout, destination):
-    """Move a fresh checkout's entries into an existing directory that holds nothing but .niwa.
-
-    The directory itself is never replaced, so its inode, mounts and open handles survive. Nothing
-    existing is overwritten; a failure moves the entries back. `.git` goes last."""
-    names = sorted(os.listdir(checkout), key=lambda name: name == ".git")
-    if any(os.path.lexists(os.path.join(destination, name)) for name in names):
-        raise ValueError("The repository has files that would replace existing ones")
-    moved = []
-    try:
-        for name in names:
-            os.rename(os.path.join(checkout, name), os.path.join(destination, name))
-            moved.append(name)
-    except OSError:
-        for name in reversed(moved):
-            os.rename(os.path.join(destination, name), os.path.join(checkout, name))
-        raise
-    with open(os.path.join(destination, ".git", "info", "exclude"), "a") as exclude:
-        exclude.write("\n/.niwa/\n")
 
 
 class Onboarding:
@@ -174,30 +152,31 @@ class Onboarding:
             raise ValueError("Repository was renamed or transferred; connect it again")
         return token, repository
 
-    def clone(self, binding, destination):
-        """Clone into a new path, or into an existing directory holding nothing but .niwa."""
-        destination = Path(destination)
-        adopting = destination.is_dir() and set(os.listdir(destination)) <= {".niwa"}
-        if (not destination.is_absolute() or not destination.parent.is_dir()
-                or (destination.exists() and not adopting)):
-            raise ValueError("Clone destination must be new or an empty workspace")
+    def clone(self, binding):
+        """Clone privately and leave a bundle for the unprivileged owner to check out.
+
+        This process owns the token and cannot write the workspace; the bundle holds code only.
+        The host sets NIWA_GITHUB_HANDOFF_DIR to a directory the owner can read and empty; without
+        it (a desktop) the temporary directory serves."""
         token, repository = self.mint(binding, "clone")
-        url = f"{self.git_base}/{repository['full_name']}.git"
         env = git_env(token)
-        work = tempfile.mkdtemp(dir=destination.parent, prefix=".niwa-clone-")
-        try:
+        with tempfile.TemporaryDirectory(prefix="niwa-clone-") as work:
             checkout = os.path.join(work, "repo")
-            subprocess.run(["git", "clone", "--quiet", "--", url, checkout], env=env, check=True,
-                           capture_output=True, timeout=600)
-            head = subprocess.run(["git", "-C", checkout, "rev-parse", "HEAD"], env=env, check=True,
-                                  capture_output=True, text=True, timeout=30).stdout.strip()
-            if adopting:
-                adopt(checkout, destination)
-            else:
-                os.rename(checkout, destination)
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
-        return dict(path=str(destination), head=head)
+            git = lambda *args: subprocess.run(["git", *args], env=env, check=True, capture_output=True,
+                                               text=True, timeout=600).stdout.strip()
+            git("clone", "--quiet", "--", f"{self.git_base}/{repository['full_name']}.git", checkout)
+            head = git("-C", checkout, "rev-parse", "HEAD")
+            branch = git("-C", checkout, "symbolic-ref", "--short", "HEAD")
+            fd, bundle = tempfile.mkstemp(dir=os.environ.get("NIWA_GITHUB_HANDOFF_DIR"), prefix="clone-",
+                                          suffix=".bundle")
+            os.close(fd)
+            try:
+                git("-C", checkout, "bundle", "create", bundle, "--all")
+                os.chmod(bundle, 0o644)  # The owner reads and removes it.
+            except BaseException:
+                os.unlink(bundle)
+                raise
+        return dict(bundle=bundle, head=head, branch=branch)
 
     def renew(self, binding, directory):
         """Refresh the read-only issue feed token for the bound repository only."""
@@ -216,7 +195,7 @@ def main(request, environ=os.environ):
     if op == "bind":
         return app.bind(request["installation_id"], request["repository_id"])
     if op == "clone":
-        return app.clone(request["binding"], request["destination"])
+        return app.clone(request["binding"])
     if op == "renew":
         return app.renew(request["binding"], request["directory"])
     raise ValueError("Unknown operation")
