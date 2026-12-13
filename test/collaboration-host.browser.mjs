@@ -70,33 +70,57 @@ const fixture = `(progn
         (dolist (title '("Discard version" "Add version"))
           (niwa-publication-stage ws connection id "issue:1" dir
             (list :branch "niwa/feature" :title title :body "Adds VERSION." :tests "Local test report")))
-        (add-hook 'niwa-publication-published-functions
-          (lambda (workspace record)
-            (when (equal id (niwa-workspace-inbox-route workspace connection "pr:2"))
-              (if (plist-get record :update-of)
-                  (with-temp-file "~/bound" (insert "same task"))
-                ;; Stand in for the model: use the attached board's saved revision as VERSION.
-                (with-current-buffer task
-                  (unless (member "design" (niwa-session-attached-artifacts session))
-                    (error "Board missing from the original task"))
-                  (niwa-tool-editing-view '("design")
-                    (lambda (reply)
+        (cl-labels ((trace (line) (with-temp-file "~/trace" (when (file-exists-p "~/trace") (insert-file-contents "~/trace") (goto-char (point-max))) (insert line "\n")))
+                    (delivered-p ()
+                      (equal id (plist-get (niwa-workspace-inbox-find-receipt ws connection "review-1") :recipient)))
+                    ;; Stand in for the model: use the attached board's saved revision as VERSION.
+                    (work (record)
+                      (trace "worker")
+                      (with-temp-file "~/bound" (insert "same task"))
                       (with-current-buffer task
-                        (let ((text (plist-get reply :text)))
-                          (unless (and (string-search "rectangle" text) (string-match "revision [0-9]+" text))
-                            (error "Expected a saved rectangle"))
-                          (let ((revision (match-string 0 text)))
-                            (with-temp-file "~/board-read" (insert text))
-                            (niwa-pub-test--commit dir "hello.py"
-                              (format "VERSION = %s\\n" (substring revision 9)) "review fix")
-                            (unless (zerop (process-file "python3" nil nil nil "-B" "-c"
-                                             "from hello import VERSION; assert VERSION == 2"))
-                              (error "Version test failed"))
-                            (niwa-tool-stage-pr--handle #'ignore
-                              (list :connection connection :thread_id "pr:2" :update_of (plist-get record :id)
-                                    :title "Review fix" :body (concat "Use board " revision)
-                                    :tests "python3: VERSION == 2 passed"))
-                            (niwa-coordination-report session "Review fix staged" 'progress nil))))))))))))
+                        (unless (member "design" (niwa-session-attached-artifacts session))
+                          (error "Board missing from the original task"))
+                        (niwa-tool-editing-view '("design")
+                          (lambda (reply)
+                            (with-current-buffer task
+                              (let ((text (plist-get reply :text)))
+                                (unless (and (string-search "rectangle" text) (string-match "revision [0-9]+" text))
+                                  (error "Expected a saved rectangle"))
+                                (let ((revision (match-string 0 text)))
+                                  (with-temp-file "~/board-read" (insert text))
+                                  (niwa-pub-test--commit dir "hello.py"
+                                    (format "VERSION = %s\\n" (substring revision 9)) "review fix")
+                                  (unless (zerop (process-file "python3" nil nil nil "-B" "-c"
+                                                   "from hello import VERSION; assert VERSION == 2"))
+                                    (error "Version test failed"))
+                                  (niwa-tool-stage-pr--handle #'ignore
+                                    (list :connection connection :thread_id "pr:2" :update_of (plist-get record :id)
+                                          :title "Review fix" :body (concat "Use board " revision)
+                                          :tests "python3: VERSION == 2 passed"))
+                                  (niwa-coordination-report session "Review fix staged" 'progress nil)))))))))
+          (let (published ran)
+            ;; Only a delivered review wakes the task; nothing starts the worker at publication.
+            (advice-add 'niwa-pending-inputs-offer-root-event :override
+              (lambda (woken &rest _)
+                (when (and (eq woken session) published (not ran) (delivered-p))
+                  (setq ran t)
+                  (trace "delivered")
+                  (work published))))
+            (add-hook 'niwa-publication-published-functions
+              (lambda (workspace record)
+                (when (and (not (plist-get record :update-of))
+                           (equal id (niwa-workspace-inbox-route workspace connection "pr:2")))
+                  (setq published record)
+                  (trace "published")
+                  ;; The review names no bot: the PR thread already belongs to the task.
+                  (run-at-time 0 nil
+                    (lambda ()
+                      (trace "review-comment")
+                      (niwa-workspace-inbox-submit workspace connection
+                        '(:thread-id "pr:2" :event-id "review-1"
+                          :facts (:author "alice" :kind "review-comment" :surface "pr"
+                                  :body "Please use the board's revision as VERSION."))
+                        #'ignore)))))))))
       (niwa-shared-editing-call ws '(:action "create" :id "design" :kind "whiteboard"
                                        :title "Version plan" :actor "Anna" :opId "create")
                                 (lambda (reply) (setq board reply)))
@@ -237,12 +261,18 @@ test('host publication is live; unshare closes inherited access but preserves a 
     assert.notEqual(pushes[0].head_sha, pushes[1].head_sha);
     assert.equal(JSON.parse(await readFile(join(dir, 'owner/pulls.json'), 'utf8')).length, 1);
     assert.equal(await readFile(join(dir, 'bound'), 'utf8'), 'same task');
+    // The review reached the task through the Inbox; only then did the worker run, once.
+    assert.deepEqual((await readFile(join(dir, 'trace'), 'utf8')).trim().split('\n'),
+                     ['published', 'review-comment', 'delivered', 'worker']);
     await direct.keyboard.press('Escape');
     await direct.getByText(/progress · Review fix staged/).waitFor();
     assert.equal(await direct.getByText(/Needs you:/).count(), 0);
     async function editTaskBoard() {
       if (!narrow) await direct.setViewportSize({width: 1280, height: 800});
+      // Opening a task reloads the page; a crumb clicked before that dies with the old document.
+      const loaded = direct.waitForEvent('load');
       await direct.getByRole('button', {name: /Open Task · Test version/}).click();
+      await loaded;
       await direct.locator('#room-crumbs .crumb').click();
       await direct.getByRole('menuitem', {name: narrow ? 'Artifacts' : 'Project artifacts'}).click();
       const original = direct.locator('#store-list [data-store-id="design"]');
