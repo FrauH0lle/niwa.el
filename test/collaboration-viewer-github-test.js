@@ -85,6 +85,8 @@ async function viewSmokeTest() {
   const sent = [];
   let view;
   const status = {configured: true, verified: null, binding: null};
+  const copied = [];
+  const clipboard = {writeText: async text => { copied.push(text); }};
   const answer = async frame => {
     sent.push(frame);
     const reply = {t: 'github-onboarding', reqId: frame.reqId, action: frame.action, ok: true};
@@ -97,10 +99,15 @@ async function viewSmokeTest() {
         status.watching = true;
       }
     }
+    if (frame.action === 'disconnect') {
+      status.binding = null;
+      status.watching = false;
+      reply.remains = 'Watching is paused. The checkout, tasks and history stay.';
+    }
     setImmediate(() => view.reply({...reply, ...status}));
     return true;
   };
-  view = context.window.niwaGithubView.create({container, send: answer, notice() {}, doc});
+  view = context.window.niwaGithubView.create({container, send: answer, notice() {}, doc, clipboard});
   await view.refresh();
   assert.match(container.textContent, /Connect one repository/);
   assert.ok(container.find('Connect GitHub'));
@@ -113,8 +120,18 @@ async function viewSmokeTest() {
   await container.find('Accept and start watching').listeners.click();
   assert.equal(status.watching, true);
   assert.match(container.textContent, /mention garden\[bot\]/);
+  // The example copies the actual bot's mention and says where the private result appears.
+  const example = '@garden[bot] Find where the version is defined and suggest one test. Report privately in Niwa. Do not edit files.';
+  assert.match(container.textContent, new RegExp(example.replace(/[[\]]/g, '\\$&')));
+  assert.match(container.textContent, /task here in Niwa, not as a GitHub comment/);
+  await container.find('Copy example').listeners.click();
+  assert.deepEqual(copied, [example]);
+  assert.match(container.textContent, /Copied/);
   assert.equal(container.textContent.includes('token'), false);
   assert.equal(sent.every(frame => frame.t === 'github-onboarding'), true);
+  await container.find('Disconnect').listeners.click();
+  assert.match(container.textContent, /Watching is paused\. The checkout, tasks and history stay/);
+  assert.ok(container.find('Connect GitHub'));
   status.configured = false;
   await view.refresh();
   assert.equal(container.hidden, true);

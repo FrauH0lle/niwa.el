@@ -73,7 +73,7 @@
   }
 
   /* The owner's panel: one step at a time, text only. */
-  function createView({container, send, notice = () => {}, doc = document}) {
+  function createView({container, send, notice = () => {}, doc = document, clipboard = globalThis.navigator?.clipboard}) {
     const client = create({send});
     let status = null;
     let review = null;
@@ -158,6 +158,16 @@
         const renewal = status.renewal;
         if (renewal && renewal.ok === false) {
           line(`GitHub access could not be renewed (${renewal.error || 'unknown error'}). Watching stops when the current access expires.`);
+        }
+        if (step === 'watching') {
+          // The example names the actual bot, so what she copies is what the connector will accept.
+          const example = `@${bot} Find where the version is defined and suggest one test. Report privately in Niwa. Do not edit files.`;
+          line('Try it: open a new issue in this repository with this text. The answer appears in a task here in Niwa, not as a GitHub comment.');
+          body.push(el('pre', example, {class: 'github-example', style: 'white-space:pre-wrap;overflow-wrap:anywhere'}),
+                    button('Copy example', async () => {
+                      try { await clipboard.writeText(example); message = 'Copied. Paste it into a new issue.'; }
+                      catch { message = 'Select the text above and copy it.'; }
+                    }, true));
         }
         if (step === 'watch') body.push(button('Start watching', () => watch()));
         body.push(button('Disconnect', async () => {
