@@ -1,5 +1,6 @@
 /* Real packaged relay, an isolated Emacs and independent browser profiles.
- * Run after bootstrap with node --test test/collaboration-host.browser.mjs. */
+ * Run after bootstrap with node --test test/collaboration-host.browser.mjs.
+ * NIWA_NARROW=1 keeps every profile, the task board and its popup at 375×629. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
@@ -11,6 +12,8 @@ import {join, resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const root = resolve(import.meta.dirname, '..');
+const narrow = process.env.NIWA_NARROW === '1';
+const phone = {width: 375, height: 629};
 const {chromium} = createRequire(join(root, 'shared-editing/package.json'))('playwright');
 const fixture = `(progn
   (require 'niwa)
@@ -146,10 +149,10 @@ test('host publication is live; unshare closes inherited access but preserves a 
       await page.goto(url);
       return page;
     }
-    const owner = await open(links.owner, {width: 1440, height: 900});
-    const admin = await open(links.admin, {width: 375, height: 629});
-    const guest = await open(links.guest, {width: 375, height: 629});
-    const direct = await open(links.direct, {width: 375, height: 629});
+    const owner = await open(links.owner, narrow ? phone : {width: 1440, height: 900});
+    const admin = await open(links.admin, phone);
+    const guest = await open(links.guest, phone);
+    const direct = await open(links.direct, phone);
     await owner.locator('#host-new').waitFor();
     await admin.locator('#host-new').waitFor();
     await admin.locator('#host-account').getByRole('button', {name: 'Sign in', exact: true}).first().waitFor();
@@ -157,6 +160,11 @@ test('host publication is live; unshare closes inherited access but preserves a 
     assert.equal(await guest.locator('#host-model-defaults').textContent(), '');
     assert.ok(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await guest.locator('#host-empty').waitFor();
+    // A phone folds a row's actions behind its "More actions" button.
+    const rowAction = async (workspace, name) => {
+      if (narrow) await owner.getByRole('button', {name: `More actions for ${workspace}`}).click();
+      await owner.getByRole('button', {name, exact: true}).click();
+    };
     const newChat = '#lobby-list [data-id="workspace-chat"]';
     await direct.locator(newChat).waitFor();
     await direct.getByText('Needs you: Which version?', {exact: true}).waitFor();
@@ -180,12 +188,12 @@ test('host publication is live; unshare closes inherited access but preserves a 
     await owner.getByRole('button', {name: 'Revoke', exact: true}).click();
     await admin.getByText('Access ended', {exact: true}).first().waitFor();
     await owner.keyboard.press('Escape');
-    await owner.getByRole('button', {name: 'Copy a board from Personal'}).click();
+    await rowAction('Personal', 'Copy a board from Personal');
     await owner.locator('dialog[open] option').filter({hasText: 'Version plan'}).waitFor({state: 'attached'});
     await owner.getByText(/Everyone who can open Research/).waitFor();
     await owner.getByRole('button', {name: 'Copy board', exact: true}).click();
     await owner.locator('dialog[open]').waitFor({state: 'hidden'});
-    await owner.getByRole('button', {name: 'Share Personal with host guests'}).click();
+    await rowAction('Personal', 'Share Personal with host guests');
     await owner.getByRole('button', {name: 'Share', exact: true}).click();
     await guest.getByRole('button', {name: 'Open Personal'}).waitFor();
     assert.equal(await guest.locator('#host-list li').count(), 1);
@@ -193,7 +201,7 @@ test('host publication is live; unshare closes inherited access but preserves a 
     await guest.getByRole('button', {name: 'Open Personal'}).click();
     await guest.locator('#lobby').waitFor();
     assert.equal(await guest.locator('#lobby-publications').textContent(), '');
-    await owner.getByRole('button', {name: 'Unshare Personal', exact: true}).click();
+    await rowAction('Personal', 'Unshare Personal');
     await owner.getByRole('button', {name: 'Unshare', exact: true}).click();
     await guest.getByText('Access ended', {exact: true}).first().waitFor();
     await direct.reload();
@@ -233,10 +241,10 @@ test('host publication is live; unshare closes inherited access but preserves a 
     await direct.getByText(/progress · Review fix staged/).waitFor();
     assert.equal(await direct.getByText(/Needs you:/).count(), 0);
     async function editTaskBoard() {
-      await direct.setViewportSize({width: 1280, height: 800});
+      if (!narrow) await direct.setViewportSize({width: 1280, height: 800});
       await direct.getByRole('button', {name: /Open Task · Test version/}).click();
       await direct.locator('#room-crumbs .crumb').click();
-      await direct.getByRole('menuitem', {name: 'Project artifacts'}).click();
+      await direct.getByRole('menuitem', {name: narrow ? 'Artifacts' : 'Project artifacts'}).click();
       const original = direct.locator('#store-list [data-store-id="design"]');
       await original.locator('.store-more').click();
       await original.getByRole('button', {name: 'Attach', exact: true}).click();
