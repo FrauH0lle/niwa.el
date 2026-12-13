@@ -9,7 +9,8 @@
 ;; installation token.  The helper verifies the GitHub user (device flow), the
 ;; installation and the repository; this module stores a tokenless binding record,
 ;; asks the helper for an authorized clone, and creates the ordinary read-only
-;; "github" connection for the verified user only.
+;; "github" connection for the verified user only.  Replies default to reviewed:
+;; an approved one is posted by the signer, never with the watcher's token.
 
 ;;; Code:
 
@@ -393,6 +394,11 @@ FRAME may carry the owner's `:accept' digest; call REPLY with the result."
      (t
       (puthash "repository" (plist-get binding :repository) values)
       (puthash "allow_users" (vector (plist-get binding :user-id)) values)
+      ;; The watcher's token stays read-only.  A reply needs the owner's approval of its exact
+      ;; text, and then posts through the signer with a token minted for that one call.
+      (let ((outbox (make-hash-table :test #'equal)))
+        (puthash "reply_permission" "reviewed" outbox)
+        (puthash "outbox" outbox values))
       ;; The connector's first probe needs a valid token, so create only after a renewal succeeds.
       (niwa-github-onboarding-renew
        workspace

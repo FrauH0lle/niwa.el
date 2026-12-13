@@ -25,7 +25,8 @@ GITHUB = "https://github.com"
 GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]*\Z")
 # The only permission sets this helper ever mints. Write sets are for publish.py after an approval.
-PRESETS = {"clone": dict(contents="read"), "publish": dict(contents="write", pull_requests="write")}
+PRESETS = {"clone": dict(contents="read"), "publish": dict(contents="write", pull_requests="write"),
+           "reply": dict(issues="write")}
 NEEDED = ("contents", "issues", "pull_requests")
 STOPPED = ("expired_token", "access_denied", "device_flow_disabled", "incorrect_device_code")
 

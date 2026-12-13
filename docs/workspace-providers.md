@@ -279,7 +279,8 @@ acknowledging a pending copy.
   only what was shown: changed text or target, a revoked owner, a cancelled
   or already decided draft and a second click send nothing. A direct owner
   link can read the draft but cannot decide. A reply approval carries no pull
-  request authority.
+  request authority. For GitHub connected from the browser, the approved
+  reply is posted by the signer with a token minted for that one reply.
 - After a confirmed send, workspace chat shows a one-line **Outbox** link
   instead of the reply text, without starting a model turn. In the browser,
   only an owner can open the exact send from that receipt; its text stays out

@@ -13,9 +13,10 @@ from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "connector"))
 from types import SimpleNamespace
 
-from main import GitHub
+from main import API, GitHub
 from onboarding import Onboarding
-from publish import publish, revoke
+from publish import publish, reply, revoke
+from wire import Rejected
 
 BINDING = dict(installation_id=42, repository_id=400, full_name="acme/widget")
 
@@ -39,6 +40,7 @@ class Forge:
         self.repo = f"{Path(remote).parent.name}/{Path(remote).stem}"
         self.first_number = first_number
         self.granted = dict(contents="write", pull_requests="write", metadata="read")
+        self.minted, self.comments = [], []
 
     def tip(self, branch):
         done = subprocess.run(["git", "--git-dir", self.remote, "rev-parse", "--verify", "-q", "refs/heads/" + branch],
@@ -52,6 +54,7 @@ class Forge:
             self.revoked.append(request.headers["Authorization"])
             return Response({})
         if path == "/app/installations/42/access_tokens":
+            self.minted.append(json.loads(request.data))
             return Response(dict(token="writetoken", permissions=self.granted,
                                  repositories=[dict(id=400, full_name=self.repo, private=True)]))
         prefix = f"/repos/{self.repo}"
@@ -73,6 +76,9 @@ class Forge:
                         body=payload["body"], head=dict(ref=payload["head"]), base=dict(ref=payload["base"]))
             self.pulls.append(pull)
             return Response(dict(pull, head=dict(pull["head"], sha=self.tip(payload["head"]))))
+        if method == "POST" and path.startswith(prefix + "/issues/") and path.endswith("/comments"):
+            self.comments.append((path, json.loads(request.data)["body"], request.headers["Authorization"]))
+            return Response(dict(id=500 + len(self.comments), html_url=f"https://github.com{path[6:-9]}#c"))
         raise AssertionError((method, path))
 
 
@@ -235,6 +241,56 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(result["state"], "unknown")
         revoke("t", lambda request, timeout: (_ for _ in ()).throw(OSError()))
 
+
+    def test_reply_posts_with_a_per_call_issues_token_and_revokes_it(self):
+        self.forge.granted = dict(issues="write", metadata="read")
+        destination = API + f"/repos/{self.forge.repo}/issues/7/comments"
+        result = reply(dict(type="reply", destination=destination, body="Fixed."), self.app, BINDING)
+        self.assertEqual(result, dict(state="sent", remote_id="501", url="https://github.com/acme/widget/issues/7#c"))
+        self.assertEqual(self.forge.comments, [(f"/repos/{self.forge.repo}/issues/7/comments", "Fixed.",
+                                                "Bearer writetoken")])
+        self.assertEqual(self.forge.minted, [dict(repository_ids=[400], permissions=dict(issues="write"))])
+        self.assertEqual(self.forge.revoked, ["Bearer writetoken"])
+
+    def test_reply_refuses_anything_but_a_comment_on_the_bound_repository(self):
+        self.forge.granted = dict(issues="write", metadata="read")
+        for destination, body in ((API + "/repos/other/widget/issues/7/comments", "x"),
+                                  (API + "/repos/acme/widget/pulls/7/comments", "x"),
+                                  (API + "/repos/acme/widget/issues/7/comments/extra", "x"),
+                                  (API + "/repos/acme/widget/issues/0/comments", "x"),
+                                  (API + f"/repos/acme/widget/issues/7/comments", ""),
+                                  ("http://api.github.com/repos/acme/widget/issues/7/comments", "x"),
+                                  (None, "x")):
+            with self.subTest(destination=destination, body=body):
+                self.assertEqual(reply(dict(destination=destination, body=body), self.app, BINDING)["state"],
+                                 "not_sent")
+        self.assertEqual((self.forge.minted, self.forge.comments), ([], []))
+        # A grant wider than Issues write is refused before anything is posted.
+        self.forge.granted = dict(issues="write", contents="write", metadata="read")
+        message = dict(destination=API + "/repos/acme/widget/issues/7/comments", body="x")
+        self.assertEqual(reply(message, self.app, BINDING)["state"], "not_sent")
+        self.assertEqual(self.forge.comments, [])
+
+    def test_connector_sends_replies_through_the_signer_when_its_own_token_is_read_only(self):
+        seen = self.root / "signer-input"
+        code = (f"import json,sys; m=json.load(sys.stdin); open({str(seen)!r}, 'w').write(json.dumps(m)); "
+                "print(json.dumps(dict(state='sent', remote_id='9', url='https://github.com/acme/widget/issues/7#c')))")
+        github = SimpleNamespace(publisher=[sys.executable, "-c", code], remote=GitHub.remote)
+        github.publish = lambda message: GitHub.publish(github, message)
+        self.assertEqual(GitHub.post(github, ("issue", "/repos/acme/widget/issues/7/comments"), "Hi"),
+                         dict(remote_id="9", url="https://github.com/acme/widget/issues/7#c"))
+        self.assertEqual(json.loads(seen.read_text()), dict(
+            type="reply", destination=API + "/repos/acme/widget/issues/7/comments", body="Hi"))
+        refused = "import json; print(json.dumps(dict(state='not_sent', error='No credential')))"
+        github.publisher = [sys.executable, "-c", refused]
+        with self.assertRaises(Rejected) as caught:
+            GitHub.post(github, ("issue", "/repos/acme/widget/issues/7/comments"), "Hi")
+        self.assertEqual((caught.exception.state, caught.exception.error), ("not_sent", "No credential"))
+        # The signer never writes discussions, so a read-only App still refuses them.
+        github = SimpleNamespace(app=True, writable=set(), publisher=["signer"], surfaces=dict(discussion=True),
+                                 parse_thread=lambda thread: ("discussion", 3))
+        with self.assertRaises(Rejected):
+            GitHub.target(github, "discussion:3")
 
     def test_connector_forwards_to_the_signer_and_never_invents_success(self):
         signer = lambda code: SimpleNamespace(publisher=[sys.executable, "-c", code])

@@ -201,7 +201,9 @@ FILES is the repository content; the workspace root holds only `.niwa'."
         (let ((frame (car created)))
           (should (equal (plist-get frame :accept) "digest"))
           (should (equal (gethash "allow_users" (plist-get frame :values)) [11]))
-          (should (equal (gethash "repository" (plist-get frame :values)) "acme/widget")))
+          (should (equal (gethash "repository" (plist-get frame :values)) "acme/widget"))
+          ;; Onboarded replies need approval; the watcher is never given write access.
+          (should (equal (gethash "reply_permission" (gethash "outbox" (plist-get frame :values))) "reviewed")))
         (should (= 1 (hash-table-count niwa-github-onboarding--timers)))
         (should (eq (plist-get (plist-get (niwa-github-onboarding--status workspace) :renewal) :ok) t))
         ;; Disconnect stops renewal and forgets its outcome.

@@ -203,7 +203,16 @@ Return its exit status; a connector refusal exits with 73."
             (should (eq t (gethash "issues" provider)))
             (should (eq t (gethash surface provider)))
             (should-not (gethash "token" provider))
-            (should (eq 'draft-only (plist-get (plist-get effective :outbox) :reply_permission))))))
+            (should (eq 'draft-only (plist-get (plist-get effective :outbox) :reply_permission)))
+            ;; The override onboarding sends is accepted as a plain values object.
+            (when (equal name "github")
+              (let ((outbox (make-hash-table :test #'equal)))
+                (puthash "reply_permission" "reviewed" outbox)
+                (puthash "outbox" outbox overrides)
+                (should (eq 'reviewed (plist-get (plist-get (niwa-connections--effective
+                                                             package description overrides)
+                                                            :outbox)
+                                                 :reply_permission))))))))
       (should (zerop (hash-table-count niwa-connector--instances))))))
 
 (niwa-deftest niwa-connector-start ()

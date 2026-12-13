@@ -207,6 +207,30 @@ def publish(message, app, binding, git_base=GITHUB):
         revoke(token, app.opener)
 
 
+COMMENTS = re.compile(r"https://api\.github\.com/repos/([^/]+/[^/]+)/issues/[1-9][0-9]*/comments\Z")
+
+
+def reply(message, app, binding):
+    """Post one approved reply as an issue or pull request comment on the bound repository.
+
+    The token allows Issues write on that repository only, exists for this one call and is revoked after."""
+    destination, body = message.get("destination"), message.get("body")
+    found = COMMENTS.fullmatch(destination) if isinstance(destination, str) else None
+    if not found or found[1].lower() != binding["full_name"].lower() or not isinstance(body, str) or not body:
+        return dict(state="not_sent", error="Not a reply to the bound repository")
+    try:
+        token, _ = app.mint(binding, "reply")
+    except (ValueError, FetchError) + NETWORK_ERRORS:
+        return dict(state="not_sent", error="No reply credential for the bound repository")
+    try:
+        row, _, _ = HTTP(token, app.opener).call(destination, payload=dict(body=body), write=True)
+        return dict(state="sent", remote_id=str(row["id"]), url=row["html_url"])
+    except Rejected as err:
+        return dict(state=err.state, error=err.error)
+    finally:
+        revoke(token, app.opener)
+
+
 def revoke(token, opener=None):
     request = Request(API + "/installation/token", method="DELETE", headers={
         "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
@@ -221,9 +245,10 @@ def revoke(token, opener=None):
 if __name__ == "__main__":
     try:
         env = os.environ
-        result = publish(json.load(sys.stdin), Onboarding(env["NIWA_GITHUB_APP_CLIENT_ID"],
-                                                          Path(env["NIWA_GITHUB_APP_KEY"])),
-                         read_binding(env["NIWA_GITHUB_BINDING"]))
+        message = json.load(sys.stdin)
+        result = (reply if message.get("type") == "reply" else publish)(
+            message, Onboarding(env["NIWA_GITHUB_APP_CLIENT_ID"], Path(env["NIWA_GITHUB_APP_KEY"])),
+            read_binding(env["NIWA_GITHUB_BINDING"]))
     except Refused as err:
         result = dict(state="not_sent", error=str(err))
     except (OSError, KeyError, TypeError, ValueError, FetchError, subprocess.SubprocessError) + NETWORK_ERRORS:

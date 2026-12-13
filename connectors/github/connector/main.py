@@ -266,14 +266,14 @@ class GitHub:
             except NETWORK_ERRORS:
                 if not (self.surfaces["issue"] or self.surfaces["pr"]):
                     raise
-        self.can_post = (not repository.get("archived") and not repository.get("disabled")
-                         and any(self.surfaces.values()) and allowed)
-        # Publishing is delegated to a signer account; this process never holds a write credential.
+        # Publishing and approved replies go to a signer account; this process never holds a write credential.
         command = os.environ.get("NIWA_GITHUB_PUBLISH_COMMAND")
         self.publisher = json.loads(command) if command and self.app and not probe else None
         if self.publisher is not None and not (isinstance(self.publisher, list) and self.publisher
                                                and all(isinstance(part, str) for part in self.publisher)):
             raise ValueError("NIWA_GITHUB_PUBLISH_COMMAND must be a JSON array of strings")
+        self.can_post = (not repository.get("archived") and not repository.get("disabled")
+                         and any(self.surfaces.values()) and (allowed or self.publisher is not None))
         self.publish_to = (repo, repository["default_branch"]) if self.publisher else None
 
     def publish(self, message):
@@ -495,7 +495,7 @@ class GitHub:
         if not self.surfaces[surface]:
             raise Rejected(error="This GitHub surface is disabled")
         # Issues and PRs share a comment endpoint; enforce the narrower grant here.
-        if self.app and surface not in self.writable:
+        if self.app and surface not in self.writable and not (self.publisher and surface != "discussion"):
             raise Rejected(error="This GitHub surface is read-only for the App")
         if surface == "discussion":
             discussion = self.discussion(number)
@@ -601,6 +601,11 @@ class GitHub:
                                    "{comment{id url}}}", dict(input=dict(discussionId=destination, body=body)),
                                    write=True)
             row = data["addDiscussionComment"]["comment"]
+        elif self.publisher:
+            sent = self.publish(dict(type="reply", destination=API + destination, body=body))
+            if sent["state"] != "sent":
+                raise Rejected(sent["state"], sent.get("error", "The signer did not post this reply"))
+            row = dict(id=sent["remote_id"], html_url=sent["url"])
         else:
             row, _, _ = self.http.call(destination, payload=dict(body=body), write=True)
         return self.remote(row, surface)
