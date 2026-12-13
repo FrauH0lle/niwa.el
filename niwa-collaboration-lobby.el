@@ -200,6 +200,8 @@
 ;; `niwa-workspace-inbox'
 (declare-function niwa-workspace-inbox-thread-binding "niwa-workspace-inbox"
                   (workspace connection thread-id))
+(declare-function niwa-workspace-inbox-session-threads "niwa-workspace-inbox"
+                  (workspace session-id &optional connection))
 
 ;; `niwa-workspace-schedule'
 (declare-function niwa-workspace-schedule-list "niwa-workspace-schedule" (workspace))
@@ -473,31 +475,39 @@ An unreadable store reserves every row without asserting its kind."
                             :live :json-false :shared :json-false)
                       (nreverse reserved))))))))
 
-(defun niwa-collaboration-lobby--inbox-origin (workspace route)
-  "Return the Inbox label for ROUTE, (CONNECTION THREAD), in WORKSPACE.
-Add the stored start rule and how the task began when the thread's
-binding records them: a start rule is `started directly', a Router
-assignment is `via Router'.  A missing binding or field adds nothing."
-  (let* ((binding (and (fboundp 'niwa-workspace-inbox-thread-binding)
-                       (ignore-errors (apply #'niwa-workspace-inbox-thread-binding
-                                             workspace (take 2 route)))))
+(defun niwa-collaboration-lobby--inbox-origin (workspace task-id route)
+  "Return the Inbox label of TASK-ID in WORKSPACE, or nil when it has none.
+ROUTE is the (CONNECTION THREAD) its first request names, or nil: a task
+the Inbox started directly has no request.  The label names the
+connection and, from the binding of a thread this task still owns, the
+start rule and how it began: `started directly' or `via Router'.  A
+thread since reassigned, or a missing field, adds nothing."
+  (let* ((threads (and (fboundp 'niwa-workspace-inbox-session-threads)
+                       (ignore-errors (niwa-workspace-inbox-session-threads workspace task-id))))
+         (thread (if route (car (member (cons (car route) (cadr route)) threads)) (car threads)))
+         (binding (and thread
+                       (ignore-errors (niwa-workspace-inbox-thread-binding
+                                       workspace (car thread) (cdr thread)))))
+         (binding (and (equal task-id (plist-get binding :session)) binding))
          (rule (plist-get binding :rule))
          (how (pcase (plist-get binding :kind)
                 ('start "started directly") ('router "via Router"))))
-    (string-join (delq nil (list (format "Inbox · %s" (car route))
-                                 (and (stringp rule) (format "rule %s" rule))
-                                 how))
-                 " · ")))
+    (when-let* ((connection (or (car thread) (car route))))
+      (string-join (delq nil (list (format "Inbox · %s" connection)
+                                   (and (stringp rule) (format "rule %s" rule))
+                                   how))
+                   " · "))))
 
 (defun niwa-collaboration-lobby--origin (workspace chat-id task-id requests)
   "Return who first asked for TASK-ID of WORKSPACE among REQUESTS, or nil.
 CHAT-ID is the Workspace chat's session id."
-  (when-let* ((request (cl-find task-id requests
-                                :key (lambda (r) (plist-get r :recipient-id))
-                                :test #'equal))
-              (origin (plist-get request :origin)))
-    (cond ((plist-get origin :inbox-route)
-           (niwa-collaboration-lobby--inbox-origin workspace (plist-get origin :inbox-route)))
+  (let* ((request (cl-find task-id requests
+                           :key (lambda (r) (plist-get r :recipient-id))
+                           :test #'equal))
+         (origin (plist-get request :origin)))
+    (cond ((niwa-collaboration-lobby--inbox-origin
+            workspace task-id (plist-get origin :inbox-route)))
+          ((null origin) nil)
           ((eq 'collaborator (plist-get origin :kind)) "Collaborator")
           ((equal chat-id (plist-get request :requester-id)) "Workspace chat")
           (t "Another session"))))

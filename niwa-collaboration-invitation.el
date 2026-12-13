@@ -696,6 +696,10 @@ direct invitations, never host or derived access."
            ("copy" (list :link (niwa-collaboration-invitation-link (plist-get record :id))))
            ;; The old link dies first; the new one has the same scope and tier.
            ("replace"
+            ;; Revoking closes the requester's own transport, so it could not
+            ;; receive the new link.
+            (when (equal (plist-get guest :invitation) (plist-get record :id))
+              (user-error "You are connected through this invitation; another owner can replace it"))
             (niwa-collaboration-invitation-revoke (plist-get record :id))
             (pcase-let ((`(,id . ,link)
                          (niwa-collaboration-invitation-create

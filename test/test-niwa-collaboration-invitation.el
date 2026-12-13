@@ -376,9 +376,23 @@ lists the published roots and `enabled' says whether the host is enrolled."
       (should (eq :json-false (plist-get (funcall act lobby-a '(:writable t :owner t)
                                                   (list :action "copy" :id old))
                                          :ok)))
+      ;; Another connected owner receives nothing.
+      (puthash 8 '(:writable t :owner t) (plist-get host-room :guests))
       (let ((reply (funcall act host-room '(:writable t :owner t) (list :action "copy" :id old))))
         (should (equal (niwa-collaboration-invitation-link old) (plist-get reply :link)))
-        (should (equal 9 (nth 1 (car niwa-collaboration-invitation-test--sent)))))
+        (should (equal '(9) (delete-dups (mapcar #'cadr niwa-collaboration-invitation-test--sent)))))
+      ;; An owner cannot replace the invitation it is connected through: its
+      ;; transport would close before the new link arrived.
+      (let* ((co (car (niwa-collaboration-invitation-create :scope 'host :tier 'owner :label "Co")))
+             (reply (funcall act host-room (list :writable t :owner t :invitation co)
+                             (list :action "replace" :id co))))
+        (should (eq :json-false (plist-get reply :ok)))
+        (should (string-match-p "another owner can replace" (plist-get reply :message)))
+        (should (niwa-collaboration-invitation--find co))
+        ;; The host owner's own link, another connection, can.
+        (should (eq t (plist-get (funcall act host-room '(:writable t :owner t)
+                                          (list :action "replace" :id co))
+                                 :ok))))
       ;; A refused replacement changes nothing.
       (should (eq :json-false (plist-get (funcall act host-room '(:writable t)
                                                   (list :action "replace" :id old))

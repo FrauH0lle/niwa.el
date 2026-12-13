@@ -808,7 +808,8 @@ admitted or revoke independent invitations its holder created. An owner's
 invitation row offers **Copy link**, which shows the link again to the asking
 tab alone, and **Replace**, which revokes the invitation and creates one with
 the same scope, tier and label, so the old link and its copies stop working
-and independent invitations stay. **Delete**
+and independent invitations stay. An owner cannot replace the invitation it is
+connected through; another owner can. **Delete**
 removes a host-created workspace locally, not a remote repository. It needs
 the exact name and the same workspace generation. Renaming changes the label,
 not the directory. A workspace is created only by a host owner's **New
@@ -865,7 +866,8 @@ chat** in the Emacs menu (`W`). The first open creates it. This chat also
 handles Router mail. A task with an open question shows **Needs you** until
 the task clears it or reports a final result. An owner's task row names its
 origin: an Inbox task reads `Inbox · connection · rule NAME · started directly`
-or `Inbox · connection · via Router`, with only the facts the Inbox recorded.
+or `Inbox · connection · via Router`, read from the thread binding the task still
+owns, with only the facts the Inbox recorded.
 Follow-ups appear as further messages in the same task. Staged pull requests appear
 in Sessions for review. On a configured host, **Connections** offers GitHub
 verification, repository checkout and watching as separate steps. Watching

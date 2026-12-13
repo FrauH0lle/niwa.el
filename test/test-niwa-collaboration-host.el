@@ -9,9 +9,11 @@
 
 (require 'helpers (file-name-concat (file-name-directory (or buffer-file-name load-file-name
                                                             byte-compile-current-file)) "helpers"))
+(require 'niwa-cockpit)
 (require 'niwa-collaboration-host)
 (require 'niwa-collaboration-invitation)
 (require 'niwa-collaboration-transport)
+(require 'niwa-menu)
 (require 'niwa-system)
 (require 'niwa-workspace)
 
@@ -157,11 +159,14 @@
            (ws (plist-get lobby :workspace))
            (root (niwa-workspace-root ws))
            (answers nil) (label "Kai"))
-      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) (pop answers)))
+      ;; The Share menu's suffix command, with the menu's context pointed at WS.
+      (cl-letf (((symbol-function 'niwa-menu--context) #'ignore)
+                ((symbol-function 'niwa-cockpit-context-workspace) (lambda (_) ws))
+                ((symbol-function 'completing-read) (lambda (&rest _) (pop answers)))
                 ((symbol-function 'read-string) (lambda (&rest _) label))
                 ((symbol-function 'yes-or-no-p) #'always)
                 ((symbol-function 'message) #'ignore))
-        (let ((run (lambda (&rest picks) (setq answers picks) (niwa-collaboration-host-manage ws)))
+        (let ((run (lambda (&rest picks) (setq answers picks) (niwa-menu--manage-invitations)))
               (choice (lambda (record)
                         (format "%s · %s · %s (%s)" (plist-get record :scope) (plist-get record :label)
                                 (plist-get record :tier) (substring (plist-get record :id) 0 6)))))

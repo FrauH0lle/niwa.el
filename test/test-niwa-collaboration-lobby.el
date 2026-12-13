@@ -1956,22 +1956,31 @@ The list of stopped transports is bound to `stopped'."
       (let ((split (niwa-collaboration-lobby--split-coordination 'ws rows)))
         (should (equal '("t1") (mapcar (lambda (r) (plist-get r :id)) (cdr split))))
         (should (equal "Workspace chat" (plist-get (cadr split) :origin)))))
-    ;; The stored rule and how the task began are shown when recorded, never guessed.
+    ;; The rule and start path come from a thread binding this task still owns,
+    ;; never guessed; real admissions are in test-niwa-collaboration-lobby-inbox.el.
     (let ((requests '((:recipient-id "t1" :origin (:inbox-route ("gh" "7")))))
-          (binding nil))
-      (cl-letf (((symbol-function 'niwa-workspace-inbox-thread-binding)
+          (threads nil) (binding nil))
+      (cl-letf (((symbol-function 'niwa-workspace-inbox-session-threads)
+                 (lambda (_ws _id) threads))
+                ((symbol-function 'niwa-workspace-inbox-thread-binding)
                  (lambda (_ws connection thread)
                    (should (equal '("gh" "7") (list connection thread)))
                    binding)))
-        (dolist (case '((nil "Inbox · gh")
-                        ((:rule "mention" :kind start :created t)
+        (dolist (case '((nil nil "Inbox · gh")
+                        ((("gh" . "7")) (:session "t1" :rule "mention" :kind start)
                          "Inbox · gh · rule mention · started directly")
-                        ((:rule nil :kind router :created t) "Inbox · gh · via Router")
-                        ((:rule "ask" :kind owner) "Inbox · gh · rule ask")
-                        ((:session "t1") "Inbox · gh")))
-          (setq binding (car case))
-          (should (equal (cadr case)
-                         (niwa-collaboration-lobby--origin 'ws "chat" "t1" requests))))))
+                        ((("gh" . "7")) (:session "t1" :rule nil :kind router)
+                         "Inbox · gh · via Router")
+                        ((("gh" . "7")) (:session "t1" :rule "ask" :kind owner) "Inbox · gh · rule ask")
+                        ;; The thread now belongs to another task.
+                        ((("gh" . "7")) (:session "other" :rule "mention" :kind start) "Inbox · gh")
+                        ((("gh" . "9")) (:session "t1" :rule "mention" :kind start) "Inbox · gh")))
+          (setq threads (car case) binding (cadr case))
+          (should (equal (nth 2 case)
+                         (niwa-collaboration-lobby--origin 'ws "chat" "t1" requests)))))
+      ;; Without a request or a thread, there is no Inbox label.
+      (cl-letf (((symbol-function 'niwa-workspace-inbox-session-threads) (lambda (&rest _) nil)))
+        (should-not (niwa-collaboration-lobby--origin 'ws "chat" "t1" nil))))
     (should (equal "Another session"
                    (niwa-collaboration-lobby--origin
                     'ws "chat" "t1" '((:recipient-id "t1" :requester-id "x" :origin (:kind owner))))))))
