@@ -94,7 +94,25 @@
     ;; A record without a role sends no role field at all.
     (should-not (assoc "role" (nth 1 rows)))
     ;; A room without a session has no roster.
-    (should-not (niwa-collaboration--agent-rows (list :session nil)))))
+    (should-not (niwa-collaboration--agent-rows (list :session nil)))
+    ;; Launch evidence names what served a worker; a changed default neither
+    ;; rewrites it nor fills in a worker that has none.
+    (let* ((session (niwa-session--create
+                     :name "agents"
+                     :agent-registry
+                     (list (cons "/root/launched"
+                                 (niwa-agent-record--create
+                                  :path "/root/launched" :activity 'running
+                                  :model-metadata '(:backend "Launch" :model "launched" :effort nil)))
+                           (cons "/root/unknown"
+                                 (niwa-agent-record--create
+                                  :path "/root/unknown" :activity 'running)))))
+           (rows (let ((gptel-model 'changed-default) (gptel-backend nil))
+                   (niwa-collaboration--agent-rows (list :session session)))))
+      (should (equal '("Launch" "launched")
+                     (list (cdr (assoc "backend" (car rows))) (cdr (assoc "model" (car rows))))))
+      (should-not (assoc "effort" (car rows)))
+      (should-not (seq-some (lambda (key) (assoc key (cadr rows))) '("backend" "model" "effort"))))))
 
 (niwa-deftest niwa-collaboration--publish-agents
   (:doc "broadcasts the roster once per change, an emptied roster included")

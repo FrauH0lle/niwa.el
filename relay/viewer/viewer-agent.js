@@ -4,7 +4,9 @@
 (() => {
   const POLL_MS = 2500;
 
-  function create({send, el, scopeChip, openArtifact, openExecution, flash, href}) {
+  // OWNER says whether this tab holds an owner link.  The host sends no
+  // account identity, so an owner reads that it is unknown; others read nothing.
+  function create({send, el, scopeChip, openArtifact, openExecution, flash, href, owner = () => false}) {
     const panel = document.getElementById('agent-panel');
     const title = document.getElementById('agent-title');
     const metaEl = document.getElementById('agent-meta');
@@ -29,6 +31,7 @@
       bits.push(row.status);
       if (row.backend) bits.push(row.backend);
       if (row.model) bits.push(row.model + (row.effort ? `:${row.effort}` : ''));
+      if (row.model && owner()) bits.push('account unknown');
       return bits.join(' · ');
     }
 

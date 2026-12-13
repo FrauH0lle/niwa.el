@@ -1734,6 +1734,10 @@ The panel's collapse control hides its
 rows without discarding durable transcript completion notices.
 
 **Open transcript** reads an active retained agent in its existing sheet.
+The sheet names the backend, model and effort the agent was launched with,
+taken from its launch record, so a later change of the default does not
+rewrite it; an agent without a launch record shows none. The host sends no
+account identity, so an owner link also reads `account unknown` there.
 **Show in conversation** asks the host to locate the original call in its
 owner's current or archived conversation, then loads exactly that segment.
 It opens the tool row, including a nested Eval child and its enclosing

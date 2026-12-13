@@ -36,8 +36,10 @@ load('relay/viewer/renderer.js', context);
 load('relay/viewer/viewer-pinned-prompt.js', context);
 load('relay/viewer/viewer-agent.js', context);
 const href = navigation(context);
+let isOwner = false;
 const controller = window.niwaAgentView.create({
   href,
+  owner: () => isOwner,
   send(frame) { sent.push(frame); return Promise.resolve(connected); },
   el: (tag, className, text) => element(document, tag, className, text),
   openArtifact: record => artifacts.push(record),
@@ -115,6 +117,17 @@ controller.show([{path: '/root/model-check', status: 'waiting',
   backend: 'Child provider', model: 'child-model', effort: 'high'}]);
 controller.open({path: '/root/model-check'});
 assert.match(textOf(nodes['agent-meta']), /Child provider.*child-model:high/);
+// Only an owner is told that the account behind a model is unknown.
+assert.doesNotMatch(textOf(nodes['agent-meta']), /account unknown/);
+isOwner = true;
+controller.show([{path: '/root/model-check', status: 'waiting',
+  backend: 'Child provider', model: 'child-model', effort: 'high'},
+  {path: '/root/no-model', status: 'waiting'}]);
+assert.match(textOf(nodes['agent-meta']), /child-model:high · account unknown/);
+controller.open({path: '/root/no-model'});
+assert.doesNotMatch(textOf(nodes['agent-meta']), /account unknown/);
+controller.open({path: '/root/model-check'});
+isOwner = false;
 controller.show([{path: '/root/model-check', status: 'done', model: 'recovered'}]);
 assert.match(textOf(nodes['agent-meta']), /recovered/);
 assert.equal(controller.describe().agent.status, 'done');
