@@ -46,6 +46,7 @@
 (require 'niwa-tool-web-registration)
 
 (require 'niwa-tool-stage-reply)
+(require 'niwa-tool-stage-pr)
 (require 'xml)
 
 ;; `cl-extra'
@@ -129,7 +130,8 @@
   (niwa-tool-introspect--register)
   (niwa-tool-usage--register)
   (niwa-tool-ensure "InboxLookup")
-  (niwa-tool-stage-reply--register))
+  (niwa-tool-stage-reply--register)
+  (niwa-tool-stage-pr--register))
 
 (defun niwa-tools-active-count (&optional buffer)
   "Return the number of active gptel tools in BUFFER."
@@ -204,12 +206,17 @@ Without OWNER, use the current conversation, including before admission."
                         (niwa-agent-invocation-plan-read-only invocation)))))
          ;; Nobody may answer: an Ask would block the turn with no timeout.
          (unattended-p
-          (and session (null (niwa-session-last-user-turn-at session))
-               (not (memq (cond ((and info (not invocation)) (niwa-turn-trigger info))
-                                ((buffer-live-p (niwa-session-root-buffer session))
-                                 (niwa-tool-ui-root-trigger session))
-                                (t (niwa-session-last-turn-trigger session)))
-                          '(nil user))))))
+          (and session
+               (or
+                ;; A turn that took up Router mail answers no one, even in a
+                ;; chat whose owner once took it over.
+                (and info (not invocation) (plist-get info :niwa-router-mail))
+                (and (null (niwa-session-last-user-turn-at session))
+                     (not (memq (cond ((and info (not invocation)) (niwa-turn-trigger info))
+                                      ((buffer-live-p (niwa-session-root-buffer session))
+                                       (niwa-tool-ui-root-trigger session))
+                                      (t (niwa-session-last-turn-trigger session)))
+                                '(nil user))))))))
     (lambda (name)
       (and (not (and invocation (member name '("Monitor" "Notify" "Schedule" "Delegate"))))
            (not (and unattended-p (equal name "Ask")))

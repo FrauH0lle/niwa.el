@@ -28,8 +28,13 @@
 
 (require 'cl-lib)
 (require 'niwa-collaboration)
+(require 'niwa-collaboration-invitation)
 (require 'niwa-workspace)
 (require 'niwa-utilities)
+
+;; `niwa-collaboration-host-workspaces'
+(declare-function niwa-collaboration-host--name "niwa-collaboration-host-workspaces" (lobby))
+(declare-function niwa-collaboration-host-rotate-workspace "niwa-collaboration-host-workspaces" (old new))
 
 ;; `niwa-chat'
 (declare-function niwa--workspace-sessions "niwa-chat" (workspace))
@@ -76,6 +81,11 @@
 (declare-function niwa-collaboration-presence-publish
                   "niwa-collaboration-presence" (room))
 
+;; `niwa-collaboration-publication'
+(declare-function niwa-collaboration-publication-handle
+                  "niwa-collaboration-publication" (lobby peer frame))
+(autoload 'niwa-collaboration-publication-handle "niwa-collaboration-publication")
+
 ;; `niwa-collaboration-share'
 (declare-function niwa-collaboration-share-dismiss
                   "niwa-collaboration-share" (room))
@@ -89,6 +99,8 @@
 (autoload 'niwa-collaboration--schedule-time-fields "niwa-collaboration-wake-ups")
 
 ;; `niwa-collaboration-transport'
+(declare-function niwa-collaboration--primary-peer-p
+                  "niwa-collaboration-transport" (peer))
 (declare-function niwa-collaboration--transport-open
                   "niwa-collaboration-transport" (url key &rest callbacks))
 (declare-function niwa-collaboration--transport-open-p
@@ -97,6 +109,7 @@
                   "niwa-collaboration-transport" (transport peer frame))
 (declare-function niwa-collaboration--transport-stop
                   "niwa-collaboration-transport" (transport))
+(autoload 'niwa-collaboration--primary-peer-p "niwa-collaboration-transport")
 (autoload 'niwa-collaboration--transport-open "niwa-collaboration-transport")
 (autoload 'niwa-collaboration--transport-open-p "niwa-collaboration-transport")
 (autoload 'niwa-collaboration--transport-send "niwa-collaboration-transport")
@@ -109,6 +122,9 @@
                   "niwa-collaboration-files" (owner peer frame root))
 (declare-function niwa-collaboration-files-handle-remove
                   "niwa-collaboration-files" (owner peer frame root))
+
+;; `niwa-github-onboarding'
+(declare-function niwa-github-onboarding-lobby-frame "niwa-github-onboarding" (lobby peer frame))
 
 ;; `niwa-schedule'
 (declare-function niwa-schedule-format-time "niwa-schedule" (seconds))
@@ -124,6 +140,17 @@
 (declare-function niwa-coordination-navigation "niwa-coordination" (workspace))
 (autoload 'niwa-coordination-navigation "niwa-coordination")
 (declare-function niwa-coordination-navigation-kind "niwa-coordination" (navigation id))
+(declare-function niwa-coordination-task-report "niwa-coordination"
+                  (workspace task-id &optional requests))
+(autoload 'niwa-coordination-task-report "niwa-coordination")
+(declare-function niwa-coordination-requests "niwa-coordination" (workspace))
+(declare-function niwa-coordination-chat "niwa-coordination" (workspace))
+(declare-function niwa-coordination-workspace-chat-id "niwa-coordination" (workspace))
+(defvar niwa-coordination-room-kind)
+(defvar niwa-coordination-report-changed-functions)
+(autoload 'niwa-coordination-requests "niwa-coordination")
+(autoload 'niwa-coordination-chat "niwa-coordination")
+(autoload 'niwa-coordination-workspace-chat-id "niwa-coordination")
 (declare-function niwa-schedule-timing-label "niwa-schedule" (timing))
 (defvar niwa-schedule-late-delivery-hook)
 (defvar niwa-schedule-pending-changed-functions)
@@ -186,6 +213,9 @@
 
 (defconst niwa-collaboration-lobby--max-sessions 200
   "Most sessions one lobby frame lists, newest first.")
+
+(defconst niwa-collaboration-lobby--chat-placeholder-id "workspace-chat"
+  "Row id an owner opens to create the Workspace chat before it exists.")
 
 (defconst niwa-collaboration-lobby--max-preview-chars 160
   "Longest prompt preview one lobby row carries.")
@@ -408,21 +438,56 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
 (defun niwa-collaboration-lobby--split-coordination (workspace rows)
   "Return (VISIBLE . RESERVED) from ROWS for WORKSPACE with one store read.
 Only owner listings use RESERVED, with kind annotations where known.
+A task row also names where its first request came from.  Until the
+Workspace chat exists, RESERVED leads with a placeholder row that opens it.
 An unreadable store reserves every row without asserting its kind."
   (let ((navigation (niwa-coordination-navigation workspace)))
     (if (eq navigation :unknown)
         (cons nil rows)
-      (let (visible reserved)
+      (let ((requests (ignore-errors (niwa-coordination-requests workspace)))
+            visible reserved)
         (dolist (row rows)
-          (if-let* ((kind (niwa-coordination-navigation-kind navigation (plist-get row :id))))
-              (push (append row (list :kind (symbol-name kind))) reserved)
+          (if-let* ((id (plist-get row :id))
+                    (kind (niwa-coordination-navigation-kind navigation id)))
+              (push (append row (list :kind (symbol-name kind))
+                            (when-let* (((eq kind 'task))
+                                        (origin (niwa-collaboration-lobby--origin
+                                                 (car navigation) id requests)))
+                              (list :origin origin))
+                            (when-let* (((eq kind 'task))
+                                        (report (niwa-coordination-task-report
+                                                 workspace id requests)))
+                              (list :report report)))
+                    reserved)
             (push row visible)))
-        (cons (nreverse visible) (nreverse reserved))))))
+        (cons (nreverse visible)
+              (if (car navigation)
+                  (nreverse reserved)
+                (cons (list :id niwa-collaboration-lobby--chat-placeholder-id
+                            :name "Workspace chat" :kind "workspace"
+                            :preview "Not started yet. Open it to ask or delegate."
+                            :live :json-false :shared :json-false)
+                      (nreverse reserved))))))))
+
+(defun niwa-collaboration-lobby--origin (chat-id task-id requests)
+  "Return who first asked for TASK-ID among REQUESTS, or nil.
+CHAT-ID is the Workspace chat's session id."
+  (when-let* ((request (cl-find task-id requests
+                                :key (lambda (r) (plist-get r :recipient-id))
+                                :test #'equal))
+              (origin (plist-get request :origin)))
+    (cond ((plist-get origin :inbox-route)
+           (format "Inbox · %s" (car (plist-get origin :inbox-route))))
+          ((eq 'collaborator (plist-get origin :kind)) "Collaborator")
+          ((equal chat-id (plist-get request :requester-id)) "Workspace chat")
+          (t "Another session"))))
 
 (defun niwa-collaboration-lobby--frame (lobby rows)
   "Return LOBBY's session listing frame from ROWS."
   (list :t "lobby"
-        :project (plist-get lobby :project)
+        :project (if (fboundp 'niwa-collaboration-host--name)
+                     (niwa-collaboration-host--name lobby)
+                   (plist-get lobby :project))
         :workspace (niwa-collaboration--workspace-key lobby)
         :sessions (vconcat (seq-take rows niwa-collaboration-lobby--max-sessions))
         :omitted (max 0 (- (length rows) niwa-collaboration-lobby--max-sessions))))
@@ -550,11 +615,12 @@ An unreadable store reserves every row without asserting its kind."
 (declare-function niwa-connections--browser-action "niwa-connector-settings" (workspace frame reply))
 
 (defun niwa-collaboration-lobby--connection-frame (lobby peer frame)
-  "Handle an owner-authorized connection FRAME from PEER in LOBBY."
+  "Handle an owner-authorized connection FRAME from PEER in LOBBY.
+Connections hold host-wide credentials, so they need host authority."
   (when-let* ((guest (niwa-collaboration--guest lobby peer))
-              ((plist-get guest :owner))
-              (token (plist-get lobby :owner-token))
-              ((equal (niwa-collaboration--base64url token) (plist-get frame :ownerToken))))
+              ((niwa-collaboration-host-authority-p lobby guest))
+              ((niwa-collaboration--owner-token-proved-p lobby peer frame))
+              (token (nth 1 (niwa-collaboration--peer-credentials lobby peer))))
     (require 'niwa-connector-settings)
     (let* ((workspace (plist-get lobby :workspace))
            (req (plist-get frame :reqId))
@@ -569,14 +635,16 @@ An unreadable store reserves every row without asserting its kind."
            (lambda (result)
              ;; A probe may finish after the guest leaves or the link rotates.
              (when (and (eq guest (niwa-collaboration--guest lobby peer))
-                        (equal token (plist-get lobby :owner-token)))
+                        (equal token (nth 1 (niwa-collaboration--peer-credentials lobby peer))))
                (niwa-collaboration--send-guarded
                 lobby peer (append (list :t "connection-action" :reqId req) result))
                (funcall list-rows)))))))))
 
 (defun niwa-collaboration-lobby--send-listing (lobby peer &optional listings)
   "Send LOBBY's listing to PEER, reusing LISTINGS when broadcasting.
-An owner also receives the models it may create a session on."
+An owner also receives the models it may create a session on and the
+workspace's direct invitations.  A guest whose access derives from the
+host lobby gets its way back there."
   (let* ((guest (niwa-collaboration--guest lobby peer))
          (listings (or listings (niwa-collaboration-lobby--listings lobby)))
          (writable (plist-get guest :writable))
@@ -593,8 +661,15 @@ An owner also receives the models it may create a session on."
     (niwa-collaboration--transport-send
      (plist-get lobby :transport) peer
      (append frame
+             (when-let* ((link (niwa-collaboration-invitation-host-link guest))
+                         ((stringp link)))
+               (list :host link))
              (when (plist-get guest :owner)
-               (list :models (niwa-collaboration--model-labels)))))))
+               (append (list :models (niwa-collaboration--model-labels))
+                       ;; A store fault costs the owner only its invitation list.
+                       (when-let* ((sharing (ignore-errors
+                                              (niwa-collaboration-invitation-sharing lobby))))
+                         (list :sharing sharing))))))))
 
 (defun niwa-collaboration-lobby--broadcast-row-patch (lobby id &rest fields)
   "Send changed public FIELDS of session ID to writable guests listing it in LOBBY."
@@ -685,17 +760,25 @@ or an owner's room in a workspace with a running lobby."
         (setq failure "A view link cannot open sessions"))
        ((not (and (stringp id) (not (string-empty-p id))))
         (setq failure "No session named"))
+       ((and (equal id niwa-collaboration-lobby--chat-placeholder-id)
+             (not (plist-get guest :owner)))
+        (setq failure "Session could not be opened"))
        ((and (niwa-coordination-reserved-p
               (plist-get lobby :workspace) id)
              (not (plist-get guest :owner)))
         (setq failure "Session could not be opened"))
        (t
         (condition-case err
-            (let* ((buffer (niwa-collaboration-lobby--session-buffer
-                            lobby id))
+            (let* ((chat (equal id niwa-collaboration-lobby--chat-placeholder-id))
+                   (buffer (if chat
+                               (niwa-collaboration-lobby--chat-buffer lobby)
+                             (niwa-collaboration-lobby--session-buffer
+                              lobby id)))
                    (_ (when (and (plist-get guest :owner)
                                  (niwa-coordination-reserved-p
-                                  (plist-get lobby :workspace) id))
+                                  (plist-get lobby :workspace)
+                                  (niwa-session-session-id
+                                   (buffer-local-value 'niwa--session buffer))))
                         (niwa-coordination-release-held buffer)))
                    (room (niwa-collaboration--start
                           (buffer-local-value 'niwa--session buffer)
@@ -711,6 +794,15 @@ or an owner's room in a workspace with a running lobby."
            source peer request-id :ok t :link link)
         (niwa-collaboration-lobby--open-reply
          source peer request-id :ok :json-false :message failure)))))
+
+(defun niwa-collaboration-lobby--chat-buffer (lobby)
+  "Return LOBBY's Workspace chat buffer, creating it and relisting on first use."
+  (let* ((workspace (plist-get lobby :workspace))
+         (created (not (niwa-coordination-workspace-chat-id workspace)))
+         (buffer (niwa-coordination-chat workspace)))
+    (with-current-buffer buffer (setq niwa-coordination-room-kind 'workspace))
+    (when created (niwa-collaboration-lobby--workspace-changed workspace))
+    buffer))
 
 
 ;;
@@ -744,6 +836,7 @@ or an owner's room in a workspace with a running lobby."
 
 (add-hook 'niwa-session-naming-renamed-hook
           #'niwa-collaboration-lobby--session-renamed)
+(add-hook 'niwa-coordination-report-changed-functions #'niwa-collaboration-lobby--workspace-changed)
 (add-hook 'niwa-workspace-schedule-changed-functions
           (lambda (workspace) (niwa-collaboration-lobby--workspace-changed workspace t)))
 
@@ -871,6 +964,13 @@ returns; for the lobby's own types the value is unspecified."
      (niwa-collaboration-lobby--schedule-action lobby peer frame))
     ((or "connections-refresh" "connection-action")
      (niwa-collaboration-lobby--connection-frame lobby peer frame))
+    ("github-onboarding"
+     (require 'niwa-github-onboarding)
+     (niwa-github-onboarding-lobby-frame lobby peer frame))
+    ("invitation-action"
+     (niwa-collaboration-invitation-handle-action lobby peer frame))
+    ((or "publication-view" "publication-list" "publication-approve" "publication-reject")
+     (niwa-collaboration-publication-handle lobby peer frame))
     ("rename-session"
      (niwa-collaboration-lobby--handle-rename lobby peer frame))
     ("files"
@@ -894,15 +994,21 @@ returns; for the lobby's own types the value is unspecified."
 (defun niwa-collaboration-lobby--on-state (root state)
   "Track relay transport STATE for ROOT's lobby.
 The relay collects the room with the host connection, so every guest
-rejoins with a fresh hello after a drop."
+rejoins with a fresh hello after a drop.  Guests of an invitation hold
+a relay room of their own and stay."
   (when-let* ((lobby (gethash root niwa-collaboration-lobby--lobbies)))
     (pcase state
       ('open (niwa-collaboration--restore-push-subscriptions lobby))
       ('down
-       (when-let* ((subscribers (plist-get lobby :schedule-guests))) (clrhash subscribers))
-       (when (> (hash-table-count (plist-get lobby :guests)) 0)
-         (plist-put lobby :last-guest-departure (float-time)))
-       (clrhash (plist-get lobby :guests))
+       (dolist (table (list (plist-get lobby :schedule-guests) (plist-get lobby :guests)))
+         (when table
+           (let (gone)
+             (maphash (lambda (peer _)
+                        (when (niwa-collaboration--primary-peer-p peer) (push peer gone)))
+                      table)
+             (when (and gone (eq table (plist-get lobby :guests)))
+               (plist-put lobby :last-guest-departure (float-time)))
+             (dolist (peer gone) (remhash peer table)))))
        (niwa-collaboration-presence-publish lobby)))))
 
 
@@ -986,10 +1092,14 @@ until it is stopped."
             (error
              (remhash root niwa-collaboration-lobby--lobbies)
              (signal (car error-data) (cdr error-data))))
+          ;; Invitation links work whenever their lobby runs.
+          (niwa-collaboration-invitation-attach-lobby lobby)
           (niwa-collaboration-lobby--set-intended root t)
           (niwa-sleep-update)
           ;; Owners in the workspace's rooms get their way to it.
           (ignore-errors (niwa-collaboration--announce-lobby workspace))
+          (when (fboundp 'niwa-collaboration-host-refresh)
+            (ignore-errors (niwa-collaboration-host-refresh)))
           lobby))))
 
 (defun niwa-collaboration-lobby--stop (lobby reason)
@@ -1015,7 +1125,9 @@ Only an exit leaves it recorded as running, to restart with Emacs."
            transport 0 (list :t "bye" :reason (format "%s" reason))))))
     (ignore-errors (niwa-collaboration--transport-stop transport)))
   (unless (eq reason 'emacs-exit)
-    (ignore-errors (niwa-collaboration-presence-publish lobby))))
+    (ignore-errors (niwa-collaboration-presence-publish lobby))
+    (when (fboundp 'niwa-collaboration-host-refresh)
+      (ignore-errors (niwa-collaboration-host-refresh)))))
 
 (defun niwa-collaboration-lobby--stop-all ()
   "Stop every lobby before Emacs exits."
@@ -1155,8 +1267,8 @@ Its links work again once it is."
 
 (defun niwa-collaboration-lobby-rotate ()
   "Replace the current workspace's lobby credentials.
-Every earlier lobby link stops working; the lobby restarts when it was
-running."
+Earlier primary links stop working; labelled invitations are independent.
+The lobby restarts when it was running."
   (interactive)
   (let* ((workspace (niwa-workspace-current))
          (lobby (niwa-collaboration-lobby--find workspace))
@@ -1164,7 +1276,9 @@ running."
                          (niwa-collaboration-lobby--credentials-path workspace)))))
     (when lobby
       (niwa-collaboration-lobby--stop lobby 'rotated))
-    (niwa-collaboration-lobby--credentials workspace t)
+    (let ((new (niwa-collaboration-lobby--credentials workspace t)))
+      (when (fboundp 'niwa-collaboration-host-rotate-workspace)
+        (niwa-collaboration-host-rotate-workspace old new)))
     (when-let* ((room-id (plist-get old :room-id))
                 (store (niwa-collaboration-lobby--push-path workspace room-id))
                 ((file-exists-p store)))

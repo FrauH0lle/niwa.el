@@ -321,6 +321,8 @@ body[data-lobby] :is(.skip-link, #filter, #history, #transcript, #empty-state,
 }
 
 .lobby-row .btn { flex: 0 0 auto; }
+/* A task waiting on its owner says so where its preview would be. */
+.lobby-needs-you { color: var(--ink); font-weight: 600; }
 
 /* An artifact row shows Open and keeps its other actions in a menu, so it
    stays one line down to phone width.  The menu is a popover placed by
@@ -372,6 +374,46 @@ body[data-lobby] :is(.skip-link, #filter, #history, #transcript, #empty-state,
 .store-link-field:focus { outline: none; border-color: var(--accent); }
 .lobby-empty { color: var(--muted); margin: 1rem 0 0; }
 .lobby-empty[hidden] { display: none; }
+
+/* The host's page lists workspaces the way a lobby lists sessions. A
+   sheet's audience and consequences read one per line. */
+.host-note { white-space: pre-line; }
+.lobby-panel { margin-bottom: 1rem; }
+.lobby-panel:empty { display: none; }
+/* A self-rendering panel's heading, and a sheet's exact text under review. */
+.lobby-heading { margin: 0 0 .25rem; font-size: 1rem; }
+.sheet-pre {
+  margin: 0;
+  padding: .5rem;
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: .78rem/1.4 var(--font-mono);
+  background: var(--ground);
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+}
+/* A new invitation's link, shown once. */
+.host-fresh {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+  margin-bottom: .5rem;
+  padding: .6rem;
+  border: 1px solid var(--accent);
+  border-radius: .5rem;
+  background: var(--accent-soft);
+}
+.host-fresh[hidden], .host-fresh .invite-qr[hidden] { display: none; }
+.host-fresh :is(.sheet-note, .invite-qr) { flex-basis: 100%; margin: 0; color: var(--ink); }
+/* A workspace row carries more actions than a session's: between a phone
+   and a wide window they take their own line under the name. */
+@media (min-width: 641px) and (max-width: 900px) {
+  #host-list .lobby-row { flex-wrap: wrap; }
+  #host-list .lobby-main { flex-basis: 100%; }
+}
 
 /* A full link's lobby has two tabs: the session list and the project's
    files. The tabs head the page in place of the title, and the shown tab's

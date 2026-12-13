@@ -22,6 +22,7 @@
   "Connection name already used; choose a fresh name for a new source" 'user-error)
 (define-error 'niwa-connections-destination "Destination is not host-approved")
 (autoload 'niwa-collaboration--random-bytes "niwa-collaboration")
+(declare-function niwa-github-onboarding-resume "niwa-github-onboarding" (workspace))
 (defvar niwa-connections--accept-key nil
   "Host-local key for browser acceptance digests.")
 
@@ -314,7 +315,11 @@ An owner's own edit of such a change needs no separate acceptance."
   (dolist (connection (niwa-connections--names workspace))
     (condition-case err (niwa-connections--sync workspace connection)
       (error (niwa--warn-once (niwa-diagnostic-scope workspace) (list 'connector connection)
-                              "Connection %s: %s" connection (niwa-connector-redact (error-message-string err)))))))
+                              "Connection %s: %s" connection (niwa-connector-redact (error-message-string err))))))
+  ;; A bound GitHub repository's read-only token must keep renewing after a restart.
+  (when (and (member "github" (niwa-connections--names workspace))
+             (require 'niwa-github-onboarding nil t))
+    (niwa-github-onboarding-resume workspace)))
 
 (defun niwa-connections--write (workspace connection config &optional rev)
   "Write CONFIG for CONNECTION in WORKSPACE, checking REV if non-nil.

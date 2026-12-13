@@ -818,13 +818,19 @@ Completion labels include identity, because display names need not be unique."
     (or (cdr (assoc choice choices))
         (unless (string-blank-p choice) choice))))
 
-(defun niwa--ensure-chat-preset (chat-buffer)
-  "Apply the default chat preset to CHAT-BUFFER unless it has one."
+(declare-function niwa-model-defaults-apply-chat "niwa-model-defaults"
+                  (session role &optional buffer))
+
+(defun niwa--ensure-chat-preset (chat-buffer &optional role)
+  "Apply the default chat preset to CHAT-BUFFER unless it has one.
+A fresh chat starts on ROLE's configured provider, `chat' by default."
   (with-current-buffer chat-buffer
     (unless (niwa-session-preset-name niwa--session)
       (niwa-preset-apply
        (or (alist-get niwa-default-chat-preset niwa-action-preset-alist)
-           'niwa-implement)))))
+           'niwa-implement))
+      (require 'niwa-model-defaults)
+      (niwa-model-defaults-apply-chat niwa--session (or role 'chat) chat-buffer))))
 
 (defun niwa--display-chat-buffer (chat-buffer)
   "Ensure CHAT-BUFFER has a preset and display its view."

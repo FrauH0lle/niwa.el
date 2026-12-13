@@ -13,6 +13,7 @@ class Element {
     this.attributes = {};
     this.className = '';
     this.textContent = '';
+    this.value = '';
     this.hidden = false;
     this.scrollHeight = 100;
     this.scrollTop = 0;
@@ -30,6 +31,9 @@ class Element {
   }
   setAttribute(name, value) { this.attributes[name] = value; }
   removeAttribute(name) { delete this.attributes[name]; }
+  remove() {
+    if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this);
+  }
   addEventListener(type, callback) {
     (this.listeners[type] ||= []).push(callback);
   }

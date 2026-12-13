@@ -29,12 +29,18 @@ its one report, or report on work another session assigned to you.
 - `hand_back`: if you are the responsible task and cannot continue a thread,
   pass `connection`, `thread_id` and a short reason in `text`. The workspace
   chat gets the reason and the next qualifying event is routed again.
-- `report`: an assignment reached you as a `REQUEST` message and your work is
-  done, blocked or failed. Report once, with the revision you actually
-  tested, the result and where any change is. The report goes to whoever
-  asked; it is not a push, a public reply or permission to act further.
-  When Ask is unavailable and a decision blocks you, report blocked with
-  your one question in `text` and stop; don't guess.
+- `report`: an assignment reached you as a `REQUEST` message. Give a `state`
+  and a `summary`. `ready`, `failed` and `dropped` are final: report one once,
+  with the revision you actually tested, the result and where any change is.
+  It goes to whoever asked; it is not a push, a public reply or permission to
+  act further. `progress` and `blocked` are not final: they update your record
+  for the owner and send nothing, so use them freely. When Ask is unavailable
+  and a decision blocks you, report `blocked` with your one open `question`
+  and stop; don't guess. The owner answers in your session, and you finish
+  with a final report. `question` replaces the open question; omit it to
+  keep it, pass an empty string to clear it.
+- In a Router turn Ask is unavailable and nobody waits for an answer: route,
+  make no call, or use `Notify` when a person must decide.
 - `status`: see the state of requests you made or received.
 - `subscribe` / `unsubscribe`: start or stop receiving read-only context in
   this session for an exact `connection` and `thread_id` with a responsible

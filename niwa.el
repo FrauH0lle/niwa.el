@@ -106,6 +106,8 @@ See `niwa-library-provenance' for how installation methods are covered.")
 (autoload 'niwa-claude-code-recover-history "niwa-claude-code-session" nil t)
 (autoload 'niwa-claude-code-setup "niwa-claude-code" nil t)
 (autoload 'niwa-clear-patch-buffer "niwa-chat" nil t)
+(autoload 'niwa-collaboration-host "niwa-collaboration-host" nil t)
+(autoload 'niwa-collaboration-host-stop "niwa-collaboration-host" nil t)
 (autoload 'niwa-collaboration-revoke-artifact "niwa-collaboration-artifact-room" nil t)
 (autoload 'niwa-collaboration-rotate-artifact "niwa-collaboration-artifact-room" nil t)
 (autoload 'niwa-collaboration-share-artifact "niwa-collaboration-artifact-room" nil t)
@@ -161,6 +163,7 @@ See `niwa-library-provenance' for how installation methods are covered.")
 (autoload 'niwa-view-resume-pending "niwa-pending-inputs" nil t)
 (autoload 'niwa-view-retract-pending "niwa-pending-inputs" nil t)
 (autoload 'niwa-plan-draft "niwa-plan-mode" nil t)
+(autoload 'niwa-publication-review "niwa-publication-review" nil t)
 (autoload 'niwa-plan-mode-enter "niwa-plan-mode" nil t)
 (autoload 'niwa-plan-mode-exit "niwa-plan-mode" nil t)
 (autoload 'niwa-redo "niwa-session-rewind" nil t)
@@ -307,6 +310,10 @@ See `niwa-library-provenance' for how installation methods are covered.")
   "niwa-collaboration-artifact-room")
 (autoload 'niwa-collaboration-artifact-room-share
   "niwa-collaboration-artifact-room")
+
+;; `niwa-collaboration-host'
+(declare-function niwa-collaboration-host-restore "niwa-collaboration-host" ())
+(autoload 'niwa-collaboration-host-restore "niwa-collaboration-host")
 
 ;; `niwa-collaboration-lobby'
 (declare-function niwa-collaboration-lobby-restore
@@ -624,14 +631,21 @@ target, so it stays off the startup path."
   ;; sessions once Emacs is idle.
   (if after-init-time
       (progn
+        (niwa--restore-host-lobby)
         (niwa-collaboration-lobby-restore)
         (niwa-collaboration-artifact-room-restore)
         (niwa--restore-schedules-when-idle))
+    (add-hook 'emacs-startup-hook #'niwa--restore-host-lobby -10)
     (add-hook 'emacs-startup-hook #'niwa-collaboration-lobby-restore)
     (add-hook 'emacs-startup-hook #'niwa-collaboration-artifact-room-restore 90)
     (add-hook 'emacs-startup-hook #'niwa--restore-schedules-when-idle 90))
 
   (message "niwa installed successfully"))
+
+(defun niwa--restore-host-lobby ()
+  "Load the host feature only on an enrolled installation."
+  (when (file-exists-p (file-name-concat niwa-user-dir "host-lobby.eld"))
+    (niwa-collaboration-host-restore)))
 
 ;;;###autoload
 (defun niwa-uninstall ()
@@ -726,6 +740,7 @@ target, so it stays off the startup path."
   (when (featurep 'niwa-telemetry)
     (niwa-telemetry--lag-stop))
 
+  (remove-hook 'emacs-startup-hook #'niwa--restore-host-lobby)
   (remove-hook 'emacs-startup-hook #'niwa-collaboration-lobby-restore)
   (remove-hook 'emacs-startup-hook #'niwa-collaboration-artifact-room-restore)
   (remove-hook 'emacs-startup-hook #'niwa--restore-schedules-when-idle)

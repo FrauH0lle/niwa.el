@@ -15,7 +15,7 @@ const ids = ['lobby', 'lobby-list', 'lobby-empty', 'lobby-omitted',
              'lobby-sessions', 'lobby-artifacts', 'lobby-files', 'files-upload',
              'lobby-store-create', 'lobby-schedules', 'lobby-schedule-list', 'lobby-schedule-empty'];
 
-function build({writable = true, owner = false, wanted = null, phone = false} = {}) {
+function build({writable = true, owner = false, wanted = null, phone = false, connectionsHead = null} = {}) {
   const nodes = Object.fromEntries(ids.map(id => [id, new Element('div')]));
   nodes.lobby.hidden = true;
   nodes['lobby-refresh-menu'].hidden = true;
@@ -65,6 +65,7 @@ function build({writable = true, owner = false, wanted = null, phone = false} = 
     onTab: name => tabs.push(name),
     initialTab: () => wanted,
     confirm: text => { confirms.push(text); return confirmAnswer.value; },
+    connectionsHead,
   });
   return {lobby, nodes, body, document, sent, notices, followed, confirms, tabs,
           confirmAnswer, remembered, newSession, filesCalls, storeCalls, media,
@@ -417,4 +418,50 @@ function openButton(nodes, index) {
   assert.equal(view.lobby.tab(), 'sessions');
 }
 
+// A task's report takes its preview's line: an open question as "Needs
+// you", otherwise its state and summary, and the preview when it has none.
+{
+  const {lobby, nodes} = build({owner: true});
+  lobby.show({t: 'lobby', project: 'niwa', sessions: [
+    {id: 't1', name: 'Fix it', kind: 'task', preview: 'First prompt',
+     report: {state: 'blocked', summary: 'Found two candidates', question: 'Which branch?', needsYou: true}},
+    {id: 't2', name: 'Port it', kind: 'task', preview: 'First prompt',
+     report: {state: 'progress', summary: 'Tests pass', question: 'Answered already'}},
+    {id: 't3', name: 'Plan it', kind: 'task', preview: 'First prompt'},
+  ]});
+  const lines = nodes['lobby-list'].children.slice(1).map(row => row.children[0].children.at(-1));
+  assert.deepEqual(lines.map(line => [line.className, line.textContent]), [
+    ['lobby-preview lobby-needs-you', 'Needs you: Which branch?'],
+    ['lobby-preview', 'progress · Tests pass'],
+    ['lobby-preview', 'First prompt'],
+  ]);
+}
+
+// A panel handed to the lobby heads the owner's Connections pane.
+{
+  const head = new Element('div');
+  const {lobby, nodes} = build({owner: true, connectionsHead: head});
+  lobby.show(listing);
+  const pane = nodes.lobby.children.find(node => node.id === 'lobby-connections');
+  assert.equal(pane.children[0], head);
+  assert.equal(pane.children[1].id, 'connection-add');
+}
+
 console.log('viewer lobby controller passed');
+
+// An owner always sees the Workspace chat, even before it exists, and a task
+// says where it came from; the placeholder has nothing to rename or delete.
+{
+  const {lobby, nodes} = build({owner: true});
+  lobby.show({t: 'lobby', project: 'niwa', sessions: [
+    {id: 'workspace-chat', name: 'Workspace chat', kind: 'workspace',
+     preview: 'Not started yet. Open it to ask or delegate.'},
+    {id: 't1', name: 'Fix it', kind: 'task', origin: 'Inbox · github', updated: 1},
+  ]});
+  const rows = nodes['lobby-list'].children;
+  assert.match(textOf(rows[0]), /Workspace ·/);
+  assert.match(textOf(rows[0]), /Not started yet/);
+  assert.doesNotMatch(textOf(rows[0]), /Rename|Delete/);
+  assert.match(textOf(rows[2]), /from Inbox · github/);
+  assert.match(textOf(rows[2]), /Delete/);
+}

@@ -67,6 +67,8 @@
 ;; `niwa-collaboration'
 (defvar niwa-collaboration-needs-host-message)
 (declare-function niwa-collaboration--room-for-buffer "niwa-collaboration" (data-buffer))
+(declare-function niwa-collaboration-invitation-valid-p "niwa-collaboration-invitation" (id &optional tier root))
+(declare-function niwa-workspace-root "niwa-structs" (workspace))
 (declare-function niwa-collaboration-notify-guest
                   "niwa-collaboration" (session guest-id message))
 
@@ -289,12 +291,17 @@ Persist and notify guests once, and only when a queue changed."
 The host's registered room is the grant; a disconnected browser or relay
 does not withdraw it.  A stopped or replaced share cannot vouch for it."
   (let ((role (plist-get entry :guest-role))
+        (invitation (plist-get entry :guest-invitation))
         (id (plist-get entry :guest-room)))
-    (if (or role id)
+    (if (or role id invitation)
         (and (memq role '(full owner)) (stringp id)
              (fboundp 'niwa-collaboration--room-for-buffer)
              (equal id (plist-get (niwa-collaboration--room-for-buffer data-buffer)
-                                  :room-id)))
+                                  :room-id))
+             (or (not invitation)
+                 (when-let* ((workspace (niwa-session-workspace session))
+                             ((fboundp 'niwa-collaboration-invitation-valid-p)))
+                   (niwa-collaboration-invitation-valid-p invitation role (niwa-workspace-root workspace)))))
       ;; Old guest entries without a room or tier must not become owner input.
       (not (and (or (plist-get entry :guest-id) (plist-get entry :guest-name))
                 (niwa-coordination-reserved-p (niwa-session-workspace session)
@@ -536,12 +543,13 @@ because the detail body already shows it."
 
 (cl-defun niwa-view-enqueue-external-follow-up
     (data-buffer text &key guest-name guest-id paths invoke
-                 guest-role guest-room shared-question skills)
+                 guest-role guest-room guest-invitation shared-question skills)
   "Queue TEXT as a follow-up that originated outside this Emacs.
 
 DATA-BUFFER owns the session.  GUEST-NAME attributes the entry to a
 collaboration guest; GUEST-ID is that guest's stable identity, which
 the retract seam checks so only the sender can take the entry back.
+GUEST-ROOM and any GUEST-INVITATION must still admit the sender at delivery.
 PATHS are files to mention as @file tokens with read grants, like an
 Emacs-side drop; the entry remembers them so a retraction can delete
 them.
@@ -579,6 +587,7 @@ explicitly selected skills applied together, with the same admission recheck."
                             :guest-skills skills
                             :guest-role guest-role
                             :guest-room guest-room
+                            :guest-invitation guest-invitation
                             :shared-question shared-question
                             ;; An invocation is dispatched by name at
                             ;; delivery; its arguments stay inert text.

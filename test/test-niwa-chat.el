@@ -349,7 +349,8 @@
           (niwa-install)
           (should (= 0 restored))
           (should (= 0 shared))
-          (should (equal '(niwa-collaboration-lobby-restore
+          (should (equal '(niwa--restore-host-lobby
+                           niwa-collaboration-lobby-restore
                            niwa-collaboration-artifact-room-restore
                            niwa--restore-schedules-when-idle)
                          emacs-startup-hook))

@@ -32,6 +32,7 @@ Data model
   niwa-journal-evidence.el  frozen completed transcript and bounded session working notes
   niwa-journal-pins.el      source-session and publication retention for captures
   niwa-models.el           model tier/provider resolution, context budget
+  niwa-model-defaults.el   default provider and per-role overrides (chat, Router, task, worker), remembered per-provider choices
   niwa-implementation-policy.el strict serializable implementation record, exact model resolution, current root policy
   niwa-memory-proposal.el  bounded consolidation reply and captured-scope validation
   niwa-memory-scope.el     bounded memory/instruction before-state and original target checks
@@ -148,6 +149,13 @@ Chat / view
   niwa-collaboration-guest.el  untrusted guest protocol and input handling
   niwa-collaboration-owner.el owner-link session controls
   niwa-collaboration-lobby.el  per-workspace lobby: persistent link and restart, session list, open
+  niwa-collaboration-host.el   optional host lobby, startup and owner actions
+  niwa-collaboration-host-workspaces.el  workspace publication, names and managed directories
+  niwa-collaboration-invitation.el  scoped invitations, derived access and live authority
+  niwa-collaboration-host-account.el  owner sign-in and host API keys
+  niwa-model-defaults-host.el  browser model choices and effective launch settings
+  niwa-github-onboarding.el  GitHub App verification, checkout and feed renewal
+  niwa-board-copy.el       independent whiteboard copies between workspaces
   niwa-collaboration-artifact-room.el artifact rooms: one shared artifact behind persistent view/edit links
   niwa-collaboration-agent.el  browser agent roster and transcript fetch
   niwa-collaboration-background.el native-ordered work frames, scoped stop and source lookup
@@ -156,6 +164,7 @@ Chat / view
   niwa-collaboration-artifact.el browser artifact fetch and notifications
   niwa-collaboration-artifact-history.el bounded read-only HTML discussion answers from canonical history
   niwa-collaboration-files.el  browser project files: list, read, upload, trash
+  niwa-collaboration-publication.el browser exact review of draft PRs; host-derived owners decide
   niwa-collaboration-discussions.el discussions about store items: actions, routing, requests, auto-resolve
   niwa-collaboration-history.el archived browser segments and artifact metadata
   niwa-collaboration-editing.el browser shared editing and selection questions
@@ -245,6 +254,10 @@ Prompt / presets / agents
   niwa-coordination.el     workspace chat, delegated tasks, request/report routes and replay
   niwa-workspace-inbox.el   connection event receipts, thread routes and addressed intake
   niwa-workspace-outbox.el  exact reply drafts, review/approval, owner notices, delivery checks and send reconciliation
+  niwa-publication.el       reviewed draft pull-request records, approval, publish rechecks and receipts
+  niwa-publication-git.el   host-side commit, diff and bundle capture for publication
+  niwa-publication-review.el publication review text and approve/reject commands
+  niwa-tool-stage-pr.el     StagePullRequest tool
   niwa-workspace-writer.el  the claim that lets exactly one live Emacs write the Outbox
   niwa-connector.el         external connector packages, process lifecycle and Inbox/Outbox bridge
   niwa-connector.el         connector packages, JSON Lines transport and Inbox/Outbox bridge

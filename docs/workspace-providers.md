@@ -50,10 +50,14 @@ name for a different source; Niwa never retargets old input or sends.
 Connection test status in Emacs and the browser says **credential isolation:
 not verified; same-account tools may have access**. Use a least-privilege
 token limited to the intended repositories and operations. A connector reads
-its own credential; Niwa does not read or store it. GitHub uses `GITHUB_TOKEN`
-or `gh auth token`; GitLab uses
+its own credential; Niwa does not read or store it. Set `NIWA_GITHUB_APP_DIR`
+for GitHub App installation tokens renewed by a separate host job (see the
+[GitHub App setup](https://github.com/FrauH0lle/niwa.el/blob/master/connectors/github/README.md#github-app)).
+Keep the signing key outside the agent. For the default App mention, start
+a message with `@slug[bot]` and a space. Without that directory setting,
+GitHub uses `GITHUB_TOKEN` or `gh auth token`; GitLab uses
 `GITLAB_TOKEN`. With an ordinary process on the same host, admitted work
-with shell access can still read `GITHUB_TOKEN`, the `gh` credential, or
+with shell access can still read installation tokens, `GITHUB_TOKEN`, the `gh` credential, or
 `GITLAB_TOKEN` if its account has access. For actual isolation, run the
 connector under a separate account or container using a wrapped manifest
 command, with only the connector credential and per-connection state mounted
@@ -111,6 +115,13 @@ owner links names the connection and thread, and labels what you type as
 private guidance, not a forge reply.
 Future matching follow-ups reach that task,
 including a later mention. Binding alone grants only **Draft only** replies.
+
+A task started by an Inbox event or the Router works in its own Git worktree,
+`.worktrees/<task id>` on branch `niwa/task-<task id>`, when the workspace root is a
+Git checkout (uncommitted changes stay in the root), so unrelated tasks never edit
+one directory at once. When a draft PR/MR from that task is published, its thread
+is bound to the same task with `niwa-workspace-inbox-bind-publication`: reviews and
+follow-ups arrive there, in the same conversation and worktree, without a mention.
 
 ### Optional semantic filter
 
@@ -289,6 +300,33 @@ acknowledging a pending copy.
   `M-x niwa-workspace-outbox-review` to find revoked, unknown, and not-sent
   records by status and destination and read the original text.
 
+### Reviewed draft pull requests
+
+A connection whose connector announces `can_publish`, `publish_repository`
+and `publish_base` can open one kind of outward change: a **draft** pull
+request. The responsible session calls `StagePullRequest` with a `niwa/…`
+branch checked out in its own checkout, a title, a body and its test report.
+Niwa itself reads the checkout (never through a shell): it resolves the base
+and head commits, requires no tracked changes, computes the diff and writes an
+immutable `git bundle`. The destination comes from the connector, never the
+model. Nothing is sent.
+
+`M-x niwa-publication-review` shows the destination, commits, full diff, the
+session's test report (labelled as not run or verified by Niwa) and the exact
+wording. **Reject** records the decision and never contacts a publisher.
+**Approve** is bound to a hash of the exact request, expires after
+`niwa-publication-approval-max-age`, and is rechecked at publish time against
+the connection's grant epoch, the thread's binding and the bundle. The
+GitHub publisher, not the session or feed connector, obtains the write token. An uncertain outcome
+is `unknown` and is never retried; check the repository before staging again.
+A confirmed publication stores a receipt, tells the owner and binds the new
+pull request thread to the same task, so review comments return there. A
+follow-up commit on the same branch is staged with `update_of`, shown as a
+fast-forward from the published head, and needs its own approval. The review
+names the original PR number; the update's title and body are notes for the
+reviewer, not edits to the PR. Only the commits are pushed. Merging stays with
+a human.
+
 ## Connector packages and wire protocol
 
 A package has a `niwa-connector.json` with `name`, `version`, `protocol: 1`,
@@ -323,6 +361,8 @@ grant reply authority.
 | Connector → Niwa | Optional `fetch_result {request_id, event_id, body?}` |
 | Niwa → Connector | `send {send_id, thread_id, text, in_reply_to?}` or `status {send_id}` |
 | Connector → Niwa | `send_result {send_id, state, remote_id?, url?, error?}` |
+| Niwa → Connector | Optional `publish {send_id, repository, base_branch, base_sha, branch, head_sha, tree_sha, expected_remote_head, title, body, draft: true, bundle_path, bundle_sha256}`; `configured` then also carries `can_publish`, `publish_repository`, `publish_base` |
+| Connector → Niwa | `publish_result {send_id, state, remote_id?, url?, head_sha?, thread_id?, error?}`; `sent` needs `remote_id` (the PR number) and `head_sha` equal to the request's |
 
 Every object has a `type` property. Facts are flat scalars, for example
 `author_id`, `author_login`, `author_allowed`, `mentions_agent`, `kind`,

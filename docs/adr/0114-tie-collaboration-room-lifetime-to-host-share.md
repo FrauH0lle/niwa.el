@@ -16,7 +16,8 @@ same bearer link. Starting a later share after teardown generates fresh
 credentials.
 
 A queued browser prompt is checked against its original room and writable
-tier again before delivery, after prompt preparation. Losing the browser or
+tier again before delivery, after prompt preparation. If it came through an
+invitation, that grant must still cover the workspace and tier. Losing the browser or
 relay connection does not withdraw that grant. Ending the share holds unsent
 prompts for the owner in Pending Inputs; a new room does not pick them up or
 echo them back. Room prompts stay follow-ups rather than being converted to
@@ -38,7 +39,7 @@ dropped and redialed while guests are still retrying. Relay pings and pongs
 are answered or consumed inside websocket.el and do not notify the host
 application, so the host observes them at its connection's process filter.
 
-A workspace lobby is the one deliberate exception. Its purpose is a
+A workspace lobby is a deliberate exception. Its purpose is a
 bookmark that survives restarts, which a share-scoped credential cannot be,
 so its credentials persist in the workspace state directory. Its lifetime is
 the user's intent rather than one Emacs process: a lobby runs until it is
@@ -55,6 +56,17 @@ implementations. An absent, empty, or malformed intent record starts none of
 those features. This preserves startup timing, warning and retry behavior. The rooms a lobby opens follow the ordinary share lifecycle and
 end with Emacs; the lobby hands out a fresh link to each one on request, so
 they need no persistence of their own.
+
+The optional host lobby also persists credentials separately from restart
+intent. Stopping it must not turn a workspace owner into a host administrator.
+Each labelled invitation has an independent relay room: a single room key
+cannot revoke one holder while keeping all the others connected. The host
+attaches an invitation's connection to each session it reaches, not to all
+sessions in advance. Revocation removes the grant and its derived paths
+before closing those connections. Primary lobby rotation does not rotate
+independent invitations. The cost is a connection per active invitation in
+each room reached, rather than a new identity system or a relay that reads
+content.
 
 ## Consequences
 

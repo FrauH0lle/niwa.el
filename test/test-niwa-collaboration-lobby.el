@@ -67,6 +67,11 @@ running lobby touches no real state."
        (unwind-protect (progn ,@body)
          (delete-directory ,root t)))))
 
+(defun niwa-collaboration-lobby-test--first-session (frame)
+  "Return FRAME's first row that is not the empty Workspace chat placeholder."
+  (seq-find (lambda (row) (not (equal "workspace-chat" (plist-get row :id))))
+            (plist-get frame :sessions)))
+
 (defun niwa-collaboration-lobby-test--lobby (workspace &rest keys)
   "Return a lobby plist for WORKSPACE with KEYS added."
   (append keys
@@ -1420,7 +1425,7 @@ The list of stopped transports is bound to `stopped'."
                      (setq replies nil)
                      (hello peer (format "browser-%d" peer) tier)
                      (let* ((frame (seq-find (lambda (f) (equal (plist-get f :t) "lobby")) replies))
-                            (row (aref (plist-get frame :sessions) 0)))
+                            (row (niwa-collaboration-lobby-test--first-session frame)))
                        (should (equal id (plist-get row :id)))
                        (should (eq :json-false (plist-get row :live)))
                        (if (eq tier 'view)
@@ -1473,7 +1478,7 @@ The list of stopped transports is bound to `stopped'."
                   (setq replies nil)
                   (send peer '(:t "lobby-refresh"))
                   (let* ((frame (car replies))
-                         (row (aref (plist-get frame :sessions) 0)))
+                         (row (niwa-collaboration-lobby-test--first-session frame)))
                     (should (equal id (plist-get row :id)))
                     (should (eq :json-false (plist-get row :live)))
                     (if (= peer 1)
@@ -1799,7 +1804,7 @@ The list of stopped transports is bound to `stopped'."
                   ('owner (hello 2 "owner" 'owner))
                   ('refresh (send 1 '(:t "lobby-refresh"))))))
             (let ((listing (seq-find (lambda (f) (equal "lobby" (plist-get f :t))) replies)))
-              (should (equal "live" (plist-get (aref (plist-get listing :sessions) 0) :id)))
+              (should (equal "live" (plist-get (niwa-collaboration-lobby-test--first-session listing) :id)))
               (should-not (plist-member listing :schedules)))
             (unless (eq request 'refresh)
               (should (seq-find (lambda (f) (equal "presence" (plist-get f :t))) replies)))
@@ -1929,6 +1934,69 @@ The list of stopped transports is bound to `stopped'."
         (setq recipients nil)
         (send 1 '(:t "lobby-refresh"))
         (should (equal '(1) recipients))))))
+
+
+(niwa-deftest niwa-collaboration-lobby--split-coordination/empty-chat
+  (:doc "offers an empty workspace's chat row and names each task's origin")
+  (let ((rows '((:id "t1" :name "Task") (:id "s1" :name "Plain")))
+        (requests '((:recipient-id "t1" :requester-id "chat" :origin (:kind owner)))))
+    (cl-letf (((symbol-function 'niwa-coordination-requests) (lambda (_) requests))
+              ((symbol-function 'niwa-coordination-navigation)
+               (lambda (_) (list nil "t1"))))
+      (let ((split (niwa-collaboration-lobby--split-coordination 'ws rows)))
+        (should (equal '((:id "s1" :name "Plain")) (car split)))
+        (should (equal '("workspace-chat" "t1") (mapcar (lambda (r) (plist-get r :id)) (cdr split))))
+        (should (equal "workspace" (plist-get (cadr split) :kind)))
+        (should-not (plist-get (cadr split) :origin))))
+    ;; With a chat, the same request reads as coming from it, or elsewhere.
+    (cl-letf (((symbol-function 'niwa-coordination-requests) (lambda (_) requests))
+              ((symbol-function 'niwa-coordination-navigation)
+               (lambda (_) (list "chat" "t1"))))
+      (let ((split (niwa-collaboration-lobby--split-coordination 'ws rows)))
+        (should (equal '("t1") (mapcar (lambda (r) (plist-get r :id)) (cdr split))))
+        (should (equal "Workspace chat" (plist-get (cadr split) :origin)))))
+    (should (equal "Inbox · gh"
+                   (niwa-collaboration-lobby--origin
+                    "chat" "t1" '((:recipient-id "t1" :origin (:inbox-route ("gh" "7")))))))
+    (should (equal "Another session"
+                   (niwa-collaboration-lobby--origin
+                    "chat" "t1" '((:recipient-id "t1" :requester-id "x" :origin (:kind owner))))))))
+
+(niwa-deftest niwa-collaboration-lobby--handle-open/empty-chat
+  (:doc "creates the workspace chat for an owner's open and refuses everyone else")
+  (let* ((guests (make-hash-table :test #'eql))
+         (workspace (niwa-workspace--create :root default-directory))
+         (lobby (list :transport 'transport :guests guests :workspace workspace))
+         (buffer (generate-new-buffer " *lobby-chat*"))
+         (session (niwa-session--create :workspace workspace :session-id "chat-id"))
+         (created nil) relisted sent)
+    (puthash 2 '(:name "Writer" :writable t) guests)
+    (puthash 3 '(:name "Owner" :writable t :owner t) guests)
+    (unwind-protect
+        (progn
+          (with-current-buffer buffer (setq-local niwa--session session))
+          (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
+                     (lambda (_transport _peer frame) (push frame sent) t))
+                    ((symbol-function 'niwa-coordination-workspace-chat-id)
+                     (lambda (_) (and created "chat-id")))
+                    ((symbol-function 'niwa-coordination-chat)
+                     (lambda (_) (setq created t) buffer))
+                    ((symbol-function 'niwa-coordination-reserved-p) (lambda (_ id) (equal id "chat-id")))
+                    ((symbol-function 'niwa-coordination-release-held) #'ignore)
+                    ((symbol-function 'niwa-collaboration-lobby--workspace-changed)
+                     (lambda (_) (setq relisted t)))
+                    ((symbol-function 'niwa-collaboration--start)
+                     (lambda (&rest _) '(:link-owner "o")))
+                    ((symbol-function 'niwa-collaboration--guest-link)
+                     (lambda (&rest _) "link")))
+            (niwa-collaboration-lobby--handle-open lobby 2 '(:reqId 1 :id "workspace-chat"))
+            (should-not created)
+            (should (eq :json-false (plist-get (car sent) :ok)))
+            (niwa-collaboration-lobby--handle-open lobby 3 '(:reqId 2 :id "workspace-chat"))
+            (should created)
+            (should relisted)
+            (should (equal "link" (plist-get (car sent) :link)))))
+      (kill-buffer buffer))))
 
 (provide 'test-niwa-collaboration-lobby)
 ;;; test-niwa-collaboration-lobby.el ends here

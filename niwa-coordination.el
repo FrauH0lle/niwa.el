@@ -44,12 +44,14 @@
                                 draft note-conversation session-id))
 (declare-function niwa--display-chat-buffer "niwa-chat" (chat-buffer))
 (declare-function niwa-workspace-current "niwa-workspace" ())
-(declare-function niwa--ensure-chat-preset "niwa-chat" (buffer))
+(declare-function niwa--ensure-chat-preset "niwa-chat" (buffer &optional role))
 (declare-function niwa--workspace-sessions "niwa-chat" (workspace))
 (declare-function niwa-workspace-inbox-check-owner-destination "niwa-workspace-inbox"
                   (workspace connection thread-id))
 (declare-function niwa-workspace-inbox-bind-owner-task "niwa-workspace-inbox"
                   (workspace connection thread-id task-id))
+(declare-function niwa-worktree-task-directory "niwa-worktree" (workspace task-id))
+(autoload 'niwa-worktree-task-directory "niwa-worktree")
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-save "niwa-session-artifacts"
                   (session buffer &optional a b))
@@ -329,7 +331,7 @@ error, never a reason to create another chat under the same address."
   (niwa-coordination--ensure-name-free workspace "Workspace chat")
   (let ((buffer (niwa--chat-buffer "Workspace chat" t workspace
                                    (niwa-workspace-root workspace))))
-    (niwa--ensure-chat-preset buffer)
+    (niwa--ensure-chat-preset buffer 'router)
     (with-current-buffer buffer
       (niwa-session-artifacts-save niwa--session buffer nil t)
       (let ((id (niwa-session-session-id niwa--session)))
@@ -779,7 +781,8 @@ before setting up the session's prompt."
 (defun niwa-coordination-launch-resolved-task
     (workspace name launch session-id &optional externally-triggered)
   "Save SESSION-ID in WORKSPACE with NAME and resolved LAUNCH.
-Register EXTERNALLY-TRIGGERED origin before creating its buffer."
+Register EXTERNALLY-TRIGGERED origin before creating its buffer.  Such a task
+works in its own Git worktree when the workspace root is a checkout."
   (let* ((niwa-session-artifacts--reserved-id (and externally-triggered session-id))
          (session-id
           (if (and externally-triggered (not session-id))
@@ -790,7 +793,10 @@ Register EXTERNALLY-TRIGGERED origin before creating its buffer."
             session-id))
          (_ (when externally-triggered
               (niwa-coordination-register-task workspace session-id t)))
-         (buffer (niwa--chat-buffer name t workspace (niwa-workspace-root workspace) nil nil session-id))
+         ;; Unrelated external tasks must not edit one checkout at once.
+         (directory (or (and externally-triggered (niwa-worktree-task-directory workspace session-id))
+                        (niwa-workspace-root workspace)))
+         (buffer (niwa--chat-buffer name t workspace directory nil nil session-id))
          (task-id (with-current-buffer buffer
                     (niwa-preset-apply (plist-get launch :preset) buffer)
                     (niwa-model-set-session-provider
@@ -909,14 +915,37 @@ requester or replaying can retry delivery."
                        "it is sent when the requester reopens"))
    :warning))
 
-(defun niwa-coordination-report (session text)
-  "Record SESSION's report TEXT for the request addressed to it, then deliver it.
-Only the designated recipient of an outstanding request can report, once."
-  (unless (and (stringp text) (string-match-p "\\S-" text))
+(defconst niwa-coordination-report-states '(progress ready blocked failed dropped)
+  "States of a Delegate report; `progress' and `blocked' are not final.")
+
+(defun niwa-coordination--report-body (state summary)
+  "Return the mail body of a final report in STATE with SUMMARY."
+  (if (eq state 'ready) summary
+    (format "%s: %s" (capitalize (symbol-name state)) summary)))
+
+(defvar niwa-coordination-report-changed-functions nil
+  "Functions called with the workspace after a task report commits.")
+
+(cl-defun niwa-coordination-report (session summary &optional (state 'ready)
+                                            (question nil question-p))
+  "Record SESSION's report for the request addressed to it.
+SUMMARY is the outcome and evidence.  STATE is one of
+`niwa-coordination-report-states'.  `ready', `failed' and `dropped' are final:
+the report is delivered once.  `progress' and `blocked' only update the
+record, which the owner sees, and send no mail.  QUESTION, when given, replaces
+the one open question; nil or \"\" clears it and omitting it keeps it.  A
+final report clears it.  Only the designated recipient of an outstanding
+request can report."
+  (unless (and (stringp summary) (string-match-p "\\S-" summary))
     (user-error "A report needs text"))
+  (unless (memq state niwa-coordination-report-states)
+    (user-error "Unknown report state: %s" state))
+  (when (and question-p (not (stringp question))) (setq question nil))
+  (when (equal question "") (setq question nil))
   (let* ((workspace (niwa-session-workspace session))
          (sid (niwa-session-session-id session))
          (buffer (niwa-coordination--live-buffer sid))
+         (final (not (memq state '(progress blocked))))
          (id (niwa-coordination--with-store
               workspace
               (lambda (store)
@@ -932,15 +961,52 @@ Only the designated recipient of an outstanding request can report, once."
                                  (plist-get store :requests)))
                        (id (plist-get request :id)))
                   (unless id (user-error "No outstanding request is addressed to this session"))
-                  (niwa-coordination--update-in-store
-                   workspace store id
-                   (lambda (r)
-                     (let ((r (copy-sequence r)))
-                       (cl-remf r :unknown-from)
-                       (plist-put (plist-put r :status 'reported) :report text))))
+                  (let ((open (if question-p question (plist-get request :question))))
+                    (when (and (eq state 'blocked) (not open))
+                      (user-error "A blocked report needs your one question"))
+                    (niwa-coordination--update-in-store
+                     workspace store id
+                     (lambda (r)
+                       (let ((r (copy-sequence r)))
+                         (cond
+                          (final
+                           (cl-remf r :unknown-from)
+                           (cl-remf r :question)
+                           (cl-remf r :summary)
+                           (setq r (plist-put (plist-put (plist-put r :status 'reported)
+                                                         :state state)
+                                              :report (niwa-coordination--report-body
+                                                       state summary))))
+                          (t
+                           (cl-remf r :question)
+                           (setq r (plist-put (plist-put (plist-put r :state state)
+                                                         :summary summary)
+                                              :updated (float-time)))
+                           (when open (setq r (plist-put r :question open)))))
+                         r))))
                   id)))))
-    (niwa-coordination--deliver workspace id)
+    (when final (niwa-coordination--deliver workspace id))
+    (condition-case err
+        (run-hook-with-args 'niwa-coordination-report-changed-functions workspace)
+      (error (niwa-diagnostic-message (niwa-diagnostic-scope workspace)
+                                      "Task report refresh failed: %s" (error-message-string err))))
     (niwa-coordination--get workspace id)))
+
+(defun niwa-coordination-task-report (workspace task-id &optional requests)
+  "Return the open report of WORKSPACE's TASK-ID, or nil.
+It is a plist of :state (a string), :summary, :question and :needsYou, for
+the newest unsettled request addressed to the task, among REQUESTS when
+given.  The owner's attention is wanted while a question is open."
+  (when-let* ((request (cl-find-if
+                        (lambda (r) (and (equal task-id (plist-get r :recipient-id))
+                                         (memq (plist-get r :status) '(launching awaiting))))
+                        (reverse (or requests
+                                     (ignore-errors (niwa-coordination-requests workspace))))))
+              (state (plist-get request :state)))
+    (cl-flet ((cap (text) (if (> (length text) 500) (concat (substring text 0 497) "...") text)))
+      (append (list :state (symbol-name state) :summary (cap (plist-get request :summary)))
+              (when-let* ((question (plist-get request :question)))
+                (list :question (cap question) :needsYou t))))))
 
 (defun niwa-coordination-mail-seen-p (buffer mail-id)
   "Return non-nil when session BUFFER still holds mail MAIL-ID or has read it.
@@ -992,7 +1058,9 @@ change the status of a report already saved, even if its sender is gone."
                (not (plist-get request :report))
                (not (member id niwa-coordination--sending))
                (if finished
-                   (niwa-coordination--assignment-consumed-p finished id)
+                   ;; A task waiting on its open question has not ended.
+                   (and (not (plist-get request :question))
+                        (niwa-coordination--assignment-consumed-p finished id))
                  (niwa-coordination--task-gone-p workspace task-id)))
       (when (eq 'lost (plist-get
                       (niwa-coordination--set-status workspace id 'lost
@@ -1025,7 +1093,7 @@ change the status of a report already saved, even if its sender is gone."
             (when (and (memq (niwa-coordination--phase request) '(launching awaiting))
                        (niwa-coordination--assignment-consumed-p
                         (current-buffer) (plist-get request :id)))
-              (niwa-coordination-report session blocker))
+              (niwa-coordination-report session blocker 'failed))
           (niwa-coordination--settle-lost workspace request (current-buffer)))))))
 
 (defun niwa-coordination-replay (session)
@@ -1250,6 +1318,10 @@ selected, so a refusal can point at the task without disturbing the caller."
                 (insert-text-button name 'follow-link t
                                     'action (lambda (_) (niwa-coordination-open workspace id)))
                 (when request (insert (format "  %s" (plist-get request :status))))
+                (when-let* ((report (niwa-coordination-task-report workspace id)))
+                  (insert (format "  %s" (plist-get report :state)))
+                  (when-let* ((question (plist-get report :question)))
+                    (insert (propertize (format "  needs you: %s" question) 'face 'warning))))
                 (insert "\n"))))))))
     (special-mode)
     (display-buffer (current-buffer)

@@ -77,12 +77,17 @@
     // Whether the project's lobby runs: the owner link to it, true, or
     // false; undefined until the host says.
     lobby: undefined,
+    // The link to the host's page of workspaces, for a tab that came
+    // through a host invitation; false or undefined otherwise.
+    host: undefined,
   };
 
   let transport = null;
 
+  const OWNER_FRAMES = ['connections-refresh', 'connection-action', 'account-refresh', 'account-action',
+                        'model-defaults-action', 'github-onboarding'];
   function send(frame) {
-    if ((frame.t === 'connections-refresh' || frame.t === 'connection-action') && credentials?.ownerToken) {
+    if (OWNER_FRAMES.includes(frame.t) && credentials?.ownerToken) {
       frame = {...frame, ownerToken: base64urlEncode(credentials.ownerToken)};
     }
     return transport ? transport.send(frame) : Promise.resolve(false);
@@ -172,6 +177,8 @@
       watchLobbySchedules(null);
       sessions.disconnected();
       lobby.disconnected();
+      hostView.disconnected();
+      panels.forEach(panel => panel.view.disconnected?.());
       state.connected = false;
       state.lobbyNotifications = false;
       notifications.render();
@@ -377,7 +384,7 @@
   names.ready.then(name => { state.guestName = name; });
   const sessions = window.niwaSessionView.create(
     {state, send, el, encode: base64urlEncode, decode: base64urlDecode,
-     notice: flashNotice});
+     notice: flashNotice, manageInvitations: () => hostView.openInvitations()});
   const uploads = window.niwaFilesView.uploader({send});
   const files = window.niwaFilesView.create(
     {send, el, notice: flashNotice, uploads, openFile: artifacts.openFile,
@@ -409,13 +416,39 @@
     list: document.getElementById('lobby-store-list'),
     empty: document.getElementById('lobby-store-empty'),
   });
+  // Panels that render themselves into the host page or the workspace
+  // lobby: where each lives, the frame its host pushes and its replies.
+  const githubBox = el('div', 'lobby-panel');
+  const panels = [
+    ['niwaHostAccountView', 'host-account', 'host', 'account', 'account-action'],
+    ['niwaModelDefaultsView', 'host-model-defaults', 'host', 'model-defaults', 'model-defaults-action'],
+    ['niwaPublicationView', 'lobby-publications', 'lobby', 'publication-list', 'publication', 'publication-decision'],
+    ['niwaGithubView', githubBox, 'connections', null, 'github-onboarding'],
+  ].map(([api, container, where, pushed, ...replies]) => ({where, pushed, replies, view: window[api]?.create({
+    container: typeof container === 'string' ? document.getElementById(container) : container,
+    send, notice: flashNotice})})).filter(panel => panel.view);
+  const refreshPanels = where => panels.forEach(panel => panel.where === where && panel.view.refresh());
+  function panelFrame(frame) {
+    const panel = panels.find(panel => panel.pushed === frame.t || panel.replies.includes(frame.t));
+    if (panel?.pushed === frame.t) panel.view.frame(frame);
+    else panel?.view.reply(frame);
+    return Boolean(panel);
+  }
   const lobby = window.niwaLobbyView.create(
     {state, send, el, notice: flashNotice, sessions, files, store: lobbyStore, confirmInSheet,
      navigate: link => nav.navigate(link),
-     onTab: tab => nav.note({tab}),
-     initialTab: () => nav.entry().tab});
+     onTab: tab => {
+       nav.note({tab});
+       if (tab === 'connections') refreshPanels('connections');
+     },
+     initialTab: () => nav.entry().tab, connectionsHead: githubBox});
+  const boardCopy = window.niwaBoardCopy.create({send});
+  const hostView = window.niwaHostView.create(
+    {state, send, el, notice: flashNotice, navigate: link => nav.navigate(link),
+     age: window.niwaLobbyView.age, rowMenu: window.niwaLobbyView.rowMenu,
+     copyButton: sessions.copyButton, boards: boardCopy});
   const nav = window.niwaNav.create({
-    state, el, parse: parseFragment, sessions, lobby, openStore,
+    state, el, parse: parseFragment, sessions, lobby, host: hostView, openStore,
     openRooms: sessions.openRooms,
     panels: [
       {node: document.getElementById('artifact-panel'), describe: artifacts.describe,
@@ -1704,6 +1737,31 @@
     } catch (_error) { /* storage unavailable */ }
   }
 
+  // A room the host re-keyed reloads into its successor at LINK; the text
+  // being typed goes along once, whatever the guest's tier.
+  const MOVED_DRAFT = 'niwa-moved-draft';
+  function carryDraft(link) {
+    const next = parseFragment(`#${String(link).split('#')[1] || ''}`);
+    saveDraft(true);
+    draftKey = null;
+    try {
+      if (next && composerInput.value) {
+        sessionStorage.setItem(MOVED_DRAFT, JSON.stringify({room: next.roomId, text: composerInput.value}));
+      }
+    } catch (_error) { /* storage unavailable */ }
+  }
+
+  function restoreMovedDraft() {
+    try {
+      const moved = JSON.parse(sessionStorage.getItem(MOVED_DRAFT));
+      if (!moved) return;
+      sessionStorage.removeItem(MOVED_DRAFT);
+      if (moved.room === nav.entry().room && typeof moved.text === 'string' && !composerInput.value) {
+        composerInput.value = moved.text;
+      }
+    } catch (_error) { /* storage unavailable */ }
+  }
+
   window.addEventListener('pagehide', () => saveDraft());
 
   function showRoomName() {
@@ -1754,6 +1812,7 @@
     setComposerVisible(false);
     sessions.setInviteVisible(false);
     document.getElementById('lobby').hidden = true;
+    document.getElementById('host').hidden = true;
     refreshFilter();
     renderModeline();
     setConnection(connectionText, 'ended');
@@ -1853,11 +1912,13 @@
       state.roomKind = frame.roomKind === 'task' || (state.owner && frame.roomKind === 'workspace')
         ? frame.roomKind : null;
       state.workspaceLink = state.owner && state.roomKind === 'task' ? frame.workspaceLink : null;
+      state.host = typeof frame.host === 'string' && frame.host ? frame.host : false;
       state.issueContext = [];
       renderComposerScope();
       showLobbyState(frame.lobby);
       showRoomName();
       restoreDraft();
+      restoreMovedDraft();
       // Active ui-requests are re-sent after the snapshot on every hello.
       clearRequests();
       // The host sends `queue' only when it changes, so a reconnect
@@ -1981,7 +2042,11 @@
       state.models = Array.isArray(frame.models) ? frame.models : [];
       sessions.setWorkspace(frame.workspace);
       if (typeof frame.project === 'string' && frame.project) state.project = frame.project;
+      state.host = typeof frame.host === 'string' && frame.host ? frame.host : false;
+      const arrived = !lobby.active();
       lobby.show(frame);
+      hostView.workspaceSharing(frame.sharing, state.project);
+      if (arrived && state.owner) refreshPanels('lobby');
       state.lobbyNotifications = true;
       notifications.render();
       if (sessionLabel && typeof frame.project === 'string') {
@@ -1990,6 +2055,23 @@
       setConnection('Connected', 'connected');
       nav.render();
       restoreDestination();
+    } else if (frame.t === 'host') {
+      // The host's word on this link's tier replaces the page's own guess.
+      if (typeof frame.owner === 'boolean') state.owner = frame.owner;
+      if (typeof frame.writable === 'boolean') state.writable = frame.writable;
+      document.body.toggleAttribute('data-owner-link', state.owner);
+      const arrived = !hostView.active();
+      hostView.show(frame);
+      if (sessionLabel) sessionLabel.textContent = hostView.name();
+      setConnection('Connected', 'connected');
+      nav.render();
+      if (arrived && state.owner) refreshPanels('host');
+    } else if (['open-workspace', 'workspace-action', 'invitation-action'].includes(frame.t)) {
+      hostView.result(frame);
+    } else if (frame.t === 'board-list' || frame.t === 'board-copy') {
+      boardCopy.onFrame(frame);
+    } else if (panelFrame(frame)) {
+      // Handled by the panel that owns the frame type.
     } else if (frame.t === 'lobby-session-patch') {
       lobby.patchSession(frame);
     } else if (frame.t === 'lobby-state') {
@@ -2040,6 +2122,18 @@
     } else if (frame.t === 'bye' && frame.reason === 'session-deleted') {
       showTerminal('Session deleted', 'This session was deleted from its '
                    + 'project lobby. The lobby lists the others.');
+    } else if (frame.t === 'bye' && frame.reason === 'workspace-deleted') {
+      showTerminal('Workspace deleted', 'This workspace was deleted from its host.');
+    } else if (frame.t === 'bye' && frame.reason === 'revoked') {
+      showTerminal('Access ended', 'The invitation that opened this page was revoked, or its '
+                   + 'workspace is no longer shared with it. Ask an owner for a new invitation.');
+    } else if (frame.t === 'bye' && frame.reason === 'rekeyed' && typeof frame.link === 'string') {
+      // Another invitation to this room was revoked: the host moved those
+      // who stay to a new room at the tier each holds. The old room is
+      // dead, so the new one takes its history entry.
+      carryDraft(frame.link);
+      nav.leave();
+      nav.navigate(frame.link, {}, false);
     } else if (frame.t === 'bye' && frame.reason === 'handoff'
                && typeof frame.link === 'string') {
       // The work moved on, such as a plan accepted into a Worktree fork;
@@ -2300,8 +2394,9 @@
         onConnection: setConnection,
         onFrame: handleFrame,
         onGiveUp: () => {
-          if (lobby.active() || sessions.knownLobby()) {
-            showTerminal('Lobby unavailable', 'Reload to reconnect when the host is back.', {keepShare: true});
+          if (lobby.active() || hostView.active() || sessions.knownLobby()) {
+            showTerminal(hostView.active() ? 'Host unavailable' : 'Lobby unavailable',
+                         'Reload to reconnect when the host is back.', {keepShare: true});
             return;
           }
           showTerminal(

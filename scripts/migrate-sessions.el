@@ -790,6 +790,28 @@ Return a move, `unknown' when Git cannot classify plugins.eld, or nil."
                 (push (cons path (prin1-to-string job)) writes)))))))
     (list :writes (nreverse writes) :overlap indexes :policies policies)))
 
+(defun niwa-migrate-workspace--report-writes (state)
+  "Plan the write giving unsettled free-text Delegate reports under STATE a state.
+Reports saved before structured reports hold only a body; a refused assignment
+becomes `dropped', every other one `ready'.  The runtime reads no old shape."
+  (let ((file (file-name-concat state "state" "coordination.eld")))
+    (when (file-exists-p file)
+      (unless (and (file-regular-p file) (not (file-symlink-p file)))
+        (error "Not a regular coordination store: %s" file))
+      (let* ((store (niwa-migrate-session--read file)) changed
+             (requests
+              (mapcar (lambda (request)
+                        (if (and (plist-get request :report) (not (plist-member request :state)))
+                            (progn (setq changed t)
+                                   (plist-put (copy-sequence request) :state
+                                              (if (plist-get request :assignment-refused)
+                                                  'dropped 'ready)))
+                          request))
+                      (plist-get store :requests))))
+        (when changed
+          (let ((print-length nil) (print-level nil))
+            (list (cons file (prin1-to-string (plist-put store :requests requests))))))))))
+
 (defun niwa-migrate-workspace (root)
   "Migrate the persisted workspace state of project ROOT.
 Return a plist with status `migrated' or `current' and any changed counts.
@@ -812,7 +834,8 @@ of a file exist, or when a record is unreadable."
                      state niwa-migrate-workspace--v0.6.0-families))
              (schedules (niwa-migrate-workspace--schedule-writes state))
              (writes (append (niwa-migrate-workspace--capture-writes journal)
-                             (niwa-migrate-workspace--expiry-writes journal)))
+                             (niwa-migrate-workspace--expiry-writes journal)
+                             (niwa-migrate-workspace--report-writes state)))
              ;; Check the index after the other scans, just before moving.
              (plugin (niwa-migrate-workspace--v0.9.0-plugin-move state)))
          (when (consp plugin)

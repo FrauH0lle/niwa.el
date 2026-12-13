@@ -27,6 +27,13 @@
 ;; number above the previous one.  Others are refused before delivery.
 ;; The other way, each guest sends a random nonce of its own, which every
 ;; frame sent to that peer alone carries back.
+;;
+;; A room can also carry sub-transports, each to a relay room of its own
+;; with its own key (`niwa-collaboration--transport-add-sub').  The room
+;; then holds a multiplexed transport: sub 0 is the room's own, and peer N
+;; of sub I reaches the room's callbacks as I * 2^32 + N, so a room never
+;; shared further sees exactly the ids it always did.  A sub can be closed
+;; on its own, which ends every link to it without touching the others.
 
 ;;; Code:
 
@@ -598,9 +605,99 @@ WS is nil when dialing failed before a connection was created."
 
 (defun niwa-collaboration--transport-open-p (transport)
   "Return non-nil when TRANSPORT has a live relay connection."
-  (and (eq (plist-get transport :state) 'open)
-       (when-let* ((ws (plist-get transport :ws)))
-         (websocket-openp ws))))
+  (if (plist-get transport :mux)
+      (seq-some (lambda (entry)
+                  (niwa-collaboration--transport-open-p (plist-get (cdr entry) :transport)))
+                (plist-get transport :subs))
+    (and (eq (plist-get transport :state) 'open)
+         (when-let* ((ws (plist-get transport :ws)))
+           (websocket-openp ws)))))
+
+
+;;
+;;; Sub-transports
+
+(defconst niwa-collaboration--sub-peer-bits 32
+  "Bits a relay peer id occupies in a multiplexed peer id.")
+
+(defun niwa-collaboration--sub-peer (peer)
+  "Return (INDEX . RELAY-PEER) for multiplexed PEER."
+  (cons (ash peer (- niwa-collaboration--sub-peer-bits))
+        (logand peer (1- (ash 1 niwa-collaboration--sub-peer-bits)))))
+
+(defun niwa-collaboration--primary-peer-p (peer)
+  "Return non-nil when PEER arrived on its room's own transport.
+Only those peers go when that transport drops; a sub's peers are still
+connected to their own relay room and leave with it."
+  (zerop (car (niwa-collaboration--sub-peer peer))))
+
+(defun niwa-collaboration--transport-multiplex (transport)
+  "Return TRANSPORT as a multiplexed transport whose sub 0 is TRANSPORT."
+  (if (plist-get transport :mux)
+      transport
+    (list :mux t :next 1 :subs (list (list 0 :transport transport)))))
+
+(defun niwa-collaboration--transport-sub (transport peer)
+  "Return the data of the sub-transport PEER of TRANSPORT arrived on.
+Return nil for the room's own transport, and `closed' for a sub that no
+longer exists, whose peers have no authority left."
+  (let ((index (car (niwa-collaboration--sub-peer peer))))
+    (cond ((zerop index) nil)
+          ((not (plist-get transport :mux)) 'closed)
+          ((cdr (assq index (plist-get transport :subs))))
+          (t 'closed))))
+
+(defun niwa-collaboration--transport-sub-index (transport property value)
+  "Return the index of TRANSPORT's sub whose data has PROPERTY equal to VALUE."
+  (car (seq-find (lambda (entry) (equal value (plist-get (cdr entry) property)))
+                 (and (plist-get transport :mux) (plist-get transport :subs)))))
+
+(defun niwa-collaboration--transport-add-sub (mux url key data)
+  "Open a sub-transport of MUX to the relay room at URL sealed with KEY.
+DATA is a plist kept with it.  Return the new sub's index.  Its frames
+and peer controls reach sub 0's callbacks under multiplexed peer ids.
+A sub dropping or stopping reports `peer-left' for each of its peers
+rather than a state, which belongs to the room's own transport."
+  (let* ((index (plist-get mux :next))
+         (primary (plist-get (cdr (assq 0 (plist-get mux :subs))) :transport))
+         (on-frame (plist-get primary :on-frame))
+         (on-control (plist-get primary :on-control))
+         (base (ash index niwa-collaboration--sub-peer-bits))
+         (joined (make-hash-table :test #'eql))
+         (sub (niwa-collaboration--transport-open
+               url key
+               :headers (plist-get primary :headers)
+               :on-frame (lambda (peer frame)
+                           (when on-frame (funcall on-frame (+ base peer) frame)))
+               :on-control (lambda (event peer)
+                             (if (eq event 'peer-joined)
+                                 (puthash peer t joined)
+                               (remhash peer joined))
+                             (when on-control (funcall on-control event (+ base peer))))
+               :on-state (lambda (state)
+                           (when (memq state '(down stopped))
+                             (let (peers)
+                               (maphash (lambda (peer _) (push peer peers)) joined)
+                               (clrhash joined)
+                               (when on-control
+                                 (dolist (peer peers)
+                                   (ignore-errors
+                                     (funcall on-control 'peer-left (+ base peer))))))))))
+         (entry (cons index (append (list :transport sub) data))))
+    (plist-put mux :next (1+ index))
+    (plist-put mux :subs (append (plist-get mux :subs) (list entry)))
+    index))
+
+(defun niwa-collaboration--transport-remove-sub (mux index &optional farewell)
+  "Close MUX's sub-transport INDEX, first broadcasting FAREWELL to its peers."
+  (when-let* ((entry (and (plist-get mux :mux) (/= index 0)
+                          (assq index (plist-get mux :subs))))
+              (sub (plist-get (cdr entry) :transport)))
+    (plist-put mux :subs (delq entry (plist-get mux :subs)))
+    (when farewell
+      (ignore-errors (niwa-collaboration--transport-send sub 0 farewell)))
+    (niwa-collaboration--transport-stop sub)
+    t))
 
 (defun niwa-collaboration--websocket-frame (payload)
   "Return a final, masked binary websocket frame carrying unibyte PAYLOAD.
@@ -652,6 +749,21 @@ ends the session for every guest.  Callers keep frames within
 `niwa-collaboration--max-frame-json-bytes', which leaves room for the
 nonce added here; the error surfaces any frame that does not, instead of
 losing it silently."
+  (if (plist-get transport :mux)
+      (pcase-let ((`(,index . ,relay-peer) (niwa-collaboration--sub-peer peer)))
+        (if (zerop peer)
+            (let (sent)
+              (dolist (entry (plist-get transport :subs) sent)
+                (when (niwa-collaboration--transport-send
+                       (plist-get (cdr entry) :transport) 0 frame)
+                  (setq sent t))))
+          (when-let* ((entry (assq index (plist-get transport :subs))))
+            (niwa-collaboration--transport-send
+             (plist-get (cdr entry) :transport) relay-peer frame))))
+    (niwa-collaboration--transport-send-1 transport peer frame)))
+
+(defun niwa-collaboration--transport-send-1 (transport peer frame)
+  "Send FRAME to PEER through the single relay connection TRANSPORT."
   (when (and (zerop peer)
              (not (member (plist-get frame :t) niwa-collaboration--broadcast-types)))
     (error "Frame type %S may not be broadcast; send it to its peer" (plist-get frame :t)))
@@ -693,7 +805,28 @@ losing it silently."
   "Send unencrypted relay CONTROL through TRANSPORT.
 
 Controls carry notification routing metadata only, never session data.
-Return non-nil when the bounded JSON object was written."
+Return non-nil when the bounded JSON object was written.  Through a
+multiplexed transport, a control naming a guest peer goes to that
+peer's sub, one naming peer 0 to the room's own transport, and one
+naming no peer to every sub."
+  (if (plist-get transport :mux)
+      (let ((peer (plist-get control :peer)))
+        (if (integerp peer)
+            (pcase-let* ((`(,index . ,relay-peer) (niwa-collaboration--sub-peer peer))
+                         (entry (assq index (plist-get transport :subs))))
+              (when entry
+                (niwa-collaboration--transport-control
+                 (plist-get (cdr entry) :transport)
+                 (plist-put (copy-sequence control) :peer relay-peer))))
+          (let (sent)
+            (dolist (entry (plist-get transport :subs) sent)
+              (when (niwa-collaboration--transport-control
+                     (plist-get (cdr entry) :transport) control)
+                (setq sent t))))))
+    (niwa-collaboration--transport-control-1 transport control)))
+
+(defun niwa-collaboration--transport-control-1 (transport control)
+  "Send CONTROL through the single relay connection TRANSPORT."
   (when (niwa-collaboration--transport-open-p transport)
     (condition-case nil
         (let ((encoded (json-encode control)))
@@ -707,7 +840,15 @@ Return non-nil when the bounded JSON object was written."
       (error nil))))
 
 (defun niwa-collaboration--transport-stop (transport)
-  "Stop TRANSPORT: cancel retries and close the connection."
+  "Stop TRANSPORT: cancel retries and close the connection.
+A multiplexed transport stops every sub-transport, its own last."
+  (if (plist-get transport :mux)
+      (dolist (entry (reverse (plist-get transport :subs)))
+        (niwa-collaboration--transport-stop (plist-get (cdr entry) :transport)))
+    (niwa-collaboration--transport-stop-1 transport)))
+
+(defun niwa-collaboration--transport-stop-1 (transport)
+  "Stop the single relay connection TRANSPORT."
   (plist-put transport :state 'stopped)
   (niwa-collaboration--transport-discard-input transport)
   (dolist (key '(:reconnect-timer :connect-timer :keepalive-timer))

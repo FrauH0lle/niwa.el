@@ -399,9 +399,9 @@
                                   :status)))
         ;; Only the designated task can report.
         (should-error (niwa-coordination-test--tool
-                       chat '(:action "report" :text "Forged."))
+                       chat '(:action "report" :summary "Forged."))
                       :type 'user-error)
-        (niwa-coordination-test--tool task '(:action "report" :text "Done."))
+        (niwa-coordination-test--tool task '(:action "report" :summary "Done."))
         (niwa-test--await 5 "The report never reached the chat"
           (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))))))
 
@@ -511,7 +511,7 @@
         (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status)))
       ;; A route in the arguments is not part of the schema and changes nothing.
       (niwa-coordination-test--tool
-       task `(:action "report" :text "Done." :requester_session "elsewhere"
+       task `(:action "report" :summary "Done." :requester_session "elsewhere"
               :recipient "elsewhere"))
       (niwa-test--await 5 "The report never reached the chat"
         (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))
@@ -776,7 +776,7 @@
                        plain '(:action "start" :assignment "x"))
                       :type 'user-error)
         (should-error (niwa-coordination-test--tool
-                       plain '(:action "report" :text "x"))
+                       plain '(:action "report" :summary "x"))
                       :type 'user-error)
         (should-not (cl-set-exclusive-or (list chat task plain)
                                         (niwa-coordination-test--workspace-buffers workspace)))

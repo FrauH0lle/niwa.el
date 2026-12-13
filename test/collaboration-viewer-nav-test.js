@@ -21,7 +21,7 @@ function parse(fragment) {
   return match ? {roomId: match[1]} : null;
 }
 
-function build({lobbyActive = false, lobbyLink = null, rooms = [], state = {}} = {}) {
+function build({lobbyActive = false, hostActive = false, lobbyLink = null, rooms = [], state = {}} = {}) {
   const ids = ['room-back', 'room-crumbs', 'agent-crumbs', 'artifact-crumbs',
                'agent-close', 'artifact-close', 'editing-close'];
   const nodes = Object.fromEntries(ids.map(id => [id, new Element('div')]));
@@ -62,7 +62,7 @@ function build({lobbyActive = false, lobbyLink = null, rooms = [], state = {}} =
     state: {project: 'proj', sessionName: 'Feature work', writable: true,
             fragment: 'here.secret', ...state},
     el: (tag, className, text) => element(document, tag, className, text),
-    parse, lobby,
+    parse, lobby, host: {active: () => hostActive},
     sessions: {lobbyLink: () => lobbyLink, rooms: () => rooms, hasRooms: () => rooms.length > 0},
     openStore: () => sheets.push('store'), openRooms: () => sheets.push('rooms'),
     panels: [{
@@ -352,6 +352,60 @@ const shares = tab => JSON.parse(tab.get('niwa-tab-shares'));
   nav.render();
   click(nodes['room-crumbs'].children[0]);
   assert.deepEqual(menu.children.slice(1).map(textOf), ['Sessions', 'Artifacts']);
+}
+
+// A lobby reached through a host leads back to the host's workspaces, by
+// its back button and from the menu; a lobby of its own has neither.
+{
+  const hostLink = 'https://relay.example/#host.key';
+  const {nav, nodes, menu, calls, window} = build({lobbyActive: true, state: {host: hostLink}});
+  nav.enter('lobby', 'lobby.secret');
+  nav.render();
+  assert.equal(nodes['room-back'].hidden, false);
+  assert.equal(nodes['room-back'].href, hostLink);
+  assert.equal(nodes['room-back'].attributes['aria-label'], 'Back to all workspaces');
+  click(nodes['room-crumbs'].children[0]);
+  assert.deepEqual(menu.children.slice(0, 2).map(textOf), ['Host', 'All workspaces']);
+  assert.equal(menu.children[1].href, hostLink);
+  click(nodes['room-back']);
+  assert.deepEqual(calls.at(-1), ['push', {room: 'host'}, '/']);
+  assert.equal(window.location.reloads, 1);
+}
+{
+  const {nav, nodes, menu} = build({lobbyActive: true, state: {host: false}});
+  nav.render();
+  assert.equal(nodes['room-back'].hidden, true);
+  click(nodes['room-crumbs'].children[0]);
+  assert.equal(textOf(menu.children[0]), 'Project · proj');
+}
+// A room keeps its lobby as the way back, and names the host in its menu.
+{
+  const {nav, nodes, menu} = build({lobbyLink: 'https://relay.example/#lobby.key',
+                                    state: {host: 'https://relay.example/#host.key'}});
+  nav.render();
+  assert.equal(nodes['room-back'].href, 'https://relay.example/#lobby.key');
+  assert.equal(nodes['room-back'].attributes['aria-label'], 'Back to the project lobby');
+  click(nodes['room-crumbs'].children[0]);
+  assert.deepEqual(menu.children.slice(0, 2).map(textOf), ['Host', 'All workspaces']);
+}
+// The host's page is the top: it names itself and offers no way back.
+{
+  const {nav, nodes} = build({hostActive: true, lobbyLink: 'https://relay.example/#lobby.key',
+                              state: {host: 'https://relay.example/#host.key', project: null}});
+  nav.render();
+  assert.equal(nodes['room-back'].hidden, true);
+  assert.deepEqual(nodes['room-crumbs'].children.map(node => [node.tagName, textOf(node)]), [['span', 'Host']]);
+}
+// A re-keyed room takes its predecessor's history entry: Back never
+// returns to the dead room.
+{
+  const {nav, calls, tab, window} = build();
+  nav.enter('here', 'here.secret');
+  nav.leave();
+  nav.navigate('https://relay.example/#next.key', {}, false);
+  assert.deepEqual(calls.at(-1), ['replace', {room: 'next'}, '/']);
+  assert.deepEqual(shares(tab), {next: 'next.key'});
+  assert.equal(window.location.reloads, 1);
 }
 
 console.log('viewer navigation passed');

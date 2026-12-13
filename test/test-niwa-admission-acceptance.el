@@ -528,7 +528,7 @@ Use THREAD if supplied, else the fixture's default thread."
                 (should (eq t (plist-get (cdr welcome) :readOnly)))
                 (should-not (plist-get (cdr welcome) :commands)))
               (should-not (string-search marker (format "%S" frames)))
-              (setq calls `(("Delegate" :action "report" :text ,marker)))
+              (setq calls `(("Delegate" :action "report" :summary ,marker)))
               (let* ((request (niwa-coordination-delegate session "Run and report privately."))
                      (id (plist-get request :id))
                      (task-id (plist-get request :recipient-id))

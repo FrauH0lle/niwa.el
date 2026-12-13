@@ -10,11 +10,15 @@
 ;; sent anywhere on a rejection and no other provider stands in.
 ;;
 ;; Resolution starts from the destination preset really applied in a fresh
-;; buffer (never the requester's), applies the workload's tier or provider from that preset's model
-;; team, then an explicit model and effort, as `niwa-model-resolve-workload'
-;; does.  The resolved provider must be on the menu for that preset.  The
-;; result carries no permission mode: neither a preset nor a stronger model
-;; widens what the session may do.
+;; buffer (never the requester's), moves to the owner's `task' (or, for a
+;; workload, `worker') default from `niwa-model-defaults', applies the
+;; workload's tier or provider from that preset's model team, then an
+;; explicit model and effort, as `niwa-model-resolve-workload' does.  The
+;; resolved provider must be registered, signed in and on the menu for that
+;; preset.  With no `niwa-launch-menu', owner-configured task and worker
+;; defaults make `niwa-implement' launchable with exactly those providers.
+;; The result carries no permission mode: neither a preset nor a stronger
+;; model widens what the session may do.
 
 ;;; Code:
 
@@ -23,6 +27,7 @@
 (require 'gptel)
 (require 'niwa-models)
 (require 'niwa-presets)
+(require 'niwa-model-defaults)
 
 (define-error 'niwa-launch-rejected "Launch rejected")
 
@@ -51,6 +56,39 @@ It must also be on `niwa-launch-menu'."
     (niwa-launch--reject 'unavailable-provider
                          "Provider %s is not available" selector)))
 
+(defun niwa-launch--implicit-menu ()
+  "Return the menu entry the owner's task and worker defaults imply, or nil.
+It names `niwa-launch-default-preset' (else `niwa-implement') and exactly the
+providers the task and worker roles use.  Only a hosted profile counts the
+host's own default when the owner has chosen nothing."
+  (when (or (niwa-model-defaults-role 'task) niwa-model-defaults-hosted)
+    (cons (or niwa-launch-default-preset 'niwa-implement)
+          (delete-dups
+           (delq nil (mapcar (lambda (role)
+                               (plist-get (niwa-model-defaults-effective role) :provider))
+                             '(task worker)))))))
+
+(defun niwa-launch-allowed-providers ()
+  "Return the providers a delegated launch may use, from the menu or defaults."
+  (cdr (if niwa-launch-menu
+           (assq (or niwa-launch-default-preset (caar niwa-launch-menu))
+                 niwa-launch-menu)
+         (niwa-launch--implicit-menu))))
+
+(defun niwa-launch--baseline (role)
+  "Start the buffer on ROLE's configured provider and effort, if any.
+Return the configured source, or nil."
+  (when-let* ((cfg (niwa-model-defaults-role role))
+              (label (plist-get cfg :provider)))
+    (let ((provider (or (niwa-model-resolve-provider label t)
+                        (niwa-launch--reject 'unavailable-provider
+                                             "The %s default %s is not available"
+                                             role label))))
+      (setq-local gptel-backend (plist-get provider :backend)
+                  gptel-model (plist-get provider :model)
+                  gptel-reasoning-effort (plist-get cfg :effort))
+      (plist-get cfg :source))))
+
 (defun niwa-launch--precheck (workload explicit)
   "Require every provider WORKLOAD or EXPLICIT selects to be registered.
 `niwa-model-resolve-workload' would otherwise substitute the host default."
@@ -71,21 +109,23 @@ It must also be on `niwa-launch-menu'."
 REQUEST is nil or a plist of :preset, :workload (symbol), :model
 \"BACKEND:MODEL\" and :effort (string).  The result is (:preset NAME :reason
 REASON :provider \"BACKEND:MODEL\" :effort EFFORT) where REASON is `override',
-`workload', `preset' or `default'."
-  (let* ((preset (or (plist-get request :preset) niwa-launch-default-preset))
+`workload', `role', `preset' or `default'."
+  (let* ((implicit (and (null niwa-launch-menu) (niwa-launch--implicit-menu)))
+         (preset (or (plist-get request :preset) niwa-launch-default-preset
+                     (car implicit)))
          (workload (plist-get request :workload))
          (explicit (plist-get request :model))
          (effort (niwa-model-parse-effort (plist-get request :effort)))
          (allowed (progn
-                    (unless (and niwa-launch-menu preset)
+                    (unless (and (or niwa-launch-menu implicit) preset)
                       (niwa-launch--reject
                        'not-configured
-                       "Set `niwa-launch-menu' and `niwa-launch-default-preset' to allow delegated launches"))
-                    (or (assq preset niwa-launch-menu)
+                       "Choose a default provider or set `niwa-launch-menu' and `niwa-launch-default-preset' to allow delegated launches"))
+                    (or (assq preset (or niwa-launch-menu (list implicit)))
                         (niwa-launch--reject 'unlisted-preset
                                              "Preset %s is not on the launch menu"
                                              preset))))
-         policy)
+         policy source)
     ;; A fresh buffer holds the host defaults, not the requester's choices;
     ;; the real preset application then sets the destination's own.
     (with-temp-buffer
@@ -93,6 +133,8 @@ REASON :provider \"BACKEND:MODEL\" :effort EFFORT) where REASON is `override',
         (niwa-launch--reject 'unavailable-preset
                              "Preset %s is not defined" preset))
       (niwa-preset-apply preset (current-buffer))
+      (unless explicit
+        (setq source (niwa-launch--baseline (if workload 'worker 'task))))
       (niwa-launch--precheck workload explicit)
       (setq policy
             (condition-case err
@@ -102,13 +144,18 @@ REASON :provider \"BACKEND:MODEL\" :effort EFFORT) where REASON is `override',
               (user-error
                (niwa-launch--reject 'unsupported-effort "%s"
                                     (error-message-string err))))))
-    (let ((label (niwa-model--provider-label policy)))
+    (let ((label (niwa-model--provider-label policy))
+          (down (niwa-model-defaults-backend-problem (plist-get policy :backend))))
+      (when down
+        (niwa-launch--reject 'unavailable-provider "Provider %s is unavailable: %s"
+                             label down))
       (unless (member label (cdr allowed))
         (niwa-launch--reject 'unlisted-provider
                              "Provider %s is not allowed for preset %s"
                              label preset))
       (list :preset preset
             :reason (cond (explicit 'override) (workload 'workload)
+                          ((and source (not (eq source 'default))) 'role)
                           ((plist-get request :preset) 'preset) (t 'default))
             :provider label
             :effort (plist-get policy :effort)))))

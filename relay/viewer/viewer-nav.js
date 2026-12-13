@@ -66,8 +66,9 @@
 
   // PANELS are {node, describe, reopen, close}: DESCRIBE names the open
   // page so REOPEN can show it again after Back, Forward or a reload.
-  // SESSIONS knows the rooms this browser holds, LOBBY the lobby page.
-  function create({state, el, parse, sessions, lobby, panels = [],
+  // SESSIONS knows the rooms this browser holds, LOBBY the lobby page and
+  // HOST the host's page of workspaces.
+  function create({state, el, parse, sessions, lobby, host = {active: () => false}, panels = [],
                    openStore = () => {}, openRooms = () => {}}) {
     const roomBack = document.getElementById('room-back');
     const crumbs = ['room-crumbs', 'agent-crumbs', 'artifact-crumbs']
@@ -105,8 +106,9 @@
     }
 
     // Opens the room LINK names in this tab, as a new history entry.
-    // EXTRA rides on the entry, such as the lobby tab to show.
-    function navigate(link, extra = {}) {
+    // EXTRA rides on the entry, such as the lobby tab to show. Without
+    // PUSH the room takes this entry's place: there is no going back to it.
+    function navigate(link, extra = {}, push = true) {
       const hash = String(link || '').indexOf('#');
       const fragment = hash < 0 ? '' : link.slice(hash + 1);
       const target = parse(`#${fragment}`);
@@ -126,7 +128,7 @@
       // names the item its editor opens -- and this page's does not: an
       // editor tab's item belongs to the room it leaves.
       const query = hash < 0 ? '' : link.slice(0, hash).replace(/^[^?]*/, '');
-      write({room: target.roomId, ...extra}, true, `${window.location.pathname}${query}`);
+      write({room: target.roomId, ...extra}, push, `${window.location.pathname}${query}`);
       window.location.reload();
     }
 
@@ -208,6 +210,17 @@
       return state.owner && typeof state.workspaceLink === 'string' ? state.workspaceLink : null;
     }
 
+    // The host's page of workspaces, for a tab that came through a host link.
+    function hostLink() {
+      return !host.active() && typeof state.host === 'string' ? state.host : null;
+    }
+
+    // Where the header's back button leads: a task's workspace chat, a
+    // room's lobby, a lobby's host.
+    function backLink() {
+      return workspaceLink() || lobbyLink() || (lobby.active() ? hostLink() : null);
+    }
+
     const menu = el('div', 'store-menu nav-menu');
     menu.popover = 'auto';
     menu.setAttribute('role', 'menu');
@@ -261,7 +274,9 @@
       }
       const rooms = sessions.rooms().map(entry => item(entry.name, () => navigate(entry.link), entry.link));
       const manage = sessions.hasRooms() ? [item('Manage rooms…', () => openRooms())] : [];
-      return [...group(`Project · ${state.project || 'this project'}`, project),
+      const up = hostLink();
+      return [...group('Host', up ? [item('All workspaces', () => navigate(up), up)] : []),
+              ...group(`Project · ${state.project || 'this project'}`, project),
               ...group('Rooms', [...rooms, ...manage])];
     }
 
@@ -293,6 +308,13 @@
     }
 
     function render() {
+      if (host.active()) {
+        // The host's page is the top: nothing to go back to, and its rows
+        // are the places to go.
+        for (const holder of crumbs) holder.replaceChildren(el('span', '', 'Host'));
+        if (roomBack) roomBack.hidden = true;
+        return;
+      }
       const project = state.project || 'Project';
       for (const holder of crumbs) {
         const menuButton = crumb(`${project} ▾`, 'Go to…', event => openMenu(event.currentTarget));
@@ -311,17 +333,18 @@
       }
       if (roomBack) {
         const workspace = workspaceLink();
-        const target = workspace || lobbyLink();
+        const target = backLink();
         roomBack.hidden = !target;
         roomBack.href = target || '';
-        roomBack.title = workspace ? `Back to Workspace · ${project}` : 'Back to the project lobby';
+        roomBack.title = workspace ? `Back to Workspace · ${project}`
+          : lobby.active() ? 'Back to all workspaces' : 'Back to the project lobby';
         roomBack.setAttribute('aria-label', roomBack.title);
       }
     }
 
     if (roomBack) {
       link(roomBack, '', () => {
-        const target = workspaceLink() || lobbyLink();
+        const target = backLink();
         if (target) navigate(target);
       });
     }

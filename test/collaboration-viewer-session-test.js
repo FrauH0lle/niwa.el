@@ -36,7 +36,7 @@ function secretOf(seed, bytes) {
 
 const store = new Map();
 
-function build(tierBytes, seed, models = [], roomId = 'here', deliver = () => true) {
+function build(tierBytes, seed, models = [], roomId = 'here', deliver = () => true, manageInvitations) {
   store.clear();
   if (seed) store.set('niwa-rooms', JSON.stringify(seed));
   const nodes = Object.fromEntries(ids.map(id => [id, new Element('div')]));
@@ -72,6 +72,7 @@ function build(tierBytes, seed, models = [], roomId = 'here', deliver = () => tr
     encode: base64urlEncode,
     decode: base64urlDecode,
     notice: text => notices.push(text),
+    ...(manageInvitations ? {manageInvitations} : {}),
   });
   controller.useCredentials({
     roomId,
@@ -194,6 +195,21 @@ const ownerSeed = [{room: 'other', name: 'flow', secret: secretOf(2, 64),
   nodes['invite-button'].dispatch('click');
   assert.deepEqual(nodes['invite-tiers'].children.map(
     row => textOf(row.children[0])), ['view']);
+}
+
+// Where the tab manages the host's revocable invitations, Invite opens
+// those instead of copies of its own link.
+{
+  const managed = {value: true, asked: 0};
+  const {nodes} = build(64, ownerSeed, [], 'here', () => true, () => { managed.asked++; return managed.value; });
+  nodes['invite-button'].dispatch('click');
+  assert.equal(managed.asked, 1);
+  assert.equal(nodes.invite.open, false);
+  assert.equal(nodes['invite-tiers'].children.length, 0);
+  managed.value = false;
+  nodes['invite-button'].dispatch('click');
+  assert.equal(nodes.invite.open, true);
+  assert.equal(nodes['invite-tiers'].children.length, 3);
 }
 
 // The room you are standing in is not a room to go to.

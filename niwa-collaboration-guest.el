@@ -141,11 +141,14 @@
                   "niwa-collaboration-task" (room))
 
 ;; `niwa-collaboration-transport'
+(declare-function niwa-collaboration--primary-peer-p
+                  "niwa-collaboration-transport" (peer))
 (declare-function niwa-collaboration--transport-control
                   "niwa-collaboration-transport" (transport control))
 (declare-function niwa-collaboration--transport-send
                   "niwa-collaboration-transport" (transport peer frame))
 (defvar niwa-collaboration--max-frame-json-bytes)
+(autoload 'niwa-collaboration--primary-peer-p "niwa-collaboration-transport")
 
 ;; `niwa-coordination'
 (declare-function niwa-coordination-room-owner-only-p "niwa-coordination" (room))
@@ -437,7 +440,9 @@ one."
             ((not (plist-get room :workspace)))
             (workspace (niwa-collaboration--room-workspace room))
             (lobby (niwa-collaboration-lobby--find workspace)))
-      (if (plist-get guest :owner) (plist-get lobby :link-owner) t)
+      (if (plist-get guest :owner)
+          (or (ignore-errors (niwa-collaboration--guest-link lobby guest)) t)
+        t)
     :json-false))
 
 (defun niwa-collaboration--announce-lobby (workspace)
@@ -509,7 +514,7 @@ Do not open or share a room just to compute a back link."
             (when-let* (((eq kind 'task))
                         ((plist-get guest :owner))
                         (chat (niwa-collaboration--chat-room-for-session session))
-                        (link (plist-get chat :link-owner)))
+                        (link (ignore-errors (niwa-collaboration--guest-link chat guest))))
               (list :workspaceLink link)))))
 
 (defun niwa-collaboration--send-snapshot (room peer)
@@ -904,27 +909,33 @@ Authority comes only from the tokens FRAME proves it holds."
             (unless (and subscribers (gethash peer subscribers)) (plist-get room :guests)))))
     (cond
      ((not registry) nil)
+     ;; A peer of a revoked invitation proves nothing any longer.
+     ((not (niwa-collaboration--peer-credentials room peer)) nil)
      ((not (equal (plist-get frame :proto) niwa-collaboration--protocol-version))
       (niwa-collaboration--transport-send
        (plist-get room :transport) peer (niwa-collaboration--protocol-error))
       nil)
      (t
-      (let* ((name (niwa-collaboration--sanitize-guest-name
+      (pcase-let* ((`(,write-token ,owner-token ,invitation ,tier)
+                    (niwa-collaboration--peer-credentials room peer))
+             (name (niwa-collaboration--sanitize-guest-name
                     (plist-get frame :name)))
              (claimed (niwa-collaboration--base64url-decode
                        (plist-get frame :writeToken)))
-             (writable (and claimed
-                            (equal claimed (plist-get room :write-token))))
+             ;; An invitation's tier caps what its tokens can claim.
+             (writable (and claimed (not (eq tier 'view))
+                            (equal claimed write-token)))
              (claimed-owner (niwa-collaboration--base64url-decode
                              (plist-get frame :ownerToken)))
              ;; Owner authority is never granted on its own: the owner
              ;; link contains the write token, so a peer claiming one
              ;; without the other is a forgery attempt, not a tier.
-             (owner (and writable claimed-owner
-                         (equal claimed-owner (plist-get room :owner-token))))
+             (owner (and writable claimed-owner (memq tier '(nil owner))
+                         (equal claimed-owner owner-token)))
              (guest (append
                      (list :name name :writable writable :owner owner
                            :ready t
+                           :invitation invitation
                            :guest-id (niwa-collaboration--sanitize-guest-id
                                       (plist-get frame :guestId)))
                      (condition-case nil
@@ -1246,6 +1257,7 @@ with literal text, mutually exclusive with `:invoke'."
                            :invoke invoke
                            :skills skills
                            :guest-role role
+                           :guest-invitation (plist-get guest :invitation)
                            :guest-room (plist-get room :room-id)))
                     (when queued
                       (niwa-collaboration--transport-send
@@ -1571,15 +1583,20 @@ returns; for the room's own types the value is unspecified."
     (pcase state
       ;; The relay garbage-collects the room with the host connection, so
       ;; a drop invalidated every guest; they rejoin and re-hello against
-      ;; the re-created room.
+      ;; the re-created room.  Guests of an invitation's sub-transport hold
+      ;; their own relay room and stay.
       ('down
-       (when (> (hash-table-count (plist-get room :guests)) 0)
-         (plist-put room :last-guest-departure (float-time)))
-       (maphash (lambda (peer _guest) (niwa-collaboration-editing-depart room peer))
-                (plist-get room :guests))
-       (clrhash (plist-get room :guests))
-       (when-let* ((ledgers (plist-get room :fork-ledgers)))
-         (clrhash ledgers))
+       (let (gone)
+         (maphash (lambda (peer _guest)
+                    (when (niwa-collaboration--primary-peer-p peer) (push peer gone)))
+                  (plist-get room :guests))
+         (when gone
+           (plist-put room :last-guest-departure (float-time)))
+         (dolist (peer gone)
+           (niwa-collaboration-editing-depart room peer)
+           (remhash peer (plist-get room :guests))
+           (when-let* ((ledgers (plist-get room :fork-ledgers)))
+             (remhash peer ledgers))))
        (niwa-collaboration-presence-publish room))
       ('open
        (niwa-collaboration--restore-push-subscriptions room))

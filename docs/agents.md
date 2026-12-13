@@ -828,8 +828,12 @@ tree capacity. Interrupting the turn cancels only its own queued entries.
 Ask has no timeout, so it is not offered to an unattended root or its agents:
 a root whose current or last turn was not started by the user (mail, Router,
 Inbox, schedule or background wake) and whose owner has never sent it a turn.
-The owner's first turn in the session takes it over and restores Ask. A
-delegated task without Ask reports blocked with its one question instead.
+The owner's first turn in the session takes it over and restores Ask, except
+in a turn that took up Router mail, where nobody waits for an answer. A
+delegated task without Ask reports `blocked` with its one question instead:
+the record stays open, shows the owner "needs you" and sends no mail
+([ADR 0140](adr/0140-report-delegate-work-as-structured-state.md)). A Router
+turn routes, makes no call, or uses Notify.
 
 The retained-agent tree shares the root session's `work://` namespace,
 with session-owned `work://plans/` and workspace-owned `work://shared/`

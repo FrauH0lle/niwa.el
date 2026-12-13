@@ -1424,6 +1424,32 @@ The return value is a plist with `:buffer', `:branch', `:directory', and
                       (niwa-worktree--cleanup-command
                        source-directory worktree-directory branch))))))))))
 
+(defun niwa-worktree-task-directory (workspace task-id)
+  "Return WORKSPACE's private Git worktree for TASK-ID, creating it if missing.
+Return nil unless the workspace root is itself a Git checkout, so the caller
+keeps the root.  The worktree is `.worktrees/TASK-ID' on a new branch
+`niwa/task-TASK-ID' (a branch StagePullRequest accepts) from the root's HEAD;
+uncommitted changes stay behind.  A repeat
+finds the existing directory, so a retried launch never replaces work."
+  (let* ((root (file-name-as-directory (expand-file-name (niwa-workspace-root workspace))))
+         (top (niwa-worktree-repository-root root)))
+    ;; shortcut: a workspace inside a larger repository keeps the root, upgrade when one needs isolation.
+    (when (and top (equal (file-truename top) (file-truename root)))
+      (let ((directory (niwa-worktree--validate-destination
+                        root (file-name-concat root ".worktrees" task-id)))
+            (branch (concat "niwa/task-" task-id)))
+        (unless (file-exists-p directory)
+          (niwa-worktree-validate-branch-name branch root)
+          (niwa-worktree--ensure-local-exclude
+           (niwa-worktree--expand-git-path
+            (niwa-worktree--git-success-output root "rev-parse" "--git-common-dir") root))
+          (make-directory (file-name-directory (directory-file-name directory)) t)
+          (let ((result (niwa-worktree--git-result root "worktree" "add" "-b" branch directory)))
+            (unless (eq 0 (plist-get result :exit))
+              (user-error "Git worktree add failed: %s" (plist-get result :output))))
+          (niwa-worktree--setup root directory))
+        directory))))
+
 (defun niwa-worktree--create (tokens)
   "Create a new worktree session from parsed option TOKENS."
   (let* ((options (niwa-worktree--parse-create-options tokens))

@@ -1330,8 +1330,27 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
           (with-current-buffer buffer (niwa--turn-publish-outcome (list :buffer buffer) 'success nil))
           (should (funcall (niwa-tools-visibility (gptel-make-fsm :info wake)) "Ask"))
           (should (funcall (funcall child) "Ask")))
-      (kill-buffer buffer))))
+      (kill-buffer buffer)))
 
+  :doc "keeps Ask hidden in a turn that took up Router mail, even after the owner took over"
+  (let* ((session (niwa-tools-test--make-session))
+         (buffer (car (niwa-tools-test--native-owner session)))
+         (routed (list :buffer buffer :context (list :turn-trigger 'background-event)
+                       :niwa-router-mail '("router:1")))
+         (niwa-turn-settled-functions nil))
+    (unwind-protect
+        (progn
+          (setf (niwa-session-root-buffer session) buffer)
+          (with-current-buffer buffer (niwa--turn-publish-outcome (list :buffer buffer) 'success nil))
+          ;; The owner's own turn took the chat over; an ordinary wake keeps Ask.
+          (should (funcall (niwa-tools-visibility
+                            (gptel-make-fsm :info (list :buffer buffer :context (list :turn-trigger 'background-event))))
+                           "Ask"))
+          ;; A Router turn answers no one, and still has Delegate and Notify.
+          (let ((visible (niwa-tools-visibility (gptel-make-fsm :info routed))))
+            (should-not (funcall visible "Ask"))
+            (should (funcall visible "Bash"))))
+      (kill-buffer buffer))))
 (niwa-deftest niwa-tools-native-roster
   (:before-each (progn (niwa-tool-clear-registry)
                        (niwa-tool-fs--register)

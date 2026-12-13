@@ -17,7 +17,9 @@
     {name: 'owner', bytes: 64, what: 'and create sessions'},
   ];
 
-  function create({state, send, el, encode, decode, notice}) {
+  // MANAGE-INVITATIONS opens the host's revocable invitations where this
+  // tab manages them, and returns false where it only has its own link.
+  function create({state, send, el, encode, decode, notice, manageInvitations = () => false}) {
     const button = document.getElementById('new-session-button');
     const sheet = document.getElementById('new-session');
     const nameInput = document.getElementById('new-session-name');
@@ -573,6 +575,7 @@
     }
 
     function openInvite() {
+      if (manageInvitations()) return;
       inviteTiers.replaceChildren();
       if (inviteQr) inviteQr.hidden = true;
       const tiers = TIERS.filter(tier => tier.bytes <= held());
@@ -642,6 +645,7 @@
                           showResult, showModels, offerRoom, fork, historyAction, historyResult,
                           useCredentials, setWorkspace, disconnected,
                           rememberCurrent, rememberLobby, lobbyLink, rooms,
+                          copyButton,
                           knownLobby: () => stored().some(room => room.room === roomId && room.lobby === true),
                           hasRooms: () => elsewhere().length > 0, openRooms,
                           openNewSession: open});

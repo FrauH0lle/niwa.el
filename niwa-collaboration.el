@@ -110,6 +110,17 @@
                   "niwa-collaboration-lobby" ())
 (defvar niwa-collaboration-lobby--lobbies)
 
+;; `niwa-collaboration-host'
+(defvar niwa-collaboration-host--room nil
+  "The optional host lobby while it is serving guests.")
+(declare-function niwa-collaboration-host-stop "niwa-collaboration-host" ())
+(declare-function niwa-collaboration-host-copy-owner "niwa-collaboration-host" ())
+
+;; `niwa-collaboration-invitation'
+(declare-function niwa-collaboration-invitation-room-link
+                  "niwa-collaboration-invitation" (room guest))
+(autoload 'niwa-collaboration-invitation-room-link "niwa-collaboration-invitation")
+
 ;; `niwa-collaboration-presence'
 (declare-function niwa-collaboration-presence-publish
                   "niwa-collaboration-presence" (room))
@@ -190,10 +201,13 @@
                   "niwa-collaboration-transport" (transport peer frame))
 (declare-function niwa-collaboration--transport-stop
                   "niwa-collaboration-transport" (transport))
+(declare-function niwa-collaboration--transport-sub
+                  "niwa-collaboration-transport" (transport peer))
 (autoload 'niwa-collaboration--transport-open "niwa-collaboration-transport")
 (autoload 'niwa-collaboration--transport-open-p "niwa-collaboration-transport")
 (autoload 'niwa-collaboration--transport-send "niwa-collaboration-transport")
 (autoload 'niwa-collaboration--transport-stop "niwa-collaboration-transport")
+(autoload 'niwa-collaboration--transport-sub "niwa-collaboration-transport")
 
 ;; `niwa-plan-mode'
 (declare-function niwa-plan-mode-active-p "niwa-plan-mode"
@@ -617,10 +631,37 @@ OWNER-TOKEN."
 
 (defun niwa-collaboration--guest-link (room guest)
   "Return ROOM's link at GUEST's own tier.
-Handing a guest a room is never a way to gain authority."
-  (plist-get room (cond ((plist-get guest :owner) :link-owner)
-                        ((plist-get guest :writable) :link-full)
-                        (t :link-view))))
+Handing a guest a room is never a way to gain authority.  A guest who
+came through an invitation receives that invitation's own link to ROOM,
+so revoking the invitation ends it there too."
+  (if (plist-get guest :invitation)
+      (niwa-collaboration-invitation-room-link room guest)
+    (plist-get room (cond ((plist-get guest :owner) :link-owner)
+                          ((plist-get guest :writable) :link-full)
+                          (t :link-view)))))
+
+(defun niwa-collaboration--peer-credentials (room peer)
+  "Return (WRITE-TOKEN OWNER-TOKEN INVITATION TIER) PEER must prove in ROOM.
+A peer on an invitation's sub-transport proves that invitation's tokens
+and is capped at its TIER; others prove ROOM's own.  Return nil for a
+peer whose invitation was closed."
+  (let ((sub (niwa-collaboration--transport-sub (plist-get room :transport) peer)))
+    (cond ((eq sub 'closed) nil)
+          (sub (list (plist-get sub :write-token) (plist-get sub :owner-token)
+                     (plist-get sub :invitation) (plist-get sub :tier)))
+          (t (list (plist-get room :write-token) (plist-get room :owner-token) nil nil)))))
+
+(defun niwa-collaboration--owner-token-proved-p (room peer frame)
+  "Return non-nil when FRAME carries the owner token PEER proves in ROOM.
+An invitation's guest proves its invitation's token, never ROOM's own."
+  (when-let* ((token (nth 1 (niwa-collaboration--peer-credentials room peer))))
+    (equal (niwa-collaboration--base64url token) (plist-get frame :ownerToken))))
+
+(defun niwa-collaboration-host-enabled-p ()
+  "Return non-nil on a host enrolled for host-scoped administration.
+Stopping the host lobby must not promote workspace owners."
+  (or (and niwa-collaboration-host--room t)
+      (file-exists-p (file-name-concat niwa-user-dir "host-lobby.eld"))))
 
 (defun niwa-collaboration--host-headers ()
   "Return the extra handshake headers for this host's relay dial."
@@ -797,6 +838,7 @@ enqueue and this call makes possible."
   "Return non-nil if GUEST in ROOM owns the queued ENTRY."
   (and (plist-get guest :guest-id)
        (equal (plist-get guest :guest-id) (plist-get entry :guest-id))
+       (equal (plist-get guest :invitation) (plist-get entry :guest-invitation))
        (or (not (or (plist-get entry :guest-role) (plist-get entry :guest-room)))
            (and (plist-get guest :writable)
                 (eq (plist-get entry :guest-role) (if (plist-get guest :owner) 'owner 'full))
@@ -1408,7 +1450,7 @@ One guest may hold several tabs, which share its stable identity."
 
 (defun niwa-collaboration-shares ()
   "Return every session share and lobby of this Emacs, without secrets.
-Each entry is a plist with `:kind' (`room', `lobby', or `recorded-lobby'
+Each entry is a plist with `:kind' (`room', `host', `lobby', or `recorded-lobby'
 for a lobby recorded to run that is not running), `:label', `:guests',
 and `:connected'.  A room names its owning `:data-buffer' and retains its
 `:diagnostic-scope' for local refusals after it stops; a lobby names its
@@ -1428,7 +1470,10 @@ it freely."
                      :data-buffer (plist-get room :data-buffer)
                      :diagnostic-scope (niwa-diagnostic-scope (plist-get room :session)))))
            (niwa-collaboration--room-list))
-   ;; A lobby exists only once its module is loaded.
+   (when-let* ((host niwa-collaboration-host--room))
+     (list (list :kind 'host :label "Host lobby"
+                 :guests (hash-table-count (plist-get host :guests))
+                 :connected (niwa-collaboration--transport-open-p (plist-get host :transport)))))
    (and (fboundp 'niwa-collaboration-lobby-shares)
         (niwa-collaboration-lobby-shares))))
 
@@ -1449,6 +1494,7 @@ than started again."
     ('room
      (niwa-collaboration-share-present
       (niwa-collaboration--share-room entry)))
+    ('host (niwa-collaboration-host-copy-owner))
     ((or 'lobby 'recorded-lobby)
      (niwa-collaboration-lobby-show-directory
       (plist-get entry :directory)
@@ -1462,6 +1508,7 @@ that is not running is forgotten."
     ('room
      (niwa-collaboration-stop-session
       (plist-get (niwa-collaboration--share-room entry) :data-buffer)))
+    ('host (niwa-collaboration-host-stop))
     ((or 'lobby 'recorded-lobby)
      (niwa-collaboration-lobby-stop-directory
       (plist-get entry :directory)))))
@@ -1481,6 +1528,9 @@ revives its links."
     (dolist (room rooms)
       (niwa-collaboration--stop-internal room 'user-stop))
     (setq lobbies (niwa-collaboration-lobby-stop-every))
+    (when niwa-collaboration-host--room
+      (niwa-collaboration-host-stop)
+      (cl-incf lobbies))
     (if (and (null rooms) (zerop lobbies))
         (message "niwa: collaboration is not active")
       (message "niwa: stopped %d share%s and %d lobb%s"
@@ -1510,6 +1560,9 @@ NOW is a float-time.  Transient relay outages do not close a share."
                (when (niwa-collaboration--keep-awake-state room now)
                  (setq share t)))
              niwa-collaboration--rooms)
+    (when (and niwa-collaboration-host--room
+               (niwa-collaboration--keep-awake-state niwa-collaboration-host--room now))
+      (setq lobby t))
     (when (boundp 'niwa-collaboration-lobby--lobbies)
       (maphash (lambda (_root room)
                  (when (niwa-collaboration--keep-awake-state room now)
@@ -1561,7 +1614,9 @@ NOW is a float-time.  Transient relay outages do not close a share."
                       (mapcar #'niwa-collaboration--room-status
                               (niwa-collaboration--room-list))
                       ;; A lobby exists only once its module is loaded.
-                      (list (and (fboundp 'niwa-collaboration-lobby--status)
+                      (list (and niwa-collaboration-host--room
+                                 (niwa-collaboration--room-status niwa-collaboration-host--room))
+                            (and (fboundp 'niwa-collaboration-lobby--status)
                                  (niwa-collaboration-lobby--status)))))))
     (if lines
         (message "niwa: collaboration active for %s"

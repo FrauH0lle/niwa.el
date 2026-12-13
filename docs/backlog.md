@@ -10,6 +10,47 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Inbox
 
+- **Optional host lobby and scoped invitations.** On hosted and desktop
+  Emacs, keep new workspaces out of host invitations by default. Make sharing
+  and unsharing a workspace easy in Emacs and the browser. Show which host
+  invites gain access and which direct links remain. Let owners label and
+  revoke individual host or workspace invitations. Show scope and tier;
+  a workspace link must not grant host access. Check daemon-wide account
+  controls and revocation through open sessions, saved links and reconnects.
+  Browser scope does not confine tools.
+- **Browser-first onboarding for hosted GitHub work.** Give each user a
+  dedicated Niwa container and private owner link. Let them sign in with their
+  own model subscription or API key, choose **Connect GitHub**, install a shared
+  public GitHub App on selected repositories and try a first mention without
+  SSH or key handling. Bind each installation and repository to the right
+  workspace, isolate credentials and state, and show whose quota tasks and
+  delegated workers use. Test revocation and cross-user isolation.
+  - **Sign in from the owner lobby.** Show a prominent **Sign in** button
+    when no account is configured. Keep **Account** accessible without
+    creating or opening a session. Explain that signing in affects the whole
+    daemon. Test an empty lobby on desktop and mobile.
+- **Workspace chat, routing and model settings in Emacs and the browser.**
+  Give owners a visible way to open or create **Workspace chat** from Emacs
+  and the browser lobby, even in an empty workspace. Explain that this chat
+  acts as the Router. Show which admission rule matched, then whether the
+  connection started a task directly, asked the Router or reused a bound task.
+  - Show the effective preset, backend, model and reasoning effort for the
+    Router, each session and delegated workers. Explain each choice: workspace
+    default, preset, workload tier or explicit override. Distinguish what ran
+    from what a new task would use.
+  - Let owners inspect presets and configure routing, chat and task defaults,
+    model teams and session overrides in both interfaces. Show which settings
+    affect existing sessions versus future launches. Respect the host's allowed
+    choices. Verify that changes made in either interface appear in the other.
+  - Support switching providers and switching back for each role or an entire
+    preset, e.g. GPT → DeepSeek → Claude → GPT. Preserve each provider's model
+    and effort choices and flag unavailable options before switching.
+- **Hybrid forge webhooks.** For hosted GitHub and GitLab connections, let
+  verified webhook deliveries wake the existing connector, not start tasks
+  directly. Route by installation and repository/project, coalesce bursts,
+  and reconcile missed deliveries with slower polling. Keep polling alone
+  for desktops without a public endpoint. Check duplicate and forged events,
+  recovery after downtime, and API budgets shared across repositories.
 - **Always-on niwa: validate on a real deployment.** The workspace super
   agent is integrated: GitHub and GitLab connectors feed the durable Inbox,
   the Router assigns threads, and schedules, the watchdog and the Outbox
@@ -23,16 +64,31 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   [Work-mode tool sets](#work-mode-tool-sets). Design references:
   [Building always-on agents](https://claude.com/resources/articles/building-always-on-agents)
   and [Exploring super agent design](https://ghost.p2lab.com/exploring-super-agent-design/).
-- **Reviewed PR/MR publishing and merging** (only for a concrete workflow):
-  connectors currently post replies but never publish branches, open or merge
-  PRs/MRs, or dispatch CI. If a workflow needs that, review the exact commit
-  and destination through the Outbox, and match an existing PR/MR by source
-  project and branch rather than opening a duplicate. Reporting, publishing,
+- **Native reviewed PR/MR publication.** Repeat the GitHub pilot through Niwa
+  without manual host commands. In Emacs and the browser, let the owner review
+  the diff, tests, exact commit and destination in the Outbox. On approval,
+  publish the feature branch and open a draft PR/MR. Keep write credentials
+  outside the agent. Verify rejection publishes nothing and approved follow-up
+  commits update the same PR/MR by source project and branch without creating
+  a duplicate. Keep the pilot merge human-only. Reporting, publishing,
   merging and dispatching CI each need their own approval; none implies
   another. Bind a merge approval to the forge, repository, PR/MR, head and
   target, and reconcile an uncertain write instead of resending it. GitLab's
   merge `sha` pins the source head but not the target, so test stale heads,
   retargeting and replay.
+- **Keep issue and PR/MR work in one task.** In the GitHub pilot, the first
+  PR mention started a second session in the issue task's checkout. It lacked
+  the original conversation, and concurrent edits could overwrite each other.
+  When Niwa opens a PR/MR, bind its thread to the originating task and worktree
+  using the publication receipt. Route eligible comments and inline reviews
+  there without another mention. Test simultaneous issue and review feedback:
+  serialize edits in that task and isolate unrelated tasks in separate worktrees.
+- **GitLab connector parity with GitHub wherever supported.** Run the same
+  acceptance tests on a disposable GitLab project, including self-managed
+  instances: issue mentions, follow-ups, screenshots, reviewed replies and
+  draft MR publication, inline feedback, branch updates, merge notices and
+  binding release. Document gaps by server version, API and permissions.
+  Explain unavailable actions without weakening access or approval checks.
 - **Classify sessions by origin.** Mark each session as user-created or
   auto-created (timers, schedules, workspace chat, Router workers, Delegate
   tasks). The browser lobby groups or filters auto-created sessions to cut
@@ -69,10 +125,9 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   `hook_response` receipt, and a workspace-wide lag gate (`niwa-admission.el`)
   delays new agents, agent mail starts and background root turns while
   Emacs lags (2026-12-12). Ask is no longer offered to unattended roots or
-  their agents until the owner sends a turn; blocked tasks report their
-  question instead (2026-12-12). Still open: Ask has no timeout, so a
-  Router-woken turn in the owner's own chat can still wait on an unwatched
-  Ask; and agent reports to a chat the user is watching wait behind the lag
+  their agents until the owner sends a turn, nor in a turn that took up Router
+  mail; blocked tasks report their question instead (2026-12-12). Still open:
+  Ask has no timeout; and agent reports to a chat the user is watching wait behind the lag
   gate like other background turns.
 - **Micro-VM execution for unattended tasks** (needs planning first): run
   Inbox, Router and scheduled sessions in a local micro-VM such as
@@ -89,15 +144,10 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   lets the agent rewrite history (keep Rewind snapshots outside the mount);
   no CPU/memory governance. Compare first with the existing Podman target with
   no network plus a credential proxy.
-- **Structured Delegate report** (approved 2026-12-12; needs a design pass
-  first): give `Delegate report` a `state` enum (progress, ready, blocked,
-  failed, dropped), a `summary` and an optional single `question` with
-  keep (omitted), clear (null) and replace (new text) semantics. A `progress`
-  report updates the record without waking the router; the cockpit shows
-  "needs you" for an open question. The migration script assigns old
-  free-text reports a default state; the runtime keeps no reader for the old
-  format. Adopted from DeepSeek's dsh-superagent-prototype
-  (`orchestrator_report`); check ADR 0035 and ADR 0127 for fit.
+- **Structured Delegate report** (implemented 2026-12-13, see
+  [ADR 0140](adr/0140-report-delegate-work-as-structured-state.md)): states,
+  summary and one open question; progress and blocked records are visible to the
+  owner and send no mail. Open: wake the requester on `blocked`.
 - **Per-message hand-back** (adopted 2026-12-12; needs a design pass and a new
   ADR): let a task hand back or drop one Inbox message while it keeps the
   thread binding. Today `Delegate hand_back` releases the whole thread

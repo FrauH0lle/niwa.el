@@ -17,6 +17,7 @@
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-artifact)
 (require 'niwa-collaboration-guest)
+(require 'niwa-collaboration-invitation)
 (require 'niwa-collaboration-owner)
 (require 'niwa-collaboration-projection)
 (require 'niwa-collaboration-recovery)
@@ -708,22 +709,27 @@ the room.  START replaces the child's room dial."
       (should (equal '(nil nil nil nil nil) (last (cdr (car sent)) 5))))))
 
 (niwa-deftest niwa-collaboration--offer-room-to-owners
-  (:doc "offers a created room to the other owners, never to the requester")
+  (:doc "offers a created room to the other owners, each its own link, never the requester")
   (let* ((guests (make-hash-table :test #'eql))
          (room (list :transport 'transport :guests guests))
+         (new-room (list :link-owner "owner-link"))
          sent)
     (puthash 1 (list :name "Requester" :writable t :owner t) guests)
     (puthash 2 (list :name "Other owner" :writable t :owner t) guests)
     (puthash 3 (list :name "Writer" :writable t) guests)
     (puthash 4 (list :name "Reader") guests)
+    (puthash 5 (list :name "Invited" :writable t :owner t :invitation "i-1") guests)
     (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
-               (lambda (_transport peer frame) (push (cons peer frame) sent))))
+               (lambda (_transport peer frame) (push (cons peer frame) sent)))
+              ((symbol-function 'niwa-collaboration-invitation-room-link)
+               (lambda (_room guest) (concat "invited-" (plist-get guest :invitation)))))
       (niwa-collaboration--offer-room-to-owners
-       room 1 "flow" "owner-link"))
+       room 1 "flow" new-room))
     ;; Only the other owner: the requester's own reply carried a link,
     ;; and a writer has no business being handed an owner link.
-    (should (equal '(2) (mapcar #'car sent)))
-    (let ((frame (cdr (car sent))))
+    (should (equal '(2 5) (sort (mapcar #'car sent) #'<)))
+    (should (equal "invited-i-1" (plist-get (alist-get 5 sent) :link)))
+    (let ((frame (alist-get 2 sent)))
       ;; Its own frame, because it answers no request the receiver made.
       (should (equal "room" (plist-get frame :t)))
       (should (equal "flow" (plist-get frame :name)))

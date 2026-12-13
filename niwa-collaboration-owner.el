@@ -174,17 +174,22 @@ how one guest's approval lands on another guest's pending card."
    (plist-get room :transport) peer
    (list :t "room" :name name :link link)))
 
-(defun niwa-collaboration--offer-room-to-owners (room except name link)
-  "Offer the room NAME at LINK to ROOM's owner guests other than EXCEPT.
+(defun niwa-collaboration--offer-room-to-owners (room except name new-room)
+  "Offer NEW-ROOM, called NAME, to ROOM's owner guests other than EXCEPT.
 
 An owner may create a session outright and may approve someone else's,
 so a new room in the same workspace is one it can already reach; being
 told is the difference between reaching it and knowing it exists.  The
-requester is skipped because its own reply already carried a link."
+requester is skipped because its own reply already carried a link.
+Each owner is offered its own link, so an invitation's owner never
+receives the host's."
   (dolist (owner-peer (niwa-collaboration--audience-peers-for
                        room 'owner))
     (unless (eql owner-peer except)
-      (niwa-collaboration--offer-room room owner-peer name link))))
+      (when-let* ((link (ignore-errors
+                          (niwa-collaboration--guest-link
+                           new-room (niwa-collaboration--guest room owner-peer)))))
+        (niwa-collaboration--offer-room room owner-peer name link)))))
 
 (defun niwa-collaboration--create-guest-session
     (room peer guest request-id name prompt &optional images model effort)
@@ -260,7 +265,7 @@ reports failure without stopping ROOM."
                 ;; told still has a room the requester can reach.
                 (ignore-errors
                   (niwa-collaboration--offer-room-to-owners
-                   room peer name (plist-get new-room :link-owner)))
+                   room peer name new-room))
                 ;; Presentation is incidental to the protocol transaction: a
                 ;; display failure must not revoke the room whose link was sent.
                 (ignore-errors (niwa--display-chat-buffer buffer))
@@ -525,7 +530,7 @@ requester asked to keep.  The refusal names it and how to open it."
                        (list :name name :ok :json-false :message failure)
                      (ignore-errors
                        (niwa-collaboration--offer-room-to-owners
-                        room peer name (plist-get new-room :link-owner)))
+                        room peer name new-room))
                      (message "niwa: session forked as %s by owner %s"
                               name (plist-get guest :name))
                      (list :name name :ok t

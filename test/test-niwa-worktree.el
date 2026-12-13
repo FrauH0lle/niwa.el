@@ -2418,4 +2418,29 @@
         (kill-buffer new-buffer))
       (delete-directory root t))))
 
+(niwa-deftest niwa-worktree-task-directory/private-checkout ()
+  (let* ((base (make-temp-file "niwa-task-worktree-" t))
+         (root (file-name-as-directory (file-name-concat base "root")))
+         (plain (file-name-as-directory (file-name-concat base "plain")))
+         (nested (file-name-as-directory (file-name-concat root "sub"))))
+    (unwind-protect
+        (progn
+          (make-directory root) (make-directory plain) (make-directory nested)
+          (niwa-worktree-test--init-repo root)
+          ;; A non-checkout or a directory inside one keeps its root.
+          (should-not (niwa-worktree-task-directory (niwa-worktree-test--workspace plain) "a"))
+          (should-not (niwa-worktree-task-directory (niwa-worktree-test--workspace nested) "a"))
+          (let* ((workspace (niwa-worktree-test--workspace root))
+                 (one (niwa-worktree-task-directory workspace "task-one"))
+                 (two (niwa-worktree-task-directory workspace "task-two")))
+            (should (equal (file-name-concat root ".worktrees" "task-one/") one))
+            (should-not (equal one two))
+            (should (file-exists-p (file-name-concat one "file.txt")))
+            (should (equal "niwa/task-task-one" (plist-get (niwa-worktree-test--git-ok one "branch" "--show-current") :output)))
+            ;; A retry reuses the directory and the work in it.
+            (with-temp-file (file-name-concat one "wip.txt") (insert "x"))
+            (should (equal one (niwa-worktree-task-directory workspace "task-one")))
+            (should (file-exists-p (file-name-concat one "wip.txt")))))
+      (delete-directory base t))))
+
 ;;; test-niwa-worktree.el ends here

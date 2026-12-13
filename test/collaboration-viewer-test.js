@@ -1247,6 +1247,8 @@ async function main() {
                'store-button', 'store-sheet', 'store-list', 'store-empty',
                'lobby-files', 'files-path', 'files-list',
                'files-status', 'files-upload', 'files-input', 'artifact-ask',
+               'host', 'host-list', 'host-empty', 'host-new', 'host-refresh',
+               'host-account', 'host-model-defaults', 'lobby-publications',
                'editing-status', 'editing-recheck', 'editing-box', 'editing-items', 'editing-panel', 'editing-body',
                'editing-title', 'editing-saved', 'editing-file', 'editing-import', 'editing-close', 'editing-full',
                'room-crumbs', 'room-back', 'agent-crumbs', 'artifact-crumbs'];
@@ -1450,6 +1452,8 @@ async function main() {
   vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-files.js', 'utf8'), context);
   vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-store.js', 'utf8'), context);
   vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-lobby.js', 'utf8'), context);
+  vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-board-copy.js', 'utf8'), context);
+  vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-host.js', 'utf8'), context);
   vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-nav.js', 'utf8'), context);
   vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-editing.js', 'utf8'), context);
   vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-presence.js', 'utf8'), context);

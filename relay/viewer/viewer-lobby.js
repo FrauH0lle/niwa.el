@@ -21,12 +21,42 @@
     return Number.isFinite(date.getTime()) ? format(date) : '';
   }
 
+  // A row's secondary ACTIONS lie in the row, and on a phone behind its ⋯
+  // as a popover placed beside it (viewer-sheets.css). ON-TOGGLE hears the
+  // menu open and close.
+  function rowMenu(el, label, actions, onToggle = () => {}) {
+    const more = el('button', 'btn quiet lobby-more', '⋯');
+    more.type = 'button';
+    more.setAttribute('aria-label', label);
+    const menu = el('span', 'lobby-row-menu');
+    menu.popover = 'auto';
+    more.popoverTargetElement = menu;
+    menu.addEventListener('beforetoggle', event => {
+      const open = event.newState === 'open';
+      onToggle(menu, open);
+      const at = open && more.getBoundingClientRect?.();
+      if (!at) return;
+      // Below the trigger, or above it in the window's lower half.
+      const below = at.bottom < window.innerHeight / 2;
+      menu.style.top = below ? `${at.bottom + 4}px` : 'auto';
+      menu.style.bottom = below ? 'auto' : `${window.innerHeight - at.top + 4}px`;
+      menu.style.right = `${document.documentElement.clientWidth - at.right}px`;
+    });
+    menu.addEventListener('click', () => {
+      if (menu.matches?.(':popover-open')) menu.hidePopover();
+    });
+    menu.append(...actions);
+    return [more, menu];
+  }
+
   // NAVIGATE opens a room in this tab as a history entry. ON-TAB hears
   // the tab shown, so a reload or Back comes back to it, and INITIAL-TAB
-  // names the tab the entry asks for first.
+  // names the tab the entry asks for first. CONNECTIONS-HEAD is an element
+  // that heads the owner's Connections pane.
   function create({state, send, el, notice, sessions, files, store, navigate,
                    onTab = () => {}, initialTab = () => null,
-                   confirm = text => window.confirm(text), confirmInSheet}) {
+                   confirm = text => window.confirm(text), confirmInSheet,
+                   connectionsHead = null}) {
     const section = document.getElementById('lobby');
     const tabs = document.getElementById('lobby-tabs');
     const sessionsTab = document.getElementById('lobby-tab-sessions');
@@ -174,6 +204,7 @@
         : state.owner && row.kind === 'task' ? `Task · ${name}` : name;
       main.append(el('span', 'lobby-name', label));
       const meta = [age(row.updated)];
+      if (typeof row.origin === 'string') meta.push(`from ${row.origin}`);
       if (row.shared === true) meta.push('shared');
       else if (row.live === true) meta.push('open in Emacs');
       if (here.get(row.id)) meta.push(`${here.get(row.id)} here`);
@@ -189,7 +220,12 @@
         facts.append(wakeUp);
         main.append(lateDelivery);
       }
-      if (row.preview) main.append(el('p', 'lobby-preview', row.preview));
+      // A task's report takes the preview's line: its open question first.
+      const text = value => (typeof value === 'string' && value ? value : '');
+      const question = row.report?.needsYou === true && text(row.report.question);
+      const line = question ? `Needs you: ${question}`
+        : [text(row.report?.state), text(row.report?.summary)].filter(Boolean).join(' · ') || row.preview;
+      if (line) main.append(el('p', question ? 'lobby-preview lobby-needs-you' : 'lobby-preview', line));
       item.append(main);
       if (state.writable) {
         // On a phone this button covers the row: a tap on the row opens it.
@@ -200,7 +236,8 @@
         restorePending(opening, row.id, button);
         item.append(button);
       }
-      if (state.owner) {
+      // The chat's placeholder has nothing to rename or delete until it is opened.
+      if (state.owner && row.id !== 'workspace-chat') {
         const rename = el('button', 'btn quiet', 'Rename');
         rename.type = 'button';
         rename.setAttribute('aria-label', `Rename ${row.name || 'session'}`);
@@ -218,33 +255,10 @@
         button.setAttribute('aria-label', `Delete ${row.name || 'session'}`);
         button.addEventListener('click', () => remove(row, button));
         restorePending(deleting, row.id, button);
-        // Rename and Delete lie in the row, and on a phone behind its ⋯ as
-        // a popover placed beside it (viewer-sheets.css).
-        const more = el('button', 'btn quiet lobby-more', '⋯');
-        more.type = 'button';
-        more.setAttribute('aria-label', `More actions for ${row.name || 'session'}`);
-        const menu = el('span', 'lobby-row-menu');
-        menu.popover = 'auto';
-        more.popoverTargetElement = menu;
-        menu.addEventListener('beforetoggle', event => {
-          if (event.newState !== 'open') {
-            if (shownMenu === menu) shownMenu = null;
-            return;
-          }
-          shownMenu = menu;
-          const at = more.getBoundingClientRect?.();
-          if (!at) return;
-          // Below the trigger, or above it in the window's lower half.
-          const below = at.bottom < window.innerHeight / 2;
-          menu.style.top = below ? `${at.bottom + 4}px` : 'auto';
-          menu.style.bottom = below ? 'auto' : `${window.innerHeight - at.top + 4}px`;
-          menu.style.right = `${document.documentElement.clientWidth - at.right}px`;
-        });
-        menu.addEventListener('click', () => {
-          if (menu.matches?.(':popover-open')) menu.hidePopover();
-        });
-        menu.append(rename, button);
-        item.append(more, menu);
+        item.append(...rowMenu(el, `More actions for ${row.name || 'session'}`, [rename, button], (menu, open) => {
+          if (open) shownMenu = menu;
+          else if (shownMenu === menu) shownMenu = null;
+        }));
       }
       return item;
     }
@@ -314,7 +328,7 @@
       add.type = 'button';
       add.id = 'connection-add';
       add.addEventListener('click', () => openAdd());
-      connectionsPane.append(add, connectionList);
+      connectionsPane.append(...(connectionsHead ? [connectionsHead] : []), add, connectionList);
       section.append(connectionsPane);
     }
 
@@ -720,5 +734,5 @@
                           tab: () => tab, active: () => active});
   }
 
-  window.niwaLobbyView = Object.freeze({create, age});
+  window.niwaLobbyView = Object.freeze({create, age, rowMenu});
 })();

@@ -2369,5 +2369,61 @@ be claimed (and so later retired as interrupted) before it is ever emitted.")
   :doc "ACP recovers exactly one draft after starting a task"
   (niwa-inbox-test--routing-reply 'acp 'start))
 
+(niwa-deftest niwa-workspace-inbox-bind-publication/same-task (:quiet t)
+  (niwa-inbox-test--with-workspace
+    (niwa-workspace-inbox-commit-settings
+     workspace connection '(:source ("recording")
+                            :inbox (:start_rules ((:name "alice" :when (:author "alice"))))))
+    (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore))
+      (niwa-workspace-inbox-submit
+       workspace connection '(:thread-id "issue:7" :event-id "start" :facts (:author "alice" :body "FIX")) #'ignore)
+      (niwa-inbox-test--await-mail workspace connection "start")
+      (let ((task (niwa-workspace-inbox-route workspace connection "issue:7")))
+        ;; An unrelated origin yields no task and changes nothing.
+        (should-error (niwa-workspace-inbox-bind-publication workspace connection "issue:8" connection "pr:12")
+                      :type 'user-error)
+        (should-not (niwa-workspace-inbox-route workspace connection "pr:12"))
+        (let ((epoch (niwa-workspace-inbox-bind-publication workspace connection "issue:7" connection "pr:12")))
+          (should (equal task (niwa-workspace-inbox-route workspace connection "pr:12")))
+          ;; A crash retry is a no-op, and replies stay draft-only.
+          (should (equal epoch (niwa-workspace-inbox-bind-publication
+                                workspace connection "issue:7" connection "pr:12")))
+          (should (eq 'draft-only (niwa-workspace-inbox-effective-permission workspace connection "pr:12")))
+          (should (equal (list (cons connection "issue:7") (cons connection "pr:12"))
+                         (sort (niwa-workspace-inbox-session-threads workspace task)
+                               (lambda (a b) (string< (cdr a) (cdr b)))))))
+        ;; A review needs no mention and reaches the issue's task.
+        (niwa-workspace-inbox-submit
+         workspace connection '(:thread-id "pr:12" :event-id "review" :facts (:author "alice" :body "REVIEW")) #'ignore)
+        (niwa-inbox-test--await-mail workspace connection "review")
+        (should (equal task (plist-get (niwa-workspace-inbox-find-receipt workspace connection "review") :recipient)))
+        ;; Another task's thread is never taken over.
+        (niwa-workspace-inbox-submit
+         workspace connection '(:thread-id "issue:9" :event-id "other" :facts (:author "alice" :body "OTHER")) #'ignore)
+        (niwa-inbox-test--await-mail workspace connection "other")
+        (should-error (niwa-workspace-inbox-bind-publication workspace connection "issue:9" connection "pr:12")
+                      :type 'user-error)
+        (should (equal task (niwa-workspace-inbox-route workspace connection "pr:12")))))))
+
+(niwa-deftest niwa-workspace-inbox/unrelated-tasks-get-own-worktrees (:quiet t)
+  (niwa-inbox-test--with-workspace
+    (let ((root (niwa-workspace-root workspace)))
+      (dolist (args '(("init") ("-c" "user.name=t" "-c" "user.email=t@example.invalid"
+                        "commit" "--allow-empty" "-m" "init")))
+        (should (zerop (apply #'call-process "git" nil nil nil "-C" root args))))
+      (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore))
+        (dolist (thread '("one" "two"))
+          (niwa-workspace-inbox-submit
+           workspace connection `(:thread-id ,thread :event-id ,thread :facts (:author "alice" :body "GO")) #'ignore)
+          (niwa-inbox-test--await-mail workspace connection thread))
+        (let ((dirs (mapcar (lambda (thread)
+                              (niwa-session-working-directory
+                               (niwa-workspace-inbox--resolve-session
+                                workspace (niwa-workspace-inbox-route workspace connection thread))))
+                            '("one" "two"))))
+          (should-not (equal (car dirs) (cadr dirs)))
+          (dolist (dir dirs)
+            (should (string-prefix-p (file-name-concat (file-name-as-directory root) ".worktrees/") dir))))))))
+
 (provide 'test-niwa-workspace-inbox)
 ;;; test-niwa-workspace-inbox.el ends here

@@ -54,7 +54,13 @@
                 :status (symbol-name (plist-get request :status))
                 :provider (plist-get (plist-get request :launch) :provider))
           (when-let* ((destination (plist-get request :report-destination)))
-            (list :report_destination (symbol-name destination)))))
+            (list :report_destination (symbol-name destination)))
+          (when-let* ((state (plist-get request :state)))
+            (list :state (symbol-name state)))
+          (when-let* ((summary (plist-get request :summary)))
+            (list :summary summary))
+          (when-let* ((question (plist-get request :question)))
+            (list :question question))))
 
 (defun niwa-tool-delegate--inbox-workspace (session)
   "Return SESSION's workspace for a local owner chat turn, or refuse."
@@ -162,7 +168,13 @@ SESSION) without binding a task; otherwise change SESSION's own."
             ("unsubscribe" (niwa-tool-delegate--observe session args nil))
             ("report"
              (niwa-tool-delegate--request-json
-              (niwa-coordination-report session (plist-get args :text))))
+              (apply #'niwa-coordination-report session
+                     (plist-get args :summary)
+                     (if-let* ((state (niwa-tool-delegate--arg args :state)))
+                         (intern state)
+                       'ready)
+                     ;; Omitted keeps the open question; "" or null clears it.
+                     (when (plist-member args :question) (list (plist-get args :question))))))
             ("status"
              (list :requests
                    (vconcat
@@ -203,8 +215,14 @@ SESSION) without binding a task; otherwise change SESSION's own."
           (connection string :optional "For start, bind, hand_back, subscribe or unsubscribe: Inbox connection.")
           (thread_id string :optional "For start, bind, hand_back, subscribe or unsubscribe: known thread ID on that connection.")
           (event_ref string :optional "For start: event reference from a Router offer with no thread_id.")
-          (text string :optional
-                "For report: outcome and evidence. For hand_back: a short reason."))
+          (state string :optional
+                 "For report: progress, ready, blocked, failed or dropped; default ready."
+                 :enum ["progress" "ready" "blocked" "failed" "dropped"])
+          (summary string :optional
+                   "For report: outcome and evidence, or where you are.")
+          (question string :optional
+                    "For report: your one open question for the owner. Omit to keep it; \"\" clears it.")
+          (text string :optional "For hand_back: a short reason."))
    :groups (util)))
 
 (provide 'niwa-tool-delegate)

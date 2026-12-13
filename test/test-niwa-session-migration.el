@@ -949,5 +949,30 @@ independent of the converter: plain text substitution, no shared helpers."
           (should (file-exists-p (file-name-concat root ".niwa" "permissions.eld"))))
       (delete-directory root t))))
 
+(niwa-deftest niwa-migrate-workspace/report-state
+  (:quiet t)
+  ,test (test)
+  :doc "gives an unsettled free-text report a state, once, and leaves the rest"
+  (let* ((root (make-temp-file "niwa-migration-report-" t))
+         (state (file-name-concat root ".niwa"))
+         (file (niwa-migration-test--put
+                state "state/coordination.eld"
+                (prin1-to-string
+                 '(:chat-id "chat"
+                   :requests ((:id "a" :status reported :report "Old body.")
+                              (:id "b" :status reported :report "Refused." :assignment-refused t)
+                              (:id "c" :status awaiting)
+                              (:id "d" :status reported :report "New." :state failed)
+                              (:id "e" :status delivered :state ready)))))))
+    (unwind-protect
+        (progn
+          (should (eq 'migrated (plist-get (niwa-migrate-workspace root) :status)))
+          (let ((requests (plist-get (niwa-migrate-session--read file) :requests)))
+            (should (equal '(ready dropped nil failed ready)
+                           (mapcar (lambda (r) (plist-get r :state)) requests)))
+            (should (equal "Old body." (plist-get (car requests) :report))))
+          (should (eq 'current (plist-get (niwa-migrate-workspace root) :status))))
+      (delete-directory root t))))
+
 (provide 'test-niwa-session-migration)
 ;;; test-niwa-session-migration.el ends here

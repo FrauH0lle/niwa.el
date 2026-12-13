@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'niwa-collaboration-owner)
+(require 'niwa-collaboration-invitation)
 (require 'niwa-readiness)
 (require 'niwa-presets)
 (require 'niwa-claude-code-maintenance)
@@ -60,7 +61,8 @@ The selected provider is the one this owner last chose, else the session's."
   (when-let* ((guest (niwa-collaboration--owner room peer))
               (buffer (niwa-collaboration--room-data-buffer room)))
     (with-current-buffer buffer
-      (let* ((provider (or (plist-get guest :recovery-backend)
+      (let* ((host-authority (niwa-collaboration-host-authority-p room guest))
+             (provider (or (plist-get guest :recovery-backend)
                            (and (niwa-auth-supported-p gptel-backend)
                                 gptel-backend)))
              (session (plist-get room :session))
@@ -76,11 +78,13 @@ The selected provider is the one this owner last chose, else the session's."
                :effort (when (bound-and-true-p gptel-reasoning-effort)
                          (format "%s" gptel-reasoning-effort))
                :provider (and provider (gptel-backend-name provider))
-               ;; Only providers with a browser login can be signed in to.
-               :providers (vconcat (cl-loop for (name . backend) in gptel--known-backends
-                                            when (niwa-auth-supported-p backend)
-                                            collect name))
-               :auth (and provider
+               ;; Only providers with a browser login can be signed in to, and
+               ;; only by an owner who may change host-wide credentials.
+               :providers (vconcat (and host-authority
+                                        (cl-loop for (name . backend) in gptel--known-backends
+                                                 when (niwa-auth-supported-p backend)
+                                                 collect name)))
+               :auth (and provider host-authority
                           (condition-case nil (niwa-auth-state provider) (user-error nil)))
                ;; Resuming the queue is offered only while a failure paused it.
                :paused (if (niwa-session-pending-input-failure-paused session) t :json-false)
@@ -158,6 +162,11 @@ A nil BACKEND refreshes every owner."
          (value (plist-get frame :value))
          (session-action (not (member action '("status" "login" "login-code" "cancel-login" "update" "rename")))))
     (unless (and session (buffer-live-p buffer)) (user-error "Session is unavailable"))
+    ;; Sign-in and runtime updates change the whole host, not this session.
+    (when (and (member action '("login" "login-code" "cancel-login" "update"))
+               (not (niwa-collaboration-host-authority-p
+                     room (niwa-collaboration--owner room peer))))
+      (user-error "Only a host owner can change provider sign-in"))
     (with-current-buffer buffer
       (let ((backend (if (plist-get frame :provider)
                          (gptel-get-backend (plist-get frame :provider))

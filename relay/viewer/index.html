@@ -71,6 +71,19 @@
       <p id="terminal-message"></p>
       <a id="terminal-action" class="btn" hidden></a>
     </section>
+    <section id="host" class="lobby" aria-labelledby="host-title" hidden>
+      <div class="lobby-head">
+        <h2 id="host-title">Workspaces</h2>
+        <div class="lobby-actions">
+          <button id="host-refresh" class="btn quiet" type="button">Refresh</button>
+          <button id="host-new" class="btn" type="button" hidden><span aria-hidden="true">+</span> New workspace</button>
+        </div>
+      </div>
+      <div id="host-account" class="lobby-panel"></div>
+      <div id="host-model-defaults" class="lobby-panel host-model-defaults"></div>
+      <p id="host-empty" class="lobby-empty" hidden></p>
+      <ul id="host-list" class="lobby-list" aria-labelledby="host-title"></ul>
+    </section>
     <section id="lobby" class="lobby" aria-labelledby="lobby-title" hidden>
       <div class="lobby-head">
         <h2 id="lobby-title">Sessions</h2>
@@ -87,6 +100,7 @@
         </div>
       </div>
       <div id="lobby-sessions" role="tabpanel" aria-labelledby="lobby-tab-sessions">
+        <div id="lobby-publications" class="lobby-panel"></div>
         <p id="lobby-empty" class="lobby-empty" hidden>No sessions in this project yet.</p>
         <ul id="lobby-list" class="lobby-list"></ul>
         <p id="lobby-omitted" class="lobby-empty" hidden></p>
@@ -545,7 +559,13 @@
     <script src="/viewer-session.js" defer></script>
     <script src="/viewer-files.js" defer></script>
     <script src="/viewer-store.js" defer></script>
+    <script src="/viewer-github.js" defer></script>
+    <script src="/viewer-publication.js" defer></script>
     <script src="/viewer-lobby.js" defer></script>
+    <script src="/viewer-board-copy.js" defer></script>
+    <script src="/viewer-host-account.js" defer></script>
+    <script src="/viewer-model-defaults.js" defer></script>
+    <script src="/viewer-host.js" defer></script>
     <script src="/viewer-nav.js" defer></script>
     <script src="/viewer-editing.js" defer></script>
     <script src="/viewer-presence.js" defer></script>

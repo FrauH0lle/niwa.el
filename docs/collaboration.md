@@ -278,11 +278,18 @@ decision only Emacs can take.
 
 ## Handing on a link
 
+On the host page or in a workspace lobby, an owner's **Invite** creates a
+labelled invitation at the chosen tier. Copy the link or show its QR code
+when creating it. The list shows labels and tiers, not reusable links.
+Revoke a label to end access through every copy of that link. A label is
+not proof of who is using it. See [the host lobby](#the-host-lobby).
+
+Other Invite sheets hand on a copy of the current link or a weaker one.
 Because each tier's secret is a prefix of the next, a viewer can derive
 every tier at or below its own by truncating the secret it already holds:
 an owner can offer all three links, a full-control guest two, a view guest
-one, and no one can express a link stronger than their own. Inviting
-therefore involves neither the host nor the relay -- the Invite sheet
+one, and no one can express a link stronger than their own. Copying an
+existing link involves neither the host nor the relay -- the Invite sheet
 builds the links in the page and copies them, or shows one as a QR code
 for a phone's camera. A code shows only when its tier's **QR code** button
 is pressed, because a code on screen hands its access to any camera that
@@ -342,7 +349,8 @@ the source tab or its draft. Management and mutation controls remain buttons.
 Opening a saved session or an artifact's conversation still requests a link
 from the host, which may first need to resume or share that session.
 
-Every page but the lobby has a back button before its title. In a room it
+When a workspace was opened through a host, Back and **Host › All workspaces**
+return to that host. A direct workspace link has no such path. In a room Back
 returns to the lobby; over a panel it closes the panel. Its label names
 where it leads, such as "Back to the project lobby". An editor tab's back
 button shows the session in that tab.
@@ -779,6 +787,38 @@ whether to save anyway. Tool file visits skip unsafe local variables, the
 large-file warning and the version-control symlink question, and session
 segments skip the project's unsafe directory-local variables.
 
+## The host lobby
+
+`M-x niwa-collaboration-host` starts the optional host page and copies its
+private owner link. It lists running workspace lobbies; it is not itself a
+workspace or a chat. Direct workspace and session links work without it.
+Set `niwa-collaboration-host-directory` to an existing local directory to
+allow creation of new workspaces. New workspaces start unshared.
+
+| Access path | What opens | What ends that path |
+| --- | --- | --- |
+| Host owner, including a host co-owner invitation | Every running workspace, Account and Models | Revoke that invitation to remove a co-owner |
+| Host view or full invitation | Workspaces shared now or later, at the invitation's tier | Unshare one workspace or revoke the invitation everywhere |
+| Direct workspace invitation | That workspace, even if unshared | Revoke that invitation in the workspace or host |
+
+**Share** lists who gains access. **Unshare** keeps files, sessions, direct
+invitations and separately issued links. Revoking an invitation closes tabs
+that followed it, including tabs in sessions. It does not undo work already
+admitted or revoke independent invitations its holder created. **Delete**
+removes a host-created workspace locally, not a remote repository. It needs
+the exact name and the same workspace generation. Renaming changes the label,
+not the directory. **Copy board…** creates a separately editable drawing in
+the destination, with title and images but no comments or change history.
+
+**Scope limits the browser interface, not the AI's tools or filesystem.**
+Trust writable guests with the deployment's access. Use separate containers,
+projects, state and accounts for independent users. Sign-in, stored keys and
+model defaults apply across the host, not just the current workspace. After
+enrollment, opening a workspace owner link directly does not grant host
+administration. Use the host owner path for connection setup and browser
+publication decisions. `M-x niwa-collaboration-host-stop` stops the host
+page without promoting workspace owners or erasing enrollment.
+
 ## The lobby
 
 A lobby is a room bound to a workspace instead of a session: one bookmarkable
@@ -807,10 +847,18 @@ forgotten with a warning.
 
 `/collab lobby stop` stops the lobby and removes the record, so it stays
 stopped across restarts; starting it again revives the same links. Stopping
-leaves the credentials in place. Rotating them is the revocation operation:
-every earlier lobby link stops working. The rooms a lobby hands out are
+leaves the credentials in place. Rotation invalidates the previous primary
+lobby links, not labelled invitations. The rooms a lobby hands out are
 ordinary rooms with the ordinary share lifetime
 ([ADR 0114](adr/0114-tie-collaboration-room-lifetime-to-host-share.md)).
+
+An owner's **Workspace · project** row opens the same chat as **Workspace
+chat** in the Emacs menu (`W`). The first open creates it. This chat also
+handles Router mail. A task with an open question shows **Needs you** until
+the task clears it or reports a final result. Staged pull requests appear
+in Sessions for review. On a configured host, **Connections** offers GitHub
+verification, repository checkout and watching as separate steps. Watching
+does not authorize a reply, branch push, draft PR, merge or CI dispatch.
 
 Link tiers keep their meaning. A view link lists sessions and the
 workspace's [artifacts](#artifact-viewing), and opens artifacts; a full link

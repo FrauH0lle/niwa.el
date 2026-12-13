@@ -12,6 +12,7 @@
 (require 'subr-x)
 (require 'niwa-session-control-fs)
 (require 'niwa-workspace-outbox)
+(require 'niwa-publication)
 
 (cl-defstruct niwa-connector-package
   "Validated connector package manifest."
@@ -339,6 +340,60 @@ With REGISTRATION, instead serialize first reference creation and removal."
     (signal 'niwa-workspace-outbox-refused '("Connector is not available for this connection")))
   (niwa-connector--request adapter (niwa-connector--instance-process adapter) send-record callback))
 
+(cl-defmethod niwa-publication-adapter-destination ((adapter niwa-connector--instance))
+  "Return the repository and base branch ADAPTER can publish to, or nil."
+  (let ((configuration (niwa-connector--instance-configuration adapter)))
+    (when (and (niwa-workspace-adapter-available-p adapter)
+               (eq t (gethash "can_publish" configuration))
+               (niwa-connector--text-p (gethash "publish_repository" configuration))
+               (niwa-connector--text-p (gethash "publish_base" configuration)))
+      (list :repository (gethash "publish_repository" configuration)
+            :base-branch (gethash "publish_base" configuration)))))
+
+(cl-defmethod niwa-publication-adapter-publish ((adapter niwa-connector--instance) request callback)
+  "Ask ADAPTER to publish the approved REQUEST; settle through CALLBACK."
+  (unless (and (niwa-publication-adapter-destination adapter)
+               (equal (niwa-connector--instance-connection adapter) (plist-get request :connection)))
+    (signal 'niwa-workspace-outbox-refused '("Connector cannot publish for this connection")))
+  (let ((id (plist-get request :id)) (pending (niwa-connector--instance-pending adapter)))
+    (puthash id (cons request callback) pending)
+    (condition-case err
+        (niwa-connector--emit
+         (niwa-connector--instance-process adapter)
+         (list :type "publish" :send_id id :draft t
+               :repository (plist-get request :repository) :base_branch (plist-get request :base-branch)
+               :base_sha (plist-get request :base-sha) :branch (plist-get request :branch)
+               :head_sha (plist-get request :head-sha) :tree_sha (plist-get request :tree-sha)
+               :expected_remote_head (or (plist-get request :expected-remote-head) :null)
+               :expected_remote_id (or (plist-get request :expected-remote-id) :null)
+               :title (plist-get request :title) :body (plist-get request :body)
+               :bundle_path (plist-get request :bundle) :bundle_sha256 (plist-get request :bundle-sha)))
+      (error (remhash id pending) (signal (car err) (cdr err))))))
+
+(defun niwa-connector--publish-result (instance message)
+  "Settle INSTANCE's outstanding publication from MESSAGE, writing evidence first."
+  (let* ((id (gethash "send_id" message))
+         (pending (niwa-connector--instance-pending instance))
+         (request (gethash id pending)))
+    (when request
+      (let* ((text (lambda (key) (let ((v (gethash key message)))
+                                   (cond ((niwa-connector--text-p v) v) ((integerp v) (number-to-string v))))))
+             (outcome (pcase (gethash "state" message)
+                        ("sent" 'sent) ("gone" 'gone) ("not_sent" 'refused) ("unknown" 'unknown)
+                        (_ (error "Unknown connector publish outcome"))))
+             (result (list :remote-id (funcall text "remote_id") :url (funcall text "url")
+                           :head-sha (funcall text "head_sha") :thread-id (funcall text "thread_id")
+                           :reason (when (eq 'refused outcome)
+                                     (niwa-connector--log instance "Publish refused: %s" (gethash "error" message))
+                                     "Publication refused. See the connector log in Emacs."))))
+        (when (eq 'sent outcome)
+          (unless (plist-get result :remote-id) (error "Missing remote ID in accepted publication"))
+          (niwa-workspace-outbox-write-ack
+           (niwa-connector--instance-workspace instance) id
+           (append (list :id id :connection (niwa-connector--instance-connection instance)) result)))
+        (funcall (cdr request) outcome result)
+        (remhash id pending)))))
+
 (defun niwa-connector--configure-timeout (instance process &optional retry-in)
   "Watch PROCESS for configuration of INSTANCE after RETRY-IN seconds."
   (when-let* ((timer (niwa-connector--instance-timer instance))) (cancel-timer timer))
@@ -374,6 +429,7 @@ With REGISTRATION, instead serialize first reference creation and removal."
         (when (niwa-workspace-adapter-available-p instance)
           (niwa-workspace-outbox-register-adapter workspace connection instance))
         (niwa-workspace-outbox-replay workspace instance connection)
+        (niwa-publication-replay workspace connection)
         (dolist (send (niwa-workspace-outbox-sends workspace))
           (when (and (eq 'unknown (plist-get send :status))
                      (equal connection (plist-get send :connection)))
@@ -484,6 +540,7 @@ Return a cancellation function."
        (when (niwa-connector--inbox-reading-p instance)
          (niwa-connector--event instance process message)))
       ("send_result" (niwa-connector--result instance message))
+      ("publish_result" (niwa-connector--publish-result instance message))
       ("fetch_result" (when (eq phase 'configured) (niwa-connector--fetch-result process message))))))
 
 (defun niwa-connector--filter (instance process chunk)

@@ -378,12 +378,13 @@ sent under an earlier binding or subscription never matches."
   "Return the current authority epoch for CONNECTION and THREAD-ID in WORKSPACE."
   (or (plist-get (niwa-workspace-inbox-thread-record workspace connection thread-id) :epoch) 0))
 
-(defun niwa-workspace-inbox--bind (workspace connection thread-id session-id &optional rule-name owner-bound)
+(defun niwa-workspace-inbox--bind (workspace connection thread-id session-id &optional rule-name kind)
   "Bind saved SESSION-ID to an unbound THREAD-ID on CONNECTION in WORKSPACE.
-Use RULE-NAME for reply grants unless OWNER-BOUND is non-nil."
+Use RULE-NAME for reply grants unless KIND (`owner' or `publication') is
+non-nil.  Such a binding needs SESSION-ID's saved head and grants no replies."
   (let* ((status (niwa-workspace-inbox-session-status workspace session-id nil t))
          (saved-head (memq (car status) '(:live :resumed)))
-         (_ (when (and owner-bound (not saved-head))
+         (_ (when (and kind (not saved-head))
               (user-error "Inbox routing requires a saved task in this workspace")))
          (thread (niwa-workspace-inbox-thread-record workspace connection thread-id))
          (saved (niwa-workspace-inbox--tx
@@ -400,7 +401,7 @@ Use RULE-NAME for reply grants unless OWNER-BOUND is non-nil."
                          (setq current (plist-put current :router nil)))
                        (plist-put current :owner
                                   (append (list :session session-id :rule rule-name :created (and saved-head t)
-                                                :last-activity (float-time) :kind (if owner-bound 'owner 'start))
+                                                :last-activity (float-time) :kind (or kind 'start))
                                           (and subscriptions (list :subscriptions subscriptions))
                                           (and promoted (list :promoted-subscription promoted))))))))))
     (plist-get saved :epoch)))
@@ -424,8 +425,34 @@ Use RULE-NAME for reply grants unless OWNER-BOUND is non-nil."
   (niwa-workspace-inbox-check-owner-destination workspace connection thread-id)
   (unless (niwa-coordination-task-p workspace task-id)
     (user-error "Inbox routing requires a saved task in this workspace"))
-  (or (niwa-workspace-inbox--bind workspace connection thread-id task-id nil t)
+  (or (niwa-workspace-inbox--bind workspace connection thread-id task-id nil 'owner)
       (user-error "Thread %s already has a responsible task or an active Router offer" thread-id)))
+
+(defun niwa-workspace-inbox-bind-publication (workspace origin-connection origin-thread-id connection thread-id)
+  "Bind THREAD-ID on CONNECTION in WORKSPACE to ORIGIN-THREAD-ID's task.
+ORIGIN-CONNECTION names the origin.  Call it once a draft PR/MR from that task
+exists, so its reviews and follow-ups
+reach the same conversation and checkout.  A repeat for the same task is a
+no-op; any other binding or an origin without a created task is a
+`user-error' that changes nothing.  Return THREAD-ID's authority epoch."
+  (let* ((origin (niwa-workspace-inbox-thread-binding workspace origin-connection origin-thread-id))
+         (task (and (plist-get origin :created) (plist-get origin :session)))
+         (bound (niwa-workspace-inbox-thread-binding workspace connection thread-id)))
+    (unless task
+      (user-error "Thread %s has no active task to continue" origin-thread-id))
+    (cond ((equal task (plist-get bound :session)) (plist-get bound :epoch))
+          (t (niwa-workspace-inbox-check-owner-destination workspace connection thread-id)
+             (or (niwa-workspace-inbox--bind workspace connection thread-id task nil 'publication)
+                 (user-error "Thread %s already has a responsible task or an active Router offer" thread-id))))))
+
+(defun niwa-workspace-inbox-session-threads (workspace session-id &optional connection)
+  "Return (CONNECTION . THREAD-ID) of WORKSPACE threads SESSION-ID owns.
+Limit them to CONNECTION when given."
+  (cl-loop for thread in (plist-get (niwa-workspace-inbox--read workspace) :threads)
+           for id = (plist-get thread :thread-id)
+           when (and (stringp id) (equal session-id (plist-get (plist-get thread :owner) :session))
+                     (or (not connection) (equal connection (plist-get thread :connection))))
+           collect (cons (plist-get thread :connection) id)))
 
 (defun niwa-workspace-inbox--inactive-p (binding settings)
   "Return non-nil when BINDING's last activity is stale under SETTINGS.
@@ -573,7 +600,7 @@ current terms."
     (cond
      ((eq ceiling 'draft-only) 'draft-only)
      ((or (eq record :unknown) (and record (not owner))
-          (memq (plist-get owner :kind) '(owner router))) 'draft-only)
+          (memq (plist-get owner :kind) '(owner router publication))) 'draft-only)
      ((null rule-name) ceiling)
      (t (niwa-workspace-inbox--settings-effective-permission settings rule-name)))))
 
@@ -1084,11 +1111,12 @@ apart use `niwa-workspace-inbox-session-status' directly."
 ;;; Admission and delivery
 
 (defun niwa-workspace-inbox--grant-stage-reply (task-id)
-  "Add StageReply to TASK-ID's local tool scope."
+  "Add StageReply and StagePullRequest to TASK-ID's local tool scope."
   (when-let* ((buffer (niwa-session-control-transfer-root-buffer-for-id task-id))
               ((buffer-live-p buffer)))
     (with-current-buffer buffer
-      (niwa-preset-add-session-tool "StageReply"))))
+      (niwa-preset-add-session-tool "StageReply")
+      (niwa-preset-add-session-tool "StagePullRequest"))))
 
 (defun niwa-workspace-inbox--mail-id (connection event-id epoch &optional revision)
   "Return the mailbox identity of CONNECTION's EVENT-ID at EPOCH and REVISION."

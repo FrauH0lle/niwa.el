@@ -11,7 +11,9 @@
 
 ;; `niwa-claude-code'
 (declare-function niwa-claude-code--prepare-launch "niwa-claude-code" (checks cli environment ready failure))
+(declare-function niwa-claude-code--login-expiry "niwa-claude-code" ())
 (defvar niwa-claude-code--api-environment)
+(defvar niwa-claude-code--login-expiry-cache)
 
 ;; `niwa-transport'
 (autoload 'niwa-transport-run-at-time "niwa-transport")
@@ -395,6 +397,76 @@ claude.ai rejects that compact form when opened on another device.")
            niwa-auth--operations)
   (clrhash niwa-auth--operations))
 (add-hook 'kill-emacs-hook #'niwa-auth-stop-all)
+
+(defun niwa-auth-signed-in-p (backend)
+  "Return non-nil when BACKEND holds local login credentials.
+This reads local files only: no network, renewal or credential exposure.  A
+Codex login stays signed in while it holds a refresh token; a Claude login
+until its hard expiry, when the CLI exposes one."
+  (condition-case nil
+      (cond
+       ((gptel-openai-oauth-p backend)
+        (let ((token (gptel-oauth--read-token gptel--openai-oauth-token-file)))
+          (and (proper-list-p token) (stringp (plist-get token :refresh_token)))))
+       ((niwa-claude-code-backend-p backend)
+        (require 'niwa-claude-code)
+        (and (file-regular-p (expand-file-name ".credentials.json"
+                                               (or (getenv "CLAUDE_CONFIG_DIR") "~/.claude")))
+             (let ((expiry (niwa-claude-code--login-expiry)))
+               (or (null expiry) (> expiry (float-time))))))
+       (t (user-error "This provider has no browser login")))
+    (error nil)))
+
+(defun niwa-auth--claude-logout (backend)
+  "Run Claude's supported logout for BACKEND; its credentials stay with the CLI."
+  (require 'niwa-claude-code)
+  (let ((op (gethash (niwa-auth--key backend) niwa-auth--operations))
+        (default-directory temporary-file-directory)
+        process timer)
+    (cl-labels ((stop ()
+                  (when timer (cancel-timer timer))
+                  (when process
+                    (set-process-sentinel process #'ignore)
+                    (when (process-live-p process) (delete-process process))))
+                (finish (status message)
+                  (stop)
+                  (clrhash niwa-claude-code--login-expiry-cache)
+                  (niwa-auth--publish backend status message)))
+      (plist-put op :cancel #'stop)
+      (condition-case nil
+          (progn
+            (setq timer (niwa-transport-run-at-time
+                         30 #'finish "failed" "Claude sign-out did not finish; retry"))
+            (setq process
+                  (make-process
+                   :name "niwa-claude-logout"
+                   :command (list niwa-claude-code-executable "auth" "logout")
+                   :connection-type 'pipe :noquery t :filter #'ignore
+                   :sentinel (lambda (child _event)
+                               (when (memq (process-status child) '(exit signal))
+                                 (if (and (eq (process-status child) 'exit)
+                                          (zerop (process-exit-status child)))
+                                     (finish "required" "Signed out of Claude")
+                                   (finish "failed" "Claude sign-out failed; retry")))))))
+        (error (finish "failed" "Claude sign-out failed; retry"))))))
+
+(defun niwa-auth-sign-out (backend)
+  "Discard BACKEND's login, cancelling any login or renewal in progress.
+Codex credentials are deleted here; Claude's are removed by its own CLI,
+asynchronously.  Return the new operation state."
+  (unless (niwa-auth-supported-p backend)
+    (user-error "This provider has no browser login"))
+  (niwa-auth-cancel backend)
+  (if (gptel-openai-oauth-p backend)
+      (progn
+        (condition-case nil (delete-file gptel--openai-oauth-token-file) (file-missing nil))
+        (dolist (entry gptel--known-backends)
+          (when (gptel-openai-oauth-p (cdr entry))
+            (setf (gptel-openai-oauth-token (cdr entry)) nil)))
+        (niwa-auth--publish backend "required" "Signed out of Codex"))
+    (niwa-auth--publish backend "refreshing" "Signing out of Claude")
+    (niwa-auth--claude-logout backend))
+  (niwa-auth-state backend))
 
 (provide 'niwa-auth)
 ;;; niwa-auth.el ends here

@@ -40,7 +40,7 @@
                                     :description "Test assigned Git revision")))
         (unless (string-match "Tested SHA [^\n]+" output)
           (error "Missing revision test output"))
-        (niwa-call-tool "Delegate" :action "report" :text (match-string 0 output))))))
+        (niwa-call-tool "Delegate" :action "report" :summary (match-string 0 output))))))
 
 (defun niwa-coordination-revision-test--exercise (engine)
   "Run a named revision task on ENGINE and observe the actual report."

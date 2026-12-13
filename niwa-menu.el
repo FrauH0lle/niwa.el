@@ -63,6 +63,13 @@
 (declare-function niwa-coordination-approve-assignment-model
                   "niwa-coordination" (session provider))
 (autoload 'niwa-coordination-approve-assignment-model "niwa-coordination")
+(declare-function niwa-coordination-workspace-chat "niwa-coordination" (&optional workspace))
+(autoload 'niwa-coordination-workspace-chat "niwa-coordination" nil t)
+
+;; `niwa-collaboration-host'
+(declare-function niwa-collaboration-host-manage "niwa-collaboration-host" (workspace))
+(autoload 'niwa-collaboration-host "niwa-collaboration-host" nil t)
+(autoload 'niwa-collaboration-host-manage "niwa-collaboration-host")
 
 ;; `niwa-collaboration-lobby'
 (declare-function niwa-collaboration-lobby "niwa-collaboration-lobby" ())
@@ -686,9 +693,8 @@ FULL-NAME keeps the complete label for completion candidates."
      (niwa-menu--face (if (eq kind 'room) "room" "lobby") 'transient-heading)
      " "
      (niwa-menu--value (or (plist-get entry :label) "?"))
-     (if (eq kind 'room)
-         ""
-       (concat " " (abbreviate-file-name (plist-get entry :directory))))
+     (when-let* ((directory (plist-get entry :directory)))
+       (concat " " (abbreviate-file-name directory)))
      "\n"
      (niwa-menu--face
       (if (eq kind 'recorded-lobby)
@@ -703,6 +709,7 @@ FULL-NAME keeps the complete label for completion candidates."
   "Return the stop action's label for the shown share."
   (pcase (plist-get (transient-scope) :kind)
     ('room "Stop sharing")
+    ('host "Stop the host lobby")
     ('lobby "Stop the lobby")
     (_ "Forget it (no restart)")))
 
@@ -1578,6 +1585,16 @@ nothing to restore."
   (interactive)
   (niwa-cockpit-call-in-data (niwa-menu--context) #'niwa-collaboration-lobby))
 
+(defun niwa-menu--workspace-chat ()
+  "Open the current session's workspace chat."
+  (interactive)
+  (niwa-coordination-workspace-chat (niwa-cockpit-context-workspace (niwa-menu--context))))
+
+(defun niwa-menu--manage-invitations ()
+  "Manage invitations and publication for this workspace."
+  (interactive)
+  (niwa-collaboration-host-manage (niwa-cockpit-context-workspace (niwa-menu--context))))
+
 (defun niwa-menu--share-lobby-stop ()
   "Stop this workspace's lobby."
   (interactive)
@@ -1743,6 +1760,7 @@ The value is `wide', `medium' or `narrow'; see
 (transient-define-group niwa-menu--workspace-group
   ["Workspace"
    :pad-keys t
+   ("W" "Workspace chat" niwa-menu--workspace-chat)
    ("j" "Standing jobs" niwa-menu--open-schedules)
    ("x" niwa-menu--open-background
     :description niwa-menu--background-description)
@@ -1840,7 +1858,9 @@ Every action goes through the same commands as `/collab'."
     ("l" "Show links, or start the lobby" niwa-menu--share-lobby)
     ("L" "Stop the lobby" niwa-menu--share-lobby-stop
      :inapt-if niwa-menu--lobby-down-p)
-    ("r" "Rotate lobby links…" niwa-menu--share-lobby-rotate)]
+    ("r" "Rotate lobby links…" niwa-menu--share-lobby-rotate)
+    ("h" "Host lobby · copy owner link" niwa-collaboration-host)
+    ("I" "Invitations and sharing…" niwa-menu--manage-invitations)]
    ["Artifacts"
     :pad-keys t
     ("A" "Share one, or show links…" niwa-menu--share-artifact)

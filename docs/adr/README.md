@@ -223,3 +223,7 @@ to the decision bearing that ID.
 - [ADR 0139: Run admitted work with deployment access](0139-run-admitted-work-with-deployment-access.md)
   replaces permission modes and child confinement with admission, deployment
   isolation, and exact Outbox review.
+
+- [ADR 0140: Report Delegate work as structured state](0140-report-delegate-work-as-structured-state.md)
+  gives Delegate reports a state and one open question; only ready, failed and
+  dropped are delivered, and blocked work stays visible to the owner.
