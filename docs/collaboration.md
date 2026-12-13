@@ -1737,7 +1737,8 @@ rows without discarding durable transcript completion notices.
 The sheet names the backend, model and effort the agent was launched with,
 taken from its launch record, so a later change of the default does not
 rewrite it; an agent without a launch record shows none. The host sends no
-account identity, so an owner link also reads `account unknown` there.
+account identity: whose quota a worker uses is the host-wide account shown in
+the Account panel.
 **Show in conversation** asks the host to locate the original call in its
 owner's current or archived conversation, then loads exactly that segment.
 It opens the tool row, including a nested Eval child and its enclosing
