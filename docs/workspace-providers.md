@@ -273,6 +273,13 @@ acknowledging a pending copy.
   authorize a post. StageReply takes the connection and event ID shown in
   Inbox mail. The forge controls who can see that thread. A task may use
   StageReply's `keep_as_draft` to keep its text private even under **Allow**.
+- In the browser, a draft reply appears in the workspace page beside draft
+  pull requests. The host owner sees the exact text, the connection and
+  thread it goes to, and a warning that it will be public. Approving posts
+  only what was shown: changed text or target, a revoked owner, a cancelled
+  or already decided draft and a second click send nothing. A direct owner
+  link can read the draft but cannot decide. A reply approval carries no pull
+  request authority.
 - After a confirmed send, workspace chat shows a one-line **Outbox** link
   instead of the reply text, without starting a model turn. In the browser,
   only an owner can open the exact send from that receipt; its text stays out
