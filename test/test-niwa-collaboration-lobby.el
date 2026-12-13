@@ -37,6 +37,7 @@
 ;; inside a lobby frame; load it here so lease cases test ownership only.
 (require 'niwa-view-stream)
 (require 'niwa-workspace)
+(require 'niwa-workspace-inbox)
 (require 'niwa-workspace-schedule)
 (require 'niwa-workspace-schedule-runs)
 
@@ -1955,12 +1956,25 @@ The list of stopped transports is bound to `stopped'."
       (let ((split (niwa-collaboration-lobby--split-coordination 'ws rows)))
         (should (equal '("t1") (mapcar (lambda (r) (plist-get r :id)) (cdr split))))
         (should (equal "Workspace chat" (plist-get (cadr split) :origin)))))
-    (should (equal "Inbox · gh"
-                   (niwa-collaboration-lobby--origin
-                    "chat" "t1" '((:recipient-id "t1" :origin (:inbox-route ("gh" "7")))))))
+    ;; The stored rule and how the task began are shown when recorded, never guessed.
+    (let ((requests '((:recipient-id "t1" :origin (:inbox-route ("gh" "7")))))
+          (binding nil))
+      (cl-letf (((symbol-function 'niwa-workspace-inbox-thread-binding)
+                 (lambda (_ws connection thread)
+                   (should (equal '("gh" "7") (list connection thread)))
+                   binding)))
+        (dolist (case '((nil "Inbox · gh")
+                        ((:rule "mention" :kind start :created t)
+                         "Inbox · gh · rule mention · started directly")
+                        ((:rule nil :kind router :created t) "Inbox · gh · via Router")
+                        ((:rule "ask" :kind owner) "Inbox · gh · rule ask")
+                        ((:session "t1") "Inbox · gh")))
+          (setq binding (car case))
+          (should (equal (cadr case)
+                         (niwa-collaboration-lobby--origin 'ws "chat" "t1" requests))))))
     (should (equal "Another session"
                    (niwa-collaboration-lobby--origin
-                    "chat" "t1" '((:recipient-id "t1" :requester-id "x" :origin (:kind owner))))))))
+                    'ws "chat" "t1" '((:recipient-id "t1" :requester-id "x" :origin (:kind owner))))))))
 
 (niwa-deftest niwa-collaboration-lobby--handle-open/empty-chat
   (:doc "creates the workspace chat for an owner's open and refuses everyone else")

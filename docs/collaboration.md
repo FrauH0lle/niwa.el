@@ -863,7 +863,10 @@ ordinary rooms with the ordinary share lifetime
 An owner's **Workspace · project** row opens the same chat as **Workspace
 chat** in the Emacs menu (`W`). The first open creates it. This chat also
 handles Router mail. A task with an open question shows **Needs you** until
-the task clears it or reports a final result. Staged pull requests appear
+the task clears it or reports a final result. An owner's task row names its
+origin: an Inbox task reads `Inbox · connection · rule NAME · started directly`
+or `Inbox · connection · via Router`, with only the facts the Inbox recorded.
+Follow-ups appear as further messages in the same task. Staged pull requests appear
 in Sessions for review. On a configured host, **Connections** offers GitHub
 verification, repository checkout and watching as separate steps. Watching
 does not authorize a reply, branch push, draft PR, merge or CI dispatch.
