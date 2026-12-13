@@ -26,6 +26,7 @@
   (:quiet t)
   (niwa-inbox-test--with-workspace
     (let* ((root (file-name-as-directory (niwa-workspace-root workspace)))
+           wakes
            (adapter (make-niwa-pub-test-adapter :workspace workspace :mode 'sent)))
       (cl-labels ((event (thread id)
                     (niwa-workspace-inbox-submit
@@ -42,7 +43,8 @@
          workspace connection '(:source ("recording")
                                 :inbox (:start_rules ((:name "alice" :when (:author "alice"))))))
         (niwa-workspace-outbox-register-adapter workspace connection adapter)
-        (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore))
+        (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event)
+                   (lambda (session &rest _) (push (niwa-session-session-id session) wakes))))
           (event "issue:7" "start")
           (event "issue:9" "other")
           (let* ((buffer (task-buffer "issue:7"))
@@ -73,7 +75,26 @@
             (event "pr:2" "review")
             (should (equal task (plist-get (niwa-workspace-inbox-find-receipt workspace connection "review")
                                            :recipient)))
-            (should-not (equal task (niwa-workspace-inbox-route workspace connection "issue:9")))))))))
+            (should-not (equal task (niwa-workspace-inbox-route workspace connection "issue:9")))
+            ;; Issue and review events interleave: each reaches only its own task, one wake
+            ;; per event and in submission order, and the other task's checkout is untouched.
+            (let* ((other (niwa-workspace-inbox-route workspace connection "issue:9"))
+                   (other-dir (buffer-local-value 'default-directory (task-buffer "issue:9")))
+                   (other-head (niwa-pub-test--git other-dir "rev-parse" "HEAD"))
+                   (other-branch (niwa-pub-test--git other-dir "branch" "--show-current")))
+              (setq wakes nil)
+              (dolist (next '(("pr:2" "review-2") ("issue:9" "other-2") ("pr:2" "review-3")))
+                (event (car next) (cadr next)))
+              (should (equal (list task other task) (reverse wakes)))
+              (dolist (id '("review" "review-2" "review-3"))
+                (should (equal task (plist-get (niwa-workspace-inbox-find-receipt workspace connection id)
+                                               :recipient))))
+              (should (equal other (plist-get (niwa-workspace-inbox-find-receipt workspace connection "other-2")
+                                              :recipient)))
+              (should (equal other-head (niwa-pub-test--git other-dir "rev-parse" "HEAD")))
+              (should (equal other-branch (niwa-pub-test--git other-dir "branch" "--show-current")))
+              (should (string-empty-p (niwa-pub-test--git other-dir "status" "--porcelain")))
+              (should-not (equal other-branch branch)))))))))
 
 (provide 'test-niwa-publication-integration)
 ;;; test-niwa-publication-integration.el ends here
