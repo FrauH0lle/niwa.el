@@ -304,7 +304,7 @@
       }
       // The least access first: more is a choice, never the default.
       tier.value = TIERS[target.scope][0][0];
-      // The link is shown once: the host keeps no copy to show again.
+      // The link shows here only on request: the host sends it to the asking tab alone.
       const created = (text, chosen, link) => {
         const figure = el('figure', 'invite-qr');
         figure.hidden = true;
@@ -317,7 +317,7 @@
         });
         show.setAttribute('aria-pressed', 'false');
         fresh.replaceChildren(
-          el('p', 'sheet-note', `“${text}” (${chosen}) is ready. Its link is shown only now: copy it before you close this.`),
+          el('p', 'sheet-note', `“${text}” (${chosen}) is ready. Copy it before you close this; Copy link on its row shows it again.`),
           copyButton('Copy link', link), ...(qr ? [show, figure] : []));
         fresh.hidden = false;
       };
@@ -340,6 +340,22 @@
       const actions = el('menu', 'sheet-actions');
       actions.append(done, submit);
       form.append(el('p', 'sheet-note', TOOLS), status, actions);
+      // A leaked link is replaced by revoking it and creating one with the same scope, tier and label.
+      const replace = async (inv, node) => {
+        const name = inv.label || 'this invitation';
+        const text = 'Its link and every copy of it stop working and tabs opened with it close. '
+          + `A new ${inv.tier} link with the same label replaces it; other invitations keep working.`;
+        if (!await ask({title: `Replace ${name}?`, text, label: 'Replace'})) return;
+        request({t: 'invitation-action', action: 'replace', id: inv.id, scope: inv.scope,
+                 ...(inv.workspace ? {workspace: inv.workspace} : {})}, node,
+                frame => { if (typeof frame.link === 'string') created(name, inv.tier, frame.link); },
+                null, fail);
+      };
+      const recopy = (inv, node) => request(
+        {t: 'invitation-action', action: 'copy', id: inv.id, scope: inv.scope,
+         ...(inv.workspace ? {workspace: inv.workspace} : {})}, node,
+        frame => { if (typeof frame.link === 'string') created(inv.label || 'Invitation', inv.tier, frame.link); },
+        null, fail);
       const paint = () => {
         const shared = listing.workspaces.filter(row => row.published === true).map(row => row.name || 'Untitled');
         scope.textContent = !host
@@ -353,6 +369,8 @@
           row.append(el('span', 'invite-name', name),
                      el('span', 'invite-what', [inv.tier, age(inv.created)].filter(Boolean).join(' · ')));
           const revoking = el('span', 'room-actions');
+          revoking.append(button('Copy link', `Copy the link of ${name}`, node => recopy(inv, node)),
+                          button('Replace', `Replace ${name}`, node => replace(inv, node)));
           revoking.append(button('Revoke', `Revoke ${name}`, node => revoke(inv, node, fail), 'btn quiet danger'));
           row.append(revoking);
           return row;

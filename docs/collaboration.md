@@ -804,10 +804,18 @@ allow creation of new workspaces. New workspaces start unshared.
 **Share** lists who gains access. **Unshare** keeps files, sessions, direct
 invitations and separately issued links. Revoking an invitation closes tabs
 that followed it, including tabs in sessions. It does not undo work already
-admitted or revoke independent invitations its holder created. **Delete**
+admitted or revoke independent invitations its holder created. An owner's
+invitation row offers **Copy link**, which shows the link again to the asking
+tab alone, and **Replace**, which revokes the invitation and creates one with
+the same scope, tier and label, so the old link and its copies stop working
+and independent invitations stay. **Delete**
 removes a host-created workspace locally, not a remote repository. It needs
 the exact name and the same workspace generation. Renaming changes the label,
-not the directory. **Copy board…** creates a separately editable drawing in
+not the directory. A workspace is created only by a host owner's **New
+workspace** action, which the host checks against that owner's live
+authority; a chat can suggest a name but its text creates nothing. Once the
+workspace exists, its Workspace chat does the setup through ordinary tools:
+cloning the repository and writing `AGENTS.md`. **Copy board…** creates a separately editable drawing in
 the destination, with title and images but no comments or change history.
 
 **Scope limits the browser interface, not the AI's tools or filesystem.**

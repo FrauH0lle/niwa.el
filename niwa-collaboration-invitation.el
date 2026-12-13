@@ -682,7 +682,7 @@ direct invitations, never host or derived access."
                        :label (niwa-collaboration--guest-text (plist-get frame :label))
                        :issuer (plist-get guest :invitation))))
            (list :id id :link link))))
-      ("revoke"
+      ((or "revoke" "copy" "replace")
        (let ((record (niwa-collaboration-invitation--find (plist-get frame :id))))
          (unless (and record
                       (or host
@@ -691,8 +691,19 @@ direct invitations, never host or derived access."
                                (equal (plist-get record :root)
                                       (niwa-collaboration-invitation--room-root lobby)))))
            (user-error "No such invitation"))
-         (niwa-collaboration-invitation-revoke (plist-get record :id))
-         nil))
+         (pcase action
+           ;; The reply goes to the requesting peer alone.
+           ("copy" (list :link (niwa-collaboration-invitation-link (plist-get record :id))))
+           ;; The old link dies first; the new one has the same scope and tier.
+           ("replace"
+            (niwa-collaboration-invitation-revoke (plist-get record :id))
+            (pcase-let ((`(,id . ,link)
+                         (niwa-collaboration-invitation-create
+                          :scope (plist-get record :scope) :root (plist-get record :root)
+                          :tier (plist-get record :tier) :label (plist-get record :label)
+                          :issuer (plist-get record :issuer))))
+              (list :id id :link link)))
+           (_ (niwa-collaboration-invitation-revoke (plist-get record :id)) nil))))
       (_ (user-error "Unknown invitation action")))))
 
 (defun niwa-collaboration-invitation-handle-action (room peer frame)

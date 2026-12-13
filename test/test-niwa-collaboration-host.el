@@ -12,6 +12,7 @@
 (require 'niwa-collaboration-host)
 (require 'niwa-collaboration-invitation)
 (require 'niwa-collaboration-transport)
+(require 'niwa-system)
 (require 'niwa-workspace)
 
 (defmacro niwa-host-test--with-host (&rest body)
@@ -120,6 +121,35 @@
         (niwa-collaboration-host--depart host)
         (should-not (niwa-collaboration--guest host 1))
         (should (niwa-collaboration--guest host 3))))))
+
+(ert-deftest niwa-host/owner-creates-workspace-and-refusals-change-nothing ()
+  (niwa-host-test--with-host
+    (let ((names (lambda () (directory-files niwa-collaboration-host-directory nil "\\`[^.]")))
+          (hello (list :t "hello" :proto niwa-collaboration--protocol-version
+                       :writeToken (niwa-collaboration--base64url (plist-get host :write-token))
+                       :ownerToken (niwa-collaboration--base64url (plist-get host :owner-token)))))
+      (niwa-collaboration-host--dispatch host 1 hello)
+      ;; A refused name from the owner creates nothing; a chat's text is never a request.
+      (dolist (name '("../Escape" "" "a/b"))
+        (niwa-collaboration-host--dispatch
+         host 1 (list :t "workspace-action" :reqId 5 :action "create" :name name))
+        (should (eq :json-false (plist-get (cdar frames) :ok)))
+        (should-not (funcall names)))
+      (niwa-collaboration-host--dispatch
+       host 1 '(:t "workspace-action" :reqId 6 :action "create" :name "Field"))
+      (should (eq t (plist-get (cdr (seq-find (lambda (item) (eql 6 (plist-get (cdr item) :reqId)))
+                                              frames))
+                               :ok)))
+      (should (equal '("Field") (funcall names)))
+      ;; The new, empty workspace takes ordinary instruction editing at its root.
+      (let* ((root (file-name-as-directory
+                    (file-name-concat niwa-collaboration-host-directory "Field")))
+             (ws (niwa-workspace-for-directory root)))
+        (should-not (directory-files root nil "\\`[^.]"))
+        (should-not (niwa-system-workspace-config-files ws))
+        (write-region "Use pytest.\n" nil (file-name-concat root "AGENTS.md"))
+        (should (equal (list (file-name-concat root "AGENTS.md"))
+                       (niwa-system-workspace-config-files ws)))))))
 
 (provide 'test-niwa-collaboration-host)
 ;;; test-niwa-collaboration-host.el ends here

@@ -354,5 +354,50 @@ lists the published roots and `enabled' says whether the host is enrolled."
         (should (eq t (plist-get reply :ok)))
         (should-not (niwa-collaboration-invitation--find host-invite))))))
 
+(niwa-deftest niwa-collaboration-invitation-copy-and-replace
+  (:doc "recopies for owners only and replaces by revoking then recreating at the same scope and tier")
+  (niwa-collaboration-invitation-test--with-host
+    (setq niwa-collaboration-host--room host-room)
+    (let* ((old (car (niwa-collaboration-invitation-create
+                      :scope 'host :tier 'full :label "Kai")))
+           (other (car (niwa-collaboration-invitation-create :scope 'host :tier 'view)))
+           (direct (car (niwa-collaboration-invitation-create
+                         :scope 'workspace :root ws-a :tier 'view)))
+           (act (lambda (room guest frame)
+                  (puthash 9 guest (plist-get room :guests))
+                  (setq niwa-collaboration-invitation-test--sent nil)
+                  (niwa-collaboration-invitation-handle-action
+                   room 9 (append (list :t "invitation-action" :reqId 1) frame))
+                  (nth 2 (car niwa-collaboration-invitation-test--sent)))))
+      ;; Only an owner gets a link back, and only to the peer that asked.
+      (should (eq :json-false (plist-get (funcall act host-room '(:writable t)
+                                                  (list :action "copy" :id old))
+                                         :ok)))
+      (should (eq :json-false (plist-get (funcall act lobby-a '(:writable t :owner t)
+                                                  (list :action "copy" :id old))
+                                         :ok)))
+      (let ((reply (funcall act host-room '(:writable t :owner t) (list :action "copy" :id old))))
+        (should (equal (niwa-collaboration-invitation-link old) (plist-get reply :link)))
+        (should (equal 9 (nth 1 (car niwa-collaboration-invitation-test--sent)))))
+      ;; A refused replacement changes nothing.
+      (should (eq :json-false (plist-get (funcall act host-room '(:writable t)
+                                                  (list :action "replace" :id old))
+                                         :ok)))
+      (should (niwa-collaboration-invitation--find old))
+      (let* ((old-link (niwa-collaboration-invitation-link old))
+             (reply (funcall act host-room '(:writable t :owner t)
+                             (list :action "replace" :id old)))
+             (new (niwa-collaboration-invitation--find (plist-get reply :id))))
+        (should (eq t (plist-get reply :ok)))
+        (should-not (equal old-link (plist-get reply :link)))
+        (should-not (niwa-collaboration-invitation--find old))
+        (should-not (member old (niwa-collaboration-invitation-test--sub-urls host-room)))
+        (should (member (plist-get new :id) (niwa-collaboration-invitation-test--sub-urls host-room)))
+        (should (equal '(host full "Kai") (list (plist-get new :scope) (plist-get new :tier)
+                                                (plist-get new :label))))
+        ;; Independent grants keep working.
+        (should (niwa-collaboration-invitation--find other))
+        (should (niwa-collaboration-invitation--find direct))))))
+
 (provide 'test-niwa-collaboration-invitation)
 ;;; test-niwa-collaboration-invitation.el ends here
