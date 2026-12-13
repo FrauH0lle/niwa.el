@@ -594,6 +594,9 @@ def run(provider_factory):
                     break
     response = dict(type="configured", ok=True, account=provider.login, can_read=None if probe else True,
                     can_post=provider.can_post)
+    if getattr(provider, "publish_to", None):
+        response.update(can_publish=True, publish_repository=provider.publish_to[0],
+                        publish_base=provider.publish_to[1])
     if probe:
         response["error"] = "Feed access was not verified"
     else:
@@ -618,6 +621,12 @@ def run(provider_factory):
             result = fetch_result(provider, message)
             if result:
                 emit(result)
+        elif kind == "publish" and isinstance(message.get("send_id"), str) and message["send_id"]:
+            if getattr(provider, "publisher", None):
+                emit(dict(provider.publish(message), type="publish_result", send_id=message["send_id"]))
+            else:
+                emit(dict(type="publish_result", send_id=message["send_id"], state="not_sent",
+                          error="This connection has no publisher"))
         if time.monotonic() >= deadline:
             connector.poll(emit)
             deadline = time.monotonic() + provider.interval

@@ -1,5 +1,6 @@
 """Exercise the request and response boundary without sockets or credentials."""
 
+from base64 import urlsafe_b64decode
 from email.message import Message
 from io import BytesIO
 import json
@@ -18,6 +19,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "connector"))
 from main import API, GitHub, HTTP, timestamp
+from issue_token import renew
 from wire import Connector, State, fetch_result, marker
 
 
@@ -113,7 +115,7 @@ class Forge:
             if payload:
                 if self.reject:
                     raise HTTPError(request.full_url, self.reject, "", headers, BytesIO())
-                value = dict(id=600 + len(self.posts), user=FIXTURE["user"],
+                value = dict(id=600 + len(self.posts), user=self.user,
                              html_url="https://github.com/acme/widget/issues/19#issuecomment-600",
                              body=payload["body"])
                 self.posts.append(value)
@@ -183,6 +185,160 @@ class Forge:
             self.fail(data)
 
 
+def app_file(directory, **changes):
+    data = dict(repository="acme/widget", repository_id=400, login="garden[bot]", account_id=91,
+                token="temporary", expires_at=time.time() + 3500, permissions=dict(issues="read", pull_requests="read"))
+    path = directory / "acme/widget.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(dict(data, **changes)))
+    return path
+
+
+class AppTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        environment = patch.dict(os.environ, NIWA_GITHUB_APP_DIR=temp.name, GITHUB_TOKEN="never-use")
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.api = Forge()
+        self.api.user = dict(id=91, login="garden[bot]", type="Bot")
+        opener = patch("main.build_opener")
+        self.opener = opener.start().return_value
+        self.addCleanup(opener.stop)
+        self.opener.open = self.api
+        self.values = dict(repository="acme/widget", allow_users=[11])
+
+    def test_signed_renewal_and_scope(self):
+        key, public = self.directory / "key", self.directory / "public"
+        subprocess.run(["openssl", "genrsa", "-out", key, "2048"], check=True, capture_output=True)
+        subprocess.run(["openssl", "pkey", "-in", key, "-pubout", "-out", public], check=True, capture_output=True)
+        grant = dict(token="scoped", expires_at="2026-12-10T13:00:00Z",
+                     repositories=[dict(id=400, full_name="Acme/Widget")],
+                     permissions=dict(issues="read", pull_requests="read", metadata="read"))
+        calls = []
+
+        def request(req, timeout):
+            calls.append(req)
+            return Response({REPO + "/installation": dict(id=42, app_slug="garden"),
+                             "/app/installations/42/access_tokens": grant,
+                             "/users/garden%5Bbot%5D": self.api.user}[urlsplit(req.full_url).path], {})
+
+        self.opener.open = request
+        with patch("time.time", return_value=NOW):
+            renew("client", key, "acme/widget", self.directory)
+            lookup, mint, user = calls
+            header, claims, signature = lookup.headers["Authorization"].split()[1].split(".")
+            self.assertEqual(json.loads(urlsafe_b64decode(header + "=="))["alg"], "RS256")
+            self.assertEqual(json.loads(urlsafe_b64decode(claims + "==")),
+                             dict(iss="client", iat=NOW - 60, exp=NOW + 480))
+            sig = self.directory / "signature"
+            sig.write_bytes(urlsafe_b64decode(signature + "=="))
+            subprocess.run(["openssl", "dgst", "-sha256", "-verify", public, "-signature", sig],
+                           input=f"{header}.{claims}".encode(), check=True, capture_output=True)
+            self.assertEqual(mint.headers["Authorization"], lookup.headers["Authorization"])
+            self.assertEqual(json.loads(mint.data), dict(repositories=["widget"],
+                                                       permissions=dict(issues="read", pull_requests="read")))
+            self.assertEqual(user.headers["Authorization"], "Bearer scoped")
+            path = self.directory / "acme/widget.json"
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            original = path.read_bytes()
+            self.opener.open = self.api
+            provider = GitHub(self.values, probe=True)
+            self.assertEqual((provider.login, provider.account_id, provider.can_post), ("garden[bot]", 91, False))
+            self.assertEqual(self.api.calls[0][3]["Authorization"], "Bearer scoped")
+            self.opener.open = request
+            for bad in (dict(repositories=[]), dict(repositories=grant["repositories"] * 2),
+                        dict(repositories=[dict(id=401, full_name="other/widget")]),
+                        dict(permissions=dict(grant["permissions"], contents="write")), dict(token="")):
+                with self.subTest(bad=bad), patch.dict(grant, bad), self.assertRaises(ValueError):
+                    renew("client", key, "acme/widget", self.directory)
+                self.assertEqual(path.read_bytes(), original)
+            with patch.dict(grant, expires_at="2026-12-10T11:00:00Z"), self.assertRaises(TimeoutError):
+                renew("client", key, "acme/widget", self.directory)
+            self.assertEqual(path.read_bytes(), original)
+            grant["permissions"]["issues"] = "write"
+            renew("client", key, "acme/widget", self.directory, issue_replies=True)
+            self.assertEqual(json.loads(calls[-2].data)["permissions"], dict(issues="write", pull_requests="read"))
+            with patch.dict(grant["permissions"], pull_requests="write"), self.assertRaises(ValueError):
+                renew("client", key, "acme/widget", self.directory, issue_replies=True)
+            self.assertEqual(json.loads(path.read_bytes())["permissions"]["pull_requests"], "read")
+            grant.update(token="replacement", permissions=dict(issues="write", pull_requests="write", discussions="write"))
+            renew("client", key, "acme/widget", self.directory, replies=True, discussions=True)
+            self.assertEqual(json.loads(calls[-2].data)["permissions"], grant["permissions"])
+            self.assertEqual(json.loads(path.read_bytes())["token"], "replacement")
+
+    def test_rotation_and_failed_renewal_never_switch_principals(self):
+        app_file(self.directory)
+        provider = GitHub(self.values)
+        self.assertFalse(provider.can_post)
+        app_file(self.directory, token="new")
+        provider.http.call(REPO)
+        self.assertEqual(self.api.calls[-1][3]["Authorization"], "Bearer new")
+        self.assertNotIn("/user", [row[0] for row in self.api.calls])
+        before = len(self.api.calls)
+        for bad in (dict(repository="other/widget"), dict(repository_id=401), dict(account_id=92),
+                    dict(login="other[bot]"), dict(permissions={}), dict(token=""), dict(expires_at=False),
+                    dict(expires_at=time.time() + 7200), dict(repository="other/widget", expires_at=time.time())):
+            app_file(self.directory, **bad)
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                provider.http.call(REPO)
+        app_file(self.directory, expires_at=time.time())
+        with self.assertRaises(TimeoutError):
+            provider.http.call(REPO)
+        with self.assertRaisesRegex(ValueError, "expired"):
+            GitHub(self.values, probe=True)
+        self.assertEqual(len(self.api.calls), before)
+        app_file(self.directory, repository_id=401)
+        with self.assertRaisesRegex(ValueError, "different repository"):
+            GitHub(self.values, probe=True)
+        app_file(self.directory)
+        with self.assertRaisesRegex(ValueError, "selected feed"):
+            GitHub(dict(self.values, discussions=True), probe=True)
+        with self.assertRaises(ValueError):
+            GitHub(dict(repository="acme/.."))
+
+    def test_issue_replies_keep_prs_read_only(self):
+        app_file(self.directory, permissions=dict(issues="write", pull_requests="read"))
+        with patch.dict(FIXTURE["repo"], permissions=dict(pull=False)):
+            self.assertFalse(GitHub(dict(self.values, issues=False), probe=True).can_post)
+            connector = Connector(GitHub(self.values), str(self.directory), lambda: NOW)
+        self.addCleanup(connector.state.lock.close)
+        for thread in ("pr:20", "issue:20"):
+            result = connector.result(dict(type="send", thread_id=thread, send_id=thread, text="No"))
+            self.assertEqual(result["state"], "not_sent")
+            if thread == "pr:20":
+                self.assertIn("read-only", result["error"])
+        self.assertFalse(self.api.posts)
+        send = dict(type="send", thread_id="issue:19", send_id="issue", text="Reply")
+        self.assertEqual(connector.result(send)["state"], "sent")
+        self.assertEqual(len(self.api.posts), 1)
+
+    def test_app_intake_and_send_recovery(self):
+        grants = dict(issues="write", pull_requests="write")
+        app_file(self.directory, permissions=grants)
+        provider = GitHub(self.values)
+        connector = Connector(provider, str(self.directory), lambda: NOW + 0.5)
+        self.addCleanup(connector.state.lock.close)
+        connector.clock = lambda: NOW + 60
+        bodies = ["@Garden[bot] implement", "@garden help", "> @garden[bot] quote", "`@garden[bot]`",
+                  "@garden[bot]extra", "    @garden[bot] code", "@garden[bot] edited"]
+        self.api.comments = [dict(FIXTURE["comments"][0], id=i, body=body, user=dict(id=11, login="alice"),
+                                  body_html="<p>" + body + "</p>") for i, body in enumerate(bodies)]
+        self.api.comments[-1]["updated_at"] = "2026-12-10T12:00:06Z"
+        events = []
+        connector.poll(events.append)
+        self.assertEqual([e["event_id"] for e in events if e["facts"]["mentions_agent"]], ["comment:0"])
+        self.api.lose_reply = True
+        send = dict(type="send", thread_id="issue:19", send_id="app", text="Reply")
+        self.assertEqual(connector.result(send)["state"], "unknown")
+        app_file(self.directory, token="renewed", permissions=grants)
+        self.assertEqual(connector.result(send)["state"], "sent")
+        self.assertEqual(self.api.calls[-1][3]["Authorization"], "Bearer renewed")
+        self.assertEqual(len(self.api.posts), 1)
+
+
 class GitHubTest(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -198,6 +354,10 @@ class GitHubTest(unittest.TestCase):
         connector = Connector(provider, self.directory.name, lambda: self.now)
         self.addCleanup(connector.state.lock.close)
         return connector
+
+    def test_user_token_still_requires_repository_access(self):
+        with patch.dict(FIXTURE["repo"], permissions=dict(pull=False)):
+            self.assertFalse(self.connect().provider.can_post)
 
     def test_watch_and_ack(self):
         connector = self.connect()
@@ -735,6 +895,10 @@ class ProcessTest(unittest.TestCase):
         package = Path(__file__).resolve().parents[1]
         env = dict(os.environ, GITHUB_TOKEN="fixture", FIXTURE_DIR=str(self.directory), FIXTURE_PHASE=phase,
                    PYTHONPATH=os.pathsep.join(map(str, [self.directory, package / "tests"])))
+        if phase == "app":
+            env["NIWA_GITHUB_APP_DIR"] = str(self.directory)
+        else:
+            env.pop("NIWA_GITHUB_APP_DIR", None)
         process = subprocess.Popen([sys.executable, "-B", "connector/main.py"], cwd=package, env=env,
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    bufsize=0)
@@ -815,6 +979,37 @@ class ProcessTest(unittest.TestCase):
         self.assertEqual(list(self.state.iterdir()), [])
         self.assertEqual((self.directory / "requests").read_text().splitlines(),
                          ["/user?", REPO + "?"])
+
+    def test_app_watcher_recovers_when_host_renews_after_startup(self):
+        process = self.launch("app")
+        waiting = self.read(process)
+        self.assertFalse(waiting["ok"])
+        self.assertTrue(waiting["retryable"])
+        app_file(self.directory)
+        configured = self.read(process)
+        self.assertTrue(configured["ok"])
+        self.assertEqual(configured["account"], "garden[bot]")
+        self.assertNotIn("temporary", (self.state / "forge-v1.json").read_text())
+
+    def test_app_probe_never_falls_back_or_exposes_token(self):
+        for value in (None, b'{"token":"private-material"', b'\xffprivate-material'):
+            if value is not None:
+                app_file(self.directory).write_bytes(value)
+            process = self.launch("app", probe=True)
+            response = self.read(process)
+            self.assertFalse(response["ok"])
+            self.assertIn("renewal", response["error"])
+            self.assertNotIn("private-material", str(response))
+            self.assertEqual(process.communicate(timeout=5), (b"", b""))
+        app_file(self.directory)
+        process = self.launch("app", probe=True)
+        response = self.read(process)
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["account"], "garden[bot]")
+        self.assertFalse(response["can_post"])
+        self.assertNotIn("temporary", str(response))
+        self.assertEqual(process.communicate(timeout=5), (b"", b""))
+        self.assertEqual(list(self.state.iterdir()), [])
 
     def test_fetch_stdio_returns_bounded_body_or_reason(self):
         process = self.launch("fetch")

@@ -2,8 +2,113 @@
 
 Install this directory with `M-x niwa-connector-install`, then use
 `M-x niwa-connections` → **Add connection**. Enter a GitHub.com
-`owner/repository`. Python 3.9 or later and its standard library are enough.
+`owner/repository`. The connector needs Python 3.9 or later and its standard library.
 Installation does not start watching. Saving and enabling the connection does.
+
+## GitHub App
+
+Use a private [GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app)
+to act as a bot. Install it on selected repositories only. Disable webhooks
+for this polling connector. Grant **Issues** and **Pull requests** read
+access, plus **Discussions** only if used. No Contents, administration,
+workflow or user permissions are needed. Start read-only.
+
+```text
+Trusted host: App private key -> scheduled issue_token.py -> one-repo token file
+                                                               | read-only mount
+Connector:    GitHub API <- installation token <----------------+
+```
+
+1. Keep the downloaded PEM file private to the host account running the job.
+   Use a trusted copy of `connector/` and an absolute, private runtime directory
+   outside the project. Neither the key nor the job's code, environment or
+   output directory may be writable by the agent. Never mount the key in
+   the agent container. The host job needs Python 3.9+ and the OpenSSL CLI.
+2. Run the following on the host once, then **schedule the same command every
+   20 minutes** (e.g. cron `*/20 * * * *`), including after reboot. Use the
+   App's client ID, not a client secret. Run one job per repository.
+
+   ```sh
+   python3 -B /opt/niwa/github/connector/issue_token.py CLIENT_ID \
+     /private/app.pem OWNER/REPO /run/niwa-github
+   ```
+
+   The job looks up the installation, requests a one-hour token for only that
+   repository, verifies the returned scope and resolves the bot's numeric ID.
+   It atomically replaces `owner/repo.json` (lowercase, mode 0600). Monitor
+   job failures: a failed renewal leaves the previous file until expiry.
+   Add `--discussions` for Discussions. For issue replies only, grant **Issues**
+   read and write, accept the updated installation permissions and use
+   `--issue-replies`. PRs and optional Discussions stay read-only. For replies
+   on all requested feeds grant each write access and use `--replies` instead.
+   A positive posting check means at least one enabled feed allows replies;
+   the connector checks the destination again before sending. GitHub grants
+   more than comment access; Outbox rules govern only connector replies.
+3. Give the connector read-only access to the **directory**, not a bind mount
+   of the individual file (renewal replaces it). Map the reader UID accordingly.
+   Set `NIWA_GITHUB_APP_DIR` to the absolute directory inside the connector's
+   environment. Its presence selects App mode for every GitHub connection in
+   that environment. No `GITHUB_TOKEN` or `gh` fallback is attempted. An
+   unprovisioned repository fails even if public. The connector rereads the
+   file before requests; it refuses expired credentials and changes of bot,
+   repository ID or permissions. If a reboot starts the watcher before the
+   first renewal, it retries missing or expired tokens. A probe fails immediately.
+   Pause and retest after intentional changes.
+4. **Test connection** should show `slug[bot]`. Leave **Agent mention** blank
+   and start a fresh issue body or comment with `@slug[bot]` followed by a
+   space and the request. This is a Niwa command, not a GitHub notification:
+   GitHub may link only the bare slug to a different account. Bare `@slug`,
+   quoted examples and edits do not count. An explicit different login uses
+   GitHub's rendered user mentions instead. Set **Allowed account IDs** before
+   saving; leave collaborator admission off for a single tester.
+
+The host job only supplies connector credentials. It does not configure Git,
+create branches or open PRs. Mounting the token directory in an agent container
+lets its shell read **every token in that directory**, even on a read-only mount.
+Use a separate connector account or container for isolation as described below.
+
+## Self-service connect and reviewed publication
+
+Instead of the manual job above, a host owner can connect a repository from the
+browser lobby (**Connect GitHub**) or Emacs. This needs a GitHub App with
+**Device flow** enabled. Add **Contents** read for the checkout, and **Contents**
+and **Pull requests** write only if reviewed publication is wanted. Run the
+helpers on the host, ideally as an account the agent cannot read:
+
+```text
+onboarding.py  App key -> verify user/installation/repository, clone, renew issue token
+publish.py     App key -> approved bundle -> pushed niwa/ branch + draft PR, token revoked
+```
+
+Both read `NIWA_GITHUB_APP_CLIENT_ID` and `NIWA_GITHUB_APP_KEY` (a PEM path) from
+their environment and never print a token. Point Emacs at the first with
+`niwa-github-onboarding-command` and `niwa-github-onboarding-app-directory` (the
+same directory as the connector's `NIWA_GITHUB_APP_DIR`). Set
+`NIWA_GITHUB_PUBLISH_COMMAND` (a JSON array) in the connector's environment to
+the second, with `NIWA_GITHUB_BINDING` set to the workspace's
+`.niwa/state/github-onboarding/binding.json` in the signer's environment.
+
+The owner enters a one-time code on github.com; GitHub tells the helper who they
+are and which repositories they reach through the App, and only those can be
+chosen. Emacs stores a binding record without credentials, never a user token.
+The clone goes into the workspace root only when it holds nothing but `.niwa`
+(files are never replaced) and is authorized with a one-repository, read-only
+token passed through git's environment. Initial renewal must succeed before the
+read-only connection is created for the verified user; renewal resumes after a
+restart. Disconnect stops renewal and keeps the checkout and connection.
+
+`publish.py` accepts only an approved `publish` message for the bound repository
+and `niwa/` branches. It verifies the bundle in a scratch repository, pushes one
+ref with an expected-old-value lease, opens a draft PR only on create, and finds
+its earlier work by a hidden marker, so a repeat of one send ID never duplicates.
+Updates carry both `expected_remote_id` (the original PR number as a string)
+and `expected_remote_head` (the previous published commit). Both are null on
+create. Before pushing an update, the publisher checks that the original draft
+is still open on that branch against the reviewed base. The Git lease protects
+the branch head, not concurrent changes to the PR's status or base.
+It blocks the connector while it runs (up to 15 minutes).
+
+## User token
 
 Set `GITHUB_TOKEN` for the connector process, or use `gh auth login` for
 `github.com`; the process runs `gh auth token --hostname github.com` when no
@@ -15,6 +120,8 @@ to the repository's collaborator permission endpoint. A classic token needs
 `public_repo` for public repositories or `repo` for private ones. **Test
 connection** reads metadata and never posts. The status shows expected posting
 capability, not proof that the token or a particular thread permits a reply.
+
+## Isolation and behavior
 
 **Credential isolation:** with the default command, admitted shell work on the
 same host can read `GITHUB_TOKEN` or the same `gh` credential. To keep it out of
@@ -68,7 +175,7 @@ intact and review unknown sends in Niwa before staging another reply.
 Do not configure two connections for one repository: they have separate send
 ledgers, so the other connection may treat a posted reply as an incoming event.
 
-Offline check from this package directory:
+Offline check from this package directory (includes OpenSSL signing with a disposable key):
 
 ```sh
 python3 -B -m unittest discover -s tests

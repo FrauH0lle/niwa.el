@@ -4,6 +4,7 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import time
@@ -59,9 +60,65 @@ def since_arg(seconds):
     return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def check_repo(repo):
+    if not isinstance(repo, str) or not REPO.fullmatch(repo) or repo.split("/")[1] in (".", ".."):
+        raise ValueError("Repository must be a GitHub owner/repository")
+
+
+def app_path(directory, repo):
+    check_repo(repo)
+    if not directory or not Path(directory).is_absolute():
+        raise ValueError("Set NIWA_GITHUB_APP_DIR to an absolute directory")
+    return Path(directory) / (repo.lower() + ".json")
+
+
+def app_identity(data, repo):
+    repo_id, account, login = data["repository_id"], data["account_id"], data["login"]
+    token, permissions = data["token"], data["permissions"]
+    now, expiry = time.time(), data["expires_at"]
+    if (data["repository"] != repo.lower() or type(repo_id) is not int or repo_id <= 0
+            or type(account) is not int or account <= 0 or not isinstance(permissions, dict)
+            or not LOGIN.fullmatch(login) or not login.endswith("[bot]")
+            or not isinstance(token, str) or not token or not token.isascii() or not token.isprintable()
+            or " " in token or type(expiry) not in (int, float) or not 0 < expiry <= now + 3900):
+        raise ValueError("Invalid GitHub App credential")
+    if expiry <= now + 15:
+        raise TimeoutError("GitHub App token expired")
+    return repo_id, login, account, permissions
+
+
+class Installation:
+    """Read an atomically renewed host credential, never the App signing key."""
+
+    def __init__(self, directory, repo, *, probe):
+        self.path = app_path(directory, repo)
+        self.repo = repo.lower()
+        self.probe = probe
+        self.identity, _ = self.read()
+
+    def read(self):
+        try:
+            data = json.loads(self.path.read_bytes())
+            return app_identity(data, self.repo), data["token"]
+        except (FileNotFoundError, TimeoutError):
+            # A reboot can start a watcher before the first host renewal.
+            if not self.probe:
+                raise TimeoutError("Waiting for GitHub App renewal") from None
+            raise ValueError("Missing or expired GitHub App token; check the host renewal job") from None
+        except (OSError, KeyError, TypeError, ValueError):
+            raise ValueError("Invalid or unreadable GitHub App token; check the host renewal job") from None
+
+    def token(self):
+        identity, token = self.read()
+        if identity != self.identity:
+            raise ValueError("GitHub App identity or permissions changed; pause and retest the connection")
+        return token
+
+
 class HTTP:
     def __init__(self, token, opener=None):
-        self.headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+        self.token = token
+        self.headers = {"Accept": "application/vnd.github+json",
                         "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Niwa-GitHub-Connector"}
         self.opener = opener or build_opener(NoRedirect()).open
         self.etags = OrderedDict()
@@ -76,6 +133,8 @@ class HTTP:
         if time.monotonic() < self.retry_at[scope]:
             raise FetchError(429, self.retry_at[scope])
         headers = self.headers.copy()
+        token = self.token() if callable(self.token) else self.token
+        headers["Authorization"] = f"Bearer {token}"
         if accept:
             headers["Accept"] = accept
         key = (url, headers["Accept"])
@@ -151,16 +210,23 @@ class HTTP:
 class GitHub:
     def __init__(self, values, http=None, *, probe=False):
         repo = values.get("repository", "")
-        if not isinstance(repo, str) or not REPO.fullmatch(repo) or repo.split("/")[1] in (".", ".."):
-            raise ValueError("Repository must be a GitHub owner/repository")
+        check_repo(repo)
         self.owner, self.repo = repo.split("/")
         self.path = f"/repos/{repo}"
-        self.http = http or HTTP(load_token())
-        user, _, headers = self.http.call("/user")
+        self.app = None
+        if http is None and "NIWA_GITHUB_APP_DIR" in os.environ:
+            self.app = Installation(os.environ["NIWA_GITHUB_APP_DIR"], repo, probe=probe)
+            self.http = HTTP(self.app.token)
+            repo_id, self.login, self.account_id, permissions = self.app.identity
+        else:
+            self.http = http or HTTP(load_token())
+            user, _, headers = self.http.call("/user")
+            self.login = user["login"]
+            self.account_id = user["id"]
         repository, _, _ = self.http.call(self.path)
+        if self.app and repository["id"] != repo_id:
+            raise ValueError("GitHub App token belongs to a different repository")
         self.source = f"github.com/{repository['id']}"
-        self.login = user["login"]
-        self.account_id = user["id"]
         mention = values.get("mention") or self.login
         if not isinstance(mention, str) or not LOGIN.fullmatch(mention):
             raise ValueError("Agent mention must be a GitHub login without @")
@@ -171,6 +237,18 @@ class GitHub:
         self.block_ids = set(values.get("block_users", []))
         self.collaborators = values.get("allow_collaborators", False) is True
         self.interval = max(5, int(values.get("poll_seconds", 60)))
+        if self.app:
+            grants = {"issue": "issues", "pr": "pull_requests", "discussion": "discussions"}
+            levels = {name: permissions.get(grants[name]) for name, enabled in self.surfaces.items() if enabled}
+            if any(level not in ("read", "write") for level in levels.values()):
+                raise ValueError("GitHub App token lacks access to a selected feed")
+            # An installation can write Issues with repository.permissions.pull false.
+            self.writable = {name for name, level in levels.items() if level == "write"}
+            allowed = bool(self.writable)
+        else:
+            scopes = {part.strip() for part in headers.get("X-OAuth-Scopes", "").split(",") if part.strip()}
+            allowed = (repository.get("permissions", {}).get("pull") is not False
+                       and (not scopes or "repo" in scopes or (not repository.get("private") and "public_repo" in scopes)))
         for surface, enabled in (("issue", repository.get("has_issues")),
                                  ("discussion", repository.get("has_discussions"))):
             if self.surfaces[surface] and enabled is False:
@@ -188,12 +266,27 @@ class GitHub:
             except NETWORK_ERRORS:
                 if not (self.surfaces["issue"] or self.surfaces["pr"]):
                     raise
-        scopes = {part.strip() for part in headers.get("X-OAuth-Scopes", "").split(",") if part.strip()}
-        scope_known = bool(scopes)
-        needed = "repo" in scopes or (not repository.get("private") and "public_repo" in scopes)
         self.can_post = (not repository.get("archived") and not repository.get("disabled")
-                         and repository.get("permissions", {}).get("pull") is not False
-                         and any(self.surfaces.values()) and (not scope_known or needed))
+                         and any(self.surfaces.values()) and allowed)
+        # Publishing is delegated to a signer account; this process never holds a write credential.
+        command = os.environ.get("NIWA_GITHUB_PUBLISH_COMMAND")
+        self.publisher = json.loads(command) if command and self.app and not probe else None
+        if self.publisher is not None and not (isinstance(self.publisher, list) and self.publisher
+                                               and all(isinstance(part, str) for part in self.publisher)):
+            raise ValueError("NIWA_GITHUB_PUBLISH_COMMAND must be a JSON array of strings")
+        self.publish_to = (repo, repository["default_branch"]) if self.publisher else None
+
+    def publish(self, message):
+        """Forward an approved publish message to the signer; its answer is the result."""
+        try:
+            done = subprocess.run(self.publisher, input=json.dumps(message), capture_output=True, text=True,
+                                  timeout=900)
+            result = json.loads(done.stdout)
+            if isinstance(result, dict) and result.get("state") in ("sent", "not_sent", "gone", "unknown"):
+                return result
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        return dict(state="unknown", error="Publisher did not answer; check the repository")
 
     def variables(self, **args):
         return dict(owner=self.owner, repo=self.repo, **args)
@@ -240,6 +333,10 @@ class GitHub:
                                                 url=row.get("url" if graph else "html_url")))
 
     def mentions(self, event):
+        # GitHub can leave @slug[bot] unlinked or link just @slug to an unrelated account.
+        if self.app and self.mention_login == self.login.lower():
+            body = event["facts"]["body"]
+            return body.startswith("@") and body.split(None, 1)[0].lower() == "@" + self.mention_login
         return self.mention_login in event.get("mention_links", ())
 
     @staticmethod
@@ -397,6 +494,9 @@ class GitHub:
         surface, number = self.parse_thread(thread)
         if not self.surfaces[surface]:
             raise Rejected(error="This GitHub surface is disabled")
+        # Issues and PRs share a comment endpoint; enforce the narrower grant here.
+        if self.app and surface not in self.writable:
+            raise Rejected(error="This GitHub surface is read-only for the App")
         if surface == "discussion":
             discussion = self.discussion(number)
             if discussion.get("locked"):
