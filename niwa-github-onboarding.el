@@ -220,9 +220,14 @@ Call REPLY with the result."
              (funcall reply (list :ok t :status "gaps" :gaps (vconcat (plist-get result :gaps)))))
             (t (niwa-github-onboarding--write
                 workspace
-                (list :version 1 :github_user (plist-get flow :user) :installation_id installation
-                      :repository (list :id repository :full_name (plist-get (plist-get result :repository) :full_name))
-                      :bot (plist-get result :bot) :bound_at (format-time-string "%FT%TZ" nil t)))
+                (let ((name (plist-get (plist-get result :repository) :full_name)))
+                  (append
+                   (list :version 1 :github_user (plist-get flow :user) :installation_id installation
+                         :repository (list :id repository :full_name name)
+                         :bot (plist-get result :bot) :bound_at (format-time-string "%FT%TZ" nil t)
+                         :bind_id (secure-hash 'sha256 (format "%s%s" (float-time) (random))))
+                   (when-let* ((checkout (niwa-github-onboarding--adopt-checkout workspace name)))
+                     (list :checkout checkout)))))
                (remhash key niwa-github-onboarding--flows)
                (funcall reply (niwa-github-onboarding--status workspace))))))))))
 
@@ -232,6 +237,29 @@ Call REPLY with the result."
     (list :installation_id (plist-get record :installation_id)
           :repository_id (plist-get (plist-get record :repository) :id)
           :full_name (plist-get (plist-get record :repository) :full_name))))
+
+(defun niwa-github-onboarding--current-p (workspace bind-id)
+  "Return non-nil while WORKSPACE is still bound as BIND-ID.
+A helper reply that finishes after a disconnect or a new binding is stale."
+  (when-let* ((record (niwa-github-onboarding--read workspace)))
+    (equal bind-id (plist-get record :bind_id))))
+
+(defun niwa-github-onboarding--adopt-checkout (workspace full-name)
+  "Return checkout metadata for an existing checkout of FULL-NAME in WORKSPACE.
+Return nil unless the workspace root is a Git work tree whose origin is that
+repository, so a reconnected owner does not clone over files already there."
+  (let* ((root (directory-file-name (expand-file-name (niwa-workspace-root workspace))))
+         (default-directory (file-name-as-directory root))
+         (url (with-temp-buffer
+                (and (file-directory-p ".git")
+                     (zerop (process-file "git" nil t nil "remote" "get-url" "origin"))
+                     (string-trim (buffer-string)))))
+         (head (with-temp-buffer
+                 (and url (zerop (process-file "git" nil t nil "rev-parse" "HEAD"))
+                      (string-trim (buffer-string))))))
+    (when (and head (string-match-p "\\`[0-9a-f]\\{40,64\\}\\'" head)
+               (string-match (concat "\\`https://github\\.com/" (regexp-quote full-name) "\\(?:\\.git\\)?\\'") url))
+      (list :path root :status "ready" :head head))))
 
 (defconst niwa-github-onboarding--checkout-script
   "set -e
@@ -281,46 +309,58 @@ is removed either way."
 
 (defun niwa-github-onboarding--clone (workspace reply)
   "Clone the bound repository into WORKSPACE through the helper.
-Call REPLY with the new status."
+Call REPLY with the new status.  A result that arrives after a disconnect or a
+new binding is dropped."
   ;; The checkout is the workspace root itself, so tasks, worktrees and publication share it.
   (let* ((request (niwa-github-onboarding--binding-request workspace))
-         (record (niwa-github-onboarding--read workspace))
-         (destination (directory-file-name (expand-file-name (niwa-workspace-root workspace)))))
+         (bind-id (plist-get (niwa-github-onboarding--read workspace) :bind_id))
+         (destination (directory-file-name (expand-file-name (niwa-workspace-root workspace))))
+         (stale (lambda () (not (niwa-github-onboarding--current-p workspace bind-id)))))
     (cond
      ((null request) (niwa-github-onboarding--fail reply "Connect a repository first"))
-     ((plist-get record :checkout) (niwa-github-onboarding--fail reply "The repository is already checked out"))
+     ((plist-get (niwa-github-onboarding--read workspace) :checkout)
+      (niwa-github-onboarding--fail reply "The repository is already checked out"))
      (t (niwa-github-onboarding--run
          (list :op "clone" :binding request)
          (lambda (result)
-           (if (not (eq (plist-get result :ok) t))
-               (funcall reply result)
-             (niwa-github-onboarding--checkout
-              destination (plist-get request :full_name) result
-              (lambda (failure)
-                (if failure
-                    (niwa-github-onboarding--fail reply failure)
-                  (niwa-github-onboarding--write
-                   workspace (plist-put record :checkout (list :path destination :status "ready"
-                                                               :head (plist-get result :head))))
-                  (funcall reply (niwa-github-onboarding--status workspace))))))))))))
+           (cond
+            ((not (eq (plist-get result :ok) t)) (funcall reply result))
+            ((funcall stale)
+             (when (stringp (plist-get result :bundle)) (ignore-errors (delete-file (plist-get result :bundle))))
+             (niwa-github-onboarding--fail reply "Disconnected while cloning. Nothing was checked out"))
+            (t (niwa-github-onboarding--checkout
+                destination (plist-get request :full_name) result
+                (lambda (failure)
+                  (cond
+                   (failure (niwa-github-onboarding--fail reply failure))
+                   ((funcall stale)
+                    (niwa-github-onboarding--fail reply "Disconnected while cloning"))
+                   (t (niwa-github-onboarding--write
+                       workspace (plist-put (niwa-github-onboarding--read workspace) :checkout
+                                            (list :path destination :status "ready"
+                                                  :head (plist-get result :head))))
+                      (funcall reply (niwa-github-onboarding--status workspace))))))))))))))
 
 (defun niwa-github-onboarding-renew (workspace &optional callback)
   "Refresh WORKSPACE's read-only issue token through the helper.
 Record the outcome for the status and call CALLBACK with the helper's reply."
   (let ((request (niwa-github-onboarding--binding-request workspace))
+        (bind-id (plist-get (niwa-github-onboarding--read workspace) :bind_id))
         (key (niwa-workspace-state-dir workspace)))
     (if (not (and request niwa-github-onboarding-app-directory))
         (when callback (niwa-github-onboarding--fail callback "No GitHub binding or token directory"))
       (niwa-github-onboarding--run
        (list :op "renew" :binding request :directory niwa-github-onboarding-app-directory)
        (lambda (result)
-         ;; A disconnect that arrived meanwhile leaves no state behind.
-         (when (niwa-github-onboarding--read workspace)
+         (if (not (niwa-github-onboarding--current-p workspace bind-id))
+             ;; A disconnect or new binding arrived meanwhile: leave no state, restart nothing.
+             (when callback
+               (niwa-github-onboarding--fail callback "Disconnected while renewing. Nothing was started"))
            (puthash key (append (list :ok (if (eq (plist-get result :ok) t) t :json-false)
                                       :at (format-time-string "%FT%TZ" nil t))
                                 (when-let* ((err (plist-get result :error))) (list :error err)))
-                    niwa-github-onboarding--renewals))
-         (when callback (funcall callback result)))))))
+                    niwa-github-onboarding--renewals)
+           (when callback (funcall callback result))))))))
 
 (defun niwa-github-onboarding--arm (workspace)
   "Renew WORKSPACE's issue token every 20 minutes until disconnected."
@@ -344,6 +384,7 @@ FRAME may carry the owner's `:accept' digest; call REPLY with the result."
   (let* ((binding (niwa-github-onboarding-binding workspace))
          (connector (seq-find (lambda (row) (equal (plist-get row :name) "github"))
                               (niwa-connections--browser-connectors)))
+         (bind-id (plist-get (niwa-github-onboarding--read workspace) :bind_id))
          (values (make-hash-table :test #'equal)))
     (cond
      ((null binding) (niwa-github-onboarding--fail reply "Connect a repository first"))
@@ -366,11 +407,13 @@ FRAME may carry the owner's `:accept' digest; call REPLY with the result."
                 workspace (list :name "github" :action "save" :values values :accept (plist-get frame :accept)
                                 :rev (car (niwa-connections--snapshot workspace "github")))
                 (lambda (saved)
-                  (if (not (eq (plist-get saved :ok) t))
-                      (funcall reply saved)
-                    (condition-case err
+                  (cond
+                   ((not (eq (plist-get saved :ok) t)) (funcall reply saved))
+                   ((not (niwa-github-onboarding--current-p workspace bind-id))
+                    (niwa-github-onboarding--fail reply "Disconnected meanwhile. Watching stays paused"))
+                   (t (condition-case err
                         (progn (niwa-connections--set-enabled workspace "github" t) (funcall reply saved))
-                      (error (niwa-github-onboarding--fail reply (error-message-string err)))))))
+                      (error (niwa-github-onboarding--fail reply (error-message-string err))))))))
              (niwa-connections--browser-action
               workspace (list :connector "github" :name "github" :action "create" :values values
                               :schema (plist-get connector :schema) :accept (plist-get frame :accept))
