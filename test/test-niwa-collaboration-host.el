@@ -151,5 +151,41 @@
         (should (equal (list (file-name-concat root "AGENTS.md"))
                        (niwa-system-workspace-config-files ws)))))))
 
+(ert-deftest niwa-host/share-menu-flow-invites-publishes-copies-revokes-and-stops ()
+  (niwa-host-test--with-host
+    (let* ((lobby (niwa-collaboration-host-create "Personal"))
+           (ws (plist-get lobby :workspace))
+           (root (niwa-workspace-root ws))
+           (answers nil) (label "Kai"))
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) (pop answers)))
+                ((symbol-function 'read-string) (lambda (&rest _) label))
+                ((symbol-function 'yes-or-no-p) #'always)
+                ((symbol-function 'message) #'ignore))
+        (let ((run (lambda (&rest picks) (setq answers picks) (niwa-collaboration-host-manage ws)))
+              (choice (lambda (record)
+                        (format "%s · %s · %s (%s)" (plist-get record :scope) (plist-get record :label)
+                                (plist-get record :tier) (substring (plist-get record :id) 0 6)))))
+          ;; Invite to the workspace and to the host; each copies its link.
+          (funcall run "Invite to workspace" "view")
+          (let ((direct (car (niwa-collaboration-invitation-records 'workspace root))))
+            (should (equal (niwa-collaboration-invitation-link (plist-get direct :id)) (car kill-ring)))
+            (funcall run "Invite to host" "full")
+            (should (= 1 (length (niwa-collaboration-invitation-records 'host))))
+            ;; Publish, then unshare: the direct invitation stays.
+            (funcall run "Share with host guests")
+            (should (niwa-collaboration-host-published-p ws))
+            (funcall run "Unshare")
+            (should-not (niwa-collaboration-host-published-p ws))
+            (should (niwa-collaboration-invitation--find (plist-get direct :id)))
+            ;; Copy shows the link again; Revoke ends only that invitation.
+            (funcall run (funcall choice direct) "Copy")
+            (should (equal (niwa-collaboration-invitation-link (plist-get direct :id)) (car kill-ring)))
+            (funcall run (funcall choice direct) "Revoke")
+            (should-not (niwa-collaboration-invitation--find (plist-get direct :id)))
+            (should (= 1 (length (niwa-collaboration-invitation-records 'host))))))
+        (niwa-collaboration-host-stop)
+        (should-not niwa-collaboration-host--room)
+        (should (file-directory-p root))))))
+
 (provide 'test-niwa-collaboration-host)
 ;;; test-niwa-collaboration-host.el ends here
