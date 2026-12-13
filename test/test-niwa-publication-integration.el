@@ -86,6 +86,18 @@
               (dolist (next '(("pr:2" "review-2") ("issue:9" "other-2") ("pr:2" "review-3")))
                 (event (car next) (cadr next)))
               (should (equal (list task other task) (reverse wakes)))
+              ;; While a turn on the review task is open, a further review waits for it: the task
+              ;; is not offered a second turn, and the unrelated task is not held up either.
+              (let ((session (buffer-local-value 'niwa--session buffer)))
+                (with-current-buffer buffer
+                  (setq-local niwa--current-request (niwa-request--create :session session :id "open-turn")))
+                (event "pr:2" "review-4")
+                (should (equal task (plist-get (niwa-workspace-inbox-find-receipt workspace connection "review-4")
+                                               :recipient)))
+                (should-not (niwa-pending-inputs--idle-work buffer))
+                (should (eq 'event (niwa-pending-inputs--idle-work (task-buffer "issue:9"))))
+                (with-current-buffer buffer (kill-local-variable 'niwa--current-request))
+                (should (eq 'event (niwa-pending-inputs--idle-work buffer))))
               (dolist (id '("review" "review-2" "review-3"))
                 (should (equal task (plist-get (niwa-workspace-inbox-find-receipt workspace connection id)
                                                :recipient))))

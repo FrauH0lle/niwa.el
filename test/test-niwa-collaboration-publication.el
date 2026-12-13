@@ -9,6 +9,7 @@
 (require 'niwa-collaboration-publication)
 (require 'niwa-collaboration-owner)
 (require 'niwa-collaboration-lobby)
+(require 'niwa-collaboration-invitation)
 (require 'niwa-workspace-inbox)
 (require 'niwa-workspace-inbox-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
@@ -140,6 +141,55 @@ allows reviewed replies only, so the staged reply is a draft."
       (should (= 1 (length (posts))))
       ;; Approving a reply never touches the publisher.
       (should-not (niwa-publication-list workspace)))))
+
+(niwa-deftest niwa-collaboration-publication/reply-double-click-while-sending-posts-once
+  (:quiet t)
+  (niwa-collab-pub-test--with-reply-lobby
+    (let ((id (plist-get send :id)) (hash (hash)))
+      ;; The first approval has started its send and the connector has not answered yet.
+      (niwa-workspace-outbox--update workspace id (lambda (s) (plist-put s :status 'sending)))
+      (handle 1 :t "publication-approve" :id id :hash hash :reqId 1)
+      (should (eq :json-false (plist-get (last "publication-decision") :ok)))
+      (should (string-search "no longer a draft" (plist-get (last "publication-decision") :message)))
+      (handle 1 :t "publication-reject" :id id :reqId 2)
+      (should (eq :json-false (plist-get (last "publication-decision") :ok)))
+      (accept-process-output nil 0.2)
+      (should (eq 'sending (status)))
+      (should-not (posts)))))
+
+(niwa-deftest niwa-collaboration-publication/reply-and-pending-pr-are-decided-independently
+  (:quiet t)
+  (niwa-collab-pub-test--with-reply-lobby
+    (niwa-pub-test--with-checkout dir
+      (cl-letf (((symbol-function 'niwa-collaboration-invitation-valid-p) (lambda (&rest _) t)))
+      (let* ((pub (make-niwa-pub-test-adapter :workspace workspace :mode 'sent))
+             (pr-connection "pub-01")
+             pr)
+        (niwa-workspace-inbox-commit-settings workspace pr-connection '(:source ("recording")))
+        (niwa-workspace-inbox--bind workspace pr-connection "issue:2" "sess-2")
+        (niwa-workspace-outbox-register-adapter workspace pr-connection pub)
+        (setq pr (niwa-publication-stage workspace pr-connection "sess-2" "issue:2" dir
+                                         (list :branch "niwa/feature" :title "Add version"
+                                               :body "Adds VERSION." :tests "unittest OK")))
+        (let ((reply-id (plist-get send :id)) (pr-id (plist-get pr :id))
+              (reply-hash (hash)) (pr-hash (plist-get (niwa-publication-view workspace (plist-get pr :id)) :hash)))
+          (should-not (equal reply-hash pr-hash))
+          ;; Each hash decides only its own kind: neither crosses over.
+          (handle 1 :t "publication-approve" :id reply-id :hash pr-hash :reqId 1)
+          (should (eq :json-false (plist-get (last "publication-decision") :ok)))
+          (handle 1 :t "publication-approve" :id pr-id :hash reply-hash :reqId 2)
+          (should (eq :json-false (plist-get (last "publication-decision") :ok)))
+          (should-not (or (posts) (niwa-pub-test-adapter-calls pub)))
+          ;; Approving the reply leaves the pending pull request untouched.
+          (handle 1 :t "publication-approve" :id reply-id :hash reply-hash :reqId 3)
+          (niwa-test--await 5 "Reply was not posted" (equal '("Fixed in the draft PR.") (posts)))
+          (should (eq 'pending (plist-get (niwa-publication-find workspace pr-id) :status)))
+          (should-not (niwa-pub-test-adapter-calls pub))
+          ;; The pull request still needs its own approval.
+          (handle 1 :t "publication-approve" :id pr-id :hash pr-hash :reqId 4)
+          (should (eq t (plist-get (last "publication-decision") :ok)))
+          (should (= 1 (length (niwa-pub-test-adapter-calls pub))))
+          (should (= 1 (length (posts))))))))))
 
 (niwa-deftest niwa-collaboration-publication/reply-rejection-posts-nothing
   (:quiet t)
