@@ -10,9 +10,11 @@
 ;;
 ;; Switching a role's provider remembers the one it leaves, with its model
 ;; and effort, and restores them on switching back (GPT -> DeepSeek -> GPT).
-;; A provider that is unregistered, signed out (`niwa-auth-signed-in-p') or
-;; does not support the effort is rejected before any setting changes;
-;; nothing substitutes another provider.  Changes reach new chats and
+;; A provider that is unregistered, signed out (`niwa-auth-signed-in-p'),
+;; without an API key in a hosted profile or not supporting the effort is
+;; rejected before any setting changes; nothing substitutes another provider
+;; (`niwa-model-defaults-host' only fills in a default that cannot serve, when
+;; exactly one provider can).  Changes reach new chats and
 ;; launches only.  Sub-agent tiers stay with `niwa-model-workloads' and
 ;; preset model teams.
 ;;
@@ -139,16 +141,30 @@ A failed write signals `user-error' and changes nothing."
              (fboundp 'niwa-claude-code-register))
     (niwa-claude-code-register)))
 
+(defun niwa-model-defaults--key-absent-p (backend)
+  "Return non-nil when key-backed BACKEND has no API key to send.
+A configured key counts as present without being verified: only a request
+shows whether the provider accepts it.  A backend configured without a key,
+such as a local server, is not key-backed."
+  (and (not (niwa-auth-supported-p backend))
+       (gptel-backend-key backend)
+       (not (condition-case nil
+                (let ((key (gptel--get-api-key (gptel-backend-key backend))))
+                  (and (stringp key) (not (string-empty-p key))))
+              (error nil)))))
+
 (defun niwa-model-defaults-backend-problem (backend)
   "Return why BACKEND cannot serve now, or nil.
-A hosted profile asks the account layer, which can only know that a backend
-with a browser login is signed out; other backends count as available because
-their credentials cannot be probed.  Otherwise only the engine's own positive
-knowledge counts: a Claude login can also come from the environment."
+A hosted profile asks the account layer: a backend with a browser login must
+be signed in and a key-backed one must hold a key.  A present key is not
+verified, so a wrong one still fails at the first request; other backends
+count as available because their credentials cannot be probed.  Otherwise
+only the engine's own positive knowledge counts: a Claude login can also come
+from the environment."
   (if niwa-model-defaults-hosted
-      (and (niwa-auth-supported-p backend)
-           (not (niwa-auth-signed-in-p backend))
-           "Not signed in")
+      (cond ((niwa-auth-supported-p backend)
+             (and (not (niwa-auth-signed-in-p backend)) "Not signed in"))
+            ((niwa-model-defaults--key-absent-p backend) "No API key"))
     (niwa-engine-text-unavailable backend)))
 
 (defun niwa-model-defaults-problem (label effort)

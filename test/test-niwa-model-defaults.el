@@ -19,6 +19,7 @@
 (require 'niwa-collaboration-invitation)
 (require 'niwa-collaboration-transport)
 (require 'gptel-openai-oauth)
+(require 'niwa-claude-code)
 
 (defmacro niwa-model-defaults-test--with-backends (&rest body)
   "Run BODY with backends a (a1 a2) and b (b1), host default a1."
@@ -129,6 +130,75 @@
       (should (eq 'unavailable-provider
                   (condition-case err (niwa-launch-resolve nil)
                     (niwa-launch-rejected (cadr err))))))))
+
+(niwa-deftest niwa-model-defaults/hosted-key-backend-without-a-key-is-flagged-before-launch ()
+  (niwa-model-defaults-test--with-backends
+    (let* ((niwa-model-defaults-hosted t)
+           (niwa-collaboration-host-account--originals (make-hash-table :test #'eq))
+           (niwa-collaboration-host-account-changed-hook nil)
+           (keyed (gptel-make-openai "md-keyed" :key (lambda () nil) :models '(k1)))
+           (local (gptel-make-openai "md-local" :key nil :models '(m1))))
+      (should (equal "md-keyed:k1: No API key" (niwa-model-defaults-problem "md-keyed:k1" nil)))
+      (should-error (niwa-model-defaults-select 'task "md-keyed" "k1") :type 'user-error)
+      ;; A keyless local server is not key-backed, so it is not flagged.
+      (should-not (niwa-model-defaults-problem "md-local:m1" nil))
+      (setq niwa-model-defaults '((task :provider "md-keyed:k1" :effort nil)))
+      (should (eq 'unavailable-provider
+                  (condition-case err (niwa-launch-resolve nil)
+                    (niwa-launch-rejected (cadr err)))))
+      ;; A stored key is present, not verified: the launch is no longer blocked.
+      (niwa-collaboration-host-account--set-key keyed "sk-test-0123456789")
+      (should-not (niwa-model-defaults-problem "md-keyed:k1" nil))
+      (should (equal "md-keyed:k1" (plist-get (niwa-launch-resolve nil) :provider)))
+      (ignore local))))
+
+(niwa-deftest niwa-model-defaults/sign-in-makes-the-only-usable-provider-the-default ()
+  (niwa-model-defaults-test--with-backends
+    (let* ((niwa-model-defaults-hosted t)
+           (config (file-name-concat directory "claude"))
+           (process-environment (cons (concat "CLAUDE_CONFIG_DIR=" config)
+                                      process-environment))
+           (gptel--openai-oauth-token-file (file-name-concat directory "none.json"))
+           (codex (gptel-make-openai-oauth "md-codex" :models '(c1)))
+           (claude (progn (setq gptel--known-backends (list (cons "md-codex" codex)))
+                          (niwa-claude-code-register)))
+           (niwa-auth-changed-hook '(niwa-model-defaults-host--adopt))
+           (niwa-collaboration-host-account-changed-hook nil))
+      ;; The kit's default is Codex, which nobody signed in to.
+      (set-default 'gptel-backend codex)
+      (set-default 'gptel-model 'c1)
+      (should-not (cl-some (lambda (row) (plist-get row :available))
+                           (niwa-model-defaults-status)))
+      (niwa-model-defaults-host--adopt)
+      (should-not niwa-model-defaults)
+      ;; Signing in to Claude leaves it the only usable provider.
+      (make-directory config t)
+      (write-region (json-serialize
+                     `(:claudeAiOauth (:refreshTokenExpiresAt
+                                       ,(* 1000 (+ 3600 (floor (float-time)))))))
+                    nil (file-name-concat config ".credentials.json"))
+      (clrhash niwa-claude-code--login-expiry-cache)
+      (run-hook-with-args 'niwa-auth-changed-hook claude nil)
+      (should (cl-every (lambda (row) (plist-get row :available))
+                        (niwa-model-defaults-status)))
+      (should (string-prefix-p "Claude Code:" (plist-get (niwa-model-defaults-role 'task)
+                                                       :provider)))
+      ;; A choice that already serves is left alone when another provider appears.
+      (let ((chosen niwa-model-defaults))
+        (gptel-make-openai "md-extra" :key "x" :models '(x1))
+        (niwa-model-defaults-host--adopt)
+        (should (equal chosen niwa-model-defaults))))))
+
+(niwa-deftest niwa-model-defaults/several-usable-providers-are-left-to-the-owner ()
+  (niwa-model-defaults-test--with-backends
+    (let ((niwa-model-defaults-hosted t)
+          (niwa-collaboration-host-account--originals (make-hash-table :test #'eq))
+          (gptel--openai-oauth-token-file (file-name-concat directory "none.json")))
+      (set-default 'gptel-backend (gptel-make-openai-oauth "md-codex" :models '(c1)))
+      (set-default 'gptel-model 'c1)
+      ;; md-a and md-b both hold a key: no automatic pick.
+      (niwa-model-defaults-host--adopt)
+      (should-not niwa-model-defaults))))
 
 (niwa-deftest niwa-model-defaults/apply-chat-keeps-an-existing-choice ()
   (niwa-model-defaults-test--with-backends

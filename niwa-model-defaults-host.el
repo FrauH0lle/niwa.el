@@ -8,6 +8,9 @@
 ;; host-authority owner that proves the owner token may read or change the
 ;; settings (`niwa-collaboration-host-account-authorized-p'); every change
 ;; and every sign-in change is sent again to the owners that have seen it.
+;; A sign-in or stored key that leaves exactly one provider usable makes it
+;; the `default' role when that role cannot serve, so a fresh host owner gets
+;; a working chat without opening Models.
 ;; Frames carry labels, models and reasons, never credentials.
 
 ;;; Code:
@@ -122,6 +125,26 @@
       (maphash (lambda (peer _guest) (niwa-model-defaults-send room peer)) guests))))
 (add-hook 'niwa-model-defaults-changed-hook #'niwa-model-defaults-host--broadcast)
 (add-hook 'niwa-auth-changed-hook #'niwa-model-defaults-host--broadcast)
+
+(defun niwa-model-defaults-host--adopt (&rest _)
+  "Make the one usable provider the `default' role when that role cannot serve.
+With none or several usable, change nothing: Models shows the reason and the
+owner chooses.  The provider's first model serves; the owner can change it."
+  (when (and niwa-model-defaults-hosted
+             (not (plist-get (seq-find (lambda (row) (eq 'default (plist-get row :role)))
+                                       (niwa-model-defaults-status))
+                             :available)))
+    (let ((usable (cl-remove-if (lambda (provider)
+                                  (niwa-model-defaults-backend-problem (nth 1 provider)))
+                                (niwa-collaboration-host-account--providers))))
+      (when (and usable (null (cdr usable)))
+        (condition-case nil
+            (niwa-model-defaults-select
+             'default (caar usable)
+             (gptel--model-name (car (gptel-backend-models (nth 1 (car usable))))))
+          (user-error nil))))))
+(add-hook 'niwa-auth-changed-hook #'niwa-model-defaults-host--adopt)
+(add-hook 'niwa-collaboration-host-account-changed-hook #'niwa-model-defaults-host--adopt)
 
 (defun niwa-model-defaults-host--perform (frame)
   "Apply FRAME's closed model-settings action.  Signal `user-error' to refuse."
