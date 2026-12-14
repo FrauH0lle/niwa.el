@@ -50,6 +50,9 @@ Read the relevant contracts before planning or changing an unfamiliar area.
 - [`view.md`](view.md) — data, transcript and composer buffers, status
   and interaction zones, rendered agent transcript views, input
   history, and the [workspace artifact store](view.md#artifact-store)
+- [`browser-start.md`](browser-start.md) — one-page first run for a researcher:
+  owner link, sign-in, GitHub connect, boards, review, sharing, disconnect and
+  what the AI can reach
 - [`collaboration.md`](collaboration.md) — browser sharing, bearer-link
   authority, typed guest input, notifications, and relay reconnection
 - [`shared-editing.md`](shared-editing.md) — concurrent whiteboards and documents,
