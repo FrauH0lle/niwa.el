@@ -72,8 +72,8 @@ Use a separate connector account or container for isolation as described below.
 Instead of the manual job above, a host owner can connect a repository from the
 browser lobby (**Connect GitHub**) or Emacs. This needs a GitHub App with
 **Device flow** enabled. Add **Contents** read for the checkout, and **Contents**
-and **Pull requests** write only if reviewed publication is wanted. Run the
-helpers on the host, ideally as an account the agent cannot read:
+and **Pull requests** write only if reviewed publication is wanted. Niwa runs the
+helpers as its own user, so the AI can read the App key and any token it mints:
 
 ```text
 onboarding.py  App key -> verify user/installation/repository, clone, renew issue token
@@ -87,18 +87,14 @@ their environment and never print a token. Point Emacs at the first with
 same directory as the connector's `NIWA_GITHUB_APP_DIR`). Set
 `NIWA_GITHUB_PUBLISH_COMMAND` (a JSON array) in the connector's environment to
 the second, with `NIWA_GITHUB_BINDING` set to the workspace's
-`.niwa/state/github-onboarding/binding.json` in the signer's environment.
+`.niwa/state/github-onboarding/binding.json`.
 
 The owner enters a one-time code on github.com; GitHub tells the helper who they
 are and which repositories they reach through the App, and only those can be
 chosen. Emacs stores a binding record without credentials, never a user token.
-The helper clones privately with a one-repository, read-only token passed
-through git's environment and leaves a code-only bundle in
-`NIWA_GITHUB_HANDOFF_DIR` (the temporary directory if unset; the Emacs user
-reads and removes it, and the host purges old files). Emacs checks it out as the
-workspace owner, only when the root holds nothing but `.niwa` (files are never
-replaced), after confirming the bundle's revision; `origin` is the plain https
-URL. Initial renewal must succeed before the
+The clone goes into the workspace root only when it holds nothing but `.niwa`
+(files are never replaced) and is authorized with a one-repository, read-only
+token passed through git's environment. Initial renewal must succeed before the
 read-only connection is created for the verified user; renewal resumes after a
 restart. Disconnect pauses the connection, stops renewal and keeps the checkout and history.
 

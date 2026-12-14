@@ -160,11 +160,11 @@ class OnboardingTest(unittest.TestCase):
             self.assertEqual(forge.revoked, token, bad)
         app, _ = self.origin({"VERSION": "1\n"})
         before = len(self.forge.revoked)
-        with patch.dict(os.environ, NIWA_GITHUB_HANDOFF_DIR=tempfile.mkdtemp()):
-            Path(app.clone(self.binding)["bundle"]).unlink()
-            app.git_base = "file:///nonexistent"
-            with self.assertRaises(subprocess.SubprocessError):
-                app.clone(self.binding)
+        parent = Path(tempfile.mkdtemp())
+        app.clone(self.binding, parent / "ok")
+        app.git_base = "file:///nonexistent"
+        with self.assertRaises(subprocess.SubprocessError):
+            app.clone(self.binding, parent / "failed")
         self.assertEqual(len(self.forge.revoked) - before, 2, "a successful and a failed clone")
         before = len(self.forge.revoked)
         with patch("onboarding.renew", side_effect=OSError("disk full")), self.assertRaises(OSError):
@@ -173,6 +173,48 @@ class OnboardingTest(unittest.TestCase):
         # A revocation that fails never hides the real outcome.
         self.app.opener = lambda request, timeout: (_ for _ in ()).throw(OSError("offline"))
         revoke("t", self.app.opener)
+
+    def test_clone_keeps_token_out_of_argv_config_and_existing_paths(self):
+        remote = self.directory / "remote"
+        origin = remote / "acme" / "widget.git"
+        work = self.directory / "work"
+        origin.parent.mkdir(parents=True)
+
+        def git(*args, cwd=None):
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                                  cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+        git("init", "-q", "-b", "main", str(work))
+        (work / "VERSION").write_text("1\n")
+        git("add", "VERSION", cwd=work)
+        git("commit", "-q", "-m", "one", cwd=work)
+        git("clone", "-q", "--bare", str(work), str(origin))
+        app = Onboarding("client", self.key, self.forge, git_base=f"file://{remote}")
+        parent = Path(tempfile.mkdtemp())
+        destination = parent / "widget"
+        real, calls = subprocess.run, []
+
+        def spy(args, **kwargs):
+            calls.append((args, kwargs.get("env", {})))
+            return real(args, **kwargs)
+
+        with patch("onboarding.subprocess.run", spy):
+            result = app.clone(self.binding, destination)
+        self.assertEqual(result, dict(path=str(destination), head=git("rev-parse", "HEAD", cwd=work)))
+        self.assertTrue((destination / "VERSION").is_file())
+        clones = [call for call in calls if call[0][0] == "git"]
+        self.assertNotIn("scopedtoken", json.dumps([call[0] for call in clones]))
+        self.assertIn("http.extraheader", clones[0][1].values())
+        self.assertNotIn("scopedtoken", (destination / ".git" / "config").read_text())
+        self.assertEqual(os.listdir(parent), ["widget"])
+        (destination / "VERSION").write_text("local work\n")
+        with self.assertRaises(ValueError):
+            app.clone(self.binding, destination)
+        self.assertEqual((destination / "VERSION").read_text(), "local work\n")
+        app.git_base = "file:///nonexistent"
+        with self.assertRaises(subprocess.SubprocessError):
+            app.clone(self.binding, parent / "other")
+        self.assertEqual(os.listdir(parent), ["widget"])
 
     def origin(self, files):
         remote = Path(tempfile.mkdtemp())
@@ -190,42 +232,37 @@ class OnboardingTest(unittest.TestCase):
         run("clone", "-q", "--bare", str(work), str(remote / "acme" / "widget.git"))
         return Onboarding("client", self.key, self.forge, git_base=f"file://{remote}"), run
 
-    def test_clone_leaves_a_token_free_bundle_for_the_owner(self):
+    def test_clone_adopts_a_workspace_root_without_replacing_it_or_its_files(self):
         app, run = self.origin({"VERSION": "1\n", "src/a.py": "x\n"})
-        handoff = Path(tempfile.mkdtemp())
-        real, calls = subprocess.run, []
+        root = Path(tempfile.mkdtemp())
+        (root / ".niwa").mkdir()
+        (root / ".niwa" / "state").write_text("keep")
+        inode = root.stat().st_ino
+        result = app.clone(self.binding, root)
+        self.assertEqual(result["path"], str(root))
+        self.assertEqual(root.stat().st_ino, inode)
+        self.assertEqual((root / ".niwa" / "state").read_text(), "keep")
+        self.assertEqual(run("rev-parse", "HEAD", cwd=root), result["head"])
+        self.assertEqual(run("status", "--porcelain", cwd=root), "", ".niwa is excluded locally")
+        self.assertEqual(sorted(p.name for p in root.parent.glob(".niwa-clone-*")), [])
+        # A second clone, or any extra file, refuses and changes nothing.
+        with self.assertRaises(ValueError):
+            app.clone(self.binding, root)
+        other = Path(tempfile.mkdtemp())
+        (other / "notes.txt").write_text("mine")
+        with self.assertRaises(ValueError):
+            app.clone(self.binding, other)
+        self.assertEqual(os.listdir(other), ["notes.txt"])
 
-        def spy(args, **kwargs):
-            calls.append((args, kwargs.get("env", {})))
-            return real(args, **kwargs)
-
-        with patch("onboarding.subprocess.run", spy), patch.dict(os.environ, NIWA_GITHUB_HANDOFF_DIR=str(handoff)):
-            result = app.clone(self.binding)
-        bundle = Path(result["bundle"])
-        self.assertEqual(os.listdir(handoff), [bundle.name], "only the bundle is left in the handoff directory")
-        self.assertEqual(bundle.stat().st_mode & 0o777, 0o644)
-        self.assertEqual(result["branch"], "main")
-        self.assertNotIn("scopedtoken", json.dumps([call[0] for call in calls]))
-        self.assertIn("http.extraheader", [call for call in calls if call[0][0] == "git"][0][1].values())
-        self.assertNotIn(b"scopedtoken", bundle.read_bytes())
-        checkout = Path(tempfile.mkdtemp()) / "repo"
-        run("clone", "-q", str(bundle), str(checkout))
-        self.assertEqual(run("rev-parse", "HEAD", cwd=checkout), result["head"])
-        self.assertEqual((checkout / "src" / "a.py").read_text(), "x\n")
-        self.assertNotIn("scopedtoken", (checkout / ".git" / "config").read_text())
-
-    def test_clone_without_a_handoff_directory_uses_the_temp_directory_and_leaves_nothing_on_failure(self):
-        app, _ = self.origin({"VERSION": "1\n"})
-        with patch.dict(os.environ):
-            os.environ.pop("NIWA_GITHUB_HANDOFF_DIR", None)
-            bundle = Path(app.clone(self.binding)["bundle"])
-            self.addCleanup(bundle.unlink)
-            self.assertEqual(bundle.parent, Path(tempfile.gettempdir()))
-            before = set(os.listdir(tempfile.gettempdir()))
-            app.git_base = "file:///nonexistent"
-            with self.assertRaises(subprocess.SubprocessError):
-                app.clone(self.binding)
-            self.assertEqual(set(os.listdir(tempfile.gettempdir())) - before, set())
+    def test_clone_refuses_a_repository_that_would_replace_niwa_state(self):
+        app, _ = self.origin({".niwa/x": "tracked\n", "VERSION": "1\n"})
+        root = Path(tempfile.mkdtemp())
+        (root / ".niwa").mkdir()
+        (root / ".niwa" / "state").write_text("keep")
+        with self.assertRaises(ValueError):
+            app.clone(self.binding, root)
+        self.assertEqual(sorted(os.listdir(root)), [".niwa"])
+        self.assertEqual(os.listdir(root / ".niwa"), ["state"])
 
     def test_cli_replies_never_contain_tokens(self):
         environ = dict(NIWA_GITHUB_APP_CLIENT_ID="client", NIWA_GITHUB_APP_KEY=str(self.key))
