@@ -1459,6 +1459,18 @@ its settings.  BODY has `package', `action', `rev' and `accepted'."
         (should (equal "connection-host-only" (plist-get result :code))))
       (should (eq 'draft-only (plist-get (plist-get (accepted) :outbox) :reply_permission))))))
 
+(niwa-deftest niwa-connections--browser-row-says-whether-the-connector-can-publish (:quiet t)
+  (niwa-connections-test--with-restricted-owner
+      (concat "{\"fields\":{" niwa-connections-test--allow-field "}}")
+    (let (configuration)
+      (cl-letf (((symbol-function 'niwa-connections--instance) (lambda (&rest _) t))
+                ((symbol-function 'niwa-connections--status) (lambda (&rest _) "Ready"))
+                ((symbol-function 'niwa-connections--current-configuration) (lambda (_) configuration)))
+        (setq configuration (json-parse-string "{\"ok\":true}"))
+        (should (eq :false (plist-get (aref (niwa-connections--browser-rows workspace) 0) :canPublish)))
+        (setq configuration (json-parse-string "{\"ok\":true,\"can_publish\":true}"))
+        (should (eq t (plist-get (aref (niwa-connections--browser-rows workspace) 0) :canPublish)))))))
+
 (niwa-deftest niwa-connections--workspace-owner-cannot-set-draft-pull-request-allow (:quiet t)
   (niwa-connections-test--with-restricted-owner
       (concat "{\"fields\":{" niwa-connections-test--allow-field "}}")

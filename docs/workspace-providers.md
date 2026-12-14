@@ -360,7 +360,9 @@ same `niwa-publication-approve` an owner's approval uses, as a standing grant
 Every check stays: the exact request hash, the checkout and binding generation,
 staleness, the thread's binding, the grant epoch, the bundle and one send. The
 setting is read when approving and again when sending, so switching back to
-`reviewed` stops an approved request that has not been sent. A request that
+`reviewed` stops an approved request that has not been sent. Narrowing shares
+the connection's grant epoch with replies, so it also invalidates replies staged
+but not yet sent. A request that
 Allow cannot approve stays pending for the owner. The publication review and
 the receipt show that it was sent under Allow.
 

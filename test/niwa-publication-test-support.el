@@ -36,7 +36,7 @@
            ,@body)
        (delete-directory ,var t))))
 
-(cl-defstruct niwa-pub-test-adapter workspace calls mode remote destination)
+(cl-defstruct niwa-pub-test-adapter workspace calls mode remote destination callback)
 
 (defun niwa-pub-test--publish-to-remote (adapter request callback)
   "Publish REQUEST for ADAPTER as a host must, then call CALLBACK.
@@ -94,6 +94,7 @@ In mode `sent' write ack evidence first, as a real adapter must."
                                            :head-sha (plist-get request :head-sha)))))
     ('git (niwa-pub-test--publish-to-remote adapter request callback))
     ('unknown (funcall callback 'unknown nil))
+    ('defer (setf (niwa-pub-test-adapter-callback adapter) callback))
     ('hang nil)))
 
 (provide 'niwa-publication-test-support)

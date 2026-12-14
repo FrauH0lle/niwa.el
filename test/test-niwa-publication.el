@@ -6,8 +6,10 @@
 
 ;;; Code:
 
+(require 'niwa-workspace)
 (require 'niwa-publication)
 (require 'niwa-publication-review)
+(require 'niwa-collaboration-publication)
 (require 'niwa-github-onboarding)
 (require 'niwa-connector)
 (require 'niwa-workspace-inbox)
@@ -429,6 +431,43 @@ Default wording applies, overridden by EXTRA."
         (should (= 2 (length (niwa-pub-test-adapter-calls adapter))))
         (should (equal (plist-get first :head-sha)
                        (plist-get (car (niwa-pub-test-adapter-calls adapter)) :expected-remote-head)))))))
+
+(niwa-deftest niwa-publication-stage/allow-failure-after-sending-reaches-the-owner
+  (:quiet t)
+  (niwa-pub-test--with 'defer
+    (niwa-pub-test--set-publish workspace connection 'allow)
+    (let* ((record (niwa-pub-test--stage workspace connection dir))
+           (key (concat "publication:" (plist-get record :id)))
+           (notice (lambda () (cl-find key (niwa-workspace-outbox-notices workspace)
+                                       :key (lambda (n) (plist-get n :key)) :test #'equal))))
+      (should (eq 'publishing (plist-get record :status)))
+      (should-not (funcall notice))
+      ;; The publisher refuses later, with nobody watching the request.
+      (funcall (niwa-pub-test-adapter-callback adapter) 'refused '(:reason "not allowed"))
+      (should (eq 'refused (niwa-pub-test--status workspace record)))
+      (should (string-match-p "approved under Allow is refused" (plist-get (funcall notice) :text)))
+      ;; The browser list marks it as sent under Allow.
+      (should (eq t (plist-get (seq-find (lambda (item) (equal (plist-get record :id) (plist-get item :id)))
+                                         (plist-get (niwa-collaboration-publication--list-frame workspace) :items))
+                               :standing))))))
+
+(niwa-deftest niwa-publication-settings/acceptance-prompt-discloses-draft-pull-request-allow
+  (:quiet t)
+  (niwa-pub-test--with 'sent
+    (let ((allowed (copy-tree (niwa-workspace-inbox-connection-settings workspace connection))) prompt)
+      (setf (plist-get allowed :outbox) (plist-put (plist-get allowed :outbox) :publish_permission 'allow))
+      (niwa-workspace-inbox-write-settings workspace connection allowed)
+      (cl-letf (((symbol-function 'niwa-workspace-current) (lambda () workspace))
+                ((symbol-function 'completing-read) (lambda (&rest _) connection))
+                ((symbol-function 'yes-or-no-p) (lambda (text) (setq prompt text) t)))
+        (call-interactively #'niwa-workspace-inbox-accept-pending-settings))
+      (should (string-match-p "draft pull requests without asking you" prompt))
+      (should (string-match-p "Niwa never merges" prompt))
+      (should (niwa-workspace-inbox-publish-allowed-p
+               (niwa-workspace-inbox-connection-settings workspace connection)))
+      (should-not (string-match-p "draft pull requests"
+                                  (niwa-workspace-inbox-settings-disclosure
+                                   (niwa-workspace-inbox-connection-settings workspace "other")))))))
 
 (niwa-deftest niwa-publication-stage/reviewed-waits-for-the-owner
   (:quiet t)

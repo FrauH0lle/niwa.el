@@ -66,7 +66,8 @@ Nothing reaches GitHub until you approve it, unless you set a connection's
   draft pull requests on that connection without asking each time. Replies still
   follow **Reply permission**. Each draft is still checked against the exact
   request, and the list and receipt show it was sent under Allow. Switching back
-  to Reviewed stops any not yet sent.
+  to Reviewed stops any not yet sent, and also any reply not yet sent. The
+  setting appears only for a connection that can publish.
 
 ## Share and unshare
 

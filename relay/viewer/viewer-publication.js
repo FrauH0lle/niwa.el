@@ -167,7 +167,7 @@
         const text = el('div', '');
         text.append(el('div', 'lobby-name', item.title || item.branch),
                     el('div', 'lobby-meta', reply ? `Public reply · ${item.connection} · ${item.threadId} · ${item.status}`
-                      : `${item.repository} · ${item.branch} · ${item.status}`));
+                      : `${item.repository} · ${item.branch} · ${item.status}${item.standing ? ' · under Allow' : ''}`));
         row.append(text);
         button(row, item.open ? (reply ? 'Review draft reply' : 'Review draft PR') : 'View details', 'btn',
                () => post({t: 'publication-view', id: item.id}));

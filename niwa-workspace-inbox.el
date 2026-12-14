@@ -681,6 +681,14 @@ this Emacs.  Anything it can read may appear in a reply.  Replies post only
 as the connection's Outbox settings allow."
   "Disclosure shown when the owner accepts Inbox settings.")
 
+(defun niwa-workspace-inbox-settings-disclosure (settings)
+  "Explain the consequences of accepting SETTINGS, wherever the owner accepts them."
+  (concat niwa-workspace-inbox-disclosure
+          (when (niwa-workspace-inbox-publish-allowed-p settings)
+            "\n\nSessions can open and update draft pull requests without asking you each time. Niwa never merges.")
+          (when (plist-get (plist-get settings :inbox) :semantic)
+            "\n\nThe fast model receives the semantic criterion and event facts, including private text.")))
+
 (defun niwa-workspace-inbox-connection-settings (workspace connection)
   "Return the active settings for CONNECTION in WORKSPACE, or nil.
 Fails closed: absent settings mean no rules and `draft-only' at the Outbox."
@@ -850,8 +858,8 @@ intentionally excludes (see
       (niwa-diagnostic-warning
        (niwa-diagnostic-scope workspace) 'niwa
        (or (plist-get keys :reason)
-          (format "Connection %s: reply permission would widen. %s To accept, run M-x niwa-workspace-inbox-accept-pending-settings"
-                  connection niwa-workspace-inbox-disclosure))
+          (format "Connection %s: permissions would widen. %s To accept, run M-x niwa-workspace-inbox-accept-pending-settings"
+                  connection (niwa-workspace-inbox-settings-disclosure settings)))
        :warning))
     entry))
 
@@ -869,8 +877,8 @@ Acceptance preserves explicit overrides and never promotes old drafts."
      (let* ((connection (completing-read "Accept Inbox settings for connection: " names nil t))
             (pending (niwa-workspace-inbox-pending-settings workspace connection)))
        (unless pending (user-error "Connection %s no longer has pending settings" connection))
-       (unless (yes-or-no-p (format "%s\n\nAccept wider reply permissions for %s? "
-                                    niwa-workspace-inbox-disclosure connection))
+       (unless (yes-or-no-p (format "%s\n\nAccept wider permissions for %s? "
+                                    (niwa-workspace-inbox-settings-disclosure pending) connection))
          (user-error "Inbox settings not accepted"))
        (unless (equal pending (niwa-workspace-inbox-pending-settings workspace connection))
          (user-error "Pending Inbox settings changed; run the command again"))

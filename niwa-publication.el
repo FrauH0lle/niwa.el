@@ -275,10 +275,14 @@ pending for the owner.  It goes through `niwa-publication-approve' and
                               :warning)
                              'unknown))))
         (unless (memq status '(published publishing))
-          (niwa-workspace-outbox-notify-owner
-           workspace (concat "publication:" id)
-           (format "A draft pull request approved under Allow is %s (M-x niwa-publication-review)" status))))
+          (niwa-publication--standing-failed workspace id status)))
       t)))
+
+(defun niwa-publication--standing-failed (workspace id status)
+  "Tell WORKSPACE's owner once that ID, approved under Allow, ended as STATUS."
+  (niwa-workspace-outbox-notify-owner
+   workspace (concat "publication:" id)
+   (format "A draft pull request approved under Allow is %s (M-x niwa-publication-review)" status)))
 
 (defun niwa-publication-reject (workspace id)
   "Reject publication ID in WORKSPACE.  Records the decision; sends nothing."
@@ -364,7 +368,11 @@ and the approval stays usable.  Any other blocker ends the request."
                                                                       (format "pr:%s" (plist-get result :remote-id)))))
                     (plist-put r :reason (plist-get result :reason)))
                   :status (cond (sent 'published) ((memq outcome '(refused gone)) outcome) (t 'unknown)))))
-    (when sent (niwa-publication--announce workspace (niwa-publication-find workspace id)))))
+    (let ((settled (niwa-publication-find workspace id)))
+      (cond (sent (niwa-publication--announce workspace settled))
+            ;; Nobody is waiting on a standing grant, so a failure must reach the owner.
+            ((plist-get (plist-get settled :approver) :standing)
+             (niwa-publication--standing-failed workspace id (plist-get settled :status)))))))
 
 (defun niwa-publication-receipt-text (record)
   "Return a one-line receipt for published RECORD."

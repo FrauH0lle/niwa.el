@@ -401,11 +401,7 @@ REV may be `absent' when creating a new connection."
 
 (defun niwa-connections--disclosure (effective)
   "Explain the consequences of accepting EFFECTIVE settings."
-  (concat niwa-workspace-inbox-disclosure
-          (when (niwa-workspace-inbox-publish-allowed-p effective)
-            "\n\nSessions can open and update draft pull requests without asking you each time. Niwa never merges.")
-          (when (plist-get (plist-get effective :inbox) :semantic)
-            "\n\nThe fast model receives the semantic criterion and event facts, including private text.")))
+  (niwa-workspace-inbox-settings-disclosure effective))
 
 (defun niwa-connections--save (workspace connection config effective &optional review rev)
   "Save owner CONFIG and accept EFFECTIVE settings for CONNECTION in WORKSPACE.
@@ -680,6 +676,7 @@ With RESTRICTED, project them for a workspace owner without host authority."
                   (append
                    (list :name name :rev rev :connector (niwa-connector-package-name package)
                          :version (niwa-connector-package-version package) :enabled (if enabled t :false)
+                         :canPublish (if (and result (eq t (gethash "can_publish" result))) t :false)
                          :status (if enabled (niwa-connections--status workspace name) "Paused")
                          :values (gethash "values" config)
                          :inbox (niwa-connections--object (gethash "inbox" description))

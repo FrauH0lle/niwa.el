@@ -79,6 +79,8 @@ Fail closed while the invitation module is unavailable."
                           (list :id (plist-get r :id) :kind "pr" :status (symbol-name (plist-get r :status))
                                 :repository (plist-get r :repository) :branch (plist-get r :branch)
                                 :title (plist-get r :title)
+                                :standing (niwa-collaboration-publication--flag
+                                           (plist-get (plist-get r :approver) :standing))
                                 :open (niwa-collaboration-publication--flag
                                        (memq (plist-get r :status) '(pending approved)))))
                         (take niwa-collaboration-publication--listed (niwa-publication-list workspace)))

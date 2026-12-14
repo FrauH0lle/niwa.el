@@ -108,6 +108,8 @@ const exact = {id: 'p1', status: 'pending', title: 'Add version', repository: 'o
   byText(body, 'Approve and open draft PR').dispatch('click');
   view.reply({t: 'publication-decision', reqId: 1, ok: true, status: 'publishing'});
   assert.match(notices[0], /waiting for confirmation/i);
+  view.frame({items: [{...item, standing: true}]});
+  assert.ok(textOf(container).includes('under Allow'));
   for (const status of ['publishing', 'unknown', 'published']) {
     view.frame({items: [{...item, open: false, status}]});
     assert.ok(textOf(container).includes(status));
