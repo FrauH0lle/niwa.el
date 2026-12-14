@@ -1471,6 +1471,24 @@ its settings.  BODY has `package', `action', `rev' and `accepted'."
         (setq configuration (json-parse-string "{\"ok\":true,\"can_publish\":true}"))
         (should (eq t (plist-get (aref (niwa-connections--browser-rows workspace) 0) :canPublish)))))))
 
+(niwa-deftest niwa-connections--workspace-owner-cannot-admit-while-draft-pull-requests-publish (:quiet t)
+  (niwa-connections-test--with-restricted-owner
+      (concat "{\"fields\":{" niwa-connections-test--allow-field "}}")
+    (let* ((allowed (json-parse-string "{\"outbox\":{\"publish_permission\":\"allow\"}}"))
+           (edited (copy-hash-table config)))
+      (puthash "values" allowed edited)
+      (niwa-connections--write workspace "repo" edited)
+      (niwa-workspace-inbox-commit-settings workspace "repo" (niwa-connections--effective package description allowed))
+      (should (niwa-workspace-inbox-publish-allowed-p (accepted)))
+      ;; An admission change would widen who drives automatic pull requests.
+      (let* ((values (json-parse-string "{\"outbox\":{\"publish_permission\":\"allow\"},\"allow\":[424242]}"))
+             (result (action "save" :rev (rev) :values values)))
+        (should (equal "connection-host-only" (plist-get result :code)))
+        (should (string-match-p "draft pull requests publish without approval" (plist-get result :message)))
+        (should-not (plist-get result :accept)))
+      (should-not (seq-contains-p (gethash "allow" (json-parse-string (plist-get (accepted) :provider-values)) [])
+                                  424242)))))
+
 (niwa-deftest niwa-connections--workspace-owner-cannot-set-draft-pull-request-allow (:quiet t)
   (niwa-connections-test--with-restricted-owner
       (concat "{\"fields\":{" niwa-connections-test--allow-field "}}")

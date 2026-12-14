@@ -451,6 +451,29 @@ Default wording applies, overridden by EXTRA."
                                          (plist-get (niwa-collaboration-publication--list-frame workspace) :items))
                                :standing))))))
 
+(niwa-deftest niwa-publication-settings/first-write-of-allow-waits-for-acceptance
+  (:quiet t)
+  (niwa-pub-test--with 'sent
+    (let ((settings (copy-tree (niwa-workspace-inbox-connection-settings workspace connection))))
+      (setf (plist-get settings :outbox) (plist-put (plist-get settings :outbox) :publish_permission 'allow))
+      (should-not (niwa-workspace-inbox-connection-settings workspace "fresh"))
+      (niwa-workspace-inbox-write-settings workspace "fresh" settings)
+      (should-not (niwa-workspace-inbox-publish-allowed-p
+                   (niwa-workspace-inbox-connection-settings workspace "fresh")))
+      (should (niwa-workspace-inbox-publish-allowed-p
+               (niwa-workspace-inbox-pending-settings workspace "fresh"))))))
+
+(niwa-deftest niwa-publication-settings/disclosure-says-when-allow-is-turned-on
+  (:quiet t)
+  (let ((reviewed '(:outbox (:reply_permission allow)))
+        (allowed '(:outbox (:reply_permission allow :publish_permission allow))))
+    (should (string-match-p "Turns on: sessions can open and update draft pull requests"
+                            (niwa-workspace-inbox-settings-disclosure allowed reviewed)))
+    (should (string-match-p "Turns on:" (niwa-workspace-inbox-settings-disclosure allowed)))
+    (should (string-match-p "\n\nSessions can open and update draft pull requests"
+                            (niwa-workspace-inbox-settings-disclosure allowed allowed)))
+    (should-not (string-match-p "draft pull requests" (niwa-workspace-inbox-settings-disclosure reviewed allowed)))))
+
 (niwa-deftest niwa-publication-settings/acceptance-prompt-discloses-draft-pull-request-allow
   (:quiet t)
   (niwa-pub-test--with 'sent
@@ -461,7 +484,7 @@ Default wording applies, overridden by EXTRA."
                 ((symbol-function 'completing-read) (lambda (&rest _) connection))
                 ((symbol-function 'yes-or-no-p) (lambda (text) (setq prompt text) t)))
         (call-interactively #'niwa-workspace-inbox-accept-pending-settings))
-      (should (string-match-p "draft pull requests without asking you" prompt))
+      (should (string-match-p "Turns on: sessions can open and update draft pull requests without asking you" prompt))
       (should (string-match-p "Niwa never merges" prompt))
       (should (niwa-workspace-inbox-publish-allowed-p
                (niwa-workspace-inbox-connection-settings workspace connection)))

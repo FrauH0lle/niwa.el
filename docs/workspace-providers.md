@@ -362,9 +362,11 @@ staleness, the thread's binding, the grant epoch, the bundle and one send. The
 setting is read when approving and again when sending, so switching back to
 `reviewed` stops an approved request that has not been sent. Narrowing shares
 the connection's grant epoch with replies, so it also invalidates replies staged
-but not yet sent. A request that
-Allow cannot approve stays pending for the owner. The publication review and
-the receipt show that it was sent under Allow.
+but not yet sent. Switching back to `reviewed` does not stop a draft pull
+request whose push has already started. While `allow` is on, only the host owner
+can change who is admitted. A request that Allow cannot approve stays pending
+for the owner. The publication review and the receipt show that it was sent
+under Allow.
 
 #### Where GitHub credentials are trusted
 

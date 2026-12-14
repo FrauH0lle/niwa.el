@@ -399,9 +399,9 @@ REV may be `absent' when creating a new connection."
   "Return non-nil if EFFECTIVE needs acceptance against OLD."
   (not (or (equal effective old) (niwa-connections--narrowing-p old effective))))
 
-(defun niwa-connections--disclosure (effective)
-  "Explain the consequences of accepting EFFECTIVE settings."
-  (niwa-workspace-inbox-settings-disclosure effective))
+(defun niwa-connections--disclosure (effective &optional old)
+  "Explain the consequences of accepting EFFECTIVE settings over the accepted OLD."
+  (niwa-workspace-inbox-settings-disclosure effective old))
 
 (defun niwa-connections--save (workspace connection config effective &optional review rev)
   "Save owner CONFIG and accept EFFECTIVE settings for CONNECTION in WORKSPACE.
@@ -413,7 +413,7 @@ REV, if provided, must still match at the file replacement."
     (if review (funcall review old effective)
       (when (and (niwa-connections--review-p old effective)
                  (not (niwa-connections--guidance-only-p old effective))
-                 (not (yes-or-no-p (concat (niwa-connections--disclosure effective) "\n\nSave this connection? "))))
+                 (not (yes-or-no-p (concat (niwa-connections--disclosure effective old) "\n\nSave this connection? "))))
         (user-error "Connection settings were not accepted")))
     (niwa-workspace-writer-require workspace)
     (niwa-connections--write workspace connection config rev)
@@ -775,13 +775,16 @@ saving admission fields of an existing connection."
                                          (niwa-connections--effective package description values))
                                 saved)))
         (when (and restricted (equal action "save")
-                   (not (and (hash-table-p values)
-                             (not (niwa-connections--review-p old saved))
-                             (niwa-connections--admission-only-p
-                              description (niwa-connections--object (gethash "values" config)) values))))
+                   (or (niwa-workspace-inbox-publish-allowed-p old)
+                       (not (and (hash-table-p values)
+                                 (not (niwa-connections--review-p old saved))
+                                 (niwa-connections--admission-only-p
+                                  description (niwa-connections--object (gethash "values" config)) values)))))
           (throw 'connection-result
                  (list :ok :json-false :code "connection-host-only"
-                       :message "A workspace owner can change only who may start tasks, and not while the host's settings await review.")))
+                       :message (if (niwa-workspace-inbox-publish-allowed-p old)
+                                    "Only the host owner can change who is admitted while draft pull requests publish without approval."
+                                  "A workspace owner can change only who may start tasks, and not while the host's settings await review."))))
         ;; Check before the probe or activation can hand the credential over.
         (unless (member action '("keep" "pause" "resume"))
           (niwa-connections--check-destinations package description effective old))
@@ -810,7 +813,7 @@ saving admission fields of an existing connection."
                                                    (niwa-connections--guidance-only-p old proposed))))
                   (throw 'connection-result
                          (list :ok :json-false :accept
-                               (list :digest digest :disclosure (niwa-connections--disclosure proposed)
+                               (list :digest digest :disclosure (niwa-connections--disclosure proposed old)
                                      :changes (niwa-connections--changes description old proposed)))))))
             rev))
           (_ (user-error "Unknown connection action")))

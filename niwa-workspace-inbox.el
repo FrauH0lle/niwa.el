@@ -681,11 +681,14 @@ this Emacs.  Anything it can read may appear in a reply.  Replies post only
 as the connection's Outbox settings allow."
   "Disclosure shown when the owner accepts Inbox settings.")
 
-(defun niwa-workspace-inbox-settings-disclosure (settings)
-  "Explain the consequences of accepting SETTINGS, wherever the owner accepts them."
+(defun niwa-workspace-inbox-settings-disclosure (settings &optional current)
+  "Explain the consequences of accepting SETTINGS.
+CURRENT is the active settings; draft pull request Allow it lacks is marked new."
   (concat niwa-workspace-inbox-disclosure
           (when (niwa-workspace-inbox-publish-allowed-p settings)
-            "\n\nSessions can open and update draft pull requests without asking you each time. Niwa never merges.")
+            (concat "\n\n"
+                    (if (niwa-workspace-inbox-publish-allowed-p current) "Sessions" "Turns on: sessions")
+                    " can open and update draft pull requests without asking you each time. Niwa never merges."))
           (when (plist-get (plist-get settings :inbox) :semantic)
             "\n\nThe fast model receives the semantic criterion and event facts, including private text.")))
 
@@ -723,25 +726,27 @@ old wide name quietly dropped while reappearing, equally wide, under a
 new name) outside this check; nothing here is a security boundary against
 the owner's own settings file, only a safeguard against silently
 escalating a name they already reviewed.  Nil CURRENT (this connection's
-first-ever settings write) never widens: there is
-nothing active yet to widen away from."
-  (and current
-       (or
-        (and (niwa-workspace-inbox-publish-allowed-p settings)
-             (not (niwa-workspace-inbox-publish-allowed-p current)))
-        (let ((names (delete-dups
-                     (cons nil
-                           (mapcar (lambda (r) (plist-get r :name))
-                                   (plist-get (plist-get current :inbox) :start_rules))))))
-          (cl-some
-           (lambda (name)
-             (> (or (niwa-workspace-inbox--permission-rank
-                     (niwa-workspace-inbox--settings-effective-permission settings name))
-                    0)
-                (or (niwa-workspace-inbox--permission-rank
-                     (niwa-workspace-inbox--settings-effective-permission current name))
-                    0)))
-           names)))))
+first-ever settings write) never widens a reply permission, since there is
+nothing active yet to widen away from, but a first write of draft pull
+request Allow does: it never applies unaccepted."
+  (or (and (null current) (niwa-workspace-inbox-publish-allowed-p settings))
+      (and current
+         (or
+          (and (niwa-workspace-inbox-publish-allowed-p settings)
+               (not (niwa-workspace-inbox-publish-allowed-p current)))
+          (let ((names (delete-dups
+                       (cons nil
+                             (mapcar (lambda (r) (plist-get r :name))
+                                     (plist-get (plist-get current :inbox) :start_rules))))))
+            (cl-some
+             (lambda (name)
+               (> (or (niwa-workspace-inbox--permission-rank
+                       (niwa-workspace-inbox--settings-effective-permission settings name))
+                      0)
+                  (or (niwa-workspace-inbox--permission-rank
+                       (niwa-workspace-inbox--settings-effective-permission current name))
+                      0)))
+             names))))))
 
 (defun niwa-workspace-inbox-publish-allowed-p (settings)
   "Return non-nil when SETTINGS give draft pull requests a standing Allow.
@@ -859,7 +864,7 @@ intentionally excludes (see
        (niwa-diagnostic-scope workspace) 'niwa
        (or (plist-get keys :reason)
           (format "Connection %s: permissions would widen. %s To accept, run M-x niwa-workspace-inbox-accept-pending-settings"
-                  connection (niwa-workspace-inbox-settings-disclosure settings)))
+                  connection (niwa-workspace-inbox-settings-disclosure settings current)))
        :warning))
     entry))
 
@@ -878,7 +883,9 @@ Acceptance preserves explicit overrides and never promotes old drafts."
             (pending (niwa-workspace-inbox-pending-settings workspace connection)))
        (unless pending (user-error "Connection %s no longer has pending settings" connection))
        (unless (yes-or-no-p (format "%s\n\nAccept wider permissions for %s? "
-                                    (niwa-workspace-inbox-settings-disclosure pending) connection))
+                                    (niwa-workspace-inbox-settings-disclosure
+                                     pending (niwa-workspace-inbox-connection-settings workspace connection))
+                                    connection))
          (user-error "Inbox settings not accepted"))
        (unless (equal pending (niwa-workspace-inbox-pending-settings workspace connection))
          (user-error "Pending Inbox settings changed; run the command again"))
