@@ -8,8 +8,8 @@ import sys
 import tempfile
 from types import SimpleNamespace
 
-sys.path.insert(0, os.environ["NIWA_TEST_SIGNER"])
-sys.path.insert(0, str(Path(os.environ["NIWA_TEST_SIGNER"]).parent / "tests"))
+sys.path.insert(0, os.environ["NIWA_TEST_PUBLISH_HELPER"])
+sys.path.insert(0, str(Path(os.environ["NIWA_TEST_PUBLISH_HELPER"]).parent / "tests"))
 from main import GitHub
 from publish import publish
 from test_publish import Forge

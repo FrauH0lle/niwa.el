@@ -279,8 +279,8 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(reply(message, self.app, BINDING)["state"], "not_sent")
         self.assertEqual(self.forge.comments, [])
 
-    def test_connector_sends_replies_through_the_signer_when_its_own_token_is_read_only(self):
-        seen = self.root / "signer-input"
+    def test_connector_sends_replies_through_the_publish_helper_when_its_own_token_is_read_only(self):
+        seen = self.root / "helper-input"
         code = (f"import json,sys; m=json.load(sys.stdin); open({str(seen)!r}, 'w').write(json.dumps(m)); "
                 "print(json.dumps(dict(state='sent', remote_id='9', url='https://github.com/acme/widget/issues/7#c')))")
         github = SimpleNamespace(publisher=[sys.executable, "-c", code], remote=GitHub.remote)
@@ -294,19 +294,19 @@ class PublishTest(unittest.TestCase):
         with self.assertRaises(Rejected) as caught:
             GitHub.post(github, ("issue", "/repos/acme/widget/issues/7/comments"), "Hi")
         self.assertEqual((caught.exception.state, caught.exception.error), ("not_sent", "No credential"))
-        # The signer never writes discussions, so a read-only App still refuses them.
-        github = SimpleNamespace(app=True, writable=set(), publisher=["signer"], surfaces=dict(discussion=True),
+        # The publish helper never writes discussions, so a read-only App still refuses them.
+        github = SimpleNamespace(app=True, writable=set(), publisher=["publish"], surfaces=dict(discussion=True),
                                  parse_thread=lambda thread: ("discussion", 3))
         with self.assertRaises(Rejected):
             GitHub.target(github, "discussion:3")
 
-    def test_connector_forwards_to_the_signer_and_never_invents_success(self):
-        signer = lambda code: SimpleNamespace(publisher=[sys.executable, "-c", code])
+    def test_connector_forwards_to_the_publish_helper_and_never_invents_success(self):
+        helper = lambda code: SimpleNamespace(publisher=[sys.executable, "-c", code])
         echo = "import json,sys; m=json.load(sys.stdin); print(json.dumps(dict(state='sent', remote_id=m['send_id'])))"
-        self.assertEqual(GitHub.publish(signer(echo), dict(send_id="s")), dict(state="sent", remote_id="s"))
+        self.assertEqual(GitHub.publish(helper(echo), dict(send_id="s")), dict(state="sent", remote_id="s"))
         for broken in ("print('not json')", "import sys; sys.exit(3)", "print('{\"state\": \"maybe\"}')"):
-            self.assertEqual(GitHub.publish(signer(broken), {})["state"], "unknown", broken)
-        self.assertEqual(GitHub.publish(SimpleNamespace(publisher=["/nonexistent/signer"]), {})["state"], "unknown")
+            self.assertEqual(GitHub.publish(helper(broken), {})["state"], "unknown", broken)
+        self.assertEqual(GitHub.publish(SimpleNamespace(publisher=["/nonexistent/publish"]), {})["state"], "unknown")
 
 
 if __name__ == "__main__":

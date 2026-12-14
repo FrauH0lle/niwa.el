@@ -1,4 +1,4 @@
-"""Host-only draft pull request publisher. Run a trusted copy as the signer account, never in the task shell.
+"""Host-only draft pull request and reply publisher. Runs as Niwa's user, outside the task shell.
 
 Reads one `publish` message on stdin and prints the result fields for `publish_result`. NIWA_GITHUB_APP_CLIENT_ID,
 NIWA_GITHUB_APP_KEY and NIWA_GITHUB_BINDING (the owner-verified binding.json) come from the host environment. The

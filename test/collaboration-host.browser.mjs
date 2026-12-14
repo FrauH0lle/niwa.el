@@ -160,7 +160,7 @@ test('host publication is live; unshare closes inherited access but preserves a 
     host = spawn('emacs', ['-Q', '--batch', '-L', root, '-L', join(root, 'test'), ...deps, '--eval', fixture], {
       cwd: dir, env: {HOME: dir, TMPDIR: dir, PATH: process.env.PATH, LANG: 'C.UTF-8', TEST_RELAY: `ws://${address}`,
         TEST_CONNECTOR: join(root, 'test/fixtures/publication-connector'),
-        NIWA_TEST_SIGNER: join(root, 'connectors/github/connector'),
+        NIWA_TEST_PUBLISH_HELPER: join(root, 'connectors/github/connector'),
         NIWA_FAKE_LOG: join(dir, 'published'), NIWA_FAKE_REMOTE: join(dir, 'owner/repo.git')},
     });
     host.stderr.on('data', data => { logs += data; });

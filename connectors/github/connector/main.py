@@ -266,7 +266,7 @@ class GitHub:
             except NETWORK_ERRORS:
                 if not (self.surfaces["issue"] or self.surfaces["pr"]):
                     raise
-        # Publishing and approved replies go to a signer account; this process never holds a write credential.
+        # Publishing and approved replies go to the publish helper; this process itself only holds a read token.
         command = os.environ.get("NIWA_GITHUB_PUBLISH_COMMAND")
         self.publisher = json.loads(command) if command and self.app and not probe else None
         if self.publisher is not None and not (isinstance(self.publisher, list) and self.publisher
@@ -277,7 +277,7 @@ class GitHub:
         self.publish_to = (repo, repository["default_branch"]) if self.publisher else None
 
     def publish(self, message):
-        """Forward an approved publish message to the signer; its answer is the result."""
+        """Forward an approved publish message to the publish helper; its answer is the result."""
         try:
             done = subprocess.run(self.publisher, input=json.dumps(message), capture_output=True, text=True,
                                   timeout=900)
@@ -604,7 +604,7 @@ class GitHub:
         elif self.publisher:
             sent = self.publish(dict(type="reply", destination=API + destination, body=body))
             if sent["state"] != "sent":
-                raise Rejected(sent["state"], sent.get("error", "The signer did not post this reply"))
+                raise Rejected(sent["state"], sent.get("error", "The publish helper did not post this reply"))
             row = dict(id=sent["remote_id"], html_url=sent["url"])
         else:
             row, _, _ = self.http.call(destination, payload=dict(body=body), write=True)

@@ -350,10 +350,10 @@ Default wording applies, overridden by EXTRA."
     (niwa-pub-test--with-checkout dir
       (let* ((forge (make-temp-file "niwa-pub-remote-" t))
              (remote (file-name-concat forge "owner" "repo.git"))
-             (signer (expand-file-name "../../../connectors/github/connector" niwa-pub-test--connector-root))
+             (helper (expand-file-name "../../../connectors/github/connector" niwa-pub-test--connector-root))
              (log (make-temp-file "niwa-pub-log-"))
              (process-environment (append (list (concat "NIWA_FAKE_REMOTE=" remote)
-                                                (concat "NIWA_TEST_SIGNER=" signer)
+                                                (concat "NIWA_TEST_PUBLISH_HELPER=" helper)
                                                 (concat "NIWA_FAKE_LOG=" log))
                                           process-environment))
              (niwa-connector--instances (make-hash-table :test #'equal))
