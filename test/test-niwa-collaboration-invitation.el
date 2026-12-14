@@ -599,18 +599,70 @@ lists the published roots and `enabled' says whether the host is enrolled."
       (let ((plain (list :writable t)))
         (puthash 5 plain (plist-get room :guests))
         (setq niwa-collaboration-invitation-test--sent nil)
-        (niwa-collaboration--broadcast-store room '(:t "store-artifacts" :artifacts []))
+        (niwa-collaboration--broadcast-unbound room '(:t "store-artifacts" :artifacts []))
         (should (equal '(5) (mapcar #'cadr niwa-collaboration-invitation-test--sent)))
         (clrhash (plist-get room :guests))
         (puthash 5 plain (plist-get room :guests))
         (setq niwa-collaboration-invitation-test--sent nil)
-        (niwa-collaboration--broadcast-store room '(:t "store-artifacts" :artifacts []))
+        (niwa-collaboration--broadcast-unbound room '(:t "store-artifacts" :artifacts []))
         ;; Without a bound guest it is the ordinary room-wide broadcast.
         (should (and niwa-collaboration-invitation-test--sent
                      (cl-every #'zerop (mapcar #'cadr niwa-collaboration-invitation-test--sent)))))
       ;; A guest whose grant is gone is bound too; one with none is a primary guest.
       (should (niwa-collaboration--session-bound-p (list :invitation "i-gone-already")))
       (should-not (niwa-collaboration--session-bound-p (list :owner t :writable t))))))
+
+(niwa-deftest niwa-collaboration-invitation-session-bound-discussions
+  (:doc "sends a one-session guest only discussions on cards of its own session")
+  (niwa-collaboration-invitation-test--with-session
+    (let* ((id (car (niwa-collaboration-invitation-create
+                     :scope 'session :room room :tier 'full :label "Peter")))
+           (peter (niwa-collaboration-invitation-test--hello
+                   room (+ (ash 1 32) 3) (niwa-collaboration-invitation-link id)))
+           (public [(:text "secret review note")])
+           (discussed
+            (lambda (item)
+              (setq niwa-collaboration-invitation-test--sent nil)
+              (niwa-collaboration-discussions--publish "ws" item public)
+              (mapcar #'cadr (cl-remove-if-not
+                              (lambda (sent)
+                                (equal "discussions" (plist-get (nth 2 sent) :t)))
+                              niwa-collaboration-invitation-test--sent)))))
+      (puthash 3 peter (plist-get room :guests))
+      (puthash 5 (list :writable t) (plist-get room :guests))
+      (cl-letf (((symbol-function 'niwa-collaboration--workspace-rooms)
+                 (lambda (_workspace) (list room))))
+        ;; Another artifact's discussions reach the primary guest alone.
+        (should (equal '(5) (funcall discussed "artifact:other-sessions-artifact")))
+        ;; A card published in the session brings its own along.
+        (plist-put peter :agent-artifacts
+                   (list (list :id "card-1" :artifact "mine/index.html")))
+        (should (equal '(5) (funcall discussed "artifact:other-sessions-artifact")))
+        (should (member 3 (funcall discussed "artifact:mine")))))))
+
+(niwa-deftest niwa-collaboration-invitation-session-bound-card-discussion
+  (:doc "lets a one-session guest discuss a card of its session, and nothing else")
+  (niwa-collaboration-invitation-test--with-session
+    (let* ((id (car (niwa-collaboration-invitation-create
+                     :scope 'session :room room :tier 'full :label "Peter")))
+           (peter (niwa-collaboration-invitation-test--hello
+                   room (+ (ash 1 32) 3) (niwa-collaboration-invitation-link id)))
+           (card (list :id "card-1" :artifact "mine/index.html" :store "mine")))
+      (plist-put peter :agent-artifacts (list card))
+      (cl-letf (((symbol-function 'niwa-collaboration--room-workspace) (lambda (_) "ws"))
+                ((symbol-function 'niwa-artifact-store-id-p) (lambda (_) t))
+                ((symbol-function 'niwa-artifact-store-meta)
+                 (lambda (&rest _) '(:kind html :file "index.html")))
+                ((symbol-function 'niwa-artifact-store-primary-path)
+                 (lambda (_w store _m) (concat "/tmp/" store "/index.html")))
+                ((symbol-function 'file-exists-p) (lambda (_) t)))
+        (let ((item (niwa-collaboration-discussions--item room peter "card-1")))
+          (should (equal "mine" (plist-get item :store))))
+        ;; A store id, or a file other than the main one, stays refused.
+        (should-error (niwa-collaboration-discussions--item room peter "artifact:mine"))
+        (plist-put peter :agent-artifacts
+                   (list (list :id "card-2" :artifact "mine/other.html" :store "mine")))
+        (should-error (niwa-collaboration-discussions--item room peter "card-2"))))))
 
 (niwa-deftest niwa-collaboration-invitation-issuer-label
   (:doc "names the issuer in each row, which outlives the issuer's revocation")

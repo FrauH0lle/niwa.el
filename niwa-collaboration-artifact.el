@@ -450,15 +450,17 @@ by artifact.  The sender is answered once it is gone or was refused."
                (lobby (niwa-collaboration-lobby--find workspace)))
      (list lobby))))
 
-(defun niwa-collaboration--broadcast-store (room frame)
-  "Broadcast the store listing FRAME to ROOM's guests.
-A guest holding a grant to one session alone is skipped: it reaches
-no part of the workspace's artifact store, titles included."
+(defun niwa-collaboration--broadcast-unbound (room frame &optional admit)
+  "Broadcast workspace-wide FRAME to ROOM's guests, but not to bound ones.
+A guest holding a grant to one session alone reaches no part of the
+workspace beyond its session, so it is skipped unless ADMIT, called
+with the guest, is non-nil."
   (let ((guests (plist-get room :guests)))
     (if (and guests (cl-some #'niwa-collaboration--session-bound-p
                              (hash-table-values guests)))
         (maphash (lambda (peer guest)
-                   (unless (niwa-collaboration--session-bound-p guest)
+                   (when (or (not (niwa-collaboration--session-bound-p guest))
+                             (and admit (funcall admit guest)))
                      (niwa-collaboration--send-guarded room peer frame)))
                  guests)
       (niwa-collaboration--broadcast room frame))))
@@ -486,7 +488,7 @@ mutation can acknowledge.  Resolve rooms and read the store when publishing."
                          ;; The listing is read once, and only for a room a
                          ;; guest is in.
                          (when (> (hash-table-count (plist-get room :guests)) 0)
-                           (niwa-collaboration--broadcast-store
+                           (niwa-collaboration--broadcast-unbound
                             room (niwa-collaboration--store-frame
                                   room
                                   (or snapshot

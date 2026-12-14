@@ -54,8 +54,16 @@
                   "niwa-collaboration-artifact" (room guest id))
 (declare-function niwa-collaboration--store-read
                   "niwa-collaboration-artifact" (guest))
+(declare-function niwa-collaboration--store-target
+                  "niwa-collaboration-artifact" (workspace id))
+(declare-function niwa-collaboration--broadcast-unbound
+                  "niwa-collaboration-artifact" (room frame &optional admit))
 (declare-function niwa-collaboration--workspace-rooms
                   "niwa-collaboration-artifact" (workspace))
+
+;; `niwa-collaboration-history'
+(declare-function niwa-collaboration--history-artifacts
+                  "niwa-collaboration-history" (room))
 
 ;; `niwa-collaboration-artifact-history'
 (declare-function niwa-collaboration-artifact-history
@@ -385,10 +393,27 @@ The comment file of the earlier comment mechanism is removed on the way."
 
 (defun niwa-collaboration-discussions--publish (workspace item public)
   "Tell every guest of WORKSPACE that ITEM now has PUBLIC discussions.
-Discussions belong to the item, so every room and the lobby see them."
+Discussions belong to the item, so every room and the lobby see them,
+except that a guest bound to one session sees only those of the cards
+published in its own session."
   (let ((frame (list :t "discussions" :item item :discussions public)))
     (dolist (room (niwa-collaboration--workspace-rooms workspace))
-      (niwa-collaboration--broadcast room frame))))
+      (niwa-collaboration--broadcast-unbound
+       room frame
+       (lambda (guest)
+         (niwa-collaboration-discussions--own-card-p room guest item))))))
+
+(defun niwa-collaboration-discussions--own-card-p (room guest item)
+  "Return non-nil when a card published to GUEST in ROOM is on store ITEM.
+ITEM is a store id or \"artifact:STORE-ID\"."
+  (let ((store (string-remove-prefix "artifact:" item)))
+    (cl-some (lambda (record)
+               (when-let* ((name (plist-get record :artifact))
+                           (slash (string-search "/" name)))
+                 (equal store (substring name 0 slash))))
+             (append (plist-get room :records)
+                     (niwa-collaboration--history-artifacts room)
+                     (plist-get guest :agent-artifacts)))))
 
 
 ;;
@@ -413,9 +438,10 @@ conversation knows it; an HTML artifact's is \"artifact:STORE-ID\"."
       (unless (equal (niwa-collaboration--artifact-mime (plist-get record :artifact))
                      "text/html")
         (error "Only HTML artifacts, whiteboards and documents take discussions"))
+      ;; The card itself is the guest's to discuss; its artifact's main file
+      ;; is read as the store has it, not through the guest's store access.
       (unless (equal (plist-get record :artifact)
-                     (plist-get (niwa-collaboration--artifact-target
-                                 room guest (concat "artifact:" store))
+                     (plist-get (niwa-collaboration--store-target workspace store)
                                 :artifact))
         (error "Discussions are kept on an artifact's main file"))
       (list :kind "artifact" :store store :item (concat "artifact:" store)

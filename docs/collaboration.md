@@ -836,7 +836,10 @@ session" and "Invite to a shared artifact", which also work without a lobby.
 - A session grant reaches only that session: a guest holding it sees no lobby,
   sibling or successor link and no owner offers, and the host refuses
   `open-session`, `new-session` and `fork`, and every store frame: listing,
-  actions, and artifact reads or deletes by store ID. Its sheet row names the
+  actions, and artifact reads or deletes by store ID. The sidebar lists no
+  artifacts, even those attached to its session; a card published in its own
+  session opens and takes discussions, and only discussions on such cards reach
+  it. Its sheet row names the
   invitation that issued it, which stays after that invitation is revoked.
   It is kept in memory and ends when the session stops, is handed on,
   restarts or is shared again.
