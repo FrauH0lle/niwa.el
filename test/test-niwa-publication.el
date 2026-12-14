@@ -7,6 +7,7 @@
 ;;; Code:
 
 (require 'niwa-publication)
+(require 'niwa-publication-review)
 (require 'niwa-github-onboarding)
 (require 'niwa-connector)
 (require 'niwa-workspace-inbox)
@@ -399,6 +400,118 @@ Default wording applies, overridden by EXTRA."
                   ((symbol-function 'niwa-workspace-inbox-bind-publication) #'ignore))
           (niwa-publication-approve workspace (plist-get again :id) (plist-get again :request-hash) '(:invitation "inv2"))
           (should (eq 'published (niwa-publication-publish workspace (plist-get again :id)))))))))
+
+(defun niwa-pub-test--set-publish (workspace connection value)
+  "Commit VALUE (`allow' or nil) as CONNECTION's publish permission in WORKSPACE."
+  (let ((settings (copy-tree (niwa-workspace-inbox-connection-settings workspace connection))))
+    (setf (plist-get settings :outbox)
+          (append (cl-loop for (key val) on (plist-get settings :outbox) by #'cddr
+                           unless (eq key :publish_permission) append (list key val))
+                  (and value (list :publish_permission value))))
+    (niwa-workspace-inbox-commit-settings workspace connection settings)))
+
+(niwa-deftest niwa-publication-stage/allow-publishes-a-draft-and-its-update
+  (:quiet t)
+  (niwa-pub-test--with 'sent
+    (niwa-pub-test--set-publish workspace connection 'allow)
+    (let* ((first (niwa-pub-test--stage workspace connection dir))
+           (id (plist-get first :id)))
+      (should (eq 'published (plist-get first :status)))
+      (should (equal '(:standing allow) (plist-get first :approver)))
+      (should (= 1 (length (niwa-pub-test-adapter-calls adapter))))
+      (should (string-match-p "sent under Allow" (niwa-publication-receipt-text first)))
+      (should (plist-get (niwa-publication-view workspace id) :standing))
+      (should (string-match-p "under Allow" (niwa-publication-describe workspace id)))
+      (niwa-pub-test--commit dir "hello.py" "VERSION = 2\n" "review fix")
+      (let ((second (niwa-pub-test--stage workspace connection dir :update-of id :branch nil)))
+        (should (eq 'published (plist-get second :status)))
+        (should (equal '(:standing allow) (plist-get second :approver)))
+        (should (= 2 (length (niwa-pub-test-adapter-calls adapter))))
+        (should (equal (plist-get first :head-sha)
+                       (plist-get (car (niwa-pub-test-adapter-calls adapter)) :expected-remote-head)))))))
+
+(niwa-deftest niwa-publication-stage/reviewed-waits-for-the-owner
+  (:quiet t)
+  (niwa-pub-test--with 'sent
+    (let ((record (niwa-pub-test--stage workspace connection dir)))
+      (should (eq 'pending (plist-get record :status)))
+      (should-not (plist-get record :approver))
+      (should (null (niwa-pub-test-adapter-calls adapter)))
+      (should (cl-find (concat "publication:" (plist-get record :id)) (niwa-workspace-outbox-notices workspace)
+                       :key (lambda (n) (plist-get n :key)) :test #'equal)))))
+
+(niwa-deftest niwa-publication-publish/reviewed-again-stops-an-allow-approval
+  (:quiet t)
+  (niwa-pub-test--with 'sent
+    (cl-flet ((held-under-allow ()
+                (let ((record (niwa-pub-test--stage workspace connection dir)))
+                  (niwa-pub-test--set-publish workspace connection 'allow)
+                  (niwa-publication-approve workspace (plist-get record :id) (plist-get record :request-hash)
+                                            '(:standing allow))
+                  (niwa-workspace-outbox-unregister-adapter workspace connection adapter)
+                  (should (eq 'held (niwa-publication-publish workspace (plist-get record :id))))
+                  (plist-get record :id))))
+      ;; Narrowing advances the grant epoch.
+      (let ((id (held-under-allow)))
+        (niwa-pub-test--set-publish workspace connection nil)
+        (niwa-workspace-outbox-register-adapter workspace connection adapter)
+        (should (eq 'narrowed (niwa-publication-publish workspace id))))
+      ;; The setting alone also stops it, and no approval can start under `reviewed'.
+      (niwa-pub-test--set-publish workspace connection nil)
+      (let ((id (held-under-allow)))
+        (niwa-pub-test--set-publish workspace connection nil)
+        (niwa-publication--update workspace id
+                                  (lambda (r) (plist-put r :grant-epoch (niwa-workspace-inbox-grant-epoch workspace connection))))
+        (niwa-workspace-outbox-register-adapter workspace connection adapter)
+        (should (eq 'approver-revoked (niwa-publication-publish workspace id)))
+        (let ((record (niwa-publication-find workspace id)))
+          (should-error (niwa-publication-approve workspace id (plist-get record :request-hash) '(:standing allow))
+                        :type 'user-error)))
+      (should (null (niwa-pub-test-adapter-calls adapter))))))
+
+(niwa-deftest niwa-publication-publish/allow-still-refuses-a-rebound-checkout
+  (:quiet t)
+  (niwa-pub-test--with 'sent
+    (let ((generation "gen-1"))
+      (cl-letf (((symbol-function 'niwa-github-onboarding-target)
+                 (lambda (&rest _) (list :checkout "github-1" :bind-id generation :repository "owner/repo")))
+                ((symbol-function 'niwa-workspace-inbox-bind-publication) #'ignore))
+        ;; Rebound before the grant applies: the request stays with the owner.
+        (let ((record (niwa-pub-test--stage workspace connection dir)))
+          (niwa-pub-test--set-publish workspace connection 'allow)
+          (setq generation "gen-2")
+          (should-not (niwa-publication--approve-standing workspace (plist-get record :id)))
+          (should (eq 'pending (niwa-pub-test--status workspace record))))
+        ;; Rebound after the grant, before sending.
+        (niwa-pub-test--set-publish workspace connection nil)
+        (let ((record (niwa-pub-test--stage workspace connection dir)))
+          (niwa-pub-test--set-publish workspace connection 'allow)
+          (niwa-publication-approve workspace (plist-get record :id) (plist-get record :request-hash)
+                                    '(:standing allow))
+          (setq generation "gen-3")
+          (should (eq 'stale (niwa-publication-publish workspace (plist-get record :id)))))
+        (should (null (niwa-pub-test-adapter-calls adapter)))))))
+
+(niwa-deftest niwa-publication-settings/allow-widens-only-with-acceptance
+  (:quiet t)
+  (niwa-pub-test--with 'sent
+    (let ((epoch (niwa-workspace-inbox-grant-epoch workspace connection))
+          (allowed (copy-tree (niwa-workspace-inbox-connection-settings workspace connection))))
+      (setf (plist-get allowed :outbox) (plist-put (plist-get allowed :outbox) :publish_permission 'allow))
+      ;; Widening waits for the owner, like a wider reply permission.
+      (niwa-workspace-inbox-write-settings workspace connection allowed)
+      (should-not (niwa-workspace-inbox-publish-allowed-p
+                   (niwa-workspace-inbox-connection-settings workspace connection)))
+      (niwa-workspace-inbox-accept-pending-settings workspace connection)
+      (should (niwa-workspace-inbox-publish-allowed-p
+               (niwa-workspace-inbox-connection-settings workspace connection)))
+      (should (= epoch (niwa-workspace-inbox-grant-epoch workspace connection)))
+      ;; Narrowing applies at once and blocks anything approved before it.
+      (niwa-workspace-inbox-write-settings workspace connection (plist-put (copy-tree allowed) :outbox
+                                                                           (list :reply_permission 'allow)))
+      (should-not (niwa-workspace-inbox-publish-allowed-p
+                   (niwa-workspace-inbox-connection-settings workspace connection)))
+      (should (= (1+ epoch) (niwa-workspace-inbox-grant-epoch workspace connection))))))
 
 (defconst niwa-pub-test--connector-root
   (file-name-concat (file-name-directory (or load-file-name buffer-file-name))

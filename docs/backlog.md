@@ -58,13 +58,6 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   Today's onboarding is shaped by the GitHub pilot: one shared App, the
   playground repository and GitHub-only panels. That is acceptable for the
   pilot, but generalize it before a production release.
-- **An "Allow" level for draft pull requests.** Replies have a reply
-  permission (Draft only, Reviewed, Allow); draft PRs and their updates always
-  need the owner's approval of the exact diff and text. Add a standing Allow
-  level for draft PRs as well, set by the host owner per connection, so a task
-  can open and update a draft PR on its own. Niwa still never merges. Decide
-  whether Allow covers updates after review comments, and show sent drafts in
-  the same receipt the Outbox uses for replies.
 - **Browser onboarding: deferred decisions.** Agreed, built partly or not yet.
   - *Installation capabilities.* Show the bot, repository, verified user and
     read, reply and PR capabilities before starting, and offer a recheck for

@@ -22,7 +22,8 @@
                                   :head-sha :tree-sha :expected-remote-head :commits :stat :diff
                                   :diff-sha :tests :title :body :receipt :reason :announce-error)
                      append (list key (plist-get r key)))
-            (list :disclosure
+            (list :standing (and (plist-get (plist-get r :approver) :standing) t)
+                  :disclosure
                   (concat (if-let* ((number (plist-get r :expected-remote-id)))
                               (format "Approving pushes the commits to DRAFT pull request #%s.  Its title and description stay unchanged.  " number)
                             "Approving pushes the branch and opens a DRAFT pull request.  ")
@@ -39,6 +40,7 @@
                     (if (eq (plist-get v :status) 'unknown) " -- check the remote before trying again" "")
                     (if-let* ((receipt (plist-get v :receipt)))
                         (format " -- %s" (or (plist-get receipt :url) (plist-get receipt :thread-id))) "")
+                    (if (plist-get v :standing) " -- approved under Allow, not by a person" "")
                     (if-let* ((e (plist-get v :announce-error)))
                         (format " -- follow-up not set up: %s" e) ""))
             (plist-get v :repository) (plist-get v :branch)

@@ -291,6 +291,9 @@ acknowledging a pending copy.
   link can read the draft but cannot decide. A reply approval carries no pull
   request authority. For GitHub connected from the browser, the approved
   reply is posted by the plugin's publish helper with a token minted for that one reply.
+- Draft pull requests have their own setting, `outbox.publish_permission`; see
+  [Reviewed draft pull requests](#reviewed-draft-pull-requests). **Allow** for replies never
+  covers them.
 - After a confirmed send, workspace chat shows a one-line **Outbox** link
   instead of the reply text, without starting a model turn. In the browser,
   only an owner can open the exact send from that receipt; its text stays out
@@ -344,6 +347,22 @@ fast-forward from the published head, and needs its own approval. The review
 names the original PR number; the update's title and body are notes for the
 reviewer, not edits to the PR. Only the commits are pushed. Merging stays with
 a human.
+
+**Allow for draft pull requests.** `outbox.publish_permission` is `reviewed`
+(the default and the value for browser-onboarded GitHub connections) or
+`allow`. It is separate from the reply ceiling, covers only draft pull requests
+and their updates on that branch, and never allows a merge. Only the host owner
+can set it: it is not an admission field, so a workspace owner without host
+authority cannot save it, and widening it waits for the owner's acceptance like a
+wider reply permission. Under `allow`, staging approves the request through the
+same `niwa-publication-approve` an owner's approval uses, as a standing grant
+(`:approver` is `(:standing allow)`), not as a person, and then publishes it.
+Every check stays: the exact request hash, the checkout and binding generation,
+staleness, the thread's binding, the grant epoch, the bundle and one send. The
+setting is read when approving and again when sending, so switching back to
+`reviewed` stops an approved request that has not been sent. A request that
+Allow cannot approve stays pending for the owner. The publication review and
+the receipt show that it was sent under Allow.
 
 #### Where GitHub credentials are trusted
 

@@ -5,8 +5,12 @@
 ;; A dedicated, small path beside the reply Outbox for one outbound action:
 ;; opening a DRAFT pull request, then updating that same branch.  It reuses the
 ;; Outbox's adapter registry, writer claim, acknowledgement evidence and owner
-;; notices, but not its reply text or permission ladder: publication always
-;; needs the owner's explicit approval of the exact request.
+;; notices, but not its reply text or permission ladder: publication needs the
+;; owner's explicit approval of the exact request, unless the connection's
+;; `outbox.publish_permission' is `allow'.  Then staging approves through the
+;; same `niwa-publication-approve' as a standing grant (`:approver' is
+;; (:standing allow), not a person), and publishing rechecks that the setting
+;; still says `allow'.
 ;;
 ;;  stage    The responsible session's `StagePullRequest' call.  Host code
 ;;           derives destination, base and head commits, diff and an immutable
@@ -192,11 +196,13 @@ record whose branch this continues."
                     captured)))
       (setq record (plist-put record :request-hash (niwa-publication--hash record)))
       (niwa-publication--write workspace (cons record (niwa-publication-list workspace)))
-      (niwa-workspace-outbox-notify-owner
-       workspace (concat "publication:" id)
-       (format "Draft pull request awaiting review on %s: %s (M-x niwa-publication-review)"
-               (plist-get dest :repository) title))
-      record)))
+      (if (niwa-publication--approve-standing workspace id)
+          (niwa-publication-find workspace id)
+        (niwa-workspace-outbox-notify-owner
+         workspace (concat "publication:" id)
+         (format "Draft pull request awaiting review on %s: %s (M-x niwa-publication-review)"
+                 (plist-get dest :repository) title))
+        record))))
 
 ;;; Decide
 
@@ -207,24 +213,31 @@ record whose branch this continues."
     (and (equal (plist-get dest :repository) (plist-get record :repository))
          (equal (plist-get dest :base-branch) (plist-get record :base-branch)))))
 
-(defun niwa-publication--approver-valid-p (workspace approver)
+(defun niwa-publication--approver-valid-p (workspace approver connection)
   "Return non-nil if APPROVER still holds owner authority over WORKSPACE.
 APPROVER is nil for the Emacs or direct owner, whose authority is the
 workspace writer claim and the connection's grant epoch.  A browser owner
 reached through an invitation carries its id in `:invitation'; that must
 still exist and be at least owner tier for this workspace.  Fail closed when
-the invitation check is unavailable."
-  (or (null (plist-get approver :invitation))
-      (and (fboundp 'niwa-collaboration-invitation-valid-p)
+the invitation check is unavailable.  A standing grant, `(:standing allow)',
+holds only while CONNECTION's current settings still say `allow'."
+  (cond
+   ((plist-get approver :standing)
+    (niwa-workspace-inbox-publish-allowed-p
+     (condition-case nil (niwa-workspace-inbox-connection-settings workspace connection)
+       (error nil))))
+   ((null (plist-get approver :invitation)) t)
+   (t (and (fboundp 'niwa-collaboration-invitation-valid-p)
            (funcall 'niwa-collaboration-invitation-valid-p
                     (plist-get approver :invitation) 'owner (niwa-workspace-root workspace))
-           t)))
+           t))))
 
 (defun niwa-publication-approve (workspace id hash &optional approver)
   "Approve pending publication ID in WORKSPACE if HASH is its current request hash.
 APPROVER identifies the approving browser owner as (:invitation ID), or is nil
-for the Emacs or direct owner.  Publishing rechecks it, so revoking that
-invitation cancels the approval."
+for the Emacs or direct owner, or is (:standing allow) for the connection's
+standing grant.  Publishing rechecks it, so revoking that invitation or
+setting the connection back to `reviewed' cancels the approval."
   (let ((record (or (niwa-publication-find workspace id) (user-error "Unknown publication %s" id))))
     (unless (eq 'pending (plist-get record :status))
       (user-error "Only a pending request can be approved; %s is %s" id (plist-get record :status)))
@@ -234,15 +247,38 @@ invitation cancels the approval."
     (unless (and (niwa-publication--destination-current-p workspace record)
                  (niwa-publication--target-current-p workspace record))
       (user-error "The publisher no longer matches the destination shown"))
-    (unless (niwa-publication--approver-valid-p workspace approver)
+    (unless (niwa-publication--approver-valid-p workspace approver (plist-get record :connection))
       (user-error "The approver no longer holds owner access"))
     (niwa-publication--update
      workspace id
      (lambda (r) (plist-put (plist-put (plist-put (plist-put r :status 'approved) :approved-at (float-time))
-                                       :approver (and (plist-get approver :invitation)
-                                                      (list :invitation (plist-get approver :invitation))))
+                                       :approver (cond ((plist-get approver :invitation)
+                                                        (list :invitation (plist-get approver :invitation)))
+                                                       ((plist-get approver :standing) '(:standing allow))))
                             :grant-epoch (niwa-workspace-inbox-grant-epoch
                                           workspace (plist-get r :connection)))))))
+
+(defun niwa-publication--approve-standing (workspace id)
+  "Approve and publish ID in WORKSPACE under the connection's standing Allow.
+Return non-nil if it was approved.  Anything that stops it leaves the request
+pending for the owner.  It goes through `niwa-publication-approve' and
+`niwa-publication-publish', so every check of an owner's approval applies."
+  (let ((record (niwa-publication-find workspace id)))
+    (when (condition-case nil
+              (progn (niwa-publication-approve workspace id (plist-get record :request-hash) '(:standing allow))
+                     t)
+            (user-error nil))
+      (let ((status (condition-case err (niwa-publication-publish workspace id)
+                      (error (niwa-diagnostic-warning
+                              (niwa-diagnostic-scope workspace) 'niwa
+                              (format "Draft pull request %s was not confirmed: %s" id (error-message-string err))
+                              :warning)
+                             'unknown))))
+        (unless (memq status '(published publishing))
+          (niwa-workspace-outbox-notify-owner
+           workspace (concat "publication:" id)
+           (format "A draft pull request approved under Allow is %s (M-x niwa-publication-review)" status))))
+      t)))
 
 (defun niwa-publication-reject (workspace id)
   "Reject publication ID in WORKSPACE.  Records the decision; sends nothing."
@@ -265,7 +301,7 @@ invitation cancels the approval."
      ((not (and (equal (plist-get binding :session) (plist-get record :session-id))
                 (eql (plist-get binding :epoch) (plist-get record :thread-epoch))))
       'revoked)
-     ((not (niwa-publication--approver-valid-p workspace (plist-get record :approver)))
+     ((not (niwa-publication--approver-valid-p workspace (plist-get record :approver) connection))
       'approver-revoked)
      ((not (and (niwa-publication--destination-current-p workspace record)
                 (niwa-publication--target-current-p workspace record)
@@ -333,10 +369,11 @@ and the approval stays usable.  Any other blocker ends the request."
 (defun niwa-publication-receipt-text (record)
   "Return a one-line receipt for published RECORD."
   (let ((receipt (plist-get record :receipt)))
-    (format "Draft pull request %s on %s: branch %s at %s"
+    (format "Draft pull request %s on %s: branch %s at %s%s"
             (or (plist-get receipt :url) (plist-get receipt :remote-id))
             (plist-get record :repository) (plist-get record :branch)
-            (substring (plist-get record :head-sha) 0 12))))
+            (substring (plist-get record :head-sha) 0 12)
+            (if (plist-get (plist-get record :approver) :standing) " (sent under Allow)" ""))))
 
 (defun niwa-publication--announce (workspace record)
   "Notify WORKSPACE's owner, bind the PR thread and run the hook for RECORD.

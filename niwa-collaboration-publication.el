@@ -116,6 +116,7 @@ Fail closed while the invitation module is unavailable."
                                       :threadId (plist-get receipt :thread-id)))
           :reason (and (plist-get v :reason) (format "%s" (plist-get v :reason)))
           :followUpFailed (niwa-collaboration-publication--flag (plist-get v :announce-error))
+          :standing (niwa-collaboration-publication--flag (plist-get v :standing))
           :disclosure (plist-get v :disclosure) :hash (plist-get v :hash)
           :open (niwa-collaboration-publication--flag (plist-get v :open)))))
 

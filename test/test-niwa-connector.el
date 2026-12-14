@@ -1459,6 +1459,15 @@ its settings.  BODY has `package', `action', `rev' and `accepted'."
         (should (equal "connection-host-only" (plist-get result :code))))
       (should (eq 'draft-only (plist-get (plist-get (accepted) :outbox) :reply_permission))))))
 
+(niwa-deftest niwa-connections--workspace-owner-cannot-set-draft-pull-request-allow (:quiet t)
+  (niwa-connections-test--with-restricted-owner
+      (concat "{\"fields\":{" niwa-connections-test--allow-field "}}")
+    ;; Allow for draft pull requests is not an admission field, so only the host can save it.
+    (let ((values (json-parse-string "{\"outbox\":{\"publish_permission\":\"allow\"}}")))
+      (should (equal "connection-host-only" (plist-get (action "save" :rev (rev) :values values) :code)))
+      (should-not (niwa-workspace-inbox-publish-allowed-p (accepted)))
+      (should-not (gethash "outbox" (gethash "values" (cdr (niwa-connections--snapshot workspace "repo"))))))))
+
 (niwa-deftest niwa-connections--workspace-owner-cannot-accept-a-package-upgrade (:quiet t)
   (niwa-connections-test--with-restricted-owner
       (concat "{\"fields\":{" niwa-connections-test--allow-field

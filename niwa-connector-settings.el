@@ -156,7 +156,9 @@ destination.  Settings made in Emacs are not limited."
   (let* ((provider (niwa-connections--provider-values
                     (niwa-connections--object (gethash "fields" description)) overrides))
          (outbox (niwa-connections--section "outbox" description overrides
-                                            '("reply_permission" "reply_guidance" "routing_reply")))
+                                            '("reply_permission" "reply_guidance" "routing_reply"
+                                              "publish_permission")))
+         (publish (gethash "publish_permission" outbox))
          (guidance (gethash "reply_guidance" outbox))
          (routing-reply (gethash "routing_reply" outbox))
          (inbox (niwa-connections--section
@@ -182,6 +184,8 @@ destination.  Settings made in Emacs are not limited."
       (error "Outbox reply guidance must be a string of up to 4000 characters"))
     (unless (or (null routing-reply) (and (stringp routing-reply) (<= (length routing-reply) 2000)))
       (error "Outbox routing reply must be a string of up to 2000 characters"))
+    (unless (member publish '(nil "reviewed" "allow"))
+      (error "Invalid draft pull request permission"))
     (unless (and (vectorp source-fields)
                  (cl-every (lambda (key) (and (stringp key) (gethash key provider))) source-fields))
       (error "Invalid connector source fields"))
@@ -190,6 +194,8 @@ destination.  Settings made in Emacs are not limited."
                                 (sort (append source-fields nil) #'string<)))
           :provider-values (json-serialize provider)
           :outbox (append (list :reply_permission (niwa-connections--permission (gethash "reply_permission" outbox)))
+                          ;; Absent means `reviewed', so only the wider value is stored.
+                          (when (equal publish "allow") (list :publish_permission 'allow))
                           (unless (or (null guidance) (string-blank-p guidance))
                             (list :reply_guidance guidance))
                           (unless (or (null routing-reply) (string-blank-p routing-reply))
@@ -265,6 +271,8 @@ malformed marker cannot silently disable the destination check."
               (plist-get (plist-get effective :outbox) :reply_guidance))
        (equal (plist-get (plist-get old :outbox) :routing_reply)
               (plist-get (plist-get effective :outbox) :routing_reply))
+       ;; A narrowing elsewhere must not carry a widening, such as a publish Allow.
+       (not (niwa-workspace-inbox--settings-widening-p old effective))
        (niwa-workspace-inbox--settings-narrowing-p old effective)))
 
 (defun niwa-connections--without-guidance (settings)
@@ -394,6 +402,8 @@ REV may be `absent' when creating a new connection."
 (defun niwa-connections--disclosure (effective)
   "Explain the consequences of accepting EFFECTIVE settings."
   (concat niwa-workspace-inbox-disclosure
+          (when (niwa-workspace-inbox-publish-allowed-p effective)
+            "\n\nSessions can open and update draft pull requests without asking you each time. Niwa never merges.")
           (when (plist-get (plist-get effective :inbox) :semantic)
             "\n\nThe fast model receives the semantic criterion and event facts, including private text.")))
 
@@ -516,6 +526,8 @@ Call DONE with the configured message, or display its summary in Emacs."
             (widget-insert "Optional: a \"semantic\" string or \"on_new_thread\": \"ask_router\".\n"))
           (when (equal key "outbox")
             (widget-insert "Optional: \"reply_guidance\", public reply guidance for sessions that stage replies.\n"))
+          (when (equal key "outbox")
+            (widget-insert "Optional: \"publish_permission\": \"reviewed\" (default) or \"allow\", which opens and updates draft pull requests without asking each time. Drafts only; Niwa never merges.\n"))
           (when-let* ((help (and field (gethash "help" field)))) (widget-insert help "\n"))
           (if (and field (eq t (gethash "secret" field)))
               (widget-insert "Read only by the connector. Never stored in Niwa.\n\n")

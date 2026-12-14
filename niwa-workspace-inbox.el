@@ -718,19 +718,27 @@ escalating a name they already reviewed.  Nil CURRENT (this connection's
 first-ever settings write) never widens: there is
 nothing active yet to widen away from."
   (and current
-       (let ((names (delete-dups
+       (or
+        (and (niwa-workspace-inbox-publish-allowed-p settings)
+             (not (niwa-workspace-inbox-publish-allowed-p current)))
+        (let ((names (delete-dups
                      (cons nil
                            (mapcar (lambda (r) (plist-get r :name))
                                    (plist-get (plist-get current :inbox) :start_rules))))))
-         (cl-some
-          (lambda (name)
-            (> (or (niwa-workspace-inbox--permission-rank
-                    (niwa-workspace-inbox--settings-effective-permission settings name))
-                   0)
-               (or (niwa-workspace-inbox--permission-rank
-                    (niwa-workspace-inbox--settings-effective-permission current name))
-                   0)))
-          names))))
+          (cl-some
+           (lambda (name)
+             (> (or (niwa-workspace-inbox--permission-rank
+                     (niwa-workspace-inbox--settings-effective-permission settings name))
+                    0)
+                (or (niwa-workspace-inbox--permission-rank
+                     (niwa-workspace-inbox--settings-effective-permission current name))
+                    0)))
+           names)))))
+
+(defun niwa-workspace-inbox-publish-allowed-p (settings)
+  "Return non-nil when SETTINGS give draft pull requests a standing Allow.
+The default, `reviewed', needs the owner's approval of each exact request."
+  (eq 'allow (plist-get (plist-get settings :outbox) :publish_permission)))
 
 (defun niwa-workspace-inbox-grant-epoch (workspace connection)
   "Return how many times CONNECTION's settings in WORKSPACE narrowed a permission.
@@ -746,18 +754,21 @@ when the owner later grants the same permission again."
   "Return non-nil when SETTINGS lowers an effective permission CURRENT grants.
 Rules in either revision are compared by name, a rule SETTINGS drops included."
   (and current
-       (cl-some
-        (lambda (name)
-          (< (or (niwa-workspace-inbox--permission-rank
-                  (niwa-workspace-inbox--settings-effective-permission settings name))
-                 0)
-             (or (niwa-workspace-inbox--permission-rank
-                  (niwa-workspace-inbox--settings-effective-permission current name))
-                 0)))
-        (delete-dups
-         (cons nil (mapcar (lambda (r) (plist-get r :name))
-                           (append (plist-get (plist-get current :inbox) :start_rules)
-                                   (plist-get (plist-get settings :inbox) :start_rules))))))))
+       (or
+        (and (niwa-workspace-inbox-publish-allowed-p current)
+             (not (niwa-workspace-inbox-publish-allowed-p settings)))
+        (cl-some
+         (lambda (name)
+           (< (or (niwa-workspace-inbox--permission-rank
+                   (niwa-workspace-inbox--settings-effective-permission settings name))
+                  0)
+              (or (niwa-workspace-inbox--permission-rank
+                   (niwa-workspace-inbox--settings-effective-permission current name))
+                  0)))
+         (delete-dups
+          (cons nil (mapcar (lambda (r) (plist-get r :name))
+                            (append (plist-get (plist-get current :inbox) :start_rules)
+                                    (plist-get (plist-get settings :inbox) :start_rules)))))))))
 
 (defun niwa-workspace-inbox-permits-p (permission needed)
   "Return non-nil when PERMISSION is at least as wide as NEEDED."

@@ -126,6 +126,7 @@
         form.append(el('h3', '', 'Receipt'), link);
       } else if (v.receipt) section(form, 'Receipt', v.receipt.url || v.receipt.threadId || v.receipt.remoteId);
       if (v.followUpFailed) form.append(el('p', 'sheet-note', 'Published, but review comments are not reaching the task.'));
+      if (v.standing) form.append(el('p', 'sheet-note', 'Approved under the connection’s standing Allow for draft pull requests, not by a person.'));
       section(form, 'Destination',
               `${v.repository}, branch ${v.branch} (${v.expectedRemoteHead
                 ? `update, fast-forward from ${v.expectedRemoteHead.slice(0, 12)}` : 'new branch'}), ` +

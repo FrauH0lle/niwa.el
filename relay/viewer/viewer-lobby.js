@@ -564,6 +564,10 @@
                 values.inbox || {}, section('inbox', 'on_new_thread'), [['start_task', 'Start task'], ['ask_router', 'Ask router']]);
           field({key: 'reply_permission', label: 'Reply permission', default: row.outbox?.reply_permission || 'draft_only'},
                 values.outbox || {}, section('outbox', 'reply_permission'), permissions);
+          field({key: 'publish_permission', label: 'Draft pull request permission',
+                 help: 'Reviewed asks you to approve each draft pull request. Allow opens and updates draft pull requests without asking. Drafts only; Niwa never merges.',
+                 default: row.outbox?.publish_permission || 'reviewed'},
+                values.outbox || {}, section('outbox', 'publish_permission'), [['reviewed', 'Reviewed'], ['allow', 'Allow']]);
           field({key: 'reply_guidance', label: 'Public reply guidance', type: 'text', default: row.outbox?.reply_guidance},
                 values.outbox || {}, section('outbox', 'reply_guidance'));
         }

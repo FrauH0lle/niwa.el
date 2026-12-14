@@ -52,7 +52,8 @@ version it used. A model that cannot take images gets only the list of shapes.
 
 ## Review before anything leaves
 
-Nothing reaches GitHub until you approve it.
+Nothing reaches GitHub until you approve it, unless you set a connection's
+**Draft pull request permission** to Allow (see below).
 
 - **Review draft PR** or **Review draft reply** shows the exact text, repository
   and changes. **Approve** publishes one draft pull request or one reply, and a
@@ -60,6 +61,12 @@ Nothing reaches GitHub until you approve it.
 - Only the host owner link can approve. Other links can read the proposal.
 - Review comments on the draft PR come back to the same task, which updates the
   same branch. You merge it yourself; Niwa never merges.
+- **Draft pull request permission** (host owner only, in the connection's
+  settings) is **Reviewed** by default. **Allow** lets a task open and update
+  draft pull requests on that connection without asking each time. Replies still
+  follow **Reply permission**. Each draft is still checked against the exact
+  request, and the list and receipt show it was sent under Allow. Switching back
+  to Reviewed stops any not yet sent.
 
 ## Share and unshare
 

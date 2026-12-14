@@ -3,7 +3,8 @@
 ;;; Commentary:
 
 ;; Lets the responsible session propose a draft pull request.  It only stages:
-;; the owner reviews and approves in Emacs, and a host publisher posts it.  The
+;; the owner reviews and approves in Emacs, and a host publisher posts it, unless
+;; the connection's `outbox.publish_permission' is `allow'.  The
 ;; destination, commits and diff come from host code and the connection; the
 ;; model supplies the branch name, wording and its own test report.
 
@@ -31,16 +32,20 @@
                         :tests (plist-get args :tests)))))
     (funcall callback
              (list :result (json-serialize
-                            (list :staged t :publication_id (plist-get record :id)
-                                  :status "awaiting owner review"
-                                  :message "Nothing is published until the owner approves this exact request."))))
+                            (if (eq 'pending (plist-get record :status))
+                                (list :staged t :publication_id (plist-get record :id)
+                                      :status "awaiting owner review"
+                                      :message "Nothing is published until the owner approves this exact request.")
+                              (list :staged t :publication_id (plist-get record :id)
+                                    :status (symbol-name (plist-get record :status))
+                                    :message "The owner allows draft pull requests on this connection, so this exact request was approved automatically. The status shows how far it got.")))))
     nil))
 
 (defun niwa-tool-stage-pr--register ()
   "Register the StagePullRequest tool."
   (niwa-define-tool
    :name "StagePullRequest"
-   :description "Propose a DRAFT pull request from your committed work for the owner to review. Commit first, check out the branch niwa/<name> in this checkout, run the tests on that commit, then call this. The tool never publishes: the owner reviews the exact diff and approves separately. To add review fixes to the same pull request, commit on the same branch and pass update_of with the earlier publication_id."
+   :description "Propose a DRAFT pull request from your committed work for the owner to review. Commit first, check out the branch niwa/<name> in this checkout, run the tests on that commit, then call this. The owner reviews the exact diff and approves separately, unless they allowed draft pull requests on this connection; the result says which applied. To add review fixes to the same pull request, commit on the same branch and pass update_of with the earlier publication_id."
    :handler #'niwa-tool-stage-pr--handle
    :async-p t
    :args ((connection string :required "The connection that delivered the task.")
