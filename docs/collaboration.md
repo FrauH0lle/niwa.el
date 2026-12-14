@@ -824,8 +824,11 @@ Trust writable guests with the deployment's access. Use separate containers,
 projects, state and accounts for independent users. Sign-in, stored keys and
 model defaults apply across the host, not just the current workspace. After
 enrollment, opening a workspace owner link directly does not grant host
-administration. Use the host owner path for connection setup and browser
-publication decisions. `M-x niwa-collaboration-host-stop` stops the host
+administration. A workspace owner can see, pause and resume the connections
+that already exist in their own workspace and change who may start tasks
+(the admission settings). Connecting or disconnecting GitHub accounts and
+repositories, adding or testing connections and anything that touches host
+credentials stay with the host owner, as do browser publication decisions. `M-x niwa-collaboration-host-stop` stops the host
 page without promoting workspace owners or erasing enrollment.
 
 The Account panel also shows subscription quotas to host owners: per Codex
@@ -880,8 +883,9 @@ in Sessions for review. On a configured host, **Connections** lists one row
 per connected GitHub repository, each with its own checkout, watching state,
 **Pause**/**Resume** and **Disconnect**. **Add repository** verifies another
 one; **Connect & check out** clones it into `github-<id>` beside the workspace
-files and never replaces anything there. Watching does not authorize a reply,
-branch push, draft PR, merge or CI dispatch.
+files and never replaces anything there. A workspace owner without host
+authority sees the rows and can only **Pause** or **Resume**. Watching does not
+authorize a reply, branch push, draft PR, merge or CI dispatch.
 
 A task or chat that a connection starts runs in that connection's checkout
 (tasks in a `.worktrees/<id>` worktree of it) and a follow-up waits while the

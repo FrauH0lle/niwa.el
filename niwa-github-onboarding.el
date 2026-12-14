@@ -236,7 +236,8 @@ managed, so a manual connection of the same name never matches."
   (funcall reply (list :ok :json-false :error message)))
 
 (defun niwa-github-onboarding--target (workspace frame)
-  "Return the binding record FRAME names in WORKSPACE.\nSignal when it is gone or replaced."
+  "Return the binding record FRAME names in WORKSPACE.
+Signal when it is gone or replaced."
   (let* ((id (plist-get frame :repository))
          (record (and (natnump id) (niwa-github-onboarding--read workspace id))))
     (unless record (user-error "That repository is no longer connected"))
@@ -620,22 +621,33 @@ registered worktree of the checkout."
 
 (defun niwa-github-onboarding-lobby-frame (lobby peer frame)
   "Handle a `github-onboarding' FRAME from PEER in LOBBY.
-Binding a GitHub App changes host-wide credentials, so it needs host authority."
+Binding a GitHub App changes host-wide credentials, so connecting, checking
+out and disconnecting need host authority.  An owner of this workspace without
+it may only see its repositories and pause or resume them."
   (when-let* ((guest (niwa-collaboration--guest lobby peer))
-              ((niwa-collaboration-host-authority-p lobby guest))
+              ((plist-get guest :owner))
               ((niwa-collaboration--owner-token-proved-p lobby peer frame))
               (token (nth 1 (niwa-collaboration--peer-credentials lobby peer)))
               (req (plist-get frame :reqId))
               ((niwa-collaboration--request-id-p req)))
-    (niwa-github-onboarding-act
-     (plist-get lobby :workspace) frame
-     (lambda (result)
-       ;; A helper call may finish after the guest leaves or the link rotates.
-       (when (and (eq guest (niwa-collaboration--guest lobby peer))
-                  (equal token (nth 1 (niwa-collaboration--peer-credentials lobby peer))))
-         (niwa-collaboration--send-guarded
-          lobby peer (append (list :t "github-onboarding" :reqId req :action (plist-get frame :action))
-                             result)))))))
+    (let* ((restricted (not (niwa-collaboration-host-authority-p lobby guest)))
+           (reply (lambda (result)
+                    ;; A helper call may finish after the guest leaves or the link rotates.
+                    (when (and (eq guest (niwa-collaboration--guest lobby peer))
+                               (equal token (nth 1 (niwa-collaboration--peer-credentials lobby peer))))
+                      (niwa-collaboration--send-guarded
+                       lobby peer (append (list :t "github-onboarding" :reqId req
+                                                :action (plist-get frame :action))
+                                          (if restricted
+                                              ;; The accounts and repositories GitHub offered belong to the host.
+                                              (append (cl-loop for (key value) on result by #'cddr
+                                                               unless (eq key :verified) append (list key value))
+                                                      (list :restricted t))
+                                            result)))))))
+      (if (and restricted (not (member (plist-get frame :action) '("status" "pause" "resume"))))
+          (niwa-github-onboarding--fail
+           reply "Only the host owner can connect, check out or disconnect repositories.")
+        (niwa-github-onboarding-act (plist-get lobby :workspace) frame reply)))))
 
 (provide 'niwa-github-onboarding)
 ;;; niwa-github-onboarding.el ends here

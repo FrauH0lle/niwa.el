@@ -91,7 +91,7 @@
     let shown = [];
     // The row menu open on a phone, kept open across pushed listings.
     let shownMenu = null;
-    let connectionsTab, connectionsPane, connectionList, sheet, editing, request;
+    let connectionsTab, connectionsPane, connectionList, addConnection, sheet, editing, request;
     // Installed connectors the host offers for a new connection.
     let connectors = [];
 
@@ -324,19 +324,20 @@
       connectionsPane.setAttribute('aria-labelledby', connectionsTab.id);
       connectionsPane.hidden = true;
       connectionList = el('ul', 'lobby-list');
-      const add = el('button', 'btn quiet', '+ Add connection');
-      add.type = 'button';
-      add.id = 'connection-add';
-      add.addEventListener('click', () => openAdd());
-      connectionsPane.append(...(connectionsHead ? [connectionsHead] : []), add, connectionList);
+      addConnection = el('button', 'btn quiet', '+ Add connection');
+      addConnection.type = 'button';
+      addConnection.id = 'connection-add';
+      addConnection.addEventListener('click', () => openAdd());
+      connectionsPane.append(...(connectionsHead ? [connectionsHead] : []), addConnection, connectionList);
       section.append(connectionsPane);
     }
 
     const changeText = changes => (changes || []).map(({label, from, to}) => `${label}: ${from} → ${to}`);
     const connectionTitle = row => row.create ? 'Add connection' : [row.name, row.connector, row.version].filter(Boolean).join(' · ');
-    function connections(rows, installed) {
+    function connections(rows, installed, restricted) {
       if (!connectionList || !state.owner || !Array.isArray(rows)) return;
       connectors = Array.isArray(installed) ? installed : [];
+      addConnection.hidden = Boolean(restricted);
       connectionsTab.textContent = rows.some(row => row.pending || row.error) ? 'Connections •' : 'Connections';
       showRows(connectionList, rows.map(row => ({...row, id: row.name})), row => {
         const item = el('li', 'lobby-row');
@@ -349,7 +350,8 @@
         return item;
       });
       if (!rows.length) {
-        connectionList.append(el('li', 'lobby-empty', connectors.length ? 'No connections yet.'
+        connectionList.append(el('li', 'lobby-empty', restricted ? 'No connections yet. The host owner adds them.'
+          : connectors.length ? 'No connections yet.'
           : 'No connections. The host admin must install a connector first.'));
       }
       if (sheet?.open && editing?.row.create) {
@@ -520,7 +522,8 @@
         const hint = [help, minimum != null && `At least ${minimum}.`].filter(Boolean).join(' ');
         if (hint) form.append(el('span', 'sheet-hint', hint));
       }
-      if (row.pending) {
+      // A workspace owner may only pause and change who may start tasks; the host owner reviews the rest.
+      if (row.pending && !row.restricted) {
         pending = el('fieldset');
         pending.append(el('legend', '', 'Unaccepted settings'), el('p', 'sheet-note', 'Current permissions are unchanged.'),
                        ...changeText(row.pending).map(text => el('p', 'sheet-note', text)));
@@ -533,35 +536,38 @@
         form.append(pending);
       }
       if (row.fields) {
-        row.fields.forEach(spec => field(spec, values, undefined, spec.choices?.map(value => [value, value])));
-        const permissions = [['draft_only', 'Draft only'], ['reviewed', 'Reviewed'], ['allow', 'Allow']];
-        const section = (name, key) => (value, reset) => {
-          const next = {...values[name]};
-          if (reset) delete next[key]; else next[key] = value;
-          if (Object.keys(next).length) values[name] = next; else delete values[name];
-        };
-        const inbox = {...row.inbox, ...values.inbox};
-        const matcher = object => Object.entries(object).map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join(' · ');
-        if (inbox.start_rules?.length) form.append(el('h3', 'sheet-title', 'Start rules'));
-        inbox.start_rules?.forEach((rule, i, rules) => field(
-          {key: 'reply_permission', label: rule.name, help: matcher(rule.when), default: 'inherit'}, rule,
-          value => section('inbox', 'start_rules')((values.inbox?.start_rules || rules)
-            .map((r, j) => i === j ? {...r, reply_permission: value} : r)), [['inherit', 'Inherit'], ...permissions], false));
-        for (const [key, label] of [['follow_up_when', 'Follow-ups'], ['close_when', 'Close'], ['notify_owner_when', 'Notify owner']]) {
-          if (inbox[key]) form.append(el('p', 'sheet-hint', `${label}: ${matcher(inbox[key])} (edit matchers in Emacs)`));
+        (row.restricted ? row.fields.filter(spec => spec.admission) : row.fields)
+          .forEach(spec => field(spec, values, undefined, spec.choices?.map(value => [value, value])));
+        if (!row.restricted) {
+          const permissions = [['draft_only', 'Draft only'], ['reviewed', 'Reviewed'], ['allow', 'Allow']];
+          const section = (name, key) => (value, reset) => {
+            const next = {...values[name]};
+            if (reset) delete next[key]; else next[key] = value;
+            if (Object.keys(next).length) values[name] = next; else delete values[name];
+          };
+          const inbox = {...row.inbox, ...values.inbox};
+          const matcher = object => Object.entries(object).map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join(' · ');
+          if (inbox.start_rules?.length) form.append(el('h3', 'sheet-title', 'Start rules'));
+          inbox.start_rules?.forEach((rule, i, rules) => field(
+            {key: 'reply_permission', label: rule.name, help: matcher(rule.when), default: 'inherit'}, rule,
+            value => section('inbox', 'start_rules')((values.inbox?.start_rules || rules)
+              .map((r, j) => i === j ? {...r, reply_permission: value} : r)), [['inherit', 'Inherit'], ...permissions], false));
+          for (const [key, label] of [['follow_up_when', 'Follow-ups'], ['close_when', 'Close'], ['notify_owner_when', 'Notify owner']]) {
+            if (inbox[key]) form.append(el('p', 'sheet-hint', `${label}: ${matcher(inbox[key])} (edit matchers in Emacs)`));
+          }
+          for (const [key, label, type, minimum] of [['semantic', 'Semantic criterion', 'string'], ['inactivity_seconds', 'Inactivity (seconds)', 'integer', 1]]) {
+            field({key, label, type, minimum, default: row.inbox?.[key]}, values.inbox || {}, section('inbox', key));
+          }
+          // Absent means the host default; untouched, the select writes no override.
+          field({key: 'on_new_thread', label: 'New threads', default: row.inbox?.on_new_thread || 'start_task'},
+                values.inbox || {}, section('inbox', 'on_new_thread'), [['start_task', 'Start task'], ['ask_router', 'Ask router']]);
+          field({key: 'reply_permission', label: 'Reply permission', default: row.outbox?.reply_permission || 'draft_only'},
+                values.outbox || {}, section('outbox', 'reply_permission'), permissions);
+          field({key: 'reply_guidance', label: 'Public reply guidance', type: 'text', default: row.outbox?.reply_guidance},
+                values.outbox || {}, section('outbox', 'reply_guidance'));
         }
-        for (const [key, label, type, minimum] of [['semantic', 'Semantic criterion', 'string'], ['inactivity_seconds', 'Inactivity (seconds)', 'integer', 1]]) {
-          field({key, label, type, minimum, default: row.inbox?.[key]}, values.inbox || {}, section('inbox', key));
-        }
-        // Absent means the host default; untouched, the select writes no override.
-        field({key: 'on_new_thread', label: 'New threads', default: row.inbox?.on_new_thread || 'start_task'},
-              values.inbox || {}, section('inbox', 'on_new_thread'), [['start_task', 'Start task'], ['ask_router', 'Ask router']]);
-        field({key: 'reply_permission', label: 'Reply permission', default: row.outbox?.reply_permission || 'draft_only'},
-              values.outbox || {}, section('outbox', 'reply_permission'), permissions);
-        field({key: 'reply_guidance', label: 'Public reply guidance', type: 'text', default: row.outbox?.reply_guidance},
-              values.outbox || {}, section('outbox', 'reply_guidance'));
         changed();
-        actions.append(test, save);
+        actions.append(...(row.restricted ? [save] : [test, save]));
       }
       // Pausing stops watching and keeps the connection, its settings and its history.
       if (!row.create && typeof row.rev === 'string' && typeof row.enabled === 'boolean') {

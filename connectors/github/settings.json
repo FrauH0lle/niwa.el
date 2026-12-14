@@ -7,9 +7,9 @@
     "pull_requests": {"type": "boolean", "default": true, "label": "Watch pull requests"},
     "discussions": {"type": "boolean", "default": false, "label": "Watch discussions"},
     "poll_seconds": {"type": "integer", "minimum": 5, "default": 60, "label": "Poll interval (seconds)"},
-    "allow_users": {"type": "array", "items": "integer", "default": [], "label": "Allowed account IDs"},
-    "block_users": {"type": "array", "items": "integer", "default": [], "label": "Blocked account IDs", "help": "Block wins, including over verified collaborator access."},
-    "allow_collaborators": {"type": "boolean", "default": false, "label": "Admit verified collaborators"},
+    "allow_users": {"admission": true, "type": "array", "items": "integer", "default": [], "label": "Allowed account IDs"},
+    "block_users": {"admission": true, "type": "array", "items": "integer", "default": [], "label": "Blocked account IDs", "help": "Block wins, including over verified collaborator access."},
+    "allow_collaborators": {"admission": true, "type": "boolean", "default": false, "label": "Admit verified collaborators"},
     "token": {"type": "string", "secret": true, "label": "Token", "help": "Host-managed GitHub App (NIWA_GITHUB_APP_DIR), or GITHUB_TOKEN / gh auth token. Isolate the connector from session shell access."}
   },
   "inbox": {

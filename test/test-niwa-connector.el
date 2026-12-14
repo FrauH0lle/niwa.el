@@ -15,6 +15,7 @@
 (require 'niwa-chat)
 (require 'niwa-claude-code)
 (require 'niwa-claude-code-context)
+(require 'niwa-collaboration-invitation)
 (require 'niwa-collaboration-lobby)
 (require 'niwa-collaboration-transport)
 (require 'niwa-coordination)
@@ -1313,6 +1314,96 @@ Return its exit status; a connector refusal exits with 73."
                 (should (eq t (plist-get pending :canKeep)))
                 (should (equal [(:label "Watch" :from "On" :to "Off")] (plist-get pending :pending)))
                 (should (eq t (plist-get (action "keep" :rev (plist-get pending :rev)) :ok)))))))))))
+
+(niwa-deftest niwa-connections--workspace-owner-manages-existing-connections (:quiet t)
+  (niwa-coordination-test--with-workspace
+    (niwa-connector-install niwa-recording-test--root)
+    (let* ((package (niwa-connector-read-package (niwa-connector--installed-root "recording")))
+           (other (test-niwa-session-persistence--make-workspace (file-name-concat root "other")))
+           (config (json-parse-string "{\"connector\":\"recording\",\"enabled\":true,\"values\":{}}"))
+           (description (json-parse-string (concat "{\"fields\":{"
+                                                   "\"allow\":{\"type\":\"array\",\"items\":\"integer\",\"default\":[],\"admission\":true},"
+                                                   "\"origin\":{\"type\":\"string\",\"default\":\"https://a.example\",\"destination\":true},"
+                                                   "\"token\":{\"secret\":true,\"label\":\"Token\"}}}")))
+           (old (niwa-connections--effective package description (gethash "values" config)))
+           (token (make-string 16 ?o))
+           (guests (make-hash-table))
+           (lobby (list :workspace workspace :owner-token token :guests guests))
+           (elsewhere (list :workspace other :owner-token token :guests guests))
+           (credential (niwa-collaboration--base64url token))
+           (niwa-connections-browser-destinations nil)
+           sent starts)
+      (write-region (json-serialize description) nil (niwa-connector-package-settings package) nil 'silent)
+      (niwa-connections--write workspace "repo" config)
+      (niwa-workspace-inbox-commit-settings workspace "repo" old)
+      (puthash 1 '(:owner t :host t) guests)
+      (puthash 2 '(:writable t) guests)
+      (puthash 4 '(:owner t) guests)
+      (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
+                 (lambda (_transport peer frame) (push (cons peer frame) sent)))
+                ((symbol-function 'niwa-collaboration-host-authority-p)
+                 (lambda (_lobby guest) (plist-get guest :host)))
+                ((symbol-function 'niwa-connector-stop) (lambda (_ws _name &optional done) (when done (funcall done))))
+                ((symbol-function 'niwa-connections--sync) (lambda (_ws name) (push name starts))))
+        (cl-labels ((dispatch (room peer type &rest rest)
+                      (setq sent nil)
+                      (niwa-collaboration-lobby--dispatch-frame room peer (cons :t (cons type rest)) nil))
+                    (action (room peer action &rest rest)
+                      (apply #'dispatch room peer "connection-action" :ownerToken credential
+                             :reqId 31 :name "repo" :action action rest)
+                      (cdr (car (last sent))))
+                    (enabled () (gethash "enabled" (cdr (niwa-connections--snapshot workspace "repo"))))
+                    (rev () (car (niwa-connections--snapshot workspace "repo"))))
+          ;; A guest gets nothing.
+          (dispatch lobby 2 "connections-refresh" :ownerToken credential)
+          (action lobby 2 "pause" :rev (rev))
+          (should-not sent)
+          ;; The workspace owner sees the connection but none of the host's choices.
+          (dispatch lobby 4 "connections-refresh" :ownerToken credential)
+          (let ((listing (cdar sent)))
+            (should (equal [] (plist-get listing :connectors)))
+            (let ((row (aref (plist-get listing :rows) 0)))
+              (should (plist-get row :restricted))
+              (should (plist-get (aref (plist-get row :fields) 0) :admission))
+              (should-not (plist-get (aref (plist-get row :fields) 1) :choices))))
+          (dispatch lobby 1 "connections-refresh" :ownerToken credential)
+          (should (equal ["https://a.example"] (plist-get (aref (plist-get (aref (plist-get (cdar sent) :rows) 0) :fields) 1) :choices)))
+          ;; Adding, testing and keeping are host-only; so is changing anything but admission.
+          (should (equal "connection-host-only"
+                         (plist-get (action lobby 4 "create" :connector "recording" :name "other"
+                                            :values (json-parse-string "{}"))
+                                    :code)))
+          (dolist (name '("test" "keep"))
+            (should (equal "connection-host-only" (plist-get (action lobby 4 name :rev (rev)) :code))))
+          (should (equal "connection-host-only"
+                         (plist-get (action lobby 4 "save" :rev (rev)
+                                            :values (json-parse-string "{\"origin\":\"https://evil.example\"}"))
+                                    :code)))
+          (should (equal "connection-host-only"
+                         (plist-get (action lobby 4 "save" :rev (rev)
+                                            :values (json-parse-string "{\"allow\":[11],\"inbox\":{\"on_new_thread\":\"ask_router\"}}"))
+                                    :code)))
+          (should-not (gethash "allow" (gethash "values" (cdr (niwa-connections--snapshot workspace "repo")))))
+          ;; Pause and resume use the revision the owner saw.
+          (should (plist-get (action lobby 4 "pause" :rev "old") :stale))
+          (should (eq t (plist-get (action lobby 4 "pause" :rev (rev)) :ok)))
+          (should (eq :false (enabled)))
+          (should (eq t (plist-get (action lobby 4 "resume" :rev (rev)) :ok)))
+          (should (eq t (enabled)))
+          (should (equal '("repo" "repo") starts))
+          ;; Who may start tasks is theirs to change, after accepting the review.
+          (let* ((values (json-parse-string "{\"allow\":[11]}"))
+                 (offer (plist-get (action lobby 4 "save" :rev (rev) :values values) :accept)))
+            (should offer)
+            (should (eq t (plist-get (action lobby 4 "save" :rev (rev) :values values
+                                             :accept (plist-get offer :digest))
+                                     :ok)))
+            (should (equal [11] (gethash "allow" (gethash "values" (cdr (niwa-connections--snapshot workspace "repo")))))))
+          ;; Another workspace's lobby cannot reach this connection.
+          (let ((before (rev)))
+            (should-not (eq t (plist-get (action elsewhere 4 "pause" :rev before) :ok)))
+            (should (equal before (rev)))
+            (should (eq t (enabled)))))))))
 
 (ert-deftest niwa-connections--wire-values-preserve-json ()
   (let* ((frame (niwa-collaboration--frame-decode

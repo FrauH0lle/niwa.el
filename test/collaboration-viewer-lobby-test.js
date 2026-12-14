@@ -447,6 +447,19 @@ function openButton(nodes, index) {
   assert.equal(pane.children[1].id, 'connection-add');
 }
 
+// A workspace owner without host authority cannot add connections.
+{
+  const {lobby, nodes} = build({owner: true});
+  lobby.show(listing);
+  const pane = nodes.lobby.children.find(node => node.id === 'lobby-connections');
+  const add = pane.children[0];
+  lobby.connections([], [], true);
+  assert.equal(add.hidden, true);
+  assert.match(textOf(pane.children[1]), /The host owner adds them/);
+  lobby.connections([], []);
+  assert.equal(add.hidden, false);
+}
+
 console.log('viewer lobby controller passed');
 
 // An owner always sees the Workspace chat, even before it exists, and a task

@@ -84,6 +84,16 @@ self-hosted GitLab project from the browser, the host admin adds:
 
 The browser then offers only the listed origins. The Emacs form is not limited.
 
+### Admission settings
+
+A setting marked `"admission": true` says who may start tasks, such as the
+allowed and blocked account IDs and the collaborator switch. An owner of one
+workspace who is not the host owner sees only the existing connections of
+that workspace, may pause and resume them and may change their admission
+settings after accepting the review. They cannot add, test, keep or
+disconnect a connection, see destination choices, or change any other setting.
+The host owner can do all of it.
+
 ### Migrating from the pinned GitHub issue adapter
 
 Remove `niwa-github-connections` from your init file and replace the old

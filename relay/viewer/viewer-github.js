@@ -134,6 +134,14 @@
         add(el('p', `GitHub access could not be renewed (${row.renewal.error || 'unknown error'}). Watching stops when the current access expires.`));
       }
       const actions = el('div', '', {class: 'github-actions'});
+      // A workspace owner without host authority may only pause and resume what exists.
+      if (status.restricted) {
+        if (row.rev) actions.append(row.watching
+          ? button('Pause', async () => { await client.pause(row); await reloadAll(); }, true)
+          : button('Resume', async () => { await client.resume(row); await reloadAll(); }));
+        add(actions);
+        return block;
+      }
       if (!row.checkout) actions.append(button('Retry checkout', async () => { await client.clone(row); await reloadAll(); }));
       else if (!row.rev) actions.append(button('Start watching', () => watch(row)));
       else if (row.watching) actions.append(button('Pause', async () => { await client.pause(row); await reloadAll(); }, true));
@@ -156,11 +164,15 @@
       const rows = status.rows || [];
       const body = [el('h3', 'GitHub')];
       const line = text => body.push(el('p', text));
-      if (!rows.length && !code && !review && !status.verified) {
+      if (status.restricted && !rows.length) {
+        line('No repository is connected. The host owner connects one.');
+      } else if (!rows.length && !code && !review && !status.verified) {
         line('Connect a repository so that mentioning the Niwa bot in an issue starts a task in this workspace. Access is read-only. Each repository is checked out in its own folder of this workspace.');
       }
       body.push(...rows.map(repository));
-      if (code) {
+      if (status.restricted) {
+        // Connecting and checking out belong to the host owner.
+      } else if (code) {
         const step = (label, href) => { const p = el('p'); p.append(link(label, href)); body.push(p); };
         step('First time? Install the Niwa GitHub App on one repository.', code.installUrl);
         step('Open github.com/login/device and enter this code:', code.verificationUri);

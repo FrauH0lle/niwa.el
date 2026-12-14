@@ -640,24 +640,31 @@ CHAT-ID is the Workspace chat's session id."
        (append (list :t "schedule-action" :reqId req)
                (if failure (list :ok :json-false :message failure) (list :ok t)))))))
 
-(declare-function niwa-connections--browser-rows "niwa-connector-settings" (workspace))
+(declare-function niwa-connections--browser-rows "niwa-connector-settings" (workspace &optional restricted))
 (declare-function niwa-connections--browser-connectors "niwa-connector-settings" ())
-(declare-function niwa-connections--browser-action "niwa-connector-settings" (workspace frame reply))
+(declare-function niwa-connections--browser-action "niwa-connector-settings"
+                  (workspace frame reply &optional restricted))
 
 (defun niwa-collaboration-lobby--connection-frame (lobby peer frame)
   "Handle an owner-authorized connection FRAME from PEER in LOBBY.
-Connections hold host-wide credentials, so they need host authority."
+Connections hold host-wide credentials, so adding and testing them needs host
+authority.  An owner of this workspace without it may see its connections,
+pause or resume them and change who may start tasks."
   (when-let* ((guest (niwa-collaboration--guest lobby peer))
-              ((niwa-collaboration-host-authority-p lobby guest))
+              ((plist-get guest :owner))
               ((niwa-collaboration--owner-token-proved-p lobby peer frame))
               (token (nth 1 (niwa-collaboration--peer-credentials lobby peer))))
     (require 'niwa-connector-settings)
     (let* ((workspace (plist-get lobby :workspace))
            (req (plist-get frame :reqId))
+           (restricted (not (niwa-collaboration-host-authority-p lobby guest)))
            (list-rows (lambda ()
                         (niwa-collaboration--send-guarded
-                         lobby peer (list :t "connections" :rows (niwa-connections--browser-rows workspace)
-                                          :connectors (niwa-connections--browser-connectors))))))
+                         lobby peer (list :t "connections"
+                                          :rows (niwa-connections--browser-rows workspace restricted)
+                                          :connectors (if restricted []
+                                                        (niwa-connections--browser-connectors))
+                                          :restricted (if restricted t :false))))))
       (if (equal (plist-get frame :t) "connections-refresh") (funcall list-rows)
         (when (niwa-collaboration--request-id-p req)
           (niwa-connections--browser-action
@@ -668,7 +675,8 @@ Connections hold host-wide credentials, so they need host authority."
                         (equal token (nth 1 (niwa-collaboration--peer-credentials lobby peer))))
                (niwa-collaboration--send-guarded
                 lobby peer (append (list :t "connection-action" :reqId req) result))
-               (funcall list-rows)))))))))
+               (funcall list-rows)))
+           restricted))))))
 
 (defun niwa-collaboration-lobby--send-listing (lobby peer &optional listings)
   "Send LOBBY's listing to PEER, reusing LISTINGS when broadcasting.

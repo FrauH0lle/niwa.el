@@ -610,10 +610,11 @@ Call DONE with the configured message, or display its summary in Emacs."
       (diff before after nil))
     (vconcat (nreverse changes))))
 
-(defun niwa-connections--browser-fields (package description old)
+(defun niwa-connections--browser-fields (package description old &optional restricted)
   "Project DESCRIPTION's fields of PACKAGE for an owner viewer.
 Secret fields keep only their label and help.  Destination fields list
-their host-approved choices given OLD, the accepted settings."
+their host-approved choices given OLD, the accepted settings, unless
+RESTRICTED: a workspace owner without host authority never sees those."
   (let ((fields (niwa-connections--object (gethash "fields" description))))
     (vconcat
      (cl-loop for key in (niwa-connections--keys fields)
@@ -622,10 +623,11 @@ their host-approved choices given OLD, the accepted settings."
               collect (append
                        (list :key key)
                        (cl-loop for attr in (if secret '("label" "help" "secret")
-                                              '("label" "help" "type" "items" "required" "minimum" "default"))
+                                              '("label" "help" "type" "items" "required" "minimum" "default"
+                                                  "admission"))
                                 for value = (gethash attr field)
                                 when value append (list (intern (concat ":" attr)) value))
-                       (when (and (not secret) (eq t (gethash "destination" field)))
+                       (when (and (not secret) (not restricted) (eq t (gethash "destination" field)))
                          (list :choices (vconcat (niwa-connections--destinations package key field old)))))))))
 
 (defun niwa-connections--schema (package description)
@@ -646,8 +648,9 @@ their host-approved choices given OLD, the accepted settings."
                                   :outbox (niwa-connections--object (gethash "outbox" description)))))
             when entry collect entry)))
 
-(defun niwa-connections--browser-rows (workspace)
-  "Project WORKSPACE's validated connection settings for an owner viewer."
+(defun niwa-connections--browser-rows (workspace &optional restricted)
+  "Project WORKSPACE's validated connection settings for an owner viewer.
+With RESTRICTED, project them for a workspace owner without host authority."
   (vconcat
    (cl-loop for name in (niwa-connections--names workspace) collect
             (condition-case nil
@@ -666,7 +669,8 @@ their host-approved choices given OLD, the accepted settings."
                          :values (gethash "values" config)
                          :inbox (niwa-connections--object (gethash "inbox" description))
                          :outbox (niwa-connections--object (gethash "outbox" description))
-                         :fields (niwa-connections--browser-fields package description old))
+                         :fields (niwa-connections--browser-fields package description old restricted))
+                   (when restricted (list :restricted t))
                    (when (and enabled result (not (eq t (gethash "ok" result))))
                      (let ((failure (niwa-connector-configuration-result (niwa-connector-package-name package) result)))
                        (list :error (plist-get failure :error) :code (plist-get failure :code))))
@@ -676,11 +680,12 @@ their host-approved choices given OLD, the accepted settings."
               (error (list :name name :code "connection-invalid-settings"
                            :error (format "%s: Could not load settings (connection-invalid-settings). Review in Emacs." name)))))))
 
-(defun niwa-connections--browser-action (workspace frame reply)
-  "Apply an authorized FRAME in WORKSPACE and call REPLY with the result."
+(defun niwa-connections--browser-action (workspace frame reply &optional restricted)
+  "Apply an authorized FRAME in WORKSPACE and call REPLY with the result.
+RESTRICTED limits a workspace owner to the connections that exist."
   (when-let* ((result
                (condition-case err
-                   (niwa-connections--apply-frame workspace frame reply)
+                   (niwa-connections--apply-frame workspace frame reply restricted)
                  (niwa-connections-busy
                   (list :ok :json-false :code "connection-busy" :message (error-message-string err)))
                  (niwa-connections-stale
@@ -698,13 +703,34 @@ their host-approved choices given OLD, the accepted settings."
                               :message "Could not apply connection settings (connection-action-failed). Review in Emacs.")))))
     (funcall reply result)))
 
-(defun niwa-connections--apply-frame (workspace frame reply)
+(defun niwa-connections--admission-only-p (description saved proposed)
+  "Return non-nil when PROPOSED differs from SAVED only in admission fields.
+Both are override values.  DESCRIPTION marks admission fields with
+\"admission\"."
+  (let ((fields (niwa-connections--object (gethash "fields" description))) (same t))
+    (dolist (table (list saved proposed))
+      (maphash (lambda (key _)
+                 (let ((field (gethash key fields)))
+                   (unless (and (hash-table-p field) (eq t (gethash "admission" field)))
+                     (unless (equal (prin1-to-string (niwa-connections--sorted-json (gethash key saved)))
+                                    (prin1-to-string (niwa-connections--sorted-json (gethash key proposed))))
+                       (setq same nil)))))
+               table))
+    same))
+
+(defun niwa-connections--apply-frame (workspace frame reply &optional restricted)
   "Apply FRAME in WORKSPACE and return the result or defer REPLY for a probe.
 A FRAME naming a `:connector' is a new connection draft: it can only test or
-create, and never replaces an existing or retired connection."
+create, and never replaces an existing or retired connection.  RESTRICTED,
+for a workspace owner without host authority, allows only pause, resume and
+saving admission fields of an existing connection."
   (let ((name (plist-get frame :name)) (action (plist-get frame :action))
         (connector (plist-get frame :connector)))
     (catch 'connection-result
+      (when (and restricted (or connector (not (member action '("pause" "resume" "save")))))
+        (throw 'connection-result
+               (list :ok :json-false :code "connection-host-only"
+                     :message "Only the host owner can add, test or disconnect connections.")))
       (when connector
         (unless (member action '("test" "create")) (user-error "Unknown connection action"))
         (unless (niwa-connector--name-p name)
@@ -736,6 +762,13 @@ create, and never replaces an existing or retired connection."
                                   (progn (unless (hash-table-p values) (user-error "Expected a values object"))
                                          (niwa-connections--effective package description values))
                                 saved)))
+        (when (and restricted (equal action "save")
+                   (not (and (hash-table-p values)
+                             (niwa-connections--admission-only-p
+                              description (niwa-connections--object (gethash "values" config)) values))))
+          (throw 'connection-result
+                 (list :ok :json-false :code "connection-host-only"
+                       :message "A workspace owner can change only who may start tasks.")))
         ;; Check before the probe or activation can hand the credential over.
         (unless (member action '("keep" "pause" "resume"))
           (niwa-connections--check-destinations package description effective old))

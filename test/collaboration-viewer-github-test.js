@@ -194,6 +194,19 @@ async function viewSmokeTest() {
   assert.match(container.textContent, /Not checked out yet/);
   await container.find('Retry checkout').listeners.click();
   assert.equal(status.rows[0].checkout, 'github-400');
+  // A workspace owner without host authority can pause and resume, nothing else.
+  Object.assign(status, {restricted: true, verified: {user: {login: 'host'}, choices: []}});
+  Object.assign(status.rows[0], {checkout: 'github-400', rev: 'r1', watching: true, status: 'Watching'});
+  await view.refresh();
+  assert.ok(container.find('Pause'));
+  for (const label of ['Disconnect', 'Retry checkout', 'Start watching', 'Add repository', 'Connect GitHub']) {
+    assert.equal(container.find(label), null, `${label} stays with the host owner`);
+  }
+  assert.equal(container.textContent.includes('Verified as'), false);
+  status.rows = [];
+  await view.refresh();
+  assert.match(container.textContent, /No repository is connected\. The host owner connects one\./);
+  status.restricted = false;
   status.configured = false;
   await view.refresh();
   assert.equal(container.hidden, true);

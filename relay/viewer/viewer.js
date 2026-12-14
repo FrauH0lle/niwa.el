@@ -2090,7 +2090,7 @@
     } else if (frame.t === 'schedule-action') {
       lobby.scheduleResult(frame);
     } else if (frame.t === 'connections') {
-      lobby.connections(frame.rows, frame.connectors);
+      lobby.connections(frame.rows, frame.connectors, frame.restricted);
     } else if (frame.t === 'outbox-receipt') {
       showOutboxSend(frame);
     } else if (frame.t === 'connection-action') {
