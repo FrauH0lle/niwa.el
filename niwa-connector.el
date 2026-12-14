@@ -616,9 +616,9 @@ Return a cancellation function."
 
 (defvar niwa-connector-environment-functions nil
   "Functions that add environment variables to one connector process.
-Each is called with the workspace and the connection name when the process
-starts, and returns a list of \"NAME=value\" strings or nil.  An error counts
-as nil.")
+Each is called with the workspace, the connection name and the package when the
+process starts, and returns a list of \"NAME=value\" strings or nil.  An error
+is logged to the connection's log and counts as nil.")
 
 (defun niwa-connector--spawn (instance)
   "Start INSTANCE's command and require a configuration reply within 30 seconds."
@@ -629,9 +629,12 @@ as nil.")
          (default-directory (if managed (niwa-connector--directory) root))
          (process-environment
           (append (mapcan (lambda (function)
-                            (ignore-errors
-                              (funcall function (niwa-connector--instance-workspace instance)
-                                       (niwa-connector--instance-connection instance))))
+                            (condition-case err
+                                (funcall function (niwa-connector--instance-workspace instance)
+                                         (niwa-connector--instance-connection instance) package)
+                              (error (niwa-connector--log instance "Environment function %S failed: %s"
+                                                          function (error-message-string err))
+                                     nil)))
                           niwa-connector-environment-functions)
                   (list (concat "NIWA_CONNECTOR_STATE_DIR="
                                 (niwa-connector--instance-state-dir instance)))

@@ -361,36 +361,58 @@ Helper calls consume REPLIES in order and are recorded in `requests'."
 
 (ert-deftest niwa-github-onboarding-connector-gets-the-publish-helper-environment ()
   (niwa-github-test--with-workspace nil
-    (let* ((niwa-github-onboarding-command
+    (let* ((niwa-user-dir (file-name-as-directory (make-temp-file "niwa-user-" t)))
+           (niwa-github-onboarding-command
             (list "env" "NIWA_GITHUB_APP_CLIENT_ID=client" "NIWA_GITHUB_APP_KEY=/nonexistent/key.pem"
                   "python3" "-B" (expand-file-name "connectors/github/connector/onboarding.py"
                                                    niwa-github-test--source)))
-           (package (niwa-connector-read-package
-                     (expand-file-name "test/fixtures/recording-connector" niwa-github-test--source)))
-           (start (lambda ()
-                    (let (seen)
+           (other (niwa-connector-read-package
+                   (expand-file-name "test/fixtures/recording-connector" niwa-github-test--source)))
+           (start (lambda (package)
+                    (let (seen log)
                       (cl-letf (((symbol-function 'make-process)
-                                 (lambda (&rest _) (setq seen process-environment) (error "Stop"))))
+                                 (lambda (&rest args)
+                                   (setq seen process-environment
+                                         log (with-current-buffer (get-buffer (plist-get args :name)) (buffer-string)))
+                                   (error "Stop"))))
                         (niwa-connector-start workspace "github" package (make-hash-table :test #'equal) #'ignore))
-                      seen))))
-      ;; Nothing is added before the owner has bound a repository.
-      (should-not (cl-find "NIWA_GITHUB_PUBLISH_COMMAND" (funcall start) :test #'string-prefix-p))
-      (niwa-github-test--bind workspace)
-      (should-not (niwa-github-onboarding--connector-environment workspace "other"))
-      (let* ((process-environment (funcall start))
-             (command (json-parse-string (getenv "NIWA_GITHUB_PUBLISH_COMMAND") :array-type 'list))
-             (reply (json-serialize
-                     '(:type "reply" :send_id "s" :body "x"
-                       :destination "https://api.github.com/repos/other/repo/issues/1/comments"))))
-        (should (equal (getenv "NIWA_GITHUB_BINDING") (niwa-github-onboarding--file workspace)))
-        (should (equal (car (last command)) (expand-file-name "connectors/github/connector/publish.py"
-                                                              niwa-github-test--source)))
-        ;; The approved reply reaches publish.py's reply path, which refuses another repository
-        ;; before any token is minted.
-        (with-temp-buffer
-          (should (zerop (apply #'call-process-region reply nil (car command) nil t nil (cdr command))))
-          (should (equal (json-parse-string (buffer-string) :object-type 'plist)
-                         '(:state "not_sent" :error "Not a reply to the bound repository"))))))))
+                      (cons seen log)))))
+      (unwind-protect
+          (progn
+            (niwa-connector-install (expand-file-name "connectors/github" niwa-github-test--source))
+            (let ((github (niwa-connector-read-package (niwa-connector--installed-root "github"))))
+              ;; Nothing is added before the owner has bound a repository.
+              (should-not (cl-find "NIWA_GITHUB_PUBLISH_COMMAND" (car (funcall start github))
+                                   :test #'string-prefix-p))
+              (niwa-github-test--bind workspace)
+              (should-not (niwa-github-onboarding--connector-environment workspace "other" github))
+              ;; A package that is not the installed GitHub connector gets nothing, whatever the
+              ;; connection is called.
+              (should-not (niwa-github-onboarding--connector-environment workspace "github" other))
+              (let* ((process-environment (car (funcall start github)))
+                     (command (json-parse-string (getenv "NIWA_GITHUB_PUBLISH_COMMAND") :array-type 'list))
+                     (reply (json-serialize
+                             '(:type "reply" :send_id "s" :body "x"
+                               :destination "https://api.github.com/repos/other/repo/issues/1/comments"))))
+                (should (equal (getenv "NIWA_GITHUB_BINDING") (niwa-github-onboarding--file workspace)))
+                (should (equal (car (last command))
+                               (expand-file-name "connectors/github/connector/publish.py"
+                                                 niwa-github-test--source)))
+                ;; The approved reply reaches publish.py's reply path, which refuses another
+                ;; repository before any token is minted.
+                (with-temp-buffer
+                  (should (zerop (apply #'call-process-region reply nil (car command) nil t nil
+                                        (cdr command))))
+                  (should (equal (json-parse-string (buffer-string) :object-type 'plist)
+                                 '(:state "not_sent" :error "Not a reply to the bound repository")))))
+              ;; A failing environment function is named in the connection's log, and the
+              ;; connector still starts without its variables.
+              (let ((niwa-connector-environment-functions
+                     (list (lambda (&rest _) (error "Broken hook")))))
+                (let ((result (funcall start github)))
+                  (should (string-match-p "Environment function .* failed: Broken hook" (cdr result)))
+                  (should-not (cl-find "NIWA_GITHUB_PUBLISH_COMMAND" (car result) :test #'string-prefix-p))))))
+        (delete-directory niwa-user-dir t)))))
 
 (ert-deftest niwa-github-onboarding-resume-renews-only-a-bound-watched-workspace ()
   (niwa-github-test--with-workspace (list '(:ok t) '(:ok t))

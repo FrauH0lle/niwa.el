@@ -28,6 +28,8 @@
 (declare-function niwa-connections--browser-action "niwa-connector-settings" (workspace frame reply))
 (declare-function niwa-connections--browser-connectors "niwa-connector-settings" ())
 (declare-function niwa-connections--names "niwa-connector-settings" (workspace))
+(declare-function niwa-connector--installed-root "niwa-connector" (name))
+(declare-function niwa-connector-package-root "niwa-connector" (package))
 (declare-function niwa-connections--snapshot "niwa-connector-settings" (workspace connection))
 (declare-function niwa-connections--set-enabled "niwa-connector-settings" (workspace connection enabled &optional rev))
 (declare-function niwa-connections--instance "niwa-connector-settings" (workspace connection))
@@ -322,11 +324,14 @@ Record the outcome for the status and call CALLBACK with the helper's reply."
                     niwa-github-onboarding--renewals)
            (when callback (funcall callback result))))))))
 
-(defun niwa-github-onboarding--connector-environment (workspace connection)
+(defun niwa-github-onboarding--connector-environment (workspace connection package)
   "Return the publish helper's environment for WORKSPACE's onboarded CONNECTION.
+PACKAGE must be the installed GitHub connector.
 The connector reads NIWA_GITHUB_PUBLISH_COMMAND and the helper reads
 NIWA_GITHUB_BINDING; both are derived here so no host sets them by hand."
   (when-let* (((equal connection "github"))
+              ((equal (niwa-connector-package-root package)
+                      (file-name-as-directory (niwa-connector--installed-root "github"))))
               ((niwa-github-onboarding--read workspace))
               (helper (car (last niwa-github-onboarding-command)))
               ((string-suffix-p "/onboarding.py" helper)))
