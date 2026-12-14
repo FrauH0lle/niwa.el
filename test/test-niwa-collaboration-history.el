@@ -238,6 +238,22 @@ The fixtures write segments directly instead of publishing generations."
               (should (cl-every (lambda (frame) (plist-get frame :final)) sent))))
         (niwa-transport-cancel-pending))))))
 
+(niwa-deftest niwa-collaboration--handle-history-get/local-rooms
+  (:doc "first tabs of two local sessions retain independent deferred requests")
+  (let ((niwa-transport--enabled-p t)
+        (niwa-transport--pending (make-hash-table :test #'equal)))
+    (unwind-protect
+        (niwa-transport-call-as-remote-operation
+         (lambda ()
+           (dolist (id '("first" "second"))
+             (let* ((session (niwa-session--create :save-path temporary-file-directory :current-segment 2))
+                    (guests (make-hash-table :test #'eql))
+                    (room (list :browser (list :room-id id) :session session :guests guests)))
+               (puthash 1 (list :local t :ready t) guests)
+               (niwa-collaboration--handle-history-get room 1 '(:reqId 1 :segment 1))))
+           (should (= 2 (hash-table-count niwa-transport--pending)))))
+      (niwa-transport-cancel-pending))))
+
 (niwa-deftest niwa-collaboration--history-records-bash-completion
   (:doc "later hidden terminal evidence updates the original archived Bash row")
   (niwa-test--raw-segments

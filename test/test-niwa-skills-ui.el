@@ -29,6 +29,7 @@
 (require 'gptel-openai)
 (require 'niwa-chat)
 (require 'niwa-cockpit)
+(require 'niwa-collaboration)
 (require 'niwa-execution)
 (require 'niwa-background-list)
 (require 'niwa-file-state)
@@ -774,11 +775,30 @@ spanning lines")))
           (niwa-cmd--stop " exec-000009 "))))
     (should (equal (list session "exec-000009") stopped))))
 
+(niwa-deftest niwa-cmd--browser ()
+  ,test
+  (test)
+  :doc "opens and stops locally, without echoing browser return values"
+  (let ((session (niwa-skills-test--make-session)) calls messages)
+    (niwa-skills-test--with-chat-buffer session
+      (cl-letf (((symbol-function 'niwa-browser)
+                 (lambda () (push 'open calls) "private link"))
+                ((symbol-function 'niwa-browser-stop)
+                 (lambda () (push 'stop calls))))
+        (niwa-test--with-captured-messages messages
+          (dolist (command '("/browser" "/browser stop" "/browser share"))
+            (insert command)
+            (should (eq 'local (niwa-skills--dispatch-slash-command)))
+            (should (equal "" (buffer-string)))))
+        (should (equal '(stop open) calls))
+        (should (equal "Usage: /browser [stop]\n" messages))))))
+
 (niwa-deftest niwa-skills-local-command-active-request-p ()
   ,test
   (test)
   :doc "allows process controls and only the safe mid-request goal actions"
   (dolist (command '(("ps" nil) ("stop" "exec-000001")
+                     ("browser" nil) ("browser" "stop")
                      ("goal" "pause") ("goal" "edit new objective")))
     (should (apply #'niwa-skills-local-command-active-request-p command)))
   (dolist (command '(("goal" "resume") ("tools" nil) ("stopper" nil)))

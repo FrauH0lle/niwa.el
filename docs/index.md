@@ -53,8 +53,8 @@ Read the relevant contracts before planning or changing an unfamiliar area.
 - [`browser-start.md`](browser-start.md) — one-page first run for a researcher:
   owner link, sign-in, GitHub connect, boards, review, sharing, disconnect and
   what the AI can reach
-- [`collaboration.md`](collaboration.md) — browser sharing, bearer-link
-  authority, typed guest input, notifications, and relay reconnection
+- [`collaboration.md`](collaboration.md) — local browser access, independent
+  relay sharing, bearer links, typed guest input, notifications and reconnection
 - [`shared-editing.md`](shared-editing.md) — concurrent whiteboards and documents,
   native model tools, editor isolation, item leases, host saves, versions, and
   recovery

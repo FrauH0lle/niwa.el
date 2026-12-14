@@ -71,6 +71,7 @@
 (autoload 'niwa-collaboration-artifact-history "niwa-collaboration-artifact-history")
 
 ;; `niwa-collaboration-guest'
+(declare-function niwa-collaboration--guest-grant "niwa-collaboration" (room guest))
 (declare-function niwa-collaboration--guest-role
                   "niwa-collaboration-guest" (guest))
 (declare-function niwa-collaboration--request-id-p
@@ -587,7 +588,7 @@ fields: the answering session and queue state."
                    :guest-id (plist-get guest :guest-id)
                    :guest-role (niwa-collaboration--guest-role guest)
                    :guest-invitation (plist-get guest :invitation)
-                   :guest-room (plist-get room :room-id)
+                   :guest-room (niwa-collaboration--guest-grant room guest)
                    :paths paths
                    :shared-question shared)))
           ;; Files of a message that was not queued leave with it.

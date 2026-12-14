@@ -227,3 +227,7 @@ to the decision bearing that ID.
 - [ADR 0140: Report Delegate work as structured state](0140-report-delegate-work-as-structured-state.md)
   gives Delegate reports a state and one open question; only ready, failed and
   dropped are delivered, and blocked work stays visible to the owner.
+
+- [ADR 0141: Open the browser without sharing](0141-open-the-browser-without-sharing.md)
+  amends ADRs 0099 and 0114: local access and relay sharing use one session
+  projection but independent credentials and lifetimes.

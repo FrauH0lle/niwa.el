@@ -6,8 +6,9 @@ Supersedes the host TTL and relay maximum-age decisions in ADR 0099.
 
 ## Current decision
 
-A browser collaboration room follows one unambiguous lifecycle: the
-logical host share. It remains valid until the user stops sharing, the owning
+A session room lasts while it has local access or a relay share. Each grant
+ends independently ([ADR 0141](0141-open-the-browser-without-sharing.md));
+closing the last tears down the room. Both end when the owning
 session or data buffer ends, the host hands its work to a successor session
 (such as a Worktree plan fork, whose own room then starts with fresh
 credentials), or Emacs exits. Temporary network loss does not
@@ -15,10 +16,10 @@ end the share; the host transport reconnects and guests may rejoin with the
 same bearer link. Starting a later share after teardown generates fresh
 credentials.
 
-A queued browser prompt is checked against its original room and writable
+A queued browser prompt is checked against its original grant and writable
 tier again before delivery, after prompt preparation. If it came through an
 invitation, that grant must still cover the workspace and tier. Losing the browser or
-relay connection does not withdraw that grant. Ending the share holds unsent
+relay connection does not withdraw that grant. Revocation holds its unsent
 prompts for the owner in Pending Inputs; a new room does not pick them up or
 echo them back. Room prompts stay follow-ups rather than being converted to
 steering, which has no room check. A fresh prompt on a current link can still
@@ -70,10 +71,9 @@ content.
 
 ## Consequences
 
-The accepted cost is that a bearer remains valid for the entire host share,
-even across periods with no guests. Explicitly stopping the share is the
-revocation operation. Artifacts inherit the same room lifetime and need no
-separate retention policy.
+Each session bearer stays valid for its grant's lifetime, even without guests.
+Stopping local access does not revoke relay links or vice versa. Neither
+operation removes saved artifacts or revokes separate artifact links.
 
 A lobby link is a long-lived bearer: it stays valid across restarts and
 periods without guests until rotated, and a lobby left running is live again
@@ -101,6 +101,10 @@ drafts retain a recovery download but do not authorize writes into a later
 share. See [ADR 0120](0120-edit-shared-content-through-the-session-host.md).
 
 ## Decision history
+
+The original room ended with its relay share. That would now disconnect a
+local editor when the host stopped sharing. Revocation therefore follows the
+access path, not the lifetime of the shared projection.
 
 Immediate dial cancellation froze a CI worker. A local stress loop stalled at
 iteration 413 with a native stack in `gai_suspend`, the same Emacs DNS wait

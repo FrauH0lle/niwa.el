@@ -75,12 +75,9 @@
 (autoload 'niwa-cockpit-workspace-context "niwa-cockpit")
 
 ;; `niwa-collaboration'
-(declare-function niwa-collaboration-item-opener
-                  "niwa-collaboration" (&optional data-buffer))
-(declare-function niwa-collaboration-open-shared-item
-                  "niwa-collaboration" (data-buffer id))
-(autoload 'niwa-collaboration-item-opener "niwa-collaboration")
-(autoload 'niwa-collaboration-open-shared-item "niwa-collaboration")
+(declare-function niwa-browser-open-item
+                  "niwa-collaboration" (data-buffer id &optional route))
+(autoload 'niwa-browser-open-item "niwa-collaboration")
 
 ;; `niwa-collaboration-artifact'
 (declare-function niwa-collaboration-item-link
@@ -287,11 +284,9 @@ The local browser cannot read a remote target's filesystem."
     (browse-url-of-file path)))
 
 (defun niwa-artifacts-list--open-remote-html (context item)
-  "Open remote HTML artifact ITEM in a browser viewer for CONTEXT.
-The session's room serves it; without a session, the workspace's running
-lobby does, since a room resolves store artifacts by its workspace."
+  "Open remote HTML artifact ITEM locally for CONTEXT, or in its lobby."
   (if-let* ((data (niwa-cockpit-context-data-buffer context)))
-      (funcall (niwa-collaboration-item-opener data) data (plist-get item :id) "artifact")
+      (niwa-browser-open-item data (plist-get item :id) "artifact")
     (let ((lobby (and (featurep 'niwa-collaboration-lobby)
                       (niwa-collaboration-lobby--find
                        (niwa-artifacts-list--workspace context)))))
@@ -302,27 +297,31 @@ lobby does, since a room resolves store artifacts by its workspace."
       (browse-url (niwa-collaboration-item-link
                    (plist-get lobby :link-full) (plist-get item :id) "artifact")))))
 
-(defun niwa-artifacts-list-open-browser ()
-  "Open the selected artifact in a web browser.
-A whiteboard or document opens in its editor in the session's room, which
-is started after confirmation when the session is not shared.  Without a
-session it opens in the room of the item's own conversation.  A remote
-HTML artifact opens in the viewer of the session's room, or without a
-session the project lobby's; that room reads it from its origin."
+(defun niwa-artifacts-list-open-file ()
+  "Browse the selected raw artifact file, visiting remote paths in Emacs."
   (interactive)
-  (let ((context (niwa-cockpit-surface-context))
-        (selected (niwa-cockpit-surface-selected)))
+  (niwa-artifacts-list--browse (niwa-artifacts-list--selected-path)))
+
+(defun niwa-artifacts-list-open-browser ()
+  "Open HTML, whiteboards and documents locally without sharing the session.
+Without a session, use the item's own conversation for a local artifact
+or the running project lobby for remote HTML.  Browse other files as is."
+  (interactive)
+  (let* ((context (niwa-cockpit-surface-context))
+         (selected (niwa-cockpit-surface-selected))
+         (html (eq (plist-get selected :kind) 'html)))
     (cond
-     ((and (plist-get selected :remote) (eq (plist-get selected :kind) 'html))
+     ((and (plist-get selected :remote) html)
       (niwa-artifacts-list--open-remote-html context selected))
-     ((plist-get (niwa-artifacts-list--local-selected) :item)
-      (let ((id (plist-get selected :item)))
-        (niwa-collaboration-open-shared-item
+     ((or html (plist-get (niwa-artifacts-list--local-selected) :item))
+      (when html (niwa-artifacts-list--selected-path))
+      (let ((id (plist-get selected :id)))
+        (niwa-browser-open-item
          (or (niwa-cockpit-context-data-buffer context)
              (niwa-artifact-store-conversation
               (niwa-artifacts-list--workspace context) id))
-         id)))
-     (t (niwa-artifacts-list--browse (niwa-artifacts-list--selected-path))))))
+         id (and html "artifact"))))
+     (t (niwa-artifacts-list-open-file)))))
 
 (defun niwa-artifacts-list-visit ()
   "Visit the selected artifact file in Emacs."
@@ -536,11 +535,10 @@ that is read-only here refuses."
                                    "This session is read-only here; take control to create items"))
     (list context (niwa-artifacts-list--workspace context) session data)))
 
-(defun niwa-artifacts-list--created (reply kind title workspace data opener)
+(defun niwa-artifacts-list--created (reply kind title workspace data)
   "Report creating a KIND item titled TITLE from REPLY, then open it.
 WORKSPACE holds it; DATA is the session's data buffer, or nil to open it
-in the item's own conversation.  OPENER is from
-`niwa-collaboration-item-opener'.  A created item is never discarded:
+in the item's own conversation.  A created item is never discarded:
 a later failure is reported with its address."
   (if-let* ((failure (plist-get reply :error)))
       (niwa-diagnostic-message (niwa-diagnostic-scope workspace)
@@ -560,7 +558,8 @@ a later failure is reported with its address."
                          (niwa-workspace-root (niwa-artifacts-list--workspace)))
               (niwa-cockpit-surface-refresh id)))))
       (condition-case err
-          (funcall opener (or data (niwa-artifact-store-conversation workspace id)) id)
+          (niwa-browser-open-item
+           (or data (niwa-artifact-store-conversation workspace id)) id)
         (error
          (niwa-diagnostic-message (niwa-diagnostic-scope workspace)
                                      "%s; created shared://%s \"%s\", but could not open it"
@@ -570,10 +569,8 @@ a later failure is reported with its address."
 (defun niwa-artifacts-new-shared-item (kind title)
   "Create a KIND whiteboard or document titled TITLE and open its editor.
 From a session, its cockpits or its menu, the item is attached to that
-session and opens in its room; elsewhere in a project it opens in the
-item's own conversation.  The editor exists only in a room, so when that
-session is not shared this first asks, with `/collab''s disclosure, to
-share it.  Nothing is created when that is declined."
+session; elsewhere in a project it opens in the item's own conversation.
+Opening the local editor does not share the session."
   (interactive
    (progn
      (niwa-artifacts-list--creation-owner)
@@ -582,12 +579,11 @@ share it.  Nothing is created when that is declined."
        (list kind (read-string (format "%s title: " (capitalize kind)))))))
   (pcase-let* ((`(,_context ,workspace ,session ,data)
                 (niwa-artifacts-list--creation-owner))
-               (title (niwa-shared-editing-check-new kind title))
-               (opener (niwa-collaboration-item-opener data)))
+               (title (niwa-shared-editing-check-new kind title)))
     (niwa-shared-editing-create
      workspace kind title "Host"
      (lambda (reply)
-       (niwa-artifacts-list--created reply kind title workspace data opener))
+       (niwa-artifacts-list--created reply kind title workspace data))
      :session session :buffer data)))
 
 (defconst niwa-artifacts-list--surface
@@ -608,8 +604,10 @@ share it.  Nothing is created when that is declined."
     :header niwa-artifacts-list--header
     :details niwa-artifacts-list--details
     :details-buffer "*niwa artifact details*"
-    :keys (("o" "Open the selected artifact or shared item in a browser"
+    :keys (("o" "Open the selected artifact in the browser viewer or editor"
             niwa-artifacts-list-open-browser)
+           ("O" "Browse the raw artifact file"
+            niwa-artifacts-list-open-file)
            ("n" "Create a whiteboard or document and open it"
             niwa-artifacts-new-shared-item)
            ("e" "Visit the selected artifact file in Emacs"

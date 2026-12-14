@@ -82,6 +82,7 @@ function build(tierBytes, seed, models = [], roomId = 'here', deliver = () => tr
     writeToken: tierBytes >= 48 ? new Uint8Array(16).fill(1) : null,
     ownerToken: tierBytes >= 64 ? new Uint8Array(16).fill(1) : null,
   });
+  controller.setInviteVisible(true);
   controller.setWorkspace('ws');
   return {controller, nodes, sent, modelRequests, copied, document, state, window, notices};
 }

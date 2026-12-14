@@ -43,8 +43,10 @@
 (autoload 'niwa--display-chat-buffer "niwa-chat")
 
 ;; `niwa-collaboration'
+(declare-function niwa-browser "niwa-collaboration" ())
 (declare-function niwa-collaboration-room-summary
                   "niwa-collaboration" (data-buffer))
+(declare-function niwa-collaboration--share-for-buffer "niwa-collaboration" (data-buffer))
 (declare-function niwa-collaboration-shares "niwa-collaboration" ())
 (declare-function niwa-collaboration-show-share
                   "niwa-collaboration" (entry))
@@ -55,6 +57,8 @@
 (declare-function niwa-collaboration-stop-share
                   "niwa-collaboration" (entry))
 (declare-function niwa-collaboration-view "niwa-collaboration" ())
+(autoload 'niwa-browser "niwa-collaboration" nil t)
+(autoload 'niwa-collaboration--share-for-buffer "niwa-collaboration")
 (autoload 'niwa-collaboration-status "niwa-collaboration" nil t)
 (autoload 'niwa-collaboration-stop-session "niwa-collaboration")
 (autoload 'niwa-collaboration-view "niwa-collaboration" nil t)
@@ -68,7 +72,6 @@
 
 ;; `niwa-collaboration-host'
 (declare-function niwa-collaboration-host-manage "niwa-collaboration-host" (workspace &optional room))
-(declare-function niwa-collaboration--room-for-buffer "niwa-collaboration" (data-buffer))
 (autoload 'niwa-collaboration-host "niwa-collaboration-host" nil t)
 (autoload 'niwa-collaboration-host-manage "niwa-collaboration-host")
 
@@ -1560,6 +1563,11 @@ nothing to restore."
   (interactive)
   (niwa-menu-open 'control))
 
+(defun niwa-menu--open-browser ()
+  "Open this session in the local browser without sharing it."
+  (interactive)
+  (niwa-menu--call-in-view #'niwa-browser))
+
 (defun niwa-menu--open-share ()
   "Open the Share cockpit surface."
   (interactive)
@@ -1598,7 +1606,7 @@ nothing to restore."
     (niwa-collaboration-host-manage
      (niwa-cockpit-context-workspace context)
      (when-let* ((buffer (and context (niwa-cockpit-context-data-buffer context))))
-       (niwa-collaboration--room-for-buffer buffer)))))
+       (niwa-collaboration--share-for-buffer buffer)))))
 
 (defun niwa-menu--share-lobby-stop ()
   "Stop this workspace's lobby."
@@ -1671,9 +1679,9 @@ nothing to restore."
         :sections (list (list :id 'help-0 :title "Session cockpit"
 			      :body (string-join (list "The transient menu is the live key reference for session commands.") "\n"))
 			(list :id 'help-1 :title "Slash commands that open UI"
-			      :body (string-join (list "/plugin, /plugin list       Plugins" "/skills, /skills list       Skills" "/model                      Model" "Cockpit G / P               Goal / Preset model team" "Cockpit A                   Artifacts (attached/in project)" "Cockpit n                   New whiteboard or document" "/collab, Cockpit S          Share links, status, lobby" "Cockpit i                   Session info panel" "/usage, Cockpit U           Subscription usage" "/tools, /tools list         Tools" "/ps                         Background work" "/stop [EXECUTION_ID]        Stop one execution, or all when omitted" "/worktree, /worktree status Worktree" "/help                       Help") "\n"))
+			      :body (string-join (list "/plugin, /plugin list       Plugins" "/skills, /skills list       Skills" "/model                      Model" "Cockpit G / P               Goal / Preset model team" "Cockpit A                   Artifacts (attached/in project)" "Cockpit n                   New whiteboard or document" "/browser, Cockpit b         Open locally without sharing" "/collab, Cockpit S          Share links, status, lobby" "Cockpit i                   Session info panel" "/usage, Cockpit U           Subscription usage" "/tools, /tools list         Tools" "/ps                         Background work" "/stop [EXECUTION_ID]        Stop one execution, or all when omitted" "/worktree, /worktree status Worktree" "/help                       Help") "\n"))
 			(list :id 'help-2 :title "Direct slash commands"
-			      :body (string-join (list "/plugin enable NAME, disable NAME, reload, update NAME" "/plugin install TARGET, remove NAME, uninstall NAME, hooks ..." "/skills enable NAME, disable NAME, help NAME" "/model MODEL" "/worktree create [NAME] [--for \"purpose\"] [--clean]" "/goal OBJECTIVE, /goal budget N|none, /goal edit|pause|resume|clear" "/compact, /remember [focus], /review, /verify, /clear, /init ..., /tokens") "\n"))
+			      :body (string-join (list "/plugin enable NAME, disable NAME, reload, update NAME" "/plugin install TARGET, remove NAME, uninstall NAME, hooks ..." "/skills enable NAME, disable NAME, help NAME" "/model MODEL" "/browser stop               Stop the local viewer" "/worktree create [NAME] [--for \"purpose\"] [--clean]" "/goal OBJECTIVE, /goal budget N|none, /goal edit|pause|resume|clear" "/compact, /remember [focus], /review, /verify, /clear, /init ..., /tokens") "\n"))
 
 			(list :id 'help-4 :title "View and data buffers"
 			      :body (string-join (list "The view buffer owns the composer, compact transcript, and status strip." "The data buffer owns raw gptel state, tools, model, and transcript data." "The cockpit resolves the view/data pair once and routes actions to the owning buffer." "Cockpit N opens Navigate: [ / ] / g inspect session segments," "n / p move through displays, C-n / C-p through queries, TAB folds a section." "The raw data buffer keeps gptel header behavior for the gptel menu.") "\n")))))
@@ -1779,6 +1787,7 @@ The value is `wide', `medium' or `narrow'; see
 (transient-define-group niwa-menu--collaborate-group
   ["Collaborate"
    :pad-keys t
+   ("b" "Open in browser" niwa-menu--open-browser)
    ("S" niwa-menu--open-share
     :description niwa-menu--share-summary)
    ("n" "New shared item" niwa-artifacts-new-shared-item

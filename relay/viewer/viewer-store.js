@@ -129,7 +129,7 @@
     // host refuses everyone else.
     function sharing(row) {
       // A grant to one session shares nothing and opens no other room.
-      if (!state.owner || state.scoped || row.missing === true || !SHAREABLE.has(row.kind)) return [];
+      if (!state.owner || state.local || state.scoped || row.missing === true || !SHAREABLE.has(row.kind)) return [];
       const label = row.title || row.id;
       if (row.shared !== true) {
         return [['Share', 'Create a view and an edit link to this artifact alone',

@@ -82,7 +82,7 @@ const ARCHIVED_AGENT_ARTIFACT_TEXT = 'Archived agent artifact from segment 3.';
 const FILE_TEXT = 'The project file reached the new tab.';
 
 // What the stand-in host answers in each room.
-function host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecords, lobbySessions, openSession) {
+function host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecords, lobbySessions, openSession, local) {
   const store = {t: 'store-artifacts', artifacts: [
     {id: 'page', title: 'Page', kind: 'html', artifact: 'page/index.html',
      versions: 1, modified: 1, size: PAGE_HTML.length, attached: true},
@@ -171,7 +171,7 @@ function host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecor
     },
     [sessionRoom.id]: (frame, reply, guest) => {
       if (frame.t === 'hello') {
-        reply({t: 'welcome', proto: 5, readOnly: !frame.writeToken, workspace: 'ws',
+        reply({t: 'welcome', proto: 5, local, readOnly: !frame.writeToken, workspace: 'ws',
                project: 'proj', lobby: lobbyRunning, recordCount: records.length});
         reply({t: 'snapshot-chunk', records, final: true});
         reply({t: 'status', name: 'Feature work', busy: false,
@@ -187,7 +187,7 @@ function host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecor
     },
     [forkRoom.id]: (frame, reply) => {
       if (frame.t === 'hello') {
-        reply({t: 'welcome', proto: 5, readOnly: false, workspace: 'ws',
+        reply({t: 'welcome', proto: 5, local, readOnly: false, workspace: 'ws',
                project: 'proj', lobby: lobbyRunning, recordCount: 0});
         reply({t: 'snapshot-chunk', records: [], final: true});
         reply({t: 'status', name: 'Implement plan', busy: false});
@@ -198,10 +198,10 @@ function host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecor
 
 async function open(browser, {agentDelay = 0, lobbyRunning = true, records = [], sharedItem = null, coldAgent = false,
                               archives = null, agentRecords = null, viewport = {width: 1200, height: 800},
-                              touch = false, lobbySessions = null, timezoneId, openSession} = {}) {
+                              touch = false, lobbySessions = null, timezoneId, openSession, local} = {}) {
   const context = await browser.newContext({viewport, hasTouch: touch, timezoneId});
   const page = await context.newPage();
-  const answers = host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecords, lobbySessions, openSession);
+  const answers = host(lobbyRunning, records, sharedItem, coldAgent, archives, agentRecords, lobbySessions, openSession, local);
   const keys = {};
   for (const room of [lobbyRoom, sessionRoom, forkRoom]) {
     keys[room.id] = await crypto.subtle.importKey(
@@ -703,6 +703,67 @@ test('only the bound lobby reply supplies workspace schedules in chat', async ()
     assert.equal(await hint.textContent(), '◷ 10:38');
     assert.equal(await sheet.getByText('Room reminder').count(), 1);
     assert.equal(await done.evaluate(node => node === document.activeElement), true);
+  } finally { await browser.close(); }
+});
+
+test('ordinary local owner drafts survive reload in their own room only', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await open(browser, {local: true, lobbyRunning: false});
+    const input = page.locator('#composer-input');
+    await page.goto(sessionRoom.link);
+    await input.waitFor();
+    await draft(page);
+    await page.reload();
+    await input.waitFor();
+    assert.equal(await input.inputValue(), 'Keep this unsent draft, including its selection.');
+    assert.deepEqual(await input.evaluate(node => [node.selectionStart, node.selectionEnd]), [5, 21]);
+    await page.goto(forkRoom.link);
+    await page.waitForFunction(() => document.getElementById('session-label').textContent === 'Implement plan');
+    assert.equal(await input.inputValue(), '');
+  } finally { await browser.close(); }
+});
+
+test('local owners can open rooms and edit artifacts without relay controls or push restoration', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await open(browser, {local: true, lobbyRunning: false});
+    await page.addInitScript(() => {
+      localStorage.setItem(`niwa-notify:${location.hash.slice(1)}`, 'on');
+      window.Notification = class { static permission = 'granted'; };
+      window.pushAttempts = 0;
+      Object.defineProperty(navigator, 'serviceWorker', {value: {
+        register: () => { window.pushAttempts++; },
+      }});
+    });
+    await page.goto(sessionRoom.link);
+    await page.waitForFunction(() => document.getElementById('session-label').textContent === 'Feature work');
+    assert.equal(await visible(page, '#composer'), true);
+    assert.equal(await visible(page, '#new-session-button'), true);
+    assert.equal(await page.evaluate(() => window.pushAttempts), 0);
+    assert.equal(await page.evaluate(() => localStorage.getItem('niwa-last-share')), null);
+    for (const id of ['invite-button', 'notify-button']) {
+      assert.equal(await page.locator(`#${id}`).evaluate(button => button.hidden), true);
+    }
+    const push = page.push[sessionRoom.id];
+    await push({t: 'new-session', reqId: 1, ok: true, name: 'Fork', link: forkRoom.link});
+    await page.locator('#invites .invite-open').waitFor();
+    for (const id of ['invites', 'rooms-list']) {
+      assert.equal(await page.locator(`#${id} .invite-open`).getAttribute('href'), forkRoom.link);
+      assert.equal(await page.locator(`#${id} button`, {hasText: 'Copy'}).count(), 0);
+    }
+    await page.locator('#room-crumbs .crumb').click();
+    await page.getByRole('menuitem', {name: 'Project artifacts'}).click();
+    await page.locator('#store-list [data-store-id="page"]').waitFor();
+    await push({t: 'store-artifacts', artifacts: [
+      {id: 'board', title: 'Board', kind: 'whiteboard', item: true, shared: true},
+      {id: 'draft', title: 'Draft', kind: 'html'},
+    ]});
+    await page.locator('#store-list [data-store-id="draft"]').waitFor();
+    const menus = page.locator('#store-list .store-menu');
+    assert.equal(await menus.getByText('Save version').count(), 1);
+    assert.equal(await menus.getByText('Conversation').count(), 2);
+    assert.equal(await menus.getByText(/Share|links|invitations/).count(), 0);
   } finally { await browser.close(); }
 });
 

@@ -424,7 +424,7 @@
           // A browser will not let a delayed approval open a tab on its
           // own, so the link stays something to tap.
           actions.append(openButton(link));
-          actions.append(copyButton('Copy link', link));
+          if (!state.local) actions.append(copyButton('Copy link', link));
         }
         if (notice.status !== 'waiting') {
           const dismiss = el('button', 'btn quiet', 'Dismiss');
@@ -466,7 +466,7 @@
         const actions = el('span', 'room-actions');
         if (link) {
           actions.append(openButton(link));
-          actions.append(copyButton('Copy', link));
+          if (!state.local) actions.append(copyButton('Copy', link));
         }
         const forget = el('button', 'btn quiet', 'Forget');
         forget.type = 'button';
@@ -590,6 +590,7 @@
     }
 
     function openInvite() {
+      if (inviteButton.hidden) return;
       if (manageInvitations()) return;
       inviteTiers.replaceChildren();
       if (inviteQr) inviteQr.hidden = true;
@@ -644,7 +645,6 @@
         ...(credentials.writeToken || []),
         ...(credentials.ownerToken || []),
       ]);
-      setInviteVisible(true);
       // Nothing can be rendered before this: which room is the current
       // one, and how far a link may be handed out, both come from here.
       render();

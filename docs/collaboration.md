@@ -1,15 +1,17 @@
 # Browser collaboration
 
 The Emacs host owns session state and execution. Browsers receive a live
-projection through a content-blind relay and submit only the typed actions their
-bearer links permit. Visible prompts, paths, source, and tool results can contain
+projection locally or through a content-blind relay and submit only the typed
+actions their bearer links permit. Visible prompts, paths, source, and tool results can contain
 secrets; the projection does not redact them.
 
 ```mermaid
 flowchart TD
     Host["Emacs host<br/>State, admission, execution"]
+    Local["Local browser<br/>Owner access"]
     Relay["Relay<br/>Routes ciphertext"]
     Guest["Browser<br/>Decrypted view and local navigation"]
+    Host <-->|Sealed loopback connection| Local
     Host -->|Sealed projection| Relay
     Relay -->|Sealed projection| Guest
     Guest -->|Sealed typed input| Relay
@@ -24,25 +26,54 @@ admitted. The link controls which browser actions can enter, not which tools
 the turn can use. Share writable links only with people you trust with the
 [deployment's access to files, shell, network, and live Lisp](permissions.md).
 
+## Open locally
+
+Run `/browser` in Emacs (`M-x niwa-browser`, or `b` in the session menu)
+to open the current session on the machine running Emacs. No relay setup,
+lobby or sign-in is needed. Emacs uses `websocket.el` and an ephemeral port
+on `127.0.0.1` to serve the same viewer as the relay. Keep the URL private:
+it grants owner access, not just a preview.
+
+| Access to this session | Open | Revoke |
+| --- | --- | --- |
+| Your local browser | `/browser` | `/browser stop` or `M-x niwa-browser-stop` |
+| Guests through the relay | `/collab` | `/collab stop` |
+
+Both can run at once. They use independent random credentials for the same
+room. If you also share it, **relay guests see the same conversation and
+edits**. Closing a tab does not revoke access. Each stop command
+disconnects only its own peers and invalidates their links. The host holds
+their unsent prompts in Pending Inputs rather than delivering them under
+the remaining grant. A running turn continues.
+
+Local owners can create sessions, fork and follow handoffs, but their links
+lead only to local sessions. There is no local lobby, invitation, artifact
+sharing or Web Push. To share, use the Emacs Share menu or `/collab`.
+
+All local sessions share one listener. Stopping the last closes it. A new
+listener gets a new port and local room IDs, so it cannot recover drafts or
+preferences from the old browser origin. **Save or download pending edits
+before stopping.** [Host saves](shared-editing.md#durability-and-recovery)
+survive; reopen from Emacs rather than bookmarking the local URL.
+
 ## Start and stop sharing
 
-`/collab` starts a room for the current session, dialing the relay at
+`/collab` starts relay sharing for the current session, dialing the relay at
 `niwa-collaboration-relay-url` as a WebSocket client, and
 reports its bearer links (the full-control link is copied to the kill ring).
 `/collab status` reports the room, relay connectivity, and guest names
-without printing any secret, and `/collab stop` ends that session's room.
+without printing any secret, and `/collab stop` ends that session's relay share.
 `/collab stop all` (or `M-x niwa-collaboration-stop-all`) ends every
-session's room and every lobby, and forgets lobbies recorded to restart.
+session's relay share and every lobby, and forgets lobbies recorded to restart.
 `/collab lobby` shares a workspace's session list instead; see
 [the lobby](#the-lobby).
 The session menu's `S Share…` surface offers the same actions on the menu's
 session and workspace, and lists every active share and lobby of this Emacs;
 see [the view manual](view.md#status-strip-and-cockpit-routing).
-Sessions may be shared concurrently; each has an independent room, key,
-and guest set. Killing the owning data buffer, ending its session, explicitly
-stopping the share, or exiting Emacs tears its room down. Otherwise the room
-remains available for the host share's lifetime, including when no guest is
-connected. The share surface is a singleton QR panel for the selected room.
+Sessions may be shared concurrently. Each has an independent room, which
+stays available while either access path is open, even with no guests.
+Killing the owning data buffer, ending its session or exiting Emacs ends
+both paths. The share surface is a singleton QR panel for the selected room.
 
 When the host moves a shared session's work into a new session, such as a
 plan accepted with Worktree, the room hands off instead of just ending: the
@@ -55,7 +86,7 @@ without a second dock notice for it. When the new
 session cannot be shared, the host gets a warning and guests are told the
 work continues in Emacs; the host's own handoff is never held up.
 
-An open share or lobby requests that the host stay awake while a guest is
+An open room (including a local one) or lobby requests that the host stay awake while a guest is
 connected, and for two hours after it starts or the last guest leaves,
 whichever is later. `niwa-collaboration-keep-awake-idle-time` configures this
 empty-share interval in seconds; nil disables the cutoff, while zero keeps
@@ -284,7 +315,7 @@ when creating it. The list shows labels and tiers, not reusable links.
 Revoke a label to end access through every copy of that link. A label is
 not proof of who is using it. See [the host lobby](#the-host-lobby).
 
-Other Invite sheets hand on a copy of the current link or a weaker one.
+Other relay Invite sheets hand on a copy of the current link or a weaker one.
 Because each tier's secret is a prefix of the next, a viewer can derive
 every tier at or below its own by truncating the secret it already holds:
 an owner can offer all three links, a full-control guest two, a view guest
@@ -1354,9 +1385,8 @@ The browser viewer opens a remote HTML artifact from its store listing row
 either fetch reads the file from the origin when a guest opens it, the primary
 file for the listing row. The card's size is that of the bytes the patch
 wrote, known without asking the origin. Versions of a remote artifact are not
-previewed. Project artifacts' `o` opens it in the panel of the session room's
-viewer (`#ROOM?artifact=ID`); without a session, in the workspace's lobby when
-it runs, since a room resolves `artifact:ID` by its workspace. With neither,
+previewed. In Project artifacts, `o` opens remote HTML in the session's local
+viewer. Outside a session it uses the workspace's running lobby. With neither,
 `o` says to start the lobby (`/collab lobby`) or open Project artifacts from a
 session. The origin's `changed` events carry a revision, for an HTML artifact
 the fingerprint of its files' names, sizes and times; its listing row and
@@ -2133,13 +2163,15 @@ transcript-local. The request id must be a nonnegative JavaScript-safe integer
 before projection or file I/O starts, the resolved path is re-verified inside
 the artifact store before a byte is read, files over 16 MiB are refused, and repeat fetches from a guest within one
 second are dropped. The host answers targeted
-`artifact` frames with base64 chunks under the wire bound. The viewer
-renders HTML in an `<iframe sandbox="allow-scripts">` (never
-`allow-same-origin`, which beside `allow-scripts` would hand the
-artifact the viewer's origin -- the decrypted transcript and the room
-key) with a prepended CSP of `default-src 'none'`, so a self-contained
-page can run inline scripts and styles while external subresource loading is
-blocked by the policy. Because the frame's origin is
+`artifact` frames with base64 chunks under the wire bound.
+
+For HTML, the panel and separate tab load `/artifact-frame.html` in an
+`<iframe sandbox="allow-scripts">`. Both servers set the frame's HTTP
+Content-Security-Policy to `sandbox allow-scripts` and `default-src 'none'`
+with exceptions for inline scripts and styles and embedded media and fonts.
+The viewer sends the HTML to that frame, never granting `allow-same-origin`
+or enabling inline scripts in the top-level viewer. The artifact cannot read
+the decrypted transcript or room key. Because the frame's origin is
 opaque, the viewer's colour-theme choice cannot be read from it: a prelude
 script bakes the current `data-theme` stamp onto the artifact's root and
 follows later toggles over `postMessage`, so an artifact themes off
@@ -2254,7 +2286,7 @@ session another client holds, are refused with the usual notice.
 ### Sharing from the browser
 
 Every listing row carries `shared`, true when the artifact has artifact links,
-and the row's meta line says so. An owner link (the host's own browser) also
+and the row's meta line says so. A relay owner link also
 gets sharing entries in the `⋯` menu of a whiteboard, document or HTML artifact:
 **Share** when it is not shared, otherwise **Show links**, **Rotate links** and
 **Revoke links**; rotating and revoking ask first. Each sends
@@ -2286,8 +2318,9 @@ common parent. While discussing, the artifact's own click, pointer and keyboard
 handlers do not run. Escape leaves the mode. The separate artifact tab has no
 discuss mode.
 
-The picker is inlined into the panel frame ahead of the artifact and only
-reports what was picked: a CSS selector, a text fingerprint of the element,
+The picker runs inside the sandboxed `artifact-frame.html` panel, before
+the artifact's scripts, not in the top-level viewer. It reports only what
+was picked: a CSS selector, a text fingerprint of the element,
 the quoted word or passage with its offset, the box as fractions of the
 element, a label such as `Decisions at a glance › word "share"`, and a
 bounded text and HTML excerpt of the target. A pick opens a new discussion in
@@ -2349,7 +2382,7 @@ content; the service worker displays a generic notice and the viewer
 reconnects for sealed detail. This works for supporting Android browsers as
 well as an iOS/iPadOS Home Screen web app.
 
-Background (Web Push) notifications need a **full or owner** link, in a
+Background (Web Push) notifications need a **full or owner** relay link, in a
 session room and in the lobby alike; the host applies one check to both
 and refuses a view link's subscription with "Background notifications need
 an edit link. Ask the host for one." In a session room, a view link's bell

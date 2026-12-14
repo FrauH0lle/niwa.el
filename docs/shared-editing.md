@@ -17,8 +17,8 @@ The editor tab's header shows the item's title, editable in place by full and
 owner links, over its save state, such as **Saved on host** or a save failure;
 the editor reports both to the tab over its item port and performs the rename.
 A failed save also marks the editor menu, where **Retry save** then appears.
-The back button before the title shows the session in that tab. The host uses the same editor through
-a browser share link. Browser popup permission is needed to open a new tab.
+The back button before the title shows the session in that tab. The host uses
+the same editor locally. Browser popup permission is needed to open a new tab.
 An editor tab shows its loading state immediately. If the item cannot be read,
 it keeps the requested item and displays an error with Retry; it does not fall
 back silently to the room. The back button cancels a pending editor opening.
@@ -54,18 +54,16 @@ item's tab selected. HTML artifacts open in their panel as before.
 
 From Emacs, `o` on an item's row in the artifacts cockpit, or clicking a
 `[title](shared://ID)` link in the transcript, opens that item's editor tab in
-the default browser with the session's full-control link. The editor exists
-only in a room, so for a session that is not shared this first asks, with
-`/collab`'s disclosure, to start sharing it; the room then stays up until
-`/collab stop`. The cockpit opened outside a session uses the room of the
-item's own conversation, its dedicated session, and the lobby's **Artifacts**
-tab does the same: a whiteboard or document opens in its editor there.
+the default browser through [local owner access](collaboration.md#open-locally).
+This neither asks to share nor starts a relay share. If the session is also
+shared, local and relay editors see the same host saves. Outside a session,
+the cockpit opens the item's dedicated conversation locally. The lobby's
+**Artifacts** tab opens that conversation through the relay.
 
 `n` in the artifacts cockpit or the session menu, or
 `M-x niwa-artifacts-new-shared-item`, creates one: it asks for Document
-or Whiteboard and a title, then opens the new item the same way. The sharing
-question comes before anything is created, so declining or cancelling a prompt
-leaves no item and no room; a creation that fails starts no room either. From
+or Whiteboard and a title, then opens the new item the same way. Cancelling
+before creation leaves no item; a failed creation starts no room. From
 a session the item is attached to it; elsewhere it opens in its own
 conversation. A read-only session refuses before asking, and one that loses
 control while the creation is queued creates nothing. Once created, an item is
@@ -896,9 +894,14 @@ Storage quota errors ask the user to download before closing. Retry save
 rereads committed state and retries operation identities without duplicating
 content. A host storage failure leaves the item unchanged until a retried save
 succeeds.
-After a reload, locally retained items remain available as **local recovery**
+After a reload on the same origin, retained items remain available as **local recovery**
 entries even when their share or host item is gone. They open read-only for
 recovery download until the host supplies valid current content and authority.
+
+**Before `/browser stop` or quitting Emacs**, wait for **Saved on host** or
+download a recovery copy. Restarting the local listener changes the port and
+room ID. The new viewer cannot recover drafts from the old browser origin.
+Host saves survive both `/browser stop` and `/collab stop`.
 
 ## Deleting
 
@@ -977,6 +980,7 @@ records the change from model-only authorship to direct shared editing.
 ```sh
 npm test --prefix shared-editing
 npm run test:browser --prefix shared-editing
+node --test test/local-browser.browser.mjs
 npx @emacs-eask/cli clean elc
 npx @emacs-eask/cli test ert test/test-niwa-shared-editing*.el test/test-niwa-shared-library.el test/test-niwa-tool-editing.el test/test-niwa-collaboration-editing.el
 npx @emacs-eask/cli test ert test/test-niwa-pipeline-read-access.el
@@ -1007,3 +1011,8 @@ relay and isolated Emacs, multiple Chromium contexts, and a deterministic partic
 requires Go, Emacs dependencies installed by Eask, and Playwright Chromium
 (`shared-editing/node_modules/.bin/playwright install chromium`). The remote
 command provisions the repository's temporary SSH/container fixture.
+
+The local browser check uses the same prerequisites as the room scenario.
+It starts Emacs alone for chat, HTML **Discuss**, whiteboard and document
+edits, then starts the relay and checks that stopping either access path
+leaves the other usable.

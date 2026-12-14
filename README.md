@@ -70,8 +70,8 @@ Key features:
 - [acp.el](https://github.com/xenodium/acp.el) 0.15.2 or higher for external agent connections
 - [yaml](https://github.com/zkry/yaml.el) 1.2.0 or higher for skill frontmatter
 - [orderless](https://github.com/oantolin/orderless) 1.1 or higher for Emacs symbol completion
-- [websocket](https://elpa.gnu.org/packages/websocket.html) 1.15 for
-  browser collaboration (the self-hosted relay lives in `relay/`)
+- [websocket](https://elpa.gnu.org/packages/websocket.html) 1.15 for the local
+  browser viewer and optional sharing through the relay in `relay/`
 - [ripgrep](https://github.com/BurntSushi/ripgrep) for search tools and `@file`
   directory listings
 - Python 3 for safely opening and writing file-tool paths
@@ -110,6 +110,7 @@ Github using [straight.el](https://github.com/radian-software/straight.el).
                    "agents"
                    "prompts"
                    "skills"
+                   ("relay/viewer" "relay/viewer/*")
                    ("shared-editing"
                     "shared-editing/host.bundle.mjs"
                     "shared-editing/resvg.wasm"
@@ -131,6 +132,10 @@ Github using [straight.el](https://github.com/radian-software/straight.el).
   :config
   (niwa-install))
 ```
+
+Custom package recipes must keep `relay/viewer/` beside the Lisp files,
+including the bundled scripts, styles and HTML. Opening the local viewer
+requires neither a relay build nor Node. Shared editing still needs Node.
 
 `niwa-install` is an interactive command and should be run when changing
 installation-dependent custom variables. Spinner options refresh active views
@@ -695,8 +700,12 @@ per workspace as `.niwa/input-history.eld`.
   edit together. See [`docs/shared-editing.md`](docs/shared-editing.md).
 - **Artifacts.** `M-x niwa-artifacts` opens the project artifact cockpit. See
   [`docs/view.md`](docs/view.md).
-- **Browser rooms.** `/collab` shares the current session with browser guests
-  through a relay and `/collab stop` ends that share. `/collab lobby` shares
+- **Open locally.** `/browser` (or `b` in the session menu) opens the current
+  session in your browser with owner access, without sharing it through a
+  relay. `/browser stop` revokes local access to that session. Save pending
+  edits first; see [local browser access](docs/collaboration.md#open-locally).
+- **Share with others.** `/collab` shares the current session with browser guests
+  through a relay and `/collab stop` ends only that share. `/collab lobby` shares
   the workspace's session list instead, and `/collab lobby stop` stops it. See
   [`docs/collaboration.md`](docs/collaboration.md).
 

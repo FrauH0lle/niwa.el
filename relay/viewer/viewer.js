@@ -46,6 +46,8 @@
 
   const state = {
     fragment: null,
+    // A loopback URL alone cannot distinguish a local viewer from a relay.
+    local: null,
     readOnly: true,
     records: new Map(),
     elements: new Map(),
@@ -1721,7 +1723,8 @@
   // not in the host or alongside the browser's saved room links.
   let draftKey = null;
   function restoreDraft() {
-    if (draftKey || !composerInput || !state.owner || state.readOnly || !state.roomKind) return;
+    if (draftKey || !composerInput || !state.owner || state.readOnly
+        || !(state.local || state.roomKind)) return;
     draftKey = `niwa-owner-draft:${nav.entry().room}`;
     try {
       const draft = JSON.parse(sessionStorage.getItem(draftKey));
@@ -1894,6 +1897,11 @@
 
   function handleFrame(frame) {
     if (!frame || typeof frame.t !== 'string') return;
+    if (state.local === null && ['welcome', 'lobby', 'host'].includes(frame.t)) {
+      state.local = frame.local === true;
+      sessions.setInviteVisible(!state.local);
+      if (!state.local && state.writable) restoreNotifications();
+    }
     if (frame.t === 'recovery') {
       renderRecovery(frame);
     } else if (frame.t === 'welcome' && frame.room === 'artifact') {
@@ -2382,8 +2390,6 @@
     state.writable = Boolean(credentials.writeToken);
     try { sessionStorage.setItem('niwa-tab-share', rawFragment); }
     catch (_error) { /* storage unavailable */ }
-    // Handing on access is derived from the secret this page holds, so
-    // the controls need it before the socket is even open.
     sessions.useCredentials(credentials);
     if (sessionLabel) sessionLabel.textContent = credentials.roomId.slice(0, 8);
     // The key remains only in this page's and tab's memory; the history
@@ -2411,8 +2417,8 @@
             'Room closed', 'This room is no longer available. '
               + 'Ask the host for a new invitation to continue.');
         },
-        // Only an edit link subscribes to push; a view link's is in-tab only.
-        onOpen: () => state.writable && restoreNotifications(),
+        // On reconnect the first welcome has already identified the room.
+        onOpen: () => state.local === false && state.writable && restoreNotifications(),
       });
       transport.connect();
     });

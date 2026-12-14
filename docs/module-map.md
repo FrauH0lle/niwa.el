@@ -145,7 +145,8 @@ Chat / view
   niwa-view-zone.el        managed view-zone lifecycle + fragments
   niwa-view-history.el     view input history ring and persistence
   niwa-view-fontify.el     quiet generic and reusable Markdown fontification
-  niwa-collaboration.el    live browser room and lifecycle facade
+  niwa-collaboration.el    session rooms and independent local and relay lifetimes
+  niwa-browser-server.el   loopback HTTP viewer assets and websocket.el connections
   niwa-collaboration-guest.el  untrusted guest protocol and input handling
   niwa-collaboration-owner.el owner-link session controls
   niwa-collaboration-lobby.el  per-workspace lobby: persistent link and restart, session list, open
@@ -177,7 +178,7 @@ Chat / view
   niwa-collaboration-projection.el canonical, retained browser transcript projection
   niwa-collaboration-task.el browser task projection and publication
   niwa-collaboration-share.el bearer-link and QR presentation surface
-  niwa-collaboration-transport.el sealed relay WebSocket client
+  niwa-collaboration-transport.el sealed peer routing across local and relay WebSockets
   niwa-view-markdown.el    Markdown links, images, paths, source panels
   niwa-view-thumbnail.el   private asynchronous thumbnails for large PNG, JPEG and WebP previews
   niwa-view-path.el        deferred target path verification and memoization

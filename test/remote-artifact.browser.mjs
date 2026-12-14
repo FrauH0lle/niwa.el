@@ -243,6 +243,25 @@ test(
       const panelFrame = page.frameLocator('#artifact-body iframe');
       const heading = () => panelFrame.locator('h1').textContent();
       await until(async () => (await heading()) === 'Hello');
+      // Exercise the picker under the actual HTTP policy, not just a static fixture.
+      assert.equal(await panelFrame.locator('body').evaluate(() => self.origin), 'null');
+      // Replacing the bootstrap document must retain the network restriction.
+      const blocked = await panelFrame.locator('body').evaluate(() => new Promise(resolve => {
+        addEventListener('securitypolicyviolation', event => resolve(event.effectiveDirective), { once: true });
+        fetch('/healthz', { mode: 'no-cors' }).catch(() => {});
+        setTimeout(() => resolve('no policy violation'), 2000);
+      }));
+      assert.equal(blocked, 'connect-src');
+      const popup = page.waitForEvent('popup');
+      await page.locator('#artifact-tab').click();
+      const tab = await popup;
+      assert.equal(await tab.frameLocator('iframe').locator('h1').innerText({ timeout: 5000 }), 'Hello');
+      await tab.close();
+      await page.locator('#artifact-discussion').click();
+      await panelFrame.locator('h1').click({ position: { x: 12, y: 16 } });
+      const target = page.locator('#artifact-side .ds-thread:not([hidden]) .ds-target');
+      assert.match(await target.innerText({ timeout: 5000 }), /Hello/);
+      await page.locator('#artifact-side-close').click();
       await panelFrame.locator('body').evaluate(() => (window.beforeReload = true));
       const reloadButton = page.locator('#artifact-reload');
       assert.equal(await reloadButton.isHidden(), true);

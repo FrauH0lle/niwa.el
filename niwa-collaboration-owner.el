@@ -29,6 +29,7 @@
 ;; `niwa-collaboration'
 (declare-function niwa-collaboration--guest
                   "niwa-collaboration" (room peer))
+(declare-function niwa-collaboration--guest-grant "niwa-collaboration" (room guest))
 (declare-function niwa-collaboration--guest-link
                   "niwa-collaboration" (room guest))
 (declare-function niwa-collaboration--guest-text
@@ -39,8 +40,8 @@
                   "niwa-collaboration" (room))
 (declare-function niwa-collaboration--room-for-buffer
                   "niwa-collaboration" (data-buffer))
-(declare-function niwa-collaboration--start
-                  "niwa-collaboration" (session data-buffer))
+(declare-function niwa-collaboration--start-for-guest
+                  "niwa-collaboration" (session data-buffer guest))
 
 ;; `niwa-collaboration-guest'
 (declare-function niwa-collaboration--save-guest-files
@@ -239,7 +240,7 @@ reports failure without stopping ROOM."
                 (niwa-model-set-session-effort
                  new-session effort created-buffer))
               (setq new-room
-                    (niwa-collaboration--start new-session created-buffer))
+                    (niwa-collaboration--start-for-guest new-session created-buffer guest))
               (when prompt
                 (let ((paths (niwa-collaboration--save-guest-files
                               created-buffer images)))
@@ -247,6 +248,9 @@ reports failure without stopping ROOM."
                            created-buffer prompt
                            :guest-name (plist-get guest :name)
                            :guest-id (plist-get guest :guest-id)
+                           :guest-role (if (plist-get guest :owner) 'owner 'full)
+                           :guest-invitation (plist-get guest :invitation)
+                           :guest-room (niwa-collaboration--guest-grant new-room guest)
                            :paths paths)
                     (dolist (path paths) (ignore-errors (delete-file path)))
                     (error "Could not queue the approved first prompt")))))
@@ -447,8 +451,9 @@ KEYS are the `new-session' reply fields, starting with `:name'."
   (apply #'niwa-collaboration--new-session-reply
          room peer request-id (plist-get keys :name) keys))
 
-(defun niwa-collaboration--create-fork (data-buffer fork-point)
+(defun niwa-collaboration--create-fork (data-buffer fork-point guest)
   "Fork the session in DATA-BUFFER at FORK-POINT and start the child's room.
+Use the access path of GUEST.
 Return (NEW-ROOM NAME FAILURE).  The child buffer is owned here: when
 its room does not start, its live buffer, view and lock are discarded,
 while the published fork stays saved for the host to open."
@@ -463,7 +468,7 @@ while the published fork stays saved for the host to open."
       (setq child (buffer-local-value 'niwa--session child-buffer))
       (unwind-protect
           (condition-case err
-              (setq new-room (niwa-collaboration--start child child-buffer))
+              (setq new-room (niwa-collaboration--start-for-guest child child-buffer guest))
             (error (setq failure (error-message-string err))))
         (if new-room
             ;; Like a session created for a guest, the host sees it open.
@@ -525,7 +530,7 @@ requester asked to keep.  The refusal names it and how to open it."
                          :message "Choose a settled assistant response to fork")
                  (pcase-let ((`(,new-room ,name ,failure)
                               (niwa-collaboration--create-fork
-                               data-buffer fork-point)))
+                               data-buffer fork-point guest)))
                    (if (not new-room)
                        (list :name name :ok :json-false :message failure)
                      (ignore-errors

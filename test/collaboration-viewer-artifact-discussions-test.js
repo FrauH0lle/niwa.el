@@ -97,10 +97,19 @@ controller.handle({reqId: 1, mime: 'text/html', size: html.length,
                    data: Buffer.from(html).toString('base64'), final: true});
 const frame = nodes['artifact-body'].children[0];
 // Only the panel frame carries the picker, ahead of the artifact.
-assert.match(frame.srcdoc, /niwaArtifactDiscussionRuntime[^]*<p id="lead">Hello<\/p>$/);
 assert.equal(nodes['artifact-discussion'].hidden, false);
 const posted = [];
-frame.contentWindow = {postMessage: data => posted.push(data)};
+function loadFrame(frame) {
+  frame.contentWindow = {postMessage: data => posted.push(data)};
+  const start = posted.length;
+  frame.dispatch('load');
+  assert.equal(posted[start].t, 'artifact-html');
+  return posted[start].html;
+}
+nodes['artifact-discussion'].dispatch('click');
+assert.match(loadFrame(frame), /niwaArtifactDiscussionRuntime[^]*<p id="lead">Hello<\/p>$/);
+assert.ok(posted.some(message => message.t === 'discussion-mode' && message.on));
+nodes['artifact-discussion'].dispatch('click');
 
 // Opening the artifact lists its stored discussions; the store's broadcast
 // and the transcript's reply become one answered marker.  The general
@@ -275,7 +284,7 @@ for (const ordering of ['before-open', 'before-bytes', 'after-bytes']) {
   assert.equal(pages.at(-1), canonical.store, 'presence observes recovered page identity');
   assert.equal(nodes['artifact-discussion'].hidden, false, ordering);
   const hydratedFrame = nodes['artifact-body'].children[0];
-  assert.match(hydratedFrame.srcdoc, /niwaArtifactDiscussionRuntime/);
+  assert.match(loadFrame(hydratedFrame), /niwaArtifactDiscussionRuntime/);
   hydratedFrame.localDraft = 'keep my draft';
   const pageReports = pages.length;
   controller.render([canonical]);

@@ -20,6 +20,7 @@
 (niwa--define-presets)
 
 (defvar editing-test-root (getenv "NIWA_EDITING_TEST_ROOT"))
+(defvar editing-test-local-browser (equal (getenv "NIWA_EDITING_LOCAL_BROWSER") "1"))
 (when-let* ((config (getenv "NIWA_TEST_SSH_CONFIG")))
   (setq tramp-use-connection-share t
         tramp-ssh-controlmaster-options (format "-F %s" (shell-quote-argument config))))
@@ -50,6 +51,12 @@
 (puthash (niwa-execution-target-identity (niwa-session-execution-target editing-test-session))
          t niwa-session-durability--disclosed-targets)
 (setq niwa-collaboration-relay-url (getenv "NIWA_EDITING_RELAY"))
+(defun editing-test-start-relay-share ()
+  "Start sharing the test session and return its browser links."
+  (let ((room (niwa-collaboration--start editing-test-session editing-test-buffer)))
+    (list :full (plist-get room :link-full) :view (plist-get room :link-view)
+          :owner (plist-get room :link-owner))))
+
 (with-current-buffer editing-test-buffer
   (niwa-chat-prepare-transcript-buffer)
   (setq-local niwa--session editing-test-session)
@@ -61,11 +68,13 @@
       (goto-char (point-max))
       (insert "> Host draft\nsecond line")))
   (niwa-tool-editing--register)
-  (let ((room (niwa-collaboration--start editing-test-session editing-test-buffer)))
-    (write-region (niwa-shared-editing--json
-                   (list :full (plist-get room :link-full) :view (plist-get room :link-view)
-                         :owner (plist-get room :link-owner)))
-                  nil (file-name-concat editing-test-root "links.json") nil 'silent)))
+  (write-region
+   (niwa-shared-editing--json
+    (if editing-test-local-browser
+        (cl-letf (((symbol-function 'browse-url) (lambda (url &rest _) (list :local url))))
+          (niwa-browser))
+      (editing-test-start-relay-share)))
+   nil (file-name-concat editing-test-root "links.json") nil 'silent))
 
 (defvar editing-test-foreign-admission nil)
 (defun editing-test-observe-foreign-hello (lobby peer frame _root)
@@ -122,6 +131,18 @@
         (with-current-buffer editing-test-buffer
           (condition-case err
               (pcase (plist-get command :tool)
+                ((and "StartRelayShare" (guard editing-test-local-browser))
+                 (setq niwa-collaboration-relay-url
+                       (format "ws://127.0.0.1:%d" (plist-get (plist-get command :args) :port)))
+                 (write-region (niwa-shared-editing--json (editing-test-start-relay-share))
+                               nil (file-name-concat editing-test-root "reply.json") nil 'silent))
+                ((and "StopRelayShare" (guard editing-test-local-browser))
+                 (unless (niwa-collaboration-stop-session editing-test-buffer)
+                   (error "No active relay share"))
+                 (write-region "{}" nil (file-name-concat editing-test-root "reply.json") nil 'silent))
+                ((and "StopBrowser" (guard editing-test-local-browser))
+                 (niwa-browser-stop)
+                 (write-region "{}" nil (file-name-concat editing-test-root "reply.json") nil 'silent))
                 ("ScheduleLobby"
                  (write-region (niwa-shared-editing--json
                                 (editing-test-schedule-lobby (plist-get (plist-get command :args) :op)))

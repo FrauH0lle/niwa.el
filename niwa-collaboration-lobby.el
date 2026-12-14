@@ -415,7 +415,7 @@ Fill optional LATE-DELIVERIES with confirmed receipts by session ID."
                   (list :id id :name (or name "Untitled")
                         :updated updated :preview preview
                         :live (if buffer t :json-false)
-                        :shared (if (niwa-collaboration--room-for-buffer
+                        :shared (if (niwa-collaboration--share-for-buffer
                                      buffer)
                                     t :json-false))))))
     (append
@@ -818,9 +818,9 @@ or an owner's room in a workspace with a running lobby."
                                   (niwa-session-session-id
                                    (buffer-local-value 'niwa--session buffer))))
                         (niwa-coordination-release-held buffer)))
-                   (room (niwa-collaboration--start
+                   (room (niwa-collaboration--start-for-guest
                           (buffer-local-value 'niwa--session buffer)
-                          buffer)))
+                          buffer guest)))
               (setq link (niwa-collaboration--guest-link room guest)))
           (inhibited-interaction
            (setq failure "This session needs a decision in Emacs first"))

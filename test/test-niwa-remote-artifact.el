@@ -38,6 +38,7 @@
 (require 'niwa-shared-editing)
 (require 'niwa-tools)
 (require 'niwa-view)
+(require 'niwa-view-markdown)
 (require 'niwa-workspace)
 
 (defconst niwa-remote-artifact-test--link
@@ -1162,24 +1163,29 @@ EDIT maps the file's text to the text another writer leaves there."
           (should (plist-get (fetch 3 '(:reqId 4 :id "artifact:landing")) :error)))))))
 
 (niwa-deftest niwa-artifacts-list-open-browser/remote-html
-  (:doc "Project artifacts opens a remote HTML artifact in the session room's viewer, else the lobby's"
+  (:doc "Remote HTML opens in the local session viewer, else the lobby's viewer"
    :quiet t)
   (niwa-remote-artifact-test--with-html
     (let ((view (generate-new-buffer " *remote-artifact-view*"))
           (niwa-collaboration-lobby--lobbies (make-hash-table :test #'equal))
           opened)
       (unwind-protect
-          (cl-letf (((symbol-function 'niwa-collaboration--room-for-buffer)
-                     (lambda (_buffer) '(:link-full "https://relay.example.org/#room.full")))
+          (cl-letf (((symbol-function 'niwa-browser-open-item)
+                     (lambda (&rest args) (push args opened)))
                     ((symbol-function 'browse-url) (lambda (url &rest _) (push url opened))))
+            (with-current-buffer view
+              (setq-local niwa--data-buffer buffer niwa--session session)
+              (niwa-view--visit-resource "shared://landing/files/index.html")
+              (should (equal (list buffer "landing" "artifact") (pop opened))))
             (with-current-buffer
                 (niwa-artifacts-list-open
                  (list :session session :view-buffer view :data-buffer buffer
                        :origin-buffer view :workspace workspace))
               (niwa-cockpit-goto-id "landing")
               (niwa-artifacts-list-open-browser)
-              (should (equal '("https://relay.example.org/#room.full?artifact=landing") opened))
+              (should (equal (list (list buffer "landing" "artifact")) opened))
               ;; It is still not a local file to visit.
+              (should-error (niwa-artifacts-list-open-file) :type 'user-error)
               (should (string-search "lives at its origin"
                                      (cadr (should-error (niwa-artifacts-list-visit)
                                                          :type 'user-error)))))

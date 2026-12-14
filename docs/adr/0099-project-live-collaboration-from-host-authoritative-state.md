@@ -14,10 +14,11 @@ or tool-execution authority. Visible content is shared verbatim and can contain
 secrets; projection is not redaction. Browser scrolling and disclosure state do
 not affect the host view.
 
-Emacs dials the repository's self-hosted relay for local and remote sharing. The
-relay serves the viewer and routes AES-256-GCM sealed frames without the room
-key. Link fragments carry bearer credentials; each shared session has its own
-room, key, guests, and links. The optional host token restricts relay room
+Emacs serves the viewer directly on loopback for local access and dials the
+self-hosted relay for sharing. Both use the same session projection and
+AES-256-GCM sealed frames, but separate keys and bearer links
+([ADR 0141](0141-open-the-browser-without-sharing.md)). The relay serves the
+viewer and routes frames without a key. The optional host token restricts relay room
 creation independently of guest bearer authority. [ADR 0114](0114-tie-collaboration-room-lifetime-to-host-share.md)
 owns room lifetime, reconnect, and explicit share revocation.
 
@@ -168,7 +169,7 @@ Shared whiteboards and documents allow direct browser editing through typed,
 host-committed operations. [ADR 0120](0120-edit-shared-content-through-the-session-host.md)
 owns this extension beyond model-authored artifacts.
 
-Opt-in notifications use browser-native Push with room-scoped service workers.
+Opt-in relay notifications use browser-native Push with room-scoped service workers.
 The host forwards endpoint routing metadata to the relay, which sends an empty
 VAPID-authenticated push. The worker shows generic text; opening the viewer
 retrieves sealed detail. Focused viewers suppress push, and browsers without an
@@ -186,9 +187,9 @@ mirroring would expose Emacs input; durable publications would make live sharing
 depend on cold-resume storage. The host therefore projects live authoritative
 state, while a content-blind transport supplies reachability.
 
-Dialing out removes Emacs' public-listener responsibilities and its HTTP-server
-dependency. Typed input makes phone control useful without handing out arbitrary
-Emacs execution. Per-session credentials keep one shared room from granting all
+Dialing out for sharing avoids a public listener in Emacs. Local viewing uses
+the existing WebSocket dependency. Typed input allows phone control without
+arbitrary Emacs execution. Per-session credentials keep one room from granting all
 other sessions; switching rooms is browser navigation rather than changing the
 session behind a bearer.
 
@@ -211,6 +212,9 @@ with each new latched fact.
 
 ## Decision history
 
+- **Local viewing, 2026-12-14:** requiring a relay even to edit one's own
+  whiteboard coupled opening to sharing. [ADR 0141](0141-open-the-browser-without-sharing.md)
+  restores a loopback path without bringing back the separate read-only viewer.
 - **Unified work inspection, 2026-10-19:** the browser's independent agent chips
   and finished-agent list omitted running Bash and Monitor work, their previews
   and stop controls even after native execution changes. A shared native

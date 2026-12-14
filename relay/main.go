@@ -186,7 +186,12 @@ func (rl *relay) mux() *http.ServeMux {
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Content-Security-Policy", viewerContentSecurityPolicy)
-		if r.URL.Path == "/shared-editor.html" {
+		switch r.URL.Path {
+		case "/artifact-frame.html":
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; "+
+				"style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; "+
+				"frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-scripts")
+		case "/shared-editor.html":
 			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; object-src 'none'; frame-src 'none'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
 		}
 		files.ServeHTTP(w, r)

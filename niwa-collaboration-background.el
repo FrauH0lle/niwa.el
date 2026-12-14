@@ -28,6 +28,7 @@
 ;; `niwa-collaboration'
 (declare-function niwa-collaboration--broadcast "niwa-collaboration" (room frame))
 (declare-function niwa-collaboration--guest "niwa-collaboration" (room peer))
+(declare-function niwa-collaboration--guest-grant "niwa-collaboration" (room guest))
 (declare-function niwa-collaboration--room-for-session "niwa-collaboration" (session))
 (declare-function niwa-collaboration--schedule-publish "niwa-collaboration" (room))
 
@@ -389,7 +390,8 @@ the room and guest rechecked after transport deferral."
                                  (error '(:unavailable "Original source row is unavailable."))))))))
              (if (niwa-transport-busy-p (niwa-session-save-path session))
                  (niwa-transport-run-when-idle
-                  (list 'background-locate (plist-get room :room-id) peer (plist-get frame :reqId))
+                  (list 'background-locate (niwa-collaboration--guest-grant room guest)
+                        peer (plist-get frame :reqId))
                   (niwa-session-save-path session) lookup)
                (funcall lookup)))))))))
 

@@ -132,13 +132,20 @@ controller.handle({reqId: 1, mime: 'text/html', size: html.length,
 const frame = nodes['artifact-body'].children[0];
 assert.equal(frame.tagName, 'iframe');
 assert.equal(frame.attributes.sandbox, 'allow-scripts');
-assert.match(frame.srcdoc, /^<meta http-equiv="Content-Security-Policy"/);
-assert.match(frame.srcdoc, /default-src 'none'/);
-assert.match(frame.srcdoc, /<h1>Mockup<\/h1>/);
+function loadFrame(frame) {
+  assert.equal(frame.src, '/artifact-frame.html');
+  const messages = [];
+  frame.contentWindow = {postMessage: data => messages.push(data)};
+  frame.dispatch('load');
+  assert.equal(messages[0].t, 'artifact-html');
+  return messages[0].html;
+}
+const markup = loadFrame(frame);
+assert.match(markup, /<h1>Mockup<\/h1>/);
 // The viewer theme is baked into the frame prelude and follows toggles by
 // postMessage, since the opaque-origin frame cannot read the viewer's root.
-assert.match(frame.srcdoc, /<script>[^]*set\(null\)[^]*<\/script><h1>Mockup/);
-assert.match(frame.srcdoc, /addEventListener\("message"/);
+assert.match(markup, /<script>[^]*set\(null\)[^]*<\/script><h1>Mockup/);
+assert.match(markup, /addEventListener\("message"/);
 const posted = [];
 frame.contentWindow = {postMessage: (data, origin) => posted.push({data, origin})};
 controller.setTheme('dark');
@@ -156,7 +163,7 @@ assert.equal(opened[0].document.body.children[0].attributes.sandbox,
              'allow-scripts');
 controller.setTheme('dark');
 nodes['artifact-tab'].dispatch('click');
-assert.match(opened[1].document.body.children[0].srcdoc, /set\("dark"\)/);
+assert.match(loadFrame(opened[1].document.body.children[0]), /set\("dark"\)/);
 controller.setTheme(null);
 blockPopup = true;
 nodes['artifact-tab'].dispatch('click');
@@ -401,15 +408,17 @@ const reloadReq = sent.at(-1).reqId;
 assert.deepEqual({...sent.at(-1)}, {t: 'artifact-get', reqId: reloadReq, id: 'artifact:live'});
 assert.equal(nodes['artifact-body'].children[0], firstFrame, 'the old content stays while loading');
 controller.handle({reqId: reloadReq, mime: 'text/html', data: base64('<p>two'), final: true});
-assert.match(nodes['artifact-body'].children[0].srcdoc, /<p>two/);
-assert.match(nodes['artifact-body'].children[0].srcdoc, /scrollTo\(0,240\)/);
+const secondFrame = nodes['artifact-body'].children[0];
+const restored = loadFrame(secondFrame);
+assert.match(restored, /<p>two/);
+assert.match(restored, /scrollTo\(0,240\)/);
 assert.equal(controller.describe().artifact.id, 'artifact:live');
 // A refused reload keeps the content and the offer.
 controller.storeRows([{id: 'live', revision: 'r3'}]);
 reload.dispatch('click');
 flush();
 controller.handle({reqId: sent.at(-1).reqId, error: 'Please wait a moment, then open the artifact again'});
-assert.match(nodes['artifact-body'].children[0].srcdoc, /<p>two/);
+assert.equal(nodes['artifact-body'].children[0], secondFrame);
 assert.equal(reload.hidden, false);
 assert.match(flashes.at(-1), /wait a moment/);
 controller.close();

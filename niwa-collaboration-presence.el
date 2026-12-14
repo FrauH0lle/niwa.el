@@ -96,6 +96,12 @@ result is a vector of `(:id KEY :n COUNT)' plists."
 (defun niwa-collaboration-presence--frame (person people)
   "Return the presence frame for PERSON, one entry of PEOPLE."
   (pcase-let* ((`(,room ,_peer ,guest ,self) person)
+               ;; Local tabs are visible to collaborators in that same
+               ;; session, never to a lobby or unrelated room.
+               (people (seq-remove (lambda (entry)
+                                     (and (plist-get (nth 2 entry) :local)
+                                          (not (eq room (car entry)))))
+                                   people))
                (page (plist-get guest :viewing))
                (others (make-hash-table :test #'equal))
                (names nil))

@@ -19,6 +19,7 @@
 (require 'niwa-cockpit)
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-artifact-room)
+(require 'niwa-collaboration-host)
 (require 'niwa-collaboration-lobby)
 (require 'niwa-report-test-support
          (file-name-concat
@@ -893,6 +894,8 @@
     (dolist (needle '("Session cockpit"
                       "transient menu is the live key reference"
                       "Slash commands that open UI"
+                      "/browser, Cockpit b"
+                      "/browser stop"
                       "Direct slash commands"
                       "/model MODEL"
                       "/goal OBJECTIVE, /goal budget N|none"
@@ -1441,7 +1444,7 @@
 
 (defconst niwa-menu-test--top-keys
   '("RET" "a" "c" "r" "v" "N" "f" "F" "R" "D" "B" "m" "M" "P" "G"
-    "x" "w" "A" "l" "S" "n" "C" "t" "s" "p" "d" "i" "U" "g" "?")
+    "x" "w" "A" "l" "b" "S" "n" "C" "t" "s" "p" "d" "i" "U" "g" "?")
   "Every key of the top cockpit.")
 
 (niwa-deftest niwa-menu--layout ()
@@ -1751,6 +1754,24 @@
           (should stopped)
           (clrhash niwa-collaboration--rooms)
           (should (niwa-menu--no-shares-p)))))))
+
+(niwa-deftest niwa-menu--open-browser
+  (:doc "opens the menu session in the local browser from the paired data buffer")
+  (niwa-menu-test--with-buffers
+    (with-current-buffer data-buf
+      (cl-letf (((symbol-function 'niwa-browser) #'current-buffer))
+        (should (eq view-buf (niwa-menu--open-browser)))))))
+
+(niwa-deftest niwa-menu--manage-invitations
+  (:doc "offers invitations for a relay share, never a local-only viewer")
+  (niwa-menu-test--with-buffers
+    (let* ((room (list :data-buffer data-buf :browser t :room-id nil))
+           (niwa-collaboration--rooms (niwa-test-room-registry room)))
+      (with-current-buffer view-buf
+        (cl-letf (((symbol-function 'niwa-collaboration-host-manage) #'list))
+          (should (equal (list workspace nil) (niwa-menu--manage-invitations)))
+          (plist-put room :room-id "shared")
+          (should (equal (list workspace room) (niwa-menu--manage-invitations))))))))
 
 (niwa-deftest niwa-menu--share ()
   ,test

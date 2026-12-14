@@ -564,6 +564,27 @@ func TestViewerHeaders(t *testing.T) {
 	}
 }
 
+func TestArtifactFrameHeaders(t *testing.T) {
+	_, srv := startRelay(t)
+	for path, directives := range map[string][]string{
+		"/": {"script-src 'self'", "frame-ancestors 'none'"},
+		"/artifact-frame.html": {"default-src 'none'", "script-src 'unsafe-inline'",
+			"frame-ancestors 'self'", "sandbox allow-scripts", "base-uri 'none'", "form-action 'none'"},
+	} {
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		csp := resp.Header.Get("Content-Security-Policy")
+		for _, want := range directives {
+			if resp.StatusCode != http.StatusOK || !strings.Contains(csp+";", want+";") {
+				t.Fatalf("%s: %s CSP = %q, want %q", path, resp.Status, csp, want)
+			}
+		}
+	}
+}
+
 func TestSharedEditorHeaders(t *testing.T) {
 	_, srv := startRelay(t)
 	resp, err := http.Get(srv.URL + "/shared-editor.html")

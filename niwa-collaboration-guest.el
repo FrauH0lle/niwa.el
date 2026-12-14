@@ -37,6 +37,7 @@
 (declare-function niwa-collaboration--observer-failure "niwa-collaboration" (room &optional err))
 (declare-function niwa-collaboration--guest
                   "niwa-collaboration" (room peer))
+(declare-function niwa-collaboration--guest-grant "niwa-collaboration" (room guest))
 (declare-function niwa-collaboration--guest-text
                   "niwa-collaboration" (value))
 (declare-function niwa-collaboration--publish-queue
@@ -441,6 +442,7 @@ sessions; their browser may hold a lobby link of its own.  The value is
 the link, t, or `:json-false' when no lobby runs.  Nothing here starts
 one."
   (if-let* (((featurep 'niwa-collaboration-lobby))
+            ((not (plist-get guest :local)))
             ;; A lobby carries its workspace itself and needs no way back.
             ((not (plist-get room :workspace)))
             ;; A grant to this one session reaches, and learns of, no lobby.
@@ -552,6 +554,7 @@ Do not open or share a room just to compute a back link."
             ;; its own is dropped, and promising it would leave the guest
             ;; waiting for a chunk that never arrives.
             :recordCount (apply #'+ (mapcar #'length chunks)))
+      (when (plist-get guest :local) (list :local t))
       (when workspace
         (list :project (niwa-collaboration--project-name workspace)))
       (niwa-collaboration--coordination-destination room guest)
@@ -925,7 +928,7 @@ Authority comes only from the tokens FRAME proves it holds."
        (plist-get room :transport) peer (niwa-collaboration--protocol-error))
       nil)
      (t
-      (pcase-let* ((`(,write-token ,owner-token ,invitation ,tier)
+      (pcase-let* ((`(,write-token ,owner-token ,invitation ,tier ,local)
                     (niwa-collaboration--peer-credentials room peer))
              (name (niwa-collaboration--sanitize-guest-name
                     (plist-get frame :name)))
@@ -950,9 +953,11 @@ Authority comes only from the tokens FRAME proves it holds."
                      (condition-case nil
                          (niwa-collaboration-presence-state frame)
                        (error nil)))))
-        (puthash peer guest registry)
-        (niwa-sleep-update)
-        guest)))))
+        (when (or (not local) owner)
+          (when local (plist-put guest :local t))
+          (puthash peer guest registry)
+          (niwa-sleep-update)
+          guest))))))
 
 (defun niwa-collaboration--handle-hello (room peer frame)
   "Register guest PEER from its hello FRAME and send the snapshot.
@@ -1268,7 +1273,7 @@ with literal text, mutually exclusive with `:invoke'."
                            :skills skills
                            :guest-role role
                            :guest-invitation (plist-get guest :invitation)
-                           :guest-room (plist-get room :room-id)))
+                           :guest-room (niwa-collaboration--guest-grant room guest)))
                     (when queued
                       (niwa-collaboration--transport-send
                        (plist-get room :transport) peer
@@ -1547,6 +1552,9 @@ Types a lobby shares fall through to
 returns; for the room's own types the value is unspecified."
   (pcase (plist-get frame :t)
     ;; Refused first, before a handler can act.
+    ((and (or "push-subscribe" "push-unsubscribe" "push-state" "invitation-action")
+          (guard (plist-get (niwa-collaboration--guest room peer) :local)))
+     (user-error "This action requires a relay share"))
     ((and (or "open-session" "new-session" "fork")
           (guard (niwa-collaboration--refuse-session-bound room peer frame)))
      nil)
@@ -1601,7 +1609,8 @@ returns; for the room's own types the value is unspecified."
       ('peer-joined nil)
       ('peer-left
        (niwa-collaboration-editing-depart room peer)
-       (when (gethash peer (plist-get room :guests))
+       (when-let* ((guest (gethash peer (plist-get room :guests)))
+                   ((not (plist-get guest :local))))
          (plist-put room :last-guest-departure (float-time)))
        (remhash peer (plist-get room :guests))
        ;; Fork request ids are scoped to the admitted connection.

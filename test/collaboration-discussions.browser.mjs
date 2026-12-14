@@ -1,8 +1,8 @@
 /* Artifact discussion picker and viewer controller in a real browser.
  *
- * A static page hosts the viewer-side controller and a sandboxed artifact
- * frame built the way the artifact panel builds it, then real pointer input
- * picks words, elements, text selections and boxes inside the frame.
+ * A static page isolates the picker and its controller for pointer input:
+ * words, elements, text selections and boxes. The served panel and its HTTP
+ * policy are exercised in test/remote-artifact.browser.mjs.
  *
  * Run: node --test test/collaboration-discussions.browser.mjs
  * Requires `npm ci --prefix shared-editing` and Playwright Chromium.

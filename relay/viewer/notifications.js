@@ -11,7 +11,7 @@
     let pushWork = Promise.resolve();
 
     function supported() {
-      return typeof Notification !== 'undefined';
+      return !state.local && typeof Notification !== 'undefined';
     }
 
     function available() {
@@ -193,6 +193,7 @@
     }
 
     function forget() {
+      if (state.local) return;
       forgetShare();
       forgetPreference();
       dropPush().catch(() => {});

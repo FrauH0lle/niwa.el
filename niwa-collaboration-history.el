@@ -15,6 +15,7 @@
 ;; `niwa-collaboration'
 (declare-function niwa-collaboration--broadcast "niwa-collaboration" (room frame))
 (declare-function niwa-collaboration--guest "niwa-collaboration" (room peer))
+(declare-function niwa-collaboration--guest-grant "niwa-collaboration" (room guest))
 (declare-function niwa-collaboration--room-for-session "niwa-collaboration" (session))
 ;; `niwa-collaboration-guest'
 (declare-function niwa-collaboration--request-id-p "niwa-collaboration-guest" (value))
@@ -170,7 +171,7 @@ Cache immutable segment metadata, never a second transcript store."
           (let ((path (niwa-session-save-path session)))
             (if (niwa-transport-busy-p path)
                 (niwa-transport-run-when-idle
-                 (list 'collaboration-history (plist-get room :room-id) peer req-id) path
+                 (list 'collaboration-history (niwa-collaboration--guest-grant room guest) peer req-id) path
                  (lambda ()
                    (when (and (eq room (niwa-collaboration--room-for-session session))
                               (eq guest (niwa-collaboration--guest room peer)))

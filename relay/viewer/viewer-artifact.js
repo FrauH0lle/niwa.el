@@ -47,10 +47,6 @@
     setTimeout(() => URL.revokeObjectURL(url), TRANSFER_TIMEOUT_MS);
   }
 
-  const CSP = '<meta http-equiv="Content-Security-Policy" '
-    + 'content="default-src \'none\'; style-src \'unsafe-inline\'; '
-    + 'img-src data: blob:; media-src data: blob:; font-src data:; '
-    + 'script-src \'unsafe-inline\'">';
   // The frame is sandboxed without allow-same-origin, so the artifact cannot
   // read the viewer's root stamp. This prelude bakes the theme in force when
   // the frame is built and follows later toggles over postMessage; a page
@@ -72,8 +68,7 @@
       + 'parent.postMessage({t: "artifact-scroll", x: scrollX, y: scrollY}, "*");});'
       + '}, {passive: true});'
       + restore
-      // srcdoc inherits the room's base URL. Resolve local fragment links
-      // inside this opaque document instead of navigating to the room.
+      // Scroll within the artifact instead of navigating its shell.
       + 'addEventListener("click", e => {'
       + 'const link = e.target.closest?.("a[href]");'
       + 'const href = link?.getAttribute("href");'
@@ -149,8 +144,13 @@
       const frame = doc.createElement('iframe');
       frame.setAttribute('sandbox', 'allow-scripts');
       frame.className = 'artifact-frame';
-      frame.srcdoc = CSP + themePrelude(theme, scroll)
-        + (discussable && discussions ? discussionKit.script() : '') + html;
+      // srcdoc inherits the viewer's script restrictions. Load the opaque
+      // sandbox with its own CSP; never resend the bytes on later navigations.
+      frame.src = '/artifact-frame.html';
+      frame.addEventListener('load', () => {
+        frame.contentWindow.postMessage({t: 'artifact-html', html: themePrelude(theme, scroll)
+          + (discussable && discussions ? discussionKit.script() : '') + html}, '*');
+      }, {once: true});
       view.frames.push(frame);
       return frame;
     }

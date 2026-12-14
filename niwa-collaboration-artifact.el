@@ -85,8 +85,8 @@
 (declare-function niwa-collaboration--room-data-buffer
                   "niwa-collaboration" (room))
 (declare-function niwa-collaboration--room-list "niwa-collaboration" ())
-(declare-function niwa-collaboration--start
-                  "niwa-collaboration" (session data-buffer))
+(declare-function niwa-collaboration--start-for-guest
+                  "niwa-collaboration" (session data-buffer guest))
 (defvar niwa-collaboration-needs-host-message)
 
 ;; `niwa-collaboration-artifact-projection'
@@ -605,11 +605,11 @@ the fragment, after the room's key."
               (substring link hash)))))
 
 (defun niwa-collaboration--store-conversation-link (guest workspace id)
-  "Share artifact ID's dedicated session and return GUEST's link to it.
+  "Open artifact ID's dedicated session and return GUEST's link to it.
 A whiteboard or document opens straight in its editor there."
   (let* ((buffer (niwa-artifact-store-conversation workspace id))
-         (shared (niwa-collaboration--start
-                  (buffer-local-value 'niwa--session buffer) buffer))
+         (shared (niwa-collaboration--start-for-guest
+                  (buffer-local-value 'niwa--session buffer) buffer guest))
          (link (niwa-collaboration--guest-link shared guest)))
     (if (niwa-artifact-store-item-p (niwa-artifact-store-meta workspace id))
         (niwa-collaboration-item-link link id)
@@ -646,8 +646,11 @@ for the host and owner links only."
                 (and (niwa-artifact-store-id-p id)
                      (niwa-artifact-store-meta workspace id)))
       (error "No such artifact"))
-    (when (and (equal action "sharing") (not (plist-get guest :owner)))
-      (error "Only the host or an owner link can share artifacts"))
+    (when (equal action "sharing")
+      (when (plist-get guest :local)
+        (error "Share artifacts from Emacs or a relay owner link"))
+      (unless (plist-get guest :owner)
+        (error "Only the host or an owner link can share artifacts")))
     (unless (or (equal action "versions")
                 ;; Opening an editor from the lobby needs its dedicated room.
                 ;; The returned bearer remains capped to the guest's tier.

@@ -433,6 +433,13 @@ as (PEER . FRAME), guest 1 reads and guest 2 writes in both rooms."
                    owner peer (append (list :reqId 5) frame))
                   (niwa-collaboration-artifact-test--reply
                    sent (plist-get owner :transport))))
+      (puthash 3 (list :local t :owner t :writable t :ready t) (plist-get room :guests))
+      (dolist (operation '("share" "rotate" "revoke"))
+        (let ((reply (act room 3 :action "sharing" :id "page" :operation operation)))
+          (should (eq :json-false (plist-get reply :ok)))
+          (should (equal "Share artifacts from Emacs or a relay owner link"
+                         (plist-get reply :error)))))
+      (should (eq t (plist-get (act room 3 :action "versions" :id "page") :ok)))
       ;; Creation needs write authority, validates input, and reports the queue outcome.
       (let (request queued)
         (cl-letf (((symbol-function 'niwa-shared-editing-call)
@@ -555,11 +562,16 @@ as (PEER . FRAME), guest 1 reads and guest 2 writes in both rooms."
     (niwa-artifact-store-create-meta workspace "board" "state.json" 'whiteboard "Plan")
     (cl-letf (((symbol-function 'niwa-artifact-store-conversation)
                (lambda (_workspace _id) data-buffer))
-              ((symbol-function 'niwa-collaboration--start)
-               (lambda (_session _buffer)
-                 '(:link-view "https://relay/#room.view"
-                   :link-full "https://relay/#room.full"
-                   :link-owner "https://relay/#room.owner"))))
+              ((symbol-function 'niwa-collaboration--ensure-room)
+               (lambda (_session _buffer local)
+                 (if local
+                     '(:browser (:link-owner "http://127.0.0.1:1234/#room.local"))
+                   '(:link-view "https://relay/#room.view"
+                     :link-full "https://relay/#room.full"
+                     :link-owner "https://relay/#room.owner")))))
+      (should (equal "http://127.0.0.1:1234/?shared=board#room.local"
+                     (niwa-collaboration--store-conversation-link
+                      '(:local t :writable t :owner t) workspace "board")))
       (dolist (case '(((:writable nil) . "view")
                       ((:writable t) . "full")
                       ((:writable t :owner t) . "owner")))

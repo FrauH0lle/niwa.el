@@ -44,6 +44,8 @@
 (autoload 'niwa--run-session-start-hooks "niwa-chat")
 
 ;; `niwa-collaboration'
+(declare-function niwa-browser "niwa-collaboration" ())
+(declare-function niwa-browser-stop "niwa-collaboration" ())
 (declare-function niwa-collaboration-status
                   "niwa-collaboration" nil)
 (declare-function niwa-collaboration-stop
@@ -52,6 +54,8 @@
                   "niwa-collaboration" nil)
 (declare-function niwa-collaboration-view
                   "niwa-collaboration" nil)
+(autoload 'niwa-browser "niwa-collaboration" nil t)
+(autoload 'niwa-browser-stop "niwa-collaboration" nil t)
 (autoload 'niwa-collaboration-status "niwa-collaboration" nil t)
 (autoload 'niwa-collaboration-stop "niwa-collaboration" nil t)
 (autoload 'niwa-collaboration-stop-all "niwa-collaboration" nil t)
@@ -784,6 +788,14 @@ current buffer belongs to a live session pair."
   "Toggle the current session's system prompt report."
   (niwa-inspect-effective-prompt))
 
+(defun niwa-cmd--browser (args)
+  "Run the local `/browser' command described by ARGS."
+  (pcase (string-trim (or args ""))
+    ("" (niwa-browser))
+    ("stop" (niwa-browser-stop))
+    (_ (message "Usage: /browser [stop]")))
+  nil)
+
 (defun niwa-cmd--collab (args)
   "Run the `/collab' command described by ARGS."
   (pcase (string-trim (or args ""))
@@ -798,6 +810,7 @@ current buffer belongs to a live session pair."
 
 (defvar niwa-slash-commands
   '(("btw"     . niwa-cmd--btw)
+    ("browser" . niwa-cmd--browser)
     ("collab"  . niwa-cmd--collab)
     ("usage"   . niwa-cmd--usage)
     ("tokens"  . niwa-cmd--tokens)
@@ -825,7 +838,7 @@ Handlers have access to the buffer-local `niwa--session'.")
 
 (defun niwa-skills-local-command-active-request-p (name args)
   "Return non-nil when local command NAME with ARGS may run mid-request."
-  (or (member name '("btw" "collab" "ps" "stop" "remember" "usage"))
+  (or (member name '("btw" "browser" "collab" "ps" "stop" "remember" "usage"))
       (and (string= name "goal")
            (member (car (split-string (or args "") "[ \t\n]+" t))
                    '("pause" "edit")))))

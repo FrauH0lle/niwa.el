@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Artifact</title>
+<script>
+  // The viewer owns the panel directly and opens the separate tab's shell.
+  addEventListener('message', event => {
+    if (parent === self || event.origin !== location.origin ||
+        (event.source !== parent && event.source !== parent.opener) ||
+        event.data?.t !== 'artifact-html' || typeof event.data.html !== 'string') return;
+    // Replace this bootstrap (including its listener), retaining the response CSP.
+    document.open();
+    document.write(event.data.html);
+    document.close();
+  });
+</script>

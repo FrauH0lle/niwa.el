@@ -1473,9 +1473,9 @@ neither owned nor local, or a pending publication.
 The complete target and durability state is the `i Session info` panel, so
 nominal state costs the cockpit no lines. Commands are grouped as
 Conversation, History, Configure, Workspace (Executions, Worktree, Artifacts,
-Memory), Collaborate (`S Share…`, `n New shared item`, Control) and Extend
-(Tools, Skills, Plugins). A frame at least 170 columns wide shows the six
-groups side by side; from 100 columns they form two rows of three, and
+Memory), Collaborate (`b Open in browser`, `S Share…`, `n New shared item`,
+Control) and Extend (Tools, Skills, Plugins). At 170 columns the six groups
+fit side by side; from 100 columns they form two rows of three, and
 narrower frames three rows of two. Data view, Session info, Usage, gptel menu
 and Help share one row beneath them, split in two below 72 columns. Every
 layout binds the same keys. Row values longer than 24 columns end in an
@@ -1483,7 +1483,9 @@ ellipsis; their own surface shows them whole. Nominal values such as `none`,
 `writable`, `not shared` or an empty count are dimmed, so warnings and
 meaningful counts stand out.
 
-`S Share…` opens the Share surface, the menu form of `/collab`. Its header
+`b Open in browser` is the menu form of `/browser`. It opens the local
+viewer with owner access and does not add a relay share to the menu.
+`S Share…` manages relay shares like `/collab`. Its header
 shows whether this session and the workspace lobby are shared. It shows this
 session's links or starts sharing it with `/collab`'s disclosure, stops this
 session's share only, reports status, and starts, stops or rotates the lobby.
@@ -1842,8 +1844,10 @@ by number rather than text.
 
 ## Live browser collaboration
 
-The browser viewer projects a shared session through an encrypted relay. The
-Emacs host owns session state and tool execution; each browser owns its view
+The same viewer opens [locally](collaboration.md#open-locally) with `/browser`
+or through the relay with `/collab`. Each has its own credentials and stop
+command; neither `/browser stop` nor `/collab stop` ends the other connection.
+Emacs owns session state and tool execution; each browser owns its view
 and, when its bearer link permits it, submits typed input and interaction
 answers. See [Browser collaboration](collaboration.md) for sharing, link tiers,
 remote controls, notifications, and connection recovery.
@@ -1949,8 +1953,16 @@ the current session, version count, modification time and size, sorting
 versions and sizes by their numbers; `t` toggles between all and attached
 artifacts. Stable ids remain in the details report and identify rows even when
 titles are identical. Row labels replace title newlines and tabs with spaces;
-the stored title remains unchanged. It opens an artifact locally (`o`, `e`),
-attaches it to the current session (`a`), views or restores a version (`v`),
+the stored title remains unchanged.
+
+`o` opens local HTML, whiteboards and documents in the viewer for the current
+session, or in the artifact's dedicated conversation outside a session.
+For other files it opens the file directly. `O` opens the raw file instead of
+the viewer (in Emacs for remote paths); `e` visits the file in Emacs. See
+[remote artifacts](collaboration.md#remote-artifacts-in-niwa) for items
+attached by link rather than stored here.
+
+The cockpit attaches an item to the session (`a`), views or restores a version (`v`),
 duplicates it into an independent artifact (`D`), opens its dedicated session
 (`c`), and deletes it with its versions, discussions and dedicated session
 (`d`). `S` shares the selected artifact or shows its links, `Z` replaces
@@ -1961,15 +1973,11 @@ remote artifact `d` only detaches it here, leaving the origin untouched.
 `n` (also the session menu's `n New shared item`, or
 `M-x niwa-artifacts-new-shared-item`) creates a whiteboard or document; see
 [shared editing](shared-editing.md).
-Whiteboards and documents are store artifacts too: `o` opens one in its editor
-in the session's room, or without a session in its dedicated session's room
-(see [shared editing](shared-editing.md)); `s` saves a version of one; `d`
+For a whiteboard or document, `s` saves a version and `d`
 deletes it through its editing queue (see
 [deleting](shared-editing.md#deleting)). Every change reaches the live rooms
-of the workspace. Everything except opening an item works with no
-room and no relay. The session menu's Artifacts row shows how many artifacts
-are attached to the session out of how many the project has, as
-`ATTACHED/IN-PROJECT`.
+of the workspace. The session menu's Artifacts row shows how many artifacts
+are attached to the session out of the project total, as `ATTACHED/IN-PROJECT`.
 
 See [Browser artifact viewing](collaboration.md#artifact-viewing) for cards,
 on-demand transfer, sandboxed HTML, and supported formats.
@@ -2464,7 +2472,7 @@ Markdown rendering adds small view-only affordances:
   image extension.
 - resource addresses, bare, in inline code, or as a Markdown link target, are
   buttons. A click resolves them; a redraw never does. `shared://ID[/PART]`
-  opens the whiteboard or document in the session's room, like `o` in the
+  opens the whiteboard or document in the local viewer, like `o` in the
   artifacts cockpit; `agent://root/PATH` and `history://root/PATH` open that
   agent's transcript; `work://` and `memory://` files open for editing; and
   `artifact://`, `niwa://` and `skill://` files open read-only.

@@ -2,7 +2,7 @@
  *
  * The artifact frame is sandboxed without allow-same-origin, so the viewer
  * cannot reach into it. The viewer inlines this function's source into the
- * frame's srcdoc ahead of the artifact. Inside the frame it only reports
+ * frame ahead of the artifact. Inside the frame it only reports
  * where the user pointed and draws highlights and markers; the discussion text
  * is typed into the viewer, never into the frame, so an artifact cannot read
  * or forge what a participant writes.
@@ -1469,7 +1469,11 @@ function createArtifactDiscussionController(options) {
       view.id = id;
       view.name = name;
       reset();
-      frame.addEventListener('load', () => publishMarkers(true));
+      frame.addEventListener('load', () => {
+        // Discuss may already be on when the sandbox finishes loading.
+        if (view.mode) post({t: 'discussion-mode', on: true});
+        publishMarkers(true);
+      });
       refresh();
       load(name);
     },
@@ -1526,7 +1530,7 @@ function createArtifactDiscussionController(options) {
 
 window.niwaArtifactDiscussions = Object.freeze({
   runtime: niwaArtifactDiscussionRuntime,
-  // The source inlined into each artifact frame's srcdoc.
+  // The source inlined into each discussable artifact.
   script: () => '<script>(' + niwaArtifactDiscussionRuntime.toString() + ')()<\/script>',
   create: createArtifactDiscussionController,
 });

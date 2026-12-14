@@ -314,20 +314,51 @@
                         :type 'user-error))
       (when (file-exists-p path) (delete-file path))))
 
-  :doc "opens a shared item in the session's room"
-  (let ((data (generate-new-buffer " *artifacts-open-item*"))
-        opened)
-    (unwind-protect
-        (cl-letf (((symbol-function 'niwa-cockpit-surface-selected)
-                   (lambda (&optional _) (list :name "Whiteboard · Plan" :item "ab12")))
-                  ((symbol-function 'niwa-cockpit-surface-context)
-                   (lambda (&optional _)
-                     (niwa-artifacts-list-test--context nil nil data)))
-                  ((symbol-function 'niwa-collaboration-open-shared-item)
-                   (lambda (buffer id) (setq opened (list buffer id)))))
-          (niwa-artifacts-list-open-browser)
-          (should (equal (list data "ab12") opened)))
-      (kill-buffer data))))
+  :doc "o uses the local viewer for HTML and editors for boards and documents"
+  (niwa-artifacts-list-test--with-store
+    (niwa-artifacts-list-test--artifact session store "page" "index.html" "hi")
+    (niwa-artifact-store-create-meta workspace "board" "state.json" 'whiteboard "Plan")
+    (niwa-artifact-store-create-meta workspace "notes" "state.json" 'document "Notes")
+    (dolist (context (list (niwa-artifacts-list-test--context session view data)
+                           (niwa-cockpit-workspace-context workspace)))
+      (with-current-buffer (niwa-artifacts-list-open context)
+        (dolist (id '("page" "board" "notes"))
+          (niwa-cockpit-goto-id id)
+          (let (opened)
+            (cl-letf (((symbol-function 'niwa-artifact-store-conversation)
+                       (lambda (ws item)
+                         (should-not (niwa-cockpit-context-session context))
+                         (should (eq ws workspace))
+                         (should (equal id item))
+                         view))
+                      ((symbol-function 'niwa-browser-open-item)
+                       (lambda (&rest args) (setq opened args))))
+              (call-interactively (key-binding "o")))
+            (should (equal (list (if (niwa-cockpit-context-session context) data view)
+                                 id (and (equal id "page") "artifact")) opened))))))))
+
+(niwa-deftest niwa-artifacts-list-open-file
+  (:doc "O browses raw HTML and e visits it; a missing file cannot open either way")
+  (niwa-artifacts-list-test--with-store
+    (let ((path (niwa-artifacts-list-test--artifact session store "page" "index.html" "hi"))
+          browsed visited)
+      (niwa-artifact-store-create-meta workspace "board" "state.json" 'whiteboard "Plan")
+      (with-current-buffer (niwa-artifacts-list-open
+                            (niwa-artifacts-list-test--context session view data))
+        (cl-letf (((symbol-function 'browse-url-of-file) (lambda (p) (setq browsed p)))
+                  ((symbol-function 'find-file) (lambda (p) (setq visited p)))
+                  ((symbol-function 'niwa-browser-open-item)
+                   (lambda (&rest _) (ert-fail "Unexpected local viewer"))))
+          (niwa-cockpit-goto-id "board")
+          (should-error (call-interactively (key-binding "O")) :type 'user-error)
+          (niwa-cockpit-goto-id "page")
+          (call-interactively (key-binding "O"))
+          (should (equal path browsed))
+          (call-interactively (key-binding "e"))
+          (should (equal path visited))
+          (delete-file path)
+          (dolist (key '("o" "O" "e"))
+            (should-error (call-interactively (key-binding key)) :type 'user-error)))))))
 
 (niwa-deftest niwa-artifacts-list-conversation ()
   ,test
@@ -480,21 +511,19 @@
   :doc "creates, attaches, lists and opens a whiteboard from the session cockpit"
   (niwa-artifacts-list-test--with-store
     (niwa-artifacts-list-test--with-editing
-      (let (prepared opened written)
+      (let (opened written)
         (with-current-buffer (niwa-artifacts-list-open
                               (niwa-artifacts-list-test--context session view data))
           (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "Whiteboard"))
                     ((symbol-function 'read-string) (lambda (&rest _) " Plan "))
                     ((symbol-function 'niwa-session-persistence-write-sidecar-now)
                      (lambda (&rest args) (setq written args)))
-                    ((symbol-function 'niwa-collaboration-item-opener)
-                     (lambda (&optional buffer)
-                       (setq prepared (list buffer))
-                       (lambda (buffer id) (setq opened (list buffer id))))))
+                    ((symbol-function 'niwa-collaboration--confirm-share)
+                     (lambda (&rest _) (ert-fail "Asked to share a local editor")))
+                    ((symbol-function 'niwa-browser-open-item)
+                     (lambda (buffer id) (setq opened (list buffer id)))))
             (niwa-test--with-captured-messages nil
-              (call-interactively #'niwa-artifacts-new-shared-item)
-              ;; Consent is settled before the item is queued.
-              (should (equal (list data) prepared))
+              (call-interactively (key-binding "n"))
               (niwa-test--await 10 "the item opens" opened)))
           (let ((id (cadr opened)))
             (should (equal (list data id) opened))
@@ -508,14 +537,12 @@
   :doc "without a session, opens the new document in its dedicated conversation"
   (niwa-artifacts-list-test--with-store
     (let ((conversation (generate-new-buffer " *artifact-conversation*"))
-          prepared opened messages)
+          opened messages)
       (unwind-protect
           (with-current-buffer (niwa-artifacts-list-open
                                 (niwa-cockpit-workspace-context workspace))
-            (cl-letf (((symbol-function 'niwa-collaboration-item-opener)
-                       (lambda (&optional buffer)
-                         (setq prepared (list buffer))
-                         (lambda (buffer id) (setq opened (list buffer id)))))
+            (cl-letf (((symbol-function 'niwa-browser-open-item)
+                       (lambda (buffer id) (setq opened (list buffer id))))
                       ((symbol-function 'niwa-shared-editing-create)
                        (lambda (seen kind title actor callback &rest keys)
                          (should (eq workspace seen))
@@ -530,12 +557,11 @@
                          conversation)))
               (niwa-test--with-captured-messages messages
                 (niwa-artifacts-new-shared-item "document" "Notes"))
-              (should (equal '(nil) prepared))
               (should (equal (list conversation "ab12") opened))
               (should (string-match-p "shared://ab12" messages))))
         (kill-buffer conversation))))
 
-  :doc "refuses a read-only session, an invalid title or declined sharing before queuing"
+  :doc "refuses read-only creation, invalid titles and invalid kinds before queuing"
   (niwa-artifacts-list-test--with-store
     (with-current-buffer data
       (setq-local niwa-session--read-only-mode t))
@@ -549,25 +575,19 @@
                       :type 'user-error)
         (with-current-buffer data
           (setq-local niwa-session--read-only-mode nil))
-        (cl-letf (((symbol-function 'niwa-collaboration-item-opener)
-                   (lambda (&rest _) (ert-fail "Asked to share an invalid item"))))
-          (should-error (niwa-artifacts-new-shared-item "document" "  ")
-                        :type 'user-error)
-          (should-error (niwa-artifacts-new-shared-item "slides" "Deck")
+        (dolist (title (list "  " (make-string 201 ?x)))
+          (should-error (niwa-artifacts-new-shared-item "document" title)
                         :type 'user-error))
-        (cl-letf (((symbol-function 'niwa-collaboration-item-opener)
-                   (lambda (&rest _) (user-error "Collaboration not started"))))
-          (should-error (niwa-artifacts-new-shared-item "document" "Notes")
-                        :type 'user-error)))))
+        (should-error (niwa-artifacts-new-shared-item "slides" "Deck")
+                      :type 'user-error))))
 
   :doc "reports a failed creation, and keeps an item that could not be opened"
   (niwa-artifacts-list-test--with-store
     (with-current-buffer (niwa-artifacts-list-open
                           (niwa-artifacts-list-test--context session view data))
       (let (reply messages)
-        (cl-letf (((symbol-function 'niwa-collaboration-item-opener)
-                   (lambda (&rest _)
-                     (lambda (&rest _) (error "No browser"))))
+        (cl-letf (((symbol-function 'niwa-browser-open-item)
+                   (lambda (&rest _) (error "No browser")))
                   ((symbol-function 'niwa-shared-editing-create)
                    (lambda (_workspace _kind _title _actor callback &rest _)
                      (funcall callback reply)))
@@ -590,13 +610,13 @@
     (with-temp-buffer
       (setq-local niwa--workspace (niwa-workspace--create :root "/tmp/other"))
       (niwa-test--with-captured-messages messages
-        (niwa-artifacts-list--created reply "document" "Notes" workspace nil nil)))
+        (niwa-artifacts-list--created reply "document" "Notes" workspace nil)))
     (should (equal messages
                    "niwa [/tmp/artifact-owner]: Failed at 50%; document \"Notes\" was not created\n"))
     (should (equal reply '(:error "Failed at 50%")))
     (niwa-test--with-captured-messages messages
       (niwa-artifacts-list--created
-       (list :error "niwa [/tmp/other]: Failed") "document" "Notes" workspace nil nil))
+       (list :error "niwa [/tmp/other]: Failed") "document" "Notes" workspace nil))
     (should (equal messages
                    "niwa [/tmp/artifact-owner]: Failed; document \"Notes\" was not created\n")))
 
@@ -606,12 +626,10 @@
                         (make-temp-file "niwa-artifacts-other-" t)))
            (other (niwa-workspace--create :type 'project :id "o"
                                              :root other-root :name "other"))
-           finish refreshed)
+           finish refreshed opened)
       (unwind-protect
           (progn
-            (cl-letf (((symbol-function 'niwa-collaboration-item-opener)
-                       (lambda (&rest _) #'ignore))
-                      ((symbol-function 'niwa-shared-editing-create)
+            (cl-letf (((symbol-function 'niwa-shared-editing-create)
                        (lambda (_workspace _kind _title _actor callback &rest _)
                          (setq finish callback))))
               (with-current-buffer (niwa-artifacts-list-open
@@ -619,10 +637,13 @@
                 (niwa-artifacts-new-shared-item "document" "Notes")))
             ;; The user switched to another project's cockpit meanwhile.
             (niwa-artifacts-list-open (niwa-cockpit-workspace-context other))
-            (cl-letf (((symbol-function 'niwa-cockpit-surface-refresh)
+            (cl-letf (((symbol-function 'niwa-browser-open-item)
+                       (lambda (&rest args) (setq opened args)))
+                      ((symbol-function 'niwa-cockpit-surface-refresh)
                        (lambda (&rest _) (setq refreshed t))))
               (niwa-test--with-captured-messages nil
                 (funcall finish '(:id "ab12"))))
+            (should (equal opened (list data "ab12")))
             (should-not refreshed))
         (delete-directory other-root t)))))
 

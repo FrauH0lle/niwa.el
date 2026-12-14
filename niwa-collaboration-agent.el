@@ -34,6 +34,7 @@
                   "niwa-collaboration" (room frame))
 (declare-function niwa-collaboration--guest
                   "niwa-collaboration" (room peer))
+(declare-function niwa-collaboration--guest-grant "niwa-collaboration" (room guest))
 (declare-function niwa-collaboration--observer-failure
                   "niwa-collaboration" (room &optional err))
 (declare-function niwa-collaboration--room-for-buffer
@@ -396,7 +397,7 @@ Optional positive integer `:segment' selects this child's compact archive."
                    (niwa-transport-busy-p
                     (niwa-session-save-path (plist-get room :session))))
               (niwa-transport-run-when-idle
-               (list 'collaboration-agent-history (plist-get room :room-id) peer req-id)
+               (list 'collaboration-agent-history (niwa-collaboration--guest-grant room guest) peer req-id)
                (niwa-session-save-path (plist-get room :session))
                #'resume))
              (t (fetch)))))))))
