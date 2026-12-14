@@ -21,6 +21,7 @@ FETCH_EVENT = re.compile(r"(issue|mr):([1-9][0-9]*):(?:note:([1-9][0-9]*)|opened
 NEXT = re.compile(r'<([^>]+)>;\s*rel="next"')
 QUICK_ACTION = re.compile(r"(?m)^\s*/[A-Za-z]")
 COLLECTIONS = {"issue": "issues", "mr": "merge_requests"}
+LIFECYCLE = {"mr_merged": "Merge request merged.", "thread_closed": "Thread closed."}
 MEMBERSHIP_TTL = 300
 
 
@@ -301,14 +302,14 @@ class GitLab:
         links.close()
         return links.user_ids
 
-    def event(self, row, thread, event_id, kind, when, url, *, lifecycle=False):
-        author = row.get("author") or {}
-        author_id = author.get("id")
-        body = ("Thread closed." if lifecycle else row.get("body", row.get("description"))) or ""
+    def event(self, row, thread, event_id, kind, when, url):
         if not when:
             return None
+        author = row.get("author") or {}
+        author_id = author.get("id")
+        body = LIFECYCLE.get(kind, row.get("body", row.get("description"))) or ""
         updated = row.get("updated_at")
-        edited = not lifecycle and updated is not None and timestamp(updated) != timestamp(when)
+        edited = kind not in LIFECYCLE and updated is not None and timestamp(updated) != timestamp(when)
         return timestamp(when), dict(event_id=event_id, thread_id=thread, edited=edited,
                                      opening_edit_checked=True,
                                      remote_order=row.get("id") or row.get("iid") or event_id,
@@ -330,10 +331,13 @@ class GitLab:
             iid = parent["iid"]
             thread = f"{surface}:{iid}"
             url = parent["web_url"]
-            closed = parent.get("merged_at") or parent.get("closed_at")
-            for kind, when in (("opened", parent.get("created_at")), ("thread_closed", closed)):
-                event = self.event(parent, thread, f"{thread}:{kind}:{when}", kind, when, url,
-                                   lifecycle=kind == "thread_closed")
+            opened = parent.get("created_at")
+            merged = parent.get("merged_at") if surface == "mr" else None
+            closed = merged or parent.get("closed_at")
+            for event_id, kind, when in ((f"{thread}:opened:{opened}", "opened", opened),
+                                         (f"{thread}:merged", "mr_merged", merged),
+                                         (f"{thread}:thread_closed:{closed}", "thread_closed", closed)):
+                event = self.event(parent, thread, event_id, kind, when, url)
                 if event:
                     yield event
             target = f"{path}/{iid}"

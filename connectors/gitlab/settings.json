@@ -15,7 +15,8 @@
   "inbox": {
     "start_rules": [{"name": "Allowed mention", "when": {"mentions_agent": true, "author_allowed": true}}],
     "follow_up_when": {"author_allowed": true},
-    "close_when": {"kind": "thread_closed"}
+    "close_when": {"kind": "thread_closed"},
+    "notify_owner_when": {"kind": "mr_merged"}
   },
   "outbox": {"reply_permission": "draft_only"}
 }

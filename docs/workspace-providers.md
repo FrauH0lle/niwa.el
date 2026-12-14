@@ -100,7 +100,7 @@ Remove `niwa-github-connections` from your init file and replace the old
 `niwa-github-*` commands with the connector installation and connection above.
 Use a fresh name. The new connection watches from now; old receipts, bindings
 and drafts do not migrate or authorize new sends. Inspect old drafts before
-staging a new reply. A bound PR produces an owner notice when it merges.
+staging a new reply.
 To watch one PR without binding a task, run `M-x niwa-connections-watch-notice`
 and choose the GitHub connection and PR number. The connector package declares
 the available watch. It works for private PRs when accepted settings enable
@@ -132,6 +132,9 @@ Git checkout (uncommitted changes stay in the root), so unrelated tasks never ed
 one directory at once. When a draft PR/MR from that task is published, its thread
 is bound to the same task with `niwa-workspace-inbox-bind-publication`: reviews and
 follow-ups arrive there, in the same conversation and worktree, without a mention.
+With the default Inbox rules, merging a bound GitHub PR or GitLab MR notifies
+the owner once. Closing without merging sends no notice. Both release the
+binding without starting another task, even if the connector replays the events.
 
 ### Optional semantic filter
 

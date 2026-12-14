@@ -275,7 +275,7 @@ class Connector:
                         mention = cached
                 facts["mentions_agent"] = mention
                 remote_id = event.get("remote_order", event_id)
-                lifecycle = {"pr_merged": 1, "thread_closed": 2}.get(facts["kind"], 0)
+                lifecycle = {"mr_merged": 1, "thread_closed": 2}.get(facts["kind"], 0)
                 order = (seen_at(state["seen"][event_id])[0], lifecycle,
                          type(remote_id) is not int, remote_id, event_id)
                 ordered.append((order, event, facts))

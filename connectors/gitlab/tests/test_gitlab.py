@@ -609,6 +609,36 @@ class GitLabTest(unittest.TestCase):
         self.assertFalse(facts["issue:19:opened:2026-12-10T12:00:02.000Z"]["mentions_agent"])
         self.assertFalse(facts["mr:9:opened:2026-12-10T12:00:04.000Z"]["mentions_agent"])
 
+    def test_merge_precedes_close_after_tied_note_and_replays_in_order(self):
+        when = self.api.notes["9"][0]["created_at"]
+        self.api.merge_requests[0].update(state="merged", merged_at=when, closed_at=None)
+        connector = self.connect(issues=False)
+        self.now += 30
+        rows = []
+        connector.poll(rows.append)
+        self.assertEqual([row["facts"]["kind"] for row in rows],
+                         ["opened", "comment", "mr_merged", "thread_closed"])
+        self.assertEqual(rows[2]["event_id"], "mr:9:merged")
+        self.assertEqual(rows[2]["facts"]["body"], "Merge request merged.")
+        self.assertEqual(rows[3]["event_id"], f"mr:9:thread_closed:{when}")
+        self.assertFalse(any(row["facts"]["mentions_agent"] for row in rows[2:]))
+        connector.state.lock.close()
+        replay = []
+        self.connect(issues=False).offer(replay.append)
+        self.assertEqual(replay, rows)
+
+    def test_plain_mr_close_replays_without_a_merge(self):
+        when = "2026-12-10T12:00:06Z"
+        self.api.merge_requests[0].update(state="closed", closed_at=when, merged_at=None)
+        self.now += 5  # Only the close is newer than the connection.
+        connector = self.connect(issues=False)
+        self.now += 30
+        rows = []
+        connector.poll(rows.append)
+        connector.offer(rows.append)
+        self.assertEqual([(row["event_id"], row["facts"]["kind"]) for row in rows],
+                         [(f"mr:9:thread_closed:{when}", "thread_closed")] * 2)
+
     def test_pending_permission_failed_page_and_close_keep_thread_order(self):
         self.api.issues[0].update(closed_at="2026-12-10T12:00:03Z")
         author = self.api.issues[0]["author"]

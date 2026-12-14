@@ -30,8 +30,13 @@ starts work. Bound follow-ups need no mention. Optional member admission
 requires positive evidence from GitLab's project member API, including
 inherited access. The connector checks at most 100 distinct accounts per poll
 and caches confirmed membership and nonmembership for five minutes. Blocked
-IDs override everything. Closing or merging the
-thread ends the binding. Reply permission starts at **Draft only**.
+IDs override everything. Reply permission starts at **Draft only**.
+
+When a bound merge request merges, the default Inbox rules notify the owner
+once (`mr_merged`) before releasing the binding (`thread_closed`). An ordinary
+close only releases the binding. Neither event starts work. After updating an
+older connector, review and accept the new `notify_owner_when` rule in
+`M-x niwa-connections` before resuming the connection.
 
 A new connection starts watching from now. The connector scans changed
 issues and merge requests and reads their notes, including inline merge request
