@@ -71,10 +71,12 @@ use for the whole instance but does not undo work already running.
 Know this before inviting anyone. A task is not confined to its workspace. It
 runs as an account on the host, with that account's files, tools and network
 and no per-command approval. The host administrator can read everything too.
-Approval protects what is published, not what is read. Niwa does not verify
-that the AI cannot read GitHub credentials stored on the host, so use a
-disposable repository until your administrator says otherwise. See [tool
-access](permissions.md) and [provider setup](workspace-providers.md).
+Approval protects what is published, not what is read. On a host set up with
+the hosting kit, GitHub keys and tokens belong to a separate account the AI
+cannot read. Your approval of a reply or pull request is enforced by Niwa,
+which shares the AI's account, so treat the host as the trust boundary. Start
+with a disposable repository. See [tool access](permissions.md) and
+[provider setup](workspace-providers.md).
 
 ## Checks only a person can do
 
