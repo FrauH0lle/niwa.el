@@ -185,6 +185,18 @@ test('host publication is live; unshare closes inherited access but preserves a 
       return !!box && box.x >= 0 && box.y >= 0 && box.x + box.width <= phone.width &&
         (!vertical || box.y + box.height <= phone.height);
     };
+    // No sideways scrolling.  Opening a workspace or task reloads the page, so a
+    // navigation can still be landing; measure the document it lands on.
+    const noSideScroll = async (page, width = null) => {
+      for (let tries = 3; ; tries--) {
+        try {
+          return await page.evaluate(max => (max === null || innerWidth <= max) && document.documentElement.scrollWidth <= innerWidth, width);
+        } catch (err) {
+          if (!tries || !/context was destroyed/.test(err.message)) throw err;
+          await page.waitForLoadState();
+        }
+      }
+    };
     const owner = await open(links.owner, narrow ? phone : {width: 1440, height: 900});
     const admin = await open(links.admin, phone);
     const guest = await open(links.guest, phone);
@@ -194,7 +206,7 @@ test('host publication is live; unshare closes inherited access but preserves a 
     await admin.locator('#host-account').getByRole('button', {name: 'Sign in to a model provider', exact: true}).first().waitFor();
     await admin.locator('#host-model-defaults').getByText('Models', {exact: true}).waitFor();
     assert.equal(await guest.locator('#host-model-defaults').textContent(), '');
-    assert.ok(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.ok(await noSideScroll(admin));
     // Opening the account panel only discloses it; no provider button is pressed (sign-in is simulated).
     const signIn = admin.locator('#host-account').getByRole('button', {name: 'Sign in to a model provider', exact: true}).first();
     await signIn.click();
@@ -241,7 +253,7 @@ test('host publication is live; unshare closes inherited access but preserves a 
     await owner.getByRole('button', {name: 'Share', exact: true}).click();
     await guest.getByRole('button', {name: 'Open Personal'}).waitFor();
     assert.equal(await guest.locator('#host-list li').count(), 1);
-    assert.ok(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.ok(await noSideScroll(guest));
     await guest.getByRole('button', {name: 'Open Personal'}).click();
     await guest.locator('#lobby').waitFor();
     assert.equal(await guest.locator('#lobby-publications').textContent(), '');
@@ -267,7 +279,7 @@ test('host publication is live; unshare closes inherited access but preserves a 
         await action.scrollIntoViewIfNeeded();
         assert.ok(await fits(action, true), `${name} is not reachable`);
       }
-      assert.ok(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.ok(await noSideScroll(owner));
     }
     assert.match(await review.innerText(), /owner\/repo[\s\S]*Local test report[\s\S]*\+VERSION = 1/);
     await review.getByRole('button', {name: 'Approve and open draft PR'}).click();
@@ -324,7 +336,7 @@ test('host publication is live; unshare closes inherited access but preserves a 
       taskBoard.setDefaultTimeout(10000);
       taskBoard.on('pageerror', err => errors.push(err.message));
       // The popup keeps the phone viewport and does not scroll sideways.
-      if (narrow) assert.ok(await taskBoard.evaluate(() => innerWidth <= 375 && document.documentElement.scrollWidth <= innerWidth));
+      if (narrow) assert.ok(await noSideScroll(taskBoard, 375));
       return {taskBoard, originalId: await drawAndReload(taskBoard)};
     }
     async function drawAndReload(page) {
