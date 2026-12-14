@@ -59,6 +59,13 @@ referenced note as quoted context. Internal and system notes are excluded.
 Inbox lookup can retrieve current descriptions and public notes on enabled
 surfaces, even after the event was acknowledged.
 
+Inline notes include the available diff position, also for replies to a public
+discussion root. Use `InboxLookup` with `thread_id: "mr:9"` and
+`include_review: true` for the current MR revision. The connector checks the
+project and MR and reads a matching diff version. GitLab limits, unavailable
+versions and omitted patches can leave a partial diff or just the verified
+revisions. Retry if the MR changed while GitLab was preparing the diff.
+
 Replies post a note to the source issue or merge request. The connector
 refuses slash-command lines and carriage returns because GitLab can execute
 quick actions or rewrite the approved text. Replies carry a hidden send marker.

@@ -484,9 +484,9 @@ With REGISTRATION, instead serialize first reference creation and removal."
        (member "inbox" (niwa-connector-package-provides (niwa-connector--instance-package instance)))
        (eq t (gethash "can_read" (niwa-connector--instance-configuration instance)))))
 
-(defun niwa-connector-fetch (workspace connection event-id callback)
-  "Fetch EVENT-ID on WORKSPACE's CONNECTION for CALLBACK.
-Only call with an authorized receipt key.  CALLBACK receives status and body.
+(defun niwa-connector-fetch (workspace connection event-id thread-id callback)
+  "Fetch EVENT-ID's body or THREAD-ID's review on WORKSPACE's CONNECTION.
+Only call with one authorized key.  CALLBACK receives status and text.
 Return a cancellation function."
   (let* ((instance (gethash (niwa-connector--key workspace connection) niwa-connector--instances))
          (process (and instance (niwa-connector--instance-process instance)))
@@ -494,7 +494,7 @@ Return a cancellation function."
     (cond
      ((not (and process (process-live-p process) (niwa-connector--inbox-reading-p instance)))
       (funcall callback 'unavailable nil) #'ignore)
-     ((not (eq t (gethash "can_fetch" configuration)))
+     ((not (eq t (gethash (if thread-id "can_review" "can_fetch") configuration)))
       (funcall callback 'unsupported nil) #'ignore)
      (t
       (let* ((pending (or (process-get process 'niwa-fetches) (make-hash-table :test #'equal)))
@@ -502,19 +502,22 @@ Return a cancellation function."
              (id (number-to-string serial)))
         (process-put process 'niwa-fetches pending)
         (process-put process 'niwa-fetch-serial serial)
-        (puthash id (list event-id callback (run-at-time 15 nil #'niwa-connector--finish-fetch process id 'unavailable))
+        (puthash id (list (or event-id thread-id) callback
+                          (run-at-time 15 nil #'niwa-connector--finish-fetch process id 'unavailable)
+                          (if thread-id "thread_id" "event_id"))
                  pending)
         (condition-case nil
-            (niwa-connector--emit process (list :type "fetch" :request_id id :event_id event-id))
+            (niwa-connector--emit process (list :type "fetch" :request_id id
+                                                (if thread-id :thread_id :event_id) (or thread-id event-id)))
           (error (niwa-connector--finish-fetch process id 'unavailable)))
         (lambda () (niwa-connector--finish-fetch process id nil)))))))
 
 (defun niwa-connector--fetch-result (process message)
-  "Accept MESSAGE only for its pending event and request on PROCESS."
+  "Accept MESSAGE only for its pending target and request on PROCESS."
   (when-let* ((id (gethash "request_id" message))
               (pending (process-get process 'niwa-fetches))
               (entry (gethash id pending))
-              ((equal (car entry) (gethash "event_id" message))))
+              ((equal (car entry) (gethash (nth 3 entry) message))))
     (let ((body (gethash "body" message)))
       (if (stringp body)
           (niwa-connector--finish-fetch process id 'fetched body)

@@ -31,7 +31,9 @@
       (cl-labels ((event (thread id)
                     (niwa-workspace-inbox-submit
                      workspace connection
-                     `(:thread-id ,thread :event-id ,id :facts (:author "alice" :body ,id)) #'ignore)
+                     `(:thread-id ,thread :event-id ,id
+                       :facts (:author "alice" :body ,id
+                               ,@(when (equal thread "pr:2") '(:review_thread "pr:2")))) #'ignore)
                     (niwa-test--await 5 (format "%s never reached a task" id)
                       (plist-get (niwa-workspace-inbox-find-receipt workspace connection id) :recipient)))
                   (task-buffer (thread)
@@ -72,7 +74,13 @@
               (should (= 1 (length (niwa-pub-test-adapter-calls adapter)))))
             ;; The new PR thread belongs to the issue's task; its review needs no mention.
             (should (equal task (niwa-workspace-inbox-route workspace connection "pr:2")))
+            (with-temp-file (expand-file-name "hello.py" dir) (insert "unfinished edit\n"))
             (event "pr:2" "review")
+            (with-current-buffer buffer (should (member "InboxLookup" (mapcar #'gptel-tool-name gptel-tools))))
+            (should (equal branch (niwa-pub-test--git dir "branch" "--show-current")))
+            (with-temp-buffer
+              (insert-file-contents (expand-file-name "hello.py" dir))
+              (should (equal "unfinished edit\n" (buffer-string))))
             (should (equal task (plist-get (niwa-workspace-inbox-find-receipt workspace connection "review")
                                            :recipient)))
             (should-not (equal task (niwa-workspace-inbox-route workspace connection "issue:9")))

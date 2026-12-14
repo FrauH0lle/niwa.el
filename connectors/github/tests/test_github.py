@@ -48,6 +48,11 @@ class Forge:
         self.issues = [dict(row) for row in FIXTURE["issues"]]
         self.comments = list(FIXTURE["comments"])
         self.inline = []
+        self.pull = dict(number=20, base=dict(sha="a" * 40, repo=dict(id=400, full_name="Acme/Widget", private=True)),
+                         head=dict(sha="b" * 40), changed_files=1)
+        self.compare_path = REPO + "/compare/" + "a" * 40 + "..." + "b" * 40
+        self.comparison = dict(base_commit=dict(sha="a" * 40), commits=[dict(sha="b" * 40)],
+                               files=[dict(status="modified", filename="app.py", patch="+new code")])
         self.permission_error = None
         self.graph_rate_limit = False
         self.references = {}
@@ -94,6 +99,12 @@ class Forge:
                     raise HTTPError(request.full_url, 304, "", headers, BytesIO())
         elif path == REPO + "/pulls/comments":
             value = self.inline
+        elif path == REPO + "/pulls/20":
+            value = self.pull
+        elif path == self.compare_path:
+            if self.comparison is None:
+                raise HTTPError(request.full_url, 403, "secret", headers, BytesIO(b"secret"))
+            value = self.comparison
         elif path.startswith((REPO + "/issues/comments/", REPO + "/pulls/comments/")):
             value = self.references.get(path)
             if self.reference_error or value is None:
@@ -641,10 +652,29 @@ class GitHubTest(unittest.TestCase):
     def test_inline_review_comments(self):
         connector = self.connect()
         self.api.inline = [dict(self.comment(333, "@niwa-bot from a code line"),
-                                pull_request_url=API + REPO + "/pulls/20")]
+                                pull_request_url=API + REPO + "/pulls/20", path="src/main.py", side="RIGHT",
+                                start_line=10, line=12, commit_id="c" * 40,
+                                diff_hunk="@@ -1 +1 @@\n" + " long context\n" * 200 + "+return result")]
         event = self.poll(connector)["review-comment:333"]
         self.assertEqual(event["thread_id"], "pr:20")
+        self.assertEqual(event["facts"]["review_thread"], "pr:20")
         self.assertTrue(event["facts"]["mentions_agent"])
+        self.assertEqual(event["facts"]["body"], "@niwa-bot from a code line")
+        location = event["facts"]["review_location"]
+        self.assertLessEqual(len(location), 1200)
+        for text in ("src/main.py", "RIGHT", "10-12", "c" * 40, "+return result", "…"):
+            self.assertIn(text, location)
+
+    def test_inline_file_and_cross_side_positions(self):
+        row = dict(self.comment(333, "check this"), pull_request_url=API + REPO + "/pulls/20",
+                   path="new.py", commit_id="c" * 40)
+        self.api.inline = [dict(row, subject_type="file", position=None),
+                           dict(row, id=334, start_side="LEFT", start_line=10, side="RIGHT", line=15)]
+        events = self.poll(self.connect())
+        location = events["review-comment:333"]["facts"]["review_location"]
+        self.assertIn("new.py file", location)
+        self.assertNotIn("outdated", location)
+        self.assertIn("LEFT 10-RIGHT 15", events["review-comment:334"]["facts"]["review_location"])
 
     def test_edited_opening_posts_cannot_start(self):
         edited = "2026-12-10T12:00:05Z"
@@ -814,6 +844,107 @@ class GitHubTest(unittest.TestCase):
         facts = self.poll(self.connect())["review-comment:334"]["facts"]
         self.assertEqual(facts["referenced_comment_body"], parent["body"])
         self.assertEqual(facts["referenced_comment_url"], "https://github.com/acme/widget/pull/20#discussion_r333")
+
+    def test_inline_followup_inherits_only_visible_same_pr_position(self):
+        url = API + REPO + "/pulls/20"
+        parent = dict(id=333, body="@niwa-bot check", pull_request_url=url, path="src/old.py", side="LEFT",
+                      line=None, original_start_line=4, original_line=7, original_commit_id="a" * 40,
+                      commit_id="b" * 40, diff_hunk="@@ -4,4 +4 @@\n-@niwa-bot")
+        invalid = (dict(minimized=True), dict(pull_request_url=url + "1"), dict(pull_request_url=12))
+        for i, change in enumerate(({}, *invalid), 333):
+            self.api.references[REPO + f"/pulls/comments/{i}"] = dict(parent, id=i, **change)
+            self.api.inline.append(dict(self.comment(i + 10, "still broken"), pull_request_url=url, in_reply_to_id=i))
+        self.api.references[REPO + "/issues/comments/88"] = dict(id=88, body="earlier note",
+                                                               issue_url=API + REPO + "/issues/20")
+        self.api.inline.append(dict(self.comment(347, "see #issuecomment-88"), pull_request_url=url,
+                                    path="src/old.py", in_reply_to_id=333))
+        events = self.poll(self.connect())
+        facts = events["review-comment:343"]["facts"]
+        self.assertFalse(facts["mentions_agent"])
+        self.assertEqual(facts["body"], "still broken")
+        for text in ("src/old.py", "LEFT", "4-7", "deleted", "outdated", "a" * 40, "-@niwa-bot"):
+            self.assertIn(text, facts["review_location"])
+        for key in ("review-comment:344", "review-comment:345", "review-comment:346"):
+            self.assertNotIn("review_location", events[key]["facts"])
+            self.assertNotIn("referenced_comment_body", events[key]["facts"])
+        explicit = events["review-comment:347"]["facts"]
+        self.assertIn("4-7", explicit["review_location"])
+        self.assertEqual(explicit["referenced_comment_body"], "earlier note")
+
+    def test_review_pins_private_comparison_to_each_current_head(self):
+        with patch.dict(FIXTURE["repo"], private=True):
+            connector = self.connect()
+            self.poll(connector)
+        self.assertNotIn(REPO + "/pulls/20", [path for path, *_ in self.api.calls])
+        for head, change in (("b" * 40, "+original"), ("c" * 40, "+updated")):
+            self.api.pull["head"]["sha"] = head
+            self.api.compare_path = REPO + "/compare/" + "a" * 40 + "..." + head
+            renamed = dict(status="renamed", previous_filename="old.py", filename="src/new.py", patch=change)
+            self.api.comparison.update(commits=[dict(sha=head)], files=[renamed])
+            review = connector.provider.review("pr:20")
+            for text in ("acme/widget", "PR #20", "a" * 40, head, "old.py", "src/new.py", "renamed", change):
+                self.assertIn(text, review)
+            for _, _, payload, headers in self.api.calls[-2:]:
+                self.assertIsNone(payload)
+                self.assertEqual(headers["Authorization"], "Bearer fixture")
+
+    def test_review_rejects_unverified_targets_before_comparison(self):
+        provider = self.connect().provider
+        disabled = GitHub(dict(repository="acme/widget", pull_requests=False), HTTP("fixture", self.api))
+        before = len(self.api.calls)
+        self.assertIsNone(disabled.review("pr:20"))
+        for thread in ("issue:20", "discussion:20", "pr:20/files", None):
+            self.assertIsNone(provider.review(thread))
+        self.assertEqual(len(self.api.calls), before)
+        pull = self.api.pull
+        base = pull["base"]
+        for change in (dict(number=21), dict(base=dict(base, repo=dict(id=401, full_name="acme/widget"))),
+                       dict(base=dict(base, repo=dict(id=400, full_name="acme/other"))),
+                       dict(base=dict(base, sha="a" * 39)), dict(head=dict(sha="x" * 40)), dict(head=None)):
+            self.api.pull = dict(pull, **change)
+            self.assertIsNone(provider.review("pr:20"))
+        self.assertNotIn(self.api.compare_path, [path for path, *_ in self.api.calls])
+
+    def test_review_rejects_mismatched_comparison(self):
+        provider = self.connect().provider
+        comparison = self.api.comparison
+        for change in (dict(base_commit=dict(sha="f" * 40)), dict(commits=[dict(sha="f" * 40)]), dict(commits=[])):
+            self.api.comparison = dict(comparison, **change)
+            self.assertIsNone(provider.review("pr:20"))
+
+    def test_review_without_contents_access_still_identifies_verified_revision(self):
+        self.api.comparison = None
+        review = self.connect().provider.review("pr:20")
+        for text in ("acme/widget", "PR #20", "a" * 40, "b" * 40, "diff unavailable", "Contents"):
+            self.assertIn(text, review)
+        self.assertNotIn("secret", review)
+
+    def test_review_marks_partial_file_lists_and_missing_or_cut_patches(self):
+        provider = self.connect().provider
+        self.api.pull["changed_files"] = 3
+        files = self.api.comparison["files"]
+        self.assertIn("partial", provider.review("pr:20"))
+        files.extend([dict(status="removed", filename="logo.png"),
+                      dict(status="modified", filename="big.txt", patch="+start", additions=3, deletions=0)])
+        review = provider.review("pr:20")
+        for text in ("removed logo.png", "binary", "missing", "big.txt", "+start", "truncated"):
+            self.assertIn(text, review)
+        self.api.comparison.pop("files")
+        self.assertIn("diff unavailable", provider.review("pr:20"))
+
+    def test_review_budget_includes_truncation_notice(self):
+        self.api.comparison["files"][0]["patch"] = "+first\n" + "+added\n" * 6000 + "+last"
+        review = self.connect().provider.review("pr:20")
+        self.assertLessEqual(len(review), 32000)
+        self.assertIn("+first", review)
+        self.assertNotIn("+last", review)
+        self.assertIn("truncated", review[-100:])
+
+    def test_fetch_result_returns_pinned_review_for_thread(self):
+        provider = self.connect().provider
+        result = fetch_result(provider, dict(request_id="r", thread_id="pr:20"))
+        expected = f"acme/widget PR #20\nbase {'a' * 40}\nhead {'b' * 40}\n\nmodified app.py\n+new code\n"
+        self.assertEqual(result, dict(type="fetch_result", request_id="r", thread_id="pr:20", body=expected))
 
     def test_fetch_scopes_each_stable_id_and_reads_current_body_after_ack(self):
         connector = self.connect(discussions=True, issues=True, pull_requests=True)
@@ -1033,7 +1164,9 @@ class ProcessTest(unittest.TestCase):
 
     def test_fetch_stdio_returns_bounded_body_or_reason(self):
         process = self.launch("fetch")
-        self.assertTrue(self.read(process)["can_fetch"])
+        configured = self.read(process)
+        self.assertTrue(configured["can_fetch"])
+        self.assertTrue(configured["can_review"])
         for request_id, event_id in (("1", "comment:91"), ("2", "comment:92")):
             self.send(process, type="fetch", request_id=request_id, event_id=event_id)
             frame = self.read(process)

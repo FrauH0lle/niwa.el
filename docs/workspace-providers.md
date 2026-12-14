@@ -242,6 +242,16 @@ does not reuse bodies held for pending admission or cache a fetched body in the
 Inbox. A fetched body appears in the requesting conversation as a normal tool
 result. Lookup does not grant posting authority.
 
+PR and MR tasks receive the thread ID and lookup instructions. Inline comments
+also carry the available file, side, lines, revision and diff excerpt as context
+(up to 1,200 characters), including on follow-ups without a mention. A comment
+can point at an older revision. Use `include_review: true` with `thread_id` to
+read the current repository, base and head and a bounded diff without changing
+the task's worktree. Check `review_status`: `unsupported` or `unavailable`
+means no verified revision was returned. Even when `fetched`, check `review`
+for missing or partial patches. Repeat the lookup after branch updates. Verify
+the local repository and revision before relying on local files or test results.
+
 ### Reply and execution boundaries
 
 To follow a bound thread without taking responsibility, choose **Subscribe a
@@ -404,11 +414,11 @@ grant reply authority.
 |---|---|
 | Connector → Niwa | `ready` |
 | Niwa → Connector | `configure {connection, values, state_dir, probe?}` |
-| Connector → Niwa | `configured {ok, account?, can_read?, can_post?, can_fetch?, error?, retryable?, retry_in?}` |
+| Connector → Niwa | `configured {ok, account?, can_read?, can_post?, can_fetch?, can_review?, error?, retryable?, retry_in?}` |
 | Connector → Niwa | `event {event_id, thread_id?, facts}` |
 | Niwa → Connector | `ack {event_id}` |
-| Niwa → Connector | Optional `fetch {request_id, event_id}` |
-| Connector → Niwa | Optional `fetch_result {request_id, event_id, body?}` |
+| Niwa → Connector | Optional `fetch {request_id, event_id}` or `fetch {request_id, thread_id}` |
+| Connector → Niwa | Optional `fetch_result {request_id, event_id, body?}` or `fetch_result {request_id, thread_id, body?}` |
 | Niwa → Connector | `send {send_id, thread_id, text, in_reply_to?}` or `status {send_id}` |
 | Connector → Niwa | `send_result {send_id, state, remote_id?, url?, error?}` |
 | Niwa → Connector | Optional `publish {send_id, repository, base_branch, base_sha, branch, head_sha, tree_sha, expected_remote_head, title, body, draft: true, bundle_path, bundle_sha256}`; `configured` then also carries `can_publish`, `publish_repository`, `publish_base` |
@@ -428,6 +438,13 @@ Advertise `can_fetch: true` only if the connector can look up an event body
 by its stable ID, including after ack. Echo both IDs in `fetch_result`; omit
 `body` if the event or body is unavailable. Fetch reads only from the
 configured source. It does not change the cursor, pending events, or sends.
+
+`can_review: true` separately enables fetch by PR/MR thread ID. Echo the request
+and thread IDs. Omit `body` unless the configured repository, thread and full
+revisions match. Include the verified revisions even if the diff is unavailable;
+pin patches to those revisions and mark omissions or truncation. Limit the entire
+review to 32,000 characters. For task mail, send flat `review_thread` and optional
+`review_location` facts, separate from the author's `body` and mention checks.
 
 With `probe: true`, report fresh preflight in `configured` and exit without
 polling or posting. For preflight, set `can_read` to `true` only for verified feed access,

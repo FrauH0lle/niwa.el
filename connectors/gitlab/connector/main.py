@@ -50,6 +50,45 @@ def timestamp(text):
     return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
 
 
+def review_path(row):
+    old, new = row.get("old_path"), row.get("new_path")
+    if row.get("deleted_file"):
+        return f"{old or new} (deleted)"
+    if old and new and old != new:
+        return f"{old} -> {new} (renamed)"
+    return old or new or "?"
+
+
+def review_location(note, current_head):
+    position = note.get("position")
+    if not isinstance(position, dict) or not position:
+        return None
+    parts = [review_path(position)]
+    lines = position.get("line_range")
+    if not isinstance(lines, dict) or not all(isinstance(lines.get(k), dict) for k in ("start", "end")):
+        lines = dict(start=position, end=position)
+    start, end = lines["start"], lines["end"]
+    for side in (("new", "old") if start.get("type") == "new" else ("old", "new")):
+        key = side + "_line"
+        first, last = (point.get(key) if point.get("type") in (None, side) else None for point in (start, end))
+        if first and last and first != last:
+            parts.append(f"{side} {first}-{last}")
+        elif first or last:
+            parts.append(f"{side} {first or last}")
+    head = position.get("head_sha")
+    if position.get("base_sha"):
+        parts.append(f"base {position['base_sha']}")
+    if head:
+        parts.append(f"head {head}")
+    if note.get("outdated") or position.get("outdated") or (head and current_head and head != current_head):
+        parts.append("outdated")
+    text = "; ".join(parts)
+    excerpt = note.get("diff_hunk") or position.get("diff_hunk") or position.get("diff") or note.get("diff")
+    if isinstance(excerpt, str) and excerpt:
+        text += "\n" + excerpt[:1201]
+    return text if len(text) <= 1200 else text[:1197] + "..."
+
+
 class HTTP:
     def __init__(self, host, token, opener=None):
         self.host = host
@@ -311,8 +350,13 @@ class GitLab:
                 event = self.event(note, thread, f"{thread}:note:{note['id']}", "comment",
                                    created, f"{url}#note_{note['id']}")
                 if event:
+                    anchor = note
                     if root and self.public_note(root):
                         event[1]["reply_context"] = reference_facts(root.get("body"), f"{url}#note_{root['id']}")
+                        if not note.get("position"):
+                            anchor = root
+                    if surface == "mr" and (location := review_location(anchor, parent.get("sha"))):
+                        event[1]["facts"]["review_location"] = location
                     yield event
 
     def parse_thread(self, thread):
@@ -363,6 +407,68 @@ class GitLab:
                     and (surface != "issue" or row.get("issue_type", "issue") == "issue")):
                 return row.get("description")
         return None
+
+    def review(self, thread_id):
+        match = THREAD.fullmatch(thread_id) if isinstance(thread_id, str) else None
+        if not match or match[1] != "mr" or self.surfaces["mr"] is not True:
+            return None
+        iid = match[2]
+        path = f"{self.path}/merge_requests/{iid}"
+        mr, _ = self.http.call(path)
+        if (not isinstance(mr, dict) or type(mr.get("project_id")) is not int
+                or mr["project_id"] != self.project_id or mr.get("target_project_id", self.project_id) != self.project_id
+                or type(mr.get("iid")) is not int or str(mr["iid"]) != iid
+                or type(mr.get("id")) is not int or mr["id"] <= 0 or not isinstance(mr.get("diff_refs"), dict)):
+            return None
+        refs = mr["diff_refs"]
+        base, head = refs.get("base_sha"), refs.get("head_sha")
+        if (not all(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", sha)
+                    for sha in (base, head)) or len(base) != len(head) or mr.get("sha") != head):
+            return None
+        text = f"GitLab {self.project_path[:1024]} !{iid}\nbase {base}\nhead {head}\n"
+
+        def matches(row):
+            return (isinstance(row, dict) and type(row.get("merge_request_id")) is int
+                    and row["merge_request_id"] == mr["id"] and type(row.get("id")) is int
+                    and row.get("base_commit_sha") == base and row.get("head_commit_sha") == head)
+
+        unavailable = text + "[diff unavailable]"
+        try:
+            versions, _ = self.http.call(path + "/versions?per_page=1")
+            if not isinstance(versions, list) or not versions:
+                return unavailable
+            if not matches(versions[0]):
+                return None
+            version_id = versions[0].get("id")
+            if version_id <= 0:
+                return None
+            version, _ = self.http.call(f"{path}/versions/{version_id}")
+        except POLL_ERRORS:
+            return unavailable
+        if not matches(version) or version.get("id") != version_id:
+            return None
+        diffs = version.get("diffs")
+        if not isinstance(diffs, list) or not diffs:
+            return unavailable
+        state = version.get("state")
+        if state != "collected" or str(version.get("real_size")) != str(len(diffs)):
+            text += f"[partial diff: GitLab state {state}, {len(diffs)} files returned]\n"
+        for row in diffs:
+            if not isinstance(row, dict):
+                row = {}
+            patch = row.get("diff")
+            flags = [key for key in ("binary", "too_large", "collapsed", "truncated") if row.get(key)]
+            if not isinstance(patch, str) or not patch.strip():
+                patch = ""
+                flags.append("binary or missing diff")
+            text += f"\n{review_path(row)}\n"
+            if flags:
+                text += f"[partial diff: {', '.join(flags)}]\n"
+            text += patch[:32001] + "\n"
+            if len(text) > 32000:
+                notice = "\n[partial diff: truncated]"
+                return text[:32000 - len(notice)] + notice
+        return text
 
     def discussion_notes(self, path):
         for discussion in self.http.pages(path + "/discussions?per_page=100", cache=True):

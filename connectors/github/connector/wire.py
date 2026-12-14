@@ -129,6 +129,8 @@ def current_facts(provider, event, sends_by_marker):
             and (entry["thread"], entry["account"]) == (event["thread_id"], facts["author_id"])):
         return None
     facts["body"] = body[:BODY_LIMIT]
+    if facts["surface"] == "pr":
+        facts["review_thread"] = event["thread_id"]
     return facts
 
 
@@ -522,21 +524,25 @@ def emit(message):
 
 
 def fetch_result(provider, message):
-    request_id, event_id = message.get("request_id"), message.get("event_id")
-    if not all(isinstance(value, str) and 0 < len(value) <= 256 for value in (request_id, event_id)):
+    review = "thread_id" in message
+    key = "thread_id" if review else "event_id"
+    request_id, target = message.get("request_id"), message.get(key)
+    if review and "event_id" in message:
         return None
-    result = dict(type="fetch_result", request_id=request_id, event_id=event_id)
+    if not all(isinstance(value, str) and 0 < len(value) <= 256 for value in (request_id, target)):
+        return None
+    result = {"type": "fetch_result", "request_id": request_id, key: target}
     try:
-        body = provider.fetch(event_id)
+        body = provider.review(target) if review else provider.fetch(target)
     except FetchError as err:
-        if err.status in (403, 404, 410):
+        if not review and err.status in (403, 404, 410):
             return dict(result, reason="Event not found or accessible")
     except POLL_ERRORS + (AttributeError,):
         pass
     else:
         if isinstance(body, str):
-            return dict(result, body=body[:BODY_LIMIT])
-    return dict(result, reason="Event body unavailable")
+            return dict(result, body=body[:32000 if review else BODY_LIMIT])
+    return dict(result, reason="Review unavailable" if review else "Event body unavailable")
 
 
 def backoff(attempt):
@@ -601,6 +607,7 @@ def run(provider_factory):
         response["error"] = "Feed access was not verified"
     else:
         response["can_fetch"] = True
+        response["can_review"] = provider.surfaces["pr"]
     emit(response)
     if probe:
         return

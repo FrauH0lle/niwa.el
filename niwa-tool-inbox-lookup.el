@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Report receipt facts, fetching the current provider body only on request.
+;; Report receipt facts, fetching a body or review only on request.
 
 ;;; Code:
 
@@ -11,7 +11,7 @@
 (require 'niwa-tool-registry)
 (require 'niwa-utilities)
 
-(declare-function niwa-connector-fetch "niwa-connector" (workspace connection event-id callback))
+(declare-function niwa-connector-fetch "niwa-connector" (workspace connection event-id thread-id callback))
 (autoload 'niwa-connector-fetch "niwa-connector")
 (declare-function niwa-workspace-inbox-lookup "niwa-workspace-inbox" (session connection event-id thread-id))
 (autoload 'niwa-workspace-inbox-lookup "niwa-workspace-inbox")
@@ -30,26 +30,29 @@
          (connection (plist-get args :connection))
          (event (plist-get args :event_id))
          (thread (plist-get args :thread_id))
-         (fetch (eq t (plist-get args :include_body))))
+         (fetch (eq t (plist-get args :include_body)))
+         (review (eq t (plist-get args :include_review))))
     (unless (and (niwa-tool-inbox-lookup--key-p connection)
-                 (if event (and (not thread) (niwa-tool-inbox-lookup--key-p event))
+                 (if event (and (not thread) (not review) (niwa-tool-inbox-lookup--key-p event))
                    (and (not fetch) (niwa-tool-inbox-lookup--key-p thread))))
-      (user-error "Specify a connection and either event_id or thread_id; include_body only for an event"))
+      (user-error "Specify a connection and either event_id with optional include_body or thread_id with optional include_review"))
     (let ((snapshot (and session (niwa-session-workspace session)
                          (niwa-workspace-inbox-lookup session connection event thread))))
       (unless snapshot (user-error "%s" niwa-tool-inbox-lookup--unavailable))
-      (if (not fetch)
+      (if (not (or fetch review))
           (funcall callback (list :result (json-serialize snapshot :null-object nil)))
         (list :cancel
               (niwa-connector-fetch
-               (niwa-session-workspace session) connection event
+               (niwa-session-workspace session) connection event thread
                (lambda (status body)
                  ;; Binding and subscriber membership can change while the provider reads.
-                 (if-let* ((current (ignore-errors (niwa-workspace-inbox-lookup session connection event nil))))
+                 (if-let* ((current (ignore-errors (niwa-workspace-inbox-lookup session connection event thread))))
                      (funcall callback
                               (list :result (json-serialize
-                                             (append current (list :body_status (symbol-name status))
-                                                     (when (eq status 'fetched) (list :body body)))
+                                             (append current (list (if review :review_status :body_status)
+                                                                   (symbol-name status))
+                                                     (when (eq status 'fetched)
+                                                       (list (if review :review :body) body)))
                                              :null-object nil)))
                    (funcall callback (list :result niwa-tool-inbox-lookup--unavailable :status 'error))))))))))
 
@@ -65,7 +68,8 @@
    :args ((connection string :required "Inbox connection name.")
           (event_id string :optional "Receipt's event ID; omit thread_id.")
           (thread_id string :optional "Thread ID; omit event_id.")
-          (include_body boolean :optional "For an event, fetch its current provider body on demand."))
+          (include_body boolean :optional "For an event, fetch its current provider body on demand.")
+          (include_review boolean :optional "For a PR/MR thread, fetch the verified current revision and bounded diff."))
    :groups (util)))
 
 (provide 'niwa-tool-inbox-lookup)

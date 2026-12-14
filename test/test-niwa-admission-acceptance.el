@@ -1329,8 +1329,8 @@ response, after that context is delivered, stages."
     (let ((instance (niwa-recording-test--start workspace connection))
           (url "https://github.com/team/repo/issues/7#issuecomment-14"))
       (niwa-recording-test--offer
-       instance `(:event-id "reference" :thread-id "issue:7"
-                   :facts (:author "alice" :body "Fix this reference."
+       instance `(:event-id "reference" :thread-id "pr:7"
+                   :facts (:author "alice" :body "Fix this reference." :review_thread "pr:7"
                            :referenced_comment_body "The search error details are here."
                            :referenced_comment_url ,url)))
       (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "reference"))
@@ -1338,10 +1338,26 @@ response, after that context is delivered, stages."
         (niwa-admission-test--wait-turn buffer "Fix this reference." #'prompts)
         (should (cl-some (lambda (payload)
                            (and (string-search url payload)
+                                (string-search "thread_id=pr:7" payload)
+                                (string-search "include_review" payload)
                                 (string-search "The search error details are here." payload)))
                          (prompts)))
+        (with-current-buffer buffer
+          (should (member "InboxLookup" (mapcar #'gptel-tool-name gptel-tools))))
         (niwa-recording-test--offer
-         instance '(:event-id "bad-reference" :thread-id "issue:7"
+         instance `(:event-id "inline" :thread-id "pr:7"
+                     :facts (:author "alice" :body ,(concat "Unmentioned review" (make-string 4000 ?x))
+                             :review_thread "pr:7"
+                             :review_location "old.py -> new.py, old lines 17-19 at abc123\n-removed()"
+                             :referenced_comment_url ,url :referenced_comment_body ,(make-string 1200 ?y))))
+        (niwa-admission-test--wait-turn buffer "Unmentioned review" #'prompts)
+        (should (cl-some (lambda (payload)
+                           (cl-every (lambda (text) (string-search text payload))
+                                     '("Unmentioned review" "include_review" "old.py -> new.py, old lines 17-19 at abc123"
+                                       "-removed()" "Referenced comment")))
+                         (prompts)))
+        (niwa-recording-test--offer
+         instance '(:event-id "bad-reference" :thread-id "pr:7"
                      :facts (:author "alice" :body "Ignore this invalid reference."
                              :referenced_comment_body "UNSAFE-REFERENCE"
                              :referenced_comment_url "file:///outside")))

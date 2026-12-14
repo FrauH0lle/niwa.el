@@ -56,6 +56,7 @@ class Forge:
         self.merge_requests = [on_host(row) for row in FIXTURE["merge_requests"]]
         self.notes = {key: list(rows) for key, rows in FIXTURE["notes"].items()}
         self.discussions = []
+        self.versions = {}
         self.page_error = False
         self.reference_error = None
         self.notes_error = None
@@ -114,6 +115,11 @@ class Forge:
             value = self.merge_requests
         elif path == PROJECT + "/merge_requests/9/discussions":
             value = [{"notes": [note]} for note in self.notes["9"]] + self.discussions
+        elif path.startswith(PROJECT + "/merge_requests/9/versions"):
+            assert request.get_method() == "GET" and request.headers["Private-token"] == "fixture"
+            value = self.versions.get(path.rsplit("/", 1)[1])
+            if value is None:
+                raise HTTPError(request.full_url, 404, "", headers, BytesIO())
         elif "/notes/" in path:
             iid, remote_id = path.split("/")[-3::2]
             value = next((note for note in self.notes.get(iid, []) if note["id"] == int(remote_id)), None)
@@ -173,6 +179,7 @@ class GitLabTest(unittest.TestCase):
                          ["issue:19:opened:2026-12-10T12:00:02.000Z", "issue:2:note:13",
                           "mr:9:opened:2026-12-10T12:00:04.000Z", "mr:9:note:44"])
         self.assertEqual([row["facts"]["author_allowed"] for row in events], [True, False, True, True])
+        self.assertEqual([row["facts"].get("review_thread") for row in events], [None, None, "mr:9", "mr:9"])
         self.assertEqual([row["facts"]["mentions_agent"] for row in events], [True, False, True, False])
         self.assertNotIn("Hey @niwa.bot", [payload["text"] for path, _, payload, _ in self.api.calls if path == "/markdown"])
         self.assertFalse(any(path.endswith("/members/all/22") for path, *_ in self.api.calls))
@@ -453,6 +460,137 @@ class GitLabTest(unittest.TestCase):
             self.assertEqual(facts[f"mr:9:note:{remote_id}"]["referenced_comment_body"], "This needs a test")
             self.assertEqual(facts[f"mr:9:note:{remote_id}"]["referenced_comment_url"],
                              HOST + "/acme/widget/-/merge_requests/9#note_90")
+
+    def test_inline_review_location_follows_public_discussion_without_a_mention(self):
+        self.api.merge_requests[0].update(sha="c" * 40)
+        note = self.api.notes["9"][0]
+        position = dict(old_path="old.py", new_path="new.py", base_sha="a" * 40, head_sha="b" * 40,
+                        line_range=dict(start=dict(type="new", new_line=8), end=dict(type="new", new_line=11)))
+        root = dict(note, id=90, body="Check this", position=position, diff_hunk="+@niwa.bot" + "x" * 2000)
+        reply = dict(note, id=91, body="Try again")
+        self.api.discussions = [dict(notes=[root, reply]),
+                                dict(notes=[dict(root, id=92, internal=True), dict(reply, id=93)])]
+        connector = self.connect()
+        self.now += 30
+        events = []
+        connector.poll(events.append)
+        facts = {row["event_id"]: row["facts"] for row in events}
+        location = facts["mr:9:note:90"]["review_location"]
+        for text in ("old.py", "new.py", "renamed", "new 8-11", "a" * 40, "b" * 40, "outdated", "+@niwa.bot"):
+            self.assertIn(text, location)
+        self.assertLessEqual(len(location), 1200)
+        followup = facts["mr:9:note:91"]
+        self.assertEqual(followup["review_location"], location)
+        self.assertEqual(followup["body"], "Try again")
+        self.assertFalse(followup["mentions_agent"])
+        self.assertNotIn("review_location", facts["mr:9:note:93"])
+        self.assertNotIn("review_location", facts["mr:9:note:44"])
+
+    def test_inline_review_preserves_old_side_and_both_context_coordinates(self):
+        note = self.api.notes["9"][0]
+        position = dict(old_path="lost.py", new_path="lost.py", old_line=7, deleted_file=True)
+        self.api.discussions = [dict(notes=[dict(note, id=90, position=position),
+                                            dict(note, id=91, position=dict(old_line=9, new_line=12,
+                                                                           new_path="kept.py"))])]
+        connector = self.connect()
+        self.now += 30
+        events = []
+        connector.poll(events.append)
+        facts = {row["event_id"]: row["facts"] for row in events}
+        self.assertIn("lost.py (deleted); old 7", facts["mr:9:note:90"]["review_location"])
+        self.assertIn("kept.py; old 9; new 12", facts["mr:9:note:91"]["review_location"])
+
+    def test_inline_review_preserves_mixed_range_sides_and_explicit_outdated_flag(self):
+        lines = dict(start=dict(type="new", new_line=10), end=dict(type="old", old_line=11, new_line=11))
+        position = dict(new_path="foo", line_range=lines, diff="-gone")
+        self.api.notes["9"] = [dict(self.api.notes["9"][0], position=position, outdated=True)]
+        connector = self.connect(issues=False)
+        self.now += 30
+        events = []
+        connector.poll(events.append)
+        location = events[-1]["facts"]["review_location"]
+        for text in ("new 10", "old 11", "outdated", "-gone"):
+            self.assertIn(text, location)
+        self.assertNotIn("new 10-11", location)
+
+    def review_version(self, version=110, head="b" * 40, patch="+original"):
+        refs = dict(base_sha="a" * 40, head_sha=head)
+        self.api.merge_requests[0].update(id=105, project_id=40, sha=head, diff_refs=refs)
+        row = dict(id=version, merge_request_id=105, base_commit_sha=refs["base_sha"], head_commit_sha=head,
+                   state="collected", real_size="1")
+        self.api.versions["versions"] = [row]
+        self.api.versions[str(version)] = dict(row, diffs=[dict(new_path="main.py", diff=patch)])
+        return self.api.versions[str(version)]
+
+    def test_private_review_reads_the_current_version_each_time(self):
+        self.review_version()
+        provider = self.connect().provider
+        original = provider.review("mr:9")
+        for text in ("acme/widget", "!9", "a" * 40, "b" * 40, "main.py", "+original"):
+            self.assertIn(text, original)
+        self.review_version(111, "c" * 40, "+updated")
+        updated = provider.review("mr:9")
+        self.assertIn("c" * 40, updated)
+        self.assertIn("+updated", updated)
+        self.assertNotIn("+original", updated)
+
+    def test_fetch_result_returns_review_for_thread(self):
+        self.review_version()
+        connector = self.connect()
+        result = fetch_result(connector.provider, dict(request_id="r", thread_id="mr:9"))
+        self.assertEqual(result, dict(type="fetch_result", request_id="r", thread_id="mr:9",
+                                      body=connector.provider.review("mr:9")))
+
+    def test_review_refuses_unverified_project_thread_or_revision(self):
+        version = self.review_version()
+        provider = self.connect().provider
+        mr = self.api.merge_requests[0]
+        latest = self.api.versions["versions"][0]
+        for row, changes in ((mr, dict(project_id=41)), (mr, dict(target_project_id=41)),
+                             (mr, dict(iid=8)), (mr, dict(diff_refs=None)),
+                             (mr, dict(sha="c" * 40)), (mr["diff_refs"], dict(base_sha="main")),
+                             (latest, dict(id="../42")), (latest, dict(head_commit_sha="c" * 40)),
+                             (version, dict(merge_request_id=106)), (version, dict(id=111)),
+                             (version, dict(base_commit_sha="c" * 40)), (version, dict(head_commit_sha="c" * 40))):
+            with self.subTest(changes=changes), patch.dict(row, changes):
+                self.assertIsNone(provider.review("mr:9"))
+        self.review_version(head="abc123")
+        self.assertIsNone(provider.review("mr:9"))
+
+    def test_review_only_reads_enabled_merge_requests(self):
+        provider = self.connect(merge_requests=False).provider
+        self.api.calls.clear()
+        for thread in ("issue:19", "mr:9", "mr:9/versions"):
+            self.assertIsNone(provider.review(thread))
+        self.assertEqual(self.api.calls, [])
+
+    def test_review_keeps_verified_revision_when_diff_unavailable(self):
+        version = self.review_version()
+        provider = self.connect().provider
+        for missing in ({"versions": []}, {"110": None}, {"110": dict(version, diffs=[])}):
+            with self.subTest(missing=missing), patch.dict(self.api.versions, missing):
+                result = provider.review("mr:9")
+                for text in ("acme/widget", "!9", "b" * 40, "diff unavailable"):
+                    self.assertIn(text, result)
+
+    def test_review_marks_partial_binary_missing_and_truncated_diffs(self):
+        version = self.review_version()
+        provider = self.connect().provider
+        version.update(state="overflow", real_size="1000+", diffs=[
+            dict(new_path="logo.png", diff=""), dict(new_path="big", too_large=True),
+            dict(new_path="auto", collapsed=True), dict(new_path="last", diff="+" + "x" * 32000)])
+        result = provider.review("mr:9")
+        self.assertLessEqual(len(result), 32000)
+        for text in ("partial", "overflow", "logo.png", "binary", "too_large", "collapsed", "+xxx", "truncated"):
+            self.assertIn(text, result)
+
+    def test_review_notices_fit_even_when_last_file_is_missing(self):
+        version = self.review_version(patch="+" + "x" * 31859)
+        version.update(real_size="2")
+        version["diffs"].append(None)
+        result = self.connect().provider.review("mr:9")
+        self.assertLessEqual(len(result), 32000)
+        self.assertTrue(result.endswith("[partial diff: truncated]"))
 
     def test_subsecond_boundary_and_edited_opening_posts(self):
         updated = "2026-12-10T12:00:06Z"
@@ -1103,6 +1241,7 @@ class ProcessTest(unittest.TestCase):
                     for number in (600, 601)]
         _, configured, *frames = self.exchange(False, *messages)
         self.assertTrue(configured["can_fetch"])
+        self.assertTrue(configured["can_review"])
         actual = [row for row in frames if row["type"] == "fetch_result"]
         self.assertEqual(actual, [dict(messages[0], type="fetch_result", body="🦊" * 4000),
                                   dict(messages[1], type="fetch_result", reason="Event not found or accessible")])

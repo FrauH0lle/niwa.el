@@ -25,7 +25,8 @@
       (if fsm
           (funcall (gptel-tool-function (niwa-tool-gptel-tool tool)) callback
                    (plist-get args :connection) (plist-get args :event_id)
-                   (plist-get args :thread_id) (plist-get args :include_body))
+                   (plist-get args :thread_id) (plist-get args :include_body)
+                   (plist-get args :include_review))
         (setf (niwa-engine-info request) info)
         (niwa-mcp-tools-call request buffer tool args "lookup-fixture"
                              (lambda (_mcp outcome) (funcall callback (plist-get outcome :result))))))))
@@ -48,6 +49,7 @@
                                                     :process pipe :phase 'configured :configuration configuration))
            (event '(:connection "route" :event_id "note:1"))
            (fetch (append event '(:include_body t)))
+           (review '(:connection "route" :thread_id "mr:2" :include_review t))
            (scope-error niwa-tool-inbox-lookup--unavailable) emitted answer)
       (unwind-protect
           (cl-labels ((call (buffer args)
@@ -58,25 +60,25 @@
                         answer)
                       (parsed () (json-parse-string (answer) :object-type 'plist))
                       (subscribers (ids)
-                        (let ((thread (niwa-workspace-inbox-thread-record workspace "route" "issue:2")))
+                        (let ((thread (niwa-workspace-inbox-thread-record workspace "route" "mr:2")))
                           (niwa-workspace-inbox--tx
-                           workspace "route" "issue:2" (plist-get thread :rev)
+                           workspace "route" "mr:2" (plist-get thread :rev)
                            (lambda (record)
                              (plist-put record :owner
                                         (plist-put (plist-get record :owner) :subscriptions
                                                    (mapcar (lambda (id) (cons id (1+ (plist-get record :rev)))) ids)))))))
-                      (respond (id body)
+                      (respond (id body &optional review-p)
                         (niwa-connector--dispatch instance pipe
-                                                  (json-serialize (list :type "fetch_result" :event_id id
+                                                  (json-serialize (list :type "fetch_result" (if review-p :thread_id :event_id) id
                                                                         :request_id (plist-get (car emitted) :request_id)
                                                                         :body body)))))
             (niwa-workspace-inbox--tx
-             workspace "route" "issue:2" nil
+             workspace "route" "mr:2" nil
              (lambda (record)
                (setf (plist-get record :owner) (list :session task-id :kind 'owner))
                (plist-put record :events
                           (list (list :event-id "note:1" :epoch 1 :phase 'claimed :recipient task-id
-                                      :author_login "Casey" :kind "comment" :surface "issue")))))
+                                      :author_login "Casey" :kind "comment" :surface "mr")))))
             (niwa-workspace-inbox--tx
              workspace "route" "issue:3" nil
              (lambda (record)
@@ -101,7 +103,7 @@
                 (should (equal "committed" (plist-get result :status)))
                 (should (equal "Casey" (plist-get (plist-get result :facts) :author_login)))
                 (should-not (plist-member result :body)))
-              (call observer '(:connection "route" :thread_id "issue:2"))
+              (call observer '(:connection "route" :thread_id "mr:2"))
               (let ((result (parsed)))
                 (should (equal task-id (plist-get (plist-get result :binding) :session_id)))
                 (should (equal (vector observer-id) (plist-get result :subscribers)))
@@ -137,6 +139,30 @@
               (let ((result (parsed)))
                 (should (equal "unavailable" (plist-get result :body_status)))
                 (should-not (plist-member result :body)))
+              (call task review)
+              (should (equal "unsupported" (plist-get (parsed) :review_status)))
+              (puthash "can_review" t configuration)
+              (call other review)
+              (should (string-search scope-error (answer)))
+              (call task review)
+              (niwa-test--await 5 "No review fetch sent" (= 4 (length emitted)))
+              (should (equal "mr:2" (plist-get (car emitted) :thread_id)))
+              (should-not (plist-member (car emitted) :event_id))
+              (respond "mr:2" "Event, not thread")
+              (respond "mr:3" "Other MR" t)
+              (should-not answer)
+              (let ((diff (concat "team/repo at abc123\n+" (make-string 5000 ?x) "\n+new")))
+                (respond "mr:2" diff t)
+                (let ((result (parsed)))
+                  (should (equal "fetched" (plist-get result :review_status)))
+                  (should (equal diff (plist-get result :review)))))
+              (subscribers (list observer-id))
+              (call observer review)
+              (niwa-test--await 5 "No subscriber review fetch" (= 5 (length emitted)))
+              (subscribers nil)
+              (respond "mr:2" "Private diff" t)
+              (should (string-search scope-error (answer)))
+              (should-not (string-search "Private diff" answer))
               (should (= 0 (hash-table-count (process-get pipe 'niwa-fetches))))))
         (when-let* ((pending (process-get pipe 'niwa-fetches)))
           (maphash (lambda (id _) (niwa-connector--finish-fetch pipe id nil)) pending))

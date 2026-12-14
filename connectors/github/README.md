@@ -187,6 +187,13 @@ specific comment as quoted context. Inline replies also include their parent.
 Inbox lookup can retrieve the current body of an issue, pull request, discussion,
 or comment on an enabled surface, even after the event was acknowledged.
 
+Inline review locations include available lines, side, commit and a short hunk.
+Use `InboxLookup` with `thread_id: "pr:20"` and `include_review: true` for
+the current PR revision. The SHA-pinned comparison needs **Contents: read**.
+The bundled App token issuer does not request that permission. Without access
+the connector still returns verified base and head SHAs, not a local fallback.
+GitHub comparisons list at most 300 files; check for partial or missing patches.
+
 Replies use the exact source thread (top-level comment for a Discussion).
 The connector stamps a hidden send marker and records intent before the write.
 On an interrupted write it searches for an authored marker; it never posts

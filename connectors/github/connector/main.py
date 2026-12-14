@@ -12,7 +12,7 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from wire import (FetchError, MentionLinks, NETWORK_ERRORS, Rejected, reference_facts, reference_link,
+from wire import (FetchError, MentionLinks, NETWORK_ERRORS, POLL_ERRORS, Rejected, reference_facts, reference_link,
                   retry_deadline, run, thread_rejection)
 
 
@@ -30,6 +30,7 @@ COMMENT = "id body bodyHTML url createdAt lastEditedAt" + ACTOR
 PAGE = "pageInfo { hasNextPage endCursor }"
 FULL = "application/vnd.github.full+json"
 REVIEW_FULL = "application/vnd.github-commitcomment.full+json"
+REVIEW_LIMIT = 32000
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -63,6 +64,31 @@ def since_arg(seconds):
 def check_repo(repo):
     if not isinstance(repo, str) or not REPO.fullmatch(repo) or repo.split("/")[1] in (".", ".."):
         raise ValueError("Repository must be a GitHub owner/repository")
+
+
+def review_location(row):
+    path = row.get("path")
+    if not path:
+        return {}
+    file_only = row.get("subject_type") == "file"
+    outdated = not file_only and not row.get("line") and row.get("original_line")
+    prefix = "original_" if outdated else ""
+    start, line = row.get(prefix + "start_line"), row.get(prefix + "line")
+    side = "file" if file_only else row.get("side")
+    if start and row.get("start_side") and row["start_side"] != side:
+        line = f"{row['start_side']} {start}-{side} {line}"
+        side = None
+    elif start:
+        line = f"{start}-{line}"
+    revision = row.get(prefix + "commit_id") or row.get("commit_id")
+    parts = (path, side, line, "(deleted)" if side == "LEFT" else "", "outdated" if outdated else "", revision)
+    location = " ".join(str(part) for part in parts if part)
+    hunk = row.get("diff_hunk") or ""
+    room = 1200 - len(location) - 1
+    if hunk and room > 2:
+        # GitHub's review hunk ends at the commented line.
+        location += "\n" + (hunk if len(hunk) <= room else "…\n" + hunk[2-room:])
+    return dict(review_location=location[:1200])
 
 
 def app_path(directory, repo):
@@ -400,6 +426,10 @@ class GitHub:
                                "comment", comment.get("created_at"))
             if event:
                 event[1]["reply_to"] = comment.get("in_reply_to_id")
+                event[1]["facts"].update(review_location(comment))
+                if (event[1]["reply_to"] and comment.get("subject_type") != "file"
+                        and not (comment.get("line") or comment.get("original_line"))):
+                    event[1]["needs_position"] = True
                 yield event
 
     def reference(self, event):
@@ -410,10 +440,21 @@ class GitHub:
         url = f"https://github.com/{self.owner}/{self.repo}/{path}/{number}"
         prefixes = ("issuecomment-", "discussion_r") if surface == "pr" else ("issuecomment-",)
         selected = reference_link(event["facts"]["body"], url, prefixes)
-        if selected is None and type(event.get("reply_to")) is int:
-            selected = "discussion_r", event["reply_to"]
+        parent = ("discussion_r", event["reply_to"]) if type(event.get("reply_to")) is int else None
+        selected = selected or parent
         if selected is None:
             return {}
+        facts = self.reference_comment(event, number, url, selected)
+        if parent and selected != parent and event.get("needs_position"):
+            try:
+                location = self.reference_comment(event, number, url, parent).get("review_location")
+                if location:
+                    facts["review_location"] = location
+            except POLL_ERRORS:
+                pass  # Keep the explicit quote even if the parent is inaccessible.
+        return facts
+
+    def reference_comment(self, event, number, url, selected):
         prefix, remote_id = selected
         inline = prefix == "discussion_r"
         event_prefix = "review-comment" if inline else "comment"
@@ -426,10 +467,15 @@ class GitHub:
             if thread_rejection(err.status):
                 return {}
             raise
-        link = row.get("pull_request_url" if inline else "issue_url") or ""
-        if row.get("id") != remote_id or link.lower() != f"{API}{self.path}/{collection}/{number}".lower():
+        if not isinstance(row, dict) or row.get("id") != remote_id or row.get("minimized"):
             return {}
-        return reference_facts(row.get("body"), f"{url}#{prefix}{remote_id}")
+        link = row.get("pull_request_url" if inline else "issue_url")
+        if not isinstance(link, str) or link.lower() != f"{API}{self.path}/{collection}/{number}".lower():
+            return {}
+        facts = reference_facts(row.get("body"), f"{url}#{prefix}{remote_id}")
+        if inline and remote_id == event.get("reply_to") and event.get("needs_position"):
+            facts.update(review_location(row))
+        return facts
 
     def graph_pages(self, query, variables, *path):
         cursor = None
@@ -518,6 +564,62 @@ class GitHub:
         if issue.get("state") == "closed":
             raise Rejected(error="Thread is closed")
         return surface, path + "/comments"
+
+    def review(self, thread_id):
+        match = THREAD.fullmatch(thread_id) if isinstance(thread_id, str) else None
+        if not match or match[1] != "pr" or not self.surfaces["pr"]:
+            return None
+        number = match[2]
+        pull, _, _ = self.http.call(f"{self.path}/pulls/{number}")
+        name = f"{self.owner}/{self.repo}"
+        try:
+            repo = pull["base"]["repo"]
+            base, head = pull["base"]["sha"], pull["head"]["sha"]
+            if (type(pull["number"]) is not int or str(pull["number"]) != number
+                    or type(repo["id"]) is not int or f"github.com/{repo['id']}" != self.source
+                    or not isinstance(repo["full_name"], str) or repo["full_name"].lower() != name.lower()
+                    or not all(re.fullmatch(r"[0-9a-fA-F]{40}", sha) for sha in (base, head))):
+                return None
+        except (KeyError, TypeError):
+            return None
+        text = f"{name} PR #{number}\nbase {base}\nhead {head}\n"
+        try:
+            comparison, _, _ = self.http.call(f"{self.path}/compare/{base}...{head}")
+        except POLL_ERRORS:
+            return text + "[diff unavailable; GitHub comparison requires Contents read access]"
+        try:
+            # Unpaginated compare returns the latest commit last even over the 250-commit limit.
+            if comparison["base_commit"]["sha"] != base or comparison["commits"][-1]["sha"] != head:
+                return None
+        except (KeyError, TypeError, IndexError):
+            return None
+        files = comparison.get("files")
+        if not isinstance(files, list) or not files:
+            return text + "[diff unavailable: missing file list]"
+        if len(files) >= 300 or len(files) != pull.get("changed_files"):
+            text += "[partial diff: file list may be incomplete]\n"
+        for file in files:
+            if len(text) > REVIEW_LIMIT:
+                break
+            if not isinstance(file, dict) or not file.get("filename"):
+                text += "[partial diff: missing file details]\n"
+                continue
+            old = file.get("previous_filename")
+            path = f"{old} -> {file['filename']}" if old else file["filename"]
+            text += f"\n{file.get('status', 'changed')} {path}\n"
+            patch = file.get("patch")
+            if not isinstance(patch, str) or not patch:
+                text += "[partial diff: patch missing (binary or omitted)]\n"
+                continue
+            text += patch[:REVIEW_LIMIT] + "\n"
+            for kind, sign in (("additions", "+"), ("deletions", "-")):
+                if kind in file and patch.count("\n" + sign) + patch.startswith(sign) != file[kind]:
+                    text += "[partial diff: patch may be truncated]\n"
+                    break
+        if len(text) > REVIEW_LIMIT:
+            notice = "\n[partial diff: truncated at 32000 characters]"
+            return text[:REVIEW_LIMIT - len(notice)] + notice
+        return text
 
     def fetch(self, event_id):
         source = f"{self.owner}/{self.repo}".lower()

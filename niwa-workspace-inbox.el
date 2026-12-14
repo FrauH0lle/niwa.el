@@ -1137,10 +1137,11 @@ apart use `niwa-workspace-inbox-session-status' directly."
 ;;; Admission and delivery
 
 (defun niwa-workspace-inbox--grant-stage-reply (task-id)
-  "Add StageReply and StagePullRequest to TASK-ID's local tool scope."
+  "Add Inbox lookup and staging tools to TASK-ID's local tool scope."
   (when-let* ((buffer (niwa-session-control-transfer-root-buffer-for-id task-id))
               ((buffer-live-p buffer)))
     (with-current-buffer buffer
+      (niwa-preset-add-session-tool "InboxLookup")
       (niwa-preset-add-session-tool "StageReply")
       (niwa-preset-add-session-tool "StagePullRequest"))))
 
@@ -1381,7 +1382,16 @@ event ID for StageReply, or label it as source context for an OBSERVER."
                       (if (and (stringp author) (not (string-empty-p author)))
                           (format "%s: %s" author body)
                         (format "%s" body))))
-         (context (niwa-workspace-inbox--render-reference facts))
+         (review (plist-get facts :review_thread))
+         (location (plist-get facts :review_location))
+         (context (concat (when (and (stringp review) (<= (length review) 64))
+                            (format (concat "\n\nBefore reviewing, use InboxLookup (thread_id=%s, include_review=true). "
+                                            "Verify repo and revision before relying on local files or tests; "
+                                            "report missing evidence. Do not overwrite task edits.") review))
+                          (when (stringp location)
+                            (format "\n\nInline review (context only): %s"
+                                    (substring location 0 (min 1200 (length location)))))
+                          (niwa-workspace-inbox--render-reference facts)))
          (limit (- niwa-workspace-inbox--payload-max-length (length context))))
     (concat (if (> (length text) limit) (concat (substring text 0 (- limit 3)) "...") text)
             context)))
