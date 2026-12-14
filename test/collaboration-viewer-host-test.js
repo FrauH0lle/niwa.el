@@ -339,12 +339,15 @@ const row = (nodes, index) => nodes['host-list'].children[index];
                  invitations: [{id: 's1', label: 'Peter', scope: 'session', tier: 'owner'},
                                {id: 's2', label: 'Kai', scope: 'session', tier: 'view'}]});
     assert.deepEqual(names(), ['Peter', 'Kai']);
+    assert.match(textOf(invite), /“Kai” \(view\) is ready/);
     labelled(invite, 'Revoke Kai').dispatch('click');
     await answer('ok');
     assert.deepEqual(plain(sent.at(-1)), {t: 'invitation-action', action: 'revoke', id: 's2',
                                           scope: 'session', reqId: 4});
     host.result({t: 'invitation-action', reqId: 4, ok: true});
     assert.deepEqual(plain(sent.at(-1)), {t: 'invitation-action', action: 'list', scope: 'session', reqId: 5});
+    assert.doesNotMatch(textOf(invite), /is ready/, 'a revoked invitation offers no link');
+    assert.equal(all(invite, node => node.copies === 'https://relay.example/#kai.key').length, 0);
   }
   {
     const {host, sent, sheet} = build();
@@ -362,6 +365,7 @@ const row = (nodes, index) => nodes['host-list'].children[index];
     tier.value = 'full';
     tagged(invite, 'form')[0].dispatch('submit', {preventDefault() {}});
     await settle();
+    tier.value = 'view';  // changed while the host is still answering
     assert.deepEqual(plain(sent.at(-1)), {t: 'invitation-action', action: 'create', scope: 'artifact',
                                           artifact: 'plan', tier: 'full', label: 'Eve', reqId: 2});
     host.result({t: 'invitation-action', reqId: 2, ok: true, id: 'a1', link: 'https://relay.example/#eve.key'});

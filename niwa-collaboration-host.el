@@ -210,15 +210,16 @@ Workspace lobbies are independent.  Revoke invitations to end access."
              niwa-collaboration-artifact-room--rooms)
     rooms))
 
+(defun niwa-collaboration-host--artifact-name (workspace room)
+  "Return the title and ID of the artifact ROOM shares in WORKSPACE."
+  (format "%s (%s)"
+          (plist-get (niwa-artifact-store-meta workspace (plist-get room :artifact)) :title)
+          (plist-get room :artifact)))
+
 (defun niwa-collaboration-host--choose-artifact (workspace rooms)
   "Read one of WORKSPACE's shared artifacts among ROOMS and return its room."
   (let ((choices (mapcar (lambda (room)
-                           (cons (format "%s (%s)"
-                                         (plist-get (niwa-artifact-store-meta
-                                                     workspace (plist-get room :artifact))
-                                                    :title)
-                                         (plist-get room :artifact))
-                                 room))
+                           (cons (niwa-collaboration-host--artifact-name workspace room) room))
                          rooms)))
     (cdr (assoc (completing-read "Shared artifact: " choices nil t) choices))))
 
@@ -238,17 +239,32 @@ shared artifacts; neither needs a lobby."
                             (list "Invite to host" (if published "Unshare" "Share with host guests")))
                           (when session '("Invite to this session"))
                           (when artifacts '("Invite to a shared artifact"))))
-         (existing (append (when lobby
-                             (append (niwa-collaboration-invitation-list :scope 'workspace :root root) nil))
-                           (and lobby niwa-collaboration-host--room
-                                (append (niwa-collaboration-invitation-list :scope 'host) nil))
-                           (when session (niwa-collaboration-invitation-share-list session))
-                           (mapcan #'niwa-collaboration-invitation-share-list artifacts)))
-         (choices (mapcar (lambda (item)
-                            (cons (format "%s · %s · %s (%s)" (plist-get item :scope)
-                                          (plist-get item :label) (plist-get item :tier)
-                                          (substring (plist-get item :id) 0 6))
-                                  (plist-get item :id))) existing))
+         ;; Each is (WHERE . ROW); an artifact's WHERE names it, as rows
+         ;; of different artifacts otherwise read alike.
+         (existing (append
+                    (when lobby
+                      (mapcar (lambda (row) (cons "workspace" row))
+                              (niwa-collaboration-invitation-list :scope 'workspace :root root)))
+                    (and lobby niwa-collaboration-host--room
+                         (mapcar (lambda (row) (cons "host" row))
+                                 (niwa-collaboration-invitation-list :scope 'host)))
+                    (when session
+                      (mapcar (lambda (row) (cons "session" row))
+                              (niwa-collaboration-invitation-share-list session)))
+                    (mapcan (lambda (artifact)
+                              (let ((where (format "artifact %s" (niwa-collaboration-host--artifact-name
+                                                                  workspace artifact))))
+                                (mapcar (lambda (row) (cons where row))
+                                        (niwa-collaboration-invitation-share-list artifact))))
+                            artifacts)))
+         (choices (mapcar (lambda (entry)
+                            (let ((item (cdr entry)))
+                              (cons (format "%s · %s · %s (%s)"
+                                            (car entry) (plist-get item :label)
+                                            (plist-get item :tier)
+                                            (substring (plist-get item :id) 0 6))
+                                    (plist-get item :id))))
+                          existing))
          (choice (progn
                    (unless (or actions choices)
                      (user-error "Share this session or an artifact, or start the workspace lobby first"))

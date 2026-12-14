@@ -320,7 +320,16 @@
       // The least access first: more is a choice, never the default.
       tier.value = TIERS[target.scope][0][0];
       // The link shows here only on request: the host sends it to the asking tab alone.
-      const created = (text, chosen, link) => {
+      // The invitation whose link `fresh' shows: revoking it clears the result.
+      let shownId = null;
+      const clearShown = id => {
+        if (id !== shownId) return;
+        shownId = null;
+        fresh.hidden = true;
+        fresh.replaceChildren();
+      };
+      const created = (text, chosen, link, id) => {
+        shownId = id || null;
         chosen = tierName({scope: target.scope, tier: chosen});
         const figure = el('figure', 'invite-qr');
         figure.hidden = true;
@@ -345,10 +354,12 @@
         const text = label.value.trim();
         if (!text) return;
         status.textContent = '';
-        request({t: 'invitation-action', action: 'create', ...where, tier: tier.value, label: text},
+        // The select may change while the host answers; the result names what was asked for.
+        const asked = tier.value;
+        request({t: 'invitation-action', action: 'create', ...where, tier: asked, label: text},
                 submit, frame => {
                   label.value = '';
-                  if (typeof frame.link === 'string') created(text, tier.value, frame.link);
+                  if (typeof frame.link === 'string') created(text, asked, frame.link, frame.id);
                   relist();
                 }, 'Creating…', fail);
       });
@@ -366,14 +377,14 @@
         request({t: 'invitation-action', action: 'replace', id: inv.id, scope: inv.scope,
                  ...(inv.workspace ? {workspace: inv.workspace} : {})}, node,
                 frame => {
-                  if (typeof frame.link === 'string') created(name, inv.tier, frame.link);
+                  if (typeof frame.link === 'string') created(name, inv.tier, frame.link, frame.id);
                   relist();
                 }, null, fail);
       };
       const recopy = (inv, node) => request(
         {t: 'invitation-action', action: 'copy', id: inv.id, scope: inv.scope,
          ...(inv.workspace ? {workspace: inv.workspace} : {})}, node,
-        frame => { if (typeof frame.link === 'string') created(inv.label || 'Invitation', inv.tier, frame.link); },
+        frame => { if (typeof frame.link === 'string') created(inv.label || 'Invitation', inv.tier, frame.link, inv.id); },
         null, fail);
       // A direct grant's rows come from its own room, without links, on opening and after each change.
       const relist = () => {
@@ -402,7 +413,7 @@
           const revoking = el('span', 'room-actions');
           revoking.append(button('Copy link', `Copy the link of ${name}`, node => recopy(inv, node)),
                           button('Replace', `Replace ${name}`, node => replace(inv, node)));
-          revoking.append(button('Revoke', `Revoke ${name}`, node => revoke(inv, node, fail, relist), 'btn quiet danger'));
+          revoking.append(button('Revoke', `Revoke ${name}`, node => revoke(inv, node, fail, () => { clearShown(inv.id); relist(); }), 'btn quiet danger'));
           row.append(revoking);
           return row;
         }));

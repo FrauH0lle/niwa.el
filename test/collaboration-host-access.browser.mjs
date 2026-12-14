@@ -8,6 +8,7 @@ import {execFileSync, spawn} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {mkdtemp, readFile, readdir, rm} from 'node:fs/promises';
 import {createServer} from 'node:net';
+import {createInterface} from 'node:readline';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -80,7 +81,7 @@ async function withHost(fixture, run) {
       return page;
     };
     browser = await chromium.launch();
-    await run({links, open, errors, restart: async () => { await browser.close(); browser = await chromium.launch(); }});
+    await run({links, open, errors, dir, restart: async () => { await browser.close(); browser = await chromium.launch(); }});
   } catch (error) {
     throw new Error([error.stack, ...errors, logs.slice(-2500)].join('\n')
       .replace(/#[\w-]+\.[\w-]+/g, '#[link]'));
@@ -131,6 +132,51 @@ test('a revoked invitation leaves a saved session link dead; a direct link still
   assert.deepEqual(errors, []);
 }));
 
+const cli = join(root, 'remote-artifact/bin/niwa-remote-artifact.mjs');
+
+/* An artifact consumer as a person's agent runs it: the remote-artifact package attached
+ * with the link, then its stdio MCP server reading the artifact. */
+function consumer(dir, name, link) {
+  const env = {HOME: dir, PATH: process.env.PATH, XDG_CONFIG_HOME: join(dir, `consumer-${name}`)};
+  const attach = () => execFileSync(process.execPath, [cli, 'attach', link, '--name', name, '--as', name],
+                                    {env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000});
+  const serve = () => {
+    const child = spawn(process.execPath, [cli, 'mcp'], {env});
+    const waiting = new Map();
+    let next = 1;
+    createInterface({input: child.stdout}).on('line', line => {
+      const message = JSON.parse(line);
+      waiting.get(message.id)?.(message);
+      waiting.delete(message.id);
+    });
+    const request = (method, params) => new Promise((resolve, reject) => {
+      const id = next++;
+      const timer = setTimeout(() => reject(new Error(`MCP ${method} timed out`)), 20000);
+      waiting.set(id, message => {
+        clearTimeout(timer);
+        if (message.error) reject(new Error(message.error.message));
+        else resolve(message.result);
+      });
+      child.stdin.write(`${JSON.stringify({jsonrpc: '2.0', id, method, params})}\n`);
+    });
+    return {
+      child,
+      initialize: async () => {
+        await request('initialize', {protocolVersion: '2025-06-18', capabilities: {},
+                                     clientInfo: {name: 'acceptance', version: '0'}});
+        child.stdin.write(`${JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'})}\n`);
+      },
+      /* True when the artifact reads; false when the host refuses it. */
+      reads: async () => {
+        const result = await request('tools/call', {name: 'read_artifact', arguments: {name}});
+        return result.isError !== true
+          && result.content.some(part => part.type === 'text' && /Landing/.test(part.text));
+      },
+    };
+  };
+  return {attach, serve};
+}
+
 const namedFixture = `${preamble}
   (niwa-collaboration--load-room-modules)
   (let* ((host (niwa-collaboration-host-start))
@@ -157,31 +203,66 @@ const namedFixture = `${preamble}
   (while t (accept-process-output nil 0.05)))`;
 
 test('named session and artifact invitations are revoked one at a time',
-     {timeout: 110000}, () => withHost(namedFixture, async ({links, open, errors}) => {
-  // Session: revoking Kai ends Kai's link only.
-  const kai = await open(links.kai);
-  const lia = await open(links.lia);
-  await kai.locator('#composer').waitFor();
-  await lia.locator('#composer').waitFor();
-  const owner = await open(links.owner);
-  await owner.locator('#composer').waitFor();
-  await owner.locator('#invite-button').click();
-  await owner.getByRole('button', {name: /Named invitations/}).click();
-  await owner.getByRole('button', {name: 'Revoke Kai'}).click();
-  await owner.getByRole('button', {name: 'Revoke', exact: true}).click();
-  await kai.getByText('Access ended', {exact: true}).first().waitFor();
-  assert.equal(await lia.locator('#composer').isVisible(), true);
+     {timeout: 140000}, () => withHost(namedFixture, async ({links, open, errors, dir, restart}) => {
+  const servers = [];
+  try {
+    // Session: Kai and Lia are in; the owner revokes Kai.
+    const kai = await open(links.kai);
+    const lia = await open(links.lia);
+    await kai.locator('#composer').waitFor();
+    await lia.locator('#composer').waitFor();
+    // Artifact: Eve and Fay attach as real consumers and read it through a live MCP server.
+    const eve = consumer(dir, 'eve', links.eve);
+    const fay = consumer(dir, 'fay', links.fay);
+    assert.match(eve.attach(), /Attached eve/);
+    assert.match(fay.attach(), /Attached fay/);
+    const eveLive = eve.serve(), fayLive = fay.serve();
+    servers.push(eveLive.child, fayLive.child);
+    await eveLive.initialize();
+    await fayLive.initialize();
+    assert.equal(await eveLive.reads(), true);
+    assert.equal(await fayLive.reads(), true);
 
-  // Artifact: a browser only shows an artifact link, so the owner's list is the check.
-  await owner.locator('#invite-button').waitFor();
-  await owner.keyboard.press('Escape');
-  await owner.locator('#room-crumbs button').first().click();
-  await owner.getByRole('menuitem', {name: 'Project artifacts'}).click();
-  await owner.getByRole('button', {name: /More actions for Landing/}).click();
-  await owner.getByRole('button', {name: /Named invitations/}).click();
-  await owner.getByRole('button', {name: 'Revoke Fay'}).click();
-  await owner.getByRole('button', {name: 'Revoke', exact: true}).click();
-  await owner.getByRole('button', {name: 'Revoke Fay'}).waitFor({state: 'detached'});
-  await owner.getByRole('button', {name: 'Revoke Eve'}).waitFor();
-  assert.deepEqual(errors, []);
+    const owner = await open(links.owner);
+    await owner.locator('#composer').waitFor();
+    await owner.locator('#invite-button').click();
+    await owner.getByRole('button', {name: /Named invitations/}).click();
+    await owner.getByRole('button', {name: 'Revoke Kai'}).click();
+    await owner.getByRole('button', {name: 'Revoke', exact: true}).click();
+    await kai.getByText('Access ended', {exact: true}).first().waitFor();
+    assert.equal(await lia.locator('#composer').isVisible(), true);
+
+    await owner.locator('#invite-button').waitFor();
+    await owner.keyboard.press('Escape');
+    await owner.locator('#room-crumbs button').first().click();
+    await owner.getByRole('menuitem', {name: 'Project artifacts'}).click();
+    await owner.getByRole('button', {name: /More actions for Landing/}).click();
+    await owner.getByRole('button', {name: /Named invitations/}).click();
+    await owner.getByRole('button', {name: 'Revoke Fay'}).click();
+    await owner.getByRole('button', {name: 'Revoke', exact: true}).click();
+    await owner.getByRole('button', {name: 'Revoke Fay'}).waitFor({state: 'detached'});
+    await owner.getByRole('button', {name: 'Revoke Eve'}).waitFor();
+
+    // Fay's connected consumer is cut off; Eve's keeps reading.
+    let cutOff = false;
+    for (let n = 0; n < 100 && !cutOff; ++n) {
+      cutOff = !(await fayLive.reads().catch(() => false));
+      if (!cutOff) await delay(100);
+    }
+    assert.ok(cutOff, 'Fay\'s live consumer still reads after the revoke');
+    assert.equal(await eveLive.reads(), true);
+
+    // Fresh clients with no earlier state: the revoked links are refused, the others open.
+    await restart();
+    assert.throws(() => consumer(dir, 'fay-again', links.fay).attach(), /./);
+    assert.match(consumer(dir, 'eve-again', links.eve).attach(), /Attached eve-again/);
+    const staleKai = await open(links.kai);
+    await staleKai.locator('#terminal-state').waitFor();
+    assert.equal(await staleKai.locator('#composer').isVisible(), false);
+    const freshLia = await open(links.lia);
+    await freshLia.locator('#composer').waitFor();
+    assert.deepEqual(errors, []);
+  } finally {
+    for (const child of servers) child.kill();
+  }
 }));

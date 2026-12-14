@@ -825,8 +825,9 @@ Quick copies in a session's **Invite** sheet or an artifact's **Show links** are
 the room's own links: copies of one link cannot be revoked one by one. A session
 owner or a shared artifact's owner can also issue **named invitations** from
 **Invite → Named invitations…** in the session, or the artifact's **⋯** menu in
-Project artifacts. Each is an independent link with a label and tier, so a
-co-owner issues peer invitations and revokes only their own. The sheet lists
+Project artifacts. Each is an independent link with a label and tier. Owners
+of the session or artifact manage its direct invitations whoever issued them,
+so one co-owner can revoke another's. The sheet lists
 labels, tiers and age, never links; **Copy link** shows a link to the asking tab
 alone, and **Replace** and **Revoke** work as at host and workspace scope. In
 Emacs, **Invitations and sharing…** in the sharing menu offers "Invite to this
