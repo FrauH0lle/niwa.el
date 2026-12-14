@@ -29,6 +29,7 @@ Helper calls consume REPLIES in order and are recorded in `requests'."
           (niwa-github-onboarding--timers (make-hash-table :test #'equal))
           (niwa-github-onboarding--selections (make-hash-table :test #'equal))
           (niwa-github-onboarding--renewals (make-hash-table :test #'equal))
+          (niwa-github-onboarding--resuming (make-hash-table :test #'equal))
           (niwa-github-onboarding-app-directory "/run/niwa-github")
           (replies ,replies)
           (requests nil)
@@ -633,6 +634,39 @@ workspace's replies."
           (should (equal (mapcar (lambda (r) (plist-get r :op)) requests) '("renew")))
           (funcall held '(:ok t))
           (should (eq t (niwa-github-test--enabled workspace "github-400"))))))))
+
+(ert-deftest niwa-github-onboarding-resume-refuses-a-stale-revision-before-renewing ()
+  (niwa-github-test--with-installed-connection :paused
+    (should-error (niwa-github-onboarding-resume-connection workspace "github-400" "old" #'ignore)
+                  :type 'user-error)
+    (should-not requests)))
+
+(ert-deftest niwa-github-onboarding-resume-flag-clears-when-renewal-cannot-start ()
+  (niwa-github-test--with-installed-connection :paused
+    (let ((rev (car (niwa-connections--snapshot workspace "github-400"))))
+      (cl-letf (((symbol-function 'niwa-github-onboarding-renew)
+                 (lambda (&rest _) (signal 'file-missing '("Searching for program" "helper")))))
+        (should-error (niwa-github-onboarding-resume-connection workspace "github-400" rev #'ignore)
+                      :type 'file-missing))
+      (should (zerop (hash-table-count niwa-github-onboarding--resuming)))
+      ;; It can be tried again.
+      (niwa-github-onboarding-resume-connection workspace "github-400" rev #'ignore)
+      (should (eq t (niwa-github-test--enabled workspace "github-400"))))))
+
+(ert-deftest niwa-github-onboarding-run-ends-when-the-helper-cannot-start-or-loses-its-buffer ()
+  (let ((niwa-github-onboarding-command '("/nonexistent/niwa-helper")) replies)
+    (niwa-github-onboarding--run '(:op "renew") (lambda (r) (push r replies)))
+    (should (= 1 (length replies)))
+    (should (eq :json-false (plist-get (car replies) :ok)))
+    (should-not (cl-some (lambda (b) (string-prefix-p " *niwa-github" (buffer-name b))) (buffer-list))))
+  (let ((niwa-github-onboarding-command '("sleep" "30")) replies)
+    (niwa-github-onboarding--run '(:op "renew") (lambda (r) (push r replies)))
+    (let ((process (get-process "niwa-github-onboarding")))
+      (should process)
+      (kill-buffer (process-buffer process))
+      (with-timeout (5 nil) (while (null replies) (accept-process-output nil 0.05))))
+    (should (= 1 (length replies)))
+    (should (eq :json-false (plist-get (car replies) :ok)))))
 
 (ert-deftest niwa-github-onboarding-rejected-resume-arms-no-renewal ()
   (niwa-github-test--with-installed-connection :paused

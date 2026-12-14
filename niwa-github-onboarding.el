@@ -152,25 +152,36 @@ Keys: :user-id :user-login :installation-id :repository-id :repository
       (funcall callback (list :ok :json-false :error "GitHub connect is not set up on this host"))
     (let* ((output (generate-new-buffer " *niwa-github*" t))
            (errors (generate-new-buffer " *niwa-github-err*" t))
-           (timer nil)
-           (process (make-process
-                     :name "niwa-github-onboarding" :buffer output :noquery t :connection-type 'pipe
-                     :command niwa-github-onboarding-command :stderr errors
-                     :sentinel
-                     (lambda (process _event)
-                       (when (and (not (process-live-p process)) (buffer-live-p output))
-                         (cancel-timer timer)
-                         (let ((reply (with-current-buffer output
-                                        (condition-case nil
-                                            (json-parse-string (buffer-string) :object-type 'plist
-                                                               :false-object :json-false :null-object nil)
-                                          (error (list :ok :json-false :error "GitHub helper failed"))))))
-                           (kill-buffer output)
-                           (kill-buffer errors)
-                           (funcall callback reply)))))))
-      (setq timer (run-at-time 660 nil (lambda () (when (process-live-p process) (delete-process process)))))
-      (process-send-string process (json-serialize request))
-      (process-send-eof process))))
+           (timer nil) (done nil)
+           (finish (lambda (reply)
+                     (unless done
+                       (setq done t)
+                       (when timer (cancel-timer timer))
+                       (when (buffer-live-p output) (kill-buffer output))
+                       (when (buffer-live-p errors) (kill-buffer errors))
+                       (funcall callback reply))))
+           (process (condition-case nil
+                        (make-process
+                         :name "niwa-github-onboarding" :buffer output :noquery t :connection-type 'pipe
+                         :command niwa-github-onboarding-command :stderr errors
+                         :sentinel
+                         (lambda (process _event)
+                           (unless (process-live-p process)
+                             ;; A killed output buffer still ends the request.
+                             (funcall finish
+                                      (or (and (buffer-live-p output)
+                                               (with-current-buffer output
+                                                 (condition-case nil
+                                                     (json-parse-string (buffer-string) :object-type 'plist
+                                                                        :false-object :json-false :null-object nil)
+                                                   (error nil))))
+                                          (list :ok :json-false :error "GitHub helper failed"))))))
+                      (error (funcall finish (list :ok :json-false :error "GitHub helper could not start"))
+                             nil))))
+      (when process
+        (setq timer (run-at-time 660 nil (lambda () (when (process-live-p process) (delete-process process)))))
+        (process-send-string process (json-serialize request))
+        (process-send-eof process)))))
 
 (defun niwa-github-onboarding--connection-p (workspace id)
   "Return non-nil when WORKSPACE has repository ID's connection, paused or not."
@@ -567,28 +578,33 @@ A failed renewal or a refused resume leaves it paused with no renewal armed;
 renewal is armed only once it is enabled.  Call REPLY with the new status."
   (let* ((id (niwa-github-onboarding--id connection))
          (key (niwa-github-onboarding--key workspace id)))
-    (unless rev (user-error "Reload the connection before resuming it"))
+    (unless (and rev (equal rev (car (niwa-connections--snapshot workspace connection))))
+      (user-error "Reload the connection before resuming it"))
     (when (niwa-github-onboarding--enabled-p workspace id)
       (user-error "%s is already watching" connection))
     (when (gethash key niwa-github-onboarding--resuming)
       (user-error "%s is already resuming" connection))
     (puthash key t niwa-github-onboarding--resuming)
-    (niwa-github-onboarding-renew
-     workspace id
-     (lambda (result)
-       (remhash key niwa-github-onboarding--resuming)
-       (if (not (eq (plist-get result :ok) t))
-           (funcall reply result)
-         (let ((failure (condition-case err
-                            (progn (niwa-connections--set-enabled workspace connection t rev)
-                                   (niwa-github-onboarding--arm workspace id)
-                                   nil)
-                          (error (error-message-string err)))))
-           (if (not failure)
-               (funcall reply (niwa-github-onboarding--status workspace))
-             (unless (gethash key niwa-github-onboarding--timers)
-               (niwa-github-onboarding--disarm workspace id))
-             (niwa-github-onboarding--fail reply failure))))))))
+    (condition-case err
+        (niwa-github-onboarding-renew
+         workspace id
+         (lambda (result)
+           (remhash key niwa-github-onboarding--resuming)
+           (if (not (eq (plist-get result :ok) t))
+               (funcall reply result)
+             (let ((failure (condition-case err
+                                (progn (niwa-connections--set-enabled workspace connection t rev)
+                                       (niwa-github-onboarding--arm workspace id)
+                                       nil)
+                              (error (error-message-string err)))))
+               (if (not failure)
+                   (funcall reply (niwa-github-onboarding--status workspace))
+                 (unless (gethash key niwa-github-onboarding--timers)
+                   (niwa-github-onboarding--disarm workspace id))
+                 (niwa-github-onboarding--fail reply failure))))))
+      ;; A renewal that cannot even start must not leave the resume marked busy.
+      (error (remhash key niwa-github-onboarding--resuming)
+             (signal (car err) (cdr err))))))
 
 (defun niwa-github-onboarding--disconnect (workspace frame reply)
   "Pause the watcher in WORKSPACE that FRAME names, then forget only its binding.
