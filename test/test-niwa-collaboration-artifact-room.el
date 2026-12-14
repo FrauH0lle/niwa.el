@@ -2416,6 +2416,66 @@ The stub relay serves one room, so a grant's own relay room is faked."
           (niwa-test--await 10 "deletion" deleted)
           (should-not (niwa-collaboration-invitation--find (car again))))))))
 
+(niwa-deftest niwa-collaboration-artifact-room-rotate-follows-only-its-share
+  (:doc "rotation retargets the grants of the share it replaces, never a dormant older one")
+  (niwa-artifact-room-test--with-origin (root workspace _state _port)
+    (niwa-artifact-room-test--with-fake-subs
+      (let* ((niwa-collaboration-invitation--cache nil)
+             (id (niwa-artifact-room-test--board workspace "Pipeline"))
+             (_ (niwa-collaboration-artifact-room-share root id))
+             (first (niwa-collaboration-artifact-room--find root id))
+             (old (car (niwa-collaboration-invitation-create
+                        :scope 'artifact :room first :tier 'full :label "Mallory"))))
+        ;; A revoke that died before forgetting its grants leaves one dormant.
+        (niwa-collaboration-artifact-room--unshare workspace id)
+        (niwa-collaboration-artifact-room-share root id)
+        (let* ((second (niwa-collaboration-artifact-room--find root id))
+               (kept (car (niwa-collaboration-invitation-create
+                           :scope 'artifact :room second :tier 'view :label "Ann"))))
+          (should-not (member old (niwa-artifact-room-test--attached second)))
+          (niwa-collaboration-artifact-room-rotate root id)
+          (let ((third (niwa-collaboration-artifact-room--find root id)))
+            ;; The current share's grant follows; the dormant one stays dead.
+            (should (equal (list kept) (niwa-artifact-room-test--attached third)))
+            (should (equal (plist-get (niwa-collaboration-invitation--find kept) :target)
+                           (plist-get third :room-id)))
+            (should-not (equal (plist-get (niwa-collaboration-invitation--find old) :target)
+                               (plist-get third :room-id)))))))))
+
+(niwa-deftest niwa-collaboration-artifact-room-deleted-without-room
+  (:doc "ends an artifact's grants when it is deleted with no room started, or while unobserved")
+  (niwa-artifact-room-test--with-origin (root workspace _state _port)
+    (niwa-artifact-room-test--with-fake-subs
+      (let* ((niwa-collaboration-invitation--cache nil)
+             (id (niwa-artifact-room-test--board workspace "Pipeline"))
+             (_ (niwa-collaboration-artifact-room-share root id))
+             (grant (lambda ()
+                      (car (niwa-collaboration-invitation-create
+                            :scope 'artifact
+                            :room (niwa-collaboration-artifact-room--find root id)
+                            :tier 'full :label "Mallory"))))
+             (old (funcall grant))
+             deleted)
+        ;; The hook is there from load, before any room starts.
+        (should (memq #'niwa-collaboration-artifact-room--deleted
+                      niwa-artifact-store-deleted-functions))
+        (niwa-collaboration-artifact-room-stop-all 'origin-stopped)
+        (niwa-artifact-store-delete workspace id "Host" (lambda (failure) (setq deleted (list failure))))
+        (niwa-test--await 10 "deletion" deleted)
+        (should-not (niwa-collaboration-invitation--find old))
+        ;; Deleted where no hook ran: the store drops the grant when it next loads.
+        (setq id (niwa-artifact-room-test--board workspace "Roadmap"))
+        (niwa-collaboration-artifact-room-share root id)
+        (let ((orphan (funcall grant))
+              (niwa-artifact-store-deleted-functions nil))
+          (setq deleted nil)
+          (niwa-collaboration-artifact-room-stop-all 'origin-stopped)
+          (niwa-artifact-store-delete workspace id "Host" (lambda (failure) (setq deleted (list failure))))
+          (niwa-test--await 10 "deletion" deleted)
+          (setq niwa-collaboration-invitation--cache nil)
+          (should-not (niwa-collaboration-invitation--find orphan))
+          (should-not (niwa-collaboration-invitation--artifact-records root id)))))))
+
 (niwa-deftest niwa-collaboration-host-manage-artifact
   (:doc "creates, lists and revokes a shared artifact's invitations from Emacs without a lobby")
   (niwa-artifact-room-test--with-origin (root workspace _state _port)

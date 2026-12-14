@@ -898,8 +898,6 @@ Return the live room when one is already running."
                  (niwa-collaboration-artifact-room--links
                   (cdr origins) credentials))))
           (puthash key room niwa-collaboration-artifact-room--rooms)
-          (add-hook 'niwa-artifact-store-deleted-functions
-                    #'niwa-collaboration-artifact-room--deleted)
           (add-hook 'kill-emacs-hook #'niwa-collaboration-artifact-room--stop-for-emacs)
           (condition-case error-data
               (plist-put
@@ -969,6 +967,11 @@ went with its bookkeeping, and its named invitations end with it."
   (niwa-collaboration-invitation-forget-artifact workspace id)
   (niwa-collaboration-artifact-room--update-record workspace))
 
+;; Registered at load, not when a room starts: an artifact deleted before
+;; any room ran in this Emacs must still end its named invitations.
+(add-hook 'niwa-artifact-store-deleted-functions
+          #'niwa-collaboration-artifact-room--deleted)
+
 
 ;;
 ;;; Sharing
@@ -1015,12 +1018,17 @@ the sharing notifies store observers, so listings show the change."
      nil)
     ('rotate
      (niwa-collaboration-artifact-room--meta workspace id)
-     (niwa-collaboration-artifact-room--unshare workspace id)
-     (prog1 (niwa-collaboration-artifact-room-sharing workspace id 'share)
-       ;; Calling `niwa-collaboration-invitation-forget-artifact' here
-       ;; instead makes a rotation end named invitations too.
-       (niwa-collaboration-invitation-attach-artifact
-        (niwa-collaboration-artifact-room--find (niwa-workspace-root workspace) id) t)))
+     (let ((old (and (file-exists-p (niwa-artifact-store-link-path workspace id))
+                     (plist-get (niwa-collaboration-artifact-room--credentials workspace id)
+                                :room-id))))
+       (niwa-collaboration-artifact-room--unshare workspace id)
+       (prog1 (niwa-collaboration-artifact-room-sharing workspace id 'share)
+         ;; Calling `niwa-collaboration-invitation-forget-artifact' here
+         ;; instead makes a rotation end named invitations too.  Only the
+         ;; grants of the share being replaced follow it.
+         (niwa-collaboration-invitation-attach-artifact
+          (niwa-collaboration-artifact-room--find (niwa-workspace-root workspace) id)
+          old))))
     (_ (error "Unknown sharing operation: %S" operation))))
 
 ;;;###autoload

@@ -322,9 +322,10 @@ const row = (nodes, index) => nodes['host-list'].children[index];
     assert.match(textOf(invite), /shows no lobby, other session or workspace/);
     assert.deepEqual(plain(sent), [{t: 'invitation-action', action: 'list', scope: 'session', reqId: 1}]);
     host.result({t: 'invitation-action', reqId: 1, ok: true,
-                 invitations: [{id: 's1', label: 'Peter', scope: 'session', tier: 'owner'}]});
+                 invitations: [{id: 's1', label: 'Peter', scope: 'session', tier: 'owner', issuerLabel: 'Anna'}]});
     const names = () => all(invite, node => node.className === 'invite-name').map(node => node.textContent);
     assert.deepEqual(names(), ['Peter']);
+    assert.match(textOf(invite), /owner · by Anna/, 'a grant names its issuer, even a revoked one');
     const [tier] = tagged(invite, 'select');
     assert.deepEqual(tier.children.map(option => option.value), ['view', 'full', 'owner']);
     assert.equal(tier.value, 'view', 'the least access is the default');

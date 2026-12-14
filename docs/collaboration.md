@@ -835,15 +835,19 @@ session" and "Invite to a shared artifact", which also work without a lobby.
 
 - A session grant reaches only that session: a guest holding it sees no lobby,
   sibling or successor link and no owner offers, and the host refuses
-  `open-session`, `new-session` and `fork` and the Conversation and Sharing
-  store actions. It is kept in memory and ends when the session stops,
-  is handed on, restarts or is shared again.
+  `open-session`, `new-session` and `fork`, and every store frame: listing,
+  actions, and artifact reads or deletes by store ID. Its sheet row names the
+  invitation that issued it, which stays after that invitation is revoked.
+  It is kept in memory and ends when the session stops, is handed on,
+  restarts or is shared again.
 - An artifact grant opens that artifact at `view` or `edit`, with no owner tier.
   It is stored with the share, restored when the share restarts, and kept when
   the share's links are rotated. Revoking or deleting the share ends it. Guests
   connected through it receive one `revoked` and reopen.
 - A grant made for an earlier relay room of the same share stays dormant, so a
-  restart cannot revive it against a new share.
+  restart cannot revive it against a new share; rotation retargets only the
+  grants of the share it replaces. A grant whose artifact no longer exists is
+  dropped when the invitations load.
 
 **Scope limits the browser interface, not the AI's tools or filesystem.**
 Trust writable guests with the deployment's access. Use separate containers,

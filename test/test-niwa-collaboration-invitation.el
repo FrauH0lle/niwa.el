@@ -15,6 +15,7 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
 (require 'cl-lib)
+(require 'niwa-artifact-store)
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-artifact)
 (require 'niwa-collaboration-artifact-room)
@@ -564,6 +565,60 @@ lists the published roots and `enabled' says whether the host is enrolled."
       (should (cl-find '(:t "bye" :reason "revoked") niwa-collaboration-invitation-test--sent
                        :key #'caddr :test #'equal)))))
 
+(niwa-deftest niwa-collaboration-invitation-session-bound-store
+  (:doc "keeps a one-session grant out of the workspace artifact store, and fails closed")
+  (niwa-collaboration-invitation-test--with-session
+    (let* ((id (car (niwa-collaboration-invitation-create
+                     :scope 'session :room room :tier 'full :label "Peter")))
+           (peter (niwa-collaboration-invitation-test--hello
+                   room (+ (ash 1 32) 3) (niwa-collaboration-invitation-link id)))
+           reached)
+      (cl-letf (((symbol-function 'niwa-artifact-store-id-p) (lambda (_) t))
+                ((symbol-function 'niwa-artifact-store-meta) (lambda (&rest _) '(:kind html)))
+                ((symbol-function 'niwa-artifact-store-versions)
+                 (lambda (&rest _) (push 'versions reached) nil))
+                ((symbol-function 'niwa-collaboration--store-read) #'ignore)
+                ((symbol-function 'niwa-artifact-store-delete)
+                 (lambda (&rest _) (push 'delete reached))))
+        (dolist (action '("versions" "delete" "duplicate" "restore" "attach" "create"
+                          "conversation" "sharing"))
+          (should-error (niwa-collaboration--store-action
+                         room peter (list :action action :id "other-sessions-artifact"))
+                        :type 'user-error))
+        ;; The frames that reach the store by identity are refused too.
+        (puthash 3 peter (plist-get room :guests))
+        (setq niwa-collaboration-invitation-test--sent nil)
+        (dolist (frame '((:t "store-list" :reqId 1)
+                         (:t "artifact-get" :reqId 2 :id "artifact:other")
+                         (:t "artifact-delete" :reqId 3 :id "artifact:other")))
+          (niwa-collaboration--dispatch-frame room 3 frame))
+        (should-not reached)
+        (should-not (cl-find "store-artifacts" niwa-collaboration-invitation-test--sent
+                             :key (lambda (sent) (plist-get (nth 2 sent) :t)) :test #'equal)))
+      ;; A guest whose grant is gone is bound too; one with none is a primary guest.
+      (should (niwa-collaboration--session-bound-p (list :invitation "i-gone-already")))
+      (should-not (niwa-collaboration--session-bound-p (list :owner t :writable t))))))
+
+(niwa-deftest niwa-collaboration-invitation-issuer-label
+  (:doc "names the issuer in each row, which outlives the issuer's revocation")
+  (niwa-collaboration-invitation-test--with-session
+    (let* ((anna-id (car (niwa-collaboration-invitation-create
+                          :scope 'session :room room :tier 'owner :label "Anna")))
+           (anna (list :writable t :owner t :invitation anna-id))
+           (kai (plist-get (funcall act room anna '(:action "create" :scope "session"
+                                                     :tier "view" :label "Kai"))
+                           :id)))
+      (let ((rows (niwa-collaboration-invitation-share-list room)))
+        (should (equal "Anna" (plist-get (seq-find (lambda (row) (equal kai (plist-get row :id)))
+                                                   rows)
+                                         :issuerLabel)))
+        (should-not (plist-member (seq-find (lambda (row) (equal anna-id (plist-get row :id)))
+                                            rows)
+                                  :issuerLabel)))
+      (niwa-collaboration-invitation-revoke anna-id)
+      (should (equal "Anna" (plist-get (car (niwa-collaboration-invitation-share-list room))
+                                       :issuerLabel))))))
+
 (niwa-deftest niwa-collaboration-invitation-session-queue
   (:doc "keeps queued input only while its exact live share and tier hold")
   (niwa-collaboration-invitation-test--with-session
@@ -592,6 +647,8 @@ lists the published roots and `enabled' says whether the host is enrolled."
 (niwa-deftest niwa-collaboration-invitation-artifact-grants
   (:doc "stores artifact grants without an owner token, caps them at edit, and spares them on rotate")
   (niwa-collaboration-invitation-test--with-host
+    (cl-letf (((symbol-function 'niwa-artifact-store-meta) ; the artifact exists
+               (lambda (&rest _) '(:kind whiteboard))))
     (let* ((niwa-collaboration-artifact-room--rooms (make-hash-table :test #'equal))
            (art (niwa-collaboration-invitation-test--room
                  "artifact-1" :room-kind 'artifact :workspace ws-a
@@ -637,7 +694,10 @@ lists the published roots and `enabled' says whether the host is enrolled."
         (should-error (niwa-collaboration--guest-link
                        rotated (list :invitation edit-id :writable t))
                       :type 'user-error)
-        (niwa-collaboration-invitation-attach-artifact rotated t)
+        ;; Only grants of the share it replaces follow: one aimed elsewhere stays dormant.
+        (niwa-collaboration-invitation-attach-artifact rotated "some-older-room")
+        (should-not (niwa-collaboration-invitation-test--sub-urls rotated))
+        (niwa-collaboration-invitation-attach-artifact rotated "art-1")
         (should (equal (sort (list view-id edit-id) #'string<)
                        (sort (copy-sequence (niwa-collaboration-invitation-test--sub-urls rotated))
                              #'string<)))
@@ -645,7 +705,7 @@ lists the published roots and `enabled' says whether the host is enrolled."
         ;; Revoking or deleting the share ends them for good.
         (niwa-collaboration-invitation-forget-artifact ws-a "board")
         (should-not (niwa-collaboration-invitation-test--sub-urls rotated))
-        (should-not (niwa--read-data-file (niwa-collaboration-invitation--path)))))))
+        (should-not (niwa--read-data-file (niwa-collaboration-invitation--path))))))))
 
 (niwa-deftest niwa-collaboration-invitation-artifact-actions
   (:doc "lets an owner of a lobby manage the grants of a shared artifact, nobody else")

@@ -409,7 +409,8 @@
           const row = el('div', 'invite-tier room-entry');
           const name = inv.label || 'Unlabelled';
           row.append(el('span', 'invite-name', name),
-                     el('span', 'invite-what', [tierName(inv), age(inv.created)].filter(Boolean).join(' · ')));
+                     el('span', 'invite-what', [tierName(inv), age(inv.created),
+                                                inv.issuerLabel && `by ${inv.issuerLabel}`].filter(Boolean).join(' · ')));
           const revoking = el('span', 'room-actions');
           revoking.append(button('Copy link', `Copy the link of ${name}`, node => recopy(inv, node)),
                           button('Replace', `Replace ${name}`, node => replace(inv, node)));

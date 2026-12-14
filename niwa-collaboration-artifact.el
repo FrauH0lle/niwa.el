@@ -256,14 +256,22 @@ RECORD names the remote artifact as `:store' and the file after it in
                   (encode-coding-string (plist-get result :text) 'utf-8-unix)
                 (base64-decode-string (or (plist-get result :data) "")))))))))))
 
+(defun niwa-collaboration--refuse-store-to-bound (guest)
+  "Signal an error when GUEST holds a grant to one session alone.
+Such a guest reaches no part of the workspace's artifact store."
+  (when (niwa-collaboration--session-bound-p guest)
+    (user-error "This invitation opens only this session")))
+
 (defun niwa-collaboration--artifact-target (room guest id)
   "Return the artifact a frame's ID names for GUEST in ROOM, or nil.
 \"artifact:STORE-ID\" names a store artifact, which any link to the
 workspace may reach; any other id names a card published to GUEST.  A
 card in a store artifact's directory carries that artifact as `:store'."
   (if (and (stringp id) (string-prefix-p "artifact:" id))
-      (niwa-collaboration--store-target
-       (niwa-collaboration--room-workspace room) (substring id 9))
+      (progn
+        (niwa-collaboration--refuse-store-to-bound guest)
+        (niwa-collaboration--store-target
+         (niwa-collaboration--room-workspace room) (substring id 9)))
     (when-let* ((record (niwa-collaboration--artifact-record room guest id)))
       (let ((slash (string-search "/" (plist-get record :artifact))))
         (if slash
@@ -564,6 +572,7 @@ the origin's last change event."
 A request beyond the guest's read budget is dropped: every store change
 sends the listing anyway."
   (when-let* ((guest (niwa-collaboration--guest room peer))
+              ((not (niwa-collaboration--session-bound-p guest)))
               ((niwa-collaboration--store-read-allowed-p guest)))
     (niwa-collaboration--transport-send
      (plist-get room :transport) peer
@@ -617,10 +626,7 @@ for the host and owner links only."
          (workspace (niwa-collaboration--room-workspace room))
          (session (plist-get room :session))
          (id (plist-get frame :id)))
-    ;; A grant to this session alone opens no other room and shares nothing.
-    (when (and (member action '("conversation" "sharing"))
-               (niwa-collaboration--session-bound-p guest))
-      (error "This invitation opens only this session"))
+    (niwa-collaboration--refuse-store-to-bound guest)
     (unless (or (equal action "create")
                 (and (niwa-artifact-store-id-p id)
                      (niwa-artifact-store-meta workspace id)))
