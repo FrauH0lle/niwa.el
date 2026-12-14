@@ -191,12 +191,12 @@ test('host publication is live; unshare closes inherited access but preserves a 
     const direct = await open(links.direct, phone);
     await owner.locator('#host-new').waitFor();
     await admin.locator('#host-new').waitFor();
-    await admin.locator('#host-account').getByRole('button', {name: 'Sign in', exact: true}).first().waitFor();
+    await admin.locator('#host-account').getByRole('button', {name: 'Sign in to a model provider', exact: true}).first().waitFor();
     await admin.locator('#host-model-defaults').getByText('Models', {exact: true}).waitFor();
     assert.equal(await guest.locator('#host-model-defaults').textContent(), '');
     assert.ok(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     // Opening the account panel only discloses it; no provider button is pressed (sign-in is simulated).
-    const signIn = admin.locator('#host-account').getByRole('button', {name: 'Sign in', exact: true}).first();
+    const signIn = admin.locator('#host-account').getByRole('button', {name: 'Sign in to a model provider', exact: true}).first();
     await signIn.click();
     const panel = admin.locator('.host-account-panel');
     await panel.waitFor();
