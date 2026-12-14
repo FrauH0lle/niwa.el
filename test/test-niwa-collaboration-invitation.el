@@ -595,6 +595,19 @@ lists the published roots and `enabled' says whether the host is enrolled."
         (should-not reached)
         (should-not (cl-find "store-artifacts" niwa-collaboration-invitation-test--sent
                              :key (lambda (sent) (plist-get (nth 2 sent) :t)) :test #'equal)))
+      ;; The listing broadcast skips it, titles included; others still receive it.
+      (let ((plain (list :writable t)))
+        (puthash 5 plain (plist-get room :guests))
+        (setq niwa-collaboration-invitation-test--sent nil)
+        (niwa-collaboration--broadcast-store room '(:t "store-artifacts" :artifacts []))
+        (should (equal '(5) (mapcar #'cadr niwa-collaboration-invitation-test--sent)))
+        (clrhash (plist-get room :guests))
+        (puthash 5 plain (plist-get room :guests))
+        (setq niwa-collaboration-invitation-test--sent nil)
+        (niwa-collaboration--broadcast-store room '(:t "store-artifacts" :artifacts []))
+        ;; Without a bound guest it is the ordinary room-wide broadcast.
+        (should (and niwa-collaboration-invitation-test--sent
+                     (cl-every #'zerop (mapcar #'cadr niwa-collaboration-invitation-test--sent)))))
       ;; A guest whose grant is gone is bound too; one with none is a primary guest.
       (should (niwa-collaboration--session-bound-p (list :invitation "i-gone-already")))
       (should-not (niwa-collaboration--session-bound-p (list :owner t :writable t))))))

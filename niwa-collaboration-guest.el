@@ -994,8 +994,9 @@ that step."
                 ;; sidebar.  A store fault costs the guest only this listing.
                 (lambda ()
                   (condition-case err
-                      (niwa-collaboration--transport-send
-                       transport peer (niwa-collaboration--store-frame room))
+                      (unless (niwa-collaboration--session-bound-p guest)
+                        (niwa-collaboration--transport-send
+                         transport peer (niwa-collaboration--store-frame room)))
                     (error (niwa-diagnostic-message
                             (niwa-diagnostic-scope
                              (niwa-collaboration--room-workspace room))
