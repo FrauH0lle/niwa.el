@@ -19,7 +19,9 @@
 
   // MANAGE-INVITATIONS opens the host's revocable invitations where this
   // tab manages them, and returns false where it only has its own link.
-  function create({state, send, el, encode, decode, notice, manageInvitations = () => false}) {
+  // MANAGE-SESSION opens this session's own named invitations, for an owner.
+  function create({state, send, el, encode, decode, notice, manageInvitations = () => false,
+                   manageSession = null}) {
     const button = document.getElementById('new-session-button');
     const sheet = document.getElementById('new-session');
     const nameInput = document.getElementById('new-session-name');
@@ -44,6 +46,7 @@
     const inviteButton = document.getElementById('invite-button');
     const inviteSheet = document.getElementById('invite');
     const inviteTiers = document.getElementById('invite-tiers');
+    const inviteNamed = document.getElementById('invite-named');
     const inviteQr = document.getElementById('invite-qr');
     const roomsSheet = document.getElementById('rooms');
     const roomsList = document.getElementById('rooms-list');
@@ -574,6 +577,18 @@
       choose(tiers[0], levels.children[0]);
     }
 
+    // Quick links copy the access held; a named invitation is its own link,
+    // revoked on its own. Only an owner can make them.
+    function namedInvitations() {
+      if (!inviteNamed) return;
+      const open = el('button', 'btn quiet', 'Named invitations…');
+      open.type = 'button';
+      open.addEventListener('click', () => { inviteSheet.close(); manageSession(); });
+      inviteNamed.replaceChildren(el('p', 'sheet-note', 'Everyone you send a quick link to shares the same link, so you cannot cut '
+        + 'off one person. To do that, create a named invitation.'), open);
+      inviteNamed.hidden = !(state.owner && manageSession);
+    }
+
     function openInvite() {
       if (manageInvitations()) return;
       inviteTiers.replaceChildren();
@@ -599,6 +614,7 @@
         row.append(actions);
         inviteTiers.append(row);
       });
+      namedInvitations();
       inviteSheet.showModal();
     }
 

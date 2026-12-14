@@ -312,6 +312,66 @@ const row = (nodes, index) => nodes['host-list'].children[index];
     assert.equal(host.openInvitations(), false);
   }
 
+  // A session's and an artifact's named invitations come from their own room's
+  // list, never with a link, and are fetched again after each change.
+  {
+    const {host, sent, sheet, answer} = build();
+    assert.equal(host.openInvitations({scope: 'session', name: 'this session'}), true);
+    const invite = sheet();
+    assert.match(textOf(invite), /Named invitations: this session/);
+    assert.match(textOf(invite), /shows no lobby, other session or workspace/);
+    assert.deepEqual(plain(sent), [{t: 'invitation-action', action: 'list', scope: 'session', reqId: 1}]);
+    host.result({t: 'invitation-action', reqId: 1, ok: true,
+                 invitations: [{id: 's1', label: 'Peter', scope: 'session', tier: 'owner'}]});
+    const names = () => all(invite, node => node.className === 'invite-name').map(node => node.textContent);
+    assert.deepEqual(names(), ['Peter']);
+    const [tier] = tagged(invite, 'select');
+    assert.deepEqual(tier.children.map(option => option.value), ['view', 'full', 'owner']);
+    assert.equal(tier.value, 'view', 'the least access is the default');
+    tagged(invite, 'input')[0].value = 'Kai';
+    tagged(invite, 'form')[0].dispatch('submit', {preventDefault() {}});
+    await settle();
+    assert.deepEqual(plain(sent.at(-1)), {t: 'invitation-action', action: 'create', scope: 'session',
+                                          tier: 'view', label: 'Kai', reqId: 2});
+    host.result({t: 'invitation-action', reqId: 2, ok: true, id: 's2', link: 'https://relay.example/#kai.key'});
+    assert.deepEqual(plain(sent.at(-1)), {t: 'invitation-action', action: 'list', scope: 'session', reqId: 3});
+    host.result({t: 'invitation-action', reqId: 3, ok: true,
+                 invitations: [{id: 's1', label: 'Peter', scope: 'session', tier: 'owner'},
+                               {id: 's2', label: 'Kai', scope: 'session', tier: 'view'}]});
+    assert.deepEqual(names(), ['Peter', 'Kai']);
+    labelled(invite, 'Revoke Kai').dispatch('click');
+    await answer('ok');
+    assert.deepEqual(plain(sent.at(-1)), {t: 'invitation-action', action: 'revoke', id: 's2',
+                                          scope: 'session', reqId: 4});
+    host.result({t: 'invitation-action', reqId: 4, ok: true});
+    assert.deepEqual(plain(sent.at(-1)), {t: 'invitation-action', action: 'list', scope: 'session', reqId: 5});
+  }
+  {
+    const {host, sent, sheet} = build();
+    assert.equal(host.openInvitations({scope: 'artifact', id: 'plan', name: 'Plan'}), true);
+    const invite = sheet();
+    assert.match(textOf(invite), /Named invitations: Plan/);
+    assert.match(textOf(invite), /Revoking the artifact’s links or deleting the artifact ends it; replacing its links does not/);
+    assert.doesNotMatch(textOf(invite), /run with this host’s tools/, 'an artifact has no tools to warn about');
+    assert.deepEqual(plain(sent), [{t: 'invitation-action', action: 'list', scope: 'artifact',
+                                    artifact: 'plan', reqId: 1}]);
+    const [tier] = tagged(invite, 'select');
+    assert.deepEqual(tier.children.map(option => option.value), ['view', 'full'], 'no owner tier');
+    assert.deepEqual(tier.children.map(option => option.textContent.split(':')[0]), ['view', 'edit']);
+    tagged(invite, 'input')[0].value = 'Eve';
+    tier.value = 'full';
+    tagged(invite, 'form')[0].dispatch('submit', {preventDefault() {}});
+    await settle();
+    assert.deepEqual(plain(sent.at(-1)), {t: 'invitation-action', action: 'create', scope: 'artifact',
+                                          artifact: 'plan', tier: 'full', label: 'Eve', reqId: 2});
+    host.result({t: 'invitation-action', reqId: 2, ok: true, id: 'a1', link: 'https://relay.example/#eve.key'});
+    assert.match(textOf(invite), /“Eve” \(edit\) is ready/);
+  }
+  {
+    const {host} = build({owner: false});
+    assert.equal(host.openInvitations({scope: 'session', name: 'this session'}), false);
+  }
+
   // A board is copied only after its destination's audience is on screen.
   {
     const {host, nodes, copies, notices, sheet} = build();

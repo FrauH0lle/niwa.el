@@ -12,7 +12,7 @@ const ids = ['new-session-button', 'new-session', 'new-session-form',
              'new-session-model', 'new-session-model-label',
              'new-session-effort', 'new-session-effort-label',
              'new-session-lede', 'invites', 'invite-button', 'invite',
-             'invite-tiers', 'rooms', 'rooms-list', 'rewind-confirm', 'rewind-confirm-note'];
+             'invite-tiers', 'invite-named', 'rooms', 'rooms-list', 'rewind-confirm', 'rewind-confirm-note'];
 
 // Values made inside the viewer's context, compared as plain data.
 const plain = value => JSON.parse(JSON.stringify(value));
@@ -36,7 +36,8 @@ function secretOf(seed, bytes) {
 
 const store = new Map();
 
-function build(tierBytes, seed, models = [], roomId = 'here', deliver = () => true, manageInvitations) {
+function build(tierBytes, seed, models = [], roomId = 'here', deliver = () => true, manageInvitations,
+               manageSession) {
   store.clear();
   if (seed) store.set('niwa-rooms', JSON.stringify(seed));
   const nodes = Object.fromEntries(ids.map(id => [id, new Element('div')]));
@@ -73,6 +74,7 @@ function build(tierBytes, seed, models = [], roomId = 'here', deliver = () => tr
     decode: base64urlDecode,
     notice: text => notices.push(text),
     ...(manageInvitations ? {manageInvitations} : {}),
+    ...(manageSession ? {manageSession} : {}),
   });
   controller.useCredentials({
     roomId,
@@ -210,6 +212,25 @@ const ownerSeed = [{room: 'other', name: 'flow', secret: secretOf(2, 64),
   nodes['invite-button'].dispatch('click');
   assert.equal(nodes.invite.open, true);
   assert.equal(nodes['invite-tiers'].children.length, 3);
+}
+
+// An owner's quick sheet keeps its copies and adds a way to named invitations,
+// which a full or view link has no use for.
+{
+  let opened = 0;
+  const {nodes, copied} = build(64, ownerSeed, [], 'here', () => true, undefined, () => { opened++; });
+  nodes['invite-button'].dispatch('click');
+  assert.deepEqual(nodes['invite-tiers'].children.map(row => textOf(row.children[0])),
+                   ['view', 'full', 'owner']);
+  assert.equal(nodes['invite-named'].hidden, false);
+  assert.match(textOf(nodes['invite-named']), /cannot cut off one person/);
+  nodes['invite-named'].children.find(child => textOf(child) === 'Named invitations…').dispatch('click');
+  assert.equal(opened, 1);
+  assert.equal(nodes.invite.open, false, 'the quick sheet makes way for the named one');
+  assert.deepEqual(copied, []);
+  const full = build(48, ownerSeed, [], 'here', () => true, undefined, () => { opened++; });
+  full.nodes['invite-button'].dispatch('click');
+  assert.equal(full.nodes['invite-named'].hidden, true);
 }
 
 // The room you are standing in is not a room to go to.

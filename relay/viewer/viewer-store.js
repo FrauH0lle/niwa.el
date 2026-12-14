@@ -6,9 +6,9 @@
   // store has none. ROOM is true in a session's room, where artifacts can be
   // attached to the session; the lobby has no session of its own. NAVIGATE
   // opens an artifact's conversation room in this tab. COPY puts a link on
-  // the clipboard.
+  // the clipboard. INVITE opens a shared artifact's named invitations.
   function create({send, el, list, empty, state, room = false, open, notice, href,
-                   creation = null, navigate,
+                   creation = null, navigate, invite = null,
                    ask = (text, value) => window.prompt(text, value),
                    confirm = text => window.confirm(text),
                    copy = text => window.navigator.clipboard.writeText(text)}) {
@@ -128,7 +128,8 @@
     // The host and owner links share, rotate and revoke artifact links; the
     // host refuses everyone else.
     function sharing(row) {
-      if (!state.owner || row.missing === true || !SHAREABLE.has(row.kind)) return [];
+      // A grant to one session shares nothing and opens no other room.
+      if (!state.owner || state.scoped || row.missing === true || !SHAREABLE.has(row.kind)) return [];
       const label = row.title || row.id;
       if (row.shared !== true) {
         return [['Share', 'Create a view and an edit link to this artifact alone',
@@ -137,14 +138,17 @@
       return [
         ['Show links', 'Show the view and edit links to this artifact',
          () => act('sharing', row.id, {operation: 'share'})],
+        ...(invite ? [['Named invitations', 'Create links to this artifact you can revoke one at a time',
+                       () => invite(row)]] : []),
         ['Rotate links', 'Replace the links; the old ones stop working', () => {
           if (confirm(`Replace the links to ${label}? Everyone using the old links `
-                      + 'loses access.')) {
+                      + 'loses access. Named invitations keep working, but their open tabs reconnect.')) {
             act('sharing', row.id, {operation: 'rotate'});
           }
         }],
         ['Revoke links', 'Stop sharing; every link holder loses access at once', () => {
-          if (confirm(`Stop sharing ${label}? Everyone using its links loses access.`)) {
+          if (confirm(`Stop sharing ${label}? Everyone using its links loses access, `
+                      + 'named invitations included.')) {
             act('sharing', row.id, {operation: 'revoke'});
           }
         }, true],
@@ -176,7 +180,7 @@
           if (name) act('duplicate', row.id, {newId: name.trim()});
         }]);
         // From the lobby, Open already opens an item in its conversation.
-        if (room || row.item !== true) {
+        if (!state.scoped && (room || row.item !== true)) {
           entries.push(['Conversation', 'Continue in this artifact\'s own session',
                         () => act('conversation', row.id)]);
         }

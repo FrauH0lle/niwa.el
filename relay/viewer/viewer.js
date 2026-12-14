@@ -384,7 +384,8 @@
   names.ready.then(name => { state.guestName = name; });
   const sessions = window.niwaSessionView.create(
     {state, send, el, encode: base64urlEncode, decode: base64urlDecode,
-     notice: flashNotice, manageInvitations: () => hostView.openInvitations()});
+     notice: flashNotice, manageInvitations: () => hostView.openInvitations(),
+     manageSession: () => hostView.openInvitations({scope: 'session', name: 'this session'})});
   const uploads = window.niwaFilesView.uploader({send});
   const files = window.niwaFilesView.create(
     {send, el, notice: flashNotice, uploads, openFile: artifacts.openFile,
@@ -392,8 +393,10 @@
   // The workspace artifact store: the room's Project artifacts sheet and
   // the lobby's Artifacts tab; one is active at a time.
   const storeSheet = document.getElementById('store-sheet');
+  const inviteToArtifact = row => hostView.openInvitations(
+    {scope: 'artifact', id: row.id, name: row.title || row.id});
   const roomStore = window.niwaStoreView.create({
-    send, el, state, room: true, notice: flashNotice, href: destinationURL,
+    send, el, state, room: true, notice: flashNotice, href: destinationURL, invite: inviteToArtifact,
     navigate: link => nav.navigate(link),
     open: record => {
       storeSheet.close();
@@ -411,6 +414,7 @@
   storeSheet.addEventListener('close', () => nav.note({view: null}));
   const lobbyStore = window.niwaStoreView.create({
     send, el, state, open: artifacts.open, notice: flashNotice, href: destinationURL,
+    invite: inviteToArtifact,
     navigate: link => nav.navigate(link),
     creation: document.getElementById('lobby-store-create'),
     list: document.getElementById('lobby-store-list'),
@@ -1566,7 +1570,8 @@
     if (composer) composer.hidden = !visible;
     // Any writable guest may ask for a session; an owner link is what
     // decides whether asking is granted outright or put to the host.
-    sessions.setVisible(visible);
+    // A grant to this one session cannot ask for another.
+    sessions.setVisible(visible && !state.scoped);
   }
 
   // The host roster is the discovery surface. Skills combine in one
@@ -1898,6 +1903,7 @@
     } else if (frame.t === 'welcome') {
       showLateDelivery(frame.lateDelivery);
       state.readOnly = frame.readOnly !== false;
+      state.scoped = frame.scoped === true;
       state.staging = {records: [], live: []};
       pendingWakeUpChunks = [];
       state.connected = true;

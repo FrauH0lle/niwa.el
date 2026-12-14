@@ -10,7 +10,7 @@ const {navigation, nativeActivations} = require('./collaboration-viewer-content-
 const plain = value => JSON.parse(JSON.stringify(value));
 
 function build({writable = true, owner = false, room = false, connected = true,
-                prompt = null} = {}) {
+                prompt = null, invite = null, scoped = false} = {}) {
   const list = new Element('ul');
   const empty = new Element('p');
   const creation = new Element('div');
@@ -27,8 +27,9 @@ function build({writable = true, owner = false, room = false, connected = true,
   const answer = {value: 'copy'};
   const confirmed = {value: false};
   const copied = [];
-  const state = {writable, owner};
+  const state = {writable, owner, scoped};
   const store = window.niwaStoreView.create({
+    ...(invite ? {invite} : {}),
     send: frame => (connected ? sent.push(frame) : Promise.resolve(false)),
     el: (tag, className, text) => element(document, tag, className, text),
     list, empty, creation, state, room, href,
@@ -250,6 +251,25 @@ async function sharingControls() {
                     'Share', 'Delete']);
   // Markdown cannot be shared through a link.
   assert.equal(buttons(list.children[2]).some(label => /share|link/i.test(label)), false);
+  // Named invitations sit beside Show links, for shared artifacts only, and the
+  // whole-share resets say what they do to them.
+  {
+    const invited = [];
+    const named = build({owner: true, room: true, invite: row => invited.push(row.id)});
+    named.store.show(sharing);
+    assert.deepEqual(buttons(named.list.children[0]).slice(5, 9),
+                     ['Show links', 'Named invitations', 'Rotate links', 'Revoke links']);
+    assert.equal(buttons(named.list.children[1]).includes('Named invitations'), false);
+    press(named.list.children[0], 'Named invitations');
+    assert.deepEqual(invited, ['plan']);
+    press(named.list.children[0], 'Rotate links');
+    press(named.list.children[0], 'Revoke links');
+    // A grant to one session shares nothing and opens no other room.
+    const scoped = build({owner: true, room: true, scoped: true, invite: () => {}});
+    scoped.store.show(sharing);
+    assert.deepEqual(buttons(scoped.list.children[0]),
+                     ['Open', 'Versions', 'Save version', 'Duplicate', 'Delete']);
+  }
   press(list.children[1], 'Share');
   assert.deepEqual(plain(sent.at(-1)), {t: 'store-action', reqId: 1, action: 'sharing',
                                         id: 'notes', operation: 'share'});

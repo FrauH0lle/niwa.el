@@ -16,11 +16,17 @@
     workspace: [['view', 'read this workspace'],
                 ['full', 'also prompt, interrupt, answer and change its files'],
                 ['owner', 'also manage its sessions and invitations, as an equal owner']],
+    session: [['view', 'read this session'],
+              ['full', 'also prompt, interrupt and answer in it'],
+              ['owner', 'also invite and revoke other owners of this session']],
+    // An artifact has view and edit; edit is the full tier the host knows.
+    artifact: [['view', 'read only'], ['full', 'also change it', 'edit']],
   };
   const TOOLS = 'Prompts from full and owner invitations run with this host’s tools: files, shell and '
     + 'network on the whole host, not only the workspaces an invitation lists.';
 
-  const named = invitations => invitations.map(inv => `${inv.label || 'Unlabelled'} (${inv.tier})`).join(', ');
+  const tierName = inv => (inv.scope === 'artifact' && inv.tier === 'full' ? 'edit' : inv.tier);
+  const named = invitations => invitations.map(inv => `${inv.label || 'Unlabelled'} (${tierName(inv)})`).join(', ');
 
   // BOARDS is the board-copy client; COPY-BUTTON builds a button copying a
   // link; AGE and ROW-MENU are the lobby's, whose rows these resemble.
@@ -266,22 +272,31 @@
 
     /* -- Invitations ---------------------------------------------------- */
 
-    async function revoke(inv, node, fail) {
+    async function revoke(inv, node, fail, done = null) {
       const name = inv.label || 'this invitation';
       const text = 'Its link and every copy of it stop working, and tabs opened with it close. Other invitations '
         + 'keep working' + (inv.tier === 'owner' ? ', including those its holder created.' : '.');
       if (!await ask({title: `Revoke ${name}?`, text, label: 'Revoke', danger: true})) return;
       request({t: 'invitation-action', action: 'revoke', id: inv.id, scope: inv.scope,
-               ...(inv.workspace ? {workspace: inv.workspace} : {})}, node, null, null, fail);
+               ...(inv.workspace ? {workspace: inv.workspace} : {})}, node, done, null, fail);
     }
 
-    // TARGET is {scope: 'host'} or {scope: 'workspace', id, name}; without
-    // one, the page's own. Returns false where this tab has none to manage.
+    // TARGET is {scope: 'host'}, {scope: 'workspace', id, name}, {scope: 'session', name} for
+    // the room this tab is in, or {scope: 'artifact', id, name}; without one, the page's own.
+    // Returns false where this tab has none to manage.
     function openInvitations(target) {
       target ||= active ? {scope: 'host'} : sharing && {scope: 'workspace', id: sharing.id, name: sharing.name};
       if (!state.owner || !target) return false;
       const host = target.scope === 'host';
-      const {sheet, form, id} = openSheet(host ? 'Invite to this host' : `Invite to ${target.name}`);
+      // A session's or artifact's invitations are listed by its own room, never pushed.
+      const direct = target.scope === 'session' || target.scope === 'artifact';
+      const where = {scope: target.scope,
+                     ...(target.scope === 'workspace' ? {workspace: target.id} : {}),
+                     ...(target.scope === 'artifact' ? {artifact: target.id} : {})};
+      let listed = [];
+      const {sheet, form, id} = openSheet(target.scope === 'session' ? 'Named invitations: this session'
+        : target.scope === 'artifact' ? `Named invitations: ${target.name}`
+        : host ? 'Invite to this host' : `Invite to ${target.name}`);
       const scope = el('p', 'sheet-note');
       const fresh = el('div', 'host-fresh');
       fresh.hidden = true;
@@ -297,15 +312,16 @@
       label.placeholder = 'Who or what it is for';
       label.setAttribute('autocomplete', 'off');
       const tier = field(form, `${id}-tier`, 'Access', el('select', 'sheet-input'));
-      for (const [name, what] of TIERS[target.scope]) {
+      for (const [value, what, name = value] of TIERS[target.scope]) {
         const option = el('option', '', `${name}: ${what}`);
-        option.value = name;
+        option.value = value;
         tier.append(option);
       }
       // The least access first: more is a choice, never the default.
       tier.value = TIERS[target.scope][0][0];
       // The link shows here only on request: the host sends it to the asking tab alone.
       const created = (text, chosen, link) => {
+        chosen = tierName({scope: target.scope, tier: chosen});
         const figure = el('figure', 'invite-qr');
         figure.hidden = true;
         const code = el('div', 'invite-qr-code');
@@ -329,49 +345,64 @@
         const text = label.value.trim();
         if (!text) return;
         status.textContent = '';
-        request({t: 'invitation-action', action: 'create', scope: target.scope,
-                 ...(host ? {} : {workspace: target.id}), tier: tier.value, label: text},
+        request({t: 'invitation-action', action: 'create', ...where, tier: tier.value, label: text},
                 submit, frame => {
                   label.value = '';
                   if (typeof frame.link === 'string') created(text, tier.value, frame.link);
+                  relist();
                 }, 'Creating…', fail);
       });
       const done = button('Done', 'Done', () => sheet.close('close'));
       const actions = el('menu', 'sheet-actions');
       actions.append(done, submit);
-      form.append(el('p', 'sheet-note', TOOLS), status, actions);
+      if (target.scope !== 'artifact') form.append(el('p', 'sheet-note', TOOLS));
+      form.append(status, actions);
       // A leaked link is replaced by revoking it and creating one with the same scope, tier and label.
       const replace = async (inv, node) => {
         const name = inv.label || 'this invitation';
         const text = 'Its link and every copy of it stop working and tabs opened with it close. '
-          + `A new ${inv.tier} link with the same label replaces it; other invitations keep working.`;
+          + `A new ${tierName(inv)} link with the same label replaces it; other invitations keep working.`;
         if (!await ask({title: `Replace ${name}?`, text, label: 'Replace'})) return;
         request({t: 'invitation-action', action: 'replace', id: inv.id, scope: inv.scope,
                  ...(inv.workspace ? {workspace: inv.workspace} : {})}, node,
-                frame => { if (typeof frame.link === 'string') created(name, inv.tier, frame.link); },
-                null, fail);
+                frame => {
+                  if (typeof frame.link === 'string') created(name, inv.tier, frame.link);
+                  relist();
+                }, null, fail);
       };
       const recopy = (inv, node) => request(
         {t: 'invitation-action', action: 'copy', id: inv.id, scope: inv.scope,
          ...(inv.workspace ? {workspace: inv.workspace} : {})}, node,
         frame => { if (typeof frame.link === 'string') created(inv.label || 'Invitation', inv.tier, frame.link); },
         null, fail);
+      // A direct grant's rows come from its own room, without links, on opening and after each change.
+      const relist = () => {
+        if (direct) request({t: 'invitation-action', action: 'list', ...where}, null,
+                            frame => { listed = Array.isArray(frame.invitations) ? frame.invitations : []; paint(); },
+                            null, fail);
+      };
+      const SCOPES = {
+        session: 'A session invitation opens this session only, while it is shared. It shows no lobby, other session '
+          + 'or workspace, and ends when sharing of this session stops, is handed on or is restarted.',
+        artifact: 'An artifact invitation opens this artifact only. Revoking the artifact’s links or deleting '
+          + 'the artifact ends it; replacing its links does not.',
+        workspace: 'A workspace invitation opens this workspace only. It shows neither the host’s list nor any other workspace.',
+      };
       const paint = () => {
         const shared = listing.workspaces.filter(row => row.published === true).map(row => row.name || 'Untitled');
-        scope.textContent = !host
-          ? 'A workspace invitation opens this workspace only. It shows neither the host’s list nor any other workspace.'
-          : 'A host invitation opens every workspace shared with host guests, now and later; the others stay '
+        scope.textContent = SCOPES[target.scope]
+          || 'A host invitation opens every workspace shared with host guests, now and later; the others stay '
             + `hidden from it. Shared now: ${shared.join(', ') || 'none yet'}.`;
-        const known = invitationsFor(target.scope, target.id);
+        const known = direct ? listed : invitationsFor(target.scope, target.id);
         rows.replaceChildren(...known.map(inv => {
           const row = el('div', 'invite-tier room-entry');
           const name = inv.label || 'Unlabelled';
           row.append(el('span', 'invite-name', name),
-                     el('span', 'invite-what', [inv.tier, age(inv.created)].filter(Boolean).join(' · ')));
+                     el('span', 'invite-what', [tierName(inv), age(inv.created)].filter(Boolean).join(' · ')));
           const revoking = el('span', 'room-actions');
           revoking.append(button('Copy link', `Copy the link of ${name}`, node => recopy(inv, node)),
                           button('Replace', `Replace ${name}`, node => replace(inv, node)));
-          revoking.append(button('Revoke', `Revoke ${name}`, node => revoke(inv, node, fail), 'btn quiet danger'));
+          revoking.append(button('Revoke', `Revoke ${name}`, node => revoke(inv, node, fail, relist), 'btn quiet danger'));
           row.append(revoking);
           return row;
         }));
@@ -381,6 +412,7 @@
       sheet.addEventListener('close', () => { inviting = null; });
       paint();
       sheet.showModal();
+      relist();
       return true;
     }
 

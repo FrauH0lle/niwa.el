@@ -1,4 +1,5 @@
-/* A saved inherited session link stays dead after its invitation is revoked.
+/* A saved inherited session link stays dead after its invitation is revoked, and
+ * named session and artifact invitations are revoked one by one.
  * Real packaged relay, an isolated Emacs host and fresh Chromium browsers.
  * Run after bootstrap with node --test test/collaboration-host-access.browser.mjs. */
 import test from 'node:test';
@@ -13,7 +14,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 
 const root = resolve(import.meta.dirname, '..');
 const {chromium} = createRequire(join(root, 'shared-editing/package.json'))('playwright');
-const fixture = `(progn
+const preamble = `(progn
   (require 'niwa)
   (require 'gptel-openai)
   (setq gptel-backend (gptel-make-openai "Offline" :host "127.0.0.1:1" :models '(local))
@@ -23,7 +24,8 @@ const fixture = `(progn
   (niwa-install)
   (require 'niwa-collaboration-host)
   (setq niwa-collaboration-host-directory (expand-file-name "~/projects/"))
-  (make-directory niwa-collaboration-host-directory t)
+  (make-directory niwa-collaboration-host-directory t)`;
+const accessFixture = `${preamble}
   (let* ((host (niwa-collaboration-host-start))
          (personal (niwa-collaboration-host-create "Personal"))
          (ws (plist-get personal :workspace))
@@ -39,8 +41,8 @@ const fixture = `(progn
                                      :anna (cdr anna) :peter (cdr peter)))))))
   (while t (accept-process-output nil 0.05)))`;
 
-test('a revoked invitation leaves a saved session link dead; a direct link still opens the workspace',
-     {timeout: 110000}, async () => {
+/* Run RUN with the host's links and an `open' that gives each tab a fresh context. */
+async function withHost(fixture, run) {
   const dir = await mkdtemp(join(tmpdir(), 'niwa-access-'));
   const probe = createServer();
   await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
@@ -78,37 +80,7 @@ test('a revoked invitation leaves a saved session link dead; a direct link still
       return page;
     };
     browser = await chromium.launch();
-    const owner = await open(links.owner);
-    const anna = await open(links.anna);
-    await anna.getByRole('button', {name: 'Open Personal'}).click();
-    await anna.locator('#lobby').waitFor();
-    await anna.getByRole('button', {name: /Open .*Test version/}).click();
-    await anna.locator('#composer').waitFor();
-    // Her own link to this session, as she would bookmark it: her highest tier.
-    await anna.locator('#invite-button').click();
-    await anna.locator('#invite-tiers .invite-tier').last().getByRole('button', {name: 'Copy', exact: true}).click();
-    const saved = await anna.evaluate(() => navigator.clipboard.readText());
-    assert.match(saved, /#[\w-]+\./);
-    assert.notEqual(saved, links.anna, 'the session link is its own room');
-
-    await owner.locator('#invite-button').click();
-    await owner.getByRole('button', {name: 'Revoke Anna'}).click();
-    await owner.getByRole('button', {name: 'Revoke', exact: true}).click();
-    await anna.getByText('Access ended', {exact: true}).first().waitFor();
-
-    // A fresh browser has no state from the old one; the saved link opens nothing.
-    await browser.close();
-    browser = await chromium.launch();
-    const stale = await open(saved);
-    await stale.locator('#terminal-state').waitFor();
-    assert.equal(await stale.locator('#composer').isVisible(), false);
-    assert.equal(await stale.getByText('Test version').count(), 0);
-
-    // Peter's separately issued link to the same workspace is untouched.
-    const peter = await open(links.peter);
-    await peter.locator('#lobby').waitFor();
-    await peter.getByRole('button', {name: /Open .*Test version/}).waitFor();
-    assert.deepEqual(errors, []);
+    await run({links, open, errors, restart: async () => { await browser.close(); browser = await chromium.launch(); }});
   } catch (error) {
     throw new Error([error.stack, ...errors, logs.slice(-2500)].join('\n')
       .replace(/#[\w-]+\.[\w-]+/g, '#[link]'));
@@ -123,4 +95,93 @@ test('a revoked invitation leaves a saved session link dead; a direct link still
     }
     await rm(dir, {recursive: true, force: true});
   }
-});
+}
+
+test('a revoked invitation leaves a saved session link dead; a direct link still opens the workspace',
+     {timeout: 110000}, () => withHost(accessFixture, async ({links, open, errors, restart}) => {
+  const owner = await open(links.owner);
+  const anna = await open(links.anna);
+  await anna.getByRole('button', {name: 'Open Personal'}).click();
+  await anna.locator('#lobby').waitFor();
+  await anna.getByRole('button', {name: /Open .*Test version/}).click();
+  await anna.locator('#composer').waitFor();
+  // Her own link to this session, as she would bookmark it: her highest tier.
+  await anna.locator('#invite-button').click();
+  await anna.locator('#invite-tiers .invite-tier').last().getByRole('button', {name: 'Copy', exact: true}).click();
+  const saved = await anna.evaluate(() => navigator.clipboard.readText());
+  assert.match(saved, /#[\w-]+\./);
+  assert.notEqual(saved, links.anna, 'the session link is its own room');
+
+  await owner.locator('#invite-button').click();
+  await owner.getByRole('button', {name: 'Revoke Anna'}).click();
+  await owner.getByRole('button', {name: 'Revoke', exact: true}).click();
+  await anna.getByText('Access ended', {exact: true}).first().waitFor();
+
+  // A fresh browser has no state from the old one; the saved link opens nothing.
+  await restart();
+  const stale = await open(saved);
+  await stale.locator('#terminal-state').waitFor();
+  assert.equal(await stale.locator('#composer').isVisible(), false);
+  assert.equal(await stale.getByText('Test version').count(), 0);
+
+  // Peter's separately issued link to the same workspace is untouched.
+  const peter = await open(links.peter);
+  await peter.locator('#lobby').waitFor();
+  await peter.getByRole('button', {name: /Open .*Test version/}).waitFor();
+  assert.deepEqual(errors, []);
+}));
+
+const namedFixture = `${preamble}
+  (niwa-collaboration--load-room-modules)
+  (let* ((host (niwa-collaboration-host-start))
+         (personal (niwa-collaboration-host-create "Personal"))
+         (ws (plist-get personal :workspace))
+         (dir (plist-get personal :directory))
+         (task (niwa--chat-buffer "Test version" t ws (niwa-workspace-root ws)))
+         (room (niwa-collaboration--start (buffer-local-value 'niwa--session task) task))
+         (artifact-dir (niwa-artifact-store-artifact-directory ws "site")))
+    (make-directory artifact-dir t)
+    (write-region "<h1>Landing</h1>" nil (file-name-concat artifact-dir "index.html") nil 'silent)
+    (niwa-artifact-store-create-meta ws "site" "index.html" nil "Landing")
+    (niwa-collaboration-artifact-room-share dir "site")
+    (let* ((share (niwa-collaboration-artifact-room--find dir "site"))
+           (kai (niwa-collaboration-invitation-create :scope 'session :tier 'full :label "Kai" :room room))
+           (lia (niwa-collaboration-invitation-create :scope 'session :tier 'full :label "Lia" :room room))
+           (eve (niwa-collaboration-invitation-create :scope 'artifact :tier 'view :label "Eve" :room share))
+           (fay (niwa-collaboration-invitation-create :scope 'artifact :tier 'full :label "Fay" :room share)))
+      (with-file-modes #o600
+        (with-temp-file "~/links.json"
+          (insert (json-serialize (list :owner (plist-get room :link-owner)
+                                       :kai (cdr kai) :lia (cdr lia)
+                                       :eve (cdr eve) :fay (cdr fay))))))))
+  (while t (accept-process-output nil 0.05)))`;
+
+test('named session and artifact invitations are revoked one at a time',
+     {timeout: 110000}, () => withHost(namedFixture, async ({links, open, errors}) => {
+  // Session: revoking Kai ends Kai's link only.
+  const kai = await open(links.kai);
+  const lia = await open(links.lia);
+  await kai.locator('#composer').waitFor();
+  await lia.locator('#composer').waitFor();
+  const owner = await open(links.owner);
+  await owner.locator('#composer').waitFor();
+  await owner.locator('#invite-button').click();
+  await owner.getByRole('button', {name: /Named invitations/}).click();
+  await owner.getByRole('button', {name: 'Revoke Kai'}).click();
+  await owner.getByRole('button', {name: 'Revoke', exact: true}).click();
+  await kai.getByText('Access ended', {exact: true}).first().waitFor();
+  assert.equal(await lia.locator('#composer').isVisible(), true);
+
+  // Artifact: a browser only shows an artifact link, so the owner's list is the check.
+  await owner.locator('#invite-button').waitFor();
+  await owner.keyboard.press('Escape');
+  await owner.locator('#room-crumbs button').first().click();
+  await owner.getByRole('menuitem', {name: 'Project artifacts'}).click();
+  await owner.getByRole('button', {name: /More actions for Landing/}).click();
+  await owner.getByRole('button', {name: /Named invitations/}).click();
+  await owner.getByRole('button', {name: 'Revoke Fay'}).click();
+  await owner.getByRole('button', {name: 'Revoke', exact: true}).click();
+  await owner.getByRole('button', {name: 'Revoke Fay'}).waitFor({state: 'detached'});
+  await owner.getByRole('button', {name: 'Revoke Eve'}).waitFor();
+  assert.deepEqual(errors, []);
+}));
