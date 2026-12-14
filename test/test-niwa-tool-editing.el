@@ -16,6 +16,11 @@
 (require 'niwa-tool-editing)
 (require 'niwa-shared-editing)
 (require 'niwa-shared-library)
+(require 'niwa-mcp-tools)
+(require 'niwa-engine-test-support
+         (file-name-concat (file-name-directory (or buffer-file-name load-file-name byte-compile-current-file))
+                           "niwa-engine-test-support"))
+(require 'gptel-openai-oauth)
 
 (niwa-deftest niwa-tool-editing--call
 		 (:doc "The real tool pipeline commits authorized edits and fences cancelled work" :quiet t)
@@ -110,10 +115,10 @@
                       (lambda (capability &optional _model) (eq capability 'media)))
                      ((symbol-function 'gptel--model-mime-capable-p)
                       (lambda (_mime &optional _model) t)))
-           (cl-labels ((run (name args &optional status)
+           (cl-labels ((run (name args &optional status metadata)
                          (let (reply)
                            (niwa-pipeline-run-tool-outcome
-                            (niwa-tool-get name) (lambda (value) (setq reply value)) args)
+                            (niwa-tool-get name) (lambda (value) (setq reply value)) args metadata)
                            (let ((deadline (+ (float-time) 10)))
                              (while (and (not reply) (< (float-time) deadline))
                                (accept-process-output nil 0.05)))
@@ -236,6 +241,103 @@
                                (text (run "Read" '(:file_path "shared://missing") 'error))))
         (should (string-search "Unknown shared:// address"
                                (text (run "Read" (list :file_path (concat address "/nope")) 'error))))))))
+
+(defmacro niwa-tool-editing-test--with-arrow (&rest body)
+  "Run BODY in a durable admitted session with a board holding one arrow.
+`png' is the board's view.png address and `rendered' the host's PNG for it,
+fetched independently of Read.  `call' runs a tool and returns its outcome."
+  (declare (indent 0))
+  `(niwa-engine-test--with-session
+     (let ((niwa-shared-editing--runtimes (make-hash-table :test #'equal))
+           (niwa-artifact-lease--held (make-hash-table :test #'equal))
+           (niwa-tool--registry (copy-hash-table niwa-tool--registry)))
+       (unwind-protect
+           (with-current-buffer buffer
+             (niwa-tools-register)
+             (require 'gptel-request)
+             (cl-letf (((symbol-function 'gptel--model-capable-p)
+                        (lambda (capability &optional _model) (eq capability 'media)))
+                       ((symbol-function 'gptel--model-mime-capable-p)
+                        (lambda (_mime &optional _model) t)))
+               (cl-labels ((call (name args &optional metadata)
+                             (let (outcome)
+                               (niwa-pipeline-run-tool-outcome
+                                (niwa-tool-get name) (lambda (value) (setq outcome value)) args metadata)
+                               (niwa-test--await 10 "Tool did not finish" outcome)
+                               outcome)))
+                 (let* ((id (plist-get (niwa-shared-editing--parse
+                                        (plist-get (call "SharedCreate" '(:kind "whiteboard" :title "Plan")) :result))
+                                       :id))
+                        (png (format "shared://%s/view.png" id))
+                        reply rendered)
+                   (call "SharedEdit"
+                         (list :id id :action "patch"
+                               :changes (vector (list :id "arrow" :after
+                                                      (list :type "arrow" :x 0 :y 0 :width 120 :height 60
+                                                            :points [[0 0] [120 60]])))))
+                   (niwa-artifact-backend-call (niwa-tool-editing--workspace)
+                                               (list :action "view" :id id :part "png")
+                                               (lambda (value) (setq reply value)))
+                   (niwa-test--await 10 "Host did not render the board" reply)
+                   (setq rendered (base64-decode-string (plist-get (plist-get reply :result) :png)))
+                   (should (string-prefix-p "\x89PNG" rendered))
+                   ,@body))))
+         (niwa-shared-editing-stop)
+         (niwa-artifact-lease-release-all)))))
+
+(niwa-deftest niwa-tool-editing-view-image-request
+  (:doc "A rendered board reaches the provider request as the same image bytes" :quiet t)
+  (niwa-tool-editing-test--with-arrow
+    ;; Codex: the Responses request body, as gptel serializes it for the transport.
+    (let* ((backend (gptel-make-openai-oauth "niwa-test-codex"))
+           (result (let (done)    ; the string gptel's tool function hands back
+                     (niwa-pipeline-run-tool (niwa-tool-get "Read") (lambda (value) (setq done value))
+                                             (list :file_path png) '(:tool-use-id "call_1"))
+                     (niwa-test--await 10 "Read did not finish" done)
+                     done))
+           (info (list :backend backend :data (list :input []) :callback #'ignore
+                       :tool-use (list (list :id "call_1" :name "Read" :args nil :result result))))
+           (gptel-backend backend) (gptel-model 'gpt-5.5))
+      ;; Niwa's strip-and-attach advice is what `niwa-mode' installs on this seam.
+      (niwa-tool-render-data-install-provider-adapter)
+      (unwind-protect
+          (cl-letf (((symbol-function 'gptel--fsm-transition) #'ignore))
+            (gptel--handle-tool-result (gptel-make-fsm :info info)))
+        (niwa-tool-render-data-uninstall-provider-adapter))
+      (let* ((body (json-parse-string (gptel--json-encode (plist-get info :data)) :object-type 'plist))
+             (input (append (plist-get body :input) nil))
+             (url (plist-get (seq-find (lambda (part) (equal "input_image" (plist-get part :type)))
+                                       (plist-get (cadr input) :content))
+                             :image_url)))
+        (should (equal "function_call_output" (plist-get (car input) :type)))
+        (should-not (string-search "iVBOR" (plist-get (car input) :output))) ; bytes ride in the image part only
+        (should (string-prefix-p "data:image/png;base64," url))
+        (should (equal rendered (base64-decode-string (substring url (length "data:image/png;base64,")))))))
+    ;; Claude Code: the MCP result the bridge serializes to the external agent.  The
+    ;; agent's own request to Anthropic is outside Niwa and is not covered here.
+    (let (delivered)
+      (niwa-mcp-tools-call request buffer (niwa-tool-get "Read") (list :file_path png) "toolu_1"
+                           (lambda (result _outcome) (setq delivered result)))
+      (niwa-test--await 10 "MCP Read did not finish" delivered)
+      (let* ((line (niwa-mcp--encode (list :jsonrpc "2.0" :id 1 :result delivered)))
+             (content (plist-get (plist-get (json-parse-string line :object-type 'plist) :result) :content))
+             (image (aref content 1)))
+        (should (equal "image" (plist-get image :type)))
+        (should (equal "image/png" (plist-get image :mimeType)))
+        (should (equal rendered (base64-decode-string (plist-get image :data))))
+        (should-not (string-search (plist-get image :data) (plist-get (aref content 0) :text)))))))
+
+(niwa-deftest niwa-tool-editing-view-image-unsupported
+  (:doc "A model without image input is refused the PNG but still reads the overview" :quiet t)
+  (niwa-tool-editing-test--with-arrow
+    (cl-letf (((symbol-function 'gptel--model-capable-p) (lambda (&rest _) nil)))
+      (let ((refused (call "Read" (list :file_path png))))
+        (should (eq 'error (plist-get refused :status)))
+        (should-not (plist-get refused :media))
+        (should-not (string-match-p "iVBOR" (format "%s" (plist-get refused :result))))))
+    (let ((overview (call "Read" (list :file_path (string-remove-suffix "/view.png" png)))))
+      (should (eq 'success (plist-get overview :status)))
+      (should (string-search "arrow" (plist-get overview :result))))))
 
 (niwa-deftest niwa-tool-editing-view-long-lines
   (:doc "Read recovers long document text without physical line truncation" :quiet t)
