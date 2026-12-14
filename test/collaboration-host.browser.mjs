@@ -125,7 +125,13 @@ const fixture = `(progn
                                        :title "Version plan" :actor "Anna" :opId "create")
                                 (lambda (reply) (setq board reply)))
       (while (not board) (accept-process-output nil 0.05))
-      (when (plist-get board :error) (error "Board failed: %S" board)))
+      (when (plist-get board :error) (error "Board failed: %S" board))
+      ;; The task's first read, before any browser edit: this is the revision it must not stage from.
+      (let (first)
+        (with-current-buffer task
+          (niwa-tool-editing-view '("design") (lambda (reply) (setq first reply))))
+        (while (not first) (accept-process-output nil 0.05))
+        (with-temp-file "~/board-first" (insert (or (plist-get first :text) (format "%S" first))))))
     (with-file-modes #o600
       (with-temp-file "~/links.json"
         (insert (json-serialize (list :owner (plist-get host :link-owner)
@@ -249,7 +255,15 @@ test('host publication is live; unshare closes inherited access but preserves a 
     assert.match(await review.innerText(), /DRAFT pull request #2[\s\S]*Update notes \(not posted\)[\s\S]*\+VERSION = 2/);
     assert.match(await review.innerText(), /Use board revision 2/);
     assert.match(await review.innerText(), /VERSION == 2 passed/);
-    assert.ok((await readFile(join(dir, 'board-read'), 'utf8')).includes(originalId));
+    // Revision 1 was read before the browser edit. The worker reread revision 2 (the drawn
+    // rectangle) before staging, and the reviewed body names 2, never the stale 1.
+    const first = await readFile(join(dir, 'board-first'), 'utf8');
+    const reread = await readFile(join(dir, 'board-read'), 'utf8');
+    assert.match(first, /revision 1\b/);
+    assert.doesNotMatch(first, /rectangle/);
+    assert.match(reread, /revision 2\b/);
+    assert.ok(reread.includes(originalId));
+    assert.doesNotMatch(await review.innerText(), /board revision 1\b/);
     assert.deepEqual((await published()).map(p => p.title), ['Add version']);
     await review.getByRole('button', {name: 'Approve and update draft PR'}).click();
     await proposal(owner, 'Review fix').filter({hasText: 'published'}).waitFor();
