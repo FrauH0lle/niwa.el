@@ -10,41 +10,25 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Inbox
 
-- **Optional host lobby and scoped invitations.** On hosted and desktop
-  Emacs, keep new workspaces out of host invitations by default. Make sharing
-  and unsharing a workspace easy in Emacs and the browser. Show which host
-  invites gain access and which direct links remain. Let owners label and
-  revoke individual host or workspace invitations. Show scope and tier;
-  a workspace link must not grant host access. Check daemon-wide account
-  controls and revocation through open sessions, saved links and reconnects.
-  Browser scope does not confine tools.
-- **Browser-first onboarding for hosted GitHub work.** Give each user a
-  dedicated Niwa container and private owner link. Let them sign in with their
-  own model subscription or API key, choose **Connect GitHub**, install a shared
-  public GitHub App on selected repositories and try a first mention without
-  SSH or key handling. Bind each installation and repository to the right
-  workspace, isolate credentials and state, and show whose quota tasks and
-  delegated workers use. Test revocation and cross-user isolation.
-  - **Sign in from the owner lobby.** Show a prominent **Sign in** button
-    when no account is configured. Keep **Account** accessible without
-    creating or opening a session. Explain that signing in affects the whole
-    daemon. Test an empty lobby on desktop and mobile.
-- **Workspace chat, routing and model settings in Emacs and the browser.**
-  Give owners a visible way to open or create **Workspace chat** from Emacs
-  and the browser lobby, even in an empty workspace. Explain that this chat
-  acts as the Router. Show which admission rule matched, then whether the
-  connection started a task directly, asked the Router or reused a bound task.
-  - Show the effective preset, backend, model and reasoning effort for the
-    Router, each session and delegated workers. Explain each choice: workspace
-    default, preset, workload tier or explicit override. Distinguish what ran
-    from what a new task would use.
-  - Let owners inspect presets and configure routing, chat and task defaults,
-    model teams and session overrides in both interfaces. Show which settings
-    affect existing sessions versus future launches. Respect the host's allowed
-    choices. Verify that changes made in either interface appear in the other.
-  - Support switching providers and switching back for each role or an entire
-    preset, e.g. GPT → DeepSeek → Claude → GPT. Preserve each provider's model
-    and effort choices and flag unavailable options before switching.
+- **Browser-first onboarding: live rehearsal.** The host lobby, scoped
+  invitations, owner sign-in, GitHub App onboarding, reviewed replies and
+  draft PRs, and the browser guide ([Getting started in the
+  browser](browser-start.md)) were built and tested with local fixtures and
+  offline Podman hosts (2026-12-14). Still to do: give the shared GitHub App
+  Issues write permission, then on a disposable host run the guide end to end
+  with real sign-in, a real App installation on the playground repository, a
+  reviewed reply, a draft PR and an inline review. Check it on a real iPhone
+  in Safari. Only then invite the colleague, with GitLab after GitHub. The
+  GitHub signer keeps tokens from the model but cannot verify owner approval;
+  the daemon, which shares the AI's account, enforces it (see [provider
+  setup](workspace-providers.md)).
+- **Workspace chat and model settings: remaining gaps.** Workspace chat is
+  reachable from an empty workspace, and Inbox task rows name the rule and
+  whether the task started directly or via the Router. Still open: label a
+  follow-up that reused a bound task; explain each role's effective preset,
+  backend, model and effort (workspace default, preset, tier or override) and
+  distinguish what ran from what a new task would use; verify that settings
+  changed in Emacs appear in the browser and the other way round.
 - **Hybrid forge webhooks.** For hosted GitHub and GitLab connections, let
   verified webhook deliveries wake the existing connector, not start tasks
   directly. Route by installation and repository/project, coalesce bursts,
@@ -64,25 +48,14 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   [Work-mode tool sets](#work-mode-tool-sets). Design references:
   [Building always-on agents](https://claude.com/resources/articles/building-always-on-agents)
   and [Exploring super agent design](https://ghost.p2lab.com/exploring-super-agent-design/).
-- **Native reviewed PR/MR publication.** Repeat the GitHub pilot through Niwa
-  without manual host commands. In Emacs and the browser, let the owner review
-  the diff, tests, exact commit and destination in the Outbox. On approval,
-  publish the feature branch and open a draft PR/MR. Keep write credentials
-  outside the agent. Verify rejection publishes nothing and approved follow-up
-  commits update the same PR/MR by source project and branch without creating
-  a duplicate. Keep the pilot merge human-only. Reporting, publishing,
-  merging and dispatching CI each need their own approval; none implies
-  another. Bind a merge approval to the forge, repository, PR/MR, head and
-  target, and reconcile an uncertain write instead of resending it. GitLab's
-  merge `sha` pins the source head but not the target, so test stale heads,
-  retargeting and replay.
-- **Keep issue and PR/MR work in one task.** In the GitHub pilot, the first
-  PR mention started a second session in the issue task's checkout. It lacked
-  the original conversation, and concurrent edits could overwrite each other.
-  When Niwa opens a PR/MR, bind its thread to the originating task and worktree
-  using the publication receipt. Route eligible comments and inline reviews
-  there without another mention. Test simultaneous issue and review feedback:
-  serialize edits in that task and isolate unrelated tasks in separate worktrees.
+- **Reviewed publication: merge approval and GitLab.** Reviewed draft PRs for
+  GitHub (one approval per publish or update, write tokens minted outside the
+  agent, review feedback routed to the originating task and worktree) are
+  implemented; see [provider setup](workspace-providers.md). Merging stays
+  human-only. If merge approval is added, bind it to the forge, repository,
+  PR/MR, head and target, and reconcile an uncertain write instead of resending
+  it. GitLab's merge `sha` pins the source head but not the target, so test
+  stale heads, retargeting and replay.
 - **GitLab connector parity with GitHub wherever supported.** Run the same
   acceptance tests on a disposable GitLab project, including self-managed
   instances: issue mentions, follow-ups, screenshots, reviewed replies and
