@@ -280,7 +280,7 @@ acknowledging a pending copy.
   or already decided draft and a second click send nothing. A direct owner
   link can read the draft but cannot decide. A reply approval carries no pull
   request authority. For GitHub connected from the browser, the approved
-  reply is posted by the signer with a token minted for that one reply.
+  reply is posted by the plugin's publish helper with a token minted for that one reply.
 - After a confirmed send, workspace chat shows a one-line **Outbox** link
   instead of the reply text, without starting a model turn. In the browser,
   only an owner can open the exact send from that receipt; its text stays out
@@ -335,21 +335,14 @@ names the original PR number; the update's title and body are notes for the
 reviewer, not edits to the PR. Only the commits are pushed. Merging stays with
 a human.
 
-#### What the GitHub signer does and does not guarantee
+#### Where GitHub credentials are trusted
 
-For a repository connected from the browser, a separate signer process holds
-the App key and mints a token for each approved publication or reply. The
-signer keeps tokens away from the model and restricts writes to the bound
-repository and to one comment or one draft pull request per call. After it
-mints a token it attempts to revoke it on every path. That revocation is best
-effort: a failed request is ignored, and an unrevoked token still expires
-within the hour.
-
-Whether an owner approved is enforced by the Niwa daemon, not by the signer.
-The daemon runs as the same account as the AI, so a compromised session could
-ask the signer directly. The deployment remains the trust boundary, consistent
-with [permissions](permissions.md). The signer does not verify approval
-evidence.
+The GitHub helpers run as Niwa's user, so the AI can read the App key and any
+token. Watching stays read-only, and an approved reply or draft pull request
+gets a short-lived token for that one action, with revocation attempted on a
+best-effort basis. The deployment is the trust boundary; see
+[permissions](permissions.md) and the [micro-VM item in the
+backlog](backlog.md) for the planned fix.
 
 ## Connector packages and wire protocol
 

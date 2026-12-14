@@ -19,8 +19,7 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   with real sign-in, a real App installation on the playground repository, a
   reviewed reply, a draft PR and an inline review. Check it on a real iPhone
   in Safari. Only then invite the colleague, with GitLab after GitHub. The
-  GitHub signer keeps tokens from the model but cannot verify owner approval;
-  the daemon, which shares the AI's account, enforces it (see [provider
+  AI can read the GitHub App key and tokens until micro-VMs land (see [provider
   setup](workspace-providers.md)).
 - **Workspace chat and model settings: remaining gaps.** Workspace chat is
   reachable from an empty workspace, and Inbox task rows name the rule and
