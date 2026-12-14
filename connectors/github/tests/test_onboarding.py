@@ -254,6 +254,26 @@ class OnboardingTest(unittest.TestCase):
             app.clone(self.binding, other)
         self.assertEqual(os.listdir(other), ["notes.txt"])
 
+    def test_a_file_created_while_adopting_is_never_replaced(self):
+        for kind, name in (("link", "VERSION"), ("mkdir", "src")):
+            with self.subTest(kind=kind):
+                app, _ = self.origin({"VERSION": "1\n", "src/a.py": "x\n", "z.txt": "z\n"})
+                root = Path(tempfile.mkdtemp())
+                (root / ".niwa").mkdir()
+                real = getattr(os, kind)
+
+                def racing(*args, **kwargs):
+                    target = args[-1] if kind == "link" else args[0]
+                    if Path(target).name == name and Path(target).parent == root:
+                        Path(target).write_text("mine")  # Written after the up-front check.
+                    return real(*args, **kwargs)
+
+                with patch(f"onboarding.os.{kind}", racing), self.assertRaises(ValueError):
+                    app.clone(self.binding, root)
+                self.assertEqual(sorted(os.listdir(root)), sorted([".niwa", name]))
+                self.assertEqual((root / name).read_text(), "mine")
+                self.assertEqual(sorted(p.name for p in root.parent.glob(".niwa-clone-*")), [])
+
     def test_clone_refuses_a_repository_that_would_replace_niwa_state(self):
         app, _ = self.origin({".niwa/x": "tracked\n", "VERSION": "1\n"})
         root = Path(tempfile.mkdtemp())

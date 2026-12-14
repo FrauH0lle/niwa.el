@@ -88,19 +88,37 @@ def git_env(token):
                 GIT_CONFIG_KEY_0="http.extraheader", GIT_CONFIG_VALUE_0="Authorization: Basic " + basic)
 
 
+def move_without_replacing(source, target):
+    """Move one entry, failing with FileExistsError if TARGET exists, even when it appeared a moment ago.
+
+    A directory is claimed with mkdir and then renamed over that empty directory only; a file or
+    symlink is hard-linked, which refuses to replace, and then unlinked from the checkout."""
+    if os.path.isdir(source) and not os.path.islink(source):
+        os.mkdir(target)
+        os.rename(source, target)
+    else:
+        os.link(source, target, follow_symlinks=False)
+        os.unlink(source)
+
+
 def adopt(checkout, destination):
     """Move a fresh checkout's entries into an existing directory that holds nothing but .niwa.
 
     The directory itself is never replaced, so its inode, mounts and open handles survive. Nothing
-    existing is overwritten; a failure moves the entries back. `.git` goes last."""
+    existing is overwritten, even a file created while this runs: that entry stops the move and the
+    entries already moved go back. `.git` goes last."""
     names = sorted(os.listdir(checkout), key=lambda name: name == ".git")
     if any(os.path.lexists(os.path.join(destination, name)) for name in names):
         raise ValueError("The repository has files that would replace existing ones")
     moved = []
     try:
         for name in names:
-            os.rename(os.path.join(checkout, name), os.path.join(destination, name))
+            move_without_replacing(os.path.join(checkout, name), os.path.join(destination, name))
             moved.append(name)
+    except FileExistsError:
+        for name in reversed(moved):
+            os.rename(os.path.join(destination, name), os.path.join(checkout, name))
+        raise ValueError("The repository has files that would replace existing ones") from None
     except OSError:
         for name in reversed(moved):
             os.rename(os.path.join(destination, name), os.path.join(checkout, name))
