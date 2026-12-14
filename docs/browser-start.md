@@ -22,14 +22,17 @@ instance. Ask your administrator for a replacement if it leaks.
    and usable. With more than one provider, or if a role reports that it needs
    setup, choose **All roles**, then a provider and model, then **Apply**. A
    provider with an API key field and no stored key is marked unusable.
-4. **Make a workspace for the repository.** **New workspace** creates a fresh
-   one that is private to you; use it for the repository instead of Personal,
-   your first workspace, so the checkout and its tasks stay together.
+4. **Make a workspace for the project.** **New workspace** creates one that
+   is private to you; use it for the project instead of Personal, your first
+   workspace, so its repositories, notes and tasks stay together.
 5. **Connect GitHub.** Open the workspace's **Connections** tab. In its GitHub
    panel choose **Connect GitHub**, enter the shown code on github.com, install
-   the Niwa GitHub App on your test repository and pick it. Niwa shows the
-   GitHub user and repository it verified. Then **Check out repository** and
-   **Start watching**. GitHub access is read-only, and only you can start work.
+   the Niwa GitHub App on your test repository and pick it. **Connect & check
+   out** verifies the repository, clones it into its own `github-<id>` folder
+   in the workspace (existing files stay untouched) and shows it as a row.
+   Then **Start watching**. Use **Add repository** for more repositories;
+   **Pause** and **Resume** stop and restart watching. GitHub access is
+   read-only, and only you can start work.
 6. **Try the example.** **Copy example**, open a new issue in that repository
    and paste it. It names the bot and asks where the version is defined and for
    one test, privately and without edits. Nothing is posted to GitHub.

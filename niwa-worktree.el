@@ -1424,21 +1424,46 @@ The return value is a plist with `:buffer', `:branch', `:directory', and
                       (niwa-worktree--cleanup-command
                        source-directory worktree-directory branch))))))))))
 
-(defun niwa-worktree-task-directory (workspace task-id)
-  "Return WORKSPACE's private Git worktree for TASK-ID, creating it if missing.
-Return nil unless the workspace root is itself a Git checkout, so the caller
-keeps the root.  The worktree is `.worktrees/TASK-ID' on a new branch
-`niwa/task-TASK-ID' (a branch StagePullRequest accepts) from the root's HEAD;
-uncommitted changes stay behind.  A repeat
-finds the existing directory, so a retried launch never replaces work."
-  (let* ((root (file-name-as-directory (expand-file-name (niwa-workspace-root workspace))))
-         (top (niwa-worktree-repository-root root)))
+(defun niwa-worktree-task-registered-p (root directory task-id)
+  "Return non-nil when DIRECTORY is ROOT's own registered worktree for TASK-ID.
+It must be exactly `ROOT/.worktrees/TASK-ID', a Git top level of its own with
+ROOT's Git common directory, while ROOT holds the task branch."
+  (condition-case nil
+      (let ((common (lambda (dir) (when-let* ((path (niwa-worktree--git-success-output
+                                                     dir "rev-parse" "--path-format=absolute" "--git-common-dir")))
+                                    (file-truename path)))))
+        (and (equal (file-truename (niwa-worktree--validate-destination
+                                    root (file-name-concat root ".worktrees" task-id)))
+                    (file-truename directory))
+             (equal (file-truename (niwa-worktree-repository-root directory)) (file-truename directory))
+             (equal (funcall common directory) (funcall common root))
+             (niwa-worktree--git-success-output
+              root "rev-parse" "--verify" "--quiet" (concat "refs/heads/niwa/task-" task-id))
+             t))
+    (error nil)))
+
+(defun niwa-worktree-task-directory (workspace task-id &optional checkout)
+  "Return a private Git worktree for TASK-ID, creating it if missing.
+Without CHECKOUT the repository is WORKSPACE's root: return nil unless that is
+itself a Git checkout, so the caller keeps the root.  With CHECKOUT, a
+verified checkout directory, it must be a Git top level and an existing
+worktree must be registered to it; otherwise signal.  The worktree is
+`.worktrees/TASK-ID' on a new branch `niwa/task-TASK-ID' (a branch
+StagePullRequest accepts) from the repository's HEAD; uncommitted changes stay
+behind.  A repeat finds the existing directory, so a retried launch never
+replaces work."
+  (let* ((root (file-name-as-directory (expand-file-name (or checkout (niwa-workspace-root workspace)))))
+         (top (niwa-worktree-repository-root root))
+         (top-p (and top (equal (file-truename top) (file-truename root)))))
+    (when (and checkout (not top-p)) (user-error "%s is not a Git checkout" root))
     ;; shortcut: a workspace inside a larger repository keeps the root, upgrade when one needs isolation.
-    (when (and top (equal (file-truename top) (file-truename root)))
+    (when top-p
       (let ((directory (niwa-worktree--validate-destination
                         root (file-name-concat root ".worktrees" task-id)))
             (branch (concat "niwa/task-" task-id)))
-        (unless (file-exists-p directory)
+        (if (file-exists-p directory)
+            (when (and checkout (not (niwa-worktree-task-registered-p root directory task-id)))
+              (user-error "%s exists but is not this task's worktree" directory))
           (niwa-worktree-validate-branch-name branch root)
           (niwa-worktree--ensure-local-exclude
            (niwa-worktree--expand-git-path

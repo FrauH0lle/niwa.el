@@ -232,57 +232,43 @@ class OnboardingTest(unittest.TestCase):
         run("clone", "-q", "--bare", str(work), str(remote / "acme" / "widget.git"))
         return Onboarding("client", self.key, self.forge, git_base=f"file://{remote}"), run
 
-    def test_clone_adopts_a_workspace_root_without_replacing_it_or_its_files(self):
-        app, run = self.origin({"VERSION": "1\n", "src/a.py": "x\n"})
+    def test_clone_installs_only_a_new_child_and_leaves_workspace_files_alone(self):
+        app, run = self.origin({"VERSION": "1\n", "AGENTS.md": "repo\n"})
         root = Path(tempfile.mkdtemp())
+        (root / "AGENTS.md").write_text("mine\n")
         (root / ".niwa").mkdir()
-        (root / ".niwa" / "state").write_text("keep")
-        inode = root.stat().st_ino
-        result = app.clone(self.binding, root)
-        self.assertEqual(result["path"], str(root))
-        self.assertEqual(root.stat().st_ino, inode)
-        self.assertEqual((root / ".niwa" / "state").read_text(), "keep")
-        self.assertEqual(run("rev-parse", "HEAD", cwd=root), result["head"])
-        self.assertEqual(run("status", "--porcelain", cwd=root), "", ".niwa is excluded locally")
-        self.assertEqual(sorted(p.name for p in root.parent.glob(".niwa-clone-*")), [])
-        # A second clone, or any extra file, refuses and changes nothing.
+        result = app.clone(self.binding, root / "github-400")
+        self.assertEqual(result["path"], str(root / "github-400"))
+        self.assertEqual(run("rev-parse", "HEAD", cwd=root / "github-400"), result["head"])
+        self.assertEqual((root / "AGENTS.md").read_text(), "mine\n")
+        self.assertEqual(sorted(os.listdir(root)), [".niwa", "AGENTS.md", "github-400"])
+        # Anything already at the destination stops the clone, even an empty directory or a symlink.
+        (root / "empty").mkdir()
+        (root / "link").symlink_to(root / "nowhere")
+        (root / "file").write_text("x")
+        for name in ("github-400", "empty", "link", "file"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                app.clone(self.binding, root / name)
+        self.assertEqual(os.listdir(root / "empty"), [])
+        self.assertEqual((root / "file").read_text(), "x")
         with self.assertRaises(ValueError):
-            app.clone(self.binding, root)
-        other = Path(tempfile.mkdtemp())
-        (other / "notes.txt").write_text("mine")
-        with self.assertRaises(ValueError):
-            app.clone(self.binding, other)
-        self.assertEqual(os.listdir(other), ["notes.txt"])
+            app.clone(self.binding, "relative")
 
-    def test_a_file_created_while_adopting_is_never_replaced(self):
-        for kind, name in (("link", "VERSION"), ("mkdir", "src")):
-            with self.subTest(kind=kind):
-                app, _ = self.origin({"VERSION": "1\n", "src/a.py": "x\n", "z.txt": "z\n"})
-                root = Path(tempfile.mkdtemp())
-                (root / ".niwa").mkdir()
-                real = getattr(os, kind)
-
-                def racing(*args, **kwargs):
-                    target = args[-1] if kind == "link" else args[0]
-                    if Path(target).name == name and Path(target).parent == root:
-                        Path(target).write_text("mine")  # Written after the up-front check.
-                    return real(*args, **kwargs)
-
-                with patch(f"onboarding.os.{kind}", racing), self.assertRaises(ValueError):
-                    app.clone(self.binding, root)
-                self.assertEqual(sorted(os.listdir(root)), sorted([".niwa", name]))
-                self.assertEqual((root / name).read_text(), "mine")
-                self.assertEqual(sorted(p.name for p in root.parent.glob(".niwa-clone-*")), [])
-
-    def test_clone_refuses_a_repository_that_would_replace_niwa_state(self):
-        app, _ = self.origin({".niwa/x": "tracked\n", "VERSION": "1\n"})
+    def test_a_destination_created_while_cloning_is_never_replaced(self):
+        app, _ = self.origin({"VERSION": "1\n"})
         root = Path(tempfile.mkdtemp())
-        (root / ".niwa").mkdir()
-        (root / ".niwa" / "state").write_text("keep")
-        with self.assertRaises(ValueError):
-            app.clone(self.binding, root)
-        self.assertEqual(sorted(os.listdir(root)), [".niwa"])
-        self.assertEqual(os.listdir(root / ".niwa"), ["state"])
+        real = os.mkdir
+
+        def racing(path, *args, **kwargs):
+            if Path(path) == root / "github-400":
+                real(path)
+                (Path(path) / "mine").write_text("mine")  # Appears after the up-front check.
+            return real(path, *args, **kwargs)
+
+        with patch("onboarding.os.mkdir", racing), self.assertRaises(ValueError):
+            app.clone(self.binding, root / "github-400")
+        self.assertEqual(os.listdir(root / "github-400"), ["mine"])
+        self.assertEqual(sorted(p.name for p in root.glob(".niwa-clone-*")), [])
 
     def test_cli_replies_never_contain_tokens(self):
         environ = dict(NIWA_GITHUB_APP_CLIENT_ID="client", NIWA_GITHUB_APP_KEY=str(self.key))

@@ -2425,5 +2425,66 @@ be claimed (and so later retired as interrupted) before it is ever emitted.")
           (dolist (dir dirs)
             (should (string-prefix-p (file-name-concat (file-name-as-directory root) ".worktrees/") dir))))))))
 
+;; A connection with a verified checkout selects the task's repository: Inbox, Router replay and
+;; owner-bound launches share the primitive that resolves it, whether or not the task is external.
+(defmacro niwa-inbox-test--with-checkout (&rest body)
+  "Run BODY with `connection' selecting a real checkout `checkout' in a plain workspace root."
+  (declare (indent 0) (debug t))
+  `(niwa-inbox-test--with-workspace
+     (let ((checkout (file-name-as-directory (file-name-concat (niwa-workspace-root workspace) "github-400"))))
+       (make-directory checkout t)
+       (dolist (args '(("init") ("-c" "user.name=t" "-c" "user.email=t@example.invalid"
+                         "commit" "--allow-empty" "-m" "init")))
+         (should (zerop (apply #'call-process "git" nil nil nil "-C" checkout args))))
+       (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event) #'ignore)
+                 ((symbol-function 'niwa-github-onboarding-target)
+                  (lambda (_workspace name &optional task directory)
+                    (when (equal name connection)
+                      (when (and directory (not (niwa-worktree-task-registered-p checkout directory task)))
+                        (user-error "Task %s is not working in its worktree" task))
+                      (list :root checkout :checkout "github-400" :bind-id "b400" :repository "acme/widget")))))
+         ,@body))))
+
+(niwa-deftest niwa-workspace-inbox/connection-tasks-work-in-the-selected-checkout (:quiet t)
+  (niwa-inbox-test--with-checkout
+    (let ((worktrees (file-name-concat checkout ".worktrees/")))
+      ;; An Inbox start: the workspace root is a plain folder, the task is in the selected checkout.
+      (niwa-workspace-inbox-submit
+       workspace connection '(:thread-id "one" :event-id "one" :facts (:author "alice" :body "GO")) #'ignore)
+      (niwa-inbox-test--await-mail workspace connection "one")
+      (let* ((id (niwa-workspace-inbox-route workspace connection "one"))
+             (session (niwa-workspace-inbox--resolve-session workspace id))
+             (thread (list :connection connection)))
+        (should (string-prefix-p worktrees (niwa-session-working-directory session)))
+        (should (niwa-workspace-inbox--target-ok-p workspace thread session))
+        ;; Mail for a task that has left its worktree is held, not worked on at the workspace root.
+        (let ((own (niwa-session-working-directory session)))
+          (setf (niwa-session-working-directory session) (niwa-workspace-root workspace))
+          (should-not (niwa-workspace-inbox--target-ok-p workspace thread session))
+          (setf (niwa-session-working-directory session) own))
+        ;; No connection checkout means no constraint.
+        (should (niwa-workspace-inbox--target-ok-p workspace '(:connection "other") session)))
+      ;; The owner-bound and Router-replay primitive picks the same root without an external origin.
+      (let* ((bound (cdr (niwa-coordination-launch-task workspace "Bound" nil nil nil connection)))
+             (replay (cdr (niwa-coordination-launch-resolved-task
+                           workspace "Replay" (niwa-launch-resolve nil) nil nil connection)))
+             (plain (cdr (niwa-coordination-launch-task workspace "Workspace-wide" nil))))
+        (dolist (id (list bound replay))
+          (should (equal (file-name-as-directory (niwa-session-working-directory
+                                                  (niwa-workspace-inbox--resolve-session workspace id)))
+                         (file-name-as-directory (file-name-concat worktrees id)))))
+        ;; An untargeted task stays workspace-wide.
+        (should (equal (file-name-as-directory (niwa-session-working-directory
+                                                (niwa-workspace-inbox--resolve-session workspace plain)))
+                       (file-name-as-directory (niwa-workspace-root workspace))))))))
+
+(niwa-deftest niwa-workspace-inbox/connection-task-never-falls-back-to-the-workspace-root (:quiet t)
+  (niwa-inbox-test--with-checkout
+    ;; A checkout that is no longer a Git top level cannot host the task: the launch signals.
+    (delete-directory (file-name-concat checkout ".git") t)
+    (let ((before (niwa-coordination-launch-task workspace "Unrelated" nil)))
+      (should before))
+    (should-error (niwa-coordination-launch-task workspace "Bound" nil nil nil connection) :type 'user-error)))
+
 (provide 'test-niwa-workspace-inbox)
 ;;; test-niwa-workspace-inbox.el ends here

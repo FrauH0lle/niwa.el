@@ -1197,7 +1197,7 @@ Return its exit status; a connector refusal exits with 73."
           (cl-letf (((symbol-function 'niwa-pending-inputs--run-event-wake) #'ignore)
                     ((symbol-function 'niwa-claude-code-unavailable-reason) #'ignore)
                     ((symbol-function 'niwa-coordination-launch-task)
-                     (lambda (space name _options sid &optional external)
+                     (lambda (space name _options sid &optional external _connection)
                        (funcall launch space name (list :model provider) sid external))))
             (offer "seed" t)
             (setq task (niwa-workspace-inbox-route workspace "route" "thread"))

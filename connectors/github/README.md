@@ -87,18 +87,25 @@ their environment and never print a token. Point Emacs at the first with
 `niwa-github-onboarding-app-directory` (the same directory as the connector's
 `NIWA_GITHUB_APP_DIR`). For the repository an owner connected, Niwa starts the
 connector with `NIWA_GITHUB_PUBLISH_COMMAND` set to that command with
-`publish.py`, and `NIWA_GITHUB_BINDING` set to the workspace's
-`.niwa/state/github-onboarding/binding.json`; nothing else needs setting. A
-hand-installed connector needs both set by hand.
+`publish.py`, and `NIWA_GITHUB_BINDING` set to that repository's own
+`.niwa/state/github-onboarding/<repository-id>/binding.json`; nothing else
+needs setting. A hand-installed connector needs both set by hand, and a
+connection installed by hand is never taken over by name.
 
 The owner enters a one-time code on github.com; GitHub tells the helper who they
 are and which repositories they reach through the App, and only those can be
-chosen. Emacs stores a binding record without credentials, never a user token.
-The clone goes into the workspace root only when it holds nothing but `.niwa`
-(files are never replaced) and is authorized with a one-repository, read-only
-token passed through git's environment. Initial renewal must succeed before the
-read-only connection is created for the verified user; renewal resumes after a
-restart. Disconnect pauses the connection, stops renewal and keeps the checkout and history.
+chosen. A workspace can connect several repositories; each has its own binding
+record (without credentials, never a user token) keyed by the immutable
+repository ID, a connection named `github-<id>` and a checkout in the direct
+child `github-<id>` of the workspace. The clone installs only a new child
+(existing files are never replaced; an exact existing checkout of that
+repository is reused read-only) and is authorized with a one-repository,
+read-only token passed through git's environment. Initial renewal must succeed
+before the read-only connection is created for the verified user; renewal
+resumes after a restart for every enabled repository. Pause stops watching and
+renewal and Resume renews first, so a failed renewal leaves it paused.
+Disconnect pauses the connection, stops renewal, removes only that binding and
+keeps the checkout, worktrees and history.
 
 `publish.py` accepts only an approved `publish` message for the bound repository
 and `niwa/` branches. It verifies the bundle in a scratch repository, pushes one

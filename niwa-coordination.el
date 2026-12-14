@@ -50,7 +50,7 @@
                   (workspace connection thread-id))
 (declare-function niwa-workspace-inbox-bind-owner-task "niwa-workspace-inbox"
                   (workspace connection thread-id task-id))
-(declare-function niwa-worktree-task-directory "niwa-worktree" (workspace task-id))
+(declare-function niwa-worktree-task-directory "niwa-worktree" (workspace task-id &optional checkout))
 (autoload 'niwa-worktree-task-directory "niwa-worktree")
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-save "niwa-session-artifacts"
@@ -769,23 +769,39 @@ separate from the per-request dispatch snapshot and ordinary chat recovery."
   "Return non-nil if TASK-ID is a saved task registered in WORKSPACE."
   (member task-id (plist-get (niwa-coordination--read workspace) :tasks)))
 
-(defun niwa-coordination-launch-task (workspace name launch-request &optional session-id externally-triggered)
+(defun niwa-coordination-launch-task
+    (workspace name launch-request &optional session-id externally-triggered connection)
   "Start a root session in WORKSPACE named NAME per LAUNCH-REQUEST.
 Save its resolved preset, provider and effort before dispatch.  Return the
 resolved launch paired with the task id.  SESSION-ID is an optional
 identity already reserved by the caller.  Record EXTERNALLY-TRIGGERED origin
-before setting up the session's prompt."
+before setting up the session's prompt.  CONNECTION, the thread's, selects its
+verified checkout as the task's repository."
   (niwa-coordination-launch-resolved-task
-   workspace name (niwa-launch-resolve launch-request) session-id externally-triggered))
+   workspace name (niwa-launch-resolve launch-request) session-id externally-triggered connection))
+
+(declare-function niwa-github-onboarding-target "niwa-github-onboarding"
+                  (workspace connection &optional session-id directory))
+(autoload 'niwa-github-onboarding-target "niwa-github-onboarding")
+
+(defun niwa-coordination--connection-directory (workspace connection task-id)
+  "Return TASK-ID's worktree of CONNECTION's checkout in WORKSPACE, or nil.
+Nil means CONNECTION has no onboarded checkout, so the caller's ordinary
+directory applies.  A checkout that cannot host the worktree signals rather
+than falling back to the workspace root."
+  (when-let* ((target (and connection (niwa-github-onboarding-target workspace connection))))
+    (niwa-worktree-task-directory workspace task-id (plist-get target :root))))
 
 (defun niwa-coordination-launch-resolved-task
-    (workspace name launch session-id &optional externally-triggered)
+    (workspace name launch session-id &optional externally-triggered connection)
   "Save SESSION-ID in WORKSPACE with NAME and resolved LAUNCH.
 Register EXTERNALLY-TRIGGERED origin before creating its buffer.  Such a task
-works in its own Git worktree when the workspace root is a checkout."
+works in its own Git worktree when the workspace root is a checkout.  A task
+for CONNECTION works in its own worktree of that connection's checkout
+instead, whether or not it was externally triggered."
   (let* ((niwa-session-artifacts--reserved-id (and externally-triggered session-id))
          (session-id
-          (if (and externally-triggered (not session-id))
+          (if (and (or externally-triggered connection) (not session-id))
               (progn
                 (require 'niwa-session-persistence)
                 (niwa-session-persistence-allocate-session-id
@@ -794,7 +810,8 @@ works in its own Git worktree when the workspace root is a checkout."
          (_ (when externally-triggered
               (niwa-coordination-register-task workspace session-id t)))
          ;; Unrelated external tasks must not edit one checkout at once.
-         (directory (or (and externally-triggered (niwa-worktree-task-directory workspace session-id))
+         (directory (or (niwa-coordination--connection-directory workspace connection session-id)
+                        (and externally-triggered (niwa-worktree-task-directory workspace session-id))
                         (niwa-workspace-root workspace)))
          (buffer (niwa--chat-buffer name t workspace directory nil nil session-id))
          (task-id (with-current-buffer buffer
@@ -852,7 +869,7 @@ Return the stored request record."
                       (user-error "This one-off Router offer is no longer current")))
                  (result (niwa-coordination-launch-task
                           workspace (format "Task %s" (substring id 2 8)) launch-request nil
-                          (niwa-coordination-externally-triggered-p session))))
+                          (niwa-coordination-externally-triggered-p session) (car destination))))
             (when destination
               (niwa-workspace-inbox-bind-owner-task
                workspace (car destination) (cdr destination) (cdr result)))

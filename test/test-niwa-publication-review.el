@@ -110,7 +110,8 @@
         (niwa-workspace-outbox-register-adapter workspace connection adapter)
         (with-temp-buffer
           (setq-local default-directory (file-name-as-directory dir))
-          (setq-local niwa--session (niwa-session--create :workspace workspace :session-id "sess-1"))
+          (setq-local niwa--session (niwa-session--create :workspace workspace :session-id "sess-1"
+                                                   :working-directory (file-name-as-directory dir)))
           (niwa-tool-stage-pr--handle
            (lambda (r) (setq result r))
            (list :connection connection :thread_id "issue:1" :branch "niwa/feature"

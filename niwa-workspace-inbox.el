@@ -1813,8 +1813,25 @@ First confirm the observed OFFER and SETTINGS still hold."
         (connection (plist-get thread :connection)))
     (if (plist-get (plist-get thread :router) :assignment)
         (niwa-workspace-router-create-task workspace thread)
-      (niwa-coordination-launch-task workspace (format "Inbox %.20s/%s" connection (substring id -12)) nil id t))
+      (niwa-coordination-launch-task workspace (format "Inbox %.20s/%s" connection (substring id -12)) nil id t
+                                     connection))
     (memq (car (niwa-workspace-inbox-session-status workspace id nil t)) '(:live :resumed))))
+
+(declare-function niwa-github-onboarding-target "niwa-github-onboarding"
+                  (workspace connection &optional session-id directory))
+(autoload 'niwa-github-onboarding-target "niwa-github-onboarding")
+
+(defun niwa-workspace-inbox--target-ok-p (workspace thread session)
+  "Return non-nil unless THREAD's checkout in WORKSPACE lacks SESSION's work.
+A task bound to a managed connection works only in its registered worktree of
+that checkout, never at the workspace root; THREAD's mail waits otherwise."
+  (or (null session)
+      (condition-case nil
+          (progn (niwa-github-onboarding-target
+                  workspace (plist-get thread :connection)
+                  (niwa-session-session-id session) (niwa-session-working-directory session))
+                 t)
+        (user-error nil))))
 
 (defun niwa-workspace-inbox--deliver (workspace thread event session status offer)
   "Derive publication and wake for THREAD's EVENT in WORKSPACE.
@@ -1823,6 +1840,7 @@ Return `next' only when later events may proceed, or `again' after launch."
   (let ((owner (plist-get thread :owner)) (facts (nth 2 offer))
         (mail-id (niwa-workspace-inbox--event-mail-id thread event)))
     (cond
+     ((not (niwa-workspace-inbox--target-ok-p workspace thread session)) nil)
      ((and session (niwa-agent-control-mail-committed-p session mail-id))
       (when offer
         (niwa-workspace-inbox--observers-ready-p workspace thread event session offer)

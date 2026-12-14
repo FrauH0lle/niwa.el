@@ -2443,4 +2443,45 @@
             (should (file-exists-p (file-name-concat one "wip.txt")))))
       (delete-directory base t))))
 
+;; A connection's task works in a worktree of that connection's own checkout, which can
+;; sit in a plain workspace or beside other work, and is never the workspace root.
+(niwa-deftest niwa-worktree-task-directory/selected-checkout ()
+  (let* ((base (make-temp-file "niwa-task-worktree-" t))
+         (workspace-root (file-name-as-directory (file-name-concat base "workspace")))
+         (checkout (file-name-as-directory (file-name-concat workspace-root "github-400")))
+         (other (file-name-as-directory (file-name-concat workspace-root "github-501")))
+         (plain (file-name-as-directory (file-name-concat workspace-root "plain")))
+         (workspace (niwa-worktree-test--workspace workspace-root)))
+    (unwind-protect
+        (progn
+          (dolist (dir (list checkout other plain)) (make-directory dir t))
+          (niwa-worktree-test--init-repo checkout)
+          (niwa-worktree-test--init-repo other)
+          (let ((one (niwa-worktree-task-directory workspace "task-one" checkout)))
+            ;; The workspace root is not a checkout, yet the task gets a worktree of the selected one.
+            (should (equal one (file-name-as-directory (file-name-concat checkout ".worktrees" "task-one"))))
+            (should (niwa-worktree-task-registered-p checkout one "task-one"))
+            (with-temp-file (file-name-concat one "wip.txt") (insert "x"))
+            (should (equal one (niwa-worktree-task-directory workspace "task-one" checkout)))
+            (should (file-exists-p (file-name-concat one "wip.txt")))
+            ;; Another checkout's task, the checkout itself and a wrong task id are not this task's worktree.
+            (let ((foreign (niwa-worktree-task-directory workspace "task-one" other)))
+              (should-not (niwa-worktree-task-registered-p checkout foreign "task-one"))
+              (should-not (niwa-worktree-task-registered-p other one "task-one")))
+            (should-not (niwa-worktree-task-registered-p checkout checkout "task-one"))
+            (should-not (niwa-worktree-task-registered-p checkout one "task-two"))
+            ;; A directory that merely sits at the worktree path is refused, not adopted.
+            (make-directory (file-name-concat checkout ".worktrees" "task-two"))
+            (should-error (niwa-worktree-task-directory workspace "task-two" checkout) :type 'user-error))
+          ;; Only the exact Git top level counts: a plain folder, or one inside another repository, never
+          ;; falls back to the workspace root.
+          (should-error (niwa-worktree-task-directory workspace "task-one" plain) :type 'user-error)
+          (niwa-worktree-test--init-repo workspace-root)
+          (should-error (niwa-worktree-task-directory workspace "task-one" plain) :type 'user-error)
+          (should-not (file-exists-p (file-name-concat plain ".worktrees")))
+          ;; Without a connection nothing changed: a workspace root that is a checkout gets its own worktree.
+          (should (equal (niwa-worktree-task-directory workspace "task-three")
+                         (file-name-as-directory (file-name-concat workspace-root ".worktrees" "task-three")))))
+      (delete-directory base t))))
+
 ;;; test-niwa-worktree.el ends here

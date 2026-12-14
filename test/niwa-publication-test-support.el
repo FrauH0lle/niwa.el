@@ -36,7 +36,7 @@
            ,@body)
        (delete-directory ,var t))))
 
-(cl-defstruct niwa-pub-test-adapter workspace calls mode remote)
+(cl-defstruct niwa-pub-test-adapter workspace calls mode remote destination)
 
 (defun niwa-pub-test--publish-to-remote (adapter request callback)
   "Publish REQUEST for ADAPTER as a host must, then call CALLBACK.
@@ -76,9 +76,9 @@ fields and real git: no shell, no network."
   "The fake publisher is always available."
   t)
 
-(cl-defmethod niwa-publication-adapter-destination ((_ niwa-pub-test-adapter))
-  "Return the fake publisher's fixed destination."
-  (list :repository "owner/repo" :base-branch "main"))
+(cl-defmethod niwa-publication-adapter-destination ((adapter niwa-pub-test-adapter))
+  "Return ADAPTER's destination, or the fake publisher's fixed one."
+  (or (niwa-pub-test-adapter-destination adapter) (list :repository "owner/repo" :base-branch "main")))
 
 (cl-defmethod niwa-publication-adapter-publish ((adapter niwa-pub-test-adapter) request callback)
   "Record REQUEST for ADAPTER, settle through CALLBACK as its mode says.

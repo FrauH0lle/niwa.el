@@ -563,6 +563,11 @@
         changed();
         actions.append(test, save);
       }
+      // Pausing stops watching and keeps the connection, its settings and its history.
+      if (!row.create && typeof row.rev === 'string' && typeof row.enabled === 'boolean') {
+        const pause = button(row.enabled ? 'Pause' : 'Resume', () => act(pause, row.enabled ? 'pause' : 'resume'));
+        actions.append(pause);
+      }
       actions.append(cancel);
       form.append(actions);
       sheet.replaceChildren(form);

@@ -7,6 +7,7 @@
 ;;; Code:
 
 (require 'niwa-publication)
+(require 'niwa-github-onboarding)
 (require 'niwa-connector)
 (require 'niwa-workspace-inbox)
 (require 'niwa-collaboration-invitation)
@@ -182,6 +183,66 @@ Default wording applies, overridden by EXTRA."
       (let ((pending (niwa-pub-test--stage workspace connection dir)))
         (should-error (niwa-pub-test--stage workspace connection dir :update-of (plist-get pending :id))
                       :type 'user-error)))))
+
+(niwa-deftest niwa-publication-stage/onboarded-checkouts-with-the-same-numbers-stay-apart
+  (:quiet t)
+  ;; Two repositories, each with its own connection and checkout, have an issue 1 and a PR 2 and
+  ;; distinct commits.  What is staged, approved and sent is bound to one of them.
+  (niwa-pub-test--with 'sent
+    (niwa-pub-test--with-checkout other
+      (niwa-pub-test--commit other "hello.py" "VERSION = 7\n" "other change")
+      (let* ((other-connection "recording-02")
+             (other-adapter (make-niwa-pub-test-adapter
+                             :workspace workspace :mode 'sent
+                             :destination (list :repository "owner/other" :base-branch "main")))
+             (targets (list (list connection dir "github-1" "gen-1" "owner/repo")
+                            (list other-connection other "github-2" "gen-2" "owner/other"))))
+        (niwa-workspace-inbox--bind workspace other-connection "issue:1" "sess-1")
+        (niwa-workspace-outbox-register-adapter workspace other-connection other-adapter)
+        (cl-letf (((symbol-function 'niwa-workspace-inbox-bind-publication) #'ignore)
+                  ((symbol-function 'niwa-github-onboarding-target)
+                   (lambda (_workspace name &optional _task directory)
+                     (when-let* ((entry (assoc name targets)))
+                       (when (and directory (not (equal (file-truename directory) (file-truename (nth 1 entry)))))
+                         (user-error "Not this connection's checkout"))
+                       (list :root (nth 1 entry) :checkout (nth 2 entry) :bind-id (nth 3 entry)
+                             :repository (nth 4 entry))))))
+          (let ((one (niwa-pub-test--stage workspace connection dir))
+                (two (niwa-pub-test--stage workspace other-connection other)))
+            (should (equal (list (plist-get one :checkout) (plist-get one :bind-id) (plist-get two :checkout))
+                           '("github-1" "gen-1" "github-2")))
+            (should-not (equal (plist-get one :head-sha) (plist-get two :head-sha)))
+            (should-not (equal (plist-get one :request-hash) (plist-get two :request-hash)))
+            (should (string-match-p "VERSION = 7" (plist-get two :diff)))
+            ;; A crossed directory or connection stages nothing.
+            (should-error (niwa-pub-test--stage workspace connection other) :type 'user-error)
+            (should-error (niwa-pub-test--stage workspace other-connection dir) :type 'user-error)
+            (should (= 2 (length (niwa-publication-list workspace))))
+            (dolist (record (list one two))
+              (niwa-publication-approve workspace (plist-get record :id) (plist-get record :request-hash))
+              (should (eq 'published (niwa-publication-publish workspace (plist-get record :id)))))
+            ;; Each publisher received only its own request, bundle and commit.
+            (should (equal (list (plist-get one :id) (plist-get one :head-sha) (plist-get one :bundle))
+                           (mapcar (lambda (key) (plist-get (car (niwa-pub-test-adapter-calls adapter)) key))
+                                   '(:id :head-sha :bundle))))
+            (should (equal (list (plist-get two :head-sha) (plist-get two :bundle-sha))
+                           (mapcar (lambda (key) (plist-get (car (niwa-pub-test-adapter-calls other-adapter)) key))
+                                   '(:head-sha :bundle-sha))))
+            (should (= 1 (length (niwa-pub-test-adapter-calls adapter))))
+            (should (= 1 (length (niwa-pub-test-adapter-calls other-adapter))))
+            ;; Reconnecting the repository invalidates old approvals and updates of old requests.
+            (let ((pending (niwa-pub-test--stage workspace connection dir))
+                  (approved (progn (niwa-pub-test--commit dir "hello.py" "VERSION = 2\n" "more")
+                                   (niwa-pub-test--stage workspace connection dir :update-of (plist-get one :id)
+                                                         :branch nil))))
+              (niwa-publication-approve workspace (plist-get approved :id) (plist-get approved :request-hash))
+              (setf (nth 3 (car targets)) "gen-1b")
+              (should-error (niwa-publication-approve workspace (plist-get pending :id) (plist-get pending :request-hash))
+                            :type 'user-error)
+              (should (eq 'stale (niwa-publication-publish workspace (plist-get approved :id))))
+              (should-error (niwa-pub-test--stage workspace connection dir :update-of (plist-get one :id) :branch nil)
+                            :type 'user-error)
+              (should (= 1 (length (niwa-pub-test-adapter-calls adapter)))))))))))
 
 (niwa-deftest niwa-publication-replay/never-resends-and-recovers-evidence
   (:quiet t)

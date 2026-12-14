@@ -876,9 +876,18 @@ origin: an Inbox task reads `Inbox · connection · rule NAME · started directl
 or `Inbox · connection · via Router`, read from the thread binding the task still
 owns, with only the facts the Inbox recorded.
 Follow-ups appear as further messages in the same task. Staged pull requests appear
-in Sessions for review. On a configured host, **Connections** offers GitHub
-verification, repository checkout and watching as separate steps. Watching
-does not authorize a reply, branch push, draft PR, merge or CI dispatch.
+in Sessions for review. On a configured host, **Connections** lists one row
+per connected GitHub repository, each with its own checkout, watching state,
+**Pause**/**Resume** and **Disconnect**. **Add repository** verifies another
+one; **Connect & check out** clones it into `github-<id>` beside the workspace
+files and never replaces anything there. Watching does not authorize a reply,
+branch push, draft PR, merge or CI dispatch.
+
+A task or chat that a connection starts runs in that connection's checkout
+(tasks in a `.worktrees/<id>` worktree of it) and a follow-up waits while the
+session sits elsewhere. Staged pull requests are bound to the checkout and its
+binding and become stale if the repository is disconnected or reconnected.
+Tasks and chats without a connection stay workspace-wide.
 
 Link tiers keep their meaning. A view link lists sessions and the
 workspace's [artifacts](#artifact-viewing), and opens artifacts; a full link

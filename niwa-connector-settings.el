@@ -22,6 +22,13 @@
   "Connection name already used; choose a fresh name for a new source" 'user-error)
 (define-error 'niwa-connections-destination "Destination is not host-approved")
 (autoload 'niwa-collaboration--random-bytes "niwa-collaboration")
+(declare-function niwa-github-onboarding-accepted-p "niwa-github-onboarding" (workspace connection bind-id))
+(declare-function niwa-github-onboarding-resume "niwa-github-onboarding" (workspace))
+(declare-function niwa-github-onboarding-resume-connection "niwa-github-onboarding" (workspace id rev reply))
+
+(defvar niwa-connections--bind-id nil
+  "GitHub binding generation that a connection saved now must record, or nil.
+Bound only by GitHub connect around its own create or save.")
 (declare-function niwa-github-onboarding-resume "niwa-github-onboarding" (workspace))
 (defvar niwa-connections--accept-key nil
   "Host-local key for browser acceptance digests.")
@@ -276,6 +283,14 @@ An owner's own edit of such a change needs no separate acceptance."
   "Return the running instance for CONNECTION in WORKSPACE, if any."
   (gethash (niwa-connector--key workspace connection) niwa-connector--instances))
 
+(defun niwa-connections--binding-lost-p (workspace connection config)
+  "Return non-nil when CONFIG ties CONNECTION to a lost or replaced binding.
+WORKSPACE holds the binding.
+Such a connection restarts only after the repository is connected anew."
+  (when-let* ((bind-id (gethash "bind_id" config)))
+    (not (and (require 'niwa-github-onboarding nil t)
+              (niwa-github-onboarding-accepted-p workspace connection bind-id)))))
+
 (defun niwa-connections--sync (workspace connection)
   "Activate CONNECTION in WORKSPACE only under its accepted effective settings."
   (let (pending)
@@ -289,9 +304,12 @@ An owner's own edit of such a change needs no separate acceptance."
             (niwa-workspace-inbox-commit-settings workspace connection effective)
             (setq old effective))
           (if (and (eq t (gethash "enabled" config t)) old)
-              (unless instance
-                (niwa-connector-start workspace connection package
-                                      (json-parse-string (plist-get old :provider-values))))
+              (progn
+                (when (niwa-connections--binding-lost-p workspace connection config)
+                  (error "Its GitHub binding was disconnected; connect the repository again"))
+                (unless instance
+                  (niwa-connector-start workspace connection package
+                                        (json-parse-string (plist-get old :provider-values)))))
             (niwa-connector-stop workspace connection))
           (unless (equal old effective) (setq pending (list old effective))))
       (error (niwa-connector-stop workspace connection) (signal (car err) (cdr err))))
@@ -312,16 +330,15 @@ An owner's own edit of such a change needs no separate acceptance."
                         (not (file-exists-p (niwa-connections--file workspace (cdr key)))))
                (niwa-connector-stop workspace (cdr key))))
            niwa-connector--instances)
-  ;; Loaded first so the onboarded GitHub connection starts with its publish helper.
-  (when (member "github" (niwa-connections--names workspace))
+  ;; Loaded first so an onboarded GitHub connection starts with its publish helper.
+  (when (cl-some (lambda (name) (string-match-p "\\`github-[0-9]+\\'" name)) (niwa-connections--names workspace))
     (require 'niwa-github-onboarding nil t))
   (dolist (connection (niwa-connections--names workspace))
     (condition-case err (niwa-connections--sync workspace connection)
       (error (niwa--warn-once (niwa-diagnostic-scope workspace) (list 'connector connection)
                               "Connection %s: %s" connection (niwa-connector-redact (error-message-string err))))))
   ;; A bound GitHub repository's read-only token must keep renewing after a restart.
-  (when (and (member "github" (niwa-connections--names workspace))
-             (featurep 'niwa-github-onboarding))
+  (when (featurep 'niwa-github-onboarding)
     (niwa-github-onboarding-resume workspace)))
 
 (defun niwa-connections--write (workspace connection config &optional rev)
@@ -720,7 +737,8 @@ create, and never replaces an existing or retired connection."
                                          (niwa-connections--effective package description values))
                                 saved)))
         ;; Check before the probe or activation can hand the credential over.
-        (unless (equal action "keep") (niwa-connections--check-destinations package description effective old))
+        (unless (member action '("keep" "pause" "resume"))
+          (niwa-connections--check-destinations package description effective old))
         (pcase action
           ("test"
            (niwa-connections--probe workspace name package effective
@@ -729,9 +747,16 @@ create, and never replaces an existing or retired connection."
                                                                      (niwa-connector-package-name package) message)))))
            (throw 'connection-result nil))
           ("keep" (niwa-connections--keep workspace name config package description old rev))
+          ((or "pause" "resume")
+           (if (and (equal action "resume") (gethash "bind_id" config))
+               ;; A GitHub connection renews its token before it runs again.
+               (progn (niwa-github-onboarding-resume-connection workspace name rev reply)
+                      (throw 'connection-result nil))
+             (niwa-connections--set-enabled workspace name (equal action "resume") rev)))
           ((or "save" "create")
            (unless (eq (null connector) (equal action "save")) (user-error "Unknown connection action"))
            (when values (puthash "values" values config))
+           (when niwa-connections--bind-id (puthash "bind_id" niwa-connections--bind-id config))
            (niwa-connections--save
             workspace name config effective
             (lambda (old proposed)
@@ -775,6 +800,8 @@ process.  Signal instead of returning when the flag cannot be saved.  REV,
 if non-nil, must still match the file."
   (niwa-workspace-writer-require workspace)
   (pcase-let ((`(,current . ,config) (niwa-connections--snapshot workspace connection)))
+    (when (and enabled (niwa-connections--binding-lost-p workspace connection config))
+      (user-error "Its GitHub binding was disconnected; connect the repository again"))
     (puthash "enabled" (if enabled t :false) config)
     (niwa-connections--write workspace connection config (or rev current))
     (niwa-connector-stop workspace connection

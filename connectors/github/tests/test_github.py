@@ -618,6 +618,26 @@ class GitHubTest(unittest.TestCase):
             for event_id in batch.keys() - {"comment:1"}:
                 connector.ack(event_id)
 
+    def test_restart_after_pause_resumes_from_the_stored_cursor_once(self):
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        first = self.connect(pull_requests=False)
+        second = Connector(GitHub(dict(repository="acme/widget", allow_users=[11]),
+                                  HTTP("fixture", self.api)), other.name, lambda: self.now)
+        self.addCleanup(second.state.lock.close)
+        self.api.issues = [dict(FIXTURE["issues"][0], created_at="2026-12-09T12:00:00Z")]
+        self.api.comments = [self.comment(1, "before pause")]
+        for connector in (first, second):
+            self.assertEqual(list(self.poll(connector)), ["comment:1"])
+            connector.ack("comment:1")
+        first.state.lock.close()
+        self.api.comments.append(self.comment(2, "while paused"))
+        restarted = self.connect(pull_requests=False)
+        self.assertEqual(list(self.poll(restarted)), ["comment:2"])
+        restarted.ack("comment:2")
+        self.assertEqual(list(self.poll(restarted)), [])
+        self.assertEqual(list(self.poll(second)), ["comment:2"])
+
     def test_inline_review_comments(self):
         connector = self.connect()
         self.api.inline = [dict(self.comment(333, "@niwa-bot from a code line"),

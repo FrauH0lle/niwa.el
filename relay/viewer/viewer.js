@@ -426,7 +426,8 @@
     ['niwaGithubView', githubBox, 'connections', null, 'github-onboarding'],
   ].map(([api, container, where, pushed, ...replies]) => ({where, pushed, replies, view: window[api]?.create({
     container: typeof container === 'string' ? document.getElementById(container) : container,
-    send, notice: flashNotice, confirm: options => hostView.ask(options)})})).filter(panel => panel.view);
+    send, notice: flashNotice, confirm: options => hostView.ask(options),
+    changed: () => send({t: 'connections-refresh'})})})).filter(panel => panel.view);
   const refreshPanels = where => panels.forEach(panel => panel.where === where && panel.view.refresh());
   function panelFrame(frame) {
     const panel = panels.find(panel => panel.pushed === frame.t || panel.replies.includes(frame.t));
@@ -2094,6 +2095,7 @@
       showOutboxSend(frame);
     } else if (frame.t === 'connection-action') {
       lobby.connectionResult(frame);
+      refreshPanels('connections');
     } else if (frame.t === 'files') {
       files.listed(frame);
     } else if (frame.t === 'file') {

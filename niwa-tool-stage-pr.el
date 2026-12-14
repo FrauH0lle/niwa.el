@@ -25,7 +25,7 @@
          (record (niwa-publication-stage
                   (niwa-session-workspace session) (plist-get args :connection)
                   (niwa-session-session-id session) (plist-get args :thread_id)
-                  default-directory
+                  (niwa-session-working-directory session)
                   (list :branch (plist-get args :branch) :update-of (plist-get args :update_of)
                         :title (plist-get args :title) :body (plist-get args :body)
                         :tests (plist-get args :tests)))))

@@ -248,7 +248,7 @@ Store ASSIGNMENT, resolved LAUNCH-REQUEST and ORIGIN before creating a task."
          (id (plist-get intent :id)))
     (niwa-coordination-launch-resolved-task
      workspace (format "Task %s" (substring id 2 8)) (plist-get intent :launch)
-     (plist-get (plist-get thread :owner) :session) t)))
+     (plist-get (plist-get thread :owner) :session) t (plist-get thread :connection))))
 
 (defun niwa-workspace-router-reconcile-assignment (workspace thread)
   "Publish or resume the assignment for WORKSPACE's created Router owner of THREAD."

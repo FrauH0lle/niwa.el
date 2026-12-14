@@ -40,6 +40,9 @@
 
 (declare-function niwa-workspace-inbox-bind-publication "niwa-workspace-inbox"
                   (workspace origin-connection origin-thread connection thread-id))
+(declare-function niwa-github-onboarding-target "niwa-github-onboarding"
+                  (workspace connection &optional session-id directory))
+(autoload 'niwa-github-onboarding-target "niwa-github-onboarding")
 
 (defcustom niwa-publication-approval-max-age 3600
   "Seconds an approval stays valid before publishing needs a fresh one."
@@ -107,9 +110,17 @@ record holding the request's :id and :connection.")
   (secure-hash 'sha256
                (json-serialize
                 (vconcat (mapcar (lambda (key) (or (plist-get record key) ""))
-                                 '(:repository :base-branch :base-sha :branch :head-sha :tree-sha
+                                 '(:repository :checkout :bind-id :base-branch :base-sha :branch :head-sha :tree-sha
                                    :expected-remote-head :expected-remote-id :title :body :tests
                                    :diff-sha :bundle-sha))))))
+
+(defun niwa-publication--target-current-p (workspace record)
+  "Return non-nil if RECORD's checkout and binding in WORKSPACE are current.
+A connection that was never onboarded has none, as when RECORD was staged."
+  (let ((target (condition-case nil (niwa-github-onboarding-target workspace (plist-get record :connection))
+                  (user-error nil))))
+    (and (equal (plist-get record :checkout) (plist-get target :checkout))
+         (equal (plist-get record :bind-id) (plist-get target :bind-id)))))
 
 (defun niwa-publication--bundle-file (workspace id)
   "Return the bundle path for ID in WORKSPACE."
@@ -128,7 +139,9 @@ record holding the request's :id and :connection.")
 
 (defun niwa-publication-stage (workspace connection session-id thread-id directory args)
   "Stage a draft pull request for SESSION-ID in WORKSPACE; return its record.
-Use CONNECTION and THREAD-ID, reading the checkout in DIRECTORY.
+Use CONNECTION and THREAD-ID, reading the checkout in DIRECTORY.  For an
+onboarded connection DIRECTORY must be the task's worktree of that connection's
+checkout; the checkout and its binding generation are part of the request.
 SESSION-ID must be responsible for THREAD-ID on CONNECTION.  ARGS is a plist
 with :title :body :tests and either :branch, or :update-of naming a published
 record whose branch this continues."
@@ -136,11 +149,16 @@ record whose branch this continues."
   (let* ((adapter (niwa-workspace-outbox-adapter workspace connection))
          (dest (or (and adapter (niwa-publication-adapter-destination adapter))
                    (user-error "%s cannot publish pull requests" connection)))
+         (target (niwa-github-onboarding-target workspace connection session-id directory))
+         (_ (when (and target (not (string-equal-ignore-case (plist-get dest :repository)
+                                                              (plist-get target :repository))))
+              (user-error "%s no longer publishes to its bound repository" connection)))
          (prior (when-let* ((id (plist-get args :update-of)))
                   (let ((p (niwa-publication-find workspace id)))
                     (unless (and p (eq 'published (plist-get p :status))
                                  (equal connection (plist-get p :connection))
                                  (equal session-id (plist-get p :session-id))
+                                 (equal (plist-get target :bind-id) (plist-get p :bind-id))
                                  (equal (plist-get dest :base-branch) (plist-get p :base-branch))
                                  (equal (plist-get dest :repository) (plist-get p :repository)))
                       (user-error "%s is not this task's published pull request on this destination" id))
@@ -164,7 +182,8 @@ record whose branch this continues."
            (record (append
                     (list :id id :connection connection :thread-id thread-id :session-id session-id
                           :thread-epoch (niwa-workspace-inbox-binding-epoch workspace connection thread-id)
-                          :repository (plist-get dest :repository) :base-branch base-branch
+                          :repository (plist-get dest :repository) :checkout (plist-get target :checkout)
+                          :bind-id (plist-get target :bind-id) :base-branch base-branch
                           :base-sha base-sha :branch branch
                           :expected-remote-head (plist-get receipt :head-sha)
                           :expected-remote-id (plist-get receipt :remote-id)
@@ -212,7 +231,8 @@ invitation cancels the approval."
     (unless (and (equal hash (plist-get record :request-hash))
                  (equal hash (niwa-publication--hash record)))
       (user-error "Publication %s changed since it was shown" id))
-    (unless (niwa-publication--destination-current-p workspace record)
+    (unless (and (niwa-publication--destination-current-p workspace record)
+                 (niwa-publication--target-current-p workspace record))
       (user-error "The publisher no longer matches the destination shown"))
     (unless (niwa-publication--approver-valid-p workspace approver)
       (user-error "The approver no longer holds owner access"))
@@ -248,6 +268,7 @@ invitation cancels the approval."
      ((not (niwa-publication--approver-valid-p workspace (plist-get record :approver)))
       'approver-revoked)
      ((not (and (niwa-publication--destination-current-p workspace record)
+                (niwa-publication--target-current-p workspace record)
                 (equal (plist-get record :request-hash) (niwa-publication--hash record)))) 'stale)
      ((not (and (file-exists-p (plist-get record :bundle))
                 (equal (plist-get record :bundle-sha)

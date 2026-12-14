@@ -101,32 +101,6 @@ def move_without_replacing(source, target):
         os.unlink(source)
 
 
-def adopt(checkout, destination):
-    """Move a fresh checkout's entries into an existing directory that holds nothing but .niwa.
-
-    The directory itself is never replaced, so its inode, mounts and open handles survive. Nothing
-    existing is overwritten, even a file created while this runs: that entry stops the move and the
-    entries already moved go back. `.git` goes last."""
-    names = sorted(os.listdir(checkout), key=lambda name: name == ".git")
-    if any(os.path.lexists(os.path.join(destination, name)) for name in names):
-        raise ValueError("The repository has files that would replace existing ones")
-    moved = []
-    try:
-        for name in names:
-            move_without_replacing(os.path.join(checkout, name), os.path.join(destination, name))
-            moved.append(name)
-    except FileExistsError:
-        for name in reversed(moved):
-            os.rename(os.path.join(destination, name), os.path.join(checkout, name))
-        raise ValueError("The repository has files that would replace existing ones") from None
-    except OSError:
-        for name in reversed(moved):
-            os.rename(os.path.join(destination, name), os.path.join(checkout, name))
-        raise
-    with open(os.path.join(destination, ".git", "info", "exclude"), "a") as exclude:
-        exclude.write("\n/.niwa/\n")
-
-
 class Onboarding:
     def __init__(self, client_id, key, opener=None, git_base=GITHUB):
         self.client_id, self.key, self.opener, self.git_base = client_id, key, opener, git_base
@@ -215,12 +189,10 @@ class Onboarding:
         return token, repository
 
     def clone(self, binding, destination):
-        """Clone into a new path, or into an existing directory holding nothing but .niwa."""
+        """Clone into a path that does not exist yet; an existing entry, even an empty directory, is refused."""
         destination = Path(destination)
-        adopting = destination.is_dir() and set(os.listdir(destination)) <= {".niwa"}
-        if (not destination.is_absolute() or not destination.parent.is_dir()
-                or (destination.exists() and not adopting)):
-            raise ValueError("Clone destination must be new or an empty workspace")
+        if not destination.is_absolute() or not destination.parent.is_dir() or os.path.lexists(destination):
+            raise ValueError("Clone destination must be a new path")
         token, repository = self.mint(binding, "clone")
         url = f"{self.git_base}/{repository['full_name']}.git"
         env = git_env(token)
@@ -231,10 +203,10 @@ class Onboarding:
                            capture_output=True, timeout=600)
             head = subprocess.run(["git", "-C", checkout, "rev-parse", "HEAD"], env=env, check=True,
                                   capture_output=True, text=True, timeout=30).stdout.strip()
-            if adopting:
-                adopt(checkout, destination)
-            else:
-                os.rename(checkout, destination)
+            try:
+                move_without_replacing(checkout, destination)
+            except FileExistsError:
+                raise ValueError("Clone destination must be a new path") from None
         finally:
             shutil.rmtree(work, ignore_errors=True)
             revoke(token, self.opener)

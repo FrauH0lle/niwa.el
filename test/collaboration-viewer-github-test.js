@@ -20,7 +20,10 @@ vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-github.js', 'utf8'), con
   assert.equal((await status).configured, true);
   assert.equal(client.onFrame({t: 'github-onboarding', action: 'status', reqId: 1, ok: true}), false, 'settled once');
 
-  const failed = client.clone();
+  const row = {id: 400, generation: 'g1', rev: 'r1'};
+  const failed = client.clone(row);
+  assert.deepEqual({...sent[sent.length - 1]},
+                   {t: 'github-onboarding', action: 'clone', reqId: 2, repository: 400, generation: 'g1', rev: 'r1'});
   client.onFrame({t: 'github-onboarding', action: 'clone', reqId: 2, ok: false, error: 'Connect a repository first'});
   await assert.rejects(failed, /Connect a repository first/);
   up = false;
@@ -52,13 +55,12 @@ vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-github.js', 'utf8'), con
   assert.match((await denied).stopped, /declined/);
   clearInterval(respond);
 
-  const step = status => client.nextStep(status);
-  assert.equal(step({configured: false}), 'unavailable');
-  assert.equal(step({configured: true}), 'connect');
-  assert.equal(step({configured: true, verified: {}}), 'choose');
-  assert.equal(step({configured: true, binding: {}}), 'clone');
-  assert.equal(step({configured: true, binding: {checkout: {}}}), 'watch');
-  assert.equal(step({configured: true, binding: {checkout: {}}, watching: true}), 'watching');
+  // Every row action names its repository, the binding generation and the settings revision it saw.
+  for (const action of ['watch', 'pause', 'resume', 'disconnect']) {
+    client[action](row).catch(() => {});
+    assert.deepEqual({...sent[sent.length - 1]},
+                     {t: 'github-onboarding', action, reqId: sent[sent.length - 1].reqId, repository: 400, generation: 'g1', rev: 'r1'});
+  }
   console.log('viewer-github ok');
   await viewSmokeTest();
 })().catch(error => { console.error(error); process.exit(1); });
@@ -84,27 +86,43 @@ async function viewSmokeTest() {
   const container = new Node('div');
   const sent = [];
   let view;
-  const status = {configured: true, verified: null, binding: null};
+  // The fake host keeps the rows the real one derives from its bindings and connections.
+  const status = {configured: true, rows: [], verified: null};
+  const widget = {id: 400, connection: 'github-400', repository: 'acme/widget', user: 'tester', bot: 'garden[bot]',
+                  generation: 'g1', watching: false, status: 'Not watching'};
   const copied = [];
   const clipboard = {writeText: async text => { copied.push(text); }};
+  let changes = 0;
   const answer = async frame => {
     sent.push(frame);
     const reply = {t: 'github-onboarding', reqId: frame.reqId, action: frame.action, ok: true};
+    const row = status.rows.find(candidate => candidate.id === frame.repository);
+    if (['watch', 'pause', 'resume', 'disconnect', 'clone'].includes(frame.action)) {
+      assert.equal(frame.generation, row.generation, 'actions carry the generation shown');
+    }
     if (frame.action === 'watch') {
       if (!frame.accept) {
         reply.ok = false;
         reply.accept = {digest: 'reviewed', disclosure: 'Watch issues on acme/widget'};
       } else {
         assert.equal(frame.accept, 'reviewed');
-        status.watching = true;
+        Object.assign(row, {watching: true, rev: 'r1', status: 'Watching'});
       }
     }
+    if (frame.action === 'pause') { assert.equal(frame.rev, 'r1'); Object.assign(row, {watching: false, rev: 'r2', status: 'Paused'}); }
+    if (frame.action === 'resume') { assert.equal(frame.rev, 'r2'); Object.assign(row, {watching: true, rev: 'r3', status: 'Watching'}); }
+    if (frame.action === 'clone') row.checkout = 'github-400';
     if (frame.action === 'begin') Object.assign(reply, {userCode: 'ABCD-1234', interval: 0.001,
       verificationUri: 'https://github.com/login/device', installUrl: 'https://github.com/apps/niwa'});
     if (frame.action === 'poll') reply.status = 'pending';
+    if (frame.action === 'select') {
+      // One click: the host binds and checks out.
+      assert.deepEqual([frame.installation, frame.repository], [42, 400]);
+      status.verified = null;
+      status.rows.push({...widget, checkout: 'github-400'});
+    }
     if (frame.action === 'disconnect') {
-      status.binding = null;
-      status.watching = false;
+      status.rows = status.rows.filter(candidate => candidate !== row);
       reply.remains = 'Watching is paused. The checkout, tasks and history stay.';
     }
     setImmediate(() => view.reply({...reply, ...status}));
@@ -113,26 +131,37 @@ async function viewSmokeTest() {
   const asked = [];
   let confirmed = false;
   const confirm = async options => { asked.push(options); return confirmed; };
-  view = context.window.niwaGithubView.create({container, send: answer, confirm, notice() {}, doc, clipboard});
+  view = context.window.niwaGithubView.create({container, send: answer, confirm, notice() {}, doc, clipboard,
+                                               changed: () => { changes++; }});
   await view.refresh();
-  assert.match(container.textContent, /Connect one repository so that mentioning the Niwa bot in an issue starts a task in this workspace/);
+  assert.match(container.textContent, /Connect a repository so that mentioning the Niwa bot in an issue starts a task in this workspace/);
   assert.ok(container.find('Connect GitHub'));
   // The code step: install first, then the code page and the code, then what happens next; Cancel last.
   const connecting = container.find('Connect GitHub').listeners.click();
   await new Promise(resolve => setTimeout(resolve, 50));
   assert.match(container.textContent, /First time\? Install the Niwa GitHub App on one repository\.[\s\S]*Open github\.com\/login\/device and enter this code:[\s\S]*ABCD-1234[\s\S]*This page continues by itself once GitHub confirms\. The code is not a password/);
+  await view.refresh();
+  assert.match(container.textContent, /ABCD-1234/, 'a refresh keeps the code on screen');
   await container.find('Cancel').listeners.click();
   await connecting;
-  status.binding = {repository: 'acme/widget', user: 'tester', bot: 'garden[bot]', checkout: {status: 'ready'}};
+  // Verified: the choice connects and checks out in one click.
+  status.verified = {user: {login: 'tester'}, installUrl: 'https://github.com/apps/niwa',
+                     choices: [{installation_id: 42, repository_id: 400, full_name: 'acme/widget', private: true}]};
   await view.refresh();
-  assert.match(container.textContent, /Not watching yet/);
+  assert.match(container.textContent, /Verified as tester/);
+  await container.find('Connect & check out acme/widget (private)').listeners.click();
+  assert.equal(sent.at(-2).action, 'select');
+  assert.equal(sent.at(-1).action, 'status');
+  assert.match(container.textContent, /acme\/widget[\s\S]*Checked out\. Not watching yet/);
+  assert.ok(container.find('Add repository'));
+  assert.ok(changes > 0, 'the Connections list is refreshed too');
   await container.find('Start watching').listeners.click();
   assert.match(container.textContent, /Watch issues on acme\/widget/);
-  assert.equal(status.watching, undefined);
+  assert.equal(widget.watching, false);
   await container.find('Accept and start watching').listeners.click();
-  assert.equal(status.watching, true);
-  assert.match(container.textContent, /begin an issue or comment with @garden\[bot\]/);
-  // The example copies the actual bot's mention and says where the private result appears.
+  assert.match(container.textContent, /acme\/widget[\s\S]*Watching/);
+  assert.match(container.textContent, /Only you can start work/);
+  // The example names the actual bot's mention and says where the private result appears.
   const example = '@garden[bot] Find where the version is defined and suggest one test. Report privately in Niwa. Do not edit files.';
   assert.match(container.textContent, new RegExp(example.replace(/[[\]]/g, '\\$&')));
   assert.match(container.textContent, /under Sessions → Tasks in this workspace, marked “Needs you”[\s\S]*Nothing is posted to GitHub/);
@@ -141,6 +170,12 @@ async function viewSmokeTest() {
   assert.match(container.textContent, /Copied/);
   assert.equal(container.textContent.includes('token'), false);
   assert.equal(sent.every(frame => frame.t === 'github-onboarding'), true);
+  // Pause and Resume are targeted; each result is the next revision.
+  await container.find('Pause').listeners.click();
+  assert.match(container.textContent, /Paused/);
+  assert.equal(container.find('Pause'), null);
+  await container.find('Resume').listeners.click();
+  assert.match(container.textContent, /Watching/);
   // Disconnect asks first, through the viewer's confirmation helper; declining changes nothing.
   const sentBefore = sent.length;
   await container.find('Disconnect').listeners.click();
@@ -148,11 +183,17 @@ async function viewSmokeTest() {
   assert.match(asked[0].title, /Disconnect acme\/widget\?/);
   assert.equal(asked[0].danger, true);
   assert.equal(sent.length, sentBefore, 'declining sends no disconnect');
-  assert.ok(status.binding);
+  assert.equal(status.rows.length, 1);
   confirmed = true;
   await container.find('Disconnect').listeners.click();
   assert.match(container.textContent, /Watching is paused\. The checkout, tasks and history stay/);
   assert.ok(container.find('Connect GitHub'));
+  // An interrupted checkout is retried from its row.
+  status.rows.push({...widget, rev: undefined});
+  await view.refresh();
+  assert.match(container.textContent, /Not checked out yet/);
+  await container.find('Retry checkout').listeners.click();
+  assert.equal(status.rows[0].checkout, 'github-400');
   status.configured = false;
   await view.refresh();
   assert.equal(container.hidden, true);
