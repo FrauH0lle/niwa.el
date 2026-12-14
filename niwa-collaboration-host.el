@@ -97,7 +97,7 @@
         ("invitation-action" (niwa-collaboration-invitation-handle-action room peer frame))
         ((or "board-list" "board-copy")
          (niwa-board-copy-handle room peer frame #'niwa-collaboration-host--resolve))
-        ((or "account-refresh" "account-action")
+        ((or "account-refresh" "account-usage" "account-action")
          (niwa-collaboration-host-account-handle room peer frame))
         ("model-defaults-action" (niwa-model-defaults-handle room peer frame))))))
 

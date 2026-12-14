@@ -151,6 +151,21 @@ test('a phone host page: a row opens its workspace; sharing and deleting ask in 
     await page.push[hostRoom.id]({t: 'account', configured: false, providers: []});
     await page.locator('#host-account').getByRole('button', {name: 'Sign in'}).waitFor();
     assert.ok(await fits(page));
+    // Opening the account panel asks the owner-only host for quota readings,
+    // which show as compact bars that fit the phone.
+    await page.locator('#host-account').getByRole('button', {name: 'Sign in'}).tap();
+    assert.equal(typeof (await seen(page, 'account-usage')).ownerToken, 'string');
+    await page.push[hostRoom.id]({t: 'account-usage', providers: [
+      {name: 'Codex', readings: [
+        {quota: 'Codex', window: '5 hours', usedPercent: 42, resets: new Date(Date.now() + 125 * 60000).toISOString()},
+        {quota: 'Codex', window: '7 days', usedPercent: 93, resets: new Date(Date.now() + 3 * 86400000).toISOString()}]},
+      {name: 'Claude Code', readings: [
+        {quota: 'Weekly · Claude Sonnet and a long model name', window: '7 days', usedPercent: 7, resets: '3pm (Europe/Zurich)'}]}]});
+    const bars = page.locator('#host-account progress');
+    await bars.nth(2).waitFor();
+    assert.ok(await fits(page), 'quota rows do not scroll sideways');
+    for (let index = 0; index < 3; index++) assert.ok((await rect(bars.nth(index))).height <= 10, 'bars are thin');
+    assert.ok((await rect(bars.nth(0))).width >= 150, 'a bar has room to read');
     for (let index = 0; index < 3; index++) assert.ok((await rect(rows.nth(index))).height <= 70, `row ${index} is compact`);
     assert.match(await rows.nth(1).innerText(), /MalReBay\s+shared with host guests · 1 direct invitation/);
     // Row actions wait behind its ⋯; the row itself opens the workspace.

@@ -8,6 +8,7 @@
 (require 'niwa-collaboration-invitation)
 (require 'niwa-collaboration-transport)
 (require 'niwa-claude-code)
+(require 'niwa-subscription-usage-provider)
 
 (defconst niwa-host-account-test--secret "sk-test-secret-0123456789")
 
@@ -224,6 +225,35 @@ each proves its invitation's own owner token, never the host link's."
                   :provider "OpenAI"))
     (should-not sent)
     (should (niwa-collaboration-host-account-key-stored-p backend))))
+
+(niwa-deftest niwa-collaboration-host-account-handle/usage
+  (:doc "sends plain quota readings to the proven owner only, once every backend answered" :quiet t)
+  (niwa-host-account-test--with-room
+    (let* ((codex (gptel-make-openai-oauth "Codex"))
+           (claude (niwa-claude-code-register))
+           callbacks)
+      (setq gptel--known-backends (list (cons "Codex" codex) (cons "Claude Code" claude)))
+      (cl-letf (((symbol-function 'niwa-subscription-usage-provider-readings)
+                 (lambda (backend callback) (push (cons backend callback) callbacks) #'ignore)))
+        ;; A guest, a missing token and a wrong token get nothing, not even a fetch.
+        (niwa-collaboration-host-account-handle room 2 (list :t "account-usage" :ownerToken credential))
+        (niwa-collaboration-host-account-handle room 1 (list :t "account-usage"))
+        (niwa-collaboration-host-account-handle
+         room 1 (list :t "account-usage" :ownerToken (niwa-collaboration--base64url "other")))
+        (should-not (or sent callbacks))
+        (handle :t "account-usage")
+        (should (= 2 (length callbacks)))
+        (funcall (cdr (assq codex callbacks))
+                 (list (list :quota "Codex" :window "5 hours" :used-percent 42
+                             :resets "2026-12-14T15:00:00+0100"))
+                 nil)
+        (should-not sent)
+        (funcall (cdr (assq claude callbacks)) nil "Claude usage inspection failed"))
+      (should (equal '(1) (mapcar #'car sent)))
+      (should (equal '((:name "Codex" :readings [(:quota "Codex" :window "5 hours" :usedPercent 42
+                                                  :resets "2026-12-14T15:00:00+0100")])
+                       (:name "Claude Code" :error "Claude usage inspection failed"))
+                     (append (plist-get (last-frame "account-usage") :providers) nil))))))
 
 (niwa-deftest niwa-auth-sign-out/claude
   (:doc "runs Claude's logout asynchronously and reports its outcome" :quiet t)

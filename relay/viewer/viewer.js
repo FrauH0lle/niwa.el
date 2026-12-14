@@ -85,7 +85,7 @@
   let transport = null;
 
   const OWNER_FRAMES = ['connections-refresh', 'connection-action', 'account-refresh', 'account-action',
-                        'model-defaults-action', 'github-onboarding'];
+                        'account-usage', 'model-defaults-action', 'github-onboarding'];
   function send(frame) {
     if (OWNER_FRAMES.includes(frame.t) && credentials?.ownerToken) {
       frame = {...frame, ownerToken: base64urlEncode(credentials.ownerToken)};
@@ -420,7 +420,7 @@
   // lobby: where each lives, the frame its host pushes and its replies.
   const githubBox = el('div', 'lobby-panel');
   const panels = [
-    ['niwaHostAccountView', 'host-account', 'host', 'account', 'account-action'],
+    ['niwaHostAccountView', 'host-account', 'host', 'account', 'account-action', 'account-usage'],
     ['niwaModelDefaultsView', 'host-model-defaults', 'host', 'model-defaults', 'model-defaults-action'],
     ['niwaPublicationView', 'lobby-publications', 'lobby', 'publication-list', 'publication', 'publication-decision'],
     ['niwaGithubView', githubBox, 'connections', null, 'github-onboarding'],

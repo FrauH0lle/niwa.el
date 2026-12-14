@@ -8,8 +8,10 @@
 ;; `niwa-user-dir' and reach each backend through its `key' slot; neither
 ;; keys, login codes nor tokens appear in frames to other peers, logs or
 ;; errors.  The host room calls `niwa-collaboration-host-account-handle' for
-;; "account-refresh" and "account-action" frames and
-;; `niwa-collaboration-host-account-send' on an owner's hello.
+;; "account-refresh", "account-usage" and "account-action" frames and
+;; `niwa-collaboration-host-account-send' on an owner's hello.  "account-usage"
+;; answers with the plain subscription quota readings the Emacs usage reader
+;; already provides, for that owner only.
 
 ;;; Code:
 
@@ -37,6 +39,13 @@
 ;; `niwa-utilities'
 (declare-function niwa--read-data-file "niwa-utilities" (path))
 (declare-function niwa--write-private-data-file "niwa-utilities" (path value))
+
+;; `niwa-subscription-usage-provider'
+(declare-function niwa-subscription-usage-provider-backends "niwa-subscription-usage-provider" ())
+(declare-function niwa-subscription-usage-provider-model "niwa-subscription-usage-provider"
+                  (backend current session-model))
+(declare-function niwa-subscription-usage-provider-readings "niwa-subscription-usage-provider"
+                  (backend callback))
 
 ;; `niwa-collaboration-transport'
 (declare-function niwa-collaboration--transport-open-p "niwa-collaboration-transport" (transport))
@@ -178,6 +187,43 @@ own link carries: ROOM's for the host link, an invitation's for its co-owner."
 ;;
 ;;; Actions
 
+(defun niwa-collaboration-host-account--usage (room peer)
+  "Send PEER in ROOM the plain quota readings of every subscription backend.
+Each entry carries the backend name and its readings or a short error; the
+provider's readings have no account, plan, credit or credential field."
+  (require 'niwa-subscription-usage-provider)
+  (let* ((backends (mapcar #'car (niwa-subscription-usage-provider-backends)))
+         (entries (make-vector (length backends) nil))
+         (pending (length backends))
+         (slot 0))
+    (cl-flet ((done () (niwa-collaboration--send-guarded
+                        room peer (list :t "account-usage" :providers entries))))
+      (if (zerop pending)
+          (done)
+        (dolist (backend backends)
+          (let ((slot slot)
+                (backend backend)
+                (gptel-model (niwa-subscription-usage-provider-model backend nil nil)))
+            (niwa-subscription-usage-provider-readings
+             backend
+             (lambda (readings error)
+               (aset entries slot
+                     (append (list :name (gptel-backend-name backend))
+                             (if error
+                                 (list :error (truncate-string-to-width
+                                               (if (stringp error) error "Usage unavailable")
+                                               200 nil nil "…"))
+                               (list :readings
+                                     (vconcat
+                                      (mapcar (lambda (reading)
+                                                (list :quota (plist-get reading :quota)
+                                                      :window (plist-get reading :window)
+                                                      :usedPercent (plist-get reading :used-percent)
+                                                      :resets (plist-get reading :resets)))
+                                              readings))))))
+               (when (zerop (cl-decf pending)) (done)))))
+          (cl-incf slot))))))
+
 (defun niwa-collaboration-host-account--perform (frame)
   "Apply FRAME's closed account action.  Signal `user-error' to refuse it."
   (let* ((action (plist-get frame :action))
@@ -212,20 +258,22 @@ own link carries: ROOM's for the host link, an invitation's for its co-owner."
 Only an owner link that proves its token and holds host authority may act."
   (when (niwa-collaboration-host-account-authorized-p room peer frame)
     (cl-pushnew room niwa-collaboration-host-account--rooms)
-    (if (equal (plist-get frame :t) "account-refresh")
-        (niwa-collaboration-host-account-send room peer)
-      (when-let* ((req (plist-get frame :reqId))
-                  ((niwa-collaboration--request-id-p req)))
-        (let ((failure
-               ;; Never report the underlying error: it could quote the frame.
-               (condition-case err
-                   (progn (niwa-collaboration-host-account--perform frame) nil)
-                 (user-error (error-message-string err))
-                 (error "The account change failed"))))
-          (niwa-collaboration--send-guarded
-           room peer (append (list :t "account-action" :reqId req)
-                             (if failure (list :ok :json-false :message failure) (list :ok t))))
-          (niwa-collaboration-host-account--broadcast))))))
+    (pcase (plist-get frame :t)
+      ("account-refresh" (niwa-collaboration-host-account-send room peer))
+      ("account-usage" (niwa-collaboration-host-account--usage room peer))
+      (_
+       (when-let* ((req (plist-get frame :reqId))
+                   ((niwa-collaboration--request-id-p req)))
+         (let ((failure
+                ;; Never report the underlying error: it could quote the frame.
+                (condition-case err
+                    (progn (niwa-collaboration-host-account--perform frame) nil)
+                  (user-error (error-message-string err))
+                  (error "The account change failed"))))
+           (niwa-collaboration--send-guarded
+            room peer (append (list :t "account-action" :reqId req)
+                              (if failure (list :ok :json-false :message failure) (list :ok t))))
+           (niwa-collaboration-host-account--broadcast)))))))
 
 (provide 'niwa-collaboration-host-account)
 ;;; niwa-collaboration-host-account.el ends here

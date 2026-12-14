@@ -828,6 +828,13 @@ administration. Use the host owner path for connection setup and browser
 publication decisions. `M-x niwa-collaboration-host-stop` stops the host
 page without promoting workspace owners or erasing enrollment.
 
+The Account panel also shows subscription quotas to host owners: per Codex
+OAuth or Claude Code backend, each window's used percentage and reset time,
+read by the host's Emacs with the reader behind `SubscriptionUsage`. Opening
+the panel and its **Refresh** button each start one read; nothing polls. The
+frame carries no account, plan, credit or credential field, and goes to
+host-authority owners only.
+
 ## The lobby
 
 A lobby is a room bound to a workspace instead of a session: one bookmarkable

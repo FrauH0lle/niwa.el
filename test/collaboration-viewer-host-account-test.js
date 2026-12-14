@@ -101,7 +101,7 @@ const providers = [
   const row = name => find(container, node => node.dataset.provider === name)[0];
   byText(row('OpenAI'), 'Save key').dispatch('click');
   assert.match(textOf(row('OpenAI')), /Paste an API key first/);
-  assert.equal(sent.length, 0);
+  assert.deepEqual(sent.map(frame => frame.t), ['account-usage'], 'opening only asks for quotas');
   const key = find(row('OpenAI'), node => node.tagName === 'input')[0];
   assert.equal(key.type, 'password');
   assert.equal(key.autocomplete, 'off');
@@ -156,4 +156,37 @@ const providers = [
     assert.match(textOf(container), /Not connected to the host/);
     console.log('viewer host account passed');
   });
+}
+
+// Opening the panel asks for quota readings; the host's answer shows one
+// compact bar per window, Refresh asks again, and a host error shows as text.
+{
+  const {container, view, sent} = build();
+  const soon = new Date(Date.now() + 125 * 60000).toISOString();
+  view.frame({t: 'account', configured: true, providers});
+  assert.equal(sent.length, 0, 'nothing is asked while the panel is closed');
+  byText(container, 'Model account').dispatch('click');
+  assert.deepEqual(sent, [{t: 'account-usage'}]);
+  assert.ok(byText(container, 'Updating…').disabled, 'one request at a time');
+  view.reply({t: 'account-usage', providers: [
+    {name: 'Codex', readings: [{quota: 'Codex', window: '5 hours', usedPercent: 42, resets: soon},
+                               {quota: 'Codex', window: '7 days', usedPercent: 95, resets: null}]},
+    {name: 'Claude Code', readings: [{quota: 'Weekly · Sonnet', window: '7 days', usedPercent: 7,
+                                      resets: '3pm (Europe/Zurich)'}]},
+    {name: 'Broken', error: 'Codex login is required.'}, null]});
+  const bars = find(container, node => node.tagName === 'progress');
+  assert.deepEqual(bars.map(bar => [bar.max, bar.value]), [[100, 42], [100, 95], [100, 7]]);
+  const text = textOf(container);
+  assert.match(text, /5 hours.*42% used.*resets in 2h \d+m/);
+  assert.ok(!/Codex · /.test(text), 'a window does not repeat its backend name');
+  assert.match(text, /Weekly · Sonnet · 7 days.*7% used.*resets 3pm \(Europe\/Zurich\)/);
+  assert.match(text, /Broken.*Codex login is required\./);
+  assert.equal(find(container, node => /quota-high/.test(node.className)).length, 1, 'only 95% is flagged');
+  byText(container, 'Refresh').dispatch('click');
+  assert.deepEqual(sent.at(-1), {t: 'account-usage'});
+  assert.equal(sent.length, 2);
+  assert.match(textOf(container), /5 hours/, 'the last readings stay while updating');
+  view.reply({t: 'account-usage', providers: 'garbage'});
+  assert.equal(find(container, node => node.tagName === 'progress').length, 0);
+  assert.ok(!/Subscription usage/.test(textOf(container)), 'no backend, no section');
 }

@@ -5,7 +5,9 @@
   // The host lobby's Account control.  The host sends one "account" frame
   // per change and answers each action with "account-action"; keys, login
   // codes and tokens go only to the host, are cleared from their fields once
-  // sent, and are never stored here or echoed back.
+  // sent, and are never stored here or echoed back.  Opening the panel, and
+  // its Refresh button, ask the host for "account-usage": plain quota
+  // readings per subscription backend, read live by the host's Emacs.
   function create({container, send, notice = () => {}}) {
     const el = (tag, className, text) => {
       const node = document.createElement(tag);
@@ -16,6 +18,7 @@
     let state = null;
     let open = false;
     let sequence = 0;
+    let usage = null;            // {providers, loading}: the last quota readings
     const pending = new Map();   // request id -> provider id
     const errors = new Map();    // provider id -> last refusal
     const drafts = new Map();    // "provider:field" -> unsent text
@@ -139,6 +142,65 @@
       return box;
     }
 
+    function loadUsage() {
+      usage = {providers: usage?.providers || [], loading: true};
+      Promise.resolve(send({t: 'account-usage'})).then(sent => {
+        if (sent !== false || !usage?.loading) return;
+        usage = {providers: usage.providers, loading: false, failed: true};
+        render();
+      });
+    }
+
+    // An ISO time reads as time left; a provider's own wording stays as sent.
+    function resetText(resets) {
+      if (typeof resets !== 'string' || !resets) return {text: ''};
+      const when = Date.parse(resets.replace(/([+-]\d\d)(\d\d)$/, '$1:$2'));
+      if (Number.isNaN(when)) return {text: `resets ${resets}`};
+      const minutes = Math.max(0, Math.round((when - Date.now()) / 60000));
+      const [days, hours] = [Math.floor(minutes / 1440), Math.floor(minutes / 60) % 24];
+      const left = days ? `${days}d ${hours}h` : hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
+      return {text: `resets in ${left}`, title: new Date(when).toLocaleString()};
+    }
+
+    function renderReading(reading, backend) {
+      const used = typeof reading.usedPercent === 'number' ? Math.min(100, Math.max(0, reading.usedPercent)) : null;
+      // The backend heading already says "Codex"; its own window need not repeat it.
+      const quota = String(reading.quota).toLowerCase() === backend.toLowerCase() ? '' : reading.quota;
+      const label = [quota, reading.window].filter(part => typeof part === 'string' && part).join(' · ');
+      const reset = resetText(reading.resets);
+      const row = el('div', used !== null && used >= 90 ? 'quota-row quota-high' : 'quota-row');
+      const resetNode = el('span', 'quota-reset', reset.text);
+      if (reset.title) resetNode.title = reset.title;
+      row.append(el('span', 'quota-label', label || 'Quota'),
+                 el('span', 'quota-pct', used !== null ? `${Math.round(used)}% used` : 'No reading'));
+      if (used !== null) {
+        const bar = el('progress', 'quota-bar');
+        bar.max = 100; bar.value = used;
+        bar.setAttribute('aria-label', label || 'Quota');
+        row.append(bar);
+      } else {
+        row.append(el('span', 'quota-bar'));
+      }
+      row.append(resetNode);
+      return row;
+    }
+
+    function renderUsage() {
+      if (!usage || (!usage.providers.length && !usage.loading && !usage.failed)) return null;
+      const box = el('div', 'host-account-usage');
+      const head = el('div', 'quota-head');
+      head.append(el('strong', '', 'Subscription usage'));
+      button(head, usage.loading ? 'Updating…' : 'Refresh', 'btn quiet', loadUsage, usage.loading);
+      box.append(head);
+      if (usage.failed) box.append(el('p', 'panel-note host-account-error', 'Not connected to the host. Try again.'));
+      usage.providers.forEach(provider => {
+        box.append(el('p', 'panel-note quota-backend', provider.name));
+        if (typeof provider.error === 'string') box.append(el('p', 'panel-note host-account-error', provider.error));
+        else (provider.readings || []).forEach(reading => box.append(renderReading(reading, provider.name)));
+      });
+      return box;
+    }
+
     function render() {
       const focused = document.activeElement?.dataset?.draft;
       fields = new Map();
@@ -147,7 +209,7 @@
                        state.configured ? 'Model account' : 'Sign in to a model provider');
       toggle.type = 'button';
       toggle.setAttribute('aria-expanded', String(open));
-      toggle.addEventListener('click', () => { open = !open; render(); });
+      toggle.addEventListener('click', () => { open = !open; if (open) loadUsage(); render(); });
       const parts = [toggle];
       if (open) {
         const panel = el('div', 'host-account-panel');
@@ -157,6 +219,8 @@
           panel.append(el('p', 'panel-note', 'No sign-in providers are configured on this host.'));
         }
         state.providers.forEach(provider => panel.append(renderProvider(provider)));
+        const quota = renderUsage();
+        if (quota) panel.append(quota);
         parts.push(panel);
       }
       container.replaceChildren(...parts);
@@ -172,6 +236,12 @@
         render();
       },
       reply(answer) {
+        if (answer?.t === 'account-usage') {
+          usage = {providers: Array.isArray(answer.providers) ? answer.providers.filter(
+            provider => provider && typeof provider.name === 'string') : [], loading: false};
+          render();
+          return;
+        }
         const id = pending.get(answer?.reqId);
         if (id === undefined) return;
         pending.delete(answer.reqId);
