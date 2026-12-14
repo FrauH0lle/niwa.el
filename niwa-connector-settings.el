@@ -994,8 +994,9 @@ once it runs, whichever panel or command asked; others just change the flag."
                           (niwa-connections--lifecycle
                            workspace connection (not enabled) rev
                            (lambda (result)
+                             ;; The renewal may finish after the user moved on: refresh in place only.
                              (if (eq t (plist-get result :ok))
-                                 (niwa-connections workspace)
+                                 (niwa-connections--render workspace)
                                (message "%s" (plist-get result :message)))))))
     (insert "  ")
     (insert-text-button
@@ -1020,26 +1021,34 @@ once it runs, whichever panel or command asked; others just change the flag."
                             (niwa-connections workspace))))
     (insert "\n")))
 
+(defun niwa-connections--render (workspace)
+  "Redraw the Connections list of WORKSPACE in its buffer, if it is still live.
+Neither starts connections nor shows the buffer."
+  (when-let* ((buffer (get-buffer "*niwa connections*")))
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t) (point (point)))
+        (erase-buffer)
+        (special-mode)
+        (insert (format "Connections: %s\n\nInstalled connectors: %s\n" (niwa-workspace-name workspace)
+                        (or (and-let* ((names (niwa-connector-list))) (string-join names ", ")) "none")))
+        (insert-text-button "Add connection" 'action (lambda (_) (niwa-connections--add workspace)))
+        (insert "  ")
+        (insert-text-button "Refresh" 'action (lambda (_) (niwa-connections workspace)))
+        (insert "\n")
+        (dolist (connection (niwa-connections--names workspace))
+          (condition-case err (niwa-connections--row workspace connection)
+            (error (insert (format "\n%s: %s\n" connection (niwa-connector-redact (error-message-string err)))))))
+        (goto-char (min point (point-max)))))))
+
 ;;;###autoload
 (defun niwa-connections (workspace)
   "List installed connectors and connections for WORKSPACE."
   (interactive (list (niwa-workspace-current)))
   (niwa-connections-activate-workspace workspace)
-  (with-current-buffer (get-buffer-create "*niwa connections*")
-    (let ((inhibit-read-only t))
-      (erase-buffer)
-      (special-mode)
-      (insert (format "Connections: %s\n\nInstalled connectors: %s\n" (niwa-workspace-name workspace)
-                      (or (and-let* ((names (niwa-connector-list))) (string-join names ", ")) "none")))
-      (insert-text-button "Add connection" 'action (lambda (_) (niwa-connections--add workspace)))
-      (insert "  ")
-      (insert-text-button "Refresh" 'action (lambda (_) (niwa-connections workspace)))
-      (insert "\n")
-      (dolist (connection (niwa-connections--names workspace))
-        (condition-case err (niwa-connections--row workspace connection)
-          (error (insert (format "\n%s: %s\n" connection (niwa-connector-redact (error-message-string err)))))))
-      (goto-char (point-min)))
-    (pop-to-buffer (current-buffer))))
+  (get-buffer-create "*niwa connections*")
+  (niwa-connections--render workspace)
+  (with-current-buffer "*niwa connections*" (goto-char (point-min)))
+  (pop-to-buffer "*niwa connections*"))
 
 (provide 'niwa-connector-settings)
 ;;; niwa-connector-settings.el ends here

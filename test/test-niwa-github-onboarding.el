@@ -579,6 +579,33 @@ workspace's replies."
       (should (gethash (niwa-github-onboarding--key workspace 400) niwa-github-onboarding--timers))
       (ignore rev))))
 
+(ert-deftest niwa-github-onboarding-delayed-emacs-resume-refreshes-in-place ()
+  (niwa-github-test--with-installed-connection :paused
+    (let ((other (generate-new-buffer " *niwa-other*")) held)
+      (unwind-protect
+          (save-window-excursion
+            (cl-letf (((symbol-function 'niwa-github-onboarding--run)
+                       (lambda (request callback) (push request requests) (setq held callback))))
+              (niwa-connections workspace)
+              (let ((list (get-buffer "*niwa connections*")))
+                (with-current-buffer list
+                  (goto-char (point-min))
+                  (search-forward "Resume")
+                  (push-button (1- (point))))
+                (should (equal (mapcar (lambda (r) (plist-get r :op)) requests) '("renew")))
+                ;; The renewal is slow; the user moves on to another buffer.
+                (switch-to-buffer other)
+                (funcall held '(:ok t))
+                ;; Finishing neither takes the window back nor renews a second time.
+                (should (eq (window-buffer (selected-window)) other))
+                (should (equal (mapcar (lambda (r) (plist-get r :op)) requests) '("renew")))
+                (should (eq t (niwa-github-test--enabled workspace "github-400")))
+                (with-current-buffer list
+                  (should (string-match-p "Pause" (buffer-string)))
+                  (should-not (string-match-p "Resume" (buffer-string)))))))
+        (kill-buffer other)
+        (when-let* ((list (get-buffer "*niwa connections*"))) (kill-buffer list))))))
+
 (ert-deftest niwa-github-onboarding-rejected-resume-arms-no-renewal ()
   (niwa-github-test--with-installed-connection :paused
     ;; The connection belongs to an older binding: the renewal works, but enabling is refused.
