@@ -14,18 +14,25 @@ instance. Ask your administrator for a replacement if it leaks.
 2. **Sign in.** Choose **Sign in** (later **Account**) and follow the steps for
    your model provider. The account serves the whole instance, including
    background tasks, so it spends that account's quota. Enter keys here, never
-   in chat.
-3. **Open Personal.** It is your first workspace. **New workspace** adds
-   another; new workspaces are private to you.
-4. **Connect GitHub.** In the workspace's GitHub panel choose **Connect
-   GitHub**, enter the shown code on github.com, install the Niwa GitHub App on
-   your test repository and pick it. Niwa shows the GitHub user and repository
-   it verified. Then **Check out repository** and **Start watching**. GitHub
-   access is read-only, and only you can start work.
-5. **Try the example.** **Copy example**, open a new issue in that repository
+   in chat. If that leaves exactly one usable provider and the current default
+   cannot serve, Niwa makes that provider the default.
+3. **Check Models.** The **Models** section below Account shows what each role
+   uses. Under **All roles**, the provider you signed in to should be listed
+   and usable. With more than one provider, or if a role reports that it needs
+   setup, choose **All roles**, then a provider and model, then **Apply**. A
+   provider with an API key field and no stored key is marked unusable.
+4. **Make a workspace for the repository.** **New workspace** creates a fresh
+   one that is private to you; use it for the repository instead of Personal,
+   your first workspace, so the checkout and its tasks stay together.
+5. **Connect GitHub.** Open the workspace's **Connections** tab. In its GitHub
+   panel choose **Connect GitHub**, enter the shown code on github.com, install
+   the Niwa GitHub App on your test repository and pick it. Niwa shows the
+   GitHub user and repository it verified. Then **Check out repository** and
+   **Start watching**. GitHub access is read-only, and only you can start work.
+6. **Try the example.** **Copy example**, open a new issue in that repository
    and paste it. It names the bot and asks where the version is defined and for
    one test, privately and without edits. Nothing is posted to GitHub.
-6. **Find the answer.** A task appears in the workspace list, marked **Needs
+7. **Find the answer.** A task appears in the workspace list, marked **Needs
    you** if it is waiting for you. Open it for the issue, progress and answer,
    which stay in Niwa and not on GitHub. Later comments on that issue reach the
    same task without another mention.

@@ -14,10 +14,9 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   invitations, owner sign-in, GitHub App onboarding, reviewed replies and
   draft PRs, and the browser guide ([Getting started in the
   browser](browser-start.md)) were built and tested with local fixtures and
-  offline Podman hosts (2026-12-14). Still to do: give the shared GitHub App
-  Issues write permission, then on a disposable host run the guide end to end
-  with real sign-in, a real App installation on the playground repository, a
-  reviewed reply, a draft PR and an inline review. Check it on a real iPhone
+  offline Podman hosts (2026-12-14). Still to do: on a disposable host run the
+  guide end to end with real sign-in, a real App installation on the playground
+  repository, a reviewed reply, a draft PR and an inline review. Check it on a real iPhone
   in Safari. Only then invite the colleague, with GitLab after GitHub. The
   AI can read the GitHub App key and tokens until micro-VMs land (see [provider
   setup](workspace-providers.md)).
