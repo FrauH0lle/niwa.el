@@ -33,6 +33,7 @@ const frame = {
   ],
   providers: [
     {backend: 'Claude Code', available: true, models: [{id: 'opus', efforts: ['low', 'high']}]},
+    {backend: 'ACP', available: false, reason: 'Run M-x niwa-claude-code-install-adapter to install it', models: []},
     {backend: 'Codex', available: false, reason: 'Not signed in',
      models: [{id: 'gpt-6.2-sol', efforts: ['high']}]},
   ],
@@ -56,6 +57,8 @@ const frame = {
   assert.match(text, /New launches are blocked: Provider Codex:x is not allowed/);
   assert.match(text, /may use: Claude Code:opus/);
   assert.match(text, /Codex \(Not signed in\)/, 'a signed-out provider is shown');
+  assert.match(text, /ACP \(needs setup on the host\)/, 'Emacs-only instructions stay off the browser');
+  assert.equal(text.includes('M-x'), false);
 
   const task = roleRow(container, 'Delegated tasks');
   const provider = control(task, 'Provider');

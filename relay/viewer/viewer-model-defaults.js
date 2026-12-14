@@ -81,12 +81,15 @@
       parent.append(node);
     }
 
+    // A browser owner cannot run M-x or set a variable: say the host needs setup.
+    const hostSetup = reason => /M-x|`[\w-]+'/.test(reason) ? 'needs setup on the host' : reason;
+
     function launchLine(row) {
       const launch = row.launch;
       if (!launch) return null;
       const effort = launch.effort ? ` (${launch.effort})` : '';
       return el('p', 'sheet-note', launch.blocked
-        ? `New launches are blocked: ${launch.blocked}`
+        ? `New launches are blocked: ${hostSetup(launch.blocked)}`
         : `A new launch would use ${launch.provider}${effort}.`);
     }
 
@@ -96,14 +99,18 @@
       section.append(el('p', 'lobby-meta', row.effective
         ? `${row.effective}${row.explain ? ` · ${row.explain}` : ''}`
         : 'No provider is configured.'));
-      if (row.available === false && row.reason) section.append(el('p', 'sheet-note', row.reason));
+      if (row.available === false && row.reason) {
+        const note = el('p', 'sheet-note', hostSetup(row.reason));
+        note.title = row.reason;
+        section.append(note);
+      }
       const launch = launchLine(row);
       if (launch) section.append(launch);
       if (errors.has(row.role)) section.append(el('p', 'sheet-note', errors.get(row.role)));
 
       const chosen = draft(row);
       const providers = state.providers.map(entry => [
-        entry.backend, entry.available === false ? `${entry.backend} (${entry.reason || 'unavailable'})` : entry.backend,
+        entry.backend, entry.available === false ? `${entry.backend} (${hostSetup(entry.reason || 'unavailable')})` : entry.backend,
         entry.available === false]);
       select(section, 'Provider', providers, chosen.backend, backend => {
         const saved = remembered(row, backend);

@@ -426,7 +426,7 @@
     ['niwaGithubView', githubBox, 'connections', null, 'github-onboarding'],
   ].map(([api, container, where, pushed, ...replies]) => ({where, pushed, replies, view: window[api]?.create({
     container: typeof container === 'string' ? document.getElementById(container) : container,
-    send, notice: flashNotice})})).filter(panel => panel.view);
+    send, notice: flashNotice, confirm: options => hostView.ask(options)})})).filter(panel => panel.view);
   const refreshPanels = where => panels.forEach(panel => panel.where === where && panel.view.refresh());
   function panelFrame(frame) {
     const panel = panels.find(panel => panel.pushed === frame.t || panel.replies.includes(frame.t));

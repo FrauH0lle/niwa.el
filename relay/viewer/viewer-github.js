@@ -73,7 +73,7 @@
   }
 
   /* The owner's panel: one step at a time, text only. */
-  function createView({container, send, notice = () => {}, doc = document, clipboard = globalThis.navigator?.clipboard}) {
+  function createView({container, send, confirm, notice = () => {}, doc = document, clipboard = globalThis.navigator?.clipboard}) {
     const client = create({send});
     let status = null;
     let review = null;
@@ -118,19 +118,22 @@
       const step = status ? client.nextStep(status) : 'loading';
       container.hidden = step === 'unavailable';
       const body = [el('h3', 'GitHub')];
+      let disconnect = '';
       const line = text => body.push(el('p', text));
       if (code) {
-        line('Open GitHub and enter this code. Your code is not a password; Niwa never sees your GitHub login.');
-        body.push(el('p', code.userCode, {class: 'github-code'}), link('Open github.com/login/device', code.uri),
-                  link('Install the Niwa GitHub App on a repository', code.installUrl),
-                  button('Cancel', async () => { cancelled = true; }, true));
+        const step = (label, href) => { const p = el('p'); p.append(link(label, href)); body.push(p); };
+        step('First time? Install the Niwa GitHub App on one repository.', code.installUrl);
+        step('Open github.com/login/device and enter this code:', code.uri);
+        body.push(el('p', code.userCode, {class: 'github-code'}));
+        line('This page continues by itself once GitHub confirms. The code is not a password; Niwa never sees your GitHub login.');
+        body.push(button('Cancel', async () => { cancelled = true; }, true));
       } else if (review) {
         const {disclosure, changes, digest} = review;
         line(disclosure || 'Review what this connection may do.');
         for (const change of changes || []) line(`${change.label}: ${change.from} → ${change.to}`);
         body.push(button('Accept and start watching', () => watch(digest)), button('Cancel', reload, true));
       } else if (step === 'connect') {
-        line('Connect one repository so Niwa can answer your GitHub mentions. Access is read-only.');
+        line('Connect one repository so that mentioning the Niwa bot in an issue starts a task in this workspace. Access is read-only.');
         body.push(button('Connect GitHub', connect));
       } else if (step === 'choose') {
         const {user, choices, installUrl} = status.verified;
@@ -148,12 +151,12 @@
         }
       } else if (step === 'clone') {
         line(`Connected to ${status.binding.repository} as ${status.binding.user}. No code is checked out yet.`);
-        body.push(button('Check out repository', async () => { await client.clone(); await reload(); }),
-                  button('Disconnect', async () => { await client.disconnect(); await reload(); }, true));
+        body.push(button('Check out repository', async () => { await client.clone(); await reload(); }));
+        disconnect = status.binding.repository;
       } else if (step === 'watch' || step === 'watching') {
         const {repository, bot} = status.binding;
         line(step === 'watching'
-          ? `Watching ${repository}. Only you can start work: mention ${bot} at the start of an issue or comment.`
+          ? `Watching ${repository}. Only you can start work: begin an issue or comment with @${bot}.`
           : `Checked out ${repository}. Not watching yet.`);
         const renewal = status.renewal;
         if (renewal && renewal.ok === false) {
@@ -162,7 +165,7 @@
         if (step === 'watching') {
           // The example names the actual bot, so what she copies is what the connector will accept.
           const example = `@${bot} Find where the version is defined and suggest one test. Report privately in Niwa. Do not edit files.`;
-          line('Try it: open a new issue in this repository with this text. The answer appears in a task here in Niwa, not as a GitHub comment.');
+          line('Try it: open a new issue in this repository with this text. The answer appears under Sessions → Tasks in this workspace, marked “Needs you” if it has a question. Nothing is posted to GitHub.');
           body.push(el('pre', example, {class: 'github-example', style: 'white-space:pre-wrap;overflow-wrap:anywhere'}),
                     button('Copy example', async () => {
                       try { await clipboard.writeText(example); message = 'Copied. Paste it into a new issue.'; }
@@ -170,13 +173,21 @@
                     }, true));
         }
         if (step === 'watch') body.push(button('Start watching', () => watch()));
-        body.push(button('Disconnect', async () => {
+        disconnect = repository;
+      }
+      if (message) body.push(el('p', message, {role: 'status'}));
+      if (disconnect) {
+        // Last and on its own line, so a tap meant for the primary button cannot undo the setup.
+        const own = el('p');
+        own.append(button('Disconnect', async () => {
+          if (!await confirm({title: `Disconnect ${disconnect}?`, label: 'Disconnect', danger: true,
+                              text: `Niwa stops watching ${disconnect}. You can connect it again afterwards.`})) return;
           const reply = await client.disconnect();
           message = reply.remains || '';
           await reload();
         }, true));
+        body.push(own);
       }
-      if (message) body.push(el('p', message, {role: 'status'}));
       container.append(...body);
     }
 

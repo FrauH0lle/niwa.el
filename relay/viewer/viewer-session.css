@@ -380,6 +380,8 @@ body[data-lobby] :is(.skip-link, #filter, #history, #transcript, #empty-state,
 .host-note { white-space: pre-line; }
 .lobby-panel { margin-bottom: 1rem; }
 .lobby-panel:empty { display: none; }
+.lobby-panel > .btn, .lobby-panel > a { margin: 0 8px 8px 0; }
+.github-code { font: 600 1.5rem ui-monospace, monospace; letter-spacing: .1em; }
 /* A self-rendering panel's heading, and a sheet's exact text under review. */
 .lobby-heading { margin: 0 0 .25rem; font-size: 1rem; }
 .sheet-pre {

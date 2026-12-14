@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const context = {window: {}};
+const context = {window: {}, setTimeout};
 vm.runInNewContext(fs.readFileSync('relay/viewer/viewer-github.js', 'utf8'), context);
 
 (async () => {
@@ -99,6 +99,9 @@ async function viewSmokeTest() {
         status.watching = true;
       }
     }
+    if (frame.action === 'begin') Object.assign(reply, {userCode: 'ABCD-1234', interval: 0.001,
+      verificationUri: 'https://github.com/login/device', installUrl: 'https://github.com/apps/niwa'});
+    if (frame.action === 'poll') reply.status = 'pending';
     if (frame.action === 'disconnect') {
       status.binding = null;
       status.watching = false;
@@ -107,10 +110,19 @@ async function viewSmokeTest() {
     setImmediate(() => view.reply({...reply, ...status}));
     return true;
   };
-  view = context.window.niwaGithubView.create({container, send: answer, notice() {}, doc, clipboard});
+  const asked = [];
+  let confirmed = false;
+  const confirm = async options => { asked.push(options); return confirmed; };
+  view = context.window.niwaGithubView.create({container, send: answer, confirm, notice() {}, doc, clipboard});
   await view.refresh();
-  assert.match(container.textContent, /Connect one repository/);
+  assert.match(container.textContent, /Connect one repository so that mentioning the Niwa bot in an issue starts a task in this workspace/);
   assert.ok(container.find('Connect GitHub'));
+  // The code step: install first, then the code page and the code, then what happens next; Cancel last.
+  const connecting = container.find('Connect GitHub').listeners.click();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.match(container.textContent, /First time\? Install the Niwa GitHub App on one repository\.[\s\S]*Open github\.com\/login\/device and enter this code:[\s\S]*ABCD-1234[\s\S]*This page continues by itself once GitHub confirms\. The code is not a password/);
+  await container.find('Cancel').listeners.click();
+  await connecting;
   status.binding = {repository: 'acme/widget', user: 'tester', bot: 'garden[bot]', checkout: {status: 'ready'}};
   await view.refresh();
   assert.match(container.textContent, /Not watching yet/);
@@ -119,16 +131,25 @@ async function viewSmokeTest() {
   assert.equal(status.watching, undefined);
   await container.find('Accept and start watching').listeners.click();
   assert.equal(status.watching, true);
-  assert.match(container.textContent, /mention garden\[bot\]/);
+  assert.match(container.textContent, /begin an issue or comment with @garden\[bot\]/);
   // The example copies the actual bot's mention and says where the private result appears.
   const example = '@garden[bot] Find where the version is defined and suggest one test. Report privately in Niwa. Do not edit files.';
   assert.match(container.textContent, new RegExp(example.replace(/[[\]]/g, '\\$&')));
-  assert.match(container.textContent, /task here in Niwa, not as a GitHub comment/);
+  assert.match(container.textContent, /under Sessions → Tasks in this workspace, marked “Needs you”[\s\S]*Nothing is posted to GitHub/);
   await container.find('Copy example').listeners.click();
   assert.deepEqual(copied, [example]);
   assert.match(container.textContent, /Copied/);
   assert.equal(container.textContent.includes('token'), false);
   assert.equal(sent.every(frame => frame.t === 'github-onboarding'), true);
+  // Disconnect asks first, through the viewer's confirmation helper; declining changes nothing.
+  const sentBefore = sent.length;
+  await container.find('Disconnect').listeners.click();
+  assert.equal(asked.length, 1);
+  assert.match(asked[0].title, /Disconnect acme\/widget\?/);
+  assert.equal(asked[0].danger, true);
+  assert.equal(sent.length, sentBefore, 'declining sends no disconnect');
+  assert.ok(status.binding);
+  confirmed = true;
   await container.find('Disconnect').listeners.click();
   assert.match(container.textContent, /Watching is paused\. The checkout, tasks and history stay/);
   assert.ok(container.find('Connect GitHub'));

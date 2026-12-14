@@ -118,7 +118,7 @@ function openButton(nodes, index) {
   const rows = nodes['lobby-list'].children.map(row => textOf(row.children[0]));
   assert.equal(rows.length, 3);
   assert.match(rows[0], /design2m ago · sharedSketch the lobby/);
-  assert.match(rows[1], /notes2h ago · open in Emacs/);
+  assert.match(rows[1], /notes2h ago · active on host/);
   assert.match(rows[2], /^old$/);
   assert.equal(nodes['lobby-empty'].hidden, true);
   assert.equal(nodes['lobby-omitted'].hidden, true);
@@ -459,9 +459,9 @@ console.log('viewer lobby controller passed');
     {id: 't1', name: 'Fix it', kind: 'task', origin: 'Inbox · github', updated: 1},
   ]});
   const rows = nodes['lobby-list'].children;
-  assert.match(textOf(rows[0]), /Workspace ·/);
+  assert.match(textOf(rows[0]), /^Workspace chat/);
   assert.match(textOf(rows[0]), /Not started yet/);
   assert.doesNotMatch(textOf(rows[0]), /Rename|Delete/);
-  assert.match(textOf(rows[2]), /from Inbox · github/);
+  assert.match(textOf(rows[2]), /via github/);
   assert.match(textOf(rows[2]), /Delete/);
 }

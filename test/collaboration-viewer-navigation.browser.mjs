@@ -419,7 +419,7 @@ test('a refused task open leaves keyboard focus on the task so the owner can ret
       }});
     await page.goto(lobbyRoom.link);
     const task = page.getByRole('button', {name: 'Open Task · Fix parsing', exact: true});
-    await page.getByRole('button', {name: 'Open Workspace · proj', exact: true}).focus();
+    await page.getByRole('button', {name: 'Open Workspace chat', exact: true}).focus();
     await page.keyboard.press('Tab'); // Workspace row's More actions
     await page.keyboard.press('Tab');
     const hasFocus = () => task.evaluate(node => node === document.activeElement && node.matches(':focus-visible'));

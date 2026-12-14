@@ -137,7 +137,7 @@ const row = (nodes, index) => nodes['host-list'].children[index];
 
     // Unsharing says who still reaches the workspace afterwards.
     labelled(row(nodes, 1), 'Unshare MalReBay').dispatch('click');
-    assert.match(textOf(sheet()), /Its files and sessions stay\.\nAfterwards:\nHost invitations: Anna \(owner\)\.\nDirect invitations: Reviewers \(full\)\./);
+    assert.match(textOf(sheet()), /Its files and sessions stay\.\nWho can still open it:\nHost invitations: Anna \(owner\)\.\nDirect invitations: Reviewers \(full\)\./);
     assert.match(textOf(sheet()), /Links handed out for it or its sessions directly are separate and keep working\./);
     assert.doesNotMatch(textOf(sheet()), /Peter/);
     await answer('ok');
@@ -229,7 +229,7 @@ const row = (nodes, index) => nodes['host-list'].children[index];
     assert.equal(label.value, '');
     const fresh = all(invite, node => node.className === 'host-fresh')[0];
     assert.equal(fresh.hidden, false);
-    assert.match(textOf(fresh), /“Field team” \(full\) is ready\. Copy it before you close this/);
+    assert.match(textOf(fresh), /“Field team” \(full\) is ready\. Copy the link now, or later with Copy link on its row\./);
     assert.equal(all(fresh, node => node.copies)[0].copies, 'https://relay.example/#inv.key');
     const qr = labelled(fresh, 'Show a QR code for Field team');
     const code = all(fresh, node => node.className === 'invite-qr-code')[0];

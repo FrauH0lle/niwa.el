@@ -54,13 +54,25 @@
       renderDialog();
     }
 
+    // Open at the heading, not at the focused action at the end of a long sheet:
+    // the disclosure and destination are read before Enter can approve.
+    function present(form) {
+      dialog.replaceChildren(form);
+      if (dialog.open) return;
+      const heading = form.children[0];  // the h2 both reviews open with
+      heading.tabIndex = -1;
+      dialog.showModal();
+      heading.focus();
+      dialog.scrollTop = 0;
+    }
+
     // A reply draft: the exact text, where it goes and that it will be public.
     function renderReply(form, v, actions) {
       form.append(el('h2', '', `Public reply: ${v.title || v.threadId || ''}`), el('p', 'sheet-note', v.disclosure));
-      section(form, 'Status', v.status, false);
+      section(form, 'Status', v.status === 'draft-only' ? 'waiting for your approval' : v.status, false);
       if (v.status === 'unknown') form.append(el('p', 'sheet-note',
         'Posting could not be confirmed. Check the thread before trying again.'));
-      section(form, 'Destination', `${v.connection}, thread ${v.threadId}`);
+      section(form, 'Destination', `${(v.threadId || '').replace(/^(\w+):/, '$1 #')} via ${v.connection}`);
       section(form, 'Exact text to post', v.text);
       if (review.error) {
         const error = el('p', 'sheet-note', review.error);
@@ -98,8 +110,7 @@
         renderReply(form, v, actions);
         button(actions, 'Close', 'btn quiet', () => dialog.close());
         form.append(actions);
-        dialog.replaceChildren(form);
-        if (!dialog.open) dialog.showModal();
+        present(form);
         return;
       }
       form.append(el('h2', '', `${v.expectedRemoteHead ? 'Draft PR update' : 'Draft pull request'}: ${v.title || ''}`),
@@ -107,7 +118,13 @@
       section(form, 'Status', v.reason ? `${v.status} (${v.reason})` : v.status, false);
       if (v.status === 'unknown') form.append(el('p', 'sheet-note',
         'Publication could not be confirmed. Check the remote branch and pull requests before trying again.'));
-      if (v.receipt) section(form, 'Receipt', v.receipt.url || v.receipt.threadId || v.receipt.remoteId);
+      if (/^https:\/\//.test(v.receipt?.url)) {
+        const link = el('a', '', v.receipt.url);
+        link.href = v.receipt.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        form.append(el('h3', '', 'Receipt'), link);
+      } else if (v.receipt) section(form, 'Receipt', v.receipt.url || v.receipt.threadId || v.receipt.remoteId);
       if (v.followUpFailed) form.append(el('p', 'sheet-note', 'Published, but review comments are not reaching the task.'));
       section(form, 'Destination',
               `${v.repository}, branch ${v.branch} (${v.expectedRemoteHead
@@ -119,7 +136,7 @@
       section(form, 'Tests, as reported by the session for this exact commit (Niwa did not run or verify them)', v.tests);
       if (!v.expectedRemoteHead) section(form, 'Title', v.title, false);
       section(form, v.expectedRemoteHead ? 'Update notes (not posted)' : 'Description', v.body);
-      section(form, `Diff (sha256 ${v.diffSha})`, v.diff);
+      section(form, `Diff (sha256 ${(v.diffSha || '').slice(0, 12)})`, v.diff);
       if (review.error) {
         const error = el('p', 'sheet-note', review.error);
         error.setAttribute('role', 'alert');
@@ -136,8 +153,7 @@
       }
       button(actions, 'Close', 'btn quiet', () => dialog.close());
       form.append(actions);
-      dialog.replaceChildren(form);
-      if (!dialog.open) dialog.showModal();
+      present(form);
     }
 
     function renderList() {

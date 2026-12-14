@@ -101,7 +101,9 @@ allows reviewed replies only, so the staged reply is a draft."
         (should (equal "Fixed in the draft PR." (plist-get (plist-get frame :view) :text)))
         (should (equal (list connection "issue:1")
                        (list (plist-get (plist-get frame :view) :connection) (plist-get (plist-get frame :view) :threadId))))
-        (should (equal niwa-workspace-inbox-disclosure (plist-get (plist-get frame :view) :disclosure)))
+        (should (string-match-p "\\`Approving posts the text below as a comment on this thread\\."
+                                (plist-get (plist-get frame :view) :disclosure)))
+        (should-not (string-match-p "live Lisp" (plist-get (plist-get frame :view) :disclosure)))
         (should (equal hash (plist-get (plist-get frame :view) :hash))))
       (let ((items (plist-get (last "publication-list") :items)))
         (setq sent nil)

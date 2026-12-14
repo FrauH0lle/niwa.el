@@ -95,7 +95,9 @@ Fail closed while the invitation module is unavailable."
     (list :id (plist-get send :id) :kind "reply" :status (symbol-name (plist-get send :status))
           :connection connection :threadId (plist-get send :thread-id) :text (plist-get send :text)
           :reason (and (plist-get send :reason) (format "%s" (plist-get send :reason)))
-          :disclosure niwa-workspace-inbox-disclosure :hash (niwa-workspace-outbox-review-hash send)
+          :disclosure (concat "Approving posts the text below as a comment on this thread. Everyone who can read "
+                              "the thread can see it. Rejecting posts nothing.")
+          :hash (niwa-workspace-outbox-review-hash send)
           :canPost (niwa-collaboration-publication--flag (niwa-workspace-outbox-adapter workspace connection))
           :open (niwa-collaboration-publication--flag (eq 'draft-only (plist-get send :status))))))
 

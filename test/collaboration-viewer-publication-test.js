@@ -57,7 +57,7 @@ const exact = {id: 'p1', status: 'pending', title: 'Add version', repository: 'o
   view.reply({t: 'publication', ok: true, canDecide: true, view: exact});
   const text = textOf(body);
   for (const needle of ['DRAFT', 'owner/repo', 'new branch', 'bbbbbbb add version', 'hello.py', 'unittest OK',
-                        'Niwa did not run or verify', 'Adds VERSION.', exact.diff, exact.diffSha]) {
+                        'Niwa did not run or verify', 'Adds VERSION.', exact.diff, `sha256 ${exact.diffSha.slice(0, 12)})`]) {
     assert.ok(text.includes(needle), needle);
   }
   assert.equal(find(body, node => node.tagName === 'img').length, 0);
@@ -119,6 +119,7 @@ const exact = {id: 'p1', status: 'pending', title: 'Add version', repository: 'o
   view.reply({t: 'publication', ok: true, view: {...exact, open: false, status: 'published',
     receipt: {url: 'https://example.invalid/pr/2'}}});
   assert.match(textOf(body), /https:\/\/example.invalid\/pr\/2/);
+  assert.equal(find(body, node => node.tagName === 'a')[0].href, 'https://example.invalid/pr/2', 'the receipt is a link');
 }
 
 // A reply cannot dismiss another review or carry a pending decision across reconnects.
@@ -140,19 +141,26 @@ const exact = {id: 'p1', status: 'pending', title: 'Add version', repository: 'o
 
 // A public reply draft shows its exact text, destination and warning; approval carries the hash.
 {
-  const reply = {id: 'send:1', kind: 'reply', status: 'draft-only', connection: 'github', threadId: 'issue:1',
+  const reply = {id: 'send:1', kind: 'reply', status: 'draft-only', connection: 'github', threadId: 'issue:12',
     title: 'Fixed in the draft PR.', text: 'Fixed in the draft PR. <b>x</b>', hash: 'rh-1', open: true, canPost: true,
     disclosure: 'Approving posts this text PUBLICLY.'};
   const {container, body, view, sent, notices} = build();
   view.frame({items: [item, {id: 'send:1', kind: 'reply', status: 'draft-only', connection: 'github',
-    threadId: 'issue:1', title: reply.title, open: true}]});
+    threadId: 'issue:12', title: reply.title, open: true}]});
   assert.match(textOf(container), /Drafts awaiting review/);
-  assert.match(textOf(container), /Public reply · github · issue:1 · draft-only/);
+  assert.match(textOf(container), /Public reply · github · issue:12 · draft-only/);
   byText(container, 'Review draft reply').dispatch('click');
   assert.deepEqual(sent.at(-1), {t: 'publication-view', id: 'send:1'});
   view.reply({t: 'publication', ok: true, canDecide: true, view: reply});
+  const dialog = find(body, node => node.tagName === 'dialog')[0];
+  const heading = find(dialog, node => node.tagName === 'h2')[0];
+  assert.equal(heading.focused, true, 'the sheet opens at its heading, not at an action');
+  assert.equal(heading.tabIndex, -1);
+  assert.equal(dialog.scrollTop, 0);
+  assert.match(textOf(body), /waiting for your approval/);
+  assert.match(textOf(body), /issue #12 via github/);
   const text = textOf(body);
-  for (const needle of ['PUBLICLY', 'github, thread issue:1', reply.text]) assert.ok(text.includes(needle), needle);
+  for (const needle of ['PUBLICLY', 'issue #12 via github', reply.text]) assert.ok(text.includes(needle), needle);
   assert.equal(find(body, node => node.tagName === 'b').length, 0);
   const sentBefore = sent.length;
   byText(body, 'Close').dispatch('click');

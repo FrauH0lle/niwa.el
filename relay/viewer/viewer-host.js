@@ -162,14 +162,14 @@
     async function share(row, node) {
       const name = row.name || 'Untitled';
       const text = `Everyone holding a host invitation can open ${name} at the invitation’s own level, `
-        + `and so can every host invitation made later.\n${audience(row, true)}\n${TOOLS}`;
+        + `and so can every host invitation made later.\nWho gets access now:\n${audience(row, true)}\n${TOOLS}`;
       if (await ask({title: `Share ${name} with host guests?`, text, label: 'Share'})) act(row, 'share', node);
     }
 
     async function unshare(row, node) {
       const name = row.name || 'Untitled';
       const text = 'Host guests lose this workspace and their tabs close. Host owners keep access. '
-        + `Its files and sessions stay.\nAfterwards:\n${audience(row, false)}\n`
+        + `Its files and sessions stay.\nWho can still open it:\n${audience(row, false)}\n`
         + 'Links handed out for it or its sessions directly are separate and keep working.';
       if (await ask({title: `Unshare ${name}?`, text, label: 'Unshare'})) act(row, 'unshare', node);
     }
@@ -200,7 +200,7 @@
     async function createWorkspace() {
       const name = await ask({
         title: 'New workspace', label: 'Create',
-        text: 'A new workspace starts unshared. Only host owners see it until you share it or invite someone.',
+        text: 'A workspace is a project folder on the host with its own sessions, files and tasks. A new one starts unshared. Only host owners see it until you share it or invite someone.',
         input: {label: 'Workspace name'}});
       if (name) request({t: 'workspace-action', action: 'create', name}, newButton);
     }
@@ -317,7 +317,7 @@
         });
         show.setAttribute('aria-pressed', 'false');
         fresh.replaceChildren(
-          el('p', 'sheet-note', `“${text}” (${chosen}) is ready. Copy it before you close this; Copy link on its row shows it again.`),
+          el('p', 'sheet-note', `“${text}” (${chosen}) is ready. Copy the link now, or later with Copy link on its row.`),
           copyButton('Copy link', link), ...(qr ? [show, figure] : []));
         fresh.hidden = false;
       };
@@ -467,7 +467,7 @@
     newButton.addEventListener('click', createWorkspace);
     refresh.addEventListener('click', () => send({t: 'host-refresh'}));
 
-    return Object.freeze({show, result, workspaceSharing, openInvitations, disconnected,
+    return Object.freeze({show, result, workspaceSharing, openInvitations, disconnected, ask,
                           active: () => active, name: () => listing.name});
   }
 

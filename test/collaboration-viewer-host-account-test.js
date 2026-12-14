@@ -51,12 +51,12 @@ const providers = [
   view.frame({t: 'account', configured: false, provprovider: 0});
   assert.equal(container.children.length, 0, 'a malformed frame shows nothing');
   view.frame({t: 'account', configured: false, providers});
-  assert.equal(textOf(container), 'Sign in');
-  byText(container, 'Sign in').dispatch('click');
+  assert.equal(textOf(container), 'Sign in to a model provider');
+  byText(container, 'Sign in to a model provider').dispatch('click');
   assert.match(textOf(container), /used across your Niwa instance, including background tasks/);
   assert.match(textOf(container), /Codex[\s\S]*Claude Code[\s\S]*OpenAI/);
   view.frame({t: 'account', configured: true, providers});
-  assert.ok(byText(container, 'Account'), 'a configured host offers Account');
+  assert.ok(byText(container, 'Model account'), 'a configured host offers Model account');
 }
 
 // Codex shows its device code and a https page; Claude takes the pasted code,
@@ -64,7 +64,7 @@ const providers = [
 {
   const {container, view, sent} = build();
   view.frame({t: 'account', configured: false, providers});
-  byText(container, 'Sign in').dispatch('click');
+  byText(container, 'Sign in to a model provider').dispatch('click');
   const row = name => find(container, node => node.dataset.provider === name)[0];
   byText(row('Codex'), 'Sign in').dispatch('click');
   assert.deepEqual(sent.at(-1), {t: 'account-action', reqId: 1, action: 'login', provider: 'Codex'});
@@ -97,7 +97,7 @@ const providers = [
   const {container, view, sent, notices} = build();
   const secret = 'sk-test-secret-0123456789';
   view.frame({t: 'account', configured: false, providers});
-  byText(container, 'Sign in').dispatch('click');
+  byText(container, 'Sign in to a model provider').dispatch('click');
   const row = name => find(container, node => node.dataset.provider === name)[0];
   byText(row('OpenAI'), 'Save key').dispatch('click');
   assert.match(textOf(row('OpenAI')), /Paste an API key first/);
@@ -150,7 +150,7 @@ const providers = [
   load('relay/viewer/viewer-host-account.js', {window, document, console, Promise});
   const offline = window.niwaHostAccountView.create({container, send: () => false});
   offline.frame({t: 'account', configured: false, providers});
-  byText(container, 'Sign in').dispatch('click');
+  byText(container, 'Sign in to a model provider').dispatch('click');
   byText(find(container, node => node.dataset.provider === 'Codex')[0], 'Sign in').dispatch('click');
   Promise.resolve().then(() => Promise.resolve()).then(() => {
     assert.match(textOf(container), /Not connected to the host/);

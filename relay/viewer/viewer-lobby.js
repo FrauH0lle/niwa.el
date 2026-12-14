@@ -200,13 +200,13 @@
       const item = el('li', 'lobby-row');
       const main = el('div', 'lobby-main');
       const name = row.name || 'Untitled';
-      const label = state.owner && row.kind === 'workspace' ? `Workspace · ${state.project || 'project'}`
+      const label = state.owner && row.kind === 'workspace' ? 'Workspace chat'
         : state.owner && row.kind === 'task' ? `Task · ${name}` : name;
       main.append(el('span', 'lobby-name', label));
       const meta = [age(row.updated)];
-      if (typeof row.origin === 'string') meta.push(`from ${row.origin}`);
+      if (typeof row.origin === 'string') meta.push(row.origin.startsWith('Inbox · ') ? `via ${row.origin.slice(8)}` : `from ${row.origin}`);
       if (row.shared === true) meta.push('shared');
-      else if (row.live === true) meta.push('open in Emacs');
+      else if (row.live === true) meta.push('active on host');
       if (here.get(row.id)) meta.push(`${here.get(row.id)} here`);
       // One line on a phone, the wake-up after the meta; grid rows when wider.
       const facts = el('span', 'lobby-facts');

@@ -143,7 +143,8 @@
       const focused = document.activeElement?.dataset?.draft;
       fields = new Map();
       if (!state) { container.replaceChildren(); return; }
-      const toggle = el('button', state.configured ? 'btn quiet' : 'btn', state.configured ? 'Account' : 'Sign in');
+      const toggle = el('button', state.configured ? 'btn quiet' : 'btn',
+                       state.configured ? 'Model account' : 'Sign in to a model provider');
       toggle.type = 'button';
       toggle.setAttribute('aria-expanded', String(open));
       toggle.addEventListener('click', () => { open = !open; render(); });
