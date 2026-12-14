@@ -248,12 +248,13 @@ each proves its invitation's own owner token, never the host link's."
                              :resets "2026-12-14T15:00:00+0100"))
                  nil)
         (should-not sent)
-        (funcall (cdr (assq claude callbacks)) nil "Claude usage inspection failed"))
+        (funcall (cdr (assq claude callbacks)) nil "Codex login is required. Run M-x gptel-openai-oauth-login and refresh."))
       (should (equal '(1) (mapcar #'car sent)))
       (should (equal '((:name "Codex" :readings [(:quota "Codex" :window "5 hours" :usedPercent 42
                                                   :resets "2026-12-14T15:00:00+0100")])
-                       (:name "Claude Code" :error "Claude usage inspection failed"))
-                     (append (plist-get (last-frame "account-usage") :providers) nil))))))
+                       (:name "Claude Code" :error "Sign in again under Account, then refresh."))
+                     (append (plist-get (last-frame "account-usage") :providers) nil)))
+      (should (eql 7 (plist-get (last-frame "account-usage") :reqId))))))
 
 (niwa-deftest niwa-auth-sign-out/claude
   (:doc "runs Claude's logout asynchronously and reports its outcome" :quiet t)

@@ -187,8 +187,9 @@ own link carries: ROOM's for the host link, an invitation's for its co-owner."
 ;;
 ;;; Actions
 
-(defun niwa-collaboration-host-account--usage (room peer)
+(defun niwa-collaboration-host-account--usage (room peer req)
   "Send PEER in ROOM the plain quota readings of every subscription backend.
+REQ, the browser's request id or nil, is echoed so it can drop stale answers.
 Each entry carries the backend name and its readings or a short error; the
 provider's readings have no account, plan, credit or credential field."
   (require 'niwa-subscription-usage-provider)
@@ -197,7 +198,9 @@ provider's readings have no account, plan, credit or credential field."
          (pending (length backends))
          (slot 0))
     (cl-flet ((done () (niwa-collaboration--send-guarded
-                        room peer (list :t "account-usage" :providers entries))))
+                        room peer (append (list :t "account-usage")
+                                          (and req (list :reqId req))
+                                          (list :providers entries)))))
       (if (zerop pending)
           (done)
         (dolist (backend backends)
@@ -210,9 +213,12 @@ provider's readings have no account, plan, credit or credential field."
                (aset entries slot
                      (append (list :name (gptel-backend-name backend))
                              (if error
-                                 (list :error (truncate-string-to-width
-                                               (if (stringp error) error "Usage unavailable")
-                                               200 nil nil "…"))
+                                 (list :error
+                                       (cond ((not (stringp error)) "Usage unavailable")
+                                             ;; Emacs commands mean nothing to a browser user.
+                                             ((string-search "M-x" error)
+                                              "Sign in again under Account, then refresh.")
+                                             (t (truncate-string-to-width error 200 nil nil "…"))))
                                (list :readings
                                      (vconcat
                                       (mapcar (lambda (reading)
@@ -260,7 +266,10 @@ Only an owner link that proves its token and holds host authority may act."
     (cl-pushnew room niwa-collaboration-host-account--rooms)
     (pcase (plist-get frame :t)
       ("account-refresh" (niwa-collaboration-host-account-send room peer))
-      ("account-usage" (niwa-collaboration-host-account--usage room peer))
+      ("account-usage"
+       (niwa-collaboration-host-account--usage
+        room peer (let ((req (plist-get frame :reqId)))
+                    (and (niwa-collaboration--request-id-p req) req))))
       (_
        (when-let* ((req (plist-get frame :reqId))
                    ((niwa-collaboration--request-id-p req)))

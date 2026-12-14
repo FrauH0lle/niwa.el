@@ -19,6 +19,7 @@
     let open = false;
     let sequence = 0;
     let usage = null;            // {providers, loading}: the last quota readings
+    let usageRequest = 0;        // id of the newest quota request; older answers are stale
     const pending = new Map();   // request id -> provider id
     const errors = new Map();    // provider id -> last refusal
     const drafts = new Map();    // "provider:field" -> unsent text
@@ -143,9 +144,11 @@
     }
 
     function loadUsage() {
+      const request = ++usageRequest;
       usage = {providers: usage?.providers || [], loading: true};
-      Promise.resolve(send({t: 'account-usage'})).then(sent => {
-        if (sent !== false || !usage?.loading) return;
+      render();
+      Promise.resolve(send({t: 'account-usage', reqId: request})).then(sent => {
+        if (sent !== false || request !== usageRequest) return;
         usage = {providers: usage.providers, loading: false, failed: true};
         render();
       });
@@ -237,6 +240,7 @@
       },
       reply(answer) {
         if (answer?.t === 'account-usage') {
+          if (answer.reqId !== usageRequest) return;
           usage = {providers: Array.isArray(answer.providers) ? answer.providers.filter(
             provider => provider && typeof provider.name === 'string') : [], loading: false};
           render();

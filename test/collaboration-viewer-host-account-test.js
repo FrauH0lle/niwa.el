@@ -166,9 +166,9 @@ const providers = [
   view.frame({t: 'account', configured: true, providers});
   assert.equal(sent.length, 0, 'nothing is asked while the panel is closed');
   byText(container, 'Model account').dispatch('click');
-  assert.deepEqual(sent, [{t: 'account-usage'}]);
+  assert.deepEqual(sent, [{t: 'account-usage', reqId: 1}]);
   assert.ok(byText(container, 'Updating…').disabled, 'one request at a time');
-  view.reply({t: 'account-usage', providers: [
+  view.reply({t: 'account-usage', reqId: 1, providers: [
     {name: 'Codex', readings: [{quota: 'Codex', window: '5 hours', usedPercent: 42, resets: soon},
                                {quota: 'Codex', window: '7 days', usedPercent: 95, resets: null}]},
     {name: 'Claude Code', readings: [{quota: 'Weekly · Sonnet', window: '7 days', usedPercent: 7,
@@ -183,10 +183,19 @@ const providers = [
   assert.match(text, /Broken.*Codex login is required\./);
   assert.equal(find(container, node => /quota-high/.test(node.className)).length, 1, 'only 95% is flagged');
   byText(container, 'Refresh').dispatch('click');
-  assert.deepEqual(sent.at(-1), {t: 'account-usage'});
+  assert.deepEqual(sent.at(-1), {t: 'account-usage', reqId: 2});
   assert.equal(sent.length, 2);
+  assert.ok(byText(container, 'Updating…').disabled, 'Refresh shows its loading state at once');
   assert.match(textOf(container), /5 hours/, 'the last readings stay while updating');
-  view.reply({t: 'account-usage', providers: 'garbage'});
+  // Closing and reopening asks again; the older answers are stale and dropped.
+  byText(container, 'Model account').dispatch('click');
+  byText(container, 'Model account').dispatch('click');
+  assert.equal(sent.at(-1).reqId, 3);
+  view.reply({t: 'account-usage', reqId: 2, providers: [{name: 'Old', readings: []}]});
+  view.reply({t: 'account-usage', providers: [{name: 'Unnumbered', readings: []}]});
+  assert.ok(!/Old|Unnumbered/.test(textOf(container)), 'a stale answer is ignored');
+  assert.ok(byText(container, 'Updating…'), 'still waiting for the newest');
+  view.reply({t: 'account-usage', reqId: 3, providers: 'garbage'});
   assert.equal(find(container, node => node.tagName === 'progress').length, 0);
   assert.ok(!/Subscription usage/.test(textOf(container)), 'no backend, no section');
 }

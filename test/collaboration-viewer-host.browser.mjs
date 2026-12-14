@@ -154,8 +154,9 @@ test('a phone host page: a row opens its workspace; sharing and deleting ask in 
     // Opening the account panel asks the owner-only host for quota readings,
     // which show as compact bars that fit the phone.
     await page.locator('#host-account').getByRole('button', {name: 'Sign in'}).tap();
-    assert.equal(typeof (await seen(page, 'account-usage')).ownerToken, 'string');
-    await page.push[hostRoom.id]({t: 'account-usage', providers: [
+    const asked = await seen(page, 'account-usage');
+    assert.equal(typeof asked.ownerToken, 'string');
+    await page.push[hostRoom.id]({t: 'account-usage', reqId: asked.reqId, providers: [
       {name: 'Codex', readings: [
         {quota: 'Codex', window: '5 hours', usedPercent: 42, resets: new Date(Date.now() + 125 * 60000).toISOString()},
         {quota: 'Codex', window: '7 days', usedPercent: 93, resets: new Date(Date.now() + 3 * 86400000).toISOString()}]},
