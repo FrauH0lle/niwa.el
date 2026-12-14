@@ -10,6 +10,13 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Inbox
 
+- **From an annotated screenshot to a draft PR/MR.** Give a vision-capable
+  model the actual issue image, not just its URL. Test “move this button here”
+  with an arrow marking the target. Verify the change in a browser on desktop
+  and mobile. Let the owner preview and approve the exact before/after images
+  and reply text before any upload or post. Respect attachment access controls
+  and verify that the screenshots render for the intended audience.
+- rename tools, ApplyPatch -> apply-patch? More Emacsy?
 - **Tool rendering: a pretty header and body for every tool call.** A
   specialist called through live Eval shows as `Eval (niwa-call-tool "WebFetch"
   ...)`; it should read `WebFetch <url>`. Give every tool a readable header
