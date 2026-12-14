@@ -120,6 +120,11 @@
 (declare-function niwa-collaboration-invitation-room-link
                   "niwa-collaboration-invitation" (room guest))
 (autoload 'niwa-collaboration-invitation-room-link "niwa-collaboration-invitation")
+(declare-function niwa-collaboration-invitation-session-bound-p
+                  "niwa-collaboration-invitation" (guest))
+(autoload 'niwa-collaboration-invitation-session-bound-p "niwa-collaboration-invitation")
+(declare-function niwa-collaboration-invitation-session-ended
+                  "niwa-collaboration-invitation" (room))
 
 ;; `niwa-collaboration-presence'
 (declare-function niwa-collaboration-presence-publish
@@ -640,6 +645,13 @@ so revoking the invitation ends it there too."
                           ((plist-get guest :writable) :link-full)
                           (t :link-view)))))
 
+(defun niwa-collaboration--session-bound-p (guest)
+  "Return non-nil when GUEST holds a named grant to this one session.
+Such a guest is told of no lobby, sibling or successor room, and cannot
+open, create or fork another."
+  (and (plist-get guest :invitation)
+       (niwa-collaboration-invitation-session-bound-p guest)))
+
 (defun niwa-collaboration--peer-credentials (room peer)
   "Return (WRITE-TOKEN OWNER-TOKEN INVITATION TIER) PEER must prove in ROOM.
 A peer on an invitation's sub-transport proves that invitation's tokens
@@ -1068,6 +1080,11 @@ request or prompt transaction."
       (condition-case nil
           (niwa-collaboration--transport-stop transport)
         (error nil)))
+    ;; Grants to this share end with it, whatever stopped it.
+    (when (featurep 'niwa-collaboration-invitation)
+      (condition-case nil
+          (niwa-collaboration-invitation-session-ended room)
+        (error nil)))
     ;; The workspace's other rooms and lobby lose this room's guests.
     (unless (eq reason 'emacs-exit)
       (condition-case nil
@@ -1078,7 +1095,8 @@ request or prompt transaction."
   "Tell ROOM's guests that it ends for REASON.
 A room handed off to a successor tells each guest where the work went,
 with the successor's name when it has one and a link at the tier that
-guest already holds; otherwise one broadcast says why the room ended."
+guest already holds; otherwise one broadcast says why the room ended.
+A guest holding a grant to this session alone gets the plain goodbye."
   (let ((transport (plist-get room :transport))
         (guests (plist-get room :guests))
         (successor (plist-get room :successor)))
@@ -1090,10 +1108,12 @@ guest already holds; otherwise one broadcast says why the room ended."
           (maphash (lambda (peer guest)
                      (niwa-collaboration--transport-send
                       transport peer
-                      (list :t "bye" :reason (format "%s" reason)
-                            :name name
-                            :link (niwa-collaboration--guest-link
-                                   successor guest))))
+                      (if (niwa-collaboration--session-bound-p guest)
+                          (list :t "bye" :reason (format "%s" reason))
+                        (list :t "bye" :reason (format "%s" reason)
+                              :name name
+                              :link (niwa-collaboration--guest-link
+                                     successor guest)))))
                    guests))))))
 
 (defun niwa-collaboration--room-name (room)

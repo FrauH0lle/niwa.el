@@ -67,7 +67,8 @@
 (autoload 'niwa-coordination-workspace-chat "niwa-coordination" nil t)
 
 ;; `niwa-collaboration-host'
-(declare-function niwa-collaboration-host-manage "niwa-collaboration-host" (workspace))
+(declare-function niwa-collaboration-host-manage "niwa-collaboration-host" (workspace &optional room))
+(declare-function niwa-collaboration--room-for-buffer "niwa-collaboration" (data-buffer))
 (autoload 'niwa-collaboration-host "niwa-collaboration-host" nil t)
 (autoload 'niwa-collaboration-host-manage "niwa-collaboration-host")
 
@@ -1591,9 +1592,13 @@ nothing to restore."
   (niwa-coordination-workspace-chat (niwa-cockpit-context-workspace (niwa-menu--context))))
 
 (defun niwa-menu--manage-invitations ()
-  "Manage invitations and publication for this workspace."
+  "Manage invitations and publication for this workspace and its live session."
   (interactive)
-  (niwa-collaboration-host-manage (niwa-cockpit-context-workspace (niwa-menu--context))))
+  (let ((context (niwa-menu--context)))
+    (niwa-collaboration-host-manage
+     (niwa-cockpit-context-workspace context)
+     (when-let* ((buffer (and context (niwa-cockpit-context-data-buffer context))))
+       (niwa-collaboration--room-for-buffer buffer)))))
 
 (defun niwa-menu--share-lobby-stop ()
   "Stop this workspace's lobby."

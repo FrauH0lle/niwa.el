@@ -83,6 +83,17 @@ read, upload and remove the project's files
 ([ADR 0122](0122-let-full-links-change-project-files-directly.md)), so it
 carries more standing authority than any single room link.
 
+A named invitation to one session or one shared artifact is a direct grant
+bound to that share's relay room. It follows the share, not the workspace: a
+session grant is held in memory and ends when the session stops, is handed
+on, restarts or is shared again; an artifact grant is stored without an owner
+token and is restored with its share. A grant made for an earlier room never
+reaches a later one. Rotating an artifact's links keeps its named invitations,
+as rotating a lobby's primary links keeps labelled ones; revoking or deleting
+the share ends them. Their connected guests receive one `revoked` and reopen.
+Making rotation end them instead is a one-line change in
+`niwa-collaboration-artifact-room-sharing`.
+
 Shared whiteboards and documents follow the same access lifetime. Their
 accepted content is durable session state and survives the room; ending a
 share revokes browser access, not the host's original. Unsynchronized browser

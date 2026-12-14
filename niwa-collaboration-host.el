@@ -203,32 +203,72 @@ Workspace lobbies are independent.  Revoke invitations to end access."
     (niwa-collaboration-host-start)
     (niwa-collaboration-host-copy-owner)))
 
-(defun niwa-collaboration-host-manage (workspace)
-  "Manage direct invitations and host publication for WORKSPACE."
-  (let* ((lobby (or (niwa-collaboration-lobby--find workspace)
-                    (user-error "Start the workspace lobby first")))
+(defun niwa-collaboration-host--artifact-rooms (workspace)
+  "Return the live artifact rooms of WORKSPACE's shared artifacts."
+  (let ((root (niwa-workspace-root workspace)) rooms)
+    (maphash (lambda (key room) (when (equal (car key) root) (push room rooms)))
+             niwa-collaboration-artifact-room--rooms)
+    rooms))
+
+(defun niwa-collaboration-host--choose-artifact (workspace rooms)
+  "Read one of WORKSPACE's shared artifacts among ROOMS and return its room."
+  (let ((choices (mapcar (lambda (room)
+                           (cons (format "%s (%s)"
+                                         (plist-get (niwa-artifact-store-meta
+                                                     workspace (plist-get room :artifact))
+                                                    :title)
+                                         (plist-get room :artifact))
+                                 room))
+                         rooms)))
+    (cdr (assoc (completing-read "Shared artifact: " choices nil t) choices))))
+
+(defun niwa-collaboration-host-manage (workspace &optional room)
+  "Manage named invitations and host publication for WORKSPACE.
+Invitations to the workspace and host, and publication, need the
+workspace lobby.  ROOM is the live room of the current session, whose
+own invitations are managed here too, as are those of the workspace's
+shared artifacts; neither needs a lobby."
+  (let* ((lobby (niwa-collaboration-lobby--find workspace))
+         (session (and (plist-get room :session) room))
+         (artifacts (niwa-collaboration-host--artifact-rooms workspace))
          (root (niwa-workspace-root workspace))
-         (published (niwa-collaboration-host-published-p workspace))
-         (actions (append '("Invite to workspace")
-                          (when niwa-collaboration-host--room
-                            (list "Invite to host" (if published "Unshare" "Share with host guests")))))
-         (existing (append (niwa-collaboration-invitation-list :scope 'workspace :root root)
-                           (and niwa-collaboration-host--room
-                                (niwa-collaboration-invitation-list :scope 'host)) nil))
+         (published (and lobby (niwa-collaboration-host-published-p workspace)))
+         (actions (append (when lobby '("Invite to workspace"))
+                          (when (and lobby niwa-collaboration-host--room)
+                            (list "Invite to host" (if published "Unshare" "Share with host guests")))
+                          (when session '("Invite to this session"))
+                          (when artifacts '("Invite to a shared artifact"))))
+         (existing (append (when lobby
+                             (append (niwa-collaboration-invitation-list :scope 'workspace :root root) nil))
+                           (and lobby niwa-collaboration-host--room
+                                (append (niwa-collaboration-invitation-list :scope 'host) nil))
+                           (when session (niwa-collaboration-invitation-share-list session))
+                           (mapcan #'niwa-collaboration-invitation-share-list artifacts)))
          (choices (mapcar (lambda (item)
                             (cons (format "%s · %s · %s (%s)" (plist-get item :scope)
                                           (plist-get item :label) (plist-get item :tier)
                                           (substring (plist-get item :id) 0 6))
                                   (plist-get item :id))) existing))
-         (choice (completing-read "Sharing: " (append actions (mapcar #'car choices)) nil t)))
+         (choice (progn
+                   (unless (or actions choices)
+                     (user-error "Share this session or an artifact, or start the workspace lobby first"))
+                   (completing-read "Sharing: " (append actions (mapcar #'car choices)) nil t))))
     (pcase choice
-      ((or "Invite to workspace" "Invite to host")
-       (let* ((host (equal choice "Invite to host"))
+      ((or "Invite to workspace" "Invite to host" "Invite to this session"
+           "Invite to a shared artifact")
+       (let* ((target (pcase choice
+                        ("Invite to host" (list :scope 'host))
+                        ("Invite to workspace" (list :scope 'workspace :root root))
+                        ("Invite to this session" (list :scope 'session :room session))
+                        (_ (list :scope 'artifact :room
+                                 (niwa-collaboration-host--choose-artifact workspace artifacts)))))
+              (artifact (eq 'artifact (plist-get target :scope)))
               (label (read-string "Transferable invitation label: "))
-              (tier (intern (completing-read "Access: " '("view" "full" "owner") nil t)))
-              (grant (niwa-collaboration-invitation-create
-                      :scope (if host 'host 'workspace) :root (unless host root)
-                      :tier tier :label label)))
+              (tier (intern (completing-read
+                             "Access: " (if artifact '("view" "edit") '("view" "full" "owner"))
+                             nil t)))
+              (grant (apply #'niwa-collaboration-invitation-create
+                            :tier (if (eq tier 'edit) 'full tier) :label label target)))
          (kill-new (cdr grant))
          (message "niwa: %s invitation copied" tier)))
       ((or "Share with host guests" "Unshare")
@@ -246,7 +286,7 @@ Workspace lobbies are independent.  Revoke invitations to end access."
              (when (yes-or-no-p (format "End access through %s? " choice))
                (niwa-collaboration-invitation-revoke id))))))
     (niwa-collaboration-host-refresh)
-    (niwa-collaboration-lobby--broadcast-listing lobby)))
+    (when lobby (niwa-collaboration-lobby--broadcast-listing lobby))))
 
 (provide 'niwa-collaboration-host)
 ;;; niwa-collaboration-host.el ends here

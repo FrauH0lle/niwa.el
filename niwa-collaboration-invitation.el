@@ -2,8 +2,9 @@
 
 ;;; Commentary:
 
-;; Owns revocable invitations to the host lobby and to workspace lobbies,
-;; the access derived from them, and the host authority they carry.
+;; Owns revocable invitations to the host lobby, to workspace lobbies, to
+;; one live session and to one shared artifact, the access derived from
+;; them, and the host authority they carry.
 ;;
 ;; Every link to a room carries that room's one sealed key, and the relay
 ;; cannot evict a peer, so a link once handed on cannot be withdrawn from
@@ -17,9 +18,19 @@
 ;; Records persist in `niwa-user-dir'/invitations.eld, readable only by
 ;; this user, before any link to them is returned.  A host or workspace
 ;; lobby attaches its records with their stored credentials, so their
-;; links survive restarts.  A session room gets fresh credentials per
-;; invitation the first time one of its guests opens it, so revoking ends
-;; the sessions it reached as well.
+;; links survive restarts.  A session room reached through such an
+;; invitation gets fresh credentials per invitation the first time one of
+;; its guests opens it, so revoking ends the sessions it reached as well.
+;;
+;; A direct grant to one session or one shared artifact is bound to the
+;; relay room of that share (its `:target') and uses its own credentials.
+;; Session grants live in the cache only and end with the share: its
+;; stop, handoff or restart.  Artifact grants are stored, without an owner
+;; token, and come back with the share; revoking or deleting the share
+;; ends them, rotating its links spares them
+;; (`niwa-collaboration-invitation-attach-artifact').  A grant never
+;; reaches another room, and a session peer holding one manages only that
+;; session's direct grants.
 ;;
 ;; A record's parent is the access it derives from, revoked with it: a
 ;; guest of the host lobby reaching a workspace gets a derived workspace
@@ -52,6 +63,15 @@
                   "niwa-collaboration-guest" (room))
 (autoload 'niwa-collaboration--request-id-p "niwa-collaboration-guest")
 (autoload 'niwa-collaboration--workspace-key "niwa-collaboration-guest")
+(declare-function niwa-collaboration--room-workspace
+                  "niwa-collaboration-guest" (room))
+(autoload 'niwa-collaboration--room-workspace "niwa-collaboration-guest")
+
+;; `niwa-collaboration-artifact-room'
+(declare-function niwa-collaboration-artifact-room--find
+                  "niwa-collaboration-artifact-room" (root id))
+(declare-function niwa-collaboration-artifact-room--meta
+                  "niwa-collaboration-artifact-room" (workspace id))
 
 ;; `niwa-collaboration-host'
 (declare-function niwa-collaboration-host--resolve "niwa-collaboration-host" (id))
@@ -92,6 +112,9 @@
 (defconst niwa-collaboration-invitation--tiers '(view full owner)
   "Invitation tiers, weakest first.")
 
+(defconst niwa-collaboration-invitation--direct-scopes '(session artifact)
+  "Scopes of a grant to one live share, bound to its relay room.")
+
 (defconst niwa-collaboration-invitation--max-label-chars 80
   "Longest label an invitation keeps.")
 
@@ -128,16 +151,26 @@ EVENT is `created' or `revoked'.  RECORD carries raw credentials.")
               (id (plist-get stored :id))
               ((and (stringp id) (string-match-p "\\`i-[A-Za-z0-9_-]\\{8,64\\}\\'" id)))
               (scope (plist-get stored :scope))
-              ((memq scope '(host workspace)))
+              ((memq scope (append '(host workspace)
+                                   niwa-collaboration-invitation--direct-scopes)))
               ((niwa-collaboration-invitation--tier-p (plist-get stored :tier)))
               ((or (eq scope 'host) (stringp (plist-get stored :root))))
+              ((or (not (memq scope niwa-collaboration-invitation--direct-scopes))
+                   (stringp (plist-get stored :target))))
+              ((or (not (eq scope 'artifact)) (stringp (plist-get stored :artifact))))
               (room-id (plist-get stored :room-id))
               ((and (stringp room-id) (string-match-p "\\`[A-Za-z0-9_-]\\{10,64\\}\\'" room-id)))
               (key (niwa-collaboration--base64url-decode (plist-get stored :key)))
               (write-token (niwa-collaboration--base64url-decode (plist-get stored :write-token)))
-              (owner-token (niwa-collaboration--base64url-decode (plist-get stored :owner-token)))
-              ((and (= 32 (length key)) (= 16 (length write-token)) (= 16 (length owner-token)))))
-    (append (list :key key :write-token write-token :owner-token owner-token)
+              ;; Boxed: an artifact grant has none, which must not end the binding.
+              (owner-token (list (niwa-collaboration--base64url-decode
+                                  (plist-get stored :owner-token))))
+              ((and (= 32 (length key)) (= 16 (length write-token))
+                    ;; An artifact has view and edit links, so no owner token.
+                    (if (eq scope 'artifact)
+                        (null (car owner-token))
+                      (= 16 (length (car owner-token)))))))
+    (append (list :key key :write-token write-token :owner-token (car owner-token))
             (cl-loop for (prop value) on stored by #'cddr
                      unless (memq prop '(:key :write-token :owner-token))
                      append (list prop value)))))
@@ -145,6 +178,7 @@ EVENT is `created' or `revoked'.  RECORD carries raw credentials.")
 (defun niwa-collaboration-invitation--encode (record)
   "Return RECORD as stored on disk, credentials in base64url."
   (cl-loop for (prop value) on record by #'cddr
+           unless (and (eq prop :owner-token) (null value))
            append (list prop (if (memq prop '(:key :write-token :owner-token))
                                  (niwa-collaboration--base64url value)
                                value))))
@@ -179,11 +213,14 @@ EVENT is `created' or `revoked'.  RECORD carries raw credentials.")
         records))))
 
 (defun niwa-collaboration-invitation--save (records)
-  "Persist RECORDS as the whole store, readable only by this user."
-  (let ((path (niwa-collaboration-invitation--path)))
-    (if records
+  "Persist RECORDS as the whole store, readable only by this user.
+Session grants stay in the cache: they end with their share."
+  (let ((path (niwa-collaboration-invitation--path))
+        (stored (seq-remove (lambda (record) (eq 'session (plist-get record :scope)))
+                            records)))
+    (if stored
         (niwa--write-private-data-file
-         path (mapcar #'niwa-collaboration-invitation--encode records))
+         path (mapcar #'niwa-collaboration-invitation--encode stored))
       (when (file-exists-p path) (delete-file path)))
     (setq niwa-collaboration-invitation--cache (cons path records))))
 
@@ -313,13 +350,36 @@ follows the workspace's publication."
            (niwa-collaboration-invitation--host-admin-record-p record)
            (niwa-collaboration-invitation--published-p (plist-get record :root)))))
 
-(defun niwa-collaboration-invitation-valid-p (id &optional tier root)
+(defun niwa-collaboration-invitation--direct-p (record)
+  "Return non-nil when RECORD is a grant to one session or artifact."
+  (memq (plist-get record :scope) niwa-collaboration-invitation--direct-scopes))
+
+(defun niwa-collaboration-invitation--target-p (record room)
+  "Return non-nil when direct RECORD was made for ROOM's current share.
+A re-shared session or a rotated artifact has a new relay room, so an
+older grant cannot reach it."
+  (and (stringp (plist-get record :target))
+       (equal (plist-get record :target) (plist-get room :room-id))
+       (if (eq 'artifact (plist-get record :scope))
+           (equal (plist-get record :artifact) (plist-get room :artifact))
+         (and (plist-get room :session) t))))
+
+(defun niwa-collaboration-invitation-session-bound-p (guest)
+  "Return non-nil when GUEST holds a named grant to one session alone.
+Such a guest never learns of, opens or creates another room."
+  (when-let* ((record (niwa-collaboration-invitation--find (plist-get guest :invitation))))
+    (eq 'session (plist-get record :scope))))
+
+(defun niwa-collaboration-invitation-valid-p (id &optional tier root room-id)
   "Return non-nil while invitation ID grants at least TIER, over workspace ROOT.
+A grant to one share also needs ROOM-ID to be that share's relay room.
 For checks made long after admission, such as approving a publication."
   (when-let* ((record (niwa-collaboration-invitation--find id)))
     (and (niwa-collaboration-invitation--admissible-p record)
          (>= (niwa-collaboration-invitation--rank (plist-get record :tier))
              (niwa-collaboration-invitation--rank (or tier 'view)))
+         (or (not (niwa-collaboration-invitation--direct-p record))
+             (equal room-id (plist-get record :target)))
          (or (null root) (eq 'host (plist-get record :scope))
              (equal root (plist-get record :root))))))
 
@@ -337,13 +397,15 @@ For checks made long after admission, such as approving a publication."
 (defun niwa-collaboration-invitation--attach (room record)
   "Return the data of RECORD's sub-transport on ROOM, opening it when needed.
 A lobby or the host room uses RECORD's stored credentials; a session
-room gets fresh ones, which last as long as the room."
+room reached through another record gets fresh ones, which last as long
+as the room.  A direct grant always uses its own."
   (let* ((id (plist-get record :id))
          (transport (or (plist-get room :transport) (error "The room is not connected")))
          (index (niwa-collaboration--transport-sub-index transport :invitation id)))
     (if index
         (cdr (assq index (plist-get transport :subs)))
-      (let* ((credentials (if (plist-get room :session)
+      (let* ((credentials (if (and (plist-get room :session)
+                                   (not (niwa-collaboration-invitation--direct-p record)))
                               (niwa-collaboration-invitation--fresh-credentials)
                             record))
              (mux (niwa-collaboration--transport-multiplex transport))
@@ -402,6 +464,11 @@ Signal `user-error' when ROOM lies outside RECORD's scope."
     (cond
      ((not (niwa-collaboration-invitation--admissible-p record))
       (user-error "This workspace is not shared"))
+     ;; The exact target first: a direct grant never falls back to its root.
+     ((niwa-collaboration-invitation--direct-p record)
+      (if (niwa-collaboration-invitation--target-p record room) record
+        (user-error "This invitation opens only the %s it was made for"
+                    (plist-get record :scope))))
      ((plist-get room :host)
       (if (eq 'host (plist-get record :scope)) record
         (user-error "This invitation does not reach the host")))
@@ -449,9 +516,60 @@ One invitation failing to attach does not keep the others out."
               'global 'niwa (format "Host invitation %s not attached: %s"
                                     (plist-get record :label) (error-message-string err)))))))
 
+(defun niwa-collaboration-invitation--artifact-records (root id)
+  "Return the artifact grants of the artifact ID in the workspace at ROOT."
+  (seq-filter (lambda (record)
+                (and (eq 'artifact (plist-get record :scope))
+                     (equal root (plist-get record :root))
+                     (equal id (plist-get record :artifact))))
+              (niwa-collaboration-invitation--load)))
+
+(defun niwa-collaboration-invitation-attach-artifact (room &optional retarget)
+  "Attach the grants made for artifact ROOM's current share to it.
+With RETARGET, first bind every grant of the artifact to ROOM's relay
+room: a rotation that spares named grants calls this.  A grant bound to
+an older generation stays dormant, so a crash between resetting the
+share and cleaning up cannot revive it."
+  (let* ((root (niwa-workspace-root (plist-get room :workspace)))
+         (mine (niwa-collaboration-invitation--artifact-records
+                root (plist-get room :artifact))))
+    (when (and retarget mine)
+      (niwa-collaboration-invitation--save
+       (mapcar (lambda (record)
+                 (if (memq record mine)
+                     (plist-put (copy-sequence record) :target (plist-get room :room-id))
+                   record))
+               (niwa-collaboration-invitation--load)))
+      (setq mine (niwa-collaboration-invitation--artifact-records
+                  root (plist-get room :artifact))))
+    (dolist (record mine)
+      (when (niwa-collaboration-invitation--target-p record room)
+        (condition-case err
+            (niwa-collaboration-invitation--attach room record)
+          (error (niwa-diagnostic-warning
+                  root 'niwa (format "Invitation %s not attached: %s"
+                                     (plist-get record :label)
+                                     (error-message-string err)))))))))
+
+(defun niwa-collaboration-invitation-forget-artifact (workspace id)
+  "Revoke every named invitation to artifact ID of WORKSPACE.
+Revoking or deleting its share ends them; rotating does not."
+  (dolist (record (niwa-collaboration-invitation--artifact-records
+                   (niwa-workspace-root workspace) id))
+    (niwa-collaboration-invitation-revoke (plist-get record :id))))
+
+(defun niwa-collaboration-invitation-session-ended (room)
+  "Revoke the named invitations to the session share ROOM, which just ended.
+A grant lasts as long as its share: not past a stop, handoff or re-share."
+  (dolist (record (niwa-collaboration-invitation-records 'session))
+    (when (equal (plist-get record :target) (plist-get room :room-id))
+      (niwa-collaboration-invitation-revoke (plist-get record :id)))))
+
 (defun niwa-collaboration-invitation--rooms ()
   "Return every live room an invitation can be attached to."
+  ;; Session rooms, artifact rooms, lobbies and the host room.
   (append (niwa-collaboration--room-list)
+          (hash-table-values niwa-collaboration-artifact-room--rooms)
           (when (boundp 'niwa-collaboration-lobby--lobbies)
             (let (lobbies)
               (maphash (lambda (_root lobby) (push lobby lobbies))
@@ -491,16 +609,25 @@ Their push subscriptions go too, so a revoked browser is not woken."
   (when (fboundp 'niwa-collaboration-host-refresh)
     (ignore-errors (niwa-collaboration-host-refresh))))
 
-(cl-defun niwa-collaboration-invitation-create (&key scope root tier label issuer)
+(cl-defun niwa-collaboration-invitation-create (&key scope root tier label issuer room)
   "Create an invitation and return (ID . LINK), LINK at its TIER.
-SCOPE is `host' or `workspace'; a workspace invitation needs ROOT, a
-workspace or its root directory.  TIER is `view', `full' or `owner'.
+SCOPE is `host', `workspace', `session' or `artifact'; a workspace
+invitation needs ROOT, a workspace or its root directory.  A session or
+artifact invitation needs ROOM, the live room of that share, and is
+bound to its current relay room; an artifact has no `owner' tier.
+TIER is `view', `full' or `owner'.
 ISSUER is the inviting owner's own invitation id, or nil for the host.
 The record is stored before its link is returned, and the room it
 opens is attached at once: a workspace's lobby starts if needed."
-  (unless (memq scope '(host workspace)) (error "Invalid invitation scope: %S" scope))
+  (unless (memq scope (append '(host workspace) niwa-collaboration-invitation--direct-scopes))
+    (error "Invalid invitation scope: %S" scope))
   (unless (niwa-collaboration-invitation--tier-p tier) (error "Invalid invitation tier: %S" tier))
+  (when (and (eq scope 'artifact) (eq tier 'owner))
+    (user-error "An artifact has view and edit invitations, not owner"))
+  (when (and (memq scope niwa-collaboration-invitation--direct-scopes) (null room))
+    (error "A %s invitation needs its live share" scope))
   (let* ((root (cond ((eq scope 'host) nil)
+                     (room (niwa-collaboration-invitation--room-root room))
                      ((niwa-workspace-p root) (niwa-workspace-root root))
                      ((stringp root) (niwa-workspace-root (niwa-workspace-for-directory root)))
                      (t (error "A workspace invitation needs its workspace"))))
@@ -510,18 +637,25 @@ opens is attached at once: a workspace's lobby starts if needed."
                                :scope scope :root root :tier tier
                                :parent nil :issuer issuer
                                :created (truncate (float-time)))
-                         (niwa-collaboration-invitation--fresh-credentials)))
+                         (when (memq scope niwa-collaboration-invitation--direct-scopes)
+                           (list :target (plist-get room :room-id)
+                                 :artifact (plist-get room :artifact)))
+                         (let ((credentials (niwa-collaboration-invitation--fresh-credentials)))
+                           (if (eq scope 'artifact) (plist-put credentials :owner-token nil)
+                             credentials))))
          (link (niwa-collaboration-invitation--tier-link
                 (niwa-collaboration-invitation--links record) tier)))
     (niwa-collaboration-invitation--save
      (append (niwa-collaboration-invitation--load) (list record)))
     (condition-case err
-        (if (eq scope 'host)
-            (when niwa-collaboration-host--room
-              (niwa-collaboration-invitation--attach niwa-collaboration-host--room record))
+        (pcase scope
+          ('host
+           (when niwa-collaboration-host--room
+             (niwa-collaboration-invitation--attach niwa-collaboration-host--room record)))
+          ((or 'session 'artifact) (niwa-collaboration-invitation--attach room record))
           ;; A starting lobby attaches every stored invitation, this one included.
-          (let ((lobby (let ((inhibit-interaction t)) (niwa-collaboration-lobby-start root))))
-            (niwa-collaboration-invitation--attach lobby record)))
+          (_ (let ((lobby (let ((inhibit-interaction t)) (niwa-collaboration-lobby-start root))))
+               (niwa-collaboration-invitation--attach lobby record))))
       (error (niwa-diagnostic-warning
               (or root 'global) 'niwa
               (format "Invitation %s is stored but not reachable yet: %s"
@@ -570,9 +704,10 @@ invitations remain."
         (niwa-collaboration-invitation-revoke (plist-get record :id))))))
 
 (defun niwa-collaboration-invitation-forget-workspace (workspace)
-  "Revoke every invitation to WORKSPACE, for its removal from the host."
+  "Revoke every invitation to WORKSPACE, for its removal from the host.
+That includes its direct grants to a session or an artifact."
   (dolist (record (niwa-collaboration-invitation-records
-                   'workspace (niwa-workspace-root workspace)))
+                   nil (niwa-workspace-root workspace)))
     (niwa-collaboration-invitation-revoke (plist-get record :id))))
 
 (defun niwa-collaboration-invitation-open-workspace (host-room guest workspace)
@@ -611,10 +746,21 @@ reach WORKSPACE: without host administration it must be published."
 
 (cl-defun niwa-collaboration-invitation-list (&key scope root)
   "Return the browser rows of issued invitations of SCOPE and ROOT, as a vector.
-Derived access is not listed: it follows its parent."
+Derived access is not listed: it follows its parent.  Grants to one
+session or artifact belong to that share and are listed there."
   (vconcat (mapcar #'niwa-collaboration-invitation--row
-                   (seq-remove (lambda (record) (plist-get record :parent))
+                   (seq-remove (lambda (record)
+                                 (or (plist-get record :parent)
+                                     (niwa-collaboration-invitation--direct-p record)))
                                (niwa-collaboration-invitation-records scope root)))))
+
+(defun niwa-collaboration-invitation-share-list (room)
+  "Return the rows of the named invitations to share ROOM, a session or artifact."
+  (mapcar #'niwa-collaboration-invitation--row
+          (seq-filter (lambda (record)
+                        (and (niwa-collaboration-invitation--direct-p record)
+                             (niwa-collaboration-invitation--target-p record room)))
+                      (niwa-collaboration-invitation--load))))
 
 (defun niwa-collaboration-invitation-sharing (lobby)
   "Return LOBBY's sharing snapshot for its owners: its direct invitations."
@@ -642,8 +788,102 @@ Only access derived from the host lobby has one, at GUEST's tier."
   "Return the tier symbol the browser string VALUE names, or nil."
   (cdr (assoc value '(("view" . view) ("full" . full) ("owner" . owner)))))
 
+(defun niwa-collaboration-invitation--direct-share (room guest scope frame)
+  "Return (SHARE . RECORDS) that GUEST of ROOM manages for SCOPE grants.
+SHARE is the live session or artifact room, RECORDS its current grants.
+Signal `user-error' unless GUEST is a live owner of that share's
+management: a session peer manages its session, an owner of a workspace
+or a session reached by workspace access manages the store's artifacts,
+and a peer holding a grant to one session manages nothing else."
+  (let ((id (plist-get guest :invitation)))
+    (unless (and (plist-get guest :owner)
+                 (or (null id)
+                     (niwa-collaboration-invitation-valid-p
+                      id 'owner nil (plist-get room :room-id))))
+      (user-error "Only an owner link can manage invitations")))
+  (if (eq scope 'session)
+      (progn
+        (unless (plist-get room :session)
+          (user-error "Open the session to manage its invitations"))
+        (cons room (seq-filter (lambda (record)
+                                 (and (eq 'session (plist-get record :scope))
+                                      (niwa-collaboration-invitation--target-p record room)))
+                               (niwa-collaboration-invitation--load))))
+    (when (niwa-collaboration-invitation-session-bound-p guest)
+      (user-error "This invitation opens only this session"))
+    (require 'niwa-collaboration-artifact-room)
+    (let* ((workspace (niwa-collaboration--room-workspace room))
+           (root (and workspace (niwa-workspace-root workspace)))
+           (id (or (plist-get frame :artifact)
+                   (plist-get (niwa-collaboration-invitation--find (plist-get frame :id))
+                              :artifact))))
+      (unless (and root (stringp id)) (user-error "No such artifact"))
+      (niwa-collaboration-artifact-room--meta workspace id)
+      (let ((share (or (niwa-collaboration-artifact-room--find root id)
+                       (user-error "Share the artifact first"))))
+        (cons share (seq-filter (lambda (record)
+                                  (niwa-collaboration-invitation--target-p record share))
+                                (niwa-collaboration-invitation--artifact-records root id)))))))
+
+(defun niwa-collaboration-invitation--direct-action (room guest frame scope)
+  "Apply GUEST's invitation FRAME in ROOM for a SCOPE grant; return reply fields.
+A grant never exceeds GUEST's own tier.  The rows `list' returns carry no
+link; `copy' and `replace' answer the asking peer alone."
+  (pcase-let* ((`(,share . ,records)
+                (niwa-collaboration-invitation--direct-share room guest scope frame))
+               (action (plist-get frame :action))
+               (record (seq-find (lambda (candidate)
+                                   (equal (plist-get candidate :id) (plist-get frame :id)))
+                                 records)))
+    (pcase action
+      ("list" (list :invitations
+                    (vconcat (mapcar #'niwa-collaboration-invitation--row records))))
+      ("create"
+       (let ((tier (or (niwa-collaboration-invitation--parse-tier (plist-get frame :tier))
+                       (user-error "Choose view, full or owner"))))
+         (when (> (niwa-collaboration-invitation--rank tier)
+                  (niwa-collaboration-invitation--rank
+                   (niwa-collaboration-invitation--guest-tier guest)))
+           (user-error "An invitation cannot grant more than your own access"))
+         (pcase-let ((`(,id . ,link)
+                      (niwa-collaboration-invitation-create
+                       :scope scope :room share :tier tier
+                       :label (niwa-collaboration--guest-text (plist-get frame :label))
+                       :issuer (plist-get guest :invitation))))
+           (list :id id :link link))))
+      ((or "copy" "replace" "revoke")
+       (unless record (user-error "No such invitation"))
+       (pcase action
+         ("copy" (list :link (niwa-collaboration-invitation-link (plist-get record :id))))
+         ("replace"
+          (when (equal (plist-get guest :invitation) (plist-get record :id))
+            (user-error "You are connected through this invitation; another owner can replace it"))
+          (niwa-collaboration-invitation-revoke (plist-get record :id))
+          (pcase-let ((`(,id . ,link)
+                       (niwa-collaboration-invitation-create
+                        :scope scope :room share :tier (plist-get record :tier)
+                        :label (plist-get record :label) :issuer (plist-get record :issuer))))
+            (list :id id :link link)))
+         (_ (niwa-collaboration-invitation-revoke (plist-get record :id)) nil)))
+      (_ (user-error "Unknown invitation action")))))
+
+(defun niwa-collaboration-invitation--direct-scope (frame)
+  "Return the direct scope FRAME's invitation or request names, or nil."
+  (or (when-let* ((record (niwa-collaboration-invitation--find (plist-get frame :id))))
+        (car (memq (plist-get record :scope) niwa-collaboration-invitation--direct-scopes)))
+      (cdr (assoc (plist-get frame :scope) '(("session" . session) ("artifact" . artifact))))))
+
 (defun niwa-collaboration-invitation--action (room guest frame)
   "Apply GUEST's invitation FRAME in ROOM and return the reply fields.
+Signal `user-error' with the refusal the guest is shown.
+A grant to one session or artifact is managed in its own room by a live
+owner; the host room and lobbies manage the rest."
+  (if-let* ((scope (niwa-collaboration-invitation--direct-scope frame)))
+      (niwa-collaboration-invitation--direct-action room guest frame scope)
+    (niwa-collaboration-invitation--lobby-action room guest frame)))
+
+(defun niwa-collaboration-invitation--lobby-action (room guest frame)
+  "Apply GUEST's host or workspace invitation FRAME in ROOM; return reply fields.
 Signal `user-error' with the refusal the guest is shown.
 In the host room, host administration may create and revoke any
 invitation.  In a workspace lobby, an owner creates direct invitations

@@ -819,6 +819,31 @@ workspace exists, its Workspace chat does the setup through ordinary tools:
 cloning the repository and writing `AGENTS.md`. **Copy board…** creates a separately editable drawing in
 the destination, with title and images but no comments or change history.
 
+### Named invitations to one session or artifact
+
+Quick copies in a session's **Invite** sheet or an artifact's **Show links** are
+the room's own links: copies of one link cannot be revoked one by one. A session
+owner or a shared artifact's owner can also issue **named invitations** from
+**Invite → Named invitations…** in the session, or the artifact's **⋯** menu in
+Project artifacts. Each is an independent link with a label and tier, so a
+co-owner issues peer invitations and revokes only their own. The sheet lists
+labels, tiers and age, never links; **Copy link** shows a link to the asking tab
+alone, and **Replace** and **Revoke** work as at host and workspace scope. In
+Emacs, **Invitations and sharing…** in the sharing menu offers "Invite to this
+session" and "Invite to a shared artifact", which also work without a lobby.
+
+- A session grant reaches only that session: a guest holding it sees no lobby,
+  sibling or successor link and no owner offers, and the host refuses
+  `open-session`, `new-session` and `fork` and the Conversation and Sharing
+  store actions. It is kept in memory and ends when the session stops,
+  is handed on, restarts or is shared again.
+- An artifact grant opens that artifact at `view` or `edit`, with no owner tier.
+  It is stored with the share, restored when the share restarts, and kept when
+  the share's links are rotated. Revoking or deleting the share ends it. Guests
+  connected through it receive one `revoked` and reopen.
+- A grant made for an earlier relay room of the same share stays dormant, so a
+  restart cannot revive it against a new share.
+
 **Scope limits the browser interface, not the AI's tools or filesystem.**
 Trust writable guests with the deployment's access. Use separate containers,
 projects, state and accounts for independent users. Sign-in, stored keys and
@@ -1075,12 +1100,13 @@ observers, so browser listings and Project artifacts update.
   `(niwa-collaboration-artifact-room-revoke DIRECTORY ID)`) stops the room
   and deletes the credentials. Every connected consumer receives
   `{"t": "bye", "reason": "revoked"}` and is disconnected; the links never
-  work again, and sharing afterwards mints new ones.
+  work again, and sharing afterwards mints new ones. Named invitations end too.
 - **Rotate** (`M-x niwa-collaboration-rotate-artifact`, or
   `(niwa-collaboration-artifact-room-rotate DIRECTORY ID)`) is revoke then
   share: consumers are told `revoked`, and the new links are returned or shown.
+  Named invitations to the artifact survive, retargeted to the new room.
 - **Deleting** a shared artifact revokes it with reason `artifact-deleted`; the
-  credentials go with its bookkeeping. A **duplicate** gets fresh bookkeeping,
+  credentials and its named invitations go with its bookkeeping. A **duplicate** gets fresh bookkeeping,
   so it starts unshared.
 - **Exiting** Emacs stops every artifact room with reason `origin-stopped` and
   keeps the credentials.

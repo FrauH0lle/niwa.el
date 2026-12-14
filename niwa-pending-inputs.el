@@ -68,7 +68,7 @@
 ;; `niwa-collaboration'
 (defvar niwa-collaboration-needs-host-message)
 (declare-function niwa-collaboration--room-for-buffer "niwa-collaboration" (data-buffer))
-(declare-function niwa-collaboration-invitation-valid-p "niwa-collaboration-invitation" (id &optional tier root))
+(declare-function niwa-collaboration-invitation-valid-p "niwa-collaboration-invitation" (id &optional tier root room-id))
 (declare-function niwa-workspace-root "niwa-structs" (workspace))
 (declare-function niwa-collaboration-notify-guest
                   "niwa-collaboration" (session guest-id message))
@@ -302,7 +302,8 @@ does not withdraw it.  A stopped or replaced share cannot vouch for it."
              (or (not invitation)
                  (when-let* ((workspace (niwa-session-workspace session))
                              ((fboundp 'niwa-collaboration-invitation-valid-p)))
-                   (niwa-collaboration-invitation-valid-p invitation role (niwa-workspace-root workspace)))))
+                   (niwa-collaboration-invitation-valid-p
+                    invitation role (niwa-workspace-root workspace) id))))
       ;; Old guest entries without a room or tier must not become owner input.
       (not (and (or (plist-get entry :guest-id) (plist-get entry :guest-name))
                 (niwa-coordination-reserved-p (niwa-session-workspace session)

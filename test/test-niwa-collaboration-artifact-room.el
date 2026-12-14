@@ -30,6 +30,8 @@
 (require 'niwa-collaboration-artifact)
 (require 'niwa-collaboration-artifact-room)
 (require 'niwa-collaboration-guest)
+(require 'niwa-collaboration-host)
+(require 'niwa-collaboration-invitation)
 (require 'niwa-collaboration-share)
 (require 'niwa-collaboration-transport)
 (require 'niwa-shared-editing)
@@ -2339,6 +2341,109 @@ Return the artifact's directory."
               (should (string-search "the share is not live" (pop warnings)))
               (should-not warnings))
           (niwa-collaboration-lobby--stop-all))))))
+
+
+;;
+;;; Named invitations
+
+(defmacro niwa-artifact-room-test--with-fake-subs (&rest body)
+  "Run BODY with invitation sub-transports recorded instead of dialed.
+The stub relay serves one room, so a grant's own relay room is faked."
+  (declare (indent 0))
+  `(cl-letf (((symbol-function 'niwa-collaboration--transport-add-sub)
+              (lambda (mux _url _key data)
+                (let ((index (plist-get mux :next)))
+                  (plist-put mux :next (1+ index))
+                  (plist-put mux :subs
+                             (append (plist-get mux :subs)
+                                     (list (cons index (append (list :transport (list :state 'stopped))
+                                                               data)))))
+                  index))))
+     ,@body))
+
+(defun niwa-artifact-room-test--attached (room)
+  "Return the invitation ids attached to ROOM."
+  (mapcar (lambda (entry) (plist-get (cdr entry) :invitation))
+          (cdr (plist-get (plist-get room :transport) :subs))))
+
+(niwa-deftest niwa-collaboration-artifact-room-named-invitations
+  (:doc "keep named invitations across a primary drop, rotation and restart; end them with the share")
+  (niwa-artifact-room-test--with-origin (root workspace _state _port)
+    (niwa-artifact-room-test--with-fake-subs
+      (let* ((niwa-collaboration-invitation--cache nil)
+             (id (niwa-artifact-room-test--board workspace "Pipeline"))
+             (links (niwa-collaboration-artifact-room-share root id))
+             (room (niwa-collaboration-artifact-room--find root id))
+             (grant (niwa-collaboration-invitation-create
+                     :scope 'artifact :room room :tier 'full :label "Eve")))
+        (should (equal (list (car grant)) (niwa-artifact-room-test--attached room)))
+        ;; The primary connection dropping removes only primary peers.
+        (puthash 3 (list :name "primary") (plist-get room :guests))
+        (puthash (+ (ash 1 32) 3) (list :name "named" :invitation (car grant))
+                 (plist-get room :guests))
+        (niwa-collaboration-artifact-room--on-state root id 'down)
+        (should (equal '("named") (mapcar (lambda (guest) (plist-get guest :name))
+                                          (hash-table-values (plist-get room :guests)))))
+        ;; Rotating replaces the room's links, not the grant, which follows to the new room.
+        (let* ((rotated (niwa-collaboration-artifact-room-rotate root id))
+               (room2 (niwa-collaboration-artifact-room--find root id)))
+          (should-not (equal links rotated))
+          (should-not (equal (plist-get room :room-id) (plist-get room2 :room-id)))
+          (should (equal (plist-get room2 :room-id)
+                         (plist-get (niwa-collaboration-invitation--find (car grant)) :target)))
+          (should (equal (list (car grant)) (niwa-artifact-room-test--attached room2)))
+          (should (equal (cdr grant) (niwa-collaboration-invitation-link (car grant)))))
+        ;; An Emacs restart keeps it: the share returns and the stored record attaches.
+        (niwa-collaboration-artifact-room-stop-all 'origin-stopped)
+        (setq niwa-collaboration-invitation--cache nil)
+        (niwa-collaboration-artifact-room-restore)
+        (let ((room3 (niwa-collaboration-artifact-room--find root id)))
+          (should room3)
+          (should (equal (list (car grant)) (niwa-artifact-room-test--attached room3)))
+          (should-not (plist-member (car (niwa--read-data-file
+                                          (niwa-collaboration-invitation--path)))
+                                    :owner-token)))
+        ;; Revoking the share ends it; so does deleting the artifact.
+        (niwa-collaboration-artifact-room-revoke root id)
+        (should-not (niwa-collaboration-invitation--find (car grant)))
+        (niwa-collaboration-artifact-room-share root id)
+        (let ((again (niwa-collaboration-invitation-create
+                      :scope 'artifact
+                      :room (niwa-collaboration-artifact-room--find root id)
+                      :tier 'view :label "Ann"))
+              deleted)
+          (niwa-artifact-store-delete workspace id "Host" (lambda (failure) (setq deleted (list failure))))
+          (niwa-test--await 10 "deletion" deleted)
+          (should-not (niwa-collaboration-invitation--find (car again))))))))
+
+(niwa-deftest niwa-collaboration-host-manage-artifact
+  (:doc "creates, lists and revokes a shared artifact's invitations from Emacs without a lobby")
+  (niwa-artifact-room-test--with-origin (root workspace _state _port)
+    (niwa-artifact-room-test--with-fake-subs
+      (let* ((niwa-collaboration-invitation--cache nil)
+             (id (niwa-artifact-room-test--board workspace "Pipeline"))
+             (room (progn (niwa-collaboration-artifact-room-share root id)
+                          (niwa-collaboration-artifact-room--find root id)))
+             (kill-ring nil)
+             (pick "Invite to a shared artifact"))
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (prompt choices &rest _)
+                     (cond ((string-prefix-p "Sharing" prompt) pick)
+                           ((string-prefix-p "Shared artifact" prompt) (caar choices))
+                           ((string-prefix-p "Invitation" prompt) "Revoke")
+                           (t "edit"))))
+                  ((symbol-function 'read-string) (lambda (&rest _) "Eve"))
+                  ((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
+          (should-not (niwa-collaboration-lobby--find workspace))
+          (niwa-collaboration-host-manage workspace)
+          (let ((rows (niwa-collaboration-invitation-share-list room)))
+            (should (equal '("Eve" "full") (list (plist-get (car rows) :label)
+                                                 (plist-get (car rows) :tier))))
+            (should (string-prefix-p "http" (car kill-ring)))
+            (setq pick (format "artifact · Eve · full (%s)"
+                               (substring (plist-get (car rows) :id) 0 6)))
+            (niwa-collaboration-host-manage workspace)
+            (should-not (niwa-collaboration-invitation-share-list room))))))))
 
 (provide 'test-niwa-collaboration-artifact-room)
 ;;; test-niwa-collaboration-artifact-room.el ends here

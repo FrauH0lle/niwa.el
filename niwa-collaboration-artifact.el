@@ -617,6 +617,10 @@ for the host and owner links only."
          (workspace (niwa-collaboration--room-workspace room))
          (session (plist-get room :session))
          (id (plist-get frame :id)))
+    ;; A grant to this session alone opens no other room and shares nothing.
+    (when (and (member action '("conversation" "sharing"))
+               (niwa-collaboration--session-bound-p guest))
+      (error "This invitation opens only this session"))
     (unless (or (equal action "create")
                 (and (niwa-artifact-store-id-p id)
                      (niwa-artifact-store-meta workspace id)))

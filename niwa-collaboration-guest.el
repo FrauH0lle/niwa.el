@@ -97,6 +97,11 @@
 (autoload 'niwa-collaboration--publish-history
   "niwa-collaboration-history")
 
+;; `niwa-collaboration-invitation'
+(declare-function niwa-collaboration-invitation-handle-action
+                  "niwa-collaboration-invitation" (room peer frame))
+(autoload 'niwa-collaboration-invitation-handle-action "niwa-collaboration-invitation")
+
 ;; `niwa-collaboration-lobby'
 (declare-function niwa-collaboration-lobby--find
                   "niwa-collaboration-lobby" (workspace))
@@ -438,6 +443,8 @@ one."
   (if-let* (((featurep 'niwa-collaboration-lobby))
             ;; A lobby carries its workspace itself and needs no way back.
             ((not (plist-get room :workspace)))
+            ;; A grant to this one session reaches, and learns of, no lobby.
+            ((not (niwa-collaboration--session-bound-p guest)))
             (workspace (niwa-collaboration--room-workspace room))
             (lobby (niwa-collaboration-lobby--find workspace)))
       (if (plist-get guest :owner)
@@ -539,6 +546,8 @@ Do not open or share a room just to compute a back link."
             :readOnly (if (plist-get guest :writable) :json-false t)
             :workspace (niwa-collaboration--workspace-key room)
             :lobby (niwa-collaboration--lobby-field room guest)
+            ;; A grant to this session alone: the page hides what leads elsewhere.
+            :scoped (if (niwa-collaboration--session-bound-p guest) t :json-false)
             ;; Count what is actually sent: a record too large for a frame of
             ;; its own is dropped, and promising it would leave the guest
             ;; waiting for a chunk that never arrives.
@@ -1514,12 +1523,32 @@ value, so each kind dispatches its own types first and falls through."
      (niwa-collaboration--handle-store-action room peer frame) 'handled)
     (_ 'unhandled)))
 
+(defun niwa-collaboration--refuse-session-bound (room peer frame)
+  "Refuse PEER's FRAME to leave ROOM when its guest holds a one-session grant.
+Return non-nil when FRAME was refused, before it has any effect."
+  (when-let* ((type (plist-get frame :t))
+              ((member type '("open-session" "new-session" "fork")))
+              (guest (niwa-collaboration--guest room peer))
+              ((niwa-collaboration--session-bound-p guest))
+              (request-id (plist-get frame :reqId))
+              ((niwa-collaboration--request-id-p request-id)))
+    ;; A fork answers on the new-session reply.
+    (niwa-collaboration--transport-send
+     (plist-get room :transport) peer
+     (list :t (if (equal type "open-session") type "new-session") :reqId request-id
+           :ok :json-false :message "This invitation opens only this session"))
+    t))
+
 (defun niwa-collaboration--dispatch-frame (room peer frame)
   "Handle guest FRAME from PEER in session ROOM.
 Types a lobby shares fall through to
 `niwa-collaboration--dispatch-shared-frame', whose status this
 returns; for the room's own types the value is unspecified."
   (pcase (plist-get frame :t)
+    ;; Refused first, before a handler can act.
+    ((and (or "open-session" "new-session" "fork")
+          (guard (niwa-collaboration--refuse-session-bound room peer frame)))
+     nil)
     ("recovery" (niwa-collaboration-recovery-handle room peer frame))
     ("outbox-receipt" (niwa-collaboration--handle-outbox-receipt room peer frame))
     ("hello" (niwa-collaboration--handle-hello room peer frame))
@@ -1553,6 +1582,8 @@ returns; for the room's own types the value is unspecified."
     ("ui-response"
      (niwa-collaboration--handle-ui-response room peer frame))
     ("fork" (niwa-collaboration--handle-fork room peer frame))
+    ("invitation-action"
+     (niwa-collaboration-invitation-handle-action room peer frame))
     ((or "rewind" "retry-turn")
      (niwa-collaboration--handle-history-action room peer frame))
     (_

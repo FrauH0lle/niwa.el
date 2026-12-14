@@ -67,6 +67,14 @@
 (declare-function niwa-collaboration--admit-hello
                   "niwa-collaboration-guest" (room peer frame))
 
+;; `niwa-collaboration-invitation'
+(declare-function niwa-collaboration-invitation-attach-artifact
+                  "niwa-collaboration-invitation" (room &optional retarget))
+(declare-function niwa-collaboration-invitation-forget-artifact
+                  "niwa-collaboration-invitation" (workspace id))
+(autoload 'niwa-collaboration-invitation-attach-artifact "niwa-collaboration-invitation")
+(autoload 'niwa-collaboration-invitation-forget-artifact "niwa-collaboration-invitation")
+
 ;; `niwa-collaboration-presence'
 (declare-function niwa-collaboration-presence-publish
                   "niwa-collaboration-presence" (room))
@@ -816,12 +824,16 @@ hear nothing."
 (defun niwa-collaboration-artifact-room--on-state (root id state)
   "Track relay transport STATE for the room of ROOT's artifact ID.
 The relay collects the room with the host connection, so every
-consumer rejoins with a fresh hello after a drop; the drop ends the
-room's working stretch."
+consumer of the room's own links rejoins with a fresh hello after a drop;
+guests of a named invitation hold a relay room of their own and stay.
+The drop ends the room's working stretch."
   (when-let* ((room (niwa-collaboration-artifact-room--find root id))
               ((eq state 'down))
               ((> (hash-table-count (plist-get room :guests)) 0)))
-    (clrhash (plist-get room :guests))
+    (maphash (lambda (peer _guest)
+               (when (niwa-collaboration--primary-peer-p peer)
+                 (remhash peer (plist-get room :guests))))
+             (plist-get room :guests))
     (plist-put room :last-guest-departure (float-time))
     (niwa-collaboration-artifact-room--settle room)
     (niwa-collaboration-presence-publish room)
@@ -911,6 +923,7 @@ Return the live room when one is already running."
              (remhash key niwa-collaboration-artifact-room--rooms)
              (signal (car error-data) (cdr error-data))))
           (niwa-collaboration-artifact-room--set-recorded root t)
+          (niwa-collaboration-invitation-attach-artifact room)
           (niwa-sleep-update)
           room))))
 
@@ -949,15 +962,29 @@ Credentials and the record stay, so the next start shares them again."
 (defun niwa-collaboration-artifact-room--deleted (workspace id)
   "End the sharing of WORKSPACE's artifact ID, which was just deleted.
 Its connected consumers are told `artifact-deleted'.  Its credentials
-went with its bookkeeping."
+went with its bookkeeping, and its named invitations end with it."
   (when-let* ((room (niwa-collaboration-artifact-room--find
                      (niwa-workspace-root workspace) id)))
     (niwa-collaboration-artifact-room--stop room 'artifact-deleted))
+  (niwa-collaboration-invitation-forget-artifact workspace id)
   (niwa-collaboration-artifact-room--update-record workspace))
 
 
 ;;
 ;;; Sharing
+
+(defun niwa-collaboration-artifact-room--unshare (workspace id)
+  "Stop WORKSPACE's artifact ID's room and delete its credentials.
+Connected consumers are told `revoked'.  Named invitations are the
+caller's to end or keep."
+  (when-let* ((room (niwa-collaboration-artifact-room--find
+                     (niwa-workspace-root workspace) id)))
+    (niwa-collaboration-artifact-room--stop room 'revoked))
+  (let ((path (niwa-artifact-store-link-path workspace id)))
+    (when (file-exists-p path)
+      (delete-file path)
+      (niwa-artifact-store-changed workspace)))
+  (niwa-collaboration-artifact-room--update-record workspace))
 
 (defun niwa-collaboration-artifact-room-sharing (workspace id operation)
   "Apply sharing OPERATION to WORKSPACE's artifact ID.
@@ -966,9 +993,11 @@ commands, daemon functions and the browser.  OPERATION is one of:
 
   `share'   start sharing ID, or keep its existing links; return them.
   `revoke'  stop sharing ID: every connected consumer is told `revoked'
-            and disconnected, and its links stop working for good.
-            Return nil.
-  `rotate'  revoke, then share with new links; return them.
+            and disconnected, and its links stop working for good, named
+            invitations included.  Return nil.
+  `rotate'  replace the room's own links with new ones and return them.
+            Named invitations keep working, bound to the new room, but
+            their connected guests are told `revoked' once and reopen.
 
 Links are a plist of `:link-view' and `:link-edit'.  Starting or ending
 the sharing notifies store observers, so listings show the change."
@@ -981,19 +1010,17 @@ the sharing notifies store observers, so listings show the change."
        (list :link-view (plist-get room :link-view)
              :link-edit (plist-get room :link-edit))))
     ('revoke
-     (when-let* ((room (niwa-collaboration-artifact-room--find
-                        (niwa-workspace-root workspace) id)))
-       (niwa-collaboration-artifact-room--stop room 'revoked))
-     (let ((path (niwa-artifact-store-link-path workspace id)))
-       (when (file-exists-p path)
-         (delete-file path)
-         (niwa-artifact-store-changed workspace)))
-     (niwa-collaboration-artifact-room--update-record workspace)
+     (niwa-collaboration-artifact-room--unshare workspace id)
+     (niwa-collaboration-invitation-forget-artifact workspace id)
      nil)
     ('rotate
      (niwa-collaboration-artifact-room--meta workspace id)
-     (niwa-collaboration-artifact-room-sharing workspace id 'revoke)
-     (niwa-collaboration-artifact-room-sharing workspace id 'share))
+     (niwa-collaboration-artifact-room--unshare workspace id)
+     (prog1 (niwa-collaboration-artifact-room-sharing workspace id 'share)
+       ;; Calling `niwa-collaboration-invitation-forget-artifact' here
+       ;; instead makes a rotation end named invitations too.
+       (niwa-collaboration-invitation-attach-artifact
+        (niwa-collaboration-artifact-room--find (niwa-workspace-root workspace) id) t)))
     (_ (error "Unknown sharing operation: %S" operation))))
 
 ;;;###autoload

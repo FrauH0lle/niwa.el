@@ -16,6 +16,8 @@
           "helpers"))
 (require 'cl-lib)
 (require 'niwa-collaboration)
+(require 'niwa-collaboration-artifact)
+(require 'niwa-collaboration-artifact-room)
 (require 'niwa-collaboration-guest)
 (require 'niwa-collaboration-invitation)
 (require 'niwa-collaboration-lobby)
@@ -412,6 +414,293 @@ lists the published roots and `enabled' says whether the host is enrolled."
         ;; Independent grants keep working.
         (should (niwa-collaboration-invitation--find other))
         (should (niwa-collaboration-invitation--find direct))))))
+
+
+;;
+;;; Grants to one session or one artifact
+
+(defmacro niwa-collaboration-invitation-test--with-session (&rest body)
+  "Run BODY with a shared session `room' and a `sibling' in workspace A.
+`act' runs an invitation FRAME as GUEST of a room and returns the reply."
+  (declare (indent 0))
+  `(niwa-collaboration-invitation-test--with-host
+     (let* ((session (niwa-session--create :workspace ws-a))
+            (room (niwa-collaboration-invitation-test--room
+                   "session" :room-id "sess-1" :session session))
+            (sibling (niwa-collaboration-invitation-test--room
+                      "sibling" :room-id "sess-2"
+                      :session (niwa-session--create :workspace ws-a)))
+            (act (lambda (room guest frame)
+                   (puthash 9 guest (plist-get room :guests))
+                   (setq niwa-collaboration-invitation-test--sent nil)
+                   (niwa-collaboration-invitation-handle-action
+                    room 9 (append (list :t "invitation-action" :reqId 1) frame))
+                   (nth 2 (car niwa-collaboration-invitation-test--sent)))))
+       (ignore sibling act)
+       ;; Rooms are registered by their data buffer; a symbol stands in.
+       (puthash 'session room niwa-collaboration--rooms)
+       ,@body)))
+
+(niwa-deftest niwa-collaboration-invitation-session-peers
+  (:doc "lets a session owner invite and revoke peers of that session only, links to the asker alone")
+  (niwa-collaboration-invitation-test--with-session
+    (let* ((anna-id (car (niwa-collaboration-invitation-create
+                          :scope 'session :room room :tier 'owner :label "Anna")))
+           (anna-record (niwa-collaboration-invitation--find anna-id))
+           (anna (list :writable t :owner t :invitation anna-id))
+           (workspace-owner (car (niwa-collaboration-invitation-create
+                                  :scope 'workspace :root ws-a :tier 'owner :label "Ws")))
+           (reply (funcall act room anna '(:action "create" :scope "session"
+                                            :tier "owner" :label "Peter")))
+           (peter-id (plist-get reply :id))
+           (peter (list :writable t :owner t :invitation peter-id)))
+      ;; A direct grant has its own relay room, is bound to the share and is not derived.
+      (should (equal "sess-1" (plist-get anna-record :target)))
+      (should-not (plist-get anna-record :parent))
+      (should (equal anna-id (plist-get (niwa-collaboration-invitation--find peter-id) :issuer)))
+      (should-not (string-match-p "sess-1" (plist-get reply :link)))
+      (should (equal (list anna-id peter-id)
+                     (niwa-collaboration-invitation-test--sub-urls room)))
+      ;; Session grants live in the cache only: the store holds the workspace grant alone.
+      (should (equal (list workspace-owner)
+                     (mapcar (lambda (record) (plist-get record :id))
+                             (niwa--read-data-file (niwa-collaboration-invitation--path)))))
+      ;; Listing carries no link, and only this session's grants.
+      (let ((rows (plist-get (funcall act room peter '(:action "list" :scope "session"))
+                             :invitations)))
+        (should (equal (sort (list anna-id peter-id) #'string<)
+                       (sort (mapcar (lambda (row) (plist-get row :id)) rows) #'string<)))
+        (should-not (cl-some (lambda (row) (plist-member row :link)) rows)))
+      ;; Peter cannot reach the workspace grant, nor create above his tier.
+      (should (eq :json-false (plist-get (funcall act room peter
+                                                  (list :action "revoke" :id workspace-owner))
+                                         :ok)))
+      (should (niwa-collaboration-invitation--find workspace-owner))
+      ;; Self-replacement is refused; another owner may replace.
+      (should (eq :json-false (plist-get (funcall act room peter
+                                                  (list :action "replace" :id peter-id))
+                                         :ok)))
+      (let ((replaced (funcall act room anna (list :action "replace" :id peter-id))))
+        (should (eq t (plist-get replaced :ok)))
+        (should (equal '(session owner "Peter")
+                       (let ((new (niwa-collaboration-invitation--find (plist-get replaced :id))))
+                         (list (plist-get new :scope) (plist-get new :tier) (plist-get new :label)))))
+        (setq peter-id (plist-get replaced :id)
+              peter (list :writable t :owner t :invitation peter-id)))
+      ;; Revoking Anna leaves Peter; Peter's revocation of Anna is a direct one.
+      (should (eq t (plist-get (funcall act room peter (list :action "revoke" :id anna-id)) :ok)))
+      (should-not (niwa-collaboration-invitation--find anna-id))
+      (should (niwa-collaboration-invitation--find peter-id))
+      ;; A view peer manages nothing; nothing else of the room leaks into the grants.
+      (let ((view (car (niwa-collaboration-invitation-create
+                        :scope 'session :room room :tier 'view :label "Vi"))))
+        (should (eq :json-false
+                    (plist-get (funcall act room (list :writable nil :invitation view)
+                                        '(:action "create" :scope "session" :tier "view"))
+                               :ok)))
+        ;; Another session of the same workspace has none of them.
+        (should-not (niwa-collaboration-invitation-share-list sibling))
+        (should (eq :json-false
+                    (plist-get (funcall act sibling peter '(:action "list" :scope "session"))
+                               :ok)))))))
+
+(niwa-deftest niwa-collaboration-invitation-session-bound
+  (:doc "reaches no sibling, lobby, host or successor and ends with its share")
+  (niwa-collaboration-invitation-test--with-session
+    (let* ((id (car (niwa-collaboration-invitation-create
+                     :scope 'session :room room :tier 'owner :label "Peter")))
+           (link (niwa-collaboration-invitation-link id))
+           (peter (niwa-collaboration-invitation-test--hello room (+ (ash 1 32) 3) link))
+           (full-id (car (niwa-collaboration-invitation-create
+                          :scope 'session :room room :tier 'full)))
+           (full (niwa-collaboration-invitation-test--hello
+                  room (+ (ash 2 32) 3) (niwa-collaboration-invitation-link full-id)))
+           (plain (niwa-collaboration-invitation-test--hello
+                   room 5 (concat "https://relay.example/#r."
+                                  (niwa-collaboration--base64url
+                                   (concat (make-string 32 ?k) (make-string 16 ?w)
+                                           (make-string 16 ?o)))))))
+      ;; Admitted at the grant's tier, owner only at owner.
+      (should (plist-get peter :owner))
+      (should (and (plist-get full :writable) (not (plist-get full :owner))))
+      (should (niwa-collaboration--session-bound-p peter))
+      (should-not (niwa-collaboration--session-bound-p plain))
+      ;; Its own link works in its own room; every other room refuses it.
+      (should (stringp (niwa-collaboration--guest-link room peter)))
+      (dolist (other (list sibling lobby-a lobby-b host-room))
+        (should-error (niwa-collaboration--guest-link other peter) :type 'user-error))
+      ;; The lobby is neither announced nor linked to it; an unbound owner gets it.
+      (should (eq :json-false (niwa-collaboration--lobby-field room peter)))
+      (should (stringp (niwa-collaboration--lobby-field room (list :owner t :writable t))))
+      ;; Leaving the room is refused before any handler runs.
+      (puthash 3 peter (plist-get room :guests))
+      (dolist (type '("open-session" "new-session" "fork"))
+        (setq niwa-collaboration-invitation-test--sent nil)
+        (niwa-collaboration--dispatch-frame room 3 (list :t type :reqId 7))
+        (let ((frame (nth 2 (car niwa-collaboration-invitation-test--sent))))
+          (should (equal (if (equal type "open-session") type "new-session") (plist-get frame :t)))
+          (should (eq :json-false (plist-get frame :ok)))))
+      (should-error (niwa-collaboration--store-action
+                     room peter '(:action "sharing" :id "board" :operation "share")))
+      (should-error (niwa-collaboration--store-action
+                     room peter '(:action "conversation" :id "board")))
+      ;; A handoff says goodbye plainly; an ordinary guest is told where the work went.
+      (plist-put room :successor (list :link-owner "successor-owner"
+                                       :session (niwa-session--create :workspace ws-a)))
+      (puthash (+ (ash 1 32) 3) peter (plist-get room :guests))
+      (puthash 5 plain (plist-get room :guests))
+      (setq niwa-collaboration-invitation-test--sent nil)
+      (niwa-collaboration--farewell room 'handoff)
+      (let ((byes (mapcar #'caddr niwa-collaboration-invitation-test--sent)))
+        (should (cl-find-if (lambda (frame) (equal "successor-owner" (plist-get frame :link))) byes))
+        (should (cl-find-if (lambda (frame) (and (equal "bye" (plist-get frame :t))
+                                                 (not (plist-member frame :link))))
+                            byes)))
+      ;; Ending the share ends the grants and closes their relay rooms.
+      (setq niwa-collaboration-invitation-test--sent nil)
+      (niwa-collaboration-invitation-session-ended room)
+      (should-not (niwa-collaboration-invitation-records 'session))
+      (should-not (niwa-collaboration-invitation-test--sub-urls room))
+      (should (cl-find '(:t "bye" :reason "revoked") niwa-collaboration-invitation-test--sent
+                       :key #'caddr :test #'equal)))))
+
+(niwa-deftest niwa-collaboration-invitation-session-queue
+  (:doc "keeps queued input only while its exact live share and tier hold")
+  (niwa-collaboration-invitation-test--with-session
+    (let* ((id (car (niwa-collaboration-invitation-create
+                     :scope 'session :room room :tier 'full :label "Kai")))
+           (buffer (generate-new-buffer " *invite-queue*"))
+           (entry (list :guest-role 'full :guest-room "sess-1" :guest-invitation id)))
+      (unwind-protect
+          (progn
+            (puthash buffer room niwa-collaboration--rooms)
+            (should (niwa-pending-inputs--room-admitted-p entry (plist-get room :session) buffer))
+            ;; A weaker grant cannot carry owner input.
+            (should-not (niwa-pending-inputs--room-admitted-p
+                         (plist-put (copy-sequence entry) :guest-role 'owner)
+                         (plist-get room :session) buffer))
+            ;; A re-shared session has a new relay room: the old grant is not its.
+            (plist-put room :room-id "sess-3")
+            (should-not (niwa-pending-inputs--room-admitted-p
+                         (plist-put (copy-sequence entry) :guest-room "sess-3")
+                         (plist-get room :session) buffer))
+            (plist-put room :room-id "sess-1")
+            (niwa-collaboration-invitation-revoke id)
+            (should-not (niwa-pending-inputs--room-admitted-p entry (plist-get room :session) buffer)))
+        (kill-buffer buffer)))))
+
+(niwa-deftest niwa-collaboration-invitation-artifact-grants
+  (:doc "stores artifact grants without an owner token, caps them at edit, and spares them on rotate")
+  (niwa-collaboration-invitation-test--with-host
+    (let* ((niwa-collaboration-artifact-room--rooms (make-hash-table :test #'equal))
+           (art (niwa-collaboration-invitation-test--room
+                 "artifact-1" :room-kind 'artifact :workspace ws-a
+                 :artifact "board" :room-id "art-1"))
+           (view-id (car (niwa-collaboration-invitation-create
+                          :scope 'artifact :room art :tier 'view :label "Ann")))
+           (edit (niwa-collaboration-invitation-create
+                  :scope 'artifact :room art :tier 'full :label "Eve"))
+           (edit-id (car edit)))
+      (should-error (niwa-collaboration-invitation-create
+                     :scope 'artifact :room art :tier 'owner :label "Boss")
+                    :type 'user-error)
+      ;; View cannot edit; edit cannot own, even claiming a token.
+      (let ((viewer (niwa-collaboration-invitation-test--hello
+                     art (+ (ash 1 32) 4) (niwa-collaboration-invitation-link view-id)))
+            (editor (niwa-collaboration--admit-hello
+                     art (+ (ash 2 32) 4)
+                     (list :t "hello" :proto niwa-collaboration--protocol-version
+                           :writeToken (niwa-collaboration--base64url
+                                        (substring (niwa-collaboration-invitation-test--secret
+                                                    (cdr edit))
+                                                   32 48))
+                           :ownerToken (niwa-collaboration--base64url (make-string 16 ?o))))))
+        (should-not (plist-get viewer :writable))
+        (should (plist-get editor :writable))
+        (should-not (plist-get editor :owner)))
+      ;; Stored without an owner token, so a reload reproduces the same links.
+      (let ((stored (niwa--read-data-file (niwa-collaboration-invitation--path))))
+        (should (= 2 (length stored)))
+        (should-not (cl-some (lambda (record) (plist-member record :owner-token)) stored)))
+      (setq niwa-collaboration-invitation--cache nil)
+      (should (equal (cdr edit) (niwa-collaboration-invitation-link edit-id)))
+      ;; Neither workspace grants nor the rows of the host list include them.
+      (should (zerop (length (niwa-collaboration-invitation-list))))
+      ;; A rotated share keeps them, bound to its new relay room.
+      (puthash (cons root-a "board") art niwa-collaboration-artifact-room--rooms)
+      (let ((rotated (niwa-collaboration-invitation-test--room
+                      "artifact-2" :room-kind 'artifact :workspace ws-a
+                      :artifact "board" :room-id "art-2")))
+        (puthash (cons root-a "board") rotated niwa-collaboration-artifact-room--rooms)
+        (niwa-collaboration-invitation-attach-artifact rotated)
+        (should-not (niwa-collaboration-invitation-test--sub-urls rotated))
+        (should-error (niwa-collaboration--guest-link
+                       rotated (list :invitation edit-id :writable t))
+                      :type 'user-error)
+        (niwa-collaboration-invitation-attach-artifact rotated t)
+        (should (equal (sort (list view-id edit-id) #'string<)
+                       (sort (copy-sequence (niwa-collaboration-invitation-test--sub-urls rotated))
+                             #'string<)))
+        (should (equal (cdr edit) (niwa-collaboration-invitation-link edit-id)))
+        ;; Revoking or deleting the share ends them for good.
+        (niwa-collaboration-invitation-forget-artifact ws-a "board")
+        (should-not (niwa-collaboration-invitation-test--sub-urls rotated))
+        (should-not (niwa--read-data-file (niwa-collaboration-invitation--path)))))))
+
+(niwa-deftest niwa-collaboration-invitation-artifact-actions
+  (:doc "lets an owner of a lobby manage the grants of a shared artifact, nobody else")
+  (niwa-collaboration-invitation-test--with-host
+    (let* ((niwa-collaboration-artifact-room--rooms (make-hash-table :test #'equal))
+           (art (niwa-collaboration-invitation-test--room
+                 "artifact-1" :room-kind 'artifact :workspace ws-a
+                 :artifact "board" :room-id "art-1"))
+           (owner (list :writable t :owner t))
+           (act (lambda (room guest frame)
+                  (puthash 9 guest (plist-get room :guests))
+                  (setq niwa-collaboration-invitation-test--sent nil)
+                  (niwa-collaboration-invitation-handle-action
+                   room 9 (append (list :t "invitation-action" :reqId 1) frame))
+                  (nth 2 (car niwa-collaboration-invitation-test--sent)))))
+      (puthash (cons root-a "board") art niwa-collaboration-artifact-room--rooms)
+      (cl-letf (((symbol-function 'niwa-collaboration-artifact-room--meta)
+                 (lambda (_workspace _id) '(:kind whiteboard)))
+                ((symbol-function 'niwa-collaboration-artifact-room--find)
+                 (lambda (_root id) (and (equal id "board") art))))
+        (let ((reply (funcall act lobby-a owner
+                              '(:action "create" :scope "artifact" :artifact "board"
+                                :tier "full" :label "Eve"))))
+          (should (eq t (plist-get reply :ok)))
+          (should (equal '(artifact full "board" "art-1")
+                         (let ((record (niwa-collaboration-invitation--find (plist-get reply :id))))
+                           (mapcar (lambda (key) (plist-get record key))
+                                   '(:scope :tier :artifact :target)))))
+          (should (equal (list (plist-get reply :id))
+                         (niwa-collaboration-invitation-test--sub-urls art)))
+          ;; The list names it without its link, to owners only.
+          (should (= 1 (length (plist-get (funcall act lobby-a owner
+                                                   '(:action "list" :scope "artifact" :artifact "board"))
+                                          :invitations))))
+          (should (eq :json-false (plist-get (funcall act lobby-a '(:writable t)
+                                                      '(:action "list" :scope "artifact" :artifact "board"))
+                                             :ok)))
+          ;; No owner tier on an artifact, and no other artifact.
+          (should (eq :json-false (plist-get (funcall act lobby-a owner
+                                                      '(:action "create" :scope "artifact"
+                                                        :artifact "board" :tier "owner"))
+                                             :ok)))
+          (should (eq :json-false (plist-get (funcall act lobby-a owner
+                                                      '(:action "list" :scope "artifact"
+                                                        :artifact "other"))
+                                             :ok)))
+          ;; The host room manages neither kind.
+          (should (eq :json-false (plist-get (funcall act host-room owner
+                                                      '(:action "list" :scope "artifact"
+                                                        :artifact "board"))
+                                             :ok)))
+          (should (eq t (plist-get (funcall act lobby-a owner
+                                            (list :action "revoke" :id (plist-get reply :id)))
+                                   :ok)))
+          (should-not (niwa-collaboration-invitation-test--sub-urls art)))))))
 
 (provide 'test-niwa-collaboration-invitation)
 ;;; test-niwa-collaboration-invitation.el ends here
