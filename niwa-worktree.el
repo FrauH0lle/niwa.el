@@ -1427,7 +1427,7 @@ The return value is a plist with `:buffer', `:branch', `:directory', and
 (defun niwa-worktree-task-registered-p (root directory task-id)
   "Return non-nil when DIRECTORY is ROOT's own registered worktree for TASK-ID.
 It must be exactly `ROOT/.worktrees/TASK-ID', a Git top level of its own with
-ROOT's Git common directory, while ROOT holds the task branch."
+ROOT's Git common directory, with the task branch checked out in it."
   (condition-case nil
       (let ((common (lambda (dir) (when-let* ((path (niwa-worktree--git-success-output
                                                      dir "rev-parse" "--path-format=absolute" "--git-common-dir")))
@@ -1437,8 +1437,8 @@ ROOT's Git common directory, while ROOT holds the task branch."
                     (file-truename directory))
              (equal (file-truename (niwa-worktree-repository-root directory)) (file-truename directory))
              (equal (funcall common directory) (funcall common root))
-             (niwa-worktree--git-success-output
-              root "rev-parse" "--verify" "--quiet" (concat "refs/heads/niwa/task-" task-id))
+             (equal (niwa-worktree--git-success-output directory "symbolic-ref" "--quiet" "HEAD")
+                    (concat "refs/heads/niwa/task-" task-id))
              t))
     (error nil)))
 

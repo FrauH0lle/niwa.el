@@ -24,7 +24,10 @@
 (autoload 'niwa-collaboration--random-bytes "niwa-collaboration")
 (declare-function niwa-github-onboarding-accepted-p "niwa-github-onboarding" (workspace connection bind-id))
 (declare-function niwa-github-onboarding-resume "niwa-github-onboarding" (workspace))
-(declare-function niwa-github-onboarding-resume-connection "niwa-github-onboarding" (workspace id rev reply))
+(declare-function niwa-github-onboarding-resume-connection "niwa-github-onboarding"
+                  (workspace connection rev reply))
+(declare-function niwa-github-onboarding-pause-connection "niwa-github-onboarding"
+                  (workspace connection &optional rev))
 
 (defvar niwa-connections--bind-id nil
   "GitHub binding generation that a connection saved now must record, or nil.
@@ -781,11 +784,8 @@ saving admission fields of an existing connection."
            (throw 'connection-result nil))
           ("keep" (niwa-connections--keep workspace name config package description old rev))
           ((or "pause" "resume")
-           (if (and (equal action "resume") (gethash "bind_id" config))
-               ;; A GitHub connection renews its token before it runs again.
-               (progn (niwa-github-onboarding-resume-connection workspace name rev reply)
-                      (throw 'connection-result nil))
-             (niwa-connections--set-enabled workspace name (equal action "resume") rev)))
+           (niwa-connections--lifecycle workspace name (equal action "resume") rev reply)
+           (throw 'connection-result nil))
           ((or "save" "create")
            (unless (eq (null connector) (equal action "save")) (user-error "Unknown connection action"))
            (when values (puthash "values" values config))
@@ -839,6 +839,25 @@ if non-nil, must still match the file."
     (niwa-connections--write workspace connection config (or rev current))
     (niwa-connector-stop workspace connection
                          (lambda () (niwa-connections--sync workspace connection)))))
+
+(defun niwa-connections--lifecycle (workspace connection enabled rev reply)
+  "Pause (ENABLED nil) or resume CONNECTION in WORKSPACE, then call REPLY.
+REPLY gets (:ok t) or (:ok :json-false :message TEXT).  A connection GitHub
+connect made also stops, or first renews, its token and starts renewing only
+once it runs, whichever panel or command asked; others just change the flag."
+  (if (not (gethash "bind_id" (cdr (niwa-connections--snapshot workspace connection))))
+      (progn (niwa-connections--set-enabled workspace connection enabled rev)
+             (funcall reply (list :ok t)))
+    (require 'niwa-github-onboarding)
+    (if enabled
+        (niwa-github-onboarding-resume-connection
+         workspace connection rev
+         (lambda (result)
+           (funcall reply (if (eq (plist-get result :ok) t) (list :ok t)
+                            (list :ok :json-false
+                                  :message (or (plist-get result :error) "Could not resume the connection"))))))
+      (niwa-github-onboarding-pause-connection workspace connection rev)
+      (funcall reply (list :ok t)))))
 
 (defun niwa-connections--delegate-thread (workspace connection thread-id)
   "Prompt the owner to delegate THREAD-ID on CONNECTION in WORKSPACE."
@@ -972,8 +991,12 @@ if non-nil, must still match the file."
     (insert "  ")
     (insert-text-button (if enabled "Pause" "Resume") 'action
                         (lambda (_)
-                          (niwa-connections--set-enabled workspace connection (not enabled) rev)
-                          (niwa-connections workspace)))
+                          (niwa-connections--lifecycle
+                           workspace connection (not enabled) rev
+                           (lambda (result)
+                             (if (eq t (plist-get result :ok))
+                                 (niwa-connections workspace)
+                               (message "%s" (plist-get result :message)))))))
     (insert "  ")
     (insert-text-button
      "Test connection" 'action

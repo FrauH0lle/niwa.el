@@ -508,8 +508,143 @@ With CHECKED-OUT the record also says it is checked out."
   (let ((file (niwa-connections--file workspace connection)))
     (make-directory (file-name-directory file) t)
     (with-temp-file file
-      (insert (json-serialize (append (list :connector "github" :enabled (if (eq enabled :paused) :false t) :values (make-hash-table))
+      (insert (json-serialize (append (list :connector "github" :enabled (if (eq enabled :paused) :false t)
+                                            :values (let ((values (make-hash-table :test #'equal)))
+                                                      (puthash "repository" "acme/widget" values)
+                                                      values))
                                       (when bind-id (list :bind_id bind-id))))))))
+
+(defmacro niwa-github-test--with-installed-connection (state &rest body)
+  "Run BODY with the real GitHub connector and a connection of repository 400.
+STATE is nil for an accepted, watching connection or `:paused'.  `syncs' collects
+the names the connection lifecycle started; renewals are answered from the
+workspace's replies."
+  (declare (indent 1) (debug t))
+  `(niwa-github-test--with-workspace (list '(:ok t) '(:ok t) '(:ok t))
+     (let ((niwa-user-dir (file-name-as-directory (make-temp-file "niwa-user-" t))) syncs)
+       (unwind-protect
+           (cl-letf (((symbol-function 'niwa-workspace-writer-require) #'ignore)
+                     ((symbol-function 'niwa-connector-stop)
+                      (lambda (_w _name &optional done) (when done (funcall done))))
+                     ((symbol-function 'niwa-connections--sync) (lambda (_w name) (push name syncs))))
+             (niwa-connector-install (expand-file-name "connectors/github" niwa-github-test--source))
+             (niwa-github-test--bind workspace 400 t)
+             (niwa-github-test--connection-file workspace "github-400" "b400" ,state)
+             ,@body)
+         (delete-directory niwa-user-dir t)))))
+
+(defun niwa-github-test--enabled (workspace connection)
+  "Return the saved enabled flag of CONNECTION in WORKSPACE."
+  (gethash "enabled" (cdr (niwa-connections--snapshot workspace connection))))
+
+(defun niwa-github-test--connections-action (workspace connection label)
+  "Press LABEL in CONNECTION's row of the Emacs Connections list for WORKSPACE."
+  (with-temp-buffer
+    (cl-letf (((symbol-function 'niwa-connections) #'ignore))
+      (niwa-connections--row workspace connection)
+      (goto-char (point-min))
+      (search-forward label)
+      (push-button (1- (point))))))
+
+(ert-deftest niwa-github-onboarding-generic-pause-and-resume-use-the-repository-lifecycle ()
+  (niwa-github-test--with-installed-connection nil
+    (let ((rev (car (niwa-connections--snapshot workspace "github-400")))
+          (frame (lambda (action)
+                   (list :name "github-400" :action action
+                         :rev (car (niwa-connections--snapshot workspace "github-400"))))))
+      (niwa-github-onboarding--arm workspace 400)
+      ;; The browser connection sheet's Pause stops renewal too.
+      (let (reply)
+        (niwa-connections--browser-action workspace (funcall frame "pause") (lambda (r) (setq reply r)))
+        (should (eq t (plist-get reply :ok))))
+      (should (eq :false (niwa-github-test--enabled workspace "github-400")))
+      (should-not (gethash (niwa-github-onboarding--key workspace 400) niwa-github-onboarding--timers))
+      ;; Resume resolves the repository from the connection, renews, enables, then arms.
+      (let (reply)
+        (niwa-connections--browser-action workspace (funcall frame "resume") (lambda (r) (setq reply r)))
+        (should (eq t (plist-get reply :ok)))
+        (should (equal (plist-get (car requests) :binding)
+                       '(:installation_id 42 :repository_id 400 :full_name "acme/widget")))
+        (should (eq t (niwa-github-test--enabled workspace "github-400")))
+        (should (gethash (niwa-github-onboarding--key workspace 400) niwa-github-onboarding--timers)))
+      ;; The Emacs list takes the same path: Pause stops renewal.
+      (niwa-github-test--connections-action workspace "github-400" "Pause")
+      (should (eq :false (niwa-github-test--enabled workspace "github-400")))
+      (should-not (gethash (niwa-github-onboarding--key workspace 400) niwa-github-onboarding--timers))
+      ;; Resume from Emacs renews first and then arms.
+      (setq requests nil)
+      (niwa-github-test--connections-action workspace "github-400" "Resume")
+      (should (equal (mapcar (lambda (r) (plist-get r :op)) requests) '("renew")))
+      (should (eq t (niwa-github-test--enabled workspace "github-400")))
+      (should (gethash (niwa-github-onboarding--key workspace 400) niwa-github-onboarding--timers))
+      (ignore rev))))
+
+(ert-deftest niwa-github-onboarding-rejected-resume-arms-no-renewal ()
+  (niwa-github-test--with-installed-connection :paused
+    ;; The connection belongs to an older binding: the renewal works, but enabling is refused.
+    (niwa-github-test--connection-file workspace "github-400" "older" :paused)
+    (let (reply)
+      (niwa-connections--browser-action
+       workspace (list :name "github-400" :action "resume"
+                       :rev (car (niwa-connections--snapshot workspace "github-400")))
+       (lambda (r) (setq reply r)))
+      (should (equal (mapcar (lambda (r) (plist-get r :op)) requests) '("renew")))
+      (should-not (eq t (plist-get reply :ok)))
+      (should (eq :false (niwa-github-test--enabled workspace "github-400")))
+      (should (zerop (hash-table-count niwa-github-onboarding--timers)))
+      (should-not (gethash (niwa-github-onboarding--key workspace 400) niwa-github-onboarding--renewals)))))
+
+(ert-deftest niwa-github-onboarding-row-offers-watching-for-a-retained-connection ()
+  (niwa-github-test--with-installed-connection :paused
+    ;; The connection was accepted for the binding it has.
+    (let ((row (niwa-github-onboarding--row workspace 400)))
+      (should (stringp (plist-get row :rev)))
+      (should (equal (plist-get row :status) "Paused")))
+    ;; After a disconnect and a new connect the old connection is only retained: no revision to
+    ;; resume at, and watching needs the owner's review again.
+    (niwa-github-onboarding--write workspace (plist-put (niwa-github-onboarding--read workspace 400) :bind_id "new"))
+    (let ((row (niwa-github-onboarding--row workspace 400)))
+      (should-not (plist-get row :rev))
+      (should-not (eq t (plist-get row :watching)))
+      (should (equal (plist-get row :status) "Not watching"))
+      (should (equal (plist-get row :generation) "new")))))
+
+(ert-deftest niwa-github-onboarding-target-revalidates-the-checkout ()
+  (niwa-github-test--with-workspace nil
+    (let ((path (file-name-concat root "github-400")))
+      (niwa-github-test--bind workspace 400 t)
+      (niwa-github-test--connection-file workspace "github-400" "b400")
+      ;; The saved checkout flag alone is not enough.
+      (should-error (niwa-github-onboarding-target workspace "github-400") :type 'user-error)
+      (niwa-github-test--checkout path "https://github.com/acme/widget.git")
+      (should (equal (plist-get (niwa-github-onboarding-target workspace "github-400") :repository) "acme/widget"))
+      ;; Another repository behind the same folder is refused for launch and staging.
+      (niwa-github-test--git path "remote" "set-url" "origin" "https://github.com/acme/gadget.git")
+      (should-error (niwa-github-onboarding-target workspace "github-400") :type 'user-error)
+      (niwa-github-test--git path "remote" "set-url" "origin" "https://github.com/acme/widget")
+      (should (niwa-github-onboarding-target workspace "github-400"))
+      ;; A folder that is not itself a Git top level is refused too.
+      (delete-directory (file-name-concat path ".git") t)
+      (should-error (niwa-github-onboarding-target workspace "github-400") :type 'user-error))))
+
+(ert-deftest niwa-github-onboarding-target-signals-for-a-lost-managed-binding ()
+  (niwa-github-test--with-workspace nil
+    (let ((path (file-name-concat root "github-400")))
+      (niwa-github-test--checkout path "https://github.com/acme/widget.git")
+      (niwa-github-test--bind workspace 400 t)
+      (niwa-github-test--connection-file workspace "github-400" "b400")
+      (should (niwa-github-onboarding-target workspace "github-400"))
+      ;; A replaced or deleted binding must not send the task to the workspace root.
+      (niwa-github-onboarding--write workspace (plist-put (niwa-github-onboarding--read workspace 400) :bind_id "other"))
+      (should-error (niwa-github-onboarding-target workspace "github-400") :type 'user-error)
+      (delete-file (niwa-github-onboarding--file workspace 400))
+      (should-error (niwa-github-onboarding-target workspace "github-400") :type 'user-error)
+      ;; Connections that were never onboarded keep their ordinary behavior.
+      (niwa-github-test--connection-file workspace "github-400")
+      (should-not (niwa-github-onboarding-target workspace "github-400"))
+      (niwa-github-test--connection-file workspace "other" "b400")
+      (should-not (niwa-github-onboarding-target workspace "other"))
+      (should-not (niwa-github-onboarding-target workspace "absent")))))
 
 (ert-deftest niwa-github-onboarding-connector-gets-the-publish-helper-environment ()
   (niwa-github-test--with-workspace nil

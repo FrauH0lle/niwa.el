@@ -2461,6 +2461,12 @@
             ;; The workspace root is not a checkout, yet the task gets a worktree of the selected one.
             (should (equal one (file-name-as-directory (file-name-concat checkout ".worktrees" "task-one"))))
             (should (niwa-worktree-task-registered-p checkout one "task-one"))
+            ;; The task branch must be what the worktree has checked out, not merely exist.
+            (niwa-worktree-test--git-ok one "switch" "-c" "niwa/other")
+            (should-not (niwa-worktree-task-registered-p checkout one "task-one"))
+            (should-error (niwa-worktree-task-directory workspace "task-one" checkout) :type 'user-error)
+            (niwa-worktree-test--git-ok one "switch" "niwa/task-task-one")
+            (should (niwa-worktree-task-registered-p checkout one "task-one"))
             (with-temp-file (file-name-concat one "wip.txt") (insert "x"))
             (should (equal one (niwa-worktree-task-directory workspace "task-one" checkout)))
             (should (file-exists-p (file-name-concat one "wip.txt")))

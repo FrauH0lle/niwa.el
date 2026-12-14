@@ -45,6 +45,7 @@
 (declare-function niwa-connections--instance "niwa-connector-settings" (workspace connection))
 (declare-function niwa-connections--status "niwa-connector-settings" (workspace connection))
 (declare-function niwa-worktree-task-registered-p "niwa-worktree" (root directory task-id))
+(declare-function niwa-worktree-repository-root "niwa-worktree" (directory))
 (defvar niwa-connections--bind-id)
 (declare-function niwa-connector--instance-phase "niwa-connector" (instance))
 
@@ -204,16 +205,18 @@ managed, so a manual connection of the same name never matches."
     (let* ((name (niwa-github-onboarding--name id))
            (exists (niwa-github-onboarding--connection-p workspace id))
            (snapshot (and exists (ignore-errors (niwa-connections--snapshot workspace name))))
-           (enabled (and snapshot (eq t (gethash "enabled" (cdr snapshot) t))))
+           ;; A connection kept from an earlier binding is not this binding's: no revision to resume.
+           (managed (and snapshot (equal (gethash "bind_id" (cdr snapshot)) (plist-get record :bind_id))))
+           (enabled (and managed (eq t (gethash "enabled" (cdr snapshot) t))))
            (renewal (gethash (niwa-github-onboarding--key workspace id) niwa-github-onboarding--renewals)))
       (append
        (list :id id :connection name :repository (plist-get (plist-get record :repository) :full_name)
              :user (plist-get (plist-get record :github_user) :login) :bot (plist-get (plist-get record :bot) :login)
              :generation (plist-get record :bind_id)
              :watching (if enabled t :json-false)
-             :status (cond (enabled (niwa-connections--status workspace name)) (exists "Paused") (t "Not watching")))
+             :status (cond (enabled (niwa-connections--status workspace name)) (managed "Paused") (t "Not watching")))
        (when (plist-get record :checkout) (list :checkout name))
-       (when snapshot (list :rev (car snapshot)))
+       (when managed (list :rev (car snapshot)))
        (when renewal (list :renewal renewal))))))
 
 (defun niwa-github-onboarding--status (workspace)
@@ -368,7 +371,11 @@ valid HEAD, and `conflict' for anything else.  Only reads."
         nil
       (let* ((contained (and (not (file-symlink-p path))
                              (equal (file-truename (expand-file-name ".git" path))
-                                    (expand-file-name ".git" (file-truename path)))))
+                                    (expand-file-name ".git" (file-truename path)))
+                             (progn (require 'niwa-worktree)
+                                    (equal (and-let* ((top (niwa-worktree-repository-root path)))
+                                             (file-name-as-directory (file-truename top)))
+                                           (file-name-as-directory (file-truename path))))))
              (url (with-temp-buffer
                     (and contained (file-directory-p ".git")
                          (zerop (process-file "git" nil t nil "remote" "get-url" "origin"))
@@ -490,7 +497,11 @@ FRAME may carry the owner's `:accept' digest; call REPLY with the result."
          (connector (seq-find (lambda (row) (equal (plist-get row :name) "github"))
                               (niwa-connections--browser-connectors)))
          (bind-id (plist-get record :bind_id))
-         (values (make-hash-table :test #'equal)))
+         (values (make-hash-table :test #'equal))
+         (done (lambda (result)
+                 ;; Renewal runs only for a connection that was accepted and started.
+                 (when (eq (plist-get result :ok) t) (niwa-github-onboarding--arm workspace id))
+                 (funcall reply result))))
     (cond
      ((not (plist-get binding :checkout)) (niwa-github-onboarding--fail reply "Check out the repository first"))
      ((not (and connector niwa-github-onboarding-app-directory))
@@ -511,7 +522,6 @@ FRAME may carry the owner's `:accept' digest; call REPLY with the result."
        (lambda (result)
          (if (not (eq (plist-get result :ok) t))
              (funcall reply result)
-           (niwa-github-onboarding--arm workspace id)
            ;; The connection records this generation, so only a binding it was accepted for can start it.
            (let ((niwa-connections--bind-id bind-id))
              (if (niwa-github-onboarding--connection-p workspace id)
@@ -526,42 +536,47 @@ FRAME may carry the owner's `:accept' digest; call REPLY with the result."
                      ((not (niwa-github-onboarding--current-p workspace id bind-id))
                       (niwa-github-onboarding--fail reply "Disconnected meanwhile. Watching stays paused"))
                      (t (condition-case err
-                            (progn (niwa-connections--set-enabled workspace name t) (funcall reply saved))
+                            (progn (niwa-connections--set-enabled workspace name t) (funcall done saved))
                           (error (niwa-github-onboarding--fail reply (error-message-string err))))))))
                (niwa-connections--browser-action
                 workspace (list :connector "github" :name name :action "create" :values values
                                 :schema (plist-get connector :schema) :accept (plist-get frame :accept))
-                reply))))))))))
+                done))))))))))
 
-(defun niwa-github-onboarding--pause (workspace id &optional rev)
-  "Stop repository ID's watcher in WORKSPACE and keep it stopped across restarts.
-REV, if non-nil, must still match the connection's settings.  Signal unless the
-watcher is saved as paused and no longer reading."
-  (let ((name (niwa-github-onboarding--name id)))
+(defun niwa-github-onboarding-pause-connection (workspace connection &optional rev)
+  "Stop CONNECTION's watcher in WORKSPACE and keep it stopped across restarts.
+Renewal of its token stops too.  REV, if non-nil, must still match the
+connection's settings.  Signal unless the watcher is saved as paused and no
+longer reading."
+  (let ((id (niwa-github-onboarding--id connection)))
     (when (niwa-github-onboarding--connection-p workspace id)
-      (niwa-connections--set-enabled workspace name nil rev)
-      (when-let* ((instance (niwa-connections--instance workspace name)))
+      (niwa-connections--set-enabled workspace connection nil rev)
+      (when-let* ((instance (niwa-connections--instance workspace connection)))
         (unless (eq 'stopping (niwa-connector--instance-phase instance))
           (error "The watcher is still running"))))
     (niwa-github-onboarding--disarm workspace id)))
 
-(defun niwa-github-onboarding-resume-connection (workspace id rev reply)
-  "Renew repository ID's token in WORKSPACE, then resume its connection at REV.
-A failed renewal leaves it paused.  Call REPLY with the new status."
-  (let ((bind-id (plist-get (niwa-github-onboarding--read workspace id) :bind_id)))
+(defun niwa-github-onboarding-resume-connection (workspace connection rev reply)
+  "Renew CONNECTION's token in WORKSPACE, then resume it at REV.
+A failed renewal or a refused resume leaves it paused with no renewal armed;
+renewal is armed only once it is enabled.  Call REPLY with the new status."
+  (let* ((id (niwa-github-onboarding--id connection))
+         (key (niwa-github-onboarding--key workspace id)))
     (niwa-github-onboarding-renew
      workspace id
      (lambda (result)
        (if (not (eq (plist-get result :ok) t))
            (funcall reply result)
-         (condition-case err
-             (progn
-               (niwa-github-onboarding--arm workspace id)
-               (niwa-connections--set-enabled workspace (niwa-github-onboarding--name id) t rev)
-               (funcall reply (niwa-github-onboarding--status workspace)))
-           (error (unless (niwa-github-onboarding--current-p workspace id bind-id)
-                    (niwa-github-onboarding--disarm workspace id))
-                  (niwa-github-onboarding--fail reply (error-message-string err)))))))))
+         (let ((failure (condition-case err
+                            (progn (niwa-connections--set-enabled workspace connection t rev)
+                                   (niwa-github-onboarding--arm workspace id)
+                                   nil)
+                          (error (error-message-string err)))))
+           (if (not failure)
+               (funcall reply (niwa-github-onboarding--status workspace))
+             (unless (gethash key niwa-github-onboarding--timers)
+               (niwa-github-onboarding--disarm workspace id))
+             (niwa-github-onboarding--fail reply failure))))))))
 
 (defun niwa-github-onboarding--disconnect (workspace frame reply)
   "Pause the watcher in WORKSPACE that FRAME names, then forget only its binding.
@@ -569,7 +584,9 @@ The checkout, tasks and Inbox history stay.  If the watcher cannot be paused,
 nothing is forgotten and REPLY gets the failure."
   (niwa-github-onboarding--target workspace frame)
   (let* ((id (plist-get frame :repository))
-         (failure (condition-case err (progn (niwa-github-onboarding--pause workspace id) nil)
+         (failure (condition-case err (progn (niwa-github-onboarding-pause-connection
+                                         workspace (niwa-github-onboarding--name id))
+                                        nil)
                     (error (error-message-string err)))))
     (if failure
         (niwa-github-onboarding--fail
@@ -592,11 +609,12 @@ nothing is forgotten and REPLY gets the failure."
          (niwa-github-onboarding--checkout workspace (plist-get frame :repository) reply))
         ("watch" (niwa-github-onboarding--watch workspace frame reply))
         ("pause" (niwa-github-onboarding--target workspace frame)
-         (niwa-github-onboarding--pause workspace (plist-get frame :repository) (plist-get frame :rev))
+         (niwa-github-onboarding-pause-connection
+          workspace (niwa-github-onboarding--name (plist-get frame :repository)) (plist-get frame :rev))
          (funcall reply (niwa-github-onboarding--status workspace)))
         ("resume" (niwa-github-onboarding--target workspace frame)
          (niwa-github-onboarding-resume-connection
-          workspace (plist-get frame :repository) (plist-get frame :rev) reply))
+          workspace (niwa-github-onboarding--name (plist-get frame :repository)) (plist-get frame :rev) reply))
         ("disconnect" (niwa-github-onboarding--disconnect workspace frame reply))
         (_ (niwa-github-onboarding--fail reply "Unknown GitHub action")))
     (error (niwa-github-onboarding--fail reply (error-message-string err)))))
@@ -605,13 +623,21 @@ nothing is forgotten and REPLY gets the failure."
   "Return the verified checkout of WORKSPACE's managed CONNECTION, or nil.
 The plist holds :root (absolute), :checkout (relative to the workspace),
 :bind-id and :repository.  A connection that was not onboarded gets nil, so the
-caller keeps its ordinary behavior.  Signal when the checkout is not ready, or
-when SESSION-ID and DIRECTORY are given and DIRECTORY is not that task's
-registered worktree of the checkout."
-  (when-let* ((record (niwa-github-onboarding--managed workspace connection)))
-    (let* ((id (niwa-github-onboarding--id connection))
-           (root (file-name-as-directory (niwa-github-onboarding--checkout-path workspace id))))
+caller keeps its ordinary behavior.  Signal when its binding was disconnected
+or replaced, or when the checkout is not ready, is no longer a Git checkout of
+the bound repository, or, with SESSION-ID and DIRECTORY, DIRECTORY is not that
+task's registered worktree of the checkout."
+  (when-let* ((id (niwa-github-onboarding--id connection))
+              ((niwa-github-onboarding--connection-p workspace id))
+              (accepted (gethash "bind_id" (cdr (niwa-connections--snapshot workspace connection)))))
+    (let ((record (niwa-github-onboarding--read workspace id))
+          (root (file-name-as-directory (niwa-github-onboarding--checkout-path workspace id))))
+      (unless (and record (equal accepted (plist-get record :bind_id)))
+        (user-error "The GitHub binding of %s was disconnected; connect the repository again" connection))
       (unless (plist-get record :checkout) (user-error "Check out %s first" connection))
+      (unless (consp (niwa-github-onboarding--existing-checkout workspace id))
+        (user-error "%s is no longer a checkout of %s" connection
+                    (plist-get (plist-get record :repository) :full_name)))
       (when directory
         (require 'niwa-worktree)
         (unless (niwa-worktree-task-registered-p root directory session-id)
