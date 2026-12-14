@@ -387,7 +387,12 @@ test('a shared receipt opens the exact Outbox send only for an owner', async () 
     assert.equal(await owner.getByText(text).count(), 0);
     const [frame] = await Promise.all([sent(owner, 'outbox-receipt'), button.click()]);
     assert.equal(frame.id, 'send-2');
-    await owner.getByRole('dialog', {name: 'Outbox send'}).getByText(text).waitFor();
+    const dialog = owner.getByRole('dialog', {name: 'Outbox send'});
+    await dialog.getByText(text).waitFor();
+    // At phone size the exact sent text sits inside the viewport, not clipped at an edge.
+    const box = await dialog.boundingBox();
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= PHONE.width && box.y + box.height <= PHONE.height,
+              `Outbox dialog is clipped: ${JSON.stringify(box)}`);
     assert.doesNotMatch(await owner.locator('#transcript').innerText(), new RegExp(text));
     assert.equal(await guest.getByText(text).count(), 0);
   } finally {
