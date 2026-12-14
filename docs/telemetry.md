@@ -196,7 +196,7 @@ cancellation releases the fence and leaves the machine retryable.
   mail is held, with `:reason` naming the first refusing gate: `busy`,
   `drain-blocked-queued` (queued follow-ups or another delivery hold),
   `prompt-hook`, `recovery`, `drain-blocked-latch` (the failure pause while
-  steering is queued), `interaction`, or `composer-draft`. It is recorded
+  steering is queued), or `interaction`. It is recorded
   only when the reason changes; an admitted wake resets it;
 - `event-loop-lag` whenever the editor's event loop ran more than
   `niwa-telemetry-lag-threshold` (0.5 s) late. Watching runs while a

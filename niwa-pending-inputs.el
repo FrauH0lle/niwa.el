@@ -6,8 +6,9 @@
 ;; and composer editing.  Opening the cockpit pauses automatic delivery, and
 ;; closing or killing it resumes delivery and releases a turn parked at the
 ;; pending-input boundary; queue edits retain the selected entry until a
-;; validated replacement is ready.  Delivery leaves a composer draft alone and
-;; resumes once an edit empties it.  When something else that held an idle
+;; validated replacement is ready.  Follow-up delivery leaves a composer draft
+;; alone and resumes once an edit empties it; a background wake does not wait
+;; for the draft, which never enters its turn.  When something else that held an idle
 ;; session clears, such as its last interaction, the held work is offered
 ;; again: queued follow-ups first, then a turn for background work that
 ;; reported (an agent report, finished command or Monitor event), otherwise an
@@ -1442,11 +1443,10 @@ VIEW-BUFFER is the live root view.  Gates are checked in admission order."
           (niwa-view--follow-up-auto-drain-blocked-p session t))
         'drain-blocked-queued
       'drain-blocked-latch))
+   ;; An unsent draft does not hold the wake: it lives in its own buffer and
+   ;; never enters the woken turn.
    ((niwa-pending-inputs--interaction-pending-p session view-buffer)
-    'interaction)
-   ((not (string-empty-p
-          (string-trim (or (niwa-view-composer-draft-text view-buffer t) ""))))
-    'composer-draft)))
+    'interaction)))
 
 (defun niwa-pending-inputs--note-wake-refusal (session data-buffer reason)
   "Record REASON for SESSION's DATA-BUFFER when it differs from the last one."
@@ -1593,7 +1593,7 @@ runs in the current session."
             (retry (plist-get preflight :retry))
             (held (plist-get preflight :held-wake-ids))
             (eligible (plist-get preflight :eligible-mailbox)))
-       ;; Authority and wake checks can yield. A draft, turn or cleared wake wins.
+       ;; Authority and wake checks can yield. A turn or cleared wake wins.
        (when (and (eq view-buffer
                       (niwa-pending-inputs--event-wake-view data-buffer))
                   (eq session (buffer-local-value 'niwa--session data-buffer)))
@@ -1679,7 +1679,7 @@ failing wake cannot loop."
             (< (point) end)))))
 
 (defun niwa-view--offer-follow-up-after-draft-change (&rest _)
-  "Offer held follow-ups or wakes when an edit empties the root composer."
+  "Offer held follow-ups when an edit empties the root composer."
   (when niwa-view--removing-draft-text
     (setq niwa-view--removing-draft-text nil)
     (when-let* ((view (niwa-pending-inputs--root-view-for-draft-edit))
@@ -1690,10 +1690,7 @@ failing wake cannot loop."
                      (goto-char (niwa-view-composer-draft-start view))
                      (skip-chars-forward " \t\n\r" end)
                      (= (point) end))))
-                ((or (with-current-buffer view (niwa-view--pending-follow-ups))
-                     (eq 'composer-draft
-                         (buffer-local-value 'niwa-pending-inputs--wake-refusal
-                                             niwa--data-buffer)))))
+                ((with-current-buffer view (niwa-view--pending-follow-ups))))
       (niwa-pending-inputs-schedule-held-input-delivery))))
 
 (defun niwa-view--schedule-follow-up-drain (fsm)

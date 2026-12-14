@@ -199,13 +199,21 @@ for each started turn; `niwa-schedule-test--settle' runs offered work."
     (niwa-schedule-test--settle)
     (should (= 1 (length submitted))))
 
-  :doc "the composer draft and pending input hold the wake"
+  :doc "an unsent composer draft neither holds the wake nor changes"
+  (niwa-schedule-test--with-session
+    (niwa-schedule-create session data-buf "20m" "Check CI")
+    (with-current-buffer view-buf
+      (niwa-view-test--insert-composer-draft "> unsent\nsecond"))
+    (setq now (+ now 1200))
+    (niwa-schedule-run-due)
+    (niwa-schedule-test--settle)
+    (should (= 1 (length submitted)))
+    (with-current-buffer view-buf
+      (should (equal "> unsent\nsecond" (niwa-view-composer-draft-text nil t)))))
+
+  :doc "pending input holds the wake"
   (dolist (hold
-           (list (cons "draft"
-                       (lambda (_session view)
-                         (with-current-buffer view
-                           (niwa-view-test--insert-composer-draft "> unsent\nsecond"))))
-                 (cons "follow-up"
+           (list (cons "follow-up"
                        (lambda (session _view)
                          (niwa-session-set-pending-inputs
                           session 'follow-up (list (list :input "first")))))

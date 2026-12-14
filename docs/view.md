@@ -1086,7 +1086,7 @@ Terminology:
   an agent transcript or folding history does not change roster membership.
   The latest late [wake-up](tools.md#schedule) appears here as a separate
   notice, for example `Wake-up delivered 2h 00m late`. It reports confirmed
-  mailbox delivery even if a draft or decision holds the turn. Restoring a
+  mailbox delivery even if a decision holds the turn. Restoring a
   pending wake-up does not show a notice, and the notice omits the wake-up note.
 - **Interaction zone**: user-action chrome between
   `niwa-view--interaction-marker` and the transcript tail; it is for

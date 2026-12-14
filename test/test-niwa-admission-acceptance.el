@@ -432,8 +432,8 @@ Use THREAD if supplied, else the fixture's default thread."
       (niwa-admission-test--wait-turn buffer "Bind the fixture." #'prompts)
       (let ((before (length (prompts)))
             (turns (niwa-session-turn-count session)))
-        ;; Hold the normal idle dispatch behind a real owner draft.
-        (with-current-buffer view (niwa-view-composer-replace "Owner draft"))
+        ;; Hold the normal idle dispatch behind paused delivery.
+        (niwa-admission-test--hold buffer t)
         (pcase kind
           ('room
            (let ((room (niwa-admission-test--room buffer)))
@@ -442,7 +442,7 @@ Use THREAD if supplied, else the fixture's default thread."
              (niwa-collaboration--stop-internal room 'revoked)))
           ('author-veto
            (niwa-admission-test--submit workspace connection "withheld" "alice" marker 'deliver)
-           (niwa-test--await 5 "Withheld Inbox mail did not register a wake behind the draft"
+           (niwa-test--await 5 "Withheld Inbox mail did not register a wake behind the hold"
              (niwa-agent-control-wake-pending-p session))
            (niwa-workspace-inbox-submit
             workspace connection `(:event-id "withheld" :thread-id "thread"
@@ -456,7 +456,7 @@ Use THREAD if supplied, else the fixture's default thread."
            (should-not (plist-get (niwa-admission-test--submit workspace connection "withheld" "bob" marker 'no-match)
                                   :recipient))))
         (should (= before (length (prompts))))
-        (with-current-buffer view (niwa-view-composer-replace ""))
+        (niwa-admission-test--hold buffer nil)
         (niwa-view--drain-follow-up buffer)
         (niwa-pending-inputs--run-event-wake buffer)
         (niwa-test--await 10 "Dispatch did not settle" (not (niwa-turn-busy-p buffer)))
@@ -1176,7 +1176,7 @@ unread copy keeps its wake and is taken up by itself once access returns."
         (unwind-protect
             (progn
               (should-error (niwa-workspace-writer-require workspace) :type 'niwa-workspace-writer-held)
-              ;; Releasing the draft offers the wake; then retry once more as a finished turn would.
+              ;; Releasing the hold offers the wake; then retry once more as a finished turn would.
               (niwa-admission-test--hold observer nil)
               (niwa-test--await 10 "Observer did not settle" (not (niwa-turn-busy-p observer)))
               (niwa-pending-inputs--run-event-wake observer)
@@ -1349,9 +1349,10 @@ response, after that context is delivered, stages."
         (should-not (cl-some (lambda (payload) (string-search "UNSAFE-REFERENCE" payload)) (prompts)))))))
 
 (defun niwa-admission-test--hold (buffer held)
-  "Set BUFFER's owner draft barrier according to HELD and release its wake."
-  (with-current-buffer (buffer-local-value 'niwa--view-buffer buffer)
-    (niwa-view-composer-replace (if held "Owner draft" "")))
+  "Pause BUFFER's delivery like an open Pending Inputs cockpit when HELD.
+Releasing it offers the held wake."
+  (niwa-session-set-pending-input-paused
+   (buffer-local-value 'niwa--session buffer) held)
   (unless held (niwa-pending-inputs--run-event-wake buffer)))
 
 (defun niwa-admission-test--mail-id (workspace connection event)

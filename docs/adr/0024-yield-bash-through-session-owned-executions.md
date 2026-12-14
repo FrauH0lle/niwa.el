@@ -172,6 +172,17 @@ of the same command remain independently navigable.
 
 ## Decision history
 
+- **An unsent draft no longer holds the wake (2026-12-14).** The completion
+  wake, which also carries agent results, Monitor events and due wake-ups,
+  waited behind a nonblank root draft, so results could sit unseen for hours
+  behind a forgotten draft. The wait protected a draft that the
+  [composer buffer](0136-dock-the-composer-in-its-own-buffer.md) no longer
+  exposes: a woken turn does not move it, and unsent text never enters a turn.
+  A Send during the woken turn is queued as a follow-up. The wake still waits
+  for pending interactions and the follow-up drain's holds. Queued user
+  follow-ups keep their draft hold, and the edit that empties the draft still
+  offers them again; it no longer offers a wake.
+
 - **Restored deadlines after TRAMP returned (2026-11-18).** Re-arming the
   overdue timer could not interrupt the wait. A 0.5-second status probe on a
   paused Podman container returned normally after three seconds. The transport

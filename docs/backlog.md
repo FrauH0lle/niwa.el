@@ -278,11 +278,6 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   After the 2026-12-12 Back-to-bottom fix, new turns follow, but a tool-row
   refresh at the end without a turn start was not tested and its writer may
   not keep the end visible.
-- **Background completions do not wake an idle root.** Observed 2026-12-14,
-  under investigation: child agents that finish while the root session is
-  idle deliver their results to the mail queue without waking the root, and
-  the background-work display looks wrong. Reproduce with an idle root and
-  two short agents; check the wake path and the display state.
 - **Order-dependent view test.** `niwa-view--buffer-substring-filter/test@6`
   fails with `(wrong-type-argument integer-or-marker-p nil)` in the
   partitioned affected tier selected by a `docs/backlog.md` change (2026-12-06,

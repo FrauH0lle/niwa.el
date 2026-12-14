@@ -1584,7 +1584,7 @@ discussions, deleting the item deletes them, and exports leave them out.
 ## Transcript, agent, and task projection
 
 When a session wake-up reaches its mailbox late, every connected guest of that
-room sees the actual lateness in the status strip, even if a draft still holds
+room sees the actual lateness in the status strip, even if a decision still holds
 the turn or no wake-ups remain pending. The host sends only the delivery text,
 not the wake-up note. A joining guest receives the latest confirmed delivery in
 its welcome snapshot. This does not generate a push notification.

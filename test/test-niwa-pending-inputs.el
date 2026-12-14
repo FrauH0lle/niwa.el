@@ -1929,34 +1929,19 @@
             (delete-region (niwa-view-composer-draft-start) (niwa-view-composer-draft-end)))))
       (should-not timers)))
 
-  :doc "a background event held by the native draft is offered once it is cleared"
+  :doc "a background event is not held by a draft, so clearing it offers nothing"
   (niwa-pending-inputs-test--with-session
-    (let (timers woken continued)
-      (setf (niwa-session-goal session)
-            (niwa-goal--create :id "g" :status 'active))
+    (let (timers)
       (niwa-agent-control-enqueue-execution-result
        session "/root" "done" "exec-1" t)
       (cl-letf (((symbol-function 'run-at-time)
                  (lambda (_time _repeat function &rest args)
-                   (push (cons function args) timers)))
-                ((symbol-function 'niwa-pending-inputs--run-event-wake)
-                 (lambda (buffer) (push buffer woken)))
-                ((symbol-function 'niwa-goal-schedule-continuation)
-                 (lambda (&rest args) (push args continued))))
+                   (push (cons function args) timers))))
         (with-current-buffer (niwa-view-composer-buffer view-buf)
           (niwa-view-composer-replace "draft")
-          (should-not (niwa-pending-inputs--event-wake-view data-buf))
-          (should-not timers)
+          (should (eq view-buf (niwa-pending-inputs--event-wake-view data-buf)))
           (niwa-view-composer-replace " \n ")
-          (should (= 1 (length timers)))
-          (apply (caar timers) (cdar timers))
-          (should (equal (list data-buf) woken))
-          ;; A wake consumed before the timer fires leaves the Goal alone.
-          (setq woken nil)
-          (niwa-agent-control-clear-context-mailbox session)
-          (apply (caar timers) (cdar timers))
-          (should-not woken)
-          (should-not continued))))))
+          (should-not timers))))))
 
 (defmacro niwa-pending-inputs-test--with-event (&rest body)
   "Run BODY in a session holding one waking result, capturing submissions.
@@ -2025,9 +2010,9 @@ BODY sees SUBMITTED, a list of (PROMPT DISPLAY ATTRIBUTION) per turn."
 (niwa-deftest niwa-pending-inputs--run-event-wake ()
   ,test
   (test)
-  :doc "agent mail preserves a multiline draft and wakes when the draft is cleared"
+  :doc "agent mail wakes the root at once and leaves a multiline draft untouched"
   (niwa-pending-inputs-test--with-session
-    (let ((draft "> unsent draft\nsecond line") callbacks submitted)
+    (let ((draft "> unsent draft\nsecond line") callbacks submitted point)
       (setf (niwa-session-root-buffer session) data-buf
             (niwa-session-agent-registry session)
             (list (cons "/root/worker" (niwa-agent-record--create :path "/root/worker"))))
@@ -2039,32 +2024,23 @@ BODY sees SUBMITTED, a list of (PROMPT DISPLAY ATTRIBUTION) per turn."
                 ((symbol-function 'niwa--submit-generated-turn)
                  (lambda (&rest args) (push args submitted))))
         (with-current-buffer view-buf
-          (niwa-view-test--insert-composer-draft draft))
+          (niwa-view-test--insert-composer-draft draft 3)
+          (setq point (with-current-buffer (niwa-view-composer-buffer)
+                        (point))))
         (let ((niwa--agent-invocation
                (niwa-agent-invocation--create
                 :path "/root/worker" :parent-session session)))
           (niwa-agent-control-send-message session "/root" "report"))
         (while callbacks
           (let ((callback (pop callbacks))) (apply (car callback) (cdr callback))))
-        (should-not submitted)
+        (should (= 1 (length submitted)))
         (with-current-buffer view-buf
           (should (equal draft (niwa-view-composer-draft-text nil t)))
-          (with-current-buffer (niwa-view-composer-buffer)
-            (goto-char (niwa-view-composer-draft-end))
-            (insert " more")
-            (delete-char -1)
-            (should-not callbacks)
-            (delete-region (niwa-view-composer-draft-start)
-                           (niwa-view-composer-draft-end))
-            (insert " ")
-            (delete-char -1)))
-        (should (= 1 (length callbacks)))
-        (while callbacks
-          (let ((callback (pop callbacks))) (apply (car callback) (cdr callback))))
-        (should (= 1 (length submitted)))
+          (should (= point (with-current-buffer (niwa-view-composer-buffer)
+                             (point)))))
         (should (niwa-agent-control-wake-pending-p session)))))
 
-  :doc "sending the blocking draft delivers the mail once in the user turn"
+  :doc "sending a draft while mail waits delivers the mail once in the user turn"
   (niwa-pending-inputs-test--with-session
     (let ((root (make-temp-file "niwa-draft-send-" t))
           timers prompts background-turns)
@@ -2087,7 +2063,6 @@ BODY sees SUBMITTED, a list of (PROMPT DISPLAY ATTRIBUTION) per turn."
               (niwa-agent-control-enqueue-execution-result session "/root" "done" "exec-1" t)
               (with-current-buffer view-buf
                 (niwa-view-test--insert-composer-draft "User question")
-                (should-not (niwa-pending-inputs--event-wake-view data-buf))
                 (with-current-buffer (niwa-view-composer-buffer)
                   (niwa-view-send))
                 (should (string-empty-p (niwa-view-composer-draft-text nil t))))
@@ -2129,10 +2104,6 @@ BODY sees SUBMITTED, a list of (PROMPT DISPLAY ATTRIBUTION) per turn."
   :doc "each hold defers the wake"
   (dolist (hold
            (list
-            (cons "draft"
-                  (lambda (_session _data view)
-                    (with-current-buffer view
-                      (niwa-view-test--insert-composer-draft "draft"))))
             (cons "follow-up"
                   (lambda (session _data _view)
                     (niwa-session-set-pending-inputs
@@ -2166,14 +2137,11 @@ BODY sees SUBMITTED, a list of (PROMPT DISPLAY ATTRIBUTION) per turn."
         (should-not submitted)
         (should (niwa-agent-control-wake-pending-p session)))))
   :doc "admission rechecks holds after mutation authority yields"
-  (dolist (hold '(draft busy follow-up consumed))
+  (dolist (hold '(busy follow-up consumed))
     (niwa-pending-inputs-test--with-event
       (cl-letf (((symbol-function 'niwa-session-artifacts-assert-new-mutation-authority)
                  (lambda (_session)
                    (pcase hold
-                     ('draft
-                      (with-current-buffer view-buf
-                        (niwa-view-test--insert-composer-draft "> draft\nsecond line")))
                      ('busy
                       (with-current-buffer data-buf
                         (setq-local niwa--current-request
@@ -2215,14 +2183,14 @@ BODY sees SUBMITTED, a list of (PROMPT DISPLAY ATTRIBUTION) per turn."
       (ert-info ((symbol-name category))
         (should-not submitted)
         (should (niwa-agent-control-wake-pending-p session)))))
-  :doc "no live view means no wake"
+  :doc "repeated refusals under one reason are recorded once"
   (niwa-pending-inputs-test--with-event
     (let (recorded)
-      (cl-letf (((symbol-function 'niwa-telemetry-record)
+      (cl-letf (((symbol-function 'niwa-view-interaction-pending-p)
+                 (lambda (&rest _) t))
+                ((symbol-function 'niwa-telemetry-record)
                  (lambda (_session event &rest props)
                    (push (cons event (plist-get props :reason)) recorded))))
-        (with-current-buffer view-buf
-          (niwa-view-test--insert-composer-draft "draft"))
         ;; Repeated offers under one reason record it once.
         (niwa-pending-inputs--run-event-wake data-buf)
         (niwa-pending-inputs--run-event-wake data-buf)
@@ -2230,7 +2198,7 @@ BODY sees SUBMITTED, a list of (PROMPT DISPLAY ATTRIBUTION) per turn."
          session 'follow-up (list (list :input "first")))
         (niwa-pending-inputs--run-event-wake data-buf))
       (should-not submitted)
-      (should (equal '((event-wake-refused . composer-draft)
+      (should (equal '((event-wake-refused . interaction)
                        (event-wake-refused . drain-blocked-queued))
                      (reverse recorded)))))
   :doc "a stale failure latch with queued steering reports the latch"

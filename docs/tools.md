@@ -1581,8 +1581,9 @@ was closed arrive as one overdue record, never as a burst.
 When that next run would fall after its expiry, the firing records the
 wake-up as `expired` at once, freeing its pending slot.
 Like a background command's completion it wakes an idle root through the
-background-event path, holds for a running turn, a composer draft, pending
-decisions, queued or paused follow-ups and recovery blockers, coalesces with
+background-event path, holds for a running turn, pending
+decisions, queued or paused follow-ups and recovery blockers (not for an unsent
+composer draft), coalesces with
 other unread mail, and uses the session’s tool catalog. A
 woken turn finishes quietly like other turns the user did not start, so the
 Schedule prompt directs the model to use [Notify](#notify) when the user should

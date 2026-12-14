@@ -566,11 +566,11 @@ Agent-originated `MAIL` and ordinary terminal `RESULT` records addressed to
 [wake-ups](tools.md#schedule). This is a background
 notification, not a user instruction or a new grant of authority. Queued user
 follow-ups run first, background events next, and Goal continuation last. The
-same holds apply: a composer draft, pending interactions, or a held follow-up
-drain prevents the wake. Active `WaitAgent` delivery is unchanged and does not
+same holds apply: pending interactions or a held follow-up drain prevent the
+wake. An unsent composer draft does not: it lives in its own buffer, never
+enters the woken turn, and stays as typed. A Send during the woken turn is
+queued as a follow-up. Active `WaitAgent` delivery is unchanged and does not
 create a second root turn.
-An edit that empties a blocking root draft offers the wake again after the
-command. Sending the draft lets the user turn consume the mail instead.
 
 Wake marks are runtime-only; unread mail remains durable. Restarted sessions
 read restored mail at the next ordinary turn, and recovery-generated results do
