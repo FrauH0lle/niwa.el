@@ -99,5 +99,23 @@ const frame = {
 
   assert.deepEqual({...(await view.refresh() && sent.at(-1))},
     {t: 'model-defaults-action', reqId: 2, action: 'refresh'});
+  // A frame that changes a role the owner did not touch moves its dropdowns;
+  // one the owner edited keeps the edit.
+  const follow = new Element('div');
+  const view2 = context.window.niwaModelDefaultsView.create({container: follow, send: () => true});
+  const codexDefault = {role: 'default', provider: 'Codex:gpt-6.2-sol', source: 'host', available: false,
+    reason: 'Not signed in', effective: 'Codex:gpt-6.2-sol (default effort)'};
+  view2.frame({...frame, roles: [codexDefault]});
+  assert.equal(control(roleRow(follow, 'All roles'), 'Provider').value, 'Codex');
+  view2.frame({...frame, roles: [frame.roles[0]]});
+  let row = roleRow(follow, 'All roles');
+  assert.equal(control(row, 'Provider').value, 'Claude Code', 'an untouched dropdown follows the new default');
+  assert.equal(control(row, 'Model').value, 'opus');
+  assert.equal(control(row, 'Reasoning effort').value, 'high');
+  control(row, 'Reasoning effort').value = 'low';
+  control(row, 'Reasoning effort').dispatch('change');
+  view2.frame({...frame, roles: [codexDefault]});
+  row = roleRow(follow, 'All roles');
+  assert.equal(control(row, 'Reasoning effort').value, 'low', 'an edited draft survives a new frame');
   console.log('model defaults view ok');
 })();

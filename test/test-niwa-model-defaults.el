@@ -162,14 +162,14 @@
            (codex (gptel-make-openai-oauth "md-codex" :models '(c1)))
            (claude (progn (setq gptel--known-backends (list (cons "md-codex" codex)))
                           (niwa-claude-code-register)))
-           (niwa-auth-changed-hook '(niwa-model-defaults-host--adopt))
+           (niwa-auth-changed-hook '(niwa-model-defaults-host--signed-in))
            (niwa-collaboration-host-account-changed-hook nil))
       ;; The kit's default is Codex, which nobody signed in to.
       (set-default 'gptel-backend codex)
       (set-default 'gptel-model 'c1)
       (should-not (cl-some (lambda (row) (plist-get row :available))
                            (niwa-model-defaults-status)))
-      (niwa-model-defaults-host--adopt)
+      (run-hook-with-args 'niwa-auth-changed-hook claude '(:status "ready"))
       (should-not niwa-model-defaults)
       ;; Signing in to Claude leaves it the only usable provider.
       (make-directory config t)
@@ -178,7 +178,11 @@
                                        ,(* 1000 (+ 3600 (floor (float-time)))))))
                     nil (file-name-concat config ".credentials.json"))
       (clrhash niwa-claude-code--login-expiry-cache)
-      (run-hook-with-args 'niwa-auth-changed-hook claude nil)
+      ;; Sign-out and a login in progress publish other states: nothing changes.
+      (dolist (status '("refreshing" "login" "required" "failed"))
+        (run-hook-with-args 'niwa-auth-changed-hook claude `(:status ,status)))
+      (should-not niwa-model-defaults)
+      (run-hook-with-args 'niwa-auth-changed-hook claude '(:status "ready"))
       (should (cl-every (lambda (row) (plist-get row :available))
                         (niwa-model-defaults-status)))
       (should (string-prefix-p "Claude Code:" (plist-get (niwa-model-defaults-role 'task)
@@ -186,7 +190,7 @@
       ;; A choice that already serves is left alone when another provider appears.
       (let ((chosen niwa-model-defaults))
         (gptel-make-openai "md-extra" :key "x" :models '(x1))
-        (niwa-model-defaults-host--adopt)
+        (niwa-model-defaults-host--signed-in claude '(:status "ready"))
         (should (equal chosen niwa-model-defaults))))))
 
 (niwa-deftest niwa-model-defaults/several-usable-providers-are-left-to-the-owner ()
@@ -197,8 +201,69 @@
       (set-default 'gptel-backend (gptel-make-openai-oauth "md-codex" :models '(c1)))
       (set-default 'gptel-model 'c1)
       ;; md-a and md-b both hold a key: no automatic pick.
-      (niwa-model-defaults-host--adopt)
+      (niwa-model-defaults-host--adopt (cdr (assoc "md-a" gptel--known-backends)))
       (should-not niwa-model-defaults))))
+
+(defmacro niwa-model-defaults-test--with-keyed (&rest body)
+  "Run BODY, hosted, with keyless key backends md-k1 and md-k2 as the only ones.
+The host default is md-k1.  Storing a key goes through the real hooks."
+  (declare (indent 0) (debug t))
+  `(niwa-model-defaults-test--with-backends
+     (let* ((niwa-model-defaults-hosted t)
+            (niwa-collaboration-host-account--originals (make-hash-table :test #'eq))
+            (niwa-collaboration-host-account-changed-hook
+             '(niwa-model-defaults-host--key-changed))
+            (k1 (gptel-make-openai "md-k1" :key (lambda () nil) :models '(k1)))
+            (k2 (gptel-make-openai "md-k2" :key (lambda () nil) :models '(k2))))
+       (setq gptel--known-backends (list (cons "md-k1" k1) (cons "md-k2" k2)))
+       (set-default 'gptel-backend k1)
+       (set-default 'gptel-model 'k1)
+       ,@body)))
+
+(niwa-deftest niwa-model-defaults/stored-key-makes-the-only-usable-provider-the-default ()
+  (niwa-model-defaults-test--with-keyed
+    (should-not (plist-get (car (niwa-model-defaults-status)) :available))
+    (niwa-collaboration-host-account--set-key k2 "sk-test-0123456789")
+    (should (equal "md-k2:k2" (plist-get (niwa-model-defaults-role 'default) :provider)))
+    (should (cl-every (lambda (row) (plist-get row :available))
+                      (niwa-model-defaults-status)))))
+
+(niwa-deftest niwa-model-defaults/key-removal-never-replaces-an-explicit-choice ()
+  (niwa-model-defaults-test--with-keyed
+    (niwa-collaboration-host-account--set-key k1 "sk-test-0123456789")
+    (niwa-model-defaults-select 'default "md-k1" "k1")
+    (niwa-collaboration-host-account--set-key k2 "sk-test-9876543210")
+    ;; Clearing the chosen provider's key leaves the choice, now flagged.
+    (niwa-collaboration-host-account--set-key k1 nil)
+    (should (equal "md-k1:k1" (plist-get (niwa-model-defaults-role 'default) :provider)))
+    (should-not (plist-get (car (niwa-model-defaults-status)) :available))
+    ;; Storing another key does not replace an explicit choice either.
+    (niwa-collaboration-host-account--set-key k2 "sk-test-5555555555")
+    (should (equal "md-k1:k1" (plist-get (niwa-model-defaults-role 'default) :provider)))))
+
+(niwa-deftest niwa-model-defaults-host/every-key-change-reaches-the-owner ()
+  (niwa-model-defaults-test--with-backends
+    (niwa-model-defaults-test--with-room
+      (let* ((niwa-model-defaults-hosted t)
+             (niwa-collaboration-host-account--originals (make-hash-table :test #'eq))
+             (niwa-collaboration-host-account-changed-hook
+              '(niwa-model-defaults-host--key-changed niwa-model-defaults-host--broadcast))
+             (keyed (gptel-make-openai "md-keyed" :key (lambda () nil) :models '(k1))))
+        (niwa-model-defaults-send room 1)
+        (should (= 1 (length (frames "model-defaults"))))
+        (cl-flet ((available ()
+                    (plist-get (seq-find (lambda (p) (equal "md-keyed" (plist-get p :backend)))
+                                         (plist-get (car (frames "model-defaults")) :providers))
+                               :available)))
+          (should (eq :json-false (available)))
+          ;; The default md-a serves, so nothing is adopted; the frame still follows.
+          (niwa-collaboration-host-account--set-key keyed "sk-test-0123456789")
+          (should-not niwa-model-defaults)
+          (should (= 2 (length (frames "model-defaults"))))
+          (should (eq t (available)))
+          (niwa-collaboration-host-account--set-key keyed nil)
+          (should (= 3 (length (frames "model-defaults"))))
+          (should (eq :json-false (available))))))))
 
 (niwa-deftest niwa-model-defaults/apply-chat-keeps-an-existing-choice ()
   (niwa-model-defaults-test--with-backends

@@ -14,8 +14,9 @@ instance. Ask your administrator for a replacement if it leaks.
 2. **Sign in.** Choose **Sign in** (later **Account**) and follow the steps for
    your model provider. The account serves the whole instance, including
    background tasks, so it spends that account's quota. Enter keys here, never
-   in chat. If that leaves exactly one usable provider and the current default
-   cannot serve, Niwa makes that provider the default.
+   in chat. If it is the only usable provider and you have not chosen a default
+   yet, Niwa makes it the default. Signing out or removing a key never changes
+   a choice you made.
 3. **Check Models.** The **Models** section below Account shows what each role
    uses. Under **All roles**, the provider you signed in to should be listed
    and usable. With more than one provider, or if a role reports that it needs

@@ -8,9 +8,10 @@
 ;; host-authority owner that proves the owner token may read or change the
 ;; settings (`niwa-collaboration-host-account-authorized-p'); every change
 ;; and every sign-in change is sent again to the owners that have seen it.
-;; A sign-in or stored key that leaves exactly one provider usable makes it
-;; the `default' role when that role cannot serve, so a fresh host owner gets
-;; a working chat without opening Models.
+;; A finished sign-in or a stored key makes that provider the `default' role
+;; when nobody chose one, the host's own default cannot serve and it is the
+;; only usable provider, so a fresh host owner gets a working chat without
+;; opening Models.  Sign-out and key removal never change a choice.
 ;; Frames carry labels, models and reasons, never credentials.
 
 ;;; Code:
@@ -126,25 +127,42 @@
 (add-hook 'niwa-model-defaults-changed-hook #'niwa-model-defaults-host--broadcast)
 (add-hook 'niwa-auth-changed-hook #'niwa-model-defaults-host--broadcast)
 
-(defun niwa-model-defaults-host--adopt (&rest _)
-  "Make the one usable provider the `default' role when that role cannot serve.
-With none or several usable, change nothing: Models shows the reason and the
-owner chooses.  The provider's first model serves; the owner can change it."
+(defun niwa-model-defaults-host--adopt (backend)
+  "Make BACKEND the `default' role if it just became usable and none was chosen.
+Only a default nobody chose (source `host') that cannot serve is replaced, and
+only when BACKEND is the one usable provider: an owner's own choice stays,
+unusable or not, and Models shows its reason.  The provider's first model
+serves; the owner can change it."
   (when (and niwa-model-defaults-hosted
-             (not (plist-get (seq-find (lambda (row) (eq 'default (plist-get row :role)))
-                                       (niwa-model-defaults-status))
-                             :available)))
-    (let ((usable (cl-remove-if (lambda (provider)
+             (not (niwa-model-defaults-backend-problem backend)))
+    (let ((row (seq-find (lambda (row) (eq 'default (plist-get row :role)))
+                         (niwa-model-defaults-status)))
+          (usable (cl-remove-if (lambda (provider)
                                   (niwa-model-defaults-backend-problem (nth 1 provider)))
                                 (niwa-collaboration-host-account--providers))))
-      (when (and usable (null (cdr usable)))
+      (when (and (eq 'host (plist-get row :source))
+                 (not (plist-get row :available))
+                 usable (null (cdr usable)) (eq backend (nth 1 (car usable))))
         (condition-case nil
             (niwa-model-defaults-select
              'default (caar usable)
-             (gptel--model-name (car (gptel-backend-models (nth 1 (car usable))))))
+             (gptel--model-name (car (gptel-backend-models backend))))
           (user-error nil))))))
-(add-hook 'niwa-auth-changed-hook #'niwa-model-defaults-host--adopt)
-(add-hook 'niwa-collaboration-host-account-changed-hook #'niwa-model-defaults-host--adopt)
+
+(defun niwa-model-defaults-host--signed-in (backend state)
+  "Adopt BACKEND after a finished sign-in; STATE is its safe auth state.
+A sign-out, a cancelled or failed login and a renewal in progress adopt nothing."
+  (when (equal "ready" (plist-get state :status))
+    (niwa-model-defaults-host--adopt backend)))
+
+(defun niwa-model-defaults-host--key-changed (backend)
+  "Adopt BACKEND after its API key was stored, not after it was removed."
+  (when (niwa-collaboration-host-account-key-stored-p backend)
+    (niwa-model-defaults-host--adopt backend)))
+(add-hook 'niwa-auth-changed-hook #'niwa-model-defaults-host--signed-in)
+(add-hook 'niwa-collaboration-host-account-changed-hook #'niwa-model-defaults-host--key-changed)
+;; Storing or clearing a key changes which providers Models can offer.
+(add-hook 'niwa-collaboration-host-account-changed-hook #'niwa-model-defaults-host--broadcast)
 
 (defun niwa-model-defaults-host--perform (frame)
   "Apply FRAME's closed model-settings action.  Signal `user-error' to refuse."

@@ -27,7 +27,7 @@
     let sequence = 0;
     const pending = new Map();   // request id -> role
     const errors = new Map();    // role -> last refusal
-    const drafts = new Map();    // role -> {backend, model, effort}
+    const drafts = new Map();    // role -> {backend, model, effort, edited}
 
     const split = label => {
       const at = typeof label === 'string' ? label.indexOf(':') : -1;
@@ -39,7 +39,7 @@
     function draft(row) {
       if (!drafts.has(row.role)) {
         const now = split(row.provider);
-        drafts.set(row.role, {backend: now.backend, model: now.model, effort: row.effort || ''});
+        drafts.set(row.role, {backend: now.backend, model: now.model, effort: row.effort || '', edited: false});
       }
       return drafts.get(row.role);
     }
@@ -114,18 +114,18 @@
         entry.available === false]);
       select(section, 'Provider', providers, chosen.backend, backend => {
         const saved = remembered(row, backend);
-        Object.assign(drafts.get(row.role), {backend, model: saved?.model || '', effort: saved?.effort || ''});
+        Object.assign(drafts.get(row.role), {backend, model: saved?.model || '', effort: saved?.effort || '', edited: true});
         render();
       });
       const models = provider(chosen.backend)?.models || [];
       select(section, 'Model', [['', 'Choose a model', true], ...models.map(model => [model.id, model.id])],
         chosen.model, model => {
-          Object.assign(drafts.get(row.role), {model, effort: ''});
+          Object.assign(drafts.get(row.role), {model, effort: '', edited: true});
           render();
         });
       const efforts = models.find(model => model.id === chosen.model)?.efforts || [];
       select(section, 'Reasoning effort', [['', 'Provider default'], ...efforts.map(name => [name, name])],
-        chosen.effort, effort => { drafts.get(row.role).effort = effort; });
+        chosen.effort, effort => Object.assign(drafts.get(row.role), {effort, edited: true}));
 
       const actions = el('div', 'model-defaults-actions');
       const waiting = [...pending.values()].includes(row.role);
@@ -162,6 +162,8 @@
     return {
       frame(next) {
         if (!Array.isArray(next?.roles) || !Array.isArray(next?.providers)) return;
+        // An untouched dropdown follows the host (a sign-in can change the default); an edit stays.
+        for (const [role, entry] of drafts) if (!entry.edited) drafts.delete(role);
         state = {
           roles: next.roles.filter(row => row && typeof row.role === 'string'),
           providers: next.providers.filter(entry => entry && typeof entry.backend === 'string'),
