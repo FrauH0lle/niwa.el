@@ -401,16 +401,22 @@ published in its own session."
       (niwa-collaboration--broadcast-unbound
        room frame
        (lambda (guest)
-         (niwa-collaboration-discussions--own-card-p room guest item))))))
+         (niwa-collaboration-discussions--own-card-p
+          workspace room guest item))))))
 
-(defun niwa-collaboration-discussions--own-card-p (room guest item)
-  "Return non-nil when a card published to GUEST in ROOM is on store ITEM.
-ITEM is a store id or \"artifact:STORE-ID\"."
+(defun niwa-collaboration-discussions--main-file-p (workspace store record)
+  "Return non-nil when RECORD is the main file of STORE in WORKSPACE."
+  (when-let* ((name (plist-get record :artifact)))
+    (equal name (plist-get (niwa-collaboration--store-target workspace store)
+                           :artifact))))
+
+(defun niwa-collaboration-discussions--own-card-p (workspace room guest item)
+  "Return non-nil when GUEST in ROOM holds a card for the main file of ITEM.
+ITEM is a store id or \"artifact:STORE-ID\"; WORKSPACE owns the store."
   (let ((store (string-remove-prefix "artifact:" item)))
     (cl-some (lambda (record)
-               (when-let* ((name (plist-get record :artifact))
-                           (slash (string-search "/" name)))
-                 (equal store (substring name 0 slash))))
+               (niwa-collaboration-discussions--main-file-p
+                workspace store record))
              (append (plist-get room :records)
                      (niwa-collaboration--history-artifacts room)
                      (plist-get guest :agent-artifacts)))))
@@ -440,9 +446,7 @@ conversation knows it; an HTML artifact's is \"artifact:STORE-ID\"."
         (error "Only HTML artifacts, whiteboards and documents take discussions"))
       ;; The card itself is the guest's to discuss; its artifact's main file
       ;; is read as the store has it, not through the guest's store access.
-      (unless (equal (plist-get record :artifact)
-                     (plist-get (niwa-collaboration--store-target workspace store)
-                                :artifact))
+      (unless (niwa-collaboration-discussions--main-file-p workspace store record)
         (error "Discussions are kept on an artifact's main file"))
       (list :kind "artifact" :store store :item (concat "artifact:" store)
             :title (plist-get record :artifact) :record record

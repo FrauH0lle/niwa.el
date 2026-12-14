@@ -631,14 +631,24 @@ lists the published roots and `enabled' says whether the host is enrolled."
       (puthash 3 peter (plist-get room :guests))
       (puthash 5 (list :writable t) (plist-get room :guests))
       (cl-letf (((symbol-function 'niwa-collaboration--workspace-rooms)
-                 (lambda (_workspace) (list room))))
+                 (lambda (_workspace) (list room)))
+                ((symbol-function 'niwa-artifact-store-id-p) (lambda (_) t))
+                ((symbol-function 'niwa-artifact-store-meta)
+                 (lambda (&rest _) '(:kind html :file "index.html")))
+                ((symbol-function 'niwa-artifact-store-primary-path)
+                 (lambda (_w store _m) (concat "/tmp/" store "/index.html")))
+                ((symbol-function 'file-exists-p) (lambda (_) t)))
         ;; Another artifact's discussions reach the primary guest alone.
         (should (equal '(5) (funcall discussed "artifact:other-sessions-artifact")))
         ;; A card published in the session brings its own along.
         (plist-put peter :agent-artifacts
                    (list (list :id "card-1" :artifact "mine/index.html")))
         (should (equal '(5) (funcall discussed "artifact:other-sessions-artifact")))
-        (should (member 3 (funcall discussed "artifact:mine")))))))
+        (should (member 3 (funcall discussed "artifact:mine")))
+        ;; A card of another file under the artifact does not qualify.
+        (plist-put peter :agent-artifacts
+                   (list (list :id "card-2" :artifact "mine/other.html")))
+        (should (equal '(5) (funcall discussed "artifact:mine")))))))
 
 (niwa-deftest niwa-collaboration-invitation-session-bound-card-discussion
   (:doc "lets a one-session guest discuss a card of its session, and nothing else")
