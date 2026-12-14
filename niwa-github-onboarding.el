@@ -556,15 +556,27 @@ longer reading."
           (error "The watcher is still running"))))
     (niwa-github-onboarding--disarm workspace id)))
 
+(defvar niwa-github-onboarding--resuming (make-hash-table :test #'equal)
+  "Keys (STATE-DIRECTORY . REPOSITORY-ID) whose resume is still renewing.")
+
 (defun niwa-github-onboarding-resume-connection (workspace connection rev reply)
   "Renew CONNECTION's token in WORKSPACE, then resume it at REV.
+Signal unless REV is given, the connection is paused, and no resume of it is
+already renewing: each resume mints and revokes an installation token.
 A failed renewal or a refused resume leaves it paused with no renewal armed;
 renewal is armed only once it is enabled.  Call REPLY with the new status."
   (let* ((id (niwa-github-onboarding--id connection))
          (key (niwa-github-onboarding--key workspace id)))
+    (unless rev (user-error "Reload the connection before resuming it"))
+    (when (niwa-github-onboarding--enabled-p workspace id)
+      (user-error "%s is already watching" connection))
+    (when (gethash key niwa-github-onboarding--resuming)
+      (user-error "%s is already resuming" connection))
+    (puthash key t niwa-github-onboarding--resuming)
     (niwa-github-onboarding-renew
      workspace id
      (lambda (result)
+       (remhash key niwa-github-onboarding--resuming)
        (if (not (eq (plist-get result :ok) t))
            (funcall reply result)
          (let ((failure (condition-case err

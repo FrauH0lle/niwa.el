@@ -767,11 +767,12 @@ saving admission fields of an existing connection."
                                 saved)))
         (when (and restricted (equal action "save")
                    (not (and (hash-table-p values)
+                             (not (niwa-connections--review-p old saved))
                              (niwa-connections--admission-only-p
                               description (niwa-connections--object (gethash "values" config)) values))))
           (throw 'connection-result
                  (list :ok :json-false :code "connection-host-only"
-                       :message "A workspace owner can change only who may start tasks.")))
+                       :message "A workspace owner can change only who may start tasks, and not while the host's settings await review.")))
         ;; Check before the probe or activation can hand the credential over.
         (unless (member action '("keep" "pause" "resume"))
           (niwa-connections--check-destinations package description effective old))

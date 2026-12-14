@@ -1404,6 +1404,72 @@ Return its exit status; a connector refusal exits with 73."
             (should-not (eq t (plist-get (action elsewhere 4 "pause" :rev before) :ok)))
             (should (equal before (rev)))
             (should (eq t (enabled)))))))))
+;; Review pending on a connection: a workspace owner cannot accept it.
+(defmacro niwa-connections-test--with-restricted-owner (description-json &rest body)
+  "Run BODY as a workspace owner without host authority on connection \"repo\".
+The connector's admission field `allow' is present; DESCRIPTION-JSON describes
+its settings.  BODY has `package', `action', `rev' and `accepted'."
+  (declare (indent 1) (debug t))
+  `(niwa-coordination-test--with-workspace
+     (niwa-connector-install niwa-recording-test--root)
+     (let* ((package (niwa-connector-read-package (niwa-connector--installed-root "recording")))
+            (config (json-parse-string "{\"connector\":\"recording\",\"enabled\":true,\"values\":{}}"))
+            (description (json-parse-string ,description-json))
+            (old (niwa-connections--effective package description (gethash "values" config)))
+            (token (make-string 16 ?o))
+            (guests (make-hash-table))
+            (lobby (list :workspace workspace :owner-token token :guests guests))
+            (credential (niwa-collaboration--base64url token))
+            (niwa-connections-browser-destinations nil)
+            sent)
+       (write-region (json-serialize description) nil (niwa-connector-package-settings package) nil 'silent)
+       (niwa-connections--write workspace "repo" config)
+       (niwa-workspace-inbox-commit-settings workspace "repo" old)
+       (puthash 4 '(:owner t) guests)
+       (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
+                  (lambda (_transport peer frame) (push (cons peer frame) sent)))
+                 ((symbol-function 'niwa-collaboration-host-authority-p)
+                  (lambda (_lobby guest) (plist-get guest :host)))
+                 ((symbol-function 'niwa-connector-stop) (lambda (_ws _name &optional done) (when done (funcall done))))
+                 ((symbol-function 'niwa-connections--sync) #'ignore))
+         (cl-labels ((action (act &rest rest)
+                       (setq sent nil)
+                       (niwa-collaboration-lobby--dispatch-frame
+                        lobby 4 (append (list :t "connection-action" :ownerToken credential
+                                              :reqId 31 :name "repo" :action act)
+                                        rest)
+                        nil)
+                       (cdr (car (last sent))))
+                     (rev () (car (niwa-connections--snapshot workspace "repo")))
+                     (accepted () (niwa-workspace-inbox-connection-settings workspace "repo")))
+           ,@body)))))
+
+(defconst niwa-connections-test--allow-field
+  "\"allow\":{\"type\":\"array\",\"items\":\"integer\",\"default\":[],\"admission\":true}")
+
+(niwa-deftest niwa-connections--workspace-owner-cannot-accept-a-hand-edit (:quiet t)
+  (niwa-connections-test--with-restricted-owner
+      (concat "{\"fields\":{" niwa-connections-test--allow-field "}}")
+    ;; The host edited the file but did not accept it.
+    (let ((edited (copy-hash-table config))
+          (values (json-parse-string "{\"outbox\":{\"reply_permission\":\"allow\"}}")))
+      (puthash "values" values edited)
+      (niwa-connections--write workspace "repo" edited)
+      (let ((result (action "save" :rev (rev) :values values)))
+        (should (equal "connection-host-only" (plist-get result :code))))
+      (should (eq 'draft-only (plist-get (plist-get (accepted) :outbox) :reply_permission))))))
+
+(niwa-deftest niwa-connections--workspace-owner-cannot-accept-a-package-upgrade (:quiet t)
+  (niwa-connections-test--with-restricted-owner
+      (concat "{\"fields\":{" niwa-connections-test--allow-field
+              ",\"watch\":{\"type\":\"boolean\",\"default\":false}}}")
+    ;; A connector upgrade changes a default after the host accepted the old one.
+    (write-region (concat "{\"fields\":{" niwa-connections-test--allow-field
+                          ",\"watch\":{\"type\":\"boolean\",\"default\":true}}}")
+                  nil (niwa-connector-package-settings package) nil 'silent)
+    (let ((result (action "save" :rev (rev) :values (json-parse-string "{}"))))
+      (should (equal "connection-host-only" (plist-get result :code))))
+    (should (string-match-p "\"watch\":false" (plist-get (accepted) :provider-values)))))
 
 (ert-deftest niwa-connections--wire-values-preserve-json ()
   (let* ((frame (niwa-collaboration--frame-decode

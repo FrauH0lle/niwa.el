@@ -606,6 +606,34 @@ workspace's replies."
         (kill-buffer other)
         (when-let* ((list (get-buffer "*niwa connections*"))) (kill-buffer list))))))
 
+(ert-deftest niwa-github-onboarding-resume-mints-one-token-and-only-when-needed ()
+  (niwa-github-test--with-installed-connection nil
+    (let ((frame (lambda (&rest rest)
+                   (append (list :name "github-400" :action "resume"
+                                 :rev (car (niwa-connections--snapshot workspace "github-400")))
+                           rest)))
+          reply)
+      ;; Already watching: refused before any token is minted.
+      (niwa-connections--browser-action workspace (funcall frame) (lambda (r) (setq reply r)))
+      (should-not (eq t (plist-get reply :ok)))
+      (should-not requests)
+      ;; The repository panel's Resume needs a revision.
+      (niwa-github-test--connection-file workspace "github-400" "b400" :paused)
+      (niwa-github-onboarding-act workspace (niwa-github-test--frame workspace 400 "resume")
+                                  (lambda (r) (setq reply r)))
+      (should (string-match-p "Reload" (plist-get reply :error)))
+      (should-not requests)
+      ;; A second Resume while the first still renews does not renew again.
+      (let ((rev (car (niwa-connections--snapshot workspace "github-400"))) held)
+        (cl-letf (((symbol-function 'niwa-github-onboarding--run)
+                   (lambda (request callback) (push request requests) (setq held callback))))
+          (niwa-github-onboarding-resume-connection workspace "github-400" rev #'ignore)
+          (should-error (niwa-github-onboarding-resume-connection workspace "github-400" rev #'ignore)
+                        :type 'user-error)
+          (should (equal (mapcar (lambda (r) (plist-get r :op)) requests) '("renew")))
+          (funcall held '(:ok t))
+          (should (eq t (niwa-github-test--enabled workspace "github-400"))))))))
+
 (ert-deftest niwa-github-onboarding-rejected-resume-arms-no-renewal ()
   (niwa-github-test--with-installed-connection :paused
     ;; The connection belongs to an older binding: the renewal works, but enabling is refused.
