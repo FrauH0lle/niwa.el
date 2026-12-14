@@ -440,10 +440,15 @@
           (eq 'delivered (plist-get (niwa-coordination--get workspace
                                                            (plist-get request :id))
                                     :status)))
+        ;; The report wakes the requester's turn despite the open draft and
+        ;; reaches it exactly once.
+        (niwa-test--await 5 "The report did not wake the requester"
+          (= 2 (length payloads)))
         (sit-for 0.1)
-        ;; The report is committed mail, but no turn started over the draft.
-        (should (= 1 (length payloads)))
-        (should (= 1 (length (niwa-agent-control-context-mailbox chat-session))))
+        (should (= 2 (length payloads)))
+        (should (= 1 (cl-count-if (lambda (payload) (string-search "Done." payload))
+                                  payloads)))
+        (should-not (niwa-agent-control-context-mailbox chat-session))
         (with-current-buffer view
           (should (equal "half-typed note" (niwa-view-composer-draft-text nil t)))
           (should (= point (point))))))))

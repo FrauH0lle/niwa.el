@@ -178,7 +178,7 @@ of the same command remain independently navigable.
   behind a forgotten draft. The wait protected a draft that the
   [composer buffer](0136-dock-the-composer-in-its-own-buffer.md) no longer
   exposes: a woken turn does not move it, and unsent text never enters a turn.
-  A Send during the woken turn is queued as a follow-up. The wake still waits
+  A Send during the woken turn steers it, as during any running turn. The wake still waits
   for pending interactions and the follow-up drain's holds. Queued user
   follow-ups keep their draft hold, and the edit that empties the draft still
   offers them again; it no longer offers a wake.

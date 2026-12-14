@@ -568,8 +568,9 @@ notification, not a user instruction or a new grant of authority. Queued user
 follow-ups run first, background events next, and Goal continuation last. The
 same holds apply: pending interactions or a held follow-up drain prevent the
 wake. An unsent composer draft does not: it lives in its own buffer, never
-enters the woken turn, and stays as typed. A Send during the woken turn is
-queued as a follow-up. Active `WaitAgent` delivery is unchanged and does not
+enters the woken turn, and stays as typed. A Send during the woken turn steers
+it like any Send during a running turn; `C-c TAB` queues a separate follow-up
+instead. Active `WaitAgent` delivery is unchanged and does not
 create a second root turn.
 
 Wake marks are runtime-only; unread mail remains durable. Restarted sessions

@@ -103,8 +103,8 @@
       (should (eq 'errored (niwa-agent-record-settled-outcome record)))
       (should (equal "Provider failed" (niwa-agent-record-settled-result record))))))
 
-(ert-deftest niwa-view-shows-late-delivery-while-draft-holds-turn ()
-  "A committed one-shot appears before the turn, without disturbing the reader."
+(ert-deftest niwa-view-shows-late-delivery-while-draft-is-open ()
+  "A committed one-shot wakes the root once, without disturbing the reader."
   (niwa-view-test--with-buffers
     (save-window-excursion
       (let* ((workspace (test-niwa-session-persistence--make-file-workspace
@@ -135,7 +135,14 @@
                 (niwa-schedule-run-due)
                 (niwa-test--await 5 "No late delivery in session view"
                   (string-search notice (buffer-string)))
-                (should (niwa-agent-control-wake-pending-p session))
+                ;; The unsent draft does not hold the woken turn, which reads
+                ;; the mail once.
+                (niwa-test--await 5 "No background-event turn started"
+                  (with-current-buffer data-buf
+                    (string-search "Background work has reported" (buffer-string))))
+                (should-not (niwa-agent-control-wake-pending-p session))
+                (let ((first (string-search notice (buffer-string))))
+                  (should-not (string-search notice (buffer-string) (1+ first))))
                 (should-not (niwa-schedule-pending session))
                 (should-not (string-search "Private wake-up note" (buffer-string)))
                 (should (equal draft (niwa-view-composer-draft-text)))
