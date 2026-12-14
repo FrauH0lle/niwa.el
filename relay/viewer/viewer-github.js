@@ -127,8 +127,8 @@
       const add = node => block.append(node);
       add(el('strong', row.repository));
       let state = row.status;
-      if (!row.checkout) state = 'Not checked out yet';
-      else if (!row.rev) state = 'Checked out. Not watching yet';
+      if (!row.checkout) state = status.restricted ? 'Not checked out yet. The host owner can retry.' : 'Not checked out yet';
+      else if (!row.rev) state = status.restricted ? 'Checked out. The host owner starts watching.' : 'Checked out. Not watching yet';
       add(el('p', state, {class: 'github-state'}));
       if (row.renewal && row.renewal.ok === false) {
         add(el('p', `GitHub access could not be renewed (${row.renewal.error || 'unknown error'}). Watching stops when the current access expires.`));
@@ -138,14 +138,14 @@
       if (status.restricted) {
         if (row.rev) actions.append(row.watching
           ? button('Pause', async () => { await client.pause(row); await reloadAll(); }, true)
-          : button('Resume', async () => { await client.resume(row); await reloadAll(); }));
+          : button('Resume', async () => { await client.resume(row); await reloadAll(); }, true));
         add(actions);
         return block;
       }
       if (!row.checkout) actions.append(button('Retry checkout', async () => { await client.clone(row); await reloadAll(); }));
       else if (!row.rev) actions.append(button('Start watching', () => watch(row)));
       else if (row.watching) actions.append(button('Pause', async () => { await client.pause(row); await reloadAll(); }, true));
-      else actions.append(button('Resume', async () => { await client.resume(row); await reloadAll(); }));
+      else actions.append(button('Resume', async () => { await client.resume(row); await reloadAll(); }, true));
       actions.append(button('Disconnect', async () => {
         if (!await confirm({title: `Disconnect ${row.repository}?`, label: 'Disconnect', danger: true,
                             text: `Niwa stops watching ${row.repository}. Its checkout and tasks stay. You can connect it again afterwards.`})) return;
@@ -164,8 +164,9 @@
       const rows = status.rows || [];
       const body = [el('h3', 'GitHub')];
       const line = text => body.push(el('p', text));
-      if (status.restricted && !rows.length) {
-        line('No repository is connected. The host owner connects one.');
+      if (status.restricted) {
+        line(rows.length ? 'The host owner connects and disconnects repositories. You can pause one and choose who may start tasks under Connections.'
+          : 'No repository is connected. The host owner connects one.');
       } else if (!rows.length && !code && !review && !status.verified) {
         line('Connect a repository so that mentioning the Niwa bot in an issue starts a task in this workspace. Access is read-only. Each repository is checked out in its own folder of this workspace.');
       }
@@ -198,7 +199,7 @@
         body.push(button(rows.length ? 'Add repository' : 'Connect GitHub', connect, rows.length > 0));
       }
       const first = rows.find(row => row.watching);
-      if (first && !code && !review) {
+      if (first && !code && !review && !status.restricted) {
         // The example names the actual bot, so what she copies is what the connector will accept.
         const example = `@${first.bot} Find where the version is defined and suggest one test. Report privately in Niwa. Do not edit files.`;
         line(`Try it: open a new issue in ${first.repository} with this text. Only you can start work. The answer appears under Sessions → Tasks in this workspace, marked “Needs you” if it has a question. Nothing is posted to GitHub.`);

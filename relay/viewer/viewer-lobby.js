@@ -536,6 +536,7 @@
         form.append(pending);
       }
       if (row.fields) {
+        if (row.restricted) form.append(el('p', 'sheet-note', 'These decide who may start tasks. The host owner manages the other settings.'));
         (row.restricted ? row.fields.filter(spec => spec.admission) : row.fields)
           .forEach(spec => field(spec, values, undefined, spec.choices?.map(value => [value, value])));
         if (!row.restricted) {

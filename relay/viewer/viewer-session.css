@@ -402,6 +402,14 @@ body[data-lobby] :is(.skip-link, #filter, #history, #transcript, #empty-state,
 .github-repo > strong { overflow-wrap: anywhere; }
 .github-state { margin: .15rem 0 .35rem; color: var(--muted); font-size: .85rem; }
 .github-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+/* Disconnect is the second button of a row; keep it apart from Pause and Resume. */
+.github-actions > .btn + .btn { margin-left: auto; }
+#connection-add { margin-bottom: .5rem; }
+#connection-sheet .sheet-actions { position: sticky; bottom: 0; padding: .6rem 0; background: var(--surface, inherit); }
+@media (max-width: 520px) {
+  #lobby-connections .lobby-panel { margin-inline: 0; }
+  .github-actions .btn, #connection-add, .github-example + .btn { min-height: 44px; }
+}
 /* A self-rendering panel's heading, and a sheet's exact text under review. */
 .lobby-heading { margin: 0 0 .25rem; font-size: 1rem; }
 .sheet-pre {
