@@ -12,8 +12,8 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from wire import (FetchError, MentionLinks, NETWORK_ERRORS, POLL_ERRORS, Rejected, reference_facts, reference_link,
-                  retry_deadline, run, thread_rejection)
+from wire import (FetchError, MentionLinks, NETWORK_ERRORS, POLL_ERRORS, REVIEW_LIMIT, Rejected,
+                  reference_facts, reference_link, retry_deadline, run, thread_rejection)
 
 
 API = "https://api.github.com"
@@ -30,7 +30,6 @@ COMMENT = "id body bodyHTML url createdAt lastEditedAt" + ACTOR
 PAGE = "pageInfo { hasNextPage endCursor }"
 FULL = "application/vnd.github.full+json"
 REVIEW_FULL = "application/vnd.github-commitcomment.full+json"
-REVIEW_LIMIT = 32000
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -446,12 +445,9 @@ class GitHub:
             return {}
         facts = self.reference_comment(event, number, url, selected)
         if parent and selected != parent and event.get("needs_position"):
-            try:
-                location = self.reference_comment(event, number, url, parent).get("review_location")
-                if location:
-                    facts["review_location"] = location
-            except POLL_ERRORS:
-                pass  # Keep the explicit quote even if the parent is inaccessible.
+            location = self.reference_comment(event, number, url, parent).get("review_location")
+            if location:
+                facts["review_location"] = location
         return facts
 
     def reference_comment(self, event, number, url, selected):
@@ -463,10 +459,8 @@ class GitHub:
         collection = "pulls" if inline else "issues"
         try:
             row, _, _ = self.http.call(f"{self.path}/{collection}/comments/{remote_id}", cache=True)
-        except FetchError as err:
-            if thread_rejection(err.status):
-                return {}
-            raise
+        except POLL_ERRORS:
+            return {}  # The explicit quote and parent position are independently optional.
         if not isinstance(row, dict) or row.get("id") != remote_id or row.get("minimized"):
             return {}
         link = row.get("pull_request_url" if inline else "issue_url")

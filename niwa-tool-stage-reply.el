@@ -205,7 +205,7 @@ blocks enter the transcript only at the next model input boundary."
    ;; groups like `util' into its ToolSearch catalog, which would advertise
    ;; this tool even where it can never succeed.  It is reachable only by
    ;; exact name, through the per-buffer grant
-   ;; `niwa-workspace-inbox--grant-stage-reply' adds for a dispatched task --
+   ;; `niwa-workspace-inbox--grant-task-tools' adds for a dispatched task --
    ;; `niwa-tool-registry.el''s `(:tool NAME)' resolution does not consult
    ;; `:groups' at all, so this does not affect that grant.
    :groups ()))

@@ -526,7 +526,7 @@ class GitLabTest(unittest.TestCase):
         self.review_version()
         provider = self.connect().provider
         original = provider.review("mr:9")
-        for text in ("acme/widget", "!9", "a" * 40, "b" * 40, "main.py", "+original"):
+        for text in (HOST, "acme/widget", "!9", "a" * 40, "b" * 40, "main.py", "+original"):
             self.assertIn(text, original)
         self.review_version(111, "c" * 40, "+updated")
         updated = provider.review("mr:9")

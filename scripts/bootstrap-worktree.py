@@ -75,10 +75,11 @@ def verify_index(root):
             return
         head = run(["git", "ls-tree", "--name-only", "-z", "HEAD"], root, errors="replace")
     except RuntimeError as error:
-        raise IndexFailure(f"Cannot verify Git index in {root}: {error}") from error
+        raise IndexFailure(f"Cannot verify Git index in {root}: {error}\n"
+                           "Preserve the index and local edits; retry in a fresh worktree.") from error
     if "\0" in head:
         raise IndexFailure(f"{root}: empty Git index but HEAD contains files. "
-                           "With GIT_INDEX_FILE unset, inspect `git status` and "
+                           "In a clean shell without Git overrides, inspect `git status` and "
                            "`git diff --cached` there; deletions may be intentional.")
 
 
@@ -188,8 +189,9 @@ def main():
     parser.add_argument("worktree", nargs="?", type=Path, default=Path.cwd())
     parser.add_argument("--base", help="pin this linked worktree's affected base to REV")
     args = parser.parse_args()
-    # An inherited alternate index can mask a missing worktree index.
-    os.environ.pop("GIT_INDEX_FILE", None)
+    # Resolve both the index and worktree configuration from the requested checkout.
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
+        os.environ.pop(key, None)
     try:
         prepare(args.worktree, args.base)
     except (OSError, RuntimeError) as error:

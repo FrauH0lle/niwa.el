@@ -603,7 +603,7 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                    (should (string-search "CORRECTED-BODY" text))
                    (should-not (string-search "ORIGINAL-BODY" text)))
                  (unless semantic
-                   (let ((facts (plist-get (niwa-workspace-inbox-lookup target connection "a" nil) :facts)))
+                   (let ((facts (plist-get (niwa-workspace-inbox-lookup target connection '(:event_id "a")) :facts)))
                      (should (equal "Corrected title" (plist-get facts :title)))
                      (should (equal "bob" (plist-get facts :author_login)))
                      (should-not (plist-get facts :url)))))))

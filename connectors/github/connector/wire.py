@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 MAX_LINE = 1024 * 1024
 BODY_LIMIT = 4000
+REVIEW_LIMIT = 32000
 MARKER_START = "<!-- niwa-send:"
 MARKED = re.compile(r"\n\n<!-- niwa-send:[a-f0-9]{64} -->\Z")
 COMMENT_LINK = re.compile(r"(?:^|[\s([{<`'\"])(https://[^\s<>()\[\]`'\"#]+)?"
@@ -541,7 +542,7 @@ def fetch_result(provider, message):
         pass
     else:
         if isinstance(body, str):
-            return dict(result, body=body[:32000 if review else BODY_LIMIT])
+            return dict(result, body=body[:REVIEW_LIMIT if review else BODY_LIMIT])
     return dict(result, reason="Review unavailable" if review else "Event body unavailable")
 
 

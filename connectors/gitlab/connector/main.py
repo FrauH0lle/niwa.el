@@ -10,8 +10,8 @@ from urllib.error import HTTPError
 from urllib.parse import quote, parse_qsl, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from wire import (OFFER_LIMIT, POLL_ERRORS, FetchError, MentionLinks, Rejected, defer, reference_facts, reference_link,
-                  retry_deadline, run, thread_rejection)
+from wire import (OFFER_LIMIT, POLL_ERRORS, REVIEW_LIMIT, FetchError, MentionLinks, Rejected, defer,
+                  reference_facts, reference_link, retry_deadline, run, thread_rejection)
 
 
 PROJECT = re.compile(r"(?:[1-9][0-9]*|[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+)\Z")
@@ -429,7 +429,7 @@ class GitLab:
         if (not all(isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", sha)
                     for sha in (base, head)) or len(base) != len(head) or mr.get("sha") != head):
             return None
-        text = f"GitLab {self.project_path[:1024]} !{iid}\nbase {base}\nhead {head}\n"
+        text = f"GitLab {self.project_path[:1024]} !{iid} (source {self.source})\nbase {base}\nhead {head}\n"
 
         def matches(row):
             return (isinstance(row, dict) and type(row.get("merge_request_id")) is int
@@ -468,10 +468,10 @@ class GitLab:
             text += f"\n{review_path(row)}\n"
             if flags:
                 text += f"[partial diff: {', '.join(flags)}]\n"
-            text += patch[:32001] + "\n"
-            if len(text) > 32000:
+            text += patch[:REVIEW_LIMIT] + "\n"
+            if len(text) > REVIEW_LIMIT:
                 notice = "\n[partial diff: truncated]"
-                return text[:32000 - len(notice)] + notice
+                return text[:REVIEW_LIMIT - len(notice)] + notice
         return text
 
     def discussion_notes(self, path):

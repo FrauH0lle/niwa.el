@@ -955,7 +955,7 @@ Return its exit status; a connector refusal exits with 73."
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
            (session (buffer-local-value 'niwa--session chat))
-           (connection "route") (thread "issue:2") acknowledgements result wakes)
+           (connection "route") (thread (if (eq action 'start) "mr:2" "issue:2")) acknowledgements result wakes)
       (niwa-workspace-inbox-commit-settings
        workspace connection '(:source ("recording")
                               :inbox (:on_new_thread ask-router
@@ -963,7 +963,9 @@ Return its exit status; a connector refusal exits with 73."
       (cl-labels ((offer (id)
                     (niwa-workspace-inbox-submit
                      workspace connection `(:event-id ,id :thread-id ,thread
-                                              :facts (:author_allowed t :mentions_agent t :body "Search is broken."))
+                                              :facts (:author_allowed t :mentions_agent t :body "Search is broken."
+                                                      ,@(when (and (eq action 'start) (equal id "first"))
+                                                          '(:review_thread "mr:2" :review_location "search.el new 19 +wrong"))))
                      (lambda (ok) (when ok (push id acknowledgements)))))
                   (stored (id)
                     (let ((event (niwa-workspace-inbox-find-receipt workspace connection id)))
@@ -982,6 +984,8 @@ Return its exit status; a connector refusal exits with 73."
             (niwa-test--await 5 "Router mail not queued"
               (niwa-agent-control-wake-pending-p session))
             (should (= 1 (length (pending))))
+            (when (eq action 'start)
+              (should (string-search "search.el new 19 +wrong" (plist-get (car (pending)) :payload))))
             (should-not acknowledgements)
             (should-not wakes)
             (should-not (niwa-workspace-router-authorized-p session (cons connection thread)))
@@ -1026,7 +1030,13 @@ Return its exit status; a connector refusal exits with 73."
                   (cl-some (lambda (request)
                              (and (equal task (plist-get request :recipient-id))
                                   (plist-get request :assignment-acknowledged)))
-                           (niwa-coordination-requests workspace))))
+                           (niwa-coordination-requests workspace)))
+                (should (cl-some (lambda (mail)
+                                   (let ((text (plist-get mail :payload)))
+                                     (and (string-search "Investigate search." text)
+                                          (string-search "search.el new 19 +wrong" text)
+                                          (string-search "thread_id=mr:2, include_review=true" text))))
+                                 (niwa-agent-control-context-mailbox worker))))
               (setq result nil)
               (with-current-buffer (niwa-session-root-buffer worker)
                 (niwa-tool-delegate--handle

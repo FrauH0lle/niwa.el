@@ -110,6 +110,20 @@ else:
         self.assertIn("empty Git index", self.bootstrap(success=False))
         self.assertFalse(index.exists())
 
+    def test_inherited_git_dir_cannot_mask_empty_worktree_index(self):
+        self.git("-C", str(self.tree), "read-tree", "--empty")
+        self.environment["GIT_DIR"] = str(self.root / ".git")
+        self.assertIn("empty Git index", self.bootstrap(success=False))
+
+    def test_corrupt_index_reports_safe_recovery(self):
+        index = Path(self.git("-C", str(self.tree), "rev-parse", "--git-path", "index").strip())
+        self.assertIn(self.root.resolve(), index.resolve().parents)
+        index.write_bytes(b"corrupt")
+        output = self.bootstrap(success=False)
+        self.assertIn("Cannot verify Git index", output)
+        self.assertIn("fresh worktree", output)
+        self.assertEqual(index.read_bytes(), b"corrupt")
+
     def test_index_emptied_during_probe_prevents_ready(self):
         self.environment["TEST_TREE"] = str(self.tree)
         (self.base / "bin/eask").write_text('''#!/bin/sh

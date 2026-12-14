@@ -214,7 +214,10 @@ Router authority completes without a decision, Niwa records **Router declined**.
 While that decline still applies, later events do not need a classifier verdict.
 It acknowledges the events only after
 recording a decision, and only records a start as routed once the assignment
-is durable. Workspace chat can show forge text to anyone you share it with.
+is durable. For a PR or MR, the routing mail and a new task's saved assignment
+include the lead's bounded inline location and revision lookup guidance. Binding
+an existing task routes future events without starting an assignment.
+Workspace chat can show forge text to anyone you share it with.
 
 A responsible task can use **Delegate hand_back** to release its binding with
 a reason. Inbox saves the reason with the release and delivers it to

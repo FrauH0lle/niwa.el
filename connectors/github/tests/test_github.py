@@ -107,8 +107,9 @@ class Forge:
             value = self.comparison
         elif path.startswith((REPO + "/issues/comments/", REPO + "/pulls/comments/")):
             value = self.references.get(path)
-            if self.reference_error or value is None:
-                raise HTTPError(request.full_url, self.reference_error or 404, "", headers, BytesIO())
+            status = value if isinstance(value, int) else self.reference_error
+            if status or value is None:
+                raise HTTPError(request.full_url, status or 404, "", headers, BytesIO())
         elif path == REPO + "/issues/19":
             value = self.issues[0]
         elif path == REPO + "/issues/20":
@@ -858,6 +859,9 @@ class GitHubTest(unittest.TestCase):
                                                                issue_url=API + REPO + "/issues/20")
         self.api.inline.append(dict(self.comment(347, "see #issuecomment-88"), pull_request_url=url,
                                     path="src/old.py", in_reply_to_id=333))
+        self.api.references[REPO + "/issues/comments/89"] = 403
+        self.api.inline.append(dict(self.comment(348, "see #issuecomment-89"), pull_request_url=url,
+                                    in_reply_to_id=333))
         events = self.poll(self.connect())
         facts = events["review-comment:343"]["facts"]
         self.assertFalse(facts["mentions_agent"])
@@ -870,6 +874,9 @@ class GitHubTest(unittest.TestCase):
         explicit = events["review-comment:347"]["facts"]
         self.assertIn("4-7", explicit["review_location"])
         self.assertEqual(explicit["referenced_comment_body"], "earlier note")
+        denied = events["review-comment:348"]["facts"]
+        self.assertIn("4-7", denied["review_location"])
+        self.assertNotIn("referenced_comment_body", denied)
 
     def test_review_pins_private_comparison_to_each_current_head(self):
         with patch.dict(FIXTURE["repo"], private=True):

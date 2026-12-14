@@ -150,6 +150,10 @@
               (should-not (plist-member (car emitted) :event_id))
               (respond "mr:2" "Event, not thread")
               (respond "mr:3" "Other MR" t)
+              (niwa-connector--dispatch instance pipe
+                                        (json-serialize (list :type "fetch_result" :event_id "note:1" :thread_id "mr:2"
+                                                              :request_id (plist-get (car emitted) :request_id)
+                                                              :body "Ambiguous response")))
               (should-not answer)
               (let ((diff (concat "team/repo at abc123\n+" (make-string 5000 ?x) "\n+new")))
                 (respond "mr:2" diff t)

@@ -11,9 +11,9 @@
 (require 'niwa-tool-registry)
 (require 'niwa-utilities)
 
-(declare-function niwa-connector-fetch "niwa-connector" (workspace connection event-id thread-id callback))
+(declare-function niwa-connector-fetch "niwa-connector" (workspace connection target callback))
 (autoload 'niwa-connector-fetch "niwa-connector")
-(declare-function niwa-workspace-inbox-lookup "niwa-workspace-inbox" (session connection event-id thread-id))
+(declare-function niwa-workspace-inbox-lookup "niwa-workspace-inbox" (session connection target))
 (autoload 'niwa-workspace-inbox-lookup "niwa-workspace-inbox")
 
 (defconst niwa-tool-inbox-lookup--unavailable "Inbox event or thread is unavailable to this session.")
@@ -36,17 +36,18 @@
                  (if event (and (not thread) (not review) (niwa-tool-inbox-lookup--key-p event))
                    (and (not fetch) (niwa-tool-inbox-lookup--key-p thread))))
       (user-error "Specify a connection and either event_id with optional include_body or thread_id with optional include_review"))
-    (let ((snapshot (and session (niwa-session-workspace session)
-                         (niwa-workspace-inbox-lookup session connection event thread))))
+    (let* ((target (if event (list :event_id event) (list :thread_id thread)))
+           (snapshot (and session (niwa-session-workspace session)
+                          (niwa-workspace-inbox-lookup session connection target))))
       (unless snapshot (user-error "%s" niwa-tool-inbox-lookup--unavailable))
       (if (not (or fetch review))
           (funcall callback (list :result (json-serialize snapshot :null-object nil)))
         (list :cancel
               (niwa-connector-fetch
-               (niwa-session-workspace session) connection event thread
+               (niwa-session-workspace session) connection target
                (lambda (status body)
                  ;; Binding and subscriber membership can change while the provider reads.
-                 (if-let* ((current (ignore-errors (niwa-workspace-inbox-lookup session connection event thread))))
+                 (if-let* ((current (ignore-errors (niwa-workspace-inbox-lookup session connection target))))
                      (funcall callback
                               (list :result (json-serialize
                                              (append current (list (if review :review_status :body_status)
