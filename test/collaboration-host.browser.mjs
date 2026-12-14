@@ -179,6 +179,12 @@ test('host publication is live; unshare closes inherited access but preserves a 
       await page.goto(url);
       return page;
     }
+    // On screen in the phone viewport: not clipped at an edge. Vertical fit only where asked, as pages scroll.
+    const fits = async (locator, vertical = false) => {
+      const box = await locator.boundingBox();
+      return !!box && box.x >= 0 && box.y >= 0 && box.x + box.width <= phone.width &&
+        (!vertical || box.y + box.height <= phone.height);
+    };
     const owner = await open(links.owner, narrow ? phone : {width: 1440, height: 900});
     const admin = await open(links.admin, phone);
     const guest = await open(links.guest, phone);
@@ -189,6 +195,14 @@ test('host publication is live; unshare closes inherited access but preserves a 
     await admin.locator('#host-model-defaults').getByText('Models', {exact: true}).waitFor();
     assert.equal(await guest.locator('#host-model-defaults').textContent(), '');
     assert.ok(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    // Opening the account panel only discloses it; no provider button is pressed (sign-in is simulated).
+    const signIn = admin.locator('#host-account').getByRole('button', {name: 'Sign in', exact: true}).first();
+    await signIn.click();
+    const panel = admin.locator('.host-account-panel');
+    await panel.waitFor();
+    assert.ok(await fits(panel), 'sign-in panel is clipped');
+    await signIn.click();
+    await panel.waitFor({state: 'detached'});
     await guest.locator('#host-empty').waitFor();
     // A phone folds a row's actions behind its "More actions" button.
     const rowAction = async (workspace, name) => {
@@ -245,6 +259,16 @@ test('host publication is live; unshare closes inherited access but preserves a 
     await proposal(direct, 'Discard version').waitFor({state: 'detached'});
     await proposal(owner, 'Add version').getByRole('button').click();
     const review = owner.getByRole('dialog', {name: 'Draft pull request review'});
+    if (narrow) {
+      // The approval dialog fits the phone, and its actions scroll into view inside it.
+      assert.ok(await fits(review, true), 'review dialog is clipped');
+      for (const name of ['Reject', 'Approve and open draft PR']) {
+        const action = review.getByRole('button', {name, exact: true});
+        await action.scrollIntoViewIfNeeded();
+        assert.ok(await fits(action, true), `${name} is not reachable`);
+      }
+      assert.ok(await owner.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
     assert.match(await review.innerText(), /owner\/repo[\s\S]*Local test report[\s\S]*\+VERSION = 1/);
     await review.getByRole('button', {name: 'Approve and open draft PR'}).click();
     await review.waitFor({state: 'hidden'});
@@ -299,6 +323,8 @@ test('host publication is live; unshare closes inherited access but preserves a 
       pages.push(taskBoard);
       taskBoard.setDefaultTimeout(10000);
       taskBoard.on('pageerror', err => errors.push(err.message));
+      // The popup keeps the phone viewport and does not scroll sideways.
+      if (narrow) assert.ok(await taskBoard.evaluate(() => innerWidth <= 375 && document.documentElement.scrollWidth <= innerWidth));
       return {taskBoard, originalId: await drawAndReload(taskBoard)};
     }
     async function drawAndReload(page) {
