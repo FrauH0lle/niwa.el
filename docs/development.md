@@ -46,6 +46,14 @@ before tests. It reuses the primary checkout's `.eask`, validates this worktree'
 dependency versions and loading through Eask, and reports Emacs/Eask versions, paths and
 source hashes. It runs offline without installing or upgrading dependencies;
 failure prints recovery instructions. `.eask` is ignored as directory or symlink.
+
+Before setup and again before reporting ready, bootstrap checks the checkout's
+own Git index, ignoring an inherited `GIT_INDEX_FILE`. If `HEAD` contains files
+but the index is missing or empty, bootstrap stops without rebuilding it:
+deletions may be intentional. Inspect `git status` and `git diff --cached` in
+that checkout with `GIT_INDEX_FILE` unset. Preserve any work and use a fresh
+worktree if unsure. Ordinary staged and unstaged edits need no cleanup.
+
 For linked worktrees, bootstrap also enables Git's `extensions.worktreeConfig`
 and sets `core.hooksPath=.githooks` with `git config --worktree`. The shared
 extension flag is the only common-config change: the primary checkout and other

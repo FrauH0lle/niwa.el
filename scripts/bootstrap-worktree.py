@@ -63,6 +63,25 @@ def run(argv, cwd, **kwargs):
     return result.stdout.strip()
 
 
+class IndexFailure(RuntimeError):
+    """Dependency installation cannot repair the checkout's index."""
+
+
+def verify_index(root):
+    """Reject an empty index for a populated HEAD without undoing staged work."""
+    try:
+        # Only NUL-terminated paths count, not warnings mixed into run's output.
+        if "\0" in run(["git", "ls-files", "--cached", "-z"], root, errors="replace"):
+            return
+        head = run(["git", "ls-tree", "--name-only", "-z", "HEAD"], root, errors="replace")
+    except RuntimeError as error:
+        raise IndexFailure(f"Cannot verify Git index in {root}: {error}") from error
+    if "\0" in head:
+        raise IndexFailure(f"{root}: empty Git index but HEAD contains files. "
+                           "With GIT_INDEX_FILE unset, inspect `git status` and "
+                           "`git diff --cached` there; deletions may be intentional.")
+
+
 def pin_affected_base(root, base):
     """Pin BASE or the branch's recorded creation commit in this worktree."""
     config = ["git", "config", "--worktree"]
@@ -90,6 +109,7 @@ def prepare(root, base=None):
     top = Path(run(["git", "rev-parse", "--show-toplevel"], root)).resolve()
     if root != top or not (root / "Eask").is_file():
         raise RuntimeError("Expected a niwa repository root containing Eask")
+    verify_index(root)
     common = Path(run(["git", "rev-parse", "--git-common-dir"], root))
     if not common.is_absolute():
         common = root / common
@@ -157,8 +177,10 @@ def prepare(root, base=None):
         checked_probe = (f"(condition-case error {PROBE} "
                          '(error (princ (format "Dependency probe failed: %s\\n" '
                          '(error-message-string error))) (kill-emacs 1)))')
-        print(run(command + ["emacs", "--batch", "--eval", isolation,
-                             "--eval", checked_probe], root, env=environment), flush=True)
+        output = run(command + ["emacs", "--batch", "--eval", isolation,
+                                "--eval", checked_probe], root, env=environment)
+    verify_index(root)
+    print(output, flush=True)
 
 
 def main():
@@ -166,10 +188,14 @@ def main():
     parser.add_argument("worktree", nargs="?", type=Path, default=Path.cwd())
     parser.add_argument("--base", help="pin this linked worktree's affected base to REV")
     args = parser.parse_args()
+    # An inherited alternate index can mask a missing worktree index.
+    os.environ.pop("GIT_INDEX_FILE", None)
     try:
         prepare(args.worktree, args.base)
     except (OSError, RuntimeError) as error:
         print(f"Worktree bootstrap failed: {error}", file=sys.stderr)
+        if isinstance(error, IndexFailure):
+            return 1
         print("No dependencies were installed or upgraded. Recovery must use the "
               "failing worktree's Eask manifest. If .eask is shared, get approval "
               "to change shared dependencies or use an independent .eask directory. "

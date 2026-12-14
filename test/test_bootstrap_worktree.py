@@ -20,6 +20,9 @@ class BootstrapTests(unittest.TestCase):
         self.base = Path(self.temporary.name)
         self.root = self.base / "primary checkout"
         self.root.mkdir()
+        # Never let fixture writes such as read-tree target a caller's index.
+        self.git_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.git_env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
         self.git("init")
         self.git("config", "user.email", "test@example.invalid")
         self.git("config", "user.name", "Test")
@@ -52,11 +55,11 @@ else:
     print("Worktree bootstrap: ready")
 ''')
         fake.chmod(0o755)
-        self.environment = dict(os.environ, PATH=f"{binary}:{os.environ['PATH']}")
+        self.environment = dict(self.git_env, PATH=f"{binary}:{os.environ['PATH']}")
 
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=self.root, check=True,
-                              text=True, stdout=subprocess.PIPE,
+                              env=self.git_env, text=True, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT).stdout
 
     def bootstrap(self, root=None, success=True, *, options=()):
@@ -82,6 +85,52 @@ else:
         self.assertIn("symlink reuse", self.bootstrap())
         self.assertEqual(self.git("-C", str(self.tree), "status", "--short"), "")
         self.assertIn(".eask", self.git("-C", str(self.tree), "check-ignore", ".eask"))
+
+    def test_empty_index_stops_setup_without_restaging_files(self):
+        tree = str(self.tree)
+        self.git("-C", tree, "read-tree", "--empty")
+        before = self.git("-C", tree, "status", "--porcelain")
+        self.assertIn("D  Eask\n", before)
+        self.assertIn("?? Eask\n", before)
+        output = self.bootstrap(success=False)
+        self.assertIn("empty Git index", output)
+        self.assertIn(tree, output)
+        self.assertIn("git status", output)
+        self.assertNotIn("install-deps", output)
+        self.assertFalse((self.tree / ".eask").exists())
+        self.assertEqual(self.git("-C", tree, "status", "--porcelain"), before)
+
+    def test_inherited_index_cannot_mask_missing_worktree_index(self):
+        tree = str(self.tree)
+        index = Path(self.git("-C", tree, "rev-parse", "--git-path", "index").strip())
+        self.assertIn(self.root.resolve(), index.resolve().parents)
+        alternate = self.base / "alternate"
+        index.rename(alternate)
+        self.environment["GIT_INDEX_FILE"] = str(alternate)
+        self.assertIn("empty Git index", self.bootstrap(success=False))
+        self.assertFalse(index.exists())
+
+    def test_index_emptied_during_probe_prevents_ready(self):
+        self.environment["TEST_TREE"] = str(self.tree)
+        (self.base / "bin/eask").write_text('''#!/bin/sh
+if [ "$1" = emacs ]; then
+    git -C "${TEST_TREE:?}" read-tree --empty || exit 1
+    echo 'Worktree bootstrap: ready'
+fi
+''')
+        self.assertIn("empty Git index", self.bootstrap(success=False))
+        self.assertEqual(self.git("-C", str(self.tree), "ls-files"), "")
+
+    def test_bootstrap_preserves_partially_staged_work(self):
+        tree = str(self.tree)
+        manifest = self.tree / "Eask"
+        manifest.write_text(";; staged\n")
+        self.git("-C", tree, "add", "Eask")
+        manifest.write_text(";; unstaged\n")
+        self.environment["GIT_INDEX_FILE"] = str(self.base / "absent")
+        self.bootstrap()
+        self.assertEqual(self.git("-C", tree, "show", ":Eask"), ";; staged\n")
+        self.assertEqual(manifest.read_text(), ";; unstaged\n")
 
     def test_existing_directory_is_not_replaced(self):
         (self.tree / ".eask").mkdir()
@@ -122,7 +171,7 @@ else:
         self.git("worktree", "add", "--detach", str(sibling))
         # Negative control: before bootstrap there is no installed pre-commit.
         absent = subprocess.run(["git", "-C", str(self.tree), "hook", "run", "pre-commit"],
-                                capture_output=True)
+                                env=self.git_env, capture_output=True)
         self.assertNotEqual(absent.returncode, 0)
         self.assertIn("worktree-only", self.bootstrap())
         self.assertEqual(self.git("config", "--get", "core.hooksPath").strip(),

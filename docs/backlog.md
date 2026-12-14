@@ -270,13 +270,12 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   stayed below 250 MB, so the allocating loop itself is still unidentified.
   Unbounded printing (`%S` on shared structure) is now bounded in hook
   payloads and diagnostics; printing inside an Eval form is not.
-- **Fresh worktree with an empty index.** Twice on 2026-12-12 a worktree
-  created for a sweep branch (`git worktree add`, then
-  `scripts/bootstrap-worktree.py`) had an empty index, so `git status`
-  showed every file as deleted and untracked; `git reset -q` in that
-  worktree repaired it. Other worktrees created the same way were fine.
-  Find whether the bootstrap script or a concurrent git command in the
-  main checkout empties it, and make the bootstrap verify the index.
+- **Trace fresh worktree index loss.** Two sweep worktrees on 2026-12-12
+  showed every file as deleted and untracked. [Bootstrap](development.md#worktree-bootstrap)
+  now detects an empty index. An alternate `GIT_INDEX_FILE` during `git worktree add`
+  can reproduce the symptom, but the original cause is unknown. On recurrence,
+  capture whether that variable is set at creation and compare `git ls-files`
+  with it unset immediately after creation and after bootstrap.
 - **Tool row growing at the transcript end does not follow on its own.**
   After the 2026-12-12 Back-to-bottom fix, new turns follow, but a tool-row
   refresh at the end without a turn start was not tested and its writer may
