@@ -10,6 +10,11 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Inbox
 
+- **Tool rendering: a pretty header and body for every tool call.** A
+  specialist called through live Eval shows as `Eval (niwa-call-tool "WebFetch"
+  ...)`; it should read `WebFetch <url>`. Give every tool a readable header
+  and a readable expanded body. A few plain exceptions, such as `WaitAgent`,
+  may stay.
 - **Browser-first onboarding: live rehearsal.** The host lobby, scoped
   invitations, owner sign-in, GitHub App onboarding, reviewed replies and
   draft PRs, and the browser guide ([Getting started in the
@@ -20,6 +25,80 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   in Safari. Only then invite the colleague, with GitLab after GitHub. The
   AI can read the GitHub App key and tokens until micro-VMs land (see [provider
   setup](workspace-providers.md)).
+  The rehearsal must also show: two isolated owners with their own accounts,
+  quota and no cross-triggering (the offline kit checks only volumes, links
+  and files); the run from the owner link at desktop width and 375×629
+  through sign-in, connect, reply, share, board and PR update, not the
+  simulated sign-in and connect of the browser tests; a restart between a
+  real issue and an unmentioned follow-up, then logout and repository
+  withdrawal with queued and admitted work; and her chosen engine
+  implementing an edited board, not code reading the revision text.
+- **Shared GitHub App key: solve before wider use.** The pilot trial hosts
+  share the `niwa-playground-bot` App private key. That is accepted for
+  trusted pilot testers on disposable repositories, but whoever holds the key
+  can act on every installation of the App. Solve it before more people use
+  it. Recorded alternative: device-flow user tokens can be refreshed without
+  `client_secret` (GitHub docs, "Refreshing user access tokens": the secret
+  is required unless the token came from the device flow; user token 8 h,
+  refresh token 6 months), so a host may need only the public client ID.
+- **Move GitHub-specific setup into the GitHub connector plugin.** Core still
+  holds GitHub setup: `niwa-github-onboarding.el`,
+  `relay/viewer/viewer-github.js`, and the GitHub parts of
+  `niwa-collaboration-lobby.el` and `viewer.js`. Define a generic
+  connector-setup contract (setup steps, status, panel, disconnect) and move
+  those parts behind it, so a GitLab connector reuses it. The Python helpers
+  already live in `connectors/github/connector/`.
+- **Browser onboarding: deferred decisions.** Agreed, built partly or not yet.
+  - *Installation capabilities.* Show the bot, repository, verified user and
+    read, reply and PR capabilities before starting, and offer a recheck for
+    pending or declined grants. Gap: the connector returns the installation
+    permissions and core discards them; organization approval looks the same
+    as a missing installation.
+  - *Repository choice.* Any authorized repository must be selectable, and a
+    delayed approval recoverable. Gap: the helper returns only the first 100
+    choices, and Check again appears only for an empty list.
+  - *Private checkout sync.* After a private clone, fetching must keep
+    working. Gap: nothing refreshes the checkout with the App; only the
+    first clone uses it.
+  - *Whose quota.* Show which account served a task and its delegated
+    workers, from launch evidence, silent when unknown (no "account unknown"
+    label). Gap: only a general warning; verify an actual worker.
+  - *Watcher health.* Show live state after changes. Gap: "watching" means
+    enabled, and the panel says "Only you" even when admission was edited.
+  - *Pre-watch summary.* Before Watch, show who can start, how follow-ups work
+    and which model runs. Gap: the panel shows generic text; models are on
+    another page.
+  - *Filters.* Owners set programmatic and semantic filters themselves.
+    Gap: the panel says "edit matchers in Emacs".
+  - *Project setup in chat.* Workspace chat sets up an existing project with
+    ordinary Git, instructions and dependencies, but never creates a
+    workspace. Gap: no handoff to the Connect panel, and an earlier file can
+    block the clone.
+  - *Host instructions.* Sensible host guidance reaches browser-created
+    projects. Gap: the kit copies it only through its CLI; browser-created
+    workspaces start empty.
+  - *Issue, reason and model together.* A task shows the issue, why it
+    started and the serving model. Gap: they sit on different surfaces.
+  - *Board revision.* A board-driven task names the revision it read and
+    flags a newer one, without live sync. Gap: review records code and text,
+    not the board revision.
+- **Link tiers: list them and decide who can do what.** Write down every link
+  kind (host, workspace, session, artifact), each tier (view, full, owner) and
+  named invitations (host and workspace scope only), with what each may open,
+  edit, share, manage and be notified of, from `collaboration.md` and the
+  code. Decided 2026-12-14: a workspace View link only lists sessions; only
+  Full opens them, and tasks and Workspace chat stay owner-only. Revisit
+  whether View should open ordinary sessions read-only, without broadening
+  the reserved rooms. Also open:
+  - *Owner-link replacement as recovery.* It should end old inherited access
+    too. Gap: derived grants point to the literal parent `host`, with no
+    rotation generation, so an old bookmark may survive; the kit test
+    compares only primary hashes.
+  - *One host rotation.* Rotate the primary owner link from Emacs and the kit
+    alike. Gap: only the kit has it.
+  - *Equivalent invitation management in Emacs.* Add Replace, list the
+    remaining labels and tiers in the revoke confirmation, and open host
+    management without a running workspace. Gap: the browser does all three.
 - **Workspace chat and model settings: remaining gaps.** Workspace chat is
   reachable from an empty workspace, and Inbox task rows name the rule and
   whether the task started directly or via the Router. Still open: label a
@@ -27,6 +106,11 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   backend, model and effort (workspace default, preset, tier or override) and
   distinguish what ran from what a new task would use; verify that settings
   changed in Emacs appear in the browser and the other way round.
+  Also: expose each role's effective preset and its source in both
+  interfaces with the same setters (today only a Lisp API in Emacs); record
+  routing facts (rule, reuse of an existing task) when the thread is routed
+  and render only those, never infer reuse from `:created`; and say beside
+  New threads that Workspace chat also routes incoming work.
 - **Hybrid forge webhooks.** For hosted GitHub and GitLab connections, let
   verified webhook deliveries wake the existing connector, not start tasks
   directly. Route by installation and repository/project, coalesce bursts,
@@ -187,6 +271,11 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   After the 2026-12-12 Back-to-bottom fix, new turns follow, but a tool-row
   refresh at the end without a turn start was not tested and its writer may
   not keep the end visible.
+- **Background completions do not wake an idle root.** Observed 2026-12-14,
+  under investigation: child agents that finish while the root session is
+  idle deliver their results to the mail queue without waking the root, and
+  the background-work display looks wrong. Reproduce with an idle root and
+  two short agents; check the wake path and the display state.
 - **Order-dependent view test.** `niwa-view--buffer-substring-filter/test@6`
   fails with `(wrong-type-argument integer-or-marker-p nil)` in the
   partitioned affected tier selected by a `docs/backlog.md` change (2026-12-06,
@@ -318,6 +407,13 @@ lot of output such as screenshots and simulator logs. In the paper, models
 edited their transcript 23-25 times per task on OSWorld but left history
 untouched on 99.8% of AutomationBench tasks.
 
+Revisit compaction as well. Models with small context windows, such as Codex
+`gpt-6.3-astra`, compact very often. Survey how other harnesses handle it
+(Freehand, the Pi harness and others), then consider letting the model
+control compaction, keeping what it needs through files it can already write.
+Measure compactions per task and the cost of each before changing the
+default.
+
 ### Work-mode tool sets
 
 Choose the tool selection by work mode instead of offering one catalog
@@ -337,9 +433,9 @@ interactive default; first confirm on harder tasks and on other models (such
 as DeepSeek) that pass rates hold.
 
 Unattended tool set (open): Ask is already hidden from unattended roots and
-their agents (see [Agents](agents.md)). The remaining gap is an owner chat
-acting as Router, which keeps Ask. Revisit that, and a smaller unattended
-preset, when presets are re-derived from the
+their agents, and from any turn that took up Router mail, even in an owner
+chat (see [Agents](agents.md)). Revisit a smaller unattended preset when
+presets are re-derived from the
 [harness benchmark](#harness-benchmark).
 
 Guidance should follow the work mode too. niwa's main prompt is written for
