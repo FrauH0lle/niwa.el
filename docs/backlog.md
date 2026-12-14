@@ -276,10 +276,6 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   can reproduce the symptom, but the original cause is unknown. On recurrence,
   capture whether that variable is set at creation and compare `git ls-files`
   with it unset immediately after creation and after bootstrap.
-- **Tool row growing at the transcript end does not follow on its own.**
-  After the 2026-12-12 Back-to-bottom fix, new turns follow, but a tool-row
-  refresh at the end without a turn start was not tested and its writer may
-  not keep the end visible.
 - **Order-dependent view test.** `niwa-view--buffer-substring-filter/test@6`
   fails with `(wrong-type-argument integer-or-marker-p nil)` in the
   partitioned affected tier selected by a `docs/backlog.md` change (2026-12-06,

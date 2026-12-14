@@ -1135,7 +1135,8 @@ only new blank pixels created below the buffer, retaining their prior blank area
 Status-row visits do not fill new blank space: collapsing details keeps the
 visited row still.
 During output, each transcript window that showed the buffer end follows it
-if new text no longer fits. Scrolling away keeps the reading start; scrolling
+if new text no longer fits. This includes an expanded tool row growing in place
+without a new turn. Scrolling away keeps the reading start; scrolling
 back to the end resumes following. A visible, surviving row visit takes
 priority over this rule. Status-only and card-only writes do not follow output.
 Surviving history readers keep their viewport through both growth and shrinkage

@@ -1885,8 +1885,8 @@ The result is `(VIEW-START VIEW-END SOURCE-BOUNDS)' or nil."
                       (put-text-property
                        insert-start (point)
                        'niwa-view-turn-id turn-id))))))))
-         ;; Only the row changes; the reader's position elsewhere is exact.
-         (cons start end))
+         ;; A live row can add output without starting a new turn.
+         (cons start end) t)
         t)))))
 
 (provide 'niwa-view-tool-render)

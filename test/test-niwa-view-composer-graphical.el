@@ -405,6 +405,70 @@ end stays visible after the turn starts and after each part."
             (niwa-view--refresh-tool-row data "b2b-grow")))
        ("\nAfter the tool.\n" response)))))
 
+(niwa-deftest niwa-view-composer-graphical/tool-progress-follows-only-at-end
+  (:doc "An expanded tool grows without a new turn while another window reads history."
+   :tags (niwa-docked-composer) :quiet t)
+  (niwa-view-composer-graphical--with-chat
+    (require 'niwa-tool-exec-registration)
+    (let ((draft "> quoted\nsecond line")
+          (dock (selected-window)))
+      (niwa-tool-exec--register)
+      (niwa-view-test--insert-data
+       data-buf (mapconcat (lambda (n) (format "Earlier line %d.\n" n))
+                           (number-sequence 1 180) "") 'response)
+      (niwa-view-test--insert-data
+       data-buf "(:name \"Bash\" :args (:command \"make\"))\n\nStarting build\n"
+       '(tool . "build"))
+      (with-current-buffer view-buf
+        (niwa-view--full-rerender)
+        (goto-char (point-min))
+        (search-forward "Bash: make")
+        (niwa-view-toggle-section)
+        (should (search-forward "Starting build" nil t)))
+      (insert draft)
+      (backward-char 4)
+      (niwa-view-composer-graphical--keys "C-x 3" 'split-window-right)
+      (let* ((live (niwa-view-transcript-window dock))
+             (reader (car (remq live (get-buffer-window-list view-buf))))
+             (caret (with-current-buffer view-buf
+                      (goto-char (point-max))
+                      (search-backward "Earlier line 178."))))
+        (with-current-buffer view-buf
+          (goto-char (point-min))
+          (search-forward "Earlier line 30.")
+          (set-window-start reader (line-beginning-position))
+          (set-window-point reader (search-forward "Earlier line 35.")))
+        (niwa-view-transcript-show-end live)
+        (set-window-point live caret)
+        (niwa-view-composer-graphical--settle)
+        (should (pos-visible-in-window-p caret live))
+        (should (niwa-view-transcript-end-visible-p live))
+        (should-not (niwa-view-transcript-end-visible-p reader))
+        (let ((live-start (window-start live))
+              (start (window-start reader)) (reader-point (window-point reader))
+              (draft-start (window-start dock)) (draft-point (point)))
+          (should (niwa-tool-render-data-update
+                   data-buf "build"
+                   (list :state 'running :execution-output
+                         (mapconcat (lambda (n) (format "Building %d" n))
+                                    (number-sequence 1 12) "\n"))))
+          (with-current-buffer view-buf
+            (should (niwa-view--refresh-tool-row data-buf "build")))
+          (niwa-view-composer-graphical--settle)
+          (with-current-buffer view-buf
+            (save-excursion
+              (goto-char (point-max))
+              (should (search-backward "Building 12" nil t))))
+          (should (niwa-view-transcript-end-visible-p live))
+          (should (> (window-start live) live-start))
+          (should (= (window-point live) caret))
+          (should (= (window-start reader) start))
+          (should (= (window-point reader) reader-point))
+          (should (eq (selected-window) dock))
+          (should (= (window-start dock) draft-start))
+          (should (= (point) draft-point))
+          (should (equal draft (niwa-view-composer-graphical--draft view-buf))))))))
+
 (ert-deftest niwa-view-composer-graphical/header-reuses-unchanged-transcript ()
   "A dock header does not walk unchanged transcript rows on every format."
   :tags '(niwa-docked-composer)
