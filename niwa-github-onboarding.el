@@ -34,10 +34,11 @@
 (declare-function niwa-connector--instance-phase "niwa-connector" (instance))
 
 (defcustom niwa-github-onboarding-command nil
-  "Command (a list of strings) that runs the trusted onboarding helper, or nil.
-Run it under an account the agent cannot read, with NIWA_GITHUB_APP_CLIENT_ID
-and NIWA_GITHUB_APP_KEY in its environment, for example
-\(\"python3\" \"-B\" \"/opt/niwa/github/connector/onboarding.py\")."
+  "Command (a list of strings) that runs the onboarding helper, or nil.
+Niwa runs it as its own user.  Put NIWA_GITHUB_APP_CLIENT_ID and
+NIWA_GITHUB_APP_KEY in its environment, for example with `env'.  Its last
+element names onboarding.py; the same command with publish.py posts approved
+replies and draft pull requests for the connector."
   :type '(choice (const :tag "Not configured" nil) (repeat string))
   :group 'niwa)
 
@@ -320,6 +321,23 @@ Record the outcome for the status and call CALLBACK with the helper's reply."
                                 (when-let* ((err (plist-get result :error))) (list :error err)))
                     niwa-github-onboarding--renewals)
            (when callback (funcall callback result))))))))
+
+(defun niwa-github-onboarding--connector-environment (workspace connection)
+  "Return the publish helper's environment for WORKSPACE's onboarded CONNECTION.
+The connector reads NIWA_GITHUB_PUBLISH_COMMAND and the helper reads
+NIWA_GITHUB_BINDING; both are derived here so no host sets them by hand."
+  (when-let* (((equal connection "github"))
+              ((niwa-github-onboarding--read workspace))
+              (helper (car (last niwa-github-onboarding-command)))
+              ((string-suffix-p "/onboarding.py" helper)))
+    (list (concat "NIWA_GITHUB_BINDING=" (niwa-github-onboarding--file workspace))
+          (concat "NIWA_GITHUB_PUBLISH_COMMAND="
+                  (json-serialize
+                   (vconcat (butlast niwa-github-onboarding-command)
+                            (list (concat (file-name-directory helper) "publish.py"))))))))
+
+(with-eval-after-load 'niwa-connector
+  (add-hook 'niwa-connector-environment-functions #'niwa-github-onboarding--connector-environment))
 
 (defun niwa-github-onboarding--arm (workspace)
   "Renew WORKSPACE's issue token every 20 minutes until disconnected."

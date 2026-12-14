@@ -614,6 +614,12 @@ Return a cancellation function."
           (setf (niwa-connector--instance-failures instance) 0))
         (niwa-connector--restart instance)))))
 
+(defvar niwa-connector-environment-functions nil
+  "Functions that add environment variables to one connector process.
+Each is called with the workspace and the connection name when the process
+starts, and returns a list of \"NAME=value\" strings or nil.  An error counts
+as nil.")
+
 (defun niwa-connector--spawn (instance)
   "Start INSTANCE's command and require a configuration reply within 30 seconds."
   (let* ((package (niwa-connector--instance-package instance))
@@ -621,9 +627,15 @@ Return a cancellation function."
          (root (niwa-connector-package-root package))
          (managed (equal root (file-name-as-directory (niwa-connector--installed-root name))))
          (default-directory (if managed (niwa-connector--directory) root))
-         (process-environment (cons (concat "NIWA_CONNECTOR_STATE_DIR="
-                                            (niwa-connector--instance-state-dir instance))
-                                    process-environment)))
+         (process-environment
+          (append (mapcan (lambda (function)
+                            (ignore-errors
+                              (funcall function (niwa-connector--instance-workspace instance)
+                                       (niwa-connector--instance-connection instance))))
+                          niwa-connector-environment-functions)
+                  (list (concat "NIWA_CONNECTOR_STATE_DIR="
+                                (niwa-connector--instance-state-dir instance)))
+                  process-environment)))
     (condition-case err
         (let* ((command (niwa-connector-package-command package))
                ;; The supervisor holds the lock; descendants do not inherit it.

@@ -83,11 +83,13 @@ publish.py     App key -> approved bundle -> pushed niwa/ branch + draft PR, rev
 
 Both read `NIWA_GITHUB_APP_CLIENT_ID` and `NIWA_GITHUB_APP_KEY` (a PEM path) from
 their environment and never print a token. Point Emacs at the first with
-`niwa-github-onboarding-command` and `niwa-github-onboarding-app-directory` (the
-same directory as the connector's `NIWA_GITHUB_APP_DIR`). Set
-`NIWA_GITHUB_PUBLISH_COMMAND` (a JSON array) in the connector's environment to
-the second, with `NIWA_GITHUB_BINDING` set to the workspace's
-`.niwa/state/github-onboarding/binding.json`.
+`niwa-github-onboarding-command` (its last element names `onboarding.py`) and
+`niwa-github-onboarding-app-directory` (the same directory as the connector's
+`NIWA_GITHUB_APP_DIR`). For the repository an owner connected, Niwa starts the
+connector with `NIWA_GITHUB_PUBLISH_COMMAND` set to that command with
+`publish.py`, and `NIWA_GITHUB_BINDING` set to the workspace's
+`.niwa/state/github-onboarding/binding.json`; nothing else needs setting. A
+hand-installed connector needs both set by hand.
 
 The owner enters a one-time code on github.com; GitHub tells the helper who they
 are and which repositories they reach through the App, and only those can be

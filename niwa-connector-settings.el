@@ -312,13 +312,16 @@ An owner's own edit of such a change needs no separate acceptance."
                         (not (file-exists-p (niwa-connections--file workspace (cdr key)))))
                (niwa-connector-stop workspace (cdr key))))
            niwa-connector--instances)
+  ;; Loaded first so the onboarded GitHub connection starts with its publish helper.
+  (when (member "github" (niwa-connections--names workspace))
+    (require 'niwa-github-onboarding nil t))
   (dolist (connection (niwa-connections--names workspace))
     (condition-case err (niwa-connections--sync workspace connection)
       (error (niwa--warn-once (niwa-diagnostic-scope workspace) (list 'connector connection)
                               "Connection %s: %s" connection (niwa-connector-redact (error-message-string err))))))
   ;; A bound GitHub repository's read-only token must keep renewing after a restart.
   (when (and (member "github" (niwa-connections--names workspace))
-             (require 'niwa-github-onboarding nil t))
+             (featurep 'niwa-github-onboarding))
     (niwa-github-onboarding-resume workspace)))
 
 (defun niwa-connections--write (workspace connection config &optional rev)
