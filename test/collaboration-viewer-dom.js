@@ -1,5 +1,6 @@
 'use strict';
 
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
@@ -84,4 +85,13 @@ function load(path, context) {
   vm.runInNewContext(fs.readFileSync(path, 'utf8'), context);
 }
 
-module.exports = {Element, element, load, textOf};
+function loadFrame(frame, posted = []) {
+  assert.equal(frame.src, '/artifact-frame.html');
+  frame.contentWindow = {postMessage: data => posted.push(data)};
+  const start = posted.length;
+  frame.dispatch('load');
+  assert.equal(posted[start].t, 'artifact-html');
+  return posted[start].html;
+}
+
+module.exports = {Element, element, load, loadFrame, textOf};

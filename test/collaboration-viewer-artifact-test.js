@@ -4,7 +4,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const {Element, element, load, textOf} = require('./collaboration-viewer-dom');
+const {Element, element, load, loadFrame, textOf} = require('./collaboration-viewer-dom');
 const {navigation, nativeActivations} = require('./collaboration-viewer-content-links-support');
 
 const ids = ['artifacts-box', 'artifacts-summary', 'artifacts',
@@ -132,14 +132,6 @@ controller.handle({reqId: 1, mime: 'text/html', size: html.length,
 const frame = nodes['artifact-body'].children[0];
 assert.equal(frame.tagName, 'iframe');
 assert.equal(frame.attributes.sandbox, 'allow-scripts');
-function loadFrame(frame) {
-  assert.equal(frame.src, '/artifact-frame.html');
-  const messages = [];
-  frame.contentWindow = {postMessage: data => messages.push(data)};
-  frame.dispatch('load');
-  assert.equal(messages[0].t, 'artifact-html');
-  return messages[0].html;
-}
 const markup = loadFrame(frame);
 assert.match(markup, /<h1>Mockup<\/h1>/);
 // The viewer theme is baked into the frame prelude and follows toggles by

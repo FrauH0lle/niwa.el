@@ -1790,6 +1790,10 @@
     nav.render();
   }
 
+  function localAccessEnded() {
+    showTerminal('Local access ended', 'Run /browser in the Emacs session to open it again.');
+  }
+
   function showTerminal(connectionText, noticeText, {label, href, keepShare = false} = {}) {
     followingLive = false;
     pendingWakeUpChunks = [];
@@ -1834,6 +1838,17 @@
     if (href) actionLink.href = href;
     else actionLink.removeAttribute('href');
     document.getElementById('terminal-state').hidden = false;
+    // Keep the editor and its pending changes in place when the room ends.
+    const banner = document.getElementById('editing-terminal');
+    banner.replaceChildren(el('strong', '', connectionText), ` — ${noticeText}`);
+    if (href) {
+      const link = el('a', '', label);
+      link.href = href;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      banner.append(' ', link);
+    }
+    banner.hidden = false;
     window.scrollTo({top: 0, behavior: 'instant'});
   }
 
@@ -1900,7 +1915,15 @@
     if (state.local === null && ['welcome', 'lobby', 'host'].includes(frame.t)) {
       state.local = frame.local === true;
       sessions.setInviteVisible(!state.local);
-      if (!state.local && state.writable) restoreNotifications();
+      if (state.local) {
+        document.querySelector('#privacy-box p').textContent =
+          'Keep this local link private. It grants owner access to your Emacs session, '
+          + 'including prompts and tool results. Desktop alerts work only while this tab is open. '
+          + 'Run /browser stop in Emacs to end local access.';
+        document.querySelector('#rooms .sheet-note').textContent =
+          'This tab remembers local links across reloads. Forget removes a link from this list. '
+          + 'Run /browser stop in the corresponding Emacs session to revoke access.';
+      } else if (state.writable) restoreNotifications();
     }
     if (frame.t === 'recovery') {
       renderRecovery(frame);
@@ -2165,9 +2188,12 @@
                    {label: name ? `Open ${name}` : 'Open the new session',
                     href: frame.link});
     } else if (frame.t === 'bye' && frame.reason === 'handoff-failed') {
-      showTerminal('Continued in Emacs', 'The host moved this work to a new '
-                   + 'session but could not share it. Ask the host for an '
-                   + 'invitation to follow along.');
+      showTerminal('Continued in Emacs', state.local
+        ? 'The new session could not open here. Run /browser in the new Emacs session.'
+        : 'The host moved this work to a new session but could not share it. '
+          + 'Ask the host for an invitation to follow along.');
+    } else if (frame.t === 'bye' && state.local) {
+      localAccessEnded();
     } else if (frame.t === 'bye') {
       showTerminal('Session ended', 'The host has ended this shared session. '
                    + 'Ask the host for a new invitation to continue.');
@@ -2378,8 +2404,8 @@
   const credentials = parseFragment(`#${rawFragment}`);
   if (!credentials) {
     setConnection('Invalid link', 'ended');
-    showNotice('This collaboration link is missing or malformed. '
-               + 'Open the share link from the host again.');
+    showNotice('This link is missing or malformed. Run /browser in Emacs '
+               + 'for local access or reopen the link from the host.');
   } else if (!(crypto && crypto.subtle)) {
     setConnection('Insecure context', 'ended');
     showNotice('This page needs HTTPS (or localhost) to unseal the session.');
@@ -2408,6 +2434,7 @@
         onConnection: setConnection,
         onFrame: handleFrame,
         onGiveUp: () => {
+          if (state.local) return localAccessEnded();
           if (lobby.active() || hostView.active() || sessions.knownLobby()) {
             showTerminal(hostView.active() ? 'Host unavailable' : 'Lobby unavailable',
                          'Reload to reconnect when the host is back.', {keepShare: true});
@@ -2415,7 +2442,7 @@
           }
           showTerminal(
             'Room closed', 'This room is no longer available. '
-              + 'Ask the host for a new invitation to continue.');
+              + 'Run /browser in Emacs for local access or ask the host for a new link.');
         },
         // On reconnect the first welcome has already identified the room.
         onOpen: () => state.local === false && state.writable && restoreNotifications(),

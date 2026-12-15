@@ -7,11 +7,12 @@
 
   function create({state, button, send, flash, decode}) {
     const baseTitle = document.title || 'niwa live session';
+    let localOptIn = false;
     let registration = null;
     let pushWork = Promise.resolve();
 
     function supported() {
-      return !state.local && typeof Notification !== 'undefined';
+      return typeof Notification !== 'undefined';
     }
 
     function available() {
@@ -29,13 +30,12 @@
     }
 
     function enabled() {
-      let optedIn = false;
+      if (viewLobby() || !supported() || Notification.permission !== 'granted') return false;
+      if (state.local) return localOptIn;
       try {
-        optedIn = state.fragment
+        return state.fragment
           && localStorage.getItem(`niwa-notify:${state.fragment}`) === 'on';
-      }
-      catch (_error) { /* storage unavailable: stay off */ }
-      return optedIn && !viewLobby() && supported() && Notification.permission === 'granted';
+      } catch (_error) { return false; }
     }
 
     function away() {
@@ -57,6 +57,7 @@
       button.setAttribute('aria-pressed', on ? 'true' : 'false');
       const label = viewLobby() ? pushNeedsEditMessage
         : blocked ? 'Notifications blocked by the browser'
+        : state.local ? `Notifications ${on ? 'on' : 'off'} — desktop alerts while this tab is open and unfocused`
         : on
           ? state.pushSubscribed
             ? 'Notifications on — background delivery enabled'
@@ -86,7 +87,7 @@
     }
 
     function persistShare() {
-      if (!state.fragment) return;
+      if (state.local || !state.fragment) return;
       try { localStorage.setItem('niwa-last-share', state.fragment); }
       catch (_error) { /* storage unavailable */ }
     }
@@ -179,6 +180,8 @@
     }
 
     function queuePush(operation) {
+      // Neither registration nor teardown may touch a worker before a relay welcome.
+      if (state.local !== false) return Promise.resolve(false);
       const work = pushWork.then(operation);
       pushWork = work.catch(() => {});
       return work;
@@ -193,10 +196,13 @@
     }
 
     function forget() {
-      if (state.local) return;
+      if (state.local) {
+        localOptIn = false;
+        return;
+      }
       forgetShare();
       forgetPreference();
-      dropPush().catch(() => {});
+      return dropPush().catch(() => {});
     }
 
     function publishState() {
@@ -212,22 +218,21 @@
           if (viewLobby()) {
             flash(pushNeedsEditMessage);
           } else if (enabled()) {
-            forgetShare();
-            forgetPreference();
-            await dropPush();
+            await forget();
           } else if (supported()) {
             const permission = await Notification.requestPermission();
             if (!available()) return;
-            try {
-              localStorage.setItem(`niwa-notify:${state.fragment}`,
-                                   permission === 'granted' ? 'on' : 'off');
-            } catch (_error) { /* opt-in then lasts for this page only */ }
-            if (permission === 'granted') {
+            const granted = permission === 'granted';
+            if (state.local) localOptIn = granted;
+            else {
+              try { localStorage.setItem(`niwa-notify:${state.fragment}`, granted ? 'on' : 'off'); }
+              catch (_error) { /* storage unavailable */ }
+            }
+            if (!granted) flash('Notifications are blocked for this site.');
+            else if (!state.local) {
               persistShare();
               if (state.writable) await syncPush();
               else flash(`Notifications on while this tab is open. ${pushNeedsEditMessage}`);
-            } else {
-              flash('Notifications are blocked for this site.');
             }
           }
           render();

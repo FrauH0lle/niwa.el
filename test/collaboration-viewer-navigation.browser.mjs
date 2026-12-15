@@ -730,28 +730,55 @@ test('local owners can open rooms and edit artifacts without relay controls or p
     const page = await open(browser, {local: true, lobbyRunning: false});
     await page.addInitScript(() => {
       localStorage.setItem(`niwa-notify:${location.hash.slice(1)}`, 'on');
-      window.Notification = class { static permission = 'granted'; };
+      window.shown = [];
+      window.Notification = class {
+        static permission = 'granted';
+        static async requestPermission() { return 'granted'; }
+        constructor(title) { window.shown.push(title); }
+      };
+      Object.defineProperty(document, 'hidden', {value: true});
       window.pushAttempts = 0;
       Object.defineProperty(navigator, 'serviceWorker', {value: {
         register: () => { window.pushAttempts++; },
+        getRegistration: () => { window.pushAttempts++; },
       }});
     });
     await page.goto(sessionRoom.link);
     await page.waitForFunction(() => document.getElementById('session-label').textContent === 'Feature work');
     assert.equal(await visible(page, '#composer'), true);
     assert.equal(await visible(page, '#new-session-button'), true);
-    assert.equal(await page.evaluate(() => window.pushAttempts), 0);
-    assert.equal(await page.evaluate(() => localStorage.getItem('niwa-last-share')), null);
-    for (const id of ['invite-button', 'notify-button']) {
-      assert.equal(await page.locator(`#${id}`).evaluate(button => button.hidden), true);
-    }
+    assert.equal(await page.locator('#invite-button').evaluate(button => button.hidden), true);
     const push = page.push[sessionRoom.id];
+    const bell = page.locator('#notify-button');
+    assert.equal(await bell.isVisible(), true);
+    assert.equal(await bell.getAttribute('aria-pressed'), 'false');
+    await page.evaluate(fragment => localStorage.removeItem(`niwa-notify:${fragment}`),
+                        new URL(sessionRoom.link).hash.slice(1));
+    await push({t: 'notice', kind: 'failure'});
+    await push({t: 'notice', message: 'Before opt-in'});
+    await page.getByText('Before opt-in', {exact: true}).waitFor();
+    await bell.click();
+    assert.equal(await bell.getAttribute('aria-pressed'), 'true');
+    assert.match(await bell.getAttribute('aria-label'), /while this tab is open/);
+    await push({t: 'notice', kind: 'completion', outcome: 'success'});
+    await page.waitForFunction(() => window.shown.includes('Turn finished'));
+    assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)
+      .filter(key => key.startsWith('niwa-notify:') || key === 'niwa-last-share')), []);
+    await bell.click();
+    assert.equal(await bell.getAttribute('aria-pressed'), 'false');
+    await push({t: 'notice', kind: 'failure'});
     await push({t: 'new-session', reqId: 1, ok: true, name: 'Fork', link: forkRoom.link});
     await page.locator('#invites .invite-open').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.shown), ['Turn finished']);
+    assert.equal(await page.evaluate(() => window.pushAttempts), 0);
+    assert.equal(page.received.some(({frame}) => frame.t.startsWith('push-')), false);
     for (const id of ['invites', 'rooms-list']) {
       assert.equal(await page.locator(`#${id} .invite-open`).getAttribute('href'), forkRoom.link);
       assert.equal(await page.locator(`#${id} button`, {hasText: 'Copy'}).count(), 0);
     }
+    assert.equal(await page.evaluate(() => localStorage.getItem('niwa-rooms')), null);
+    assert.match(await page.locator('#rooms .sheet-note').textContent(), /This tab remembers local links/);
+    assert.match(await page.locator('#rooms-list button', {hasText: 'Forget'}).getAttribute('title'), /this tab/);
     await page.locator('#room-crumbs .crumb').click();
     await page.getByRole('menuitem', {name: 'Project artifacts'}).click();
     await page.locator('#store-list [data-store-id="page"]').waitFor();
@@ -764,6 +791,30 @@ test('local owners can open rooms and edit artifacts without relay controls or p
     assert.equal(await menus.getByText('Save version').count(), 1);
     assert.equal(await menus.getByText('Conversation').count(), 2);
     assert.equal(await menus.getByText(/Share|links|invitations/).count(), 0);
+    await page.reload();
+    assert.equal(await page.locator('#rooms-list .invite-open').getAttribute('href'), forkRoom.link);
+  } finally { await browser.close(); }
+});
+
+test('empty and ended local sessions direct the owner to Emacs, not invitations', async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const reason of ['user-stop', 'handoff-failed']) {
+      const page = await open(browser, {local: true, lobbyRunning: false});
+      await page.goto(sessionRoom.link);
+      await page.locator('#empty-state').waitFor();
+      assert.doesNotMatch(await page.locator('#empty-state').innerText(), /shared/i);
+      assert.doesNotMatch(await page.locator('#transcript').getAttribute('aria-label'), /shared/i);
+      assert.match(await page.locator('#privacy-box').textContent(), /while this tab is open/);
+      await page.push[sessionRoom.id]({t: 'bye', reason});
+      await page.locator('#terminal-state').waitFor();
+      const text = await page.locator('#terminal-state').innerText();
+      assert.match(text, reason === 'user-stop' ? /Local access ended/ : /Continued in Emacs/);
+      assert.match(text, /\/browser/);
+      assert.doesNotMatch(text, /shar|invitation/i);
+      assert.equal(await visible(page, '#terminal-action'), false);
+      await page.context().close();
+    }
   } finally { await browser.close(); }
 });
 
@@ -2020,12 +2071,39 @@ test('a cold live agent artifact polls again in the new tab and after reload', a
   }
 });
 
-test('native new-tab shared item titles bootstrap the real editor at every access tier', async () => {
+async function navigationDocument() {
   const {handle} = await import('../shared-editing/host.mjs');
   const {state: sharedItem} = await handle({action: 'create', id: 'navigation-doc',
     kind: 'document', title: 'Navigation document', actor: 'Host', opId: 'create',
     content: {type: 'doc', content: [{type: 'paragraph', attrs: {id: 'intro'},
       content: [{type: 'text', text: 'The shared document reached the new tab.'}]}]}});
+  return sharedItem;
+}
+
+test('a full-screen editor offers the successor without replacing the document', async () => {
+  const sharedItem = await navigationDocument();
+  const browser = await chromium.launch();
+  try {
+    const page = await open(browser, {sharedItem, local: true, lobbyRunning: false,
+                                      viewport: {width: 375, height: 629}});
+    const url = new URL(sessionRoom.link);
+    url.searchParams.set('shared', sharedItem.id);
+    await page.goto(url.href);
+    const paper = page.frameLocator('#editing-body iframe').locator('.tiptap');
+    await paper.waitFor();
+    await page.push[sessionRoom.id]({t: 'bye', reason: 'handoff', name: 'Next', link: forkRoom.link});
+    const action = page.locator('#editing-terminal a');
+    await action.waitFor({timeout: 5000});
+    assert.equal(await action.getAttribute('href'), forkRoom.link);
+    assert.equal(await action.getAttribute('target'), '_blank');
+    await action.click({trial: true});
+    assert.match(await paper.innerText(), /shared document/);
+    assert.equal(await paper.isVisible(), true);
+  } finally { await browser.close(); }
+});
+
+test('native new-tab shared item titles bootstrap the real editor at every access tier', async () => {
+  const sharedItem = await navigationDocument();
   const browser = await chromium.launch();
   try {
     for (const length of [32, 48, 64]) {

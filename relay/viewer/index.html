@@ -124,13 +124,13 @@
     </section>
     <section id="empty-state" class="empty-state" aria-label="Empty conversation" hidden>
       <h1>No messages yet</h1>
-      <p>The shared conversation will appear here. Open In this room to find shared documents and whiteboards.</p>
+      <p>The conversation will appear here. Open <strong>In this room</strong> to find documents and whiteboards.</p>
     </section>
     <section id="history" class="history" aria-label="Earlier conversation" hidden>
       <p class="history-description">Earlier segments stay available after context is compacted or cleared.</p>
     </section>
     <main id="transcript" class="ledger" tabindex="-1" aria-live="polite"
-          aria-label="Shared session transcript"></main>
+          aria-label="Session transcript"></main>
     <section id="agent-panel" class="viewer-panel" hidden
              role="dialog" aria-label="Sub-agent transcript">
       <header class="topbar">
@@ -192,6 +192,7 @@
                     title="Open this item full screen in its own browser tab">Open full ↗</button>
           </div>
         </header>
+        <div id="editing-terminal" role="status" hidden></div>
         <div id="editing-body"></div>
       </section>
       <div class="live-controls">
@@ -264,7 +265,7 @@
                     title="Start a separate session — this room stays open"
                     aria-label="New session">New session</button>
           </div>
-      <details id="privacy-box" class="disclosure" aria-label="Sharing and security notice">
+      <details id="privacy-box" class="disclosure" aria-label="Access and privacy">
         <summary>Access and privacy</summary>
         <p>Anyone who has it can read the visible prompts, responses, paths,
         and tool results, which may contain secrets; a full-control link

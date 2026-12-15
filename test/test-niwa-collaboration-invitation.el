@@ -280,6 +280,25 @@ lists the published roots and `enabled' says whether the host is enrolled."
       (niwa-collaboration-invitation-revoke view)
       (should-error (niwa-collaboration-invitation-room-link lobby-a guest) :type 'user-error))))
 
+(niwa-deftest niwa-collaboration--farewell
+  (:doc "a workspace invitation cannot follow a move across roots or block a local owner")
+  (niwa-collaboration-invitation-test--with-host
+    (let* ((id (car (niwa-collaboration-invitation-create
+                     :scope 'workspace :root ws-a :tier 'view)))
+           (target (list :room-id "relay" :browser '(:link-owner "local-owner")
+                         :session (niwa-session--create :workspace ws-b :name "next")))
+           (room (niwa-collaboration-invitation-test--room "source" :successor target))
+           (guests (plist-get room :guests)))
+      (puthash 1 (list :invitation id) guests)
+      (puthash 2 '(:local t :owner t) guests)
+      (setq niwa-collaboration-invitation-test--sent nil)
+      (niwa-collaboration--farewell room 'handoff)
+      (let ((sent niwa-collaboration-invitation-test--sent))
+        (should (equal '(:t "bye" :reason "handoff-failed")
+                       (caddr (cl-find 1 sent :key #'cadr))))
+        (should (equal '(:t "bye" :reason "handoff" :name "next" :link "local-owner")
+                       (caddr (cl-find 2 sent :key #'cadr))))))))
+
 (niwa-deftest niwa-collaboration-invitation-unshare
   (:doc "ends published access only; host-administration and direct access remain")
   (niwa-collaboration-invitation-test--with-host

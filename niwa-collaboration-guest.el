@@ -23,23 +23,16 @@
 (require 'niwa-collaboration-wake-ups)
 (require 'niwa-utilities)
 
-;; `niwa-workspace-outbox'
-(declare-function niwa-workspace-outbox-describe "niwa-workspace-outbox" (workspace send-id &optional receipt-only))
-(autoload 'niwa-workspace-outbox-describe "niwa-workspace-outbox")
-
 ;; `niwa-collaboration'
-;; `niwa-tool-fs-read'
-(declare-function niwa-tool-fs-read--binary-extension-p "niwa-tool-fs-read" (filename))
-(autoload 'niwa-tool-fs-read--binary-extension-p "niwa-tool-fs-read")
-
 (declare-function niwa-collaboration--base64url-decode
                   "niwa-collaboration" (string))
-(declare-function niwa-collaboration--observer-failure "niwa-collaboration" (room &optional err))
 (declare-function niwa-collaboration--guest
                   "niwa-collaboration" (room peer))
 (declare-function niwa-collaboration--guest-grant "niwa-collaboration" (room guest))
+(declare-function niwa-collaboration--guest-queue-entry-p "niwa-collaboration" (room guest entry))
 (declare-function niwa-collaboration--guest-text
                   "niwa-collaboration" (value))
+(declare-function niwa-collaboration--observer-failure "niwa-collaboration" (room &optional err))
 (declare-function niwa-collaboration--publish-queue
                   "niwa-collaboration" (room))
 (declare-function niwa-collaboration--queue-position
@@ -58,24 +51,23 @@
                   "niwa-collaboration" (value))
 (declare-function niwa-collaboration--sanitize-guest-name
                   "niwa-collaboration" (name))
-(declare-function niwa-collaboration--send-queue-state
-                  "niwa-collaboration" (room peer guest &optional force))
-(declare-function niwa-collaboration--status-frame
-                  "niwa-collaboration" (room))
-(declare-function niwa-collaboration--skip-oversize
-                  "niwa-collaboration" (room send))
 (declare-function niwa-collaboration--send-guarded
                   "niwa-collaboration" (room peer frame))
+(declare-function niwa-collaboration--send-queue-state
+                  "niwa-collaboration" (room peer guest &optional force))
+(declare-function niwa-collaboration--skip-oversize
+                  "niwa-collaboration" (room send))
+(declare-function niwa-collaboration--status-frame
+                  "niwa-collaboration" (room))
 (defvar niwa-collaboration--attachment-extensions)
 (defvar niwa-collaboration--duplicate-prompt-window)
 (defvar niwa-collaboration--max-attachment-bytes)
 (defvar niwa-collaboration--max-prompt-attachments)
 (defvar niwa-collaboration--max-prompt-bytes)
 (defvar niwa-collaboration-guest-skills)
+(defvar niwa-collaboration-needs-host-message)
 (defvar niwa-collaboration-remote-interactions)
 (defvar niwa-collaboration-unsafe-guest-commands)
-
-(defvar niwa-collaboration-needs-host-message)
 
 ;; `niwa-collaboration-background'
 (declare-function niwa-collaboration--background-frame
@@ -192,7 +184,6 @@
                   (data-buffer text &rest keys))
 (autoload 'niwa-view--refused-question "niwa-pending-inputs")
 (autoload 'niwa-view-enqueue-external-follow-up "niwa-pending-inputs")
-(declare-function niwa-collaboration--guest-queue-entry-p "niwa-collaboration" (room guest entry))
 
 ;; `niwa-schedule'
 (autoload 'niwa-schedule-late-delivery-text "niwa-schedule")
@@ -217,6 +208,10 @@
 (declare-function niwa-session-artifacts-sanitize
                   "niwa-session-artifacts" (name))
 
+;; `niwa-tool-fs-read'
+(declare-function niwa-tool-fs-read--binary-extension-p "niwa-tool-fs-read" (filename))
+(autoload 'niwa-tool-fs-read--binary-extension-p "niwa-tool-fs-read")
+
 ;; `niwa-view'
 (declare-function niwa-view--abort-data-buffer
                   "niwa-view" (data-buffer))
@@ -238,6 +233,10 @@
 (declare-function niwa-view--interaction-rebuild
                   "niwa-view-interaction" ())
 (autoload 'niwa-view--interaction-rebuild "niwa-view-interaction")
+
+;; `niwa-workspace-outbox'
+(declare-function niwa-workspace-outbox-describe "niwa-workspace-outbox" (workspace send-id &optional receipt-only))
+(autoload 'niwa-workspace-outbox-describe "niwa-workspace-outbox")
 
 
 ;;
@@ -318,6 +317,15 @@ minibuffer, which a guest can neither see nor answer.")
   "Return the link tier of GUEST: `owner\=', `full\=', or nil for a viewer."
   (cond ((plist-get guest :owner) 'owner)
         ((plist-get guest :writable) 'full)))
+
+(defun niwa-collaboration--guest-follow-up-keys (room guest &optional role)
+  "Return queue attribution and grant fields for GUEST in ROOM.
+Use ROLE when the prompt was already checked against that tier."
+  (list :guest-name (plist-get guest :name)
+        :guest-id (plist-get guest :guest-id)
+        :guest-role (or role (niwa-collaboration--guest-role guest))
+        :guest-invitation (plist-get guest :invitation)
+        :guest-room (niwa-collaboration--guest-grant room guest)))
 
 (defun niwa-collaboration--role-policy (role)
   "Return the `niwa-collaboration-guest-skills\=' value for ROLE.
@@ -1264,16 +1272,11 @@ with literal text, mutually exclusive with `:invoke'."
               (unwind-protect
                   (progn
                     (setq queued
-                          (niwa-view-enqueue-external-follow-up
-                           data-buffer (or text "")
-                           :guest-name (plist-get guest :name)
-                           :guest-id (plist-get guest :guest-id)
-                           :paths paths
-                           :invoke invoke
-                           :skills skills
-                           :guest-role role
-                           :guest-invitation (plist-get guest :invitation)
-                           :guest-room (niwa-collaboration--guest-grant room guest)))
+                          (apply #'niwa-view-enqueue-external-follow-up
+                                 data-buffer (or text "")
+                                 :paths paths :invoke invoke :skills skills
+                                 (niwa-collaboration--guest-follow-up-keys
+                                  room guest role)))
                     (when queued
                       (niwa-collaboration--transport-send
                        (plist-get room :transport) peer

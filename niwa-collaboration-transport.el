@@ -705,6 +705,12 @@ longer exists, whose peers have no authority left."
                               (ignore-errors
                                 (funcall on-control 'peer-left (+ base peer)))))))))))
 
+(defun niwa-collaboration--register-sub (mux index sub data)
+  "Register SUB and DATA at the next INDEX of MUX after a successful open."
+  (let ((entry (cons index (append (list :transport sub) data))))
+    (plist-put mux :next (1+ index))
+    (plist-put mux :subs (append (plist-get mux :subs) (list entry)))))
+
 (defun niwa-collaboration--transport-add-sub (mux url key data)
   "Open a sub-transport of MUX to the relay room at URL sealed with KEY.
 DATA is a plist kept with it.  Return the new sub's index.  Its frames
@@ -716,10 +722,8 @@ rather than a state, which belongs to the room's own transport."
          (sub (apply #'niwa-collaboration--transport-open
                      url key :headers (plist-get primary :headers)
                      (niwa-collaboration--sub-callbacks
-                      index (plist-get primary :on-frame) (plist-get primary :on-control))))
-         (entry (cons index (append (list :transport sub) data))))
-    (plist-put mux :next (1+ index))
-    (plist-put mux :subs (append (plist-get mux :subs) (list entry)))
+                      index (plist-get primary :on-frame) (plist-get primary :on-control)))))
+    (niwa-collaboration--register-sub mux index sub data)
     index))
 
 (defun niwa-collaboration--transport-local (mux id key data on-frame on-control)
@@ -730,8 +734,7 @@ ON-CONTROL takes a peer event and multiplexed peer."
          (next-peer 0)
          (sub (append (list :state 'open :local-id id :key key :sockets nil
                             :peers (make-hash-table :test #'eql))
-                      (niwa-collaboration--sub-callbacks index on-frame on-control)))
-         (entry (cons index (append (list :transport sub) data))))
+                      (niwa-collaboration--sub-callbacks index on-frame on-control))))
     (cl-labels
         ((open (ws)
            (when (and (eq (plist-get sub :state) 'open)
@@ -754,8 +757,7 @@ ON-CONTROL takes a peer event and multiplexed peer."
              (plist-put sub :sockets (delq socket (plist-get sub :sockets)))
              (niwa-collaboration--transport-peer-event sub 'peer-left (car socket)))))
       (prog1 (niwa-browser-server-register id #'open #'receive #'close)
-        (plist-put mux :next (1+ index))
-        (plist-put mux :subs (append (plist-get mux :subs) (list entry)))))))
+        (niwa-collaboration--register-sub mux index sub data)))))
 
 (defun niwa-collaboration--transport-remove-sub (mux index &optional farewell)
   "Close MUX's sub-transport INDEX, first broadcasting FAREWELL to its peers."

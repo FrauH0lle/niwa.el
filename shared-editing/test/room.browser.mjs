@@ -155,7 +155,10 @@ test('real room: schedules require live lobby admission', {timeout: 120000},
       await jobs(page).locator('li').waitFor();
       assert.deepEqual((await jobs(page).innerText()).split(/\n+/), named ? [lobby.time, 'Workspace drill'] : [lobby.time]);
       assert.equal(await hint(page).textContent(), `◷ ${lobby.short} +1`);
-      assert.equal(await page.locator('#pending-schedules button').count(), 1, 'sheet has no job controls');
+      const sheet = page.locator('#pending-schedules');
+      assert.equal(await sheet.getByRole('button').count(), 1, 'only Done is visible');
+      assert.ok(await done(page).isVisible());
+      assert.equal(await sheet.locator('button:not(.sheet-close)').count(), 1, 'sheet has no hidden job controls');
       assert.equal(page.context().pages().length, 1, 'no lobby tab opened');
     }
 

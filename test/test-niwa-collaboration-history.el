@@ -188,8 +188,10 @@ The fixtures write segments directly instead of publishing generations."
       (niwa-collaboration--artifact-stat-invalidate)
       (delete-directory directory t))))
 
-(niwa-deftest niwa-collaboration--handle-history-get
-  (:doc "remote callback reads wait for transport and recheck room and guest authority")
+(niwa-deftest niwa-collaboration--handle-history-get ()
+  ,test
+  (test)
+  :doc "remote callback reads wait for transport and recheck room and guest authority"
   (niwa-test--raw-segments
     (dolist (revocation '(nil guest room))
     (let* ((session (niwa-session--create :name "deferred-history"
@@ -236,10 +238,8 @@ The fixtures write segments directly instead of publishing generations."
               (should read)
               (should (equal '(1 2) (sort (mapcar (lambda (frame) (plist-get frame :reqId)) sent) #'<)))
               (should (cl-every (lambda (frame) (plist-get frame :final)) sent))))
-        (niwa-transport-cancel-pending))))))
-
-(niwa-deftest niwa-collaboration--handle-history-get/local-rooms
-  (:doc "first tabs of two local sessions retain independent deferred requests")
+        (niwa-transport-cancel-pending)))))
+  :doc "first tabs of two local sessions retain independent deferred requests"
   (let ((niwa-transport--enabled-p t)
         (niwa-transport--pending (make-hash-table :test #'equal)))
     (unwind-protect

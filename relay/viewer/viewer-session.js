@@ -85,9 +85,12 @@
     //
     // A lobby is kept like any room, marked `lobby', so every room of
     // its workspace can lead back to it.
+    // Keep local owner links for reloads, not for other tabs or future visits.
+    const roomStorage = () => state.local ? sessionStorage : localStorage;
+
     function stored() {
       try {
-        const raw = JSON.parse(localStorage.getItem(STORE) || '[]');
+        const raw = JSON.parse(roomStorage().getItem(STORE) || '[]');
         if (!Array.isArray(raw)) return [];
         return raw.filter(room => room && typeof room.room === 'string'
                           && typeof room.name === 'string'
@@ -100,7 +103,7 @@
     // rooms this one was never told about.
     function saveRooms(rooms) {
       try {
-        localStorage.setItem(STORE, JSON.stringify(rooms));
+        roomStorage().setItem(STORE, JSON.stringify(rooms));
       } catch (_error) { /* storage unavailable; this page still has them */ }
     }
 
@@ -397,7 +400,9 @@
       for (const notice of notices) {
         if (notice.status === 'waiting') Object.assign(notice, {
           status: 'interrupted',
-          message: 'Connection lost. The request was not replayed. Check the lobby before asking again.',
+          message: 'Connection lost. The request was not replayed. '
+            + (state.local ? 'Check your Emacs sessions before asking again.'
+                           : 'Check the lobby before asking again.'),
         });
       }
       renderNotices();
@@ -470,7 +475,7 @@
         }
         const forget = el('button', 'btn quiet', 'Forget');
         forget.type = 'button';
-        forget.setAttribute('title', 'Drop this link from this browser');
+        forget.setAttribute('title', state.local ? 'Drop this link from this tab' : 'Drop this link from this browser');
         forget.addEventListener('click', () => forgetRoom(room.room));
         actions.append(forget);
         row.append(actions);

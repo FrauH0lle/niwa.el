@@ -22,6 +22,9 @@ the same editor locally. Browser popup permission is needed to open a new tab.
 An editor tab shows its loading state immediately. If the item cannot be read,
 it keeps the requested item and displays an error with Retry; it does not fall
 back silently to the room. The back button cancels a pending editor opening.
+When access ends, a full-screen editor shows the reason without closing the
+item. If the work moved to another session, its link opens in a new tab so
+the original editor and any pending changes stay in place.
 
 ### Docked beside the chat
 

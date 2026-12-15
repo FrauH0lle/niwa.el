@@ -123,6 +123,8 @@
 (autoload 'niwa-collaboration-invitation-session-bound-p "niwa-collaboration-invitation")
 (declare-function niwa-collaboration-invitation-session-ended
                   "niwa-collaboration-invitation" (room))
+(declare-function niwa-collaboration-invitation-valid-p
+                  "niwa-collaboration-invitation" (id &optional tier root room-id))
 
 ;; `niwa-collaboration-presence'
 (declare-function niwa-collaboration-presence-publish
@@ -329,12 +331,12 @@ guest has."
 
 (defconst niwa-collaboration-unsafe-guest-commands
   '("model" "clear" "tools" "plugin" "skills" "prompt"
-    "collab" "help" "btw" "tokens" "ps" "worktree" "buddy")
+    "browser" "collab" "help" "btw" "tokens" "ps" "worktree" "buddy")
   "Local slash commands a guest may never invoke, whatever the allowlist.
 
-These either mutate durable session state (`clear\='), manage the share
-itself (`collab\='), switch on host-wide behavior (`buddy\=' watches
-every buffer of the host\='s Emacs), or only report to the host\='s
+These either mutate durable session state (`clear\='), manage local or
+relay access (`browser\=', `collab\='), enable a host-wide feature like
+`buddy\=' which watches every buffer, or only report to the host\='s
 display -- an echo area message, a cockpit, a transient -- that no guest
 can see or dismiss.  Keeping the refusal here rather than in the
 host\='s judgement means a mistaken allowlist entry cannot become an
@@ -675,6 +677,24 @@ so revoking the invitation ends it there too."
   "Return the grant ID for GUEST's queued work in ROOM."
   (plist-get (if (plist-get guest :local) (plist-get room :browser) room) :room-id))
 
+(defun niwa-collaboration--guest-grant-valid-p (entry session data-buffer)
+  "Return non-nil if ENTRY's grant still holds for SESSION in DATA-BUFFER.
+The host's registered room is the grant; a disconnected browser or relay
+does not withdraw it.  A stopped or replaced share cannot vouch for it."
+  (let ((role (plist-get entry :guest-role))
+        (invitation (plist-get entry :guest-invitation))
+        (id (plist-get entry :guest-room))
+        (room (niwa-collaboration--room-for-buffer data-buffer)))
+    (and (memq role '(full owner)) (stringp id)
+         (or (equal id (plist-get room :room-id))
+             (and (eq role 'owner) (not invitation)
+                  (equal id (plist-get (plist-get room :browser) :room-id))))
+         (or (not invitation)
+             (when-let* ((workspace (niwa-session-workspace session))
+                         ((fboundp 'niwa-collaboration-invitation-valid-p)))
+               (niwa-collaboration-invitation-valid-p
+                invitation role (niwa-workspace-root workspace) id))))))
+
 (defun niwa-collaboration--session-bound-p (guest)
   "Return non-nil when GUEST holds a named grant to this one session.
 Such a guest is told of no lobby, sibling or successor room, and cannot
@@ -1013,7 +1033,8 @@ COMPLETED-TRIGGER names the finished root turn's initiator."
           (niwa-collaboration--publish-status room)
           (when (and (eq completed-trigger 'user)
                      (not (niwa-collaboration--busy-p room)))
-            (niwa-collaboration--push-audience (plist-get room :session) room 'all)
+            (when (niwa-collaboration--shared-p room)
+              (niwa-collaboration--push-audience (plist-get room :session) room 'all))
             (niwa-collaboration--broadcast
              room (list :t "notice" :kind "completion"
                         :outcome (plist-get (plist-get room :status) :outcome)))))
@@ -1158,28 +1179,31 @@ request or prompt transaction."
 
 (defun niwa-collaboration--farewell (room reason)
   "Tell ROOM's guests that it ends for REASON.
-A room handed off to a successor tells each guest where the work went,
-with the successor's name when it has one and a link at the tier that
-guest already holds; otherwise one broadcast says why the room ended.
+A handoff offers each guest a link at their own tier or reports failure
+if their access path could not continue.  Without a successor, broadcast
+why the room ended.
 A guest holding a grant to this session alone gets the plain goodbye."
   (let ((transport (plist-get room :transport))
         (guests (plist-get room :guests))
-        (successor (plist-get room :successor)))
+        (successor (plist-get room :successor))
+        (bye (list :t "bye" :reason (format "%s" reason))))
     (when (> (hash-table-count guests) 0)
       (if (null successor)
-          (niwa-collaboration--transport-send
-           transport 0 (list :t "bye" :reason (format "%s" reason)))
-        (let ((name (niwa-collaboration--room-name successor)))
-          (maphash (lambda (peer guest)
-                     (niwa-collaboration--transport-send
-                      transport peer
-                      (if (niwa-collaboration--session-bound-p guest)
-                          (list :t "bye" :reason (format "%s" reason))
-                        (list :t "bye" :reason (format "%s" reason)
-                              :name name
-                              :link (niwa-collaboration--guest-link
-                                     successor guest)))))
-                   guests))))))
+          (niwa-collaboration--transport-send transport 0 bye)
+        (let ((name (niwa-collaboration--room-name successor))
+              (failed (list :t "bye" :reason "handoff-failed")))
+          (maphash
+           (lambda (peer guest)
+             ;; Neither an out-of-scope invitation nor a lost peer ends the loop.
+             (let ((frame (condition-case nil
+                              (if (niwa-collaboration--session-bound-p guest)
+                                  bye
+                                (if-let* ((link (niwa-collaboration--guest-link successor guest)))
+                                    (append bye (list :name name :link link))
+                                  failed))
+                            (error failed))))
+               (ignore-errors (niwa-collaboration--transport-send transport peer frame))))
+           guests))))))
 
 (defun niwa-collaboration--room-name (room)
   "Return the name ROOM's session goes by, or nil while it has none.
@@ -1196,26 +1220,25 @@ return nil.  Otherwise continue each active access path without another
 consent question: local access stays local and only an existing relay
 share starts a relay share on TARGET.  End SOURCE's room, directing
 eligible guests to TARGET at their own tier, and return TARGET's room.
-On failure warn the host and let the handoff continue in Emacs."
+Warn the host for each failed path without blocking the other path or
+the handoff in Emacs."
   (when-let* ((room (niwa-collaboration--room-for-buffer source)))
-    (let* ((scope (niwa-diagnostic-scope target))
-           (successor
-           (condition-case err
-               (progn
-                 (niwa-collaboration--load-room-modules)
-                 (let ((session (niwa-collaboration--data-buffer-session target)))
-                   (when (plist-get room :browser)
-                     (niwa-collaboration--ensure-room session target t))
-                   (if (niwa-collaboration--shared-p room)
-                       (niwa-collaboration--start session target)
-                     (niwa-collaboration--room-for-buffer target))))
-             (error
-              (niwa-diagnostic-warning
-               scope 'niwa
-               (format "Could not share %s for its predecessor's guests: %s"
-                       (if (buffer-live-p target) (buffer-name target) target)
-                       (error-message-string err)))
-              nil))))
+    (let ((scope (niwa-diagnostic-scope target)) successor)
+      (dolist (local '(t nil))
+        (when (if local (plist-get room :browser) (niwa-collaboration--shared-p room))
+          (condition-case err
+              (progn
+                (niwa-collaboration--load-room-modules)
+                (setq successor (niwa-collaboration--start
+                                 (niwa-collaboration--data-buffer-session target)
+                                 target local)))
+            (error
+             (niwa-diagnostic-warning
+              scope 'niwa
+              (format (if local "Could not open %s in the local browser: %s"
+                        "Could not share %s via relay: %s")
+                      (if (buffer-live-p target) (buffer-name target) target)
+                      (error-message-string err)))))))
       (plist-put room :successor successor)
       (niwa-collaboration--stop-internal
        room (if successor 'handoff 'handoff-failed))
@@ -1295,23 +1318,19 @@ A session ending because Emacs exits stops the way Emacs exit does."
         (plist-put room :started-at (float-time))))
     room))
 
-(defun niwa-collaboration--start (session data-buffer)
-  "Share SESSION in DATA-BUFFER over the relay and return its room."
-  (niwa-collaboration--ensure-room session data-buffer nil))
-
 (defun niwa-collaboration--start-for-guest (session data-buffer guest)
   "Open SESSION in DATA-BUFFER through GUEST's existing access path."
   (if (plist-get guest :local)
-      (niwa-collaboration--ensure-room session data-buffer t)
+      (niwa-collaboration--start session data-buffer t)
     (niwa-collaboration--start session data-buffer)))
 
-(cl-defun niwa-collaboration--ensure-room (session data-buffer local)
-  "Give SESSION in DATA-BUFFER LOCAL or relay access to one projection."
+(cl-defun niwa-collaboration--start (session data-buffer &optional local)
+  "Return SESSION's room in DATA-BUFFER, enabling relay or LOCAL access."
   (when-let* ((room (niwa-collaboration--room-for-buffer data-buffer)))
     (unless (if local (plist-get room :browser) (niwa-collaboration--shared-p room))
       (niwa-collaboration--attach room local)
       (niwa-sleep-update))
-    (cl-return-from niwa-collaboration--ensure-room room))
+    (cl-return-from niwa-collaboration--start room))
   (require 'niwa-collaboration-guest)
   (require 'niwa-collaboration-task)
   (require 'niwa-collaboration-goal)
@@ -1445,18 +1464,21 @@ Without a room, start one after the user consents; STARTED is then t."
   "Return a local owner link for DATA-BUFFER, without starting a share."
   (niwa-collaboration--load-room-modules)
   (let* ((session (niwa-collaboration--data-buffer-session data-buffer))
-         (room (niwa-collaboration--ensure-room session data-buffer t)))
+         (room (niwa-collaboration--start session data-buffer t)))
     (plist-get (plist-get room :browser) :link-owner)))
 
 ;;;###autoload
 (defun niwa-browser ()
   "Open the current session locally in the browser without sharing it."
   (interactive)
-  (browse-url (niwa-browser--link (niwa-collaboration--current-data-buffer))))
+  (let ((data (niwa-collaboration--current-data-buffer)))
+    (niwa-with-diagnostic-errors (niwa-diagnostic-scope (or data (current-buffer)))
+      (browse-url (niwa-browser--link data)))))
 
 (defun niwa-browser-open-item (data-buffer id &optional route)
   "Open ID locally in DATA-BUFFER's chat using viewer ROUTE."
-  (browse-url (niwa-collaboration-item-link (niwa-browser--link data-buffer) id route)))
+  (niwa-with-diagnostic-errors (niwa-diagnostic-scope data-buffer)
+    (browse-url (niwa-collaboration-item-link (niwa-browser--link data-buffer) id route))))
 
 ;;;###autoload
 (defun niwa-browser-stop ()

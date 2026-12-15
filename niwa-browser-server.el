@@ -119,7 +119,7 @@
         (process-put client :room room)
         (process-put client :websocket ws)
         (niwa-browser-server--deadline client 10)
-        (funcall (nth 1 room) ws)))))
+        (funcall (plist-get (cdr room) :on-open) ws)))))
 
 (defun niwa-browser-server--request (client request)
   "Dispatch one complete HTTP/1.1 GET REQUEST from CLIENT."
@@ -171,7 +171,7 @@
               (apply #'concat (nreverse (cons (websocket-frame-payload frame) parts)))
               (websocket-frame-length frame) (length (websocket-frame-payload frame))))
       (niwa-browser-server--deadline client nil)
-      (funcall (nth 2 (process-get client :room)) ws frame)))))
+      (funcall (plist-get (cdr (process-get client :room)) :on-message) ws frame)))))
 
 (defun niwa-browser-server--read-frame (client data)
   "Read one frame from DATA, limiting CLIENT's message before unmasking."
@@ -242,7 +242,7 @@
       (process-put client :websocket nil)
       (setf (websocket-ready-state ws) 'closed)
       (condition-case err
-          (funcall (nth 3 (process-get client :room)) ws)
+          (funcall (plist-get (cdr (process-get client :room)) :on-close) ws)
         (error (niwa-diagnostic-message 'global "Viewer close failed: %s" (car err)))))))
 
 (defconst niwa-browser-server--connection-limit 24)
@@ -272,7 +272,8 @@ socket and a complete binary `websocket-frame'."
              :name "niwa-browser" :host "127.0.0.1" :family 'ipv4 :service t
              :server t :coding 'binary :noquery t :log #'niwa-browser-server--accept
              :filter #'niwa-browser-server--filter)))
-    (push (list path on-open on-message on-close) niwa-browser-server--rooms)
+    (push (list path :on-open on-open :on-message on-message :on-close on-close)
+          niwa-browser-server--rooms)
     (concat "http://" (niwa-browser-server--host))))
 
 (defun niwa-browser-server-unregister (id)

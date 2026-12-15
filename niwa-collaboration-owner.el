@@ -29,7 +29,6 @@
 ;; `niwa-collaboration'
 (declare-function niwa-collaboration--guest
                   "niwa-collaboration" (room peer))
-(declare-function niwa-collaboration--guest-grant "niwa-collaboration" (room guest))
 (declare-function niwa-collaboration--guest-link
                   "niwa-collaboration" (room guest))
 (declare-function niwa-collaboration--guest-text
@@ -54,6 +53,8 @@
 ;; `niwa-collaboration-guest'
 (declare-function niwa-collaboration--audience-peers-for
                   "niwa-collaboration-guest" (room audience))
+(declare-function niwa-collaboration--guest-follow-up-keys
+                  "niwa-collaboration-guest" (room guest &optional role))
 (declare-function niwa-collaboration--request-id-p
                   "niwa-collaboration-guest" (value))
 (declare-function niwa-collaboration--room-workspace
@@ -244,14 +245,9 @@ reports failure without stopping ROOM."
               (when prompt
                 (let ((paths (niwa-collaboration--save-guest-files
                               created-buffer images)))
-                  (unless (niwa-view-enqueue-external-follow-up
-                           created-buffer prompt
-                           :guest-name (plist-get guest :name)
-                           :guest-id (plist-get guest :guest-id)
-                           :guest-role (if (plist-get guest :owner) 'owner 'full)
-                           :guest-invitation (plist-get guest :invitation)
-                           :guest-room (niwa-collaboration--guest-grant new-room guest)
-                           :paths paths)
+                  (unless (apply #'niwa-view-enqueue-external-follow-up
+                                 created-buffer prompt :paths paths
+                                 (niwa-collaboration--guest-follow-up-keys new-room guest))
                     (dolist (path paths) (ignore-errors (delete-file path)))
                     (error "Could not queue the approved first prompt")))))
           (error (setq failure (error-message-string err))))

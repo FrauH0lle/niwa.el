@@ -459,8 +459,20 @@
       (when (buffer-live-p data-buffer)
         (kill-buffer data-buffer)))))
 
+(niwa-deftest niwa-browser
+  (:doc "attributes missing sessions and startup errors to the command workspace")
+  (with-temp-buffer
+    (setq-local niwa--workspace (niwa-workspace--create :root "/project/"))
+    (should (equal "niwa [/project/]: No active niwa session in this buffer"
+                   (cadr (should-error (niwa-browser) :type 'user-error))))
+    (setq-local niwa--session (niwa-session--create :workspace niwa--workspace))
+    (cl-letf (((symbol-function 'niwa-collaboration--start)
+               (lambda (&rest _) (error "Packaged viewer not found"))))
+      (should (equal "niwa [/project/]: Packaged viewer not found"
+                     (cadr (should-error (niwa-browser-open-item (current-buffer) "ab12"))))))))
+
 (niwa-deftest niwa-browser-open-item
-  (:doc "opens local editor and HTML links without consenting to a share")
+  (:quiet t :doc "opens local editor and HTML links without consenting to a share")
   (with-temp-buffer
     (setq-local niwa--session (niwa-session--create :name "local"))
     (let ((data (current-buffer))
@@ -488,7 +500,7 @@
           (should-not (niwa-collaboration--room-for-buffer data)))))))
 
 (niwa-deftest niwa-browser-stop
-  (:doc "revokes only its own queued work in either start and stop order")
+  (:quiet t :doc "revokes only its own queued work in either start and stop order")
   (with-temp-buffer
     (setq-local niwa--session (niwa-session--create :name "local"))
     (let ((data (current-buffer))
@@ -547,6 +559,49 @@
                 (should-not (niwa-collaboration--shares))))
           (kill-buffer target))
         (should-not (niwa-collaboration--room-list))))))
+
+(niwa-deftest niwa-browser/partial-handoff ()
+  (let ((source (generate-new-buffer " *handoff-source*"))
+        (target (generate-new-buffer " *handoff-target*"))
+        (niwa-collaboration-relay-url "ws://127.0.0.1:1")
+        (niwa-collaboration--rooms (make-hash-table :test #'eq))
+        (local-peer (1+ (ash 1 32)))
+        sent warning successor)
+    (unwind-protect
+        (cl-letf (((symbol-function 'niwa-collaboration--transport-dial) #'ignore))
+          (with-current-buffer source
+            (setq-local niwa--session (niwa-session--create :name "plan"))
+            (niwa-browser--link source)
+            (let ((room (niwa-collaboration--start niwa--session source)))
+              (puthash local-peer (list :local t :owner t) (plist-get room :guests))
+              (puthash 1 (list :writable t) (plist-get room :guests))))
+          (with-current-buffer target
+            (setq-local niwa--session (niwa-session--create :name "successor")))
+          (cl-letf (((symbol-function ,failed) (lambda (&rest _) (error "Startup failed")))
+                    ((symbol-function 'niwa-collaboration--transport-send)
+                     (lambda (_ peer frame) (push (cons peer frame) sent) t)))
+            (niwa-test--with-captured-diagnostics warning
+              (setq successor (niwa-collaboration-hand-off source target))))
+          (should (string-match-p "Startup failed" warning))
+          (should-not (niwa-collaboration--room-for-buffer source))
+          (should successor)
+          (should (eq successor (niwa-collaboration--room-for-buffer target)))
+          (let ((link ,expected-link)
+                (bye (cdr (assq ,continued sent))))
+            (should (stringp link))
+            (should (equal "bye" (plist-get bye :t)))
+            (should (equal "handoff" (plist-get bye :reason)))
+            (should (equal "successor" (plist-get bye :name)))
+            (should (equal link (plist-get bye :link)))
+            (should (equal '(:t "bye" :reason "handoff-failed")
+                           (cdr (assq ,stranded sent))))))
+      (kill-buffer source)
+      (kill-buffer target)))
+  (failed continued stranded expected-link)
+  :doc "relay guests follow the successor when local startup fails"
+  'niwa-collaboration--transport-local 1 local-peer (plist-get successor :link-full)
+  :doc "local guests follow the successor when relay startup fails"
+  'niwa-collaboration--transport-open local-peer 1 (plist-get (plist-get successor :browser) :link-owner))
 
 (niwa-deftest niwa-cmd--collab
   (:doc "does not return a bearer URL to slash dispatch")

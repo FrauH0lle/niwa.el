@@ -1186,6 +1186,7 @@
     ;; A mistaken allowlist entry cannot authorize clearing the session.
     (should-not (niwa-collaboration--guest-invocable-p "clear" 'full))
     (should-not (niwa-collaboration--guest-invocable-p "clear" 'owner))
+    (should-not (niwa-collaboration--guest-invocable-p "browser" 'owner))
     (should-not (niwa-collaboration--guest-invocable-p "compact" 'full))
     (should (niwa-collaboration--guest-invocable-p "compact" 'owner))
     ;; A viewer has no tier and is admitted to nothing.
@@ -1199,6 +1200,23 @@
   (let ((niwa-collaboration-guest-skills nil))
     (should-not (niwa-collaboration--guest-invocable-p "plan" 'owner)))))
 
+(niwa-deftest niwa-collaboration--guest-follow-up-keys
+  (:doc "only an uninvited owner can queue under the local browser grant")
+  (with-temp-buffer
+    (let ((niwa-collaboration--rooms (make-hash-table :test #'eq))
+          (session (niwa-session--create :name "local"))
+          (room '(:room-id "relay" :browser (:room-id "local"))))
+      (puthash (current-buffer) room niwa-collaboration--rooms)
+      (dolist (case '(((:local t :owner t) t)
+                      ((:local t :writable t) nil)
+                      ((:local t :owner t :invitation "invite") nil)))
+        (let* ((guest (car case))
+               (entry (niwa-collaboration--guest-follow-up-keys room guest)))
+          (should (equal "local" (plist-get entry :guest-room)))
+          (should (equal (plist-get guest :invitation) (plist-get entry :guest-invitation)))
+          (should (eq (cadr case) (niwa-pending-inputs--room-admitted-p
+                                   entry session (current-buffer)))))))))
+
 (niwa-deftest niwa-collaboration--handle-prompt--invoke
   (:doc "queues an allowlisted invocation by name and refuses anything else")
   (with-temp-buffer
@@ -1206,7 +1224,7 @@
            (room (list :data-buffer (current-buffer) :guests guests
                        :transport 'transport :session 'session))
            (niwa-collaboration-guest-skills
-            '((full "plan" "clear") (owner "plan" "review" "compact")))
+            '((full "plan" "clear") (owner "plan" "review" "compact" "browser")))
            enqueued sent)
       (puthash 1 (list :name "Phone" :writable t :ready t
                        :guest-id "phone-guest-id")
@@ -1236,6 +1254,8 @@
          room 1 (list :invoke "clear" :text ""))
         (niwa-collaboration--handle-prompt
          room 2 (list :invoke "plan" :text ""))
+        (niwa-collaboration--handle-prompt
+         room 3 (list :invoke "browser" :text "stop"))
         (should-not enqueued)
         ;; An allowlisted invocation queues by name, with the text as its
         ;; arguments and skill planning left inert.
@@ -1341,7 +1361,7 @@
            (full (list :name "Phone" :writable t))
            (owner (list :name "Boss" :writable t :owner t))
            (niwa-slash-commands
-            '(("plan" . ignore) ("clear" . ignore) ("compact" . ignore)))
+            '(("plan" . ignore) ("clear" . ignore) ("compact" . ignore) ("browser" . ignore)))
            (niwa-collaboration-guest-skills
             '((full "plan" "remember" "clear" "nonexistent")
               (owner (not "compact") t))))

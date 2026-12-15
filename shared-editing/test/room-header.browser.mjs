@@ -55,7 +55,8 @@ test('the header keeps one line and folds actions into its menu', async t => {
   await page.locator('#invite-button').click();
   assert.equal(await page.locator('#invite').evaluate(dialog=>dialog.open),true);
   assert.equal(await head(page).locator('.head-more').getAttribute('open'),null);
-  await page.locator('#invite').getByRole('button',{name:'Done',exact:true}).click();
+  await page.locator('#invite').getByRole('button',{name:'Close',exact:true}).click();
+  assert.equal(await page.locator('#invite').isVisible(),false);
 
   await page.setViewportSize({width:1280,height:800});await settle(page);
   assert.equal(await head(page).locator('.head-more').isVisible(),false);

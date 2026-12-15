@@ -23,6 +23,7 @@ test('room appearance, navigation and decisions preserve work', async t => {
         window.receiveTest=options.onFrame;window.connectionTest=options.onConnection;window.giveUpTest=options.onGiveUp;window.sentTest=[];
         return {connect(){
           if(window.closedRoomTest){options.onGiveUp();return;}
+          window.reconnectTest=()=>this.connect();
           options.onConnection('Connected','connected');
           options.onFrame({t:'welcome',readOnly:false,commands:[{kind:'skill',name:'review'},{kind:'skill',name:'research'},{kind:'command',name:'plan'}]});
           options.onFrame({t:'snapshot-chunk',final:true,records:[
@@ -162,16 +163,26 @@ test('room appearance, navigation and decisions preserve work', async t => {
     const send=await page.locator('#send-button').boundingBox();
     assert.ok(send.y+send.height<=1000,'composer stays in reach');
     const working=await page.locator('#assistant-working').boundingBox();
-    const composer=await page.locator('#composer').boundingBox();
-    assert.ok(working.height>=24&&working.y+working.height<=composer.y,'working status is readable above the composer');
+    if(width===390) {
+      assert.equal(working,null,'the phone uses the status line instead of a separate row');
+      assert.ok(await page.locator('#status-session .status-spin').isVisible());
+      assert.ok(await page.locator('#stop-button').isVisible());
+    } else {
+      const composer=await page.locator('#composer').boundingBox();
+      assert.ok(working&&working.height>=24&&working.y+working.height<=composer.y,'working status is readable above the composer');
+    }
   }
-  await page.evaluate(()=>window.receiveTest({t:'status',busy:false}));
-  assert.equal(await page.locator('#assistant-working').isVisible(),false);
-  await page.evaluate(()=>window.receiveTest({t:'status',busy:true}));
-  assert.equal(await page.locator('#assistant-working').isVisible(),true);
-  await page.evaluate(()=>window.connectionTest('Reconnecting','disconnected'));
-  assert.equal(await page.locator('#assistant-working').isVisible(),false);
-  await page.evaluate(()=>{window.connectionTest('Connected','connected');window.receiveTest({t:'status',busy:false});});
+  for(const [width,indicator] of [[1600,'#assistant-working'],[390,'#status-session .status-spin']]) {
+    await page.setViewportSize({width,height:1000});
+    await page.evaluate(()=>window.receiveTest({t:'status',busy:false}));
+    assert.equal(await page.locator(indicator).isVisible(),false);
+    await page.evaluate(()=>window.receiveTest({t:'status',busy:true}));
+    assert.equal(await page.locator(indicator).isVisible(),true);
+    await page.evaluate(()=>window.connectionTest('Reconnecting','disconnected'));
+    assert.equal(await page.locator(indicator).isVisible(),false);
+    // Welcome clears the old decisions; the host sends the pending one again.
+    await page.evaluate(frame=>{window.reconnectTest();window.receiveTest(frame);},request);
+  }
   const other=await context.newPage();await other.goto(`${url}/room`);
   await openAppearance(page);await page.locator('#palette').selectOption('cool');
   await other.waitForFunction(()=>document.documentElement.dataset.palette==='cool');
@@ -224,13 +235,15 @@ test('room appearance, navigation and decisions preserve work', async t => {
   assert.equal(await page.locator('#transcript').innerText(),conversation,'ending the room preserves the transcript');
   assert.equal(await page.evaluate(()=>scrollY),0,'the terminal notice is brought into view');
 
-  // An expired invitation has no transcript: its explanation fills the main area.
+  // Before welcome, a closed link could be local or shared. Explain both recovery paths.
   const closed=await context.newPage();
   closed.on('pageerror',error=>errors.push(error.message));
   await closed.addInitScript(()=>{window.closedRoomTest=true;});
   await closed.goto(`${url}/room#closedroom000001.${Buffer.alloc(64).toString('base64url')}`);
   await closed.getByRole('heading',{name:'Room closed',exact:true}).waitFor();
-  assert.match(await closed.locator('#terminal-message').innerText(),/new invitation/);
+  const recovery=await closed.locator('#terminal-message').innerText();
+  assert.match(recovery,/\/browser in Emacs/);
+  assert.match(recovery,/ask the host for a new link/);
   for(const width of [1600,390]) for(const palette of ['cool','warm']) for(const theme of ['light','dark']) {
     await closed.setViewportSize({width,height:900});
     await openAppearance(closed);

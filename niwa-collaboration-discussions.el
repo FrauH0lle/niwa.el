@@ -71,9 +71,8 @@
 (autoload 'niwa-collaboration-artifact-history "niwa-collaboration-artifact-history")
 
 ;; `niwa-collaboration-guest'
-(declare-function niwa-collaboration--guest-grant "niwa-collaboration" (room guest))
-(declare-function niwa-collaboration--guest-role
-                  "niwa-collaboration-guest" (guest))
+(declare-function niwa-collaboration--guest-follow-up-keys
+                  "niwa-collaboration-guest" (room guest &optional role))
 (declare-function niwa-collaboration--request-id-p
                   "niwa-collaboration-guest" (value))
 (declare-function niwa-collaboration--room-workspace
@@ -582,15 +581,9 @@ fields: the answering session and queue state."
               (setq paths (append paths (niwa-collaboration--save-guest-files
                                         data-buffer images)))
               (setq queued
-                  (niwa-view-enqueue-external-follow-up
-                   data-buffer input
-                   :guest-name (plist-get guest :name)
-                   :guest-id (plist-get guest :guest-id)
-                   :guest-role (niwa-collaboration--guest-role guest)
-                   :guest-invitation (plist-get guest :invitation)
-                   :guest-room (niwa-collaboration--guest-grant room guest)
-                   :paths paths
-                   :shared-question shared)))
+                    (apply #'niwa-view-enqueue-external-follow-up
+                           data-buffer input :paths paths :shared-question shared
+                           (niwa-collaboration--guest-follow-up-keys room guest))))
           ;; Files of a message that was not queued leave with it.
           (unless queued
             (dolist (path paths) (ignore-errors (delete-file path)))))

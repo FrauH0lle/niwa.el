@@ -188,6 +188,16 @@ test('local chat, editors and HTML Discuss work without a relay and survive shar
       });
       const { full } = await origin('StartRelayShare', { port });
       assert.equal(new URL(full).origin, `http://${address}`);
+      for (const path of ['/', '/artifact-frame.html', '/shared-editor.html']) {
+        const policies = await Promise.all([local, full].map(async link => {
+          const response = await fetch(new URL(path, link));
+          assert.equal(response.status, 200);
+          await response.body.cancel();
+          return response.headers.get('content-security-policy');
+        }));
+        assert.ok(policies[0]);
+        assert.equal(policies[0], policies[1], `local and relay policy for ${path}`);
+      }
       const remote = await open(full);
       await send(remote, 'Relay participant');
       await discuss(full, 'relay-page');
@@ -213,6 +223,8 @@ test('local chat, editors and HTML Discuss work without a relay and survive shar
       await origin('StopRelayShare');
       await caret.waitFor({ state: 'detached' });
       await remote.locator('#connection.ended').waitFor({ state: 'attached' });
+      await peer.page.locator('#editing-terminal').getByText('Session ended').waitFor();
+      await peerSees('Before during');
       await append(' after', 'Before during after');
       assert.equal(await composer.inputValue(), draft);
       await chat.reload();
@@ -227,6 +239,9 @@ test('local chat, editors and HTML Discuss work without a relay and survive shar
       const guest = await open(restarted.full);
       await origin('StopBrowser');
       await chat.locator('#connection.ended').waitFor({ state: 'attached' });
+      await doc.page.locator('#editing-terminal').getByText('Local access ended').waitFor();
+      assert.match(await doc.page.locator('#editing-terminal').innerText(), /\/browser/);
+      assert.match(await doc.frame.locator('.tiptap').innerText(), /Before during after reconnected/);
       await send(guest, 'Relay after local stop');
       await origin('StopRelayShare');
       await guest.locator('#connection.ended').waitFor({ state: 'attached' });

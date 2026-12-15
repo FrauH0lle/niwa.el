@@ -8,7 +8,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const {Element, element, load, textOf} = require('./collaboration-viewer-dom');
+const {Element, element, load, loadFrame, textOf} = require('./collaboration-viewer-dom');
 const {navigation} = require('./collaboration-viewer-content-links-support');
 
 class Box extends Element {
@@ -99,15 +99,8 @@ const frame = nodes['artifact-body'].children[0];
 // Only the panel frame carries the picker, ahead of the artifact.
 assert.equal(nodes['artifact-discussion'].hidden, false);
 const posted = [];
-function loadFrame(frame) {
-  frame.contentWindow = {postMessage: data => posted.push(data)};
-  const start = posted.length;
-  frame.dispatch('load');
-  assert.equal(posted[start].t, 'artifact-html');
-  return posted[start].html;
-}
 nodes['artifact-discussion'].dispatch('click');
-assert.match(loadFrame(frame), /niwaArtifactDiscussionRuntime[^]*<p id="lead">Hello<\/p>$/);
+assert.match(loadFrame(frame, posted), /niwaArtifactDiscussionRuntime[^]*<p id="lead">Hello<\/p>$/);
 assert.ok(posted.some(message => message.t === 'discussion-mode' && message.on));
 nodes['artifact-discussion'].dispatch('click');
 

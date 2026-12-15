@@ -562,8 +562,8 @@ as (PEER . FRAME), guest 1 reads and guest 2 writes in both rooms."
     (niwa-artifact-store-create-meta workspace "board" "state.json" 'whiteboard "Plan")
     (cl-letf (((symbol-function 'niwa-artifact-store-conversation)
                (lambda (_workspace _id) data-buffer))
-              ((symbol-function 'niwa-collaboration--ensure-room)
-               (lambda (_session _buffer local)
+              ((symbol-function 'niwa-collaboration--start)
+               (lambda (_session _buffer &optional local)
                  (if local
                      '(:browser (:link-owner "http://127.0.0.1:1234/#room.local"))
                    '(:link-view "https://relay/#room.view"

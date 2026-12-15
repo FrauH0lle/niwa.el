@@ -63,15 +63,12 @@
 (autoload 'niwa--prompt-keys "niwa-interaction-prompt")
 
 ;; `niwa-collaboration'
-(defvar niwa-collaboration-guest-skills)
-
-;; `niwa-collaboration'
-(defvar niwa-collaboration-needs-host-message)
-(declare-function niwa-collaboration--room-for-buffer "niwa-collaboration" (data-buffer))
-(declare-function niwa-collaboration-invitation-valid-p "niwa-collaboration-invitation" (id &optional tier root room-id))
-(declare-function niwa-workspace-root "niwa-structs" (workspace))
+(declare-function niwa-collaboration--guest-grant-valid-p
+                  "niwa-collaboration" (entry session data-buffer))
 (declare-function niwa-collaboration-notify-guest
                   "niwa-collaboration" (session guest-id message))
+(defvar niwa-collaboration-guest-skills)
+(defvar niwa-collaboration-needs-host-message)
 
 ;; `niwa-collaboration-guest'
 (declare-function niwa-collaboration--guest-skills-admitted-p
@@ -288,28 +285,15 @@ Persist and notify guests once, and only when a queue changed."
 (define-error 'niwa-pending-input-room-unverified "The queued message's room grant no longer holds")
 
 (defun niwa-pending-inputs--room-admitted-p (entry session data-buffer)
-  "Return non-nil if ENTRY of SESSION may reach DATA-BUFFER.
-The host's registered room is the grant; a disconnected browser or relay
-does not withdraw it.  A stopped or replaced share cannot vouch for it."
-  (let ((role (plist-get entry :guest-role))
-        (invitation (plist-get entry :guest-invitation))
-        (id (plist-get entry :guest-room)))
-    (if (or role id invitation)
-        (and (memq role '(full owner)) (stringp id)
-             (fboundp 'niwa-collaboration--room-for-buffer)
-             (let ((room (niwa-collaboration--room-for-buffer data-buffer)))
-               (or (equal id (plist-get room :room-id))
-                   (and (eq role 'owner) (not invitation)
-                        (equal id (plist-get (plist-get room :browser) :room-id)))))
-             (or (not invitation)
-                 (when-let* ((workspace (niwa-session-workspace session))
-                             ((fboundp 'niwa-collaboration-invitation-valid-p)))
-                   (niwa-collaboration-invitation-valid-p
-                    invitation role (niwa-workspace-root workspace) id))))
-      ;; Old guest entries without a room or tier must not become owner input.
-      (not (and (or (plist-get entry :guest-id) (plist-get entry :guest-name))
-                (niwa-coordination-reserved-p (niwa-session-workspace session)
-                                              (niwa-session-session-id session)))))))
+  "Return non-nil if ENTRY of SESSION may reach DATA-BUFFER."
+  (if (or (plist-get entry :guest-role) (plist-get entry :guest-room)
+          (plist-get entry :guest-invitation))
+      (and (fboundp 'niwa-collaboration--guest-grant-valid-p)
+           (niwa-collaboration--guest-grant-valid-p entry session data-buffer))
+    ;; Old guest entries without a room or tier must not become owner input.
+    (not (and (or (plist-get entry :guest-id) (plist-get entry :guest-name))
+              (niwa-coordination-reserved-p (niwa-session-workspace session)
+                                            (niwa-session-session-id session))))))
 
 (defun niwa-view--next-follow-up (session &optional data-buffer)
   "Return SESSION's first follow-up admitted to DATA-BUFFER, its root by default."

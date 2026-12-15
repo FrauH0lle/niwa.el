@@ -49,6 +49,9 @@ the remaining grant. A running turn continues.
 Local owners can create sessions, fork and follow handoffs, but their links
 lead only to local sessions. There is no local lobby, invitation, artifact
 sharing or Web Push. To share, use the Emacs Share menu or `/collab`.
+The **Rooms** menu keeps local links in this tab across reloads, not in
+the persistent list shared by relay tabs. The bell enables desktop alerts
+while this page is open and unfocused. Turn it on again after reloading.
 
 All local sessions share one listener. Stopping the last closes it. A new
 listener gets a new port and local room IDs, so it cannot recover drafts or
@@ -83,16 +86,19 @@ already following this work, and tells each guest "Continued in NAME" with an
 successor not yet titled, such as a fresh fork known only by its ID, is "a new
 session". The browser also keeps the room under the project menu's Rooms,
 without a second dock notice for it. When the new
-session cannot be shared, the host gets a warning and guests are told the
-work continues in Emacs; the host's own handoff is never held up.
+session cannot be opened on one path, the host gets a warning and guests
+on that path are told the work continues in Emacs. Guests on the other
+path still get their links. If an invitation cannot reach the new workspace,
+only that guest misses the link. The host's own handoff is never held up.
 
-An open room (including a local one) or lobby requests that the host stay awake while a guest is
-connected, and for two hours after it starts or the last guest leaves,
+An open relay share or lobby requests that the host stay awake while a relay
+guest is connected, and for two hours after it starts or the last guest leaves,
 whichever is later. `niwa-collaboration-keep-awake-idle-time` configures this
 empty-share interval in seconds; nil disables the cutoff, while zero keeps
 the host awake only while guests are connected. This prevents a forgotten
-empty share from blocking sleep indefinitely. A connected browser tab still
-counts even when nobody is interacting with it.
+empty share from blocking sleep indefinitely. An inactive relay tab still
+counts. Local `/browser` tabs never request keep-awake or extend this interval,
+even when the session is also shared.
 
 Temporary relay outages leave the share open. Losing connected guests starts
 the idle interval; repeated unsuccessful reconnects do not extend it. Rejoining
@@ -680,8 +686,9 @@ first awaits approval. Outcomes repeat the request ID and sanitized name so the
 viewer can settle the matching request. Each completed request has its own dock
 notice carrying its link or refusal and a Dismiss action.
 Connection loss marks waiting notices interrupted and dismissible, not refused
-or replayed: the request may already have reached the host. Check the lobby
-before asking again. A late outcome for that request can still settle its notice.
+or replayed: the request may already have reached the host. Before asking
+again, check your sessions in Emacs for local access, or the lobby for relay
+access. A late outcome for that request can still settle its notice.
 
 The room reaches more than the requester. Its other owner-link guests are
 offered an owner link to it in a `room` frame -- its own frame rather than
@@ -2037,7 +2044,7 @@ owner link to everything and a full link to nothing. The candidate universe
 is every local slash command plus every user-invocable skill, a bare name
 resolving to the command first, and
 `niwa-collaboration-unsafe-guest-commands` wins over any admission: it
-holds the commands that mutate durable state, manage the share, or
+holds the commands that mutate durable state, manage access (`browser`, `collab`), or
 only report to the host's display (`tokens`, `ps`, `tools`, `worktree`
 included), none of which can do anything useful for a guest, and `buddy`, which
 would switch on Buddy across the host's Emacs. The guest may
@@ -2369,8 +2376,8 @@ highlights it.
 ## Notifications and browser storage
 
 The viewer supports installable-PWA presentation, host-synchronized theme,
-and opt-in system notifications for attention-worthy session changes. On
-platforms with the Push API, opt-in registers a service worker and a
+and opt-in system notifications for attention-worthy session changes. For
+relay links on platforms with the Push API, opt-in registers a service worker and a
 room-scoped Web Push endpoint. Pending interactions wake only the subscribed
 guests they target. A user-started turn wakes all session subscribers
 when it finishes. Automatic turns, including Goal continuations and mailbox
@@ -2395,7 +2402,8 @@ For workspace-wide notifications, open the lobby with a **full or owner**
 link and turn on its bell. The lobby
 wakes for `Notify` and terminal Goals from any
 session in that workspace, even an unshared one. A user-started turn also
-wakes the lobby on completion if the session is shared.
+wakes the lobby on completion only if the session is still shared through
+the relay. Opening `/browser` alone does not count.
 The wake carries no text and does not grant access to the session or its card.
 When the same browser subscribes in both the session and its lobby, the host
 selects one Push registration for a notice. Other room interactions, such as

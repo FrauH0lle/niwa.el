@@ -61,6 +61,15 @@ body[data-panel-open] #requests {
   color: var(--muted);
 }
 
+#editing-terminal {
+  padding: .5rem 1rem;
+  border-bottom: 1px solid var(--line);
+  font-size: .85rem;
+  overflow-wrap: anywhere;
+  max-height: 35%;
+  overflow: auto;
+}
+#editing-panel.docked #editing-terminal { display: none; }
 #editing-body { flex: 1; min-height: 0; }
 #editing-body iframe { width: 100%; height: 100%; border: 0; }
 .editing-availability { padding: 8px 0; }

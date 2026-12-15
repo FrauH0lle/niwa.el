@@ -159,7 +159,7 @@ async function testNotificationsModule() {
   const decode = () => Uint8Array.from({length: 65}, (_, index) => index);
   const make = (fragment, write = async frame => sent.push({fragment, frame})) => {
     const button = new Button();
-    const state = {fragment, connected: true, writable: true, pushSubscribed: false};
+    const state = {fragment, local: false, connected: true, writable: true, pushSubscribed: false};
     const flashed = [];
     const notifications = api.create({
       state,
@@ -169,6 +169,20 @@ async function testNotificationsModule() {
     notifications.bind();
     return {button, notifications, state, flashed};
   };
+
+  // Even direct restore and teardown calls must not register a local worker.
+  const local = make('localroomlocal01.local-secret');
+  local.state.local = true;
+  local.button.dispatch('click');
+  await waitFor(() => local.notifications.enabled(), 'local page opt-in');
+  local.notifications.persistShare();
+  assert.equal(await local.notifications.syncPush(), false);
+  assert.equal(registrations.size, 0);
+  assert.equal(storage.size, 0);
+  await local.notifications.dropPush();
+  await local.notifications.forget();
+  assert.equal(local.notifications.enabled(), false);
+  assert.equal(sent.length, 0);
 
   // A session view link keeps in-tab notifications but never subscribes to
   // background push; the bell says background delivery needs an edit link.

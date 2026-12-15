@@ -384,6 +384,18 @@ test('A lost peer cannot receive approval; reconnect must not leave a permanent 
   assert.equal(textOf(actions.children.at(-1)), 'Dismiss');
 });
 
+test('Interrupted local creation directs the owner to Emacs before retrying', async () => {
+  const {controller, nodes, state} = build(64);
+  state.local = true;
+  nodes['new-session-name'].value = 'waiting';
+  nodes['new-session-prompt'].value = '';
+  nodes['new-session'].close('create');
+  await tick();
+  controller.disconnected();
+  assert.match(textOf(nodes.invites), /not replayed.*Emacs/);
+  assert.doesNotMatch(textOf(nodes.invites), /lobby/);
+});
+
 // A lobby keeps itself among the rooms, so the rooms it opens list it;
 // the tab standing in it does not.
 {

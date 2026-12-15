@@ -44,9 +44,9 @@
 
 ;; `niwa-collaboration'
 (declare-function niwa-browser "niwa-collaboration" ())
+(declare-function niwa-collaboration--share-for-buffer "niwa-collaboration" (data-buffer))
 (declare-function niwa-collaboration-room-summary
                   "niwa-collaboration" (data-buffer))
-(declare-function niwa-collaboration--share-for-buffer "niwa-collaboration" (data-buffer))
 (declare-function niwa-collaboration-shares "niwa-collaboration" ())
 (declare-function niwa-collaboration-show-share
                   "niwa-collaboration" (entry))

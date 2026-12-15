@@ -36,6 +36,13 @@ jobs:
         run: |
           npm test --prefix shared-editing
           node test/collaboration-viewer-test.js
+          node test/collaboration-viewer-host-test.js
+          node test/collaboration-viewer-host-account-test.js
+          node test/collaboration-viewer-model-defaults-test.js
+          node test/collaboration-viewer-lobby-test.js
+          node test/collaboration-viewer-github-test.js
+          node test/collaboration-viewer-publication-test.js
+          node test/collaboration-viewer-board-copy-test.js
           node test/collaboration-viewer-files-test.js
           node test/collaboration-viewer-artifact-test.js
           node test/collaboration-tool-presentation-test.js
@@ -50,6 +57,7 @@ jobs:
           node --test --test-concurrency=2
           test/collaboration-markdown.browser.mjs
           test/collaboration-activity.browser.mjs
+          test/collaboration-viewer-host.browser.mjs
           test/collaboration-viewer-requests.browser.mjs
           test/collaboration-viewer-selectors.browser.mjs
           test/collaboration-viewer-files.browser.mjs
