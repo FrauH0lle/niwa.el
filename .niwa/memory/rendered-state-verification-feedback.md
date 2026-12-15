@@ -1,8 +1,8 @@
 ---
 name: "Verify the real consumer boundary, not intermediate success"
-description: "Check what the actual caller can open or read, including saved history, and test delivery replay after consumption."
+description: "Check what the actual caller can open or read, including the revision under review and saved history, and test delivery replay after consumption."
 type: feedback
-modified: 2026-12-05
+modified: 2026-12-14
 ---
 
 # Verify the real consumer boundary, not intermediate success
@@ -43,7 +43,11 @@ On November 1, 2026, in “Background Job Load Test,” `claude-haiku-5-5` rejec
 
 The model called the steering “tool output”; inspected native request blobs labeled the hook context `message.role: system`. Neither established final wire normalization. Adapter probes established message construction, not live acceptance through an ordinary-user-prompt route. The user's report of acceptance by Opus/Sonnet was not a controlled comparison.
 
-## A clean prompt is not context isolation
+For a forge review, a routed mention and a new session do not establish that the reviewer can inspect the published change. Check the revision or diff actually available to the review agent against the review target before counting the result as a code review. If the code is unavailable, report routing and conditional advice separately. On December 14, the assistant reported that a SciCORE MR mention opened the right kind of session, but its worktree was based on local `main`, not the MR source revision, and the reviewer could not inspect the change. That observation does not establish that all forge sessions use the wrong revision. (Session `2026-12-14T15-51-7ba38d944676`, `segment-0003.chat.org`, turn 20.)
+
+## Visibility and prompt contents do not establish execution isolation
+
+On December 13, 2026, the user clarified that a shared workspace in desktop Emacs limits what guests see, not what the AI can access; the AI could access files outside the shared workspace. Do not describe workspace sharing itself as execution isolation. Assess any actual tool or sandbox boundary separately under the applicable configuration. (Session `2026-12-13T09-02-401276b87637`, `segment-0001.chat.org`, turn 8.)
 
 When claiming isolation across audiences, check what the run can actually read, not just the current prompt or the reply destination. Check host-injected context and resumed engine history; if claiming tool-read isolation, exercise tool reads under the audience's effective permissions, including access to saved workspace history. If continuity is also required, assert both that prior in-scope context remains available and that private context stays out. An empty fresh conversation is a useful control, not proof of continuity.
 

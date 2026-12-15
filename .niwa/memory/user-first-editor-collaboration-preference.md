@@ -1,57 +1,29 @@
 ---
-name: "User-first, editor-native AI collaboration"
-description: "Support user-led, context-isolated collaboration, editor-native prototypes, and lightweight note interactions without redundant commands."
+name: "User-first collaboration in Emacs and the browser"
+description: "Support user-led, context-isolated work; keep Emacs interactions native and make the browser a usable alternative without redundant setup flows."
 type: user
-modified: 2026-11-15
+modified: 2026-12-13
 ---
-
-# User-first, editor-native AI collaboration
 
 ## User-led collaboration and context isolation
 
-User statements recorded 2026-11-08–09:
+User statements, 2026-11-08–09: the user mostly works agentically, as with Codex or Claude Code, and also wants a mode in which AI supports the user without taking over. For Emacs, marking text and sending it to the model with an instruction should feel like an editor-native gesture. Prefer an isolated request for marked code when adding it to the main chat would mix unrelated contexts.
 
-- The user mostly works agentically, as with Codex or Claude Code, but also wants mevedel to support collaboration where AI is primarily supportive and the user remains in control.
-- The design goal is collaboration that “puts the user first.” This supplements agentic work rather than replacing it.
-- Because Emacs is an editor, not merely a terminal, the user wants an editor-native gesture: mark text and send it to the LLM with an instruction.
-- For marked-code requests, the user preferred isolated requests over adding them to the main chat, because piling unrelated context into one conversation confuses the model.
+On November 10 the user wanted Buddy notes to survive restart so requests need not be repeated. This is about Buddy, not disposable `work://shared/` notes. The user distinguished an agent autonomously creating and sending a note, which they saw little reason to do instead of acting in chat, from explicitly asking the agent to send one or more notes, which should remain possible.
 
-Additional user statements recorded 2026-11-10:
+## Make the interaction tangible on the intended surface
 
-- The user wanted Buddy notes to survive restart, explaining that otherwise the same request must be repeated after each restart. This concerns the Buddy interaction, not the separate disposable `work://shared/` working-note lifecycle.
-- The user distinguished an agent autonomously creating and sending a note, which they found of little value compared with acting in its chat, from a user explicitly asking “Please send this or these notes,” which is a valid use case that should not be prevented.
+- **Emacs:** For buffer-based designs, the user wants a tangible Emacs Lisp prototype, such as a mockup buffer with overlays, notes, or nonfunctional commands. A web sketch alone does not let them judge that interaction. They liked the child-frame chat for the in-buffer workflow and note actions appearing on a key press or when point moves onto them; typing into the overlay must not accidentally trigger actions. This is not a requirement to use child frames everywhere. The user also allowed HTML artifacts as output; treating them as a supplement rather than a replacement for the requested Emacs prototype and `DESIGN.md` was the assistant's interpretation. (November 10–11, 2026; November 11 `segment-0001.chat.org`, turns 22–23.)
+- **Browser:** The user sees the browser primarily as an alternative to Emacs, not as a separate product. A colleague in the hosted pilot will use only the browser; Emacs cannot be a required fallback for that workflow. The user is open to an onboarding screen if it improves the experience, but suggested letting users ask the AI to clone a repository and set up `AGENTS.md` rather than requiring a dedicated wizard. Treat that as an option, not a decision to remove explicit onboarding controls. The dedicated container, repository connection, and colleague's own subscription explain the browser-first goal; see the maintained backlog for the design and status. (December 12–13, sessions `2026-12-11T23-41-4c1207a4d2bd`, `segment-0004.chat.org`, turns 16–17, and `2026-12-13T09-02-401276b87637`, `segment-0001.chat.org`, turns 1–2.)
 
-**How to apply:** evaluate supportive workflows as first-class editor interactions, not merely smaller autonomous runs. Preserve relevant request context without assuming every selection-based request belongs in the main conversation. Restrictions on autonomous initiative should not inadvertently prohibit explicitly user-directed note sending.
+## Reuse notes and direct requests
 
-## Make interaction designs tangible in Emacs
+In the December 12 diff-review discussion, the user saw anchored, model-writable notes as the natural starting point for code review: comments already fit notes, and “explain” could be a note action. That was the rationale for extending notes rather than starting with a parallel review surface. It does not settle detection, highlighting, or behavior in languages without tree-sitter. (Session `2026-12-12T11-54-1267dbdf1e45`, `segment-0001.chat.org`, turns 2–3.)
 
-User statements recorded 2026-11-10:
+On November 13, the user rejected a dedicated `/buddy` command for turning chat context into notes because ordinary conversation can already express that request. “Re-ask” was similarly redundant in a note conversation. Prefer an existing tool or direct request when it conveys the action clearly; a command with a distinct interaction benefit can still be worthwhile. The user also explained that note conversations may need different presets or models for different workloads. (November 13 `segment-0003.chat.org`, turns 256–258 for model choice and “Re-ask.”)
 
-- Make design concepts tangible as an Emacs Lisp prototype—for example, a mockup buffer, non-functional commands, overlays, comments, and notes—so the user can assess how the interaction feels. A web/HTML sketch alone does not meet that evaluation goal.
-- The user liked the child-frame chat window because it fits the “in-buffer workflow,” and liked note actions appearing on key press or when point moves onto them. Typing in the overlay must not accidentally trigger those actions. These are scoped presentation preferences, not a requirement to use child frames for every UI.
+## Note presentation
 
-In the exchange captured by the November 11 journal (`segment-0001.chat.org`, turns 22–23), the user also said agents “can also add HTML artifacts as otuput.” HTML is allowed as additional output, not prohibited by the editor-native preference. Treating it as an optional supplement rather than a replacement for the requested Emacs Lisp prototype and DESIGN.md is the model's interpretation, not a separate quoted user requirement.
+User feedback on November 13 (`segment-0003.chat.org`, turns 252 and 255): use theme-derived note colors, hide labels by default, wrap long note text, and prefer the old directive-style inline `M-m` action menu with keys below the overlay over a minibuffer `read-multiple-choice` menu. These are scoped note preferences; no exact palette or user/AI color swap was confirmed.
 
-## Prefer direct requests over redundant conversation commands
-
-User statements recorded 2026-11-13:
-
-- A dedicated `/buddy` command to turn chat context into notes was redundant: with note tools available, the user can simply ask “please create notes from our chat.”
-- “Re-ask” was redundant inside a note conversation because the user can type the question directly (`segment-0003.chat.org`, turns 257–258).
-
-**Reusable preference:** when existing tools or ordinary conversation already express an action clearly, prefer that route over adding a single-purpose slash command or conversation action. This is not a prohibition on commands that provide a distinct interaction benefit.
-
-The user also explained that each note is like a separate chat and may need a different preset or model depending on the workload (turns 256–257). Preserve workload-specific choice rather than assuming every note conversation must use one fixed model or preset. Current preset composition and session-identity mechanisms belong in maintained documentation and code.
-
-## Note presentation preferences
-
-User statements recorded 2026-11-13 (`segment-0003.chat.org`, turns 252 and 255):
-
-- Derive note-face colors from the theme rather than hardcoded hex values.
-- Hide note labels by default.
-- Wrap long note text over multiple lines instead of letting it overflow on one line.
-- Prefer the old directive-style inline action menu, opened by `M-m` with keys directly below the overlay, over a minibuffer `read-multiple-choice` menu; the user asked to bring most of that interaction back for notes.
-
-Apply these preferences to note presentation, not as universal rules for every Emacs UI. No exact theme palette was selected; the offered swap of user/AI colors was not confirmed.
-
-These statements establish user goals and preferences, not proof of current implementation or a settled storage, activation, or restart architecture. They do not establish the assistant's proposed “AI may speak unasked, acts only when you ask” rule as user-confirmed guidance.
+These preferences do not settle storage, activation, restart architecture, or a general “AI may speak unasked, acts only when you ask” rule.

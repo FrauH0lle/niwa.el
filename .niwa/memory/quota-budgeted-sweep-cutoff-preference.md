@@ -1,14 +1,14 @@
 ---
-name: "Use the weekly sweep budget without crossing the reset"
-description: "Use remaining sweep capacity for worthwhile work before the dispatch cutoff; finish before reset unless the user opts in at intake."
+name: "Plan weekly sweeps to finish before reset without abruptly killing in-flight work"
+description: "Use remaining capacity before cutoff, distinguish predicted from actual reset, and do not treat graceful completion as permission to start new work across reset."
 type: user
-modified: 2026-11-29
+modified: 2026-12-12
 ---
 
-# Use the weekly sweep budget without crossing the reset
+# Plan weekly sweeps to finish before reset without abruptly killing in-flight work
 
-**User correction, 2026-11-28 (session `2026-11-27T00-08-0c3ae4823d6e`, turn 305):** “Done already?! And we still have some usage and time left. We should use that…” The assistant had closed the sweep while both time and weekly quota remained. If there is worthwhile backlog or review work that fits the remaining budget and can finish in time, use that capacity rather than closing just because the initial batch is done.
+**Planning and dispatch.** The user wants quota-budgeted weekly sweeps to finish before the weekly reset by default, without spending next week's allocation. Plan to cross it only with the user's opt-in at intake. Use the sweep skill's current cutoffs and checkpoints, allowing time for the whole review chain. If worthwhile work fits before cutoff, use available capacity rather than closing merely because the first batch is done. Remaining quota does not justify a late dispatch.
 
-**User correction, 2026-11-06:** Finish a quota-budgeted weekly sweep before the weekly reset by default, without using next week's tokens. Continuing past reset requires the user's opt-in at sweep intake. In the October 31 sweep, dispatch stopped on time but a late-started multi-round review still ran past reset with the user's approval. That approval was specific to that sweep, not standing permission.
+**Already-running work.** If the predicted reset arrives while work is still running, the user prefers to let that work finish smoothly rather than kill it. The user noted that resets can be delayed and asked to keep working and check. Distinguish the forecast from the observed reset; do not use this exception for in-flight work to plan an overrun or dispatch another batch into the next allocation. Keep current readings and approvals in sweep working material.
 
-Use the sweep skill's current scheduling guidance for dispatch cutoffs, review time, and checkpoints. Assess whether the whole review chain can finish, not just whether implementation can start. Remaining quota is not a reason to dispatch after cutoff, start work that cannot finish in time, or continue past reset without opt-in. This preference applies to quota-budgeted weekly sweeps, not to unrelated deadlines. Keep current budget readings, schedules, and approvals in the sweep's working material.
+**Sources:** User statements on 2026-11-06 (finish before reset by default; earlier approval of an overrun was specific to that sweep); 2026-11-28 (session `2026-11-27T00-08-0c3ae4823d6e`, turn 305, use available time and quota); and 2026-12-12 (session `2026-12-12T00-01-3ca0570d8307`, `segment-0001.chat.org`, turns 3 and 6, let running work finish and check the delayed reset).

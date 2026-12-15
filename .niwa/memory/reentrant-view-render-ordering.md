@@ -1,24 +1,19 @@
 ---
-name: "Exercise the failing order before claiming a timing fix"
-description: "Force the suspected interleaving, test both reentry orders where relevant, and distinguish a demonstrated mechanism from the original incident."
+name: "Preserve the order that makes a timing regression possible"
+description: "Force reachable interleavings, preserve meaningful deferred boundaries in fixtures, and distinguish a reproduced mechanism from a live incident."
 type: feedback
-modified: 2026-11-21
+modified: 2026-12-12
 ---
 
-# Exercise the failing order before claiming a timing fix
+# Preserve the order that makes a timing regression possible
 
-An ordinary green replay does not show that a timing-sensitive failure was reached or fixed. Impose a reachable failing interleaving and compare the old and changed behavior under that schedule. Where callbacks can reenter, exercise both nesting orders: older work can resume after nested finalization and restore obsolete output or state. Use this when ordering is material to the claim, not as a requirement to force an artificial order in every regression.
+An ordinary green replay does not show that a timing-sensitive failure was reached or fixed. Impose a reachable failing order and compare old and changed behavior under it. Where callbacks can reenter, exercise both nesting orders when relevant: older work can resume after nested finalization and restore obsolete state. Use this when ordering is material to the claim, not to impose an artificial schedule on every regression.
 
-A controlled reproduction can establish a mechanism with matching symptoms; it is not a trace of the original incident. Keep repository validation, isolated-checkout validation, and live deployment separate.
+Preserve meaningful deferred boundaries in test doubles. If production queues a zero-delay callback that runs after the caller returns, do not stub the timer to run inline in a test of that ordering. Queue the callback, let the caller return, then drain the queue. An inline stub can still be appropriate for a test whose claim does not depend on deferred execution. In the December 12, 2026 admission review (session `2026-12-12T00-01-3ca0570d8307`, `segment-0003.chat.org`, turns 276–281), the reviewer identified this problem with the timer fixture. The reported regression exercised simulated deferred timers, not the real wake paths.
 
-## Reentrant view rendering
+## What a controlled reproduction establishes
 
-On September 16, 2026, ordinary streaming and a live update nested inside settlement passed. Settlement injected during fontification inside an older live update did not: the older update resumed, duplicated response text, and recreated retained-tail state. The loaded native functions reproduced the injected failure in temporary buffers, so it was not confined to the scratch harness.
+- **View rendering, 2026-09-16:** Ordinary streaming and a live update nested inside settlement passed. Injecting settlement during fontification inside an older live update let the older update resume, duplicate rendered text, and restore retained-tail state. Loaded native functions reproduced that injected failure in temporary buffers. The authoritative transcript had one copy and a fresh render was correct. That distinguished the view failure from duplicate model output without establishing the original order of events.
+- **Remote hook startup, 2026-09-18:** Ordinary replays passed after a reported `PreToolUse` timeout. Coalescing the final TRAMP exec and JSON writes, without changing bytes or their order, reproduced a shell read-ahead loss of hook stdin. Raising the timeout would have masked the race rather than repaired it; do not weaken or remove the check to make this failure disappear. Consult `docs/hooks.md` and source history for the current transport contract.
 
-Compare authoritative transcript data with the rendered view before attributing duplicated display content to duplicated model output. Here the transcript contained one heading and HTML example, the view contained multiple copies, and a fresh render was correct. Historical render tracing was unavailable and the full original corruption was not reproduced, so the original event order remains unknown.
-
-## Remote hook startup and stdin delivery
-
-On September 18, 2026, a remote `PreToolUse` hook exceeded its configured 10-second timeout and the guarded Read never ran. Instrumented checks passed with both handlers, and a later uninstrumented replay also passed. A controlled test then coalesced the final TRAMP exec and JSON writes without changing payload bytes or order. A preceding shell read ahead and lost the hook's stdin on exec, reproducing the failure without establishing that the original stall used that same schedule.
-
-Do not raise the timeout or weaken or delete the hook check to make this failure disappear. A larger timeout would have hidden the stdin race rather than resolved it. For current remote startup, readiness, timeout ownership, and cancellation, consult `docs/hooks.md` and the relevant source history; this case is evidence for a verification method, not a recipe or a diagnosis of every remote timeout.
+A controlled reproduction can establish a mechanism with matching symptoms; it is not a trace of the original incident. Keep isolated validation and live deployment evidence separate.
