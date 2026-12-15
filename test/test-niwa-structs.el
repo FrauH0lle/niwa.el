@@ -433,9 +433,9 @@
                             ,session-name
                             (niwa-workspace--create :name ,ws-name))))
   (session-name ws-name expected)
-  "main"     "myproject" "*niwa:main@myproject*"
-  "refactor" "myproject" "*niwa:refactor@myproject*"
-  "review"   "myproject" "*niwa:review@myproject*")
+  "main"     "myproject" " *niwa:main@myproject*"
+  "refactor" "myproject" " *niwa:refactor@myproject*"
+  "review"   "myproject" " *niwa:review@myproject*")
 
 ;;
 ;;; Request timing

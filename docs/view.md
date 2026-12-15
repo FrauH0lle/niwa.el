@@ -115,12 +115,15 @@ when a display rule puts it in a native side window. See
 
 ### Transcript inspection
 
-Root data buffers keep visible names (`*niwa:SESSION@WORKSPACE*`, view
-`*niwa:SESSION@WORKSPACE:view*`): `t` (`niwa-view-toggle-transcript`)
-opens them as editable Org, and Emacs disables font-lock in buffers whose
-names start with a space and creates them without undo. Agent conversation
-buffers are hidden (` *niwa-agent-ID*`, keeping that name after their
-transcript file is attached; cold ones load as ` *niwa artifact FILE*`), so
+Only the chat view (`*niwa:SESSION@WORKSPACE:view*`) appears in ordinary
+buffer switching. The data buffer and composer have space-prefixed names.
+Niwa adds the space after composer setup so Emacs enables font-lock and undo.
+Press `t` (`niwa-view-toggle-transcript`) in the view to inspect the raw
+Org data buffer.
+
+Agent conversation buffers are also hidden (` *niwa-agent-ID*`, keeping that
+name after their transcript file is attached; cold ones load as
+` *niwa artifact FILE*`), so
 one sub-agent adds no `.chat.org` entry to buffer lists. Open them through
 the agent transcript view and `t`, or type a leading space at
 `switch-to-buffer`.

@@ -73,10 +73,10 @@
   :doc "A session rename renames the view and keeps its composer named after it"
   (niwa-view-test--with-buffers
     (let ((composer (niwa-view-composer-buffer view-buf)))
-      (niwa-view-control-transfer--session-event view-buf 'rename "*niwa:Renamed@ws*")
+      (niwa-view-control-transfer--session-event view-buf 'rename " *niwa:Renamed@ws*")
       (should (equal "*niwa:Renamed@ws:view*" (buffer-name view-buf)))
       (should (eq composer (niwa-view-composer-buffer view-buf)))
-      (should (equal "*niwa:Renamed@ws:view* composer" (buffer-name composer))))))
+      (should (equal " *niwa:Renamed@ws:view* composer" (buffer-name composer))))))
 
 (niwa-deftest niwa-view-composer-in-draft-p ()
   ,test

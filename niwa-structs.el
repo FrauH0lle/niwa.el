@@ -472,9 +472,8 @@ The directory is not created here; callers that write into it own that."
     (file-name-concat save-path "tool-results")))
 
 (defun niwa-session-buffer-name (session-name workspace)
-  "Return the buffer name for SESSION-NAME in WORKSPACE.
-Format: *niwa:SESSION@WORKSPACE*"
-  (format "*niwa:%s@%s*" session-name (niwa-workspace-name workspace)))
+  "Return the hidden data buffer name for SESSION-NAME in WORKSPACE."
+  (format " *niwa:%s@%s*" session-name (niwa-workspace-name workspace)))
 
 (defun niwa-session-generate-id ()
   "Return a name-independent timestamp and 12-hex-character session id."

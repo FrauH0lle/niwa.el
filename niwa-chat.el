@@ -739,16 +739,14 @@ the current buffer's workspace."
     buf))
 
 (defun niwa--get-buffer (name &optional workspace create-p)
-  "Get or create a niwa buffer named NAME in WORKSPACE.
+  "Get or create an auxiliary niwa buffer named NAME in WORKSPACE.
 
-NAME is a string used in the buffer name.  For session buffers, use the
-session name (e.g., \"main\", \"refactor\").  For auxiliary buffers, use a
-descriptive name (e.g., \"patch\").
+For session buffers, use `niwa--chat-buffer' instead.
 
 Buffer name format: *niwa:NAME@WORKSPACE*.
 
 Returns (BUFFER . CREATED-P) where CREATED-P indicates if buffer was
-created. When CREATE-P is non-nil and buffer doesn't exist, create it
+created.  When CREATE-P is non-nil and buffer doesn't exist, create it
 with workspace."
   (let* ((workspace (or workspace (niwa-workspace)))
          (workspace-name (niwa-workspace-name workspace))

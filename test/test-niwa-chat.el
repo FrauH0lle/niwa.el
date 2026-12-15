@@ -572,7 +572,7 @@
                       (make-temp-file "niwa-chat-transaction-" t)))
            (workspace (niwa-workspace-get-or-create
                        'project root-dir root-dir "transaction"))
-           (data-name "*niwa:main@transaction*")
+           (data-name " *niwa:main@transaction*")
            (view-name "*niwa:main@transaction:view*")
            (chat-buffer nil))
    :after-each
@@ -652,8 +652,12 @@
                 (niwa--chat-buffer "main" t workspace root-dir))
           (should (buffer-live-p chat-buffer))
           (should (buffer-local-value 'niwa--session chat-buffer))
-          (should (buffer-live-p
-                   (buffer-local-value 'niwa--view-buffer chat-buffer)))
+          (should (equal data-name (buffer-name chat-buffer)))
+          (let ((view (buffer-local-value 'niwa--view-buffer chat-buffer)))
+            (should (buffer-live-p view))
+            (should (equal view-name (buffer-name view)))
+            (should (equal (concat " " view-name " composer")
+                           (buffer-name (niwa-view-composer-buffer view)))))
           (with-current-buffer chat-buffer
             (let ((kill-buffer-query-functions nil))
               (kill-buffer chat-buffer)))

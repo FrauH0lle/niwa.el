@@ -962,14 +962,16 @@ releasing this draft."
           (niwa-view--propertize-input-prompt start (point)))
         (setq niwa-composer--draft-start (point-marker))
         (setq buffer-undo-list nil)
-        (niwa-view-composer-initialize))
+        (niwa-view-composer-initialize)
+        ;; Emacs skips font-lock and undo setup for space-prefixed buffers.
+        (rename-buffer (concat " " (buffer-name)) t))
       (niwa-view-pair-watch niwa-view--composer-buffer))))
 
 (defun niwa-view-composer-rename-view (name)
-  "Rename the current view to NAME, keeping its composer named after it."
-  (rename-buffer name t)
+  "Rename the current view to NAME, keeping only the view visible."
+  (rename-buffer (string-trim-left name) t)
   (when (buffer-live-p niwa-view--composer-buffer)
-    (let ((composer-name (format "%s composer" (buffer-name))))
+    (let ((composer-name (format " %s composer" (buffer-name))))
       (with-current-buffer niwa-view--composer-buffer
         (rename-buffer composer-name t)))))
 

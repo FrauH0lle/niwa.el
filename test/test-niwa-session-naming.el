@@ -1034,7 +1034,7 @@ Each call is a plist of :backend, :model, :effort, :prompt, :callback,
                   (should (file-directory-p old-save-path))
                   ;; Buffer renamed per convention.
                   (should (string-match-p
-                           "\\`\\*niwa:alt-permissions@"
+                           "\\` \\*niwa:alt-permissions@"
                            (buffer-name buf)))
                   ;; The real child entered its gate and cannot finish until
                   ;; after the rename, even on a heavily loaded worker.
