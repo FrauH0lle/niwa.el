@@ -519,7 +519,18 @@ POSITIONS-PRESERVED, REGION and FOLLOW-OUTPUT are as in
                               (min (point-max) (or (niwa-view--render-anchor-position mark-anchor)
                                                    old-mark)))
                   (setq mark-active active deactivate-mark deactivate))
-                (niwa-view-viewport-apply snapshot (nreverse resolved)))))
+                (niwa-view-viewport-apply snapshot (nreverse resolved))
+                ;; A degraded point anchor can resolve above the restored
+                ;; start, such as the start of a response whose live
+                ;; paragraph it lost.  Redisplay would scroll back to show
+                ;; it; keep the viewport of a point that was in view.
+                (unless positions-preserved
+                  (dolist (entry saved)
+                    (pcase-let ((`(,window ,wp ,ws . ,_) entry))
+                      (when (and (window-live-p window) (eq (window-buffer window) buffer)
+                                 (>= wp ws)
+                                 (< (window-point window) (window-start window)))
+                        (set-window-point window (window-start window)))))))))
         (when region
           (niwa-view--release-render-anchor point-anchor)
           (niwa-view--release-render-anchor mark-anchor)

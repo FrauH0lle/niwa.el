@@ -1145,6 +1145,8 @@ priority over this rule. Status-only and card-only writes do not follow output.
 Surviving history readers keep their viewport through both growth and shrinkage
 below them. So do other windows whose start survives, including one following
 output: text shrinking below leaves blank space instead of sliding the page.
+If a point that was in view would be restored above its window's restored
+start, point moves to that start; redisplay would otherwise scroll back to it.
 
 Status and interaction chrome fit the narrowest transcript window, not the
 dock. Rail updates change display properties on fixed cells, so activity and

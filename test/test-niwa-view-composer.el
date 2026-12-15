@@ -145,6 +145,34 @@ Pass VIEW explicitly to composer bounds used inside BODY."
           (niwa-view-composer-test--status-rows count)
           (should (= start (window-start))))))))
 
+(niwa-deftest niwa-view--point-above-start-keeps-viewport
+  (:doc "A point anchor resolving above a surviving start moves point, not the view")
+  (niwa-view-test--with-buffers
+    (save-window-excursion
+      (switch-to-buffer view-buf)
+      (delete-other-windows)
+      (let ((inhibit-read-only t))
+        (goto-char (point-min))
+        (forward-line 1)
+        (dotimes (n 200) (insert (format "transcript %d\n" n))))
+      (goto-char (point-min))
+      (forward-line 100)
+      (let ((start (point))
+            (above (save-excursion (forward-line -40) (point))))
+        (set-window-start nil start t)
+        (forward-line 3)
+        ;; Point's anchor degrades to an earlier container start; the
+        ;; window start resolves exactly.
+        (cl-letf (((symbol-function 'niwa-view--position-render-anchor)
+                   (lambda (pos &rest _) (list 'test pos)))
+                  ((symbol-function 'niwa-view--render-anchor-position)
+                   (lambda (anchor &optional strict)
+                     (if strict (cadr anchor) above))))
+          (niwa-view--call-preserving-window-state #'ignore))
+        (should (= start (window-start)))
+        (should (= start (window-point)))
+        (should (= start (point)))))))
+
 (niwa-deftest niwa-view--history-reader-scrolled
   (:doc "A scrolled transcript window keeps its start as status grows")
   (niwa-view-test--with-buffers

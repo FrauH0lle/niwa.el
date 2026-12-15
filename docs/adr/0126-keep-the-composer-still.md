@@ -33,6 +33,7 @@ left by the write.
 | Logical start removed or truncated | Fill the last page if the restored start is later than it, regardless of the new character tail. |
 | History reader with a surviving start | Keep the logical reading viewport through changes below it. |
 | Other surviving starts | Keep the start, even when text below it shrank. |
+| A point in view restored above the restored start | Move point to the start; do not scroll back to it. |
 
 An ordinary status or card update does not opt in to output following. A row
 visit takes priority over following even during a stream update. Strict
@@ -142,6 +143,12 @@ finished expansion keeps its displayed height, not just its logical line count.
   each time background work ended or agent rows refreshed. The user chose
   blank space below over moving the text being read. Only a removed or
   truncated start still fills.
+- **Point yields to the viewport (2026-12-15).** A live log caught a reader
+  inside a streaming response jumping back 3116 characters. Re-rendering the
+  live region resolved point's anchor to the start of the response, above
+  the surviving window start, and redisplay scrolled to show point. Point
+  now moves to the restored start instead. The anchor's loss itself is not
+  yet explained; the guard holds the viewport whatever its cause.
 - **Absent zones skip viewport work (2026-11-07).** A matched graphical probe
   found two anchor transactions per stream update: one for the live turn
   and another for an empty status zone. Skipping the absent zone removed
