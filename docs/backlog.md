@@ -10,6 +10,10 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Inbox
 
+- **Prune overlapping skills.** Review local and bundled skills for obsolete or
+  duplicate workflows. Check references before removing any. Flag overlap with
+  plugin skills without editing plugin files. Keep this separate from changes
+  to skill discovery and invocation.
 - **From an annotated screenshot to a draft PR/MR.** Give a vision-capable
   model the actual issue image, not just its URL. Test “move this button here”
   with an arrow marking the target. Verify the change in a browser on desktop
@@ -121,12 +125,20 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   routing facts (rule, reuse of an existing task) when the thread is routed
   and render only those, never infer reuse from `:created`; and say beside
   New threads that Workspace chat also routes incoming work.
-- **Hybrid forge webhooks.** For hosted GitHub and GitLab connections, let
-  verified webhook deliveries wake the existing connector, not start tasks
-  directly. Route by installation and repository/project, coalesce bursts,
-  and reconcile missed deliveries with slower polling. Keep polling alone
-  for desktops without a public endpoint. Check duplicate and forged events,
-  recovery after downtime, and API budgets shared across repositories.
+- **GitHub and GitLab webhooks with polling fallback.** On hosted Niwa, use
+  verified issue, comment and PR/MR events to wake the matching connector,
+  not to start tasks directly. Route by GitHub installation and repository
+  or GitLab instance and project. Coalesce bursts and reconcile missed events
+  with slower polling. Keep polling alone for desktops without a public
+  endpoint. Test both forges for duplicate and forged events, recovery after
+  downtime and API budgets shared across repositories.
+- **Bot mention autocomplete and highlighting on GitHub and GitLab.** In the
+  playground, GitLab suggested the bot when typing `@project…` and highlighted
+  the submitted mention. GitHub offered no completion for the App and showed
+  `@slug[bot]` as plain text. Check both behaviors in issue bodies and comments
+  without suggesting or linking an unrelated `@slug` account. Where native
+  support is missing, let users copy the exact command from Niwa and see when
+  it was recognized. Verify task admission separately.
 - **Always-on niwa: validate on a real deployment.** The workspace super
   agent is integrated: GitHub and GitLab connectors feed the durable Inbox,
   the Router assigns threads, and schedules, the watchdog and the Outbox
@@ -414,7 +426,65 @@ control compaction, keeping what it needs through files it can already write.
 Measure compactions per task and the cost of each before changing the
 default.
 
+### Resource inventory and naming
+
+Compare the [candidate inventory](#resource-address-candidates) with the
+[existing resource families](address-to-resource.md#supported-families)
+before adding more. Check each candidate's owner, lifetime, discovery,
+read/write operations and user-facing name. Compare [mentions](mentions.md) with
+addresses: `@mcp` attaches content, `mcp://` locates it. Share lookup where
+possible without turning a reference into an action. Identify missing views
+and redundant discovery paths.
+
+Resolve the collision between `artifact://` (read-only session tool results
+and execution logs) and [workspace artifacts](view.md#artifact-store)
+(HTML, files, whiteboards and documents). Decide how to find and link a
+deliverable across sessions, including `shared://` and remote HTML, versus
+ordinary files and temporary `work://` notes. Check saved transcript links
+and remote access before changing names.
+
+#### Resource address candidates
+
+These are possible reads, not new permissions or settled names. Prefer an
+existing family where it fits. Keep useful filters and explicit actions.
+
+| Area | Reads to evaluate |
+|---|---|
+| Discovery | `skill://` descriptions and `tools://` calling contracts for this caller; installed Info manuals and nodes (`info://`). |
+| Session work | `tasks://` checklist and dependencies, `goal://` status and usage, links to draft and accepted plans under `work://plans/`. |
+| Agents and sessions | `agent://` activity alongside results, `sessions://` workspace roots, `requests://` delegated work and reports. |
+| Background work | `executions://` caller-owned live work and links to retained output; `schedules://` wake-ups, workspace jobs, runs and Watchdog status. |
+| [Inbox](workspace-providers.md#look-up-an-inbox-event-or-thread) | `inbox://` connections, threads, subscriptions and event receipts. Distinguish stored facts from a fresh provider fetch. |
+| [Outbox](workspace-providers.md#reply-and-execution-boundaries) | `outbox://` lists permitted replies (`outbox://replies/SEND-ID`) and [draft pull requests](workspace-providers.md#reviewed-draft-pull-requests) (`outbox://publications/ID`). Show review status, uncertain outcomes and receipts. Never approve, retry or send on read. |
+| Deliverables | Workspace artifact index, files, assets and versions; `shared://` discussions, history, libraries and previews. |
+| History and review | Turns, mail, attachments, forks, note drafts, patch and rewind previews; workspace, worktree and execution target. |
+| Other scoped views | Roles, presets, models, quota, plugins, hooks, context, memory review, diagnostics, collaboration status and selected editor content. |
+
+### Discover skills and tools through resources
+
+- Replace the automatic skill catalog and `ListSkills` with “Read `skill://`
+  for descriptions and available instructions.” List each enabled skill once
+  by readable address. Let the model use plain guidance; keep
+  `disable-model-invocation` on model-initiated `Skill` preparation, not
+  discovery. Preserve explicit `$skill` workflows and shared preparation.
+  Verify `$pair` works interactively and cannot stall unattended work.
+- Try `tools://` for the caller's available tools and `tools://NAME` for a
+  full calling contract. Reuse the catalog behind `ToolSearch`; retire the
+  separate listing and search tool if discovery and recovery still work.
+  Reading an address must never run a tool or change its availability.
+- Compare with today's prompts on real tasks without naming skills or tools.
+  Check spontaneous use of `implement`, specialist discovery, correctness,
+  cost, latency and interruptions. Do not require a catalog read each turn.
+
 ### Work-mode tool sets
+
+**Rethink presets:** limit permanent tool definitions, not access to other
+permitted tools. Keep Read, Bash, ApplyPatch and Eval in `niwa-lean`, Bash
+and Eval in `niwa-bash`. Reach specialists on demand through live Eval and
+[resource discovery](#discover-skills-and-tools-through-resources). Use Read
+via Eval in `niwa-bash`, not shell address substitution. Resolve `Skill`'s
+native preparation requirement. Verify both engines, role restrictions and
+unattended sessions (no `Ask`) before considering default changes.
 
 Choose the tool selection by work mode instead of offering one catalog
 everywhere. Test a minimal preset for unattended Delegate tasks against the
