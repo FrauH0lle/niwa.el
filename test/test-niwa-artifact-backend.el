@@ -42,6 +42,7 @@ arrive asynchronously, as the local adapter's do."
               (_ (list :result (list :model (list :id (plist-get args :id) :revision 2)
                                      :transaction "remote-1")))))
            #'ignore)
+   :kind (lambda (_workspace _id) 'whiteboard)
    :catalog (lambda (_workspace detail)
               (pcase detail
                 ('ids (list (list :id "remote-board")))
@@ -202,9 +203,11 @@ BODY sees WORKSPACE, SESSION and the local functions `run', `text' and
           (niwa-artifact-backend-register workspace "remote-board" adapter)
           (should (= 1 announced))
           (should (niwa-artifact-backend-present-p workspace "remote-board"))
+          (should (eq 'whiteboard (niwa-artifact-backend-kind workspace "remote-board")))
           (niwa-artifact-backend-unregister workspace "remote-board")
           (should (= 2 announced))
           (should-not (niwa-artifact-backend-present-p workspace "remote-board"))
+          (should-not (niwa-artifact-backend-kind workspace "remote-board"))
           (should (zerop (hash-table-count niwa-artifact-backend--registry))))
       (delete-directory directory t))))
 

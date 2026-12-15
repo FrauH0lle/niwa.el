@@ -11,16 +11,8 @@
 (declare-function browse-url "browse-url" (url &optional new-window))
 
 ;; `niwa-artifact-backend'
-(declare-function niwa-artifact-backend-catalog "niwa-artifact-backend"
-                  (workspace &optional detail))
-(declare-function niwa-artifact-backend-registered-p "niwa-artifact-backend"
-                  (workspace id))
-(autoload 'niwa-artifact-backend-catalog "niwa-artifact-backend")
-(autoload 'niwa-artifact-backend-registered-p "niwa-artifact-backend")
-
-;; `niwa-artifact-store'
-(declare-function niwa-artifact-store-meta "niwa-artifact-store" (workspace id))
-(autoload 'niwa-artifact-store-meta "niwa-artifact-store")
+(declare-function niwa-artifact-backend-kind "niwa-artifact-backend" (workspace id))
+(autoload 'niwa-artifact-backend-kind "niwa-artifact-backend")
 
 ;; `niwa-collaboration'
 (declare-function niwa-browser-open-item
@@ -264,14 +256,6 @@ Both sources consulted here are already in memory."
   "Regexp matching a resource address the view can open.
 Trailing sentence punctuation is not part of the address.")
 
-(defun niwa-view--shared-html-p (workspace id)
-  "Return non-nil if WORKSPACE's item ID opens in the HTML viewer."
-  (if (niwa-artifact-backend-registered-p workspace id)
-      (let ((row (cl-find id (niwa-artifact-backend-catalog workspace 'items)
-                          :key (lambda (item) (plist-get item :id)) :test #'equal)))
-        (equal (plist-get row :kind) "html"))
-    (eq (plist-get (niwa-artifact-store-meta workspace id) :kind) 'html)))
-
 (defun niwa-view--visit-resource (address)
   "Open resource ADDRESS from the transcript.
 A shared item opens in the local browser, an agent address its transcript, and
@@ -290,7 +274,7 @@ source buffer.  Resolution runs here, on click, never during a redraw."
            (workspace (and session (niwa-session-workspace session))))
       (niwa-browser-open-item
        (bound-and-true-p niwa--data-buffer) id
-       (and workspace (niwa-view--shared-html-p workspace id) "artifact"))))
+       (and workspace (eq (niwa-artifact-backend-kind workspace id) 'html) "artifact"))))
    ((string-match "\\`\\(?:agent\\|history\\)://\\(root/[^#]+\\)" address)
     (niwa-view-open-agent-transcript (concat "/" (match-string 1 address))))
    ((string-match "\\`notes://\\([^/]+\\)\\.md\\'" address)

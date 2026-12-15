@@ -93,6 +93,9 @@ nil means USER@HOST.  An agent's edit is attributed at the origin to
 
 (defconst niwa-remote-artifact--adapter
   (list :call #'niwa-remote-artifact--call
+        :kind (lambda (workspace alias)
+                (when-let* ((kind (plist-get (niwa-remote-artifact--entry workspace alias) :kind)))
+                  (intern kind)))
         :catalog #'niwa-remote-artifact--catalog)
   "The artifact-backend adapter of every remote artifact.")
 

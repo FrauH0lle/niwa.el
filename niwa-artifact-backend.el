@@ -15,6 +15,8 @@
 ;;   :call     (WORKSPACE ARGS CALLBACK AUTHORIZE COMMIT) runs one editor
 ;;             request and returns a cancellation function, as
 ;;             `niwa-shared-editing-call' does.
+;;   :kind     (WORKSPACE ID) returns one artifact's kind as a symbol
+;;             without listing the catalog.
 ;;   :catalog  (WORKSPACE DETAIL) returns the rows of the artifacts it
 ;;             serves, at the DETAIL `niwa-artifact-backend-catalog'
 ;;             describes.
@@ -140,6 +142,14 @@ AUTHORIZE, COMMIT, the reply and the returned cancellation function."
                (plist-get adapter :call)
              #'niwa-shared-editing-call)
            workspace args callback authorize commit))
+
+;;;###autoload
+(defun niwa-artifact-backend-kind (workspace id)
+  "Return the kind of WORKSPACE's artifact ID as a symbol, or nil if absent."
+  (if-let* ((adapter (alist-get id (niwa-artifact-backend--registered workspace)
+                                nil nil #'equal)))
+      (funcall (plist-get adapter :kind) workspace id)
+    (plist-get (niwa-artifact-store-meta workspace id) :kind)))
 
 ;;;###autoload
 (defun niwa-artifact-backend-present-p (workspace id)

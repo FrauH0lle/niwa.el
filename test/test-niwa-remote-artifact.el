@@ -1162,6 +1162,25 @@ EDIT maps the file's text to the text another writer leaves there."
           (niwa-remote-artifact-detach workspace "landing")
           (should (plist-get (fetch 3 '(:reqId 4 :id "artifact:landing")) :error)))))))
 
+(niwa-deftest niwa-view--visit-resource/registered
+  (:doc "A shared link opens the alias in the viewing session without a catalog scan"
+   :quiet t)
+  (dolist (entry '(("html" . "artifact") ("whiteboard") ("document")))
+    (niwa-remote-artifact-test--with-session
+      (plist-put origin :kind (car entry))
+      (attach "plan")
+      (with-temp-buffer
+        (setq-local niwa--data-buffer buffer niwa--session session)
+        (insert "[Plan](shared://plan)")
+        (niwa-view--decorate-markdown-in-range (point-min) (point-max))
+        (let (opened)
+          (cl-letf (((symbol-function 'niwa-artifact-backend-catalog)
+                     (lambda (&rest _) (ert-fail "Unexpected catalog scan")))
+                    ((symbol-function 'niwa-browser-open-item)
+                     (lambda (&rest args) (setq opened args))))
+            (button-activate (button-at (point-min))))
+          (should (equal (list buffer "plan" (cdr entry)) opened)))))))
+
 (niwa-deftest niwa-artifacts-list-open-browser/remote-html
   (:doc "Remote HTML opens in the local session viewer, else the lobby's viewer"
    :quiet t)
