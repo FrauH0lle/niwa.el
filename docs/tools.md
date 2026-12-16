@@ -31,7 +31,7 @@ the cases that need it. Read, Glob, and Grep share
 [`tools/execution.md`](tools/execution.md); the Eval specialist call shape is in
 [`tools/eval.md`](tools/eval.md) and the address families in
 [`tools/resources.md`](tools/resources.md). Models retrieve these through Read at stable
-`niwa://` addresses, with no mandatory full-manual load for ordinary calls.
+`niwa://docs/` addresses, with no mandatory full-manual load for ordinary calls.
 Simple tools do not need manuals. Keep consequential prerequisites, authority
 boundaries, irreversible effects, and ordinary grammar visible in descriptions.
 
@@ -619,18 +619,12 @@ session's broader preset must not replace them.
 
 ## Resource addresses in filesystem-shaped tools
 
-The closed resource resolver accepts the eight documented `scheme://` families
-without adding a model-facing tool. The operation matrix is deliberately
-narrow: `Read` accepts every family; `Glob` and `Grep` accept `work://`,
-`artifact://`, `skill://`, `memory://` (including `memory://journal/`),
-`history://saved/`, and `niwa://`. `Grep` also searches the current projected
-transcript at `history://root` and `history://root/PATH`, with Read-compatible
-line references;
-`ApplyPatch` accepts `work://`, explicit memory file descendants, and ordinary
-filesystem paths. Unsupported combinations fail
-explicitly. Bare addresses list only when the family defines a discovery
-listing. `niwa://` is always available, including without a session, and
-exposes only packaged Markdown documentation.
+The closed resource resolver accepts the documented `scheme://` families
+without adding a model-facing tool. `Read` accepts every family. Other
+operations outside the [operation matrix](address-to-resource.md#supported-families)
+fail explicitly. Bare addresses list only when the family defines discovery.
+Read `niwa://` without a session to find `niwa://docs/`. Glob and Grep can
+search that subtree, not the catalog directory itself.
 
 Skill tools accept exact `skill://NAME@SOURCE-KEY` locators and explicit
 origin aliases for local Niwa, local agents, global Niwa, global agents,
@@ -672,7 +666,7 @@ User extras use `niwa-preset-extra-tool-specs` and
 A native `(:tool NAME :description TEXT)` spec offers a copy of NAME's provider
 tool with TEXT as its description, leaving the registered tool and its
 permissions unchanged; the lean presets (`niwa-lean`, `niwa-bash`) use it for
-short descriptions that point to the `niwa://tools/` manuals.
+short descriptions that point to the `niwa://docs/tools/` manuals.
 
 Each conversation whose preset offers native Eval and ToolSearch receives a
 retained **specialist tool listing**; the lean presets (`niwa-lean`,

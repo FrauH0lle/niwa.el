@@ -724,7 +724,7 @@ live Eval, excluding native tools.  Without native Eval there is none."
            "## Tools\n"
            "Specialists callable from live Eval as "
            "`(niwa-call-tool \"NAME\" :ARG VALUE ...)`; ToolSearch returns "
-           "their signatures and contracts, `niwa://tools/eval.md` the rules.\n\n"
+           "their signatures and contracts, `niwa://docs/tools/eval.md` the rules.\n\n"
            (string-join (reverse lines) ", ")
            (if (> omitted 0)
                (format "\n\n%d more tools are omitted; find them with ToolSearch."

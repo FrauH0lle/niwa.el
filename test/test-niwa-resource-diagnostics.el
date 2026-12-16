@@ -168,9 +168,9 @@
         (progn
           (make-directory (file-name-concat docs "nested") t)
           (with-temp-file (file-name-concat docs "plain.txt") (insert "Text"))
-          (dolist (entry '(("niwa://missing.md" "File not found")
-                           ("niwa://plain.txt" "Only packaged Markdown")
-                           ("niwa://nested" "use Glob or Grep")))
+          (dolist (entry '(("niwa://docs/missing.md" "File not found")
+                           ("niwa://docs/plain.txt" "Only packaged Markdown")
+                           ("niwa://docs/plain.txt/" "Not a documentation directory")))
             (let ((failure (should-error
                             (niwa-resource-execute
                              (niwa-resource-prepare 'read (car entry) nil)

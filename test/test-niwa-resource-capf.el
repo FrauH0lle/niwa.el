@@ -12,6 +12,9 @@
 (require 'niwa-skills-core)
 (require 'niwa-system)
 (require 'mcp-hub)
+(require 'niwa-execution-spool-test-support
+         (file-name-concat (file-name-directory (or buffer-file-name load-file-name))
+                           "niwa-execution-spool-test-support"))
 (require 'helpers
          (file-name-concat
           (file-name-directory
@@ -256,41 +259,38 @@
 
 (niwa-deftest niwa-resource-capf-niwa
   (:doc "completes documentation one level using directories and Markdown")
-  (let ((root (make-temp-file "niwa-resource-capf-docs-" t)))
+  (let* ((package (make-temp-file "niwa-resource-capf-docs-" t))
+         (niwa-resource--source-dir package)
+         (root (file-name-concat package "docs")))
     (unwind-protect
         (progn
-          (make-directory (file-name-concat root "nested"))
-          (with-temp-file (file-name-concat root "guide.md")
-            (insert "guide"))
-          (with-temp-file (file-name-concat root "notes.txt")
-            (insert "notes"))
-          (with-temp-file (file-name-concat root "image.png")
-            (insert "image"))
-          (with-temp-file (file-name-concat root "upper.MD")
-            (insert "upper"))
-          (with-temp-file (file-name-concat root "nested" "deep.md")
-            (insert "deep"))
-          (cl-letf (((symbol-function 'niwa-resource--root)
-                     (lambda (scheme _session)
-                       (and (eq scheme 'niwa) root))))
-            (with-temp-buffer
-              (insert "niwa://")
-              (let ((candidates
-                     (niwa-resource-capf-test--candidates
-                      (niwa-resource-capf))))
-                (should (member "niwa://guide.md" candidates))
-                (should (member "niwa://nested" candidates))
-                (should-not (member "niwa://notes.txt" candidates))
-                (should-not (member "niwa://image.png" candidates))
-                (should-not (member "niwa://upper.MD" candidates))
-                (should-not (member "niwa://nested/deep.md" candidates))))
-            (with-temp-buffer
-              (insert "niwa://nested/")
-              (should
-               (equal '("niwa://nested/deep.md")
-                      (niwa-resource-capf-test--candidates
-                       (niwa-resource-capf)))))))
-      (delete-directory root t))))
+          (make-directory (file-name-concat root "nested") t)
+          (dolist (name '("guide.md" "notes.txt" "image.png" "upper.MD" "nested/deep #.md"))
+            (with-temp-file (file-name-concat root name) (insert name)))
+          (make-symbolic-link (file-name-concat root "guide.md")
+                              (file-name-concat root "alias.md"))
+          (cl-labels ((complete (token)
+                        (with-temp-buffer
+                          (insert token)
+                          (niwa-resource-capf-test--candidates (niwa-resource-capf)))))
+            (should (equal '("niwa://docs/") (complete "niwa://")))
+            (should (equal '("niwa://docs/guide.md" "niwa://docs/nested/")
+                           (complete "niwa://docs/")))
+            (let ((candidates (complete "niwa://docs/nested/d")))
+              (should (equal '("niwa://docs/nested/deep%20%23.md") candidates))
+              (should (string-search "nested/deep #.md"
+                                     (plist-get (test-niwa-spool--tool nil 'read (car candidates))
+                                                :result))))
+            (should-not (complete "niwa://docs/../"))
+            (let ((moved (file-name-concat package "other")))
+              (rename-file root moved)
+              (make-symbolic-link moved root)
+              (should-not (complete "niwa://docs/"))
+              (should-not (complete "niwa://docs/nested/"))
+              (dolist (op '(read glob grep))
+                (should-error (test-niwa-spool--tool nil op "niwa://docs/" :pattern ".")
+                              :type 'niwa-resource-error)))))
+      (delete-directory package t))))
 
 (niwa-deftest niwa-resource-capf-agents
   ()

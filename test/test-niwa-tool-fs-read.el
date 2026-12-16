@@ -692,7 +692,7 @@ An error result is signalled, as a Read that failed before waiting does."
   (let* ((root (make-temp-file "niwa-read-installed-" t))
          (docs (file-name-concat root "docs"))
          (file (file-name-concat docs "guide.md"))
-         (address "niwa://guide.md")
+         (address "niwa://docs/guide.md")
          (niwa-resource--source-dir root))
     (unwind-protect
         (progn
@@ -724,7 +724,7 @@ An error result is signalled, as a Read that failed before waiting does."
           (dolist (name '("tools/files.md"
                           "tools/applypatch.md" "tools/execution.md"))
             (let* ((file (file-name-concat docs name))
-                   (address (concat "niwa://" name)))
+                   (address (concat "niwa://docs/" name)))
               (copy-file (file-name-concat source "docs" name) file)
               (let* ((attempt (niwa-resource-prepare 'read address nil))
                      (niwa-resource-current-attempts

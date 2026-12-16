@@ -35,10 +35,14 @@
 (autoload 'niwa-note-resolve "niwa-notes")
 
 ;; `niwa-resource'
+(declare-function niwa-resource-execute "niwa-resource" (attempt &optional executor options))
 (declare-function niwa-resource-parse-address "niwa-resource" (address))
+(declare-function niwa-resource-prepare "niwa-resource" (operation address context))
 (declare-function niwa-resource-visit-path "niwa-resource"
                   (address &optional context))
+(autoload 'niwa-resource-execute "niwa-resource")
 (autoload 'niwa-resource-parse-address "niwa-resource")
+(autoload 'niwa-resource-prepare "niwa-resource")
 (autoload 'niwa-resource-visit-path "niwa-resource")
 
 ;; `niwa-session-artifacts'
@@ -251,8 +255,8 @@ Both sources consulted here are already in memory."
   "Text properties that make rendered text act like a link.")
 
 (defconst niwa-view--resource-address-regexp
-  (concat "\\(?:work\\|artifact\\|skill\\|memory\\|niwa\\|agent\\|history\\|shared\\|notes\\)"
-          "://[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]")
+  (concat "\\(?:\\(?:work\\|artifact\\|skill\\|memory\\|niwa\\|agent\\|history\\|shared\\|notes\\)"
+          "://[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]\\|niwa://\\)")
   "Regexp matching a resource address the view can open.
 Trailing sentence punctuation is not part of the address.")
 
@@ -326,12 +330,39 @@ Resolution waits for the click, so a redraw does no note lookup."
              'follow-link t
              'help-echo (format "Visit %s" label))))))))
 
+(defun niwa-view--display-catalog (address)
+  "Show installed ADDRESS or a Grep citation without visiting a backing file."
+  (let ((scope (niwa-diagnostic-scope (current-buffer)))
+        (line 1))
+    (when (string-match "\\`\\(niwa://docs/[^:]+\\.md\\):\\([1-9][0-9]*\\)\\(?::\\|\\'\\)" address)
+      (setq line (string-to-number (match-string 2 address))
+            address (match-string 1 address)))
+    (condition-case err
+        (let ((text (niwa-resource-execute
+                     (niwa-resource-prepare 'read address nil)
+                     (lambda (target _address)
+                       (if (stringp target)
+                           (with-temp-buffer (insert-file-contents target) (buffer-string))
+                         (plist-get target :result))))))
+          (with-current-buffer (generate-new-buffer (format "*%s*" address))
+            (insert text)
+            (niwa-view--linkify-resource-addresses-in-range (point-min) (point-max))
+            (goto-char (point-min))
+            (forward-line (1- line))
+            (special-mode)
+            (set-buffer-modified-p nil)
+            (display-buffer (current-buffer) '(nil (inhibit-same-window . t)))))
+      (error (niwa-diagnostic-user-error scope "%s" (error-message-string err))))))
+
 (defun niwa-view--open-url-action (button)
   "Open BUTTON's URL with `browse-url', or its resource address."
   (when-let* ((url (button-get button 'niwa-view-url)))
-    (if (string-match-p (concat "\\`" niwa-view--resource-address-regexp) url)
-        (niwa-view--visit-resource url)
-      (browse-url url))))
+    (cond
+     ((or (member url '("niwa://" "niwa://docs")) (string-prefix-p "niwa://docs/" url))
+      (niwa-view--display-catalog url))
+     ((string-match-p (concat "\\`" niwa-view--resource-address-regexp) url)
+      (niwa-view--visit-resource url))
+     (t (browse-url url)))))
 
 (defconst niwa-view--line-ref-atom-regexp
   "\\(?:#L\\|L\\)?[1-9][0-9]*"

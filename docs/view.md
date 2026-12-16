@@ -2501,9 +2501,11 @@ Markdown rendering adds small view-only affordances:
   opens the whiteboard or document in the local viewer, like `o` in the
   artifacts cockpit; `agent://root/PATH` and `history://root/PATH` open that
   agent's transcript; `work://` and `memory://` files open for editing; and
-  `artifact://`, `niwa://` and `skill://` files open read-only.
+  `artifact://` and `skill://` files open read-only. `niwa://` discovery,
+  `niwa://docs/` directories and packaged Markdown open in a read-only preview
+  without selecting its window. Grep citations open at the matching line.
   `notes://UUID.md` links and rendered `@note:N` mentions jump to the note
-  in its source buffer. A listing address with no backing file reports that
+  in its source buffer. Other listings with no backing file report that
   there is nothing to open. `mcp://` addresses stay text.
 
 Markdown links, local images, paths, and fenced source-panel projection are

@@ -6,8 +6,9 @@ manual holds the rules. The note lifecycle (age-readiness, extraction, disposal)
 is owned by the [shared-note lifecycle](../memory-notes.md) and summarized in
 the base prompt's tool-orchestration section.
 
-- `niwa://` - packaged documentation for Niwa; use Read, Glob, or Grep. This
-  family is available without a session and exposes no package source code.
+- `niwa://` - Read to discover `niwa://docs/` without a session. Read the
+  index at `niwa://docs/index.md`, Glob for Markdown or Grep for text under
+  `niwa://docs/`. Packaged tool manuals are not live tool contracts.
 - `work://` - working files; use Read, Glob, Grep, and ApplyPatch.
   `work://plans/` is session-owned. `work://shared/` shares working notes and
   handoffs between the main agent, subagents, and later sessions in the same

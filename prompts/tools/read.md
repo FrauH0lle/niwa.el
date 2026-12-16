@@ -2,7 +2,7 @@ Read text or supported media from a file or resource address, subject to access
 permissions and the current model's media capabilities.
 
 Use Glob for filename patterns/directories and Grep for content searches.
-Read does not expand wildcards or read directories.
+Read does not expand wildcards or read ordinary directories.
 
 - Relative paths start at the session working directory. Resource families:
   `work://`, `artifact://`, `skill://`, `agent://`, `history://`, `memory://`,
@@ -19,7 +19,7 @@ Read does not expand wildcards or read directories.
   document delivery also depends on backend support. An envelope alone does
   not mean the media was delivered; do not infer visual content from it.
 - For PDF page rendering/resizing, media fallback, resource aliases, or JSON
-  selection, read `niwa://tools/files.md` before using those features.
+  selection, read `niwa://docs/tools/files.md` before using those features.
 - Missing, unreadable, or unsupported targets return an error. If a manual
   cannot be read, use the known ordinary contract or report missing guidance.
 

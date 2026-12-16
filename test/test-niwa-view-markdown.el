@@ -236,6 +236,52 @@
                   (button-activate (button-at (point-min))))
                 (should (equal (list (current-buffer) id route) opened))))))
       (delete-directory root t)))
+  :doc "packaged directory and manual links display exact contents without selecting a window"
+  (let* ((package (make-temp-file "niwa-link-" t))
+         (niwa-resource--source-dir package)
+         (directory (file-name-concat package "docs" "tools"))
+         (window (selected-window))
+         buffers)
+    (unwind-protect
+        (save-window-excursion
+          (make-directory directory t)
+          (with-temp-file (file-name-concat directory "a %23.md") (insert "first\nmanual\n"))
+          (with-temp-file (file-name-concat directory "a #.md") (insert "wrong\n"))
+          (with-temp-buffer
+            (switch-to-buffer (current-buffer))
+            (insert "niwa://\n[Manuals](niwa://docs/tools/)\nniwa://docs/tools/a%20%2523.md:2:manual\n")
+            (niwa-view--decorate-markdown-in-range (point-min) (point-max))
+            (goto-char (point-min))
+            (dolist (expected '("niwa://docs/" "niwa://docs/tools/a%20%2523.md" "first\nmanual\n"))
+              (let ((position (point)))
+                (button-activate (button-at position))
+                (should (eq (selected-window) window))
+                (should (= (point) position))
+                (let ((shown (window-buffer (next-window))))
+                  (should-not (eq shown (current-buffer)))
+                  (push shown buffers)
+                  (with-current-buffer shown
+                    (should buffer-read-only)
+                    (should (string-search expected (buffer-string)))
+                    (when (equal expected "first\nmanual\n")
+                      (should (= 2 (line-number-at-pos)))))))
+              (forward-line 1))))
+      (mapc #'kill-buffer (delete-dups buffers))
+      (delete-directory package t)))
+  :doc "an unavailable manual shows the logical address, not the package path"
+  (let* ((package (make-temp-file "niwa-link-error-" t))
+         (niwa-resource--source-dir package)
+         (manual "niwa://docs/missing.md"))
+    (unwind-protect
+        (with-temp-buffer
+          (make-directory (file-name-concat package "docs"))
+          (insert manual)
+          (niwa-view--decorate-markdown-in-range (point-min) (point-max))
+          (let ((text (error-message-string
+                       (should-error (button-activate (button-at (point-min))) :type 'user-error))))
+            (should (string-search manual text))
+            (should-not (string-search package text))))
+      (delete-directory package t)))
   :doc "resource clicks decode the same identity as tool addresses"
   (dolist (entry '(("agent://root/%72eview#/result" . "/root/review")
                    ("history://root/%72eview/" . "/root/review")

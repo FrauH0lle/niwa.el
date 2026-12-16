@@ -2092,7 +2092,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
     (setq-local gptel-tools
                 (list (niwa-tool-gptel-tool (niwa-tool-get "Eval"))))
     (let ((section (niwa-tools-listing-section)))
-      (should (string-search "niwa://tools/eval.md" section))
+      (should (string-search "niwa://docs/tools/eval.md" section))
       (should (string-search "ToolSearch" section))
       (should (< (length section) 400))))
 

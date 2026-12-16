@@ -120,31 +120,33 @@
                                      (should-not (string-match-p
                                                   (regexp-quote ,root) text)))
                                    text))))
-                          (dolist (address '("niwa://memory.md"
-                                             "niwa://tools/execution.md"))
+                          (dolist (address '("niwa://docs/memory.md"
+                                             "niwa://docs/tools/execution.md"))
                             (should (string-match-p
                                      "Installed manual" (invoke 'read address))))
-                          (let ((listing (invoke 'read "niwa://")))
-                            (should (string-match-p "niwa://memory.md" listing))
-                            (should (string-match-p
-                                     "niwa://tools/execution.md" listing))
+                          (let ((listing (invoke 'read "niwa://docs/")))
+                            (should (string-match-p "niwa://docs/memory.md" listing))
+                            (should (string-match-p "niwa://docs/tools/" listing))
+                            (should-not (string-match-p "execution.md" listing))
+                            (should (string-match-p "niwa://docs/tools/execution.md"
+                                                    (invoke 'read "niwa://docs/tools/")))
                             (should-not (string-match-p "escape\\|ignored" listing)))
                           (should (string-match-p
-                                   "niwa://tools/execution.md"
-                                   (invoke 'glob "niwa://tools" :pattern "*.md")))
-                          (let ((listing (invoke 'glob "niwa://tools" :pattern "*")))
-                            (should (string-match-p "niwa://tools/execution.md" listing))
+                                   "niwa://docs/tools/execution.md"
+                                   (invoke 'glob "niwa://docs/tools/" :pattern "*.md")))
+                          (let ((listing (invoke 'glob "niwa://docs/tools/" :pattern "*")))
+                            (should (string-match-p "niwa://docs/tools/execution.md" listing))
                             (should-not (string-match-p "ignored" listing)))
                           (should-not (string-match-p
                                        "ignored"
-                                       (invoke 'glob "niwa://tools" :pattern "*.txt")))
-                          (let ((matches (invoke 'grep "niwa://"
+                                       (invoke 'glob "niwa://docs/tools/" :pattern "*.txt")))
+                          (let ((matches (invoke 'grep "niwa://docs/"
                                                  :pattern "needle"
                                                  :output_mode "content")))
                             (should (string-match-p "public needle" matches))
-                            (should (string-match-p "niwa://" matches))
+                            (should (string-match-p "niwa://docs/" matches))
                             (should-not (string-match-p "private needle" matches)))
-                          (dolist (address '("niwa://" "niwa://tools"))
+                          (dolist (address '("niwa://docs/" "niwa://docs/tools/"))
                             (dolist (mode '("content" "count" "files_with_matches"))
                               (should (equal "No matches found"
                                              (invoke 'grep address :pattern "needle"
@@ -152,7 +154,7 @@
                               (let ((matches (invoke 'grep address :pattern "needle"
                                                      :glob "**/execution.md" :type "md"
                                                      :output_mode mode)))
-                                (should (string-search "niwa://tools/execution.md" matches))
+                                (should (string-search "niwa://docs/tools/execution.md" matches))
                                 (should-not (string-search "memory.md" matches))
                                 (should-not (string-search "ignored.txt" matches)))
                               (should (equal "No matches found"
@@ -160,7 +162,7 @@
                                                      :type "rust" :output_mode mode)))
                               ;; Native positive globs override type filters.
                               (should (string-search
-                                       "niwa://tools/execution.md"
+                                       "niwa://docs/tools/execution.md"
                                        (invoke 'grep address :pattern "needle"
                                                :glob "**/*.md" :type "rust"
                                                :output_mode mode)))))
@@ -175,7 +177,7 @@
                           ;; including positive globs bypassing type selection.
                           (dolist (mode '("content" "count" "files_with_matches"))
                             (dolist (options '(nil (:glob "**/*.txt" :type "rust")))
-                              (let ((matches (apply #'invoke 'grep "niwa://memory.md"
+                              (let ((matches (apply #'invoke 'grep "niwa://docs/memory.md"
                                                     :pattern "needle" :output_mode mode
                                                     options)))
                                 (should-not (string-prefix-p "Error:" matches))
@@ -184,27 +186,27 @@
                                          (pcase mode
                                            ("content" "public needle")
                                            ("count" "1")
-                                           (_ "niwa://memory.md"))
+                                           (_ "niwa://docs/memory.md"))
                                          matches)))))
                           ;; Unknown types fail in both native and package searches.
-                          (dolist (address (list "niwa://" "niwa://tools"
-                                                 "niwa://memory.md"
+                          (dolist (address (list "niwa://docs/" "niwa://docs/tools/"
+                                                 "niwa://docs/memory.md"
                                                  ,(file-name-concat source "docs")))
                             (let ((failure (invoke 'grep address :pattern "needle"
                                                    :type "niwa-unknown-type")))
                               (should (string-prefix-p "Error:" failure))
                               (should-not (string-search "public needle" failure))))
-                          (dolist (address '("niwa://escape.md"
-                                             "niwa://../private.md"))
+                          (dolist (address '("niwa://docs/escape.md"
+                                             "niwa://docs/../private.md"))
                             (should-error (invoke 'read address)
                                           :type 'niwa-resource-error))
-                          (dolist (address '("niwa://ignored.txt"
-                                             "niwa://missing.md"
-                                             "niwa://../niwa-resource.el"))
+                          (dolist (address '("niwa://docs/ignored.txt"
+                                             "niwa://docs/missing.md"
+                                             "niwa://docs/../niwa-resource.el"))
                             (should-error (invoke 'read address)))
                           (should-error
                            (niwa-resource-prepare
-                            'apply-patch "niwa://memory.md" nil)
+                            'apply-patch "niwa://docs/memory.md" nil)
                            :type 'niwa-resource-error)
                           ;; Existing asset consumers must keep working too.
                           (should (stringp (niwa-system-render-prompt-file
@@ -223,7 +225,7 @@
                                              :key #'niwa-skill-name
                                              :test #'equal)))
                           (delete-directory (file-name-concat ,source "docs") t)
-                          (should-error (invoke 'read "niwa://")
+                          (should-error (invoke 'read "niwa://docs/")
                                         :type 'niwa-resource-unavailable)))))))
               (ert-info ((buffer-string))
                 (should (equal status 0))
@@ -265,7 +267,7 @@
             (cl-labels
                 ((invoke (&rest options)
                    (setq calls nil results nil delivery-error nil now 100.0)
-                   (let* ((address "niwa://")
+                   (let* ((address "niwa://docs/")
                           (attempt (niwa-resource-prepare 'grep address nil))
                           (niwa-resource-current-attempts (list (cons address attempt))))
                      (niwa-tool-fs-search-grep
@@ -362,8 +364,8 @@
       (delete-directory root t)))
   :doc "public resource search settles staged or direct scratch failure once without private paths"
   (pcase-dolist (`(,operation ,address ,failure-stage)
-                 '((grep "niwa://" 1) (grep "niwa://" 2)
-                   (grep "niwa://guide.md" 1) (glob "niwa://" 1)))
+                 '((grep "niwa://docs/" 1) (grep "niwa://docs/" 2)
+                   (grep "niwa://docs/guide.md" 1) (glob "niwa://docs/" 1)))
     (let* ((root (make-temp-file "niwa-package-grep-startup-" t))
            (docs (file-name-concat root "docs"))
            (blocked (file-name-concat root "private-scratch-parent"))
@@ -447,7 +449,7 @@
         (delete-directory root t))))
   :doc "initial startup failure propagates downstream callback errors without redelivery"
   (let ((root (make-temp-file "niwa-package-grep-callback-" t))
-        (niwa-tool-fs-search--resource-address "niwa://")
+        (niwa-tool-fs-search--resource-address "niwa://docs/")
         (deliveries 0))
     (unwind-protect
         (cl-letf (((symbol-function 'niwa-execution-start-helper)

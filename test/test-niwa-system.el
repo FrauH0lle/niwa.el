@@ -128,7 +128,7 @@
     (should (string-match-p "user-composer syntax and[[:space:]]+do not execute"
                            main))
     (should (string-match-p "niwa://" main))
-    (should-not (string-match-p "niwa://docs" main))
+    (should (string-search "niwa://docs/memory.md" main))
     (should-not (string-search "- `work://`" main))
     (dolist (scheme '("artifact://" "skill://" "agent://"
                       "history://" "mcp://"))
@@ -330,7 +330,7 @@
     (should (string-match-p "niwa://" roster))
     (should-not (string-match-p "niwa://docs" roster))
     (should (string-match-p "packaged Niwa documentation" roster))
-    (should (string-match-p "tools/resources.md" roster)))
+    (should-not (string-match-p "niwa://tools/" roster)))
 
   :doc "advertises only resource families usable by the request context"
   (let* ((workspace (niwa-workspace-get-or-create

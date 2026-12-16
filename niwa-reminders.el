@@ -849,7 +849,7 @@ prompt transform and from WAIT-time handlers that run before injection."
                           "Acceptance carries the plan and conversation, not project edits. ")
                   draft))
         (if (and reminder (niwa-reminder-last-fired reminder))
-            "Plan mode remains active. Follow the earlier contract; if unavailable, read `niwa://plan-mode.md` (Proposal guidance). Finish with one <proposed_plan>...</proposed_plan> block replacing the prior proposal."
+            "Plan mode remains active. Follow the earlier contract; if unavailable, read `niwa://docs/plan-mode.md` (Proposal guidance). Finish with one <proposed_plan>...</proposed_plan> block replacing the prior proposal."
           (concat
            (if draft
                "Eval is unavailable. Keep ApplyPatch experiments and session-owned work:// plan documents in separate patches. "

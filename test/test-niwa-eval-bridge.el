@@ -165,7 +165,7 @@
   (niwa-eval-test--exercise 'claude))
 
 (ert-deftest niwa-eval-bridge-bash-preset-reads-manuals ()
-  "The niwa-bash preset reads the niwa:// manuals it names through Eval."
+  "The niwa-bash preset reads the niwa://docs/ manuals it names through Eval."
   (let* ((root (make-temp-file "niwa-eval-test-" t))
          (session (niwa-skills-test--make-session "eval" root))
          output)
@@ -182,7 +182,7 @@
                        :origin "/root" :session niwa--session
                        :context (list :buffer (current-buffer) :tools gptel-tools)))
           (niwa-eval-test--send
-           'gptel "(niwa-call-tool \"Read\" :file_path \"niwa://tools/execution.md\")" "live"
+           'gptel "(niwa-call-tool \"Read\" :file_path \"niwa://docs/tools/execution.md\")" "live"
            (lambda (result &rest _) (setq output result)))
           (niwa-eval-test--wait (lambda () output))
           (should (string-search "Eval process and state" (format "%s" output))))

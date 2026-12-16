@@ -21,7 +21,7 @@ or fresh-context investigation returning compact results. The task message owns
 the assignment, file ownership, and expected result even when dialogue is copied.
 The contract keeps these decisions and authority limits inline; name
 normalization and lifecycle reference details live here behind its
-`niwa://agents.md` pointer.
+`niwa://docs/agents.md` pointer.
 
 Delegation and result guidance asks for labeled measurement lists rather than
 compressed numeric strings. Each item names its scenario/configuration, metric,

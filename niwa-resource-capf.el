@@ -125,10 +125,6 @@ consulted; no candidate file is opened."
                                  root components)
                       (error nil))))
               (when (and safe
-                         (or (not (eq scheme 'niwa))
-                             (file-directory-p file)
-                             (and (file-regular-p file)
-                                  (equal (file-name-extension file) "md")))
                          (not (and (eq scheme 'artifact)
                                    (string= (car components)
                                             ".niwa-pending-executions")))
@@ -139,6 +135,25 @@ consulted; no candidate file is opened."
                                (or annotation (format "[%s]" scheme))
                                (if (file-directory-p file) "dir" "file")))
                  entries)))))))))
+
+(defun niwa-resource-capf--niwa (token metadata)
+  "Complete catalog TOKEN from local METADATA without opening a manual."
+  (cond
+   ((and (string-prefix-p token "niwa://docs/") (not (equal token "niwa://docs/")))
+    '(("niwa://docs/" . " [installed documentation]")))
+   ((string-prefix-p "niwa://docs/" token)
+    (condition-case nil
+        (let* ((parent (substring token 0 (1+ (cl-position ?/ token :from-end t))))
+               (parsed (niwa-resource-parse-address parent))
+               (parts (plist-get parsed :components))
+               (root (cdr (assq 'niwa (plist-get metadata :roots)))))
+          (when (and root (not (file-remote-p root)))
+            (cl-loop with dir = (funcall (plist-get metadata :safe-path) root (cdr parts))
+                     for link in (niwa-resource--docs-entries dir (plist-get parsed :canonical))
+                     when (string-prefix-p token link)
+                     collect (cons link (if (string-suffix-p "/" link)
+                                            " [directory]" " [manual]")))))
+      (error nil)))))
 
 (defun niwa-resource-capf--skill-annotation (skill kind)
   "Return completion annotation for SKILL labeled with KIND."
@@ -419,7 +434,8 @@ History candidates include saved workspace, root and retained conversations."
                     (niwa-resource-capf--path-entries
                      'work (cdr (assq 'work (plist-get metadata :roots)))
                      tail metadata))))
-                ((or 'artifact 'niwa)
+                ('niwa (niwa-resource-capf--niwa token metadata))
+                ('artifact
                  (niwa-resource-capf--path-entries
                   scheme (cdr (assq scheme (plist-get metadata :roots)))
                   tail metadata))

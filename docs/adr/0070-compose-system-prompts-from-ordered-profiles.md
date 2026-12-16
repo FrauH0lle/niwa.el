@@ -17,7 +17,7 @@ Role, tone, shared task policy, and memory use/save policy are separate
 components. Main owns the general collaboration tone; worker, explorer, and
 verifier share a reporting tone. Main and worker select memory saving guidance.
 Buddy selects memory context and use policy without saving instructions. The
-save policy requires retrieving `niwa://memory.md` before mutations; that
+save policy requires retrieving `niwa://docs/memory.md` before mutations; that
 manual owns root selection, frontmatter, and index maintenance.
 
 Retained agents freeze their behavioral system content and selected observation
@@ -53,6 +53,10 @@ on model compliance with the before-write trigger; compliance has not been
 established for every model.
 
 ## Decision history
+
+- **The installed manuals moved under `niwa://docs/` (2026-12-16).** The
+  before-write trigger formerly named `niwa://memory.md`. Only its target
+  changed with [catalog discovery](0104-keep-resource-addresses-closed-and-capability-neutral.md).
 
 - **ADR 0021 isolated two guardians completely**, including excluding workspace
   instructions. Each owned a full trusted system prompt and received reviewed

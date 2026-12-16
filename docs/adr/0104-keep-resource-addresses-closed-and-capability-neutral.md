@@ -44,8 +44,9 @@ borrow that exception. Note conversations use this same session Plan boundary.
 
 Explicit skill-origin aliases resolve to the current exact full-hash locator
 while preserving the authored alias in model-visible output. There is no
-unqualified name alias. `niwa://` is always advertised and exposes installed
-Markdown documentation through Read, Glob and Grep. It does not expose source
+unqualified name alias. `niwa://` is always advertised for Read discovery.
+`niwa://docs/` exposes installed Markdown through Read, Glob and Grep without
+a session. It does not expose source
 code or a mutation interface. Its owner directory is resolved from an existing
 source sibling of the loaded bytecode, or from the loaded library itself when
 no source sibling is available. Resource descendants retain their containment
@@ -124,6 +125,14 @@ substitute for checking a settled operation's result.
 ## Decision history
 
 All revisions below refine ADR 0104's closed resolver decision.
+
+- **Sessionless catalog navigation (2026-12-16).** The original bare Read
+  recursively listed every installed document. Moving documentation under
+  `niwa://docs/` leaves room for separate catalogs without loading them or
+  implying that a packaged manual describes a live tool. Directory Read and
+  completion now expose immediate entries; Glob retains recursive discovery.
+  Current prompts and manual links move together. Historical tool arguments
+  and prose record the old spelling, not a stored document binding to rewrite.
 
 - **Ordinary note sessions (2026-11-12).** ADR 0132 replaces directive Planning
   and its blanket patch refusal with ordinary session Plan mode. The resource

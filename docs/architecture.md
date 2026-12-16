@@ -632,7 +632,7 @@ showed the same pass rate at about 46% lower cost on the Terminal-Bench tasks, s
 `niwa-launch-default-preset` for unattended launches (behaviour unchanged unless
 you do; new workspace schedules default to it, see
 `niwa-unattended-default-preset`). Both give their
-tools short descriptions that point to the `niwa://tools/` manuals, reach
+tools short descriptions that point to the `niwa://docs/tools/` manuals, reach
 WriteStdin, ListExecutions and StopExecution only through Eval (`niwa-bash`
 also Read, for those manuals), register no
 agents, and receive only workspace configuration and environment
@@ -881,7 +881,7 @@ triggers, verification requirements, and documentation discovery. Detailed
 setup, upstream checkout, code-style and test procedures live in
 [development.md](development.md).
 
-The system memory-save policy requires Read of `niwa://memory.md` before
+The system memory-save policy requires Read of `niwa://docs/memory.md` before
 explicit or model-initiated memory mutations. The manual owns root selection,
 frontmatter, index maintenance and forget semantics.
 
@@ -918,16 +918,12 @@ agent's snapshot.
 
 ## Resource addressing
 
-Filesystem-shaped tools consume one closed set of eight resource-address
-families: `work://`, `artifact://`, `skill://`, `agent://`, `history://`,
-`memory://` (including `memory://journal/`), `mcp://`, and `niwa://`. `Read` supports all eight; `Glob` and
-`Grep` support `work://`, `artifact://`, `skill://`, `memory://` (including
-`memory://journal/`), `history://saved`, and `niwa://`. `Grep` also accepts
-concrete live history at `history://root[/PATH]`; `ApplyPatch` supports `work://` and explicit memory file descendants alongside ordinary filesystem
-paths. Addresses serialize canonical resource locators and do not replace
-target-native paths or mentions. `niwa://` is an always-
-available, read-only view of packaged Markdown documentation and exposes no
-Elisp source.
+Filesystem-shaped tools consume one closed set of resource-address families.
+`Read` supports every family. The [operation matrix](address-to-resource.md#supported-families)
+defines where `Glob`, `Grep` and `ApplyPatch` apply. Addresses serialize
+canonical resource locators and do not replace target-native paths or mentions.
+Read `niwa://` to discover `niwa://docs/`, a sessionless, read-only view of
+packaged Markdown. Search starts at that subtree and excludes Elisp source.
 
 The resolver prepares an opaque attempt and logical authority facts after
 repair, final validation, and pre-use hooks. Execution consumes that attempt

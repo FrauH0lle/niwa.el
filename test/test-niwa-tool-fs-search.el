@@ -40,7 +40,7 @@
       (write-region "needle\n" nil (file-name-concat tmp-dir "docs/a.md") nil 'silent)
       (dolist (operation '(grep glob))
         (dolist (delivery '(signal immediate deferred))
-          (let* ((address (if (eq operation 'grep) "niwa://a.md" "niwa://"))
+          (let* ((address (if (eq operation 'grep) "niwa://docs/a.md" "niwa://docs/"))
                  (attempt (niwa-resource-prepare operation address nil))
                  (niwa-resource-current-attempts (list (cons address attempt)))
                  (failure '(file-error "Cannot start helper" "/private/scratch"))
@@ -91,7 +91,7 @@
       (write-region "needle\n" nil (file-name-concat tmp-dir "docs/a.md") nil 'silent)
       (dolist (operation '(grep glob))
         (dolist (delivery '(signal immediate deferred))
-          (let* ((address (if (eq operation 'grep) "niwa://a.md" "niwa://"))
+          (let* ((address (if (eq operation 'grep) "niwa://docs/a.md" "niwa://docs/"))
                  (attempt (niwa-resource-prepare operation address nil))
                  (niwa-resource-current-attempts (list (cons address attempt)))
                  (handler (if (eq operation 'grep)
@@ -533,7 +533,7 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
   :doc "globs current installed docs without a session or backing paths"
   (let* ((root (make-temp-file "niwa-glob-installed-" t))
          (docs (file-name-concat root "docs"))
-         (address "niwa://")
+         (address "niwa://docs/")
          (niwa-resource--source-dir root))
     (unwind-protect
         (progn
@@ -553,8 +553,8 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
                    (test-niwa-tool-fs-search--await-callback
                     #'niwa-tool-fs-search-glob
                     (list :pattern "*" :path address))))
-              (should (string-match-p "niwa://current\\.md" result))
-              (should (string-match-p "niwa://first\\.md" result))
+              (should (string-match-p "niwa://docs/current\\.md" result))
+              (should (string-match-p "niwa://docs/first\\.md" result))
               (should-not (string-match-p "ignored\\.txt" result))
               (should-not (string-match-p (regexp-quote root) result)))))
       (delete-directory root t)))
@@ -857,7 +857,7 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
   (let* ((root (make-temp-file "niwa-grep-installed-" t))
          (docs (file-name-concat root "docs"))
          (file (file-name-concat docs "guide.md"))
-         (address "niwa://")
+         (address "niwa://docs/")
          (niwa-resource--source-dir root))
     (unwind-protect
         (progn
@@ -876,7 +876,7 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
                     #'niwa-tool-fs-search-grep
                     (list :pattern "needle" :path address
                           :output_mode "content"))))
-              (should (string-match-p "niwa://guide\\.md:1:public needle" result))
+              (should (string-match-p "niwa://docs/guide\\.md:1:public needle" result))
               (should (string-match-p "1:public needle" result))
               (should-not (string-match-p "private needle" result))
               (should-not (string-match-p "ignored\\.txt" result))
@@ -1494,7 +1494,7 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
                      #'niwa-tool-fs-search-grep)
                    (append (list :path address :head_limit 2) ',options)))
                  (matches (seq-filter
-                           (lambda (line) (string-prefix-p "niwa://" line))
+                           (lambda (line) (string-prefix-p "niwa://docs/" line))
                            (split-string result "\n" t))))
             (should (= 2 (length matches)))
             (should (string-search "Results truncated" result))
@@ -1503,13 +1503,13 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
       (delete-directory root t)))
   (operation address options)
   :doc "single-root Glob bounds logical files rather than NUL-delimited lines"
-  'glob "niwa://" (:pattern "*.md")
+  'glob "niwa://docs/" (:pattern "*.md")
   :doc "single-root Grep bounds logical matching filenames"
-  'grep "niwa://" (:pattern "needle" :output_mode "files_with_matches")
+  'grep "niwa://docs/" (:pattern "needle" :output_mode "files_with_matches")
   :doc "single-root Grep content pages retain each match's source after an offset"
-  'grep "niwa://" (:pattern "needle" :output_mode "content" :offset 1)
+  'grep "niwa://docs/" (:pattern "needle" :output_mode "content" :offset 1)
   :doc "explicit-file Grep content pages retain the exact source without NUL separators"
-  'grep "niwa://guide-0.md" (:pattern "needle" :output_mode "content" :offset 1))
+  'grep "niwa://docs/guide-0.md" (:pattern "needle" :output_mode "content" :offset 1))
 
 (niwa-deftest niwa-tool-fs-search/artifact-discovery ()
   ,test

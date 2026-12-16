@@ -553,10 +553,7 @@ present."
                              (plist-get metadata :agents)))
          (memory (plist-get metadata :memory-roots))
          (lines nil))
-    (push (concat "- `niwa://` - packaged Niwa documentation; "
-                  "`niwa://tools/resources.md` has address details and "
-                  "rules for every family below.")
-          lines)
+    (push "- `niwa://` - packaged Niwa documentation and tool manuals." lines)
     (when session
       (push (concat "- `work://` - working files; `work://plans/` is "
                     "session-owned, `work://shared/` carries notes and "

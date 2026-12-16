@@ -377,6 +377,13 @@ MCP address."
                 (list "Empty resource path component")))
       (mapcar #'niwa-resource--decode-component raw-components))))
 
+(defun niwa-resource--exact-components (tail)
+  "Parse TAIL as exact names, rejecting wildcards before percent decoding."
+  (when (string-match-p "[][{}*]" tail)
+    (signal 'niwa-resource-error
+            '("Use Glob for patterns; percent-encode literal wildcard characters")))
+  (niwa-resource--parse-components tail))
+
 (defun niwa-resource--canonical-components (components)
   "Return canonical slash-separated encoding for COMPONENTS."
   (mapconcat #'niwa-resource-encode-component components "/"))
@@ -860,8 +867,7 @@ or permission callback sees a target."
 Directory traversal never follows symlinks.  Paths whose final target is
 outside ROOT are discarded as well, covering symlinked files reported by the
 directory walker.  Pending execution spools are private until execution
-yield makes them public under `executions/'; the installed documentation
-listing includes only Markdown files."
+yield makes them public under `executions/'."
   (let ((root (and root (file-name-as-directory (expand-file-name root)))))
     (if (or (null root)
             (not (file-directory-p root))
@@ -875,10 +881,8 @@ listing includes only Markdown files."
                            (niwa-resource-within-root-p path root))
                   (let ((relative (niwa-resource--canonical-relative
                                    path root)))
-                    (unless (or (and (eq scheme 'artifact)
-                                     (niwa-execution-spool-private-p relative))
-                                (and (eq scheme 'niwa)
-                                     (not (string-suffix-p ".md" relative))))
+                    (unless (and (eq scheme 'artifact)
+                                 (niwa-execution-spool-private-p relative))
                       (if (and (eq scheme 'artifact)
                                (member "executions" (file-name-split relative)))
                           (niwa-execution-spool-logical-name relative)
@@ -943,6 +947,13 @@ Physical resolution is intentionally not performed here."
                 (list "Fragments are not supported by this resource scheme")))
       (let* ((specific
               (pcase scheme
+                ('niwa
+                 (let ((parts (niwa-resource--exact-components tail)))
+                   (when (and parts (not (equal (car parts) "docs")))
+                     (signal 'niwa-resource-error '("Unknown catalog; Read niwa://")))
+                   (list :components parts
+                         :dynamic-p (or (null (cdr parts))
+                                        (string-suffix-p "/" address)))))
                 ('skill (niwa-resource--parse-skill-tail tail))
                 ('history
                  (let ((parts (niwa-resource--parse-components tail)))
@@ -994,6 +1005,8 @@ Physical resolution is intentionally not performed here."
                                          components))
                               "")))
                  (t "")))
+               ((and (eq scheme 'niwa) components (plist-get specific :dynamic-p))
+                (concat (niwa-resource--canonical-components components) "/"))
                ((and (eq scheme 'memory) (equal components '("journal")))
                 "journal/")
                (t (niwa-resource--canonical-components components))))
@@ -1111,23 +1124,24 @@ owner is unavailable."
             (cdr components))
     (cons (niwa-resource--root 'work session) components)))
 
-(defun niwa-resource--niwa-path-available-p
-    (root path components operation)
-  "Return non-nil when PATH is an exposed Niwa document scope.
+(defun niwa-resource--docs-entries (directory address)
+  "Return immediate packaged Markdown and directory links for DIRECTORY at ADDRESS."
+  (cl-loop for path in (directory-files directory t directory-files-no-dot-files-regexp)
+           for name = (file-name-nondirectory path)
+           unless (or (file-symlink-p path) (niwa-resource--has-control-character-p name))
+           when (or (file-directory-p path)
+                    (and (string-suffix-p ".md" name) (file-regular-p path)))
+           collect (concat address (niwa-resource-encode-component name)
+                           (when (file-directory-p path) "/"))))
 
-ROOT must be the installed documentation directory.  Bare addresses expose
-the corpus, Markdown files are exact resources, and directories are valid only
-as Glob or Grep scopes."
-  (and root
-       (file-directory-p root)
-       (not (file-symlink-p (directory-file-name root)))
-       (or (null components)
-           (and path
-                (cond
-                 ((file-directory-p path)
-                  (memq operation '(glob grep)))
-                 ((file-regular-p path)
-                  (string-suffix-p ".md" path)))))))
+(defun niwa-resource--docs-listing (directory address)
+  "List DIRECTORY one level below ADDRESS, promoting the installed index."
+  (let ((entries (niwa-resource--docs-entries directory address))
+        (index "niwa://docs/index.md"))
+    (when (member index entries)
+      (setq entries (cons (concat "Start here: " index) (delete index entries))))
+    (if entries (string-join entries "\n")
+      (format "No documentation entries under %s" address))))
 
 (defconst niwa-resource--shared-identity "\\`[a-zA-Z0-9_-]\\{1,80\\}\\'"
   "Identity of a shared item, element, block or image.")
@@ -1592,10 +1606,10 @@ the union index read, which already tolerates missing roots."
          (signal 'niwa-resource-unavailable
                  (list "Internal resource error: artifact file reached discovery execution"))))
       ('niwa
-       (if (null components)
-           (niwa-resource--directory-list-result 'niwa root)
-         (signal 'niwa-resource-unavailable
-                 (list "Internal resource error: documentation file reached discovery execution"))))
+       (if components
+           (niwa-resource--docs-listing (plist-get data :physical-path)
+                                        (plist-get data :address))
+         "niwa://docs/ - Installed Markdown documentation and packaged manuals, not live tool contracts."))
       ('skill
        (if (null (plist-get data :source-file))
            (niwa-resource--skill-list-result session context)
@@ -1787,11 +1801,21 @@ before an authorized handler receives a backing path or virtual record."
                      (string-suffix-p ".log.gz" (car (last components)))))
         (setq data (plist-put data :unavailable-p t))))
      ((eq scheme 'niwa)
-      (setq root (niwa-resource--root scheme nil)
-            physical (niwa-resource--safe-path root components))
-      (unless (niwa-resource--niwa-path-available-p
-               root physical components operation)
-        (setq data (plist-put data :unavailable-p t))))
+      (when components
+        (setq root (niwa-resource--root scheme nil)
+              physical (niwa-resource--safe-path root (cdr components)))
+        (let ((directory (file-directory-p physical)))
+          ;; Accept a missing collection slash only at preparation, before authorization.
+          (when (and directory (not (plist-get data :dynamic-p))
+                     (not (plist-member data :physical-path)))
+            (let ((address (concat (plist-get data :address) "/")))
+              (setq data (plist-put data :address address)
+                    data (plist-put data :canonical address)
+                    data (plist-put data :dynamic-p t)
+                    data (plist-put data :locator-class 'dynamic))))
+          (unless (if (plist-get data :dynamic-p) directory
+                    (and (string-suffix-p ".md" physical) (file-regular-p physical)))
+            (setq data (plist-put data :unavailable-p t))))))
      ((eq scheme 'skill)
       (unless (plist-get data :dynamic-p)
         (let ((skill (niwa-resource--skill-for-digest
@@ -1949,14 +1973,13 @@ errors before any content or handler is reached."
                        (string-suffix-p ".log.gz" (car (last components)))))
           (setq data (plist-put data :unavailable-p t))))
        ((eq scheme 'niwa)
-        (setq root (niwa-resource--root scheme nil)
-              physical (and root
-                            (niwa-resource--safe-path root components))
-              logical-p (and (null components)
-                             (eq operation 'read)))
-        (unless (niwa-resource--niwa-path-available-p
-                 root physical components operation)
-          (setq data (plist-put data :unavailable-p t))))
+        (when (and (null components) (not (eq operation 'read)))
+          (signal 'niwa-resource-error
+                  '("Bare niwa:// supports Read only; search niwa://docs/")))
+        (setq data (niwa-resource--refresh-data data)
+              root (plist-get data :root)
+              physical (plist-get data :physical-path)
+              logical-p (and (eq operation 'read) (plist-get data :dynamic-p))))
        ((eq scheme 'skill)
         (if (plist-get parsed :dynamic-p)
             (setq logical-p t)
@@ -2076,9 +2099,8 @@ errors before any content or handler is reached."
             (file-symlink-p (directory-file-name root)))
         "Installed documentation is missing or its root is invalid")
        ((not (file-exists-p path)) "File not found")
-       ((file-directory-p path)
-        "Read requires a Markdown document; use Glob or Grep for documentation directories")
-       (t "Only packaged Markdown documents are readable; Read niwa:// to discover documents")))
+       ((plist-get data :dynamic-p) "Not a documentation directory")
+       (t "Only packaged Markdown documents are readable; Read niwa://docs/ to discover documents")))
      ((eq scheme 'skill)
       (cond
        ((or (null path) (null (plist-get data :source-file)))

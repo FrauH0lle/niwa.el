@@ -478,8 +478,8 @@
             ;; A copy: the shared registered tool keeps its full description.
             (should-not (eq tool registered))
             (should (eq (niwa-tool-get (gptel-tool-name tool)) (niwa-tool-for-gptel tool)))
-            (should (string-search "Manual: niwa://tools/" (gptel-tool-description tool)))
-            (should-not (string-search "Manual: niwa://tools/"
+            (should (string-search "Manual: niwa://docs/tools/" (gptel-tool-description tool)))
+            (should-not (string-search "Manual: niwa://docs/tools/"
                                        (gptel-tool-description registered)))
             (should (< (length (gptel-tool-description tool))
                        (length (gptel-tool-description registered)))))))
@@ -522,7 +522,7 @@
       (should (equal '("Read" "Bash" "ApplyPatch" "Eval" "Glob")
                      (mapcar #'gptel-tool-name gptel-tools)))
       ;; The preset's short description wins over the extra's registered one.
-      (should (string-search "Manual: niwa://tools/execution.md"
+      (should (string-search "Manual: niwa://docs/tools/execution.md"
                              (gptel-tool-description (nth 1 gptel-tools))))))
 
   :doc "renders the lean presets' short prompts without niwa's policies"

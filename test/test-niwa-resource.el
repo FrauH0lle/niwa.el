@@ -8,6 +8,9 @@
          (file-name-concat (file-name-directory
                             (or buffer-file-name load-file-name byte-compile-current-file))
                            "niwa-session-test-support"))
+(require 'niwa-execution-spool-test-support
+         (file-name-concat (file-name-directory (or buffer-file-name load-file-name))
+                           "niwa-execution-spool-test-support"))
 (require 'ert)
 (require 'cl-lib)
 (require 'mcp)
@@ -15,6 +18,7 @@
 (require 'niwa-structs)
 (require 'niwa-artifact-backend)
 (require 'niwa-plan)
+(require 'niwa-pipeline)
 (require 'niwa-resource)
 (require 'niwa-agent-control)
 (require 'niwa-agent-persistence)
@@ -643,9 +647,149 @@
       (niwa-workspace-clear-registry)
       (delete-directory save-path t))))
 
+(niwa-deftest niwa-resource-docs-pipeline
+  (:doc "Sessionless and Plan callers can inspect manuals, not source or mutation targets")
+  (let* ((package (make-temp-file "niwa-catalog-" t))
+         (default-directory (file-name-as-directory package))
+         (niwa-resource--source-dir package)
+         (workspace (niwa-workspace--create :root default-directory))
+         (plan (niwa-session-create "docs" workspace)))
+    (setf (niwa-session-plan-mode plan) t)
+    (unwind-protect
+        (with-temp-buffer
+          (niwa-tools-register)
+          (make-directory "docs")
+          (with-temp-file "docs/index.md" (insert "installed needle\n"))
+          (with-temp-file "docs/internal.el" (insert "private needle\n"))
+          (with-temp-file "local[1].md" (insert "ordinary needle\n"))
+          (cl-labels ((call (success name &rest args)
+                        (let (outcome)
+                          (niwa-pipeline-run-tool-outcome
+                           (niwa-tool-ensure name) (lambda (value) (setq outcome value)) args)
+                          (niwa-test--await 10 "Documentation tool did not settle" outcome)
+                          (ert-info ((format "%s %S: %S" name args outcome))
+                            (unless (eq success (eq 'success (plist-get outcome :status)))
+                              (ert-fail (list name args outcome)))
+                            (let ((text (plist-get outcome :result)))
+                              (should-not (string-search "private needle" text))
+                              (should-not (string-search package text))
+                              text)))))
+            (dolist (session (list nil plan))
+              (setq-local niwa--session session)
+              (should (string-search "niwa://docs/" (call t "Read" :file_path "niwa://")))
+              (should (string-search "installed needle"
+                                     (call t "Read" :file_path "niwa://docs/index.md")))
+              (should (string-search "niwa://docs/index.md"
+                                     (call t "Glob" :pattern "**/*" :path "niwa://docs/")))
+              (should (string-search "niwa://docs/index.md:1:installed needle"
+                                     (call t "Grep" :pattern "needle" :path "niwa://docs/"
+                                           :output_mode "content")))
+              (call nil "Read" :file_path "niwa://docs/internal.el")
+              (call nil "Read" :file_path "niwa://docs/index.md/")
+              (call nil "Glob" :pattern "*" :path "niwa://")
+              (call nil "Grep" :pattern "needle" :path "niwa://docs/*.md")
+              (call nil "ApplyPatch" :patch (concat "*** Begin Patch\n"
+                                                  "*** Delete File: niwa://docs/index.md\n"
+                                                  "*** End Patch"))
+              (should (file-exists-p "docs/index.md")))
+            (should (string-search "ordinary needle" (call t "Read" :file_path "local[1].md")))))
+      (delete-directory package t))))
+
 (niwa-deftest niwa-resource-niwa-provider ()
   ,test
   (test)
+  :doc "sessionless Read leads to the installed index, one level at a time"
+  (let ((window (selected-window))
+        (start (window-start))
+        (position (point))
+        effects)
+    (cl-labels ((page (address &rest args)
+                  (cl-letf (((symbol-function 'mcp-hub-get-servers)
+                             (lambda (&rest _) (push 'provider effects) nil))
+                            ((symbol-function 'niwa-plugins-refresh-session)
+                             (lambda (&rest _) (push 'plugin effects) nil))
+                            ((symbol-function 'niwa-pipeline-run-tool-outcome)
+                             (lambda (&rest _) (push 'tool effects) nil)))
+                    (plist-get (apply #'test-niwa-spool--tool nil 'read address args) :result))))
+      (let ((root (page "niwa://")))
+        (should (string-match "niwa://docs/" root))
+        (let* ((docs (match-string 0 root))
+               (first (page docs :limit 1)))
+          (should-not (string-search "index.md" root))
+          (should (string-match "Start here: \\(niwa://docs/index[.]md\\)" first))
+          (should (string-search "# niwa documentation" (page (match-string 1 first) :limit 1)))
+          (should-not (string-search "Start here:" (page docs :offset 2 :limit 1)))
+          (should-not (string-search "tools/files.md" (page docs)))
+          (should (string-search "niwa://docs/tools/files.md" (page "niwa://docs/tools/"))))))
+    (should-not effects)
+    (should (eq window (selected-window)))
+    (should (= start (window-start)))
+    (should (= position (point))))
+  :doc "malformed or unsupported catalog requests never select filesystem paths"
+  (dolist (operation '(read glob grep))
+    (dolist (address '("niwa://index.md" "niwa://tools/files.md" "unknown://docs/"
+                       "niwa://docs/*.md" "niwa://docs/[ix].md" "niwa://docs/{a,b}.md"
+                       "niwa://docs//index.md" "niwa://docs/index.md#section"
+                       "niwa://docs/index.md?q=x" "niwa://docs/index.md/../other"
+                       "niwa://docs/%2e%2E/file.md" "niwa://docs/a%2fb.md"
+                       "niwa://docs/%00.md" "niwa://docs/%GG" "niwa://docs/%"
+                       "niwa://docs/%FF" "niwa://docs/%ED%A0%80"))
+      (ert-info ((format "%s %s" operation address))
+        (should-error (test-niwa-spool--tool nil operation address :pattern ".")
+                      :type 'niwa-resource-error))))
+  :doc "the catalog directory is Read-only, not a recursive search scope"
+  (dolist (operation '(glob grep))
+    (should-error (test-niwa-spool--tool nil operation "niwa://" :pattern ".")
+                  :type 'niwa-resource-error))
+  :doc "a colon in an ordinary name is not a scheme"
+  (should-not (niwa-resource-prepare 'read "dir/name:note.md" nil))
+  :doc "recursive search and nested listings reopen the same escaped name and line"
+  (let* ((root (make-temp-file "niwa-docs-" t))
+         (niwa-resource--source-dir root)
+         (nested (file-name-concat root "docs" "tools" "a #"))
+         (collection "niwa://docs/tools/a%20%23/")
+         (address "niwa://docs/tools/a%20%23/%C3%A9%20%2523%3F%2A.md"))
+    (unwind-protect
+        (progn
+          (make-directory nested t)
+          (with-temp-file (file-name-concat nested "é %23?*.md")
+            (insert "first\né: manual needle\n"))
+          (with-temp-file (file-name-concat nested "é #?*.md") (insert "wrong file\n"))
+          (cl-labels ((invoke (operation scope &rest args)
+                        (let ((text (plist-get (apply #'test-niwa-spool--tool nil operation scope args)
+                                               :result)))
+                          (should-not (string-search root text))
+                          text)))
+            (should (string-search collection (invoke 'read "niwa://docs/tools/")))
+            (should (string-search address (invoke 'read collection)))
+            (dolist (scope (list "niwa://docs/" "niwa://docs/tools/" collection))
+              (let ((files (invoke 'glob scope :pattern "**/*.md"))
+                    (hit (invoke 'grep scope :pattern "needle" :output_mode "content")))
+                (should (member address (split-string files "\n" t)))
+                (should (string-search (concat address ":2:é: manual needle") hit))
+                (should (string-match "^\\(niwa://[^:]+\\):\\([0-9]+\\):" hit))
+                (should (string-search "manual needle"
+                                       (invoke 'read (match-string 1 hit)
+                                               :offset (string-to-number (match-string 2 hit))
+                                               :char_offset 3 :limit 1)))))))
+      (delete-directory root t)))
+  :doc "a prepared document and a prepared collection cannot substitute for each other"
+  (let* ((package (make-temp-file "niwa-installed-" t))
+         (niwa-resource--source-dir package)
+         (path (file-name-concat package "docs" "guide.md"))
+         (address "niwa://docs/guide.md"))
+    (unwind-protect
+        (dolist (op '(read glob grep))
+          (make-directory path t)
+          (let ((directory (niwa-resource-prepare op address nil)))
+            (delete-directory path)
+            (with-temp-file path (insert "replacement"))
+            (should-error (niwa-resource-execute directory #'list) :type 'niwa-resource-unavailable))
+          (let ((manual (niwa-resource-prepare op address nil)))
+            (delete-file path)
+            (make-directory path)
+            (should-error (niwa-resource-execute manual #'list) :type 'niwa-resource-unavailable)))
+      (delete-directory package t)))
   :doc "lists current installed Markdown docs without a session or source paths"
   (let* ((root (make-temp-file "niwa-resource-installed-" t))
          (docs (file-name-concat root "docs"))
@@ -665,29 +809,29 @@
             (insert "not Markdown\n"))
           (with-temp-file private
             (insert "private package content\n"))
-          (let ((attempt (niwa-resource-prepare 'read "niwa://" nil)))
+          (let ((attempt (niwa-resource-prepare 'read "niwa://docs/" nil)))
             (with-temp-file (file-name-concat docs "current.md")
               (insert "created after preparation\n"))
             (make-symbolic-link private (file-name-concat docs "private.md"))
             (let ((result (plist-get (niwa-resource-execute attempt) :result)))
               (should
-               (equal (string-join '("niwa://current.md"
-                                     "niwa://nested/a.md"
-                                     "niwa://z.md")
+               (equal (string-join '("niwa://docs/current.md"
+                                     "niwa://docs/nested/"
+                                     "niwa://docs/z.md")
                                    "\n")
                       result))
               (should-not (string-match-p (regexp-quote root) result))
               (should-not (string-match-p "niwa-resource\\.el" result))))
           (let ((parsed (niwa-resource-parse-address
-                         "niwa://nested/a.md")))
+                         "niwa://docs/nested/a.md")))
             (should (eq 'exact (plist-get parsed :locator-class)))
-            (should (equal '("nested" "a.md")
+            (should (equal '("docs" "nested" "a.md")
                            (plist-get parsed :components))))
           (should-error
-           (niwa-resource-prepare 'read "niwa://private.md" nil)
+           (niwa-resource-prepare 'read "niwa://docs/private.md" nil)
            :type 'niwa-resource-error)
-          (dolist (address '("niwa://ignored.txt"
-                             "niwa://missing.md"))
+          (dolist (address '("niwa://docs/ignored.txt"
+                             "niwa://docs/missing.md"))
             (should-error
              (niwa-resource-execute
               (niwa-resource-prepare 'read address nil)
@@ -695,12 +839,12 @@
              :type 'niwa-resource-unavailable))
           (should-error
            (niwa-resource-prepare 'apply-patch
-                                     "niwa://nested/a.md" nil)
+                                     "niwa://docs/nested/a.md" nil)
            :type 'niwa-resource-error)
           (delete-directory docs t)
           (should-error
            (niwa-resource-execute
-            (niwa-resource-prepare 'read "niwa://" nil))
+            (niwa-resource-prepare 'read "niwa://docs/" nil))
            :type 'niwa-resource-unavailable))
       (delete-directory root t))))
 

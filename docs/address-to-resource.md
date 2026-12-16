@@ -32,7 +32,8 @@ resource URI.
 | Workspace notes | `notes://`, `notes://UUID.md` | yes | yes | yes | no |
 | MCP resource | `mcp://`, `mcp://ENCODED-SERVER`, `mcp://ENCODED-SERVER/ENCODED-URI` | yes | no | no | no |
 | Shared item | `shared://`, `shared://ID[/PART]`, `shared://library[/NAME][/sheet.png]` | yes | no | text views | attached remote HTML files only |
-| Packaged documentation | `niwa://`, `niwa://RELATIVE-PATH` | yes | yes | yes | no |
+| Niwa catalogs | `niwa://` | yes | no | no | no |
+| Packaged documentation | `niwa://docs/`, `niwa://docs/RELATIVE-PATH` | yes | yes | yes | no |
 
 ## Prompt availability
 
@@ -138,8 +139,9 @@ The address forms have these identity rules:
 - `mcp://ENCODED-SERVER/ENCODED-URI` encodes the complete server name and
   native resource URI as separate components. Internal slashes, colons,
   fragments, percent signs, spaces, and Unicode are encoded.
-- `niwa://RELATIVE-PATH` names a packaged Markdown document relative to the
-  installed `docs/` root. Bare `niwa://` is a dynamic documentation listing.
+- `niwa://docs/RELATIVE-PATH` names a packaged Markdown document under the
+  installed `docs/` root. Directory addresses end in `/`. Percent-encode
+  literal wildcard characters in names; pass patterns to Glob, not in addresses.
 - `notes://UUID.md` names a note by its lowercase UUID in the session's
   workspace, not by its display number or a source-file path. It is a
   workspace-relative locator; bare `notes://` is dynamic discovery. There
@@ -581,11 +583,17 @@ or provider reason.
 
 ### `niwa://`
 
-`niwa://` is a read-only view of the Markdown files packaged under `docs/`.
-It is available without a session. Bare Read returns a sorted recursive listing
-of canonical documentation addresses; descendant Read, Glob, and Grep stay
-contained under the packaged documentation root and report logical addresses.
-Each operation observes the installed files at execution time.
+Read `niwa://` without a session to discover `niwa://docs/`. Read that directory
+to start at `niwa://docs/index.md`. Directory Read and completion list immediate
+children, not a recursive inventory. Read uses the usual line limits and offsets.
+Use Glob with `**/*.md` for recursive discovery and Grep for matching lines.
+Pass the returned address and line number to Read as `file_path` and `offset`.
+Search starts at `niwa://docs/` or a descendant, not the catalog directory.
+
+Each operation observes the installed files at execution time. A prepared
+directory cannot become a document or vice versa. The manuals under
+`niwa://docs/tools/` describe packaged behavior, not the caller's live tool
+contracts. Opening one does not install or run the tool.
 
 Grep on a documentation directory first selects filenames with the caller's
 glob and type filters, then searches only contained Markdown files. A positive

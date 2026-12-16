@@ -155,7 +155,7 @@
             (should (= (if (eq receipt 'compact) 1 0)
                        (niwa-engine-test--count-evidence "Plan mode remains active")))
             (when (eq receipt 'compact)
-              (should (string-search "niwa://plan-mode.md"
+              (should (string-search "niwa://docs/plan-mode.md"
                                      (niwa-engine-test--evidence))))
             (should-not (string-search "Context pressure is high" (niwa-engine-test--evidence)))))))))
 

@@ -127,7 +127,7 @@ actual approval boundary.
 The stable `memory-policy` owns relevance, authority, and freshness. The short
 `memory-save-policy` requires reading this manual before any memory mutation,
 including model-initiated saves. The manual owns format, routing, index updates,
-and forget semantics; Read retrieves it as `niwa://memory.md`.
+and forget semantics; Read retrieves it as `niwa://docs/memory.md`.
 
 Main and worker receive current configured roots and index contents as retained
 context updates. Changed or removed indexes replace earlier observations for

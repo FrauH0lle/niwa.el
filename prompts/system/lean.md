@@ -18,5 +18,5 @@ Additional tools may be available.
 </rules>
 
 <docs>
-niwa documentation (read only when the user asks about the harness itself or you need a tool's details): Read `niwa://`; tool manuals are under `niwa://tools/`.
+niwa documentation (read only when the user asks about the harness itself or you need a tool's details): Read `niwa://`; tool manuals are under `niwa://docs/tools/`.
 </docs>

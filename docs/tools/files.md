@@ -26,9 +26,12 @@ are not filesystem paths.
 | `memory://journal/` | Yes | Yes | Yes | Validated published workspace journal records |
 | `notes://[UUID.md]` | Yes | Yes | Yes | Read-only marked-code notes in the session's workspace |
 | `shared://` | Yes | No | Text views | Shared whiteboards and documents; a remote HTML artifact's files |
-| `niwa://` | Yes | Yes | Yes | Installed Markdown documentation |
+| `niwa://` | Yes | No | No | Niwa catalog discovery |
+| `niwa://docs/` and descendants | Yes | Yes | Yes | Installed Markdown documentation |
 | `mcp://` | Yes | No | No | Connected servers' advertised resources |
 
+Read `niwa://docs/` for the index and immediate entries, or Glob `**/*.md`
+there to list manuals recursively. Packaged manuals do not grant tool access.
 Bare `skill://` supports Read only; Glob and Grep require a selected package.
 Read a bare family address to list current entries, except memory uses
 `memory://root`. For memory descendants, use the returned
@@ -105,7 +108,7 @@ slashes, colons, fragments, percent signs, spaces, and Unicode. Reading
 directory or a network access grant.
 
 For lifecycle, containment, and full address semantics, consult
-`niwa://address-to-resource.md`.
+`niwa://docs/address-to-resource.md`.
 
 ## Selecting JSON from an agent result
 

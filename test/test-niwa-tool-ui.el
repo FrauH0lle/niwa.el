@@ -143,7 +143,7 @@
       (should (string-search "numeric suffixes" (plist-get task-arg :description)))
       (should (string-search "Use that returned path for follow-ups"
                              (niwa-tool-prompt tool)))
-      (should (string-search "niwa://agents.md" (niwa-tool-prompt tool)))
+      (should (string-search "niwa://docs/agents.md" (niwa-tool-prompt tool)))
       (should (string-search (plist-get task-arg :description) contract))
       (should (string-search (niwa-tool-prompt tool) contract))))
 

@@ -1167,7 +1167,7 @@ this collapses both shapes to the delivered text."
                     (niwa-reminders-stage-plan-mode next)
                     (let ((body (plist-get (car (plist-get (gptel-fsm-info next)
                                                           :niwa-reminder-entries)) :body)))
-                      (should (string-search "niwa://plan-mode.md" body))
+                      (should (string-search "niwa://docs/plan-mode.md" body))
                       (should-not (string-search "## Summary" body))))))
             (should-not entries)))
         (should (equal "Compacted conversation\n" (buffer-string)))))))
@@ -1213,7 +1213,7 @@ this collapses both shapes to the delivered text."
     (test-niwa-reminders--collect-and-commit (list reminder) 1 session)
     (should (niwa-reminders--should-fire-p reminder 2 session))
     (let ((reference (funcall (niwa-reminder-content reminder) session)))
-      (should (string-search "niwa://plan-mode.md" reference))
+      (should (string-search "niwa://docs/plan-mode.md" reference))
       (should (string-search "<proposed_plan>...</proposed_plan>" reference))
       (should-not (string-search "## Summary" reference))
       (should-not (string-search "\n" reference)))
@@ -1236,7 +1236,7 @@ this collapses both shapes to the delivered text."
       (should-not (niwa-reminder-last-fired reminder)))
     (test-niwa-reminders--collect-and-commit (list reminder) 0 niwa--agent-invocation)
     (let ((next (niwa-reminders--collect-from (list reminder) 1 niwa--agent-invocation)))
-      (should (string-search "niwa://plan-mode.md"
+      (should (string-search "niwa://docs/plan-mode.md"
                              (plist-get (car (plist-get next :entries)) :body)))
       (should-not (string-search "## Summary"
                                  (plist-get (car (plist-get next :entries)) :body))))))
