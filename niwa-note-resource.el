@@ -76,8 +76,9 @@
                  file (niwa-session-execution-target session) 'read)))
     (file-error nil)))
 
-(defun niwa-note-resource--document (entry session)
-  "Return ENTRY's text and current code for SESSION."
+(defun niwa-note-resource--document (entry session &optional sources)
+  "Return ENTRY's text and current code for SESSION.
+Record disclosed paths and whether they supplied code in SOURCES, if given."
   (let* ((workspace (niwa-session-workspace session))
          (file (plist-get entry :file))
          (denied (and file (not (niwa-note-resource--source-permitted-p file session))))
@@ -87,6 +88,9 @@
            ((not file) (list :code "Code unavailable: no source file."))
            (t (or (and (file-readable-p file) (niwa-note-resource--code entry))
                   (list :code "Code unavailable: source or anchor missing."))))))
+    (when (and sources file (not denied))
+      (puthash file (if (or (plist-get observation :line) (eq (gethash file sources) 'code))
+                        'code 'path) sources))
     (when (plist-get observation :line)
       (setq entry (plist-put (copy-sequence entry) :line (plist-get observation :line))))
     (concat (niwa-note-resource--header entry workspace denied) "\n" (plist-get observation :code))))
@@ -97,7 +101,12 @@
   (let ((workspace (niwa-session-workspace session))
         (niwa-note-resource--source-buffers (make-hash-table :test #'equal)))
     (unwind-protect
-        (let ((snapshot (niwa-instruction-store-snapshot workspace)))
+        (let ((snapshot
+               (condition-case nil
+                   (niwa-instruction-store-snapshot workspace)
+                 (niwa-instruction-store-unreadable
+                  (signal 'niwa-resource-unavailable
+                          '("Note store unreadable; ask the user to repair it or restore a backup with M-x niwa-load-instructions"))))))
           (let* ((entries
                   (append
                    (niwa-notes-open workspace snapshot)
@@ -120,12 +129,19 @@
                       '("Note not found; Read workspace://notes/ to discover notes")))
             (cond
              ((memq operation '(glob grep))
-              (list :resource-search-documents
-                    (mapcar (lambda (entry)
-                              (cons (plist-get entry :uuid)
-                                    (if (eq operation 'glob) ""
-                                      (niwa-note-resource--document entry session))))
-                            (if selected (list selected) entries))))
+              (let ((sources (make-hash-table :test #'equal)))
+                (list :resource-search-documents
+                      (mapcar (lambda (entry)
+                                (cons (plist-get entry :uuid)
+                                      (if (eq operation 'glob) ""
+                                        (niwa-note-resource--document entry session sources))))
+                              (if selected (list selected) entries))
+                      :resource-search-visible-p
+                      (lambda ()
+                        (and (eq workspace (niwa-session-workspace session))
+                             (cl-loop for file being the hash-keys of sources using (hash-values kind)
+                                      always (and (niwa-note-resource--source-permitted-p file session)
+                                                  (or (eq kind 'path) (file-readable-p file)))))))))
              (components (niwa-note-resource--document selected session))
              (t
               (if entries

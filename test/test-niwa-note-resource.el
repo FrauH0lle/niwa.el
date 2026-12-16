@@ -314,6 +314,57 @@
         (should (= 1 (length outcomes)))
         (should (eq 'cancelled (plist-get (car outcomes) :reason)))))))
 
+(niwa-deftest niwa-resource-workspace-note-delivery
+  (:quiet t :doc "Revoke access after Grep matches live code or a path without code")
+  (niwa-resource-notes-test--workspace
+    (with-current-buffer (overlay-buffer note)
+      (goto-char (overlay-start note))
+      (insert "unsaved note code"))
+    (with-temp-buffer
+      (setq-local niwa--session session)
+      (dolist (path (list address "workspace://notes/"))
+        (unless (equal path address)
+          (with-current-buffer (overlay-buffer note)
+            (delete-region (overlay-start note) (overlay-end note))))
+        (dolist (revoke '(nil t))
+          (let ((start (symbol-function 'niwa-execution-start-helper))
+                (pattern (if (equal path address) "unsaved note code" "source.el"))
+                pending outcome)
+            (cl-letf (((symbol-function 'niwa-execution-start-helper)
+                       (lambda (deliver &rest args)
+                         (apply start (lambda (value) (setq pending (lambda () (funcall deliver value)))) args))))
+              (niwa-pipeline-run-tool-outcome
+               (niwa-tool-ensure "Grep") (lambda (value) (setq outcome value))
+               (list :pattern pattern :path path :output_mode "content")))
+            (niwa-test--await 10 "Missing pending note matches" pending)
+            (should-not outcome)
+            (let ((niwa-protected-paths (list (cons file (if revoke 'inaccessible 'read-only)))))
+              (when revoke
+                (should-not (string-search pattern (niwa-resource-notes-test--call t "Read" :file_path address))))
+              (funcall pending))
+            (if revoke
+                (progn
+                  (should-not (string-search pattern (plist-get outcome :result)))
+                  (should (eq 'error (plist-get outcome :status))))
+              (should (eq 'success (plist-get outcome :status)))
+              (should (string-search pattern (plist-get outcome :result))))))))))
+
+(niwa-deftest niwa-resource-workspace-note-corrupt-store
+  (:quiet t :doc "Corrupt note stores report only the requested address and a repair action")
+  (niwa-resource-notes-test--workspace
+    (write-region "not an instruction store" nil (niwa-instruction-store-path workspace) nil 'silent)
+    (with-temp-buffer
+      (setq-local niwa--session session)
+      (dolist (path (list address "workspace://notes/"))
+        (dolist (message (list (niwa-resource-notes-test--call nil "Read" :file_path path)
+                               (niwa-resource-notes-test--call nil "Glob" :pattern "*" :path path)
+                               (niwa-resource-notes-test--call nil "Grep" :pattern "Review" :path path)))
+          (should (string-match-p (concat (regexp-quote path) "\\(?:[ )]\\|\\'\\)") message))
+          (should (string-search "unreadable" message))
+          (should (string-search "niwa-load-instructions" message))
+          (dolist (private (list root ".niwa" "instructions.eld"))
+            (should-not (string-search private message))))))))
+
 (niwa-deftest niwa-tool-fs-read/notes (:quiet t)
   ,test
   (test)
