@@ -705,6 +705,24 @@ end counts as visible, so the header offers no jump."
         (aref noted 9)
       t)))
 
+(defun niwa-composer-note-transcript-caret (window)
+  "Note whether transcript WINDOW's caret is at the end, for its dock's header.
+Run before redisplay.  A caret placed above the end reads instead of
+following, so the dock offers Back to bottom; refresh it on a change."
+  (when (window-live-p window)
+    (with-current-buffer (window-buffer window)
+      (let ((place (if (niwa-view--caret-at-end-p (window-point window)) 'end 'above)))
+        (unless (eq place (window-parameter window 'niwa-composer-caret-place))
+          (set-window-parameter window 'niwa-composer-caret-place place)
+          (when-let* ((dock (niwa-view-composer-window window)))
+            (with-current-buffer (window-buffer dock)
+              (force-mode-line-update))))))))
+
+(defun niwa-composer--transcript-caret-at-end-p (window)
+  "Return WINDOW's noted caret position from `niwa-composer-note-transcript-caret'.
+Before the first note the caret counts as at the end."
+  (not (eq (window-parameter window 'niwa-composer-caret-place) 'above)))
+
 (defun niwa-composer--top-line ()
   "Draw the separator and the buttons and counts for this window."
   (let* ((window (selected-window))
@@ -714,7 +732,11 @@ end counts as visible, so the header offers no jump."
                     button))
          (more (niwa-composer--hidden-label window))
          (transcript (niwa-view-transcript-window window))
-         (button (if (and transcript (not (niwa-composer--transcript-end-visible-p transcript)))
+         ;; A caret placed above the end reads and does not follow, so offer
+         ;; the jump that resumes following even while the end is in view.
+         (button (if (and transcript
+                          (or (not (niwa-composer--transcript-end-visible-p transcript))
+                              (not (niwa-composer--transcript-caret-at-end-p transcript))))
                      niwa-composer--bottom-button ""))
          (button-width (string-width button))
          (graphic (display-graphic-p))

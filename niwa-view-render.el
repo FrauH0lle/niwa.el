@@ -5052,7 +5052,8 @@ marker at the end of the inserted block."
   (ignore kind)
   (niwa-view--ensure-interactive-chat-view)
   ;; A new turn is output: windows showing the end follow it whatever their
-  ;; caret, and readers keep their viewport (ADR 0126).
+  ;; caret, which moves to the end so the reply follows too.  Readers keep
+  ;; their viewport (ADR 0126).
   (niwa-view--call-preserving-window-state
    (lambda ()
      (save-excursion
@@ -5129,7 +5130,7 @@ marker at the end of the inserted block."
            (niwa-view-pair-refresh-turn-rule)
            (setq niwa-view--user-pre-rendered t)
            (copy-marker (point) nil)))))
-   nil nil t))
+   nil nil 'always))
 
 
 (provide 'niwa-view-render)

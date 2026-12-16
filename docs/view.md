@@ -98,8 +98,9 @@ of the pair. When the whole draft fits, scrolling keeps its rail in view.
 At the cap it scrolls with the caret and shows `↑ N more` when draft lines are
 hidden above. When the rail scrolls offscreen, its pending-action count appears
 in the header; click it or press `C-c C-j` to visit the next pending card. The top rule (`─` in a
-terminal) offers `↓ Back to bottom` only while the paired transcript is off
-its end. The composer displays its normal Emacs mode line below the draft;
+terminal) offers `↓ Back to bottom` while the paired transcript is off its
+end or its caret is above the end, that is, whenever it is not following
+output. The composer displays its normal Emacs mode line below the draft;
 the paired transcript has no mode line of its own.
 
 The transcript is an ordinary window: display rules and popups may reuse it,
@@ -1141,10 +1142,14 @@ longer history lines and grows the character tail. Interaction-card visits repai
 only new blank pixels created below the buffer, retaining their prior blank area.
 Status-row visits do not fill new blank space: collapsing details keeps the
 visited row still.
-During output, each transcript window that showed the buffer end follows it
-if new text no longer fits. This includes an expanded tool row growing in place
-without a new turn. Scrolling away keeps the reading start; scrolling
-back to the end resumes following. A visible, surviving row visit takes
+During output, each transcript window that showed the buffer end, with its
+caret at the end, follows it if new text no longer fits. This includes an
+expanded tool row growing in place without a new turn. A caret placed in the
+transcript marks a reader: the view stays still even while the end is in view.
+Scrolling away keeps the reading start. Moving the caret to the end (`M->` or
+Back to bottom) resumes following. A new turn, including an agent transcript's
+next turn, follows from any caret in a window showing the end and moves the
+caret there. A visible, surviving status or interaction row visit takes
 priority over this rule. Status-only and card-only writes do not follow output.
 Surviving history readers keep their viewport through both growth and shrinkage
 below them. So do other windows whose start survives, including one following

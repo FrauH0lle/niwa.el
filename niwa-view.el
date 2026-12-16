@@ -151,6 +151,8 @@
                   "niwa-view-composer" (transcript start))
 (declare-function niwa-composer-note-transcript-end
                   "niwa-view-composer" (window))
+(declare-function niwa-composer-note-transcript-caret
+                  "niwa-view-composer" (window))
 (declare-function niwa-view-pair-toggle-focus "niwa-view-pair" ())
 (declare-function niwa-view-transcript-window "niwa-view-pair" (&optional window))
 (declare-function niwa-view--install-dnd "niwa-view-input-files" ())
@@ -772,6 +774,7 @@ and request progress row.  An editable view owns a separate composer buffer.
             #'niwa-composer-refresh-transcript-position nil t)
   ;; The dock's header reads this answer; it must not measure itself.
   (add-hook 'pre-redisplay-functions #'niwa-composer-note-transcript-end nil t)
+  (add-hook 'pre-redisplay-functions #'niwa-composer-note-transcript-caret nil t)
   ;; Keep pixel scrolling a forced redisplay start would drop under the caret.
   (add-hook 'pre-redisplay-functions #'niwa-view--note-redisplay-vscroll nil t)
   ;; The pinned prompt header reads this answer; it must not measure itself.

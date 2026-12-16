@@ -288,7 +288,20 @@
         (should (niwa-view-transcript-end-visible-p transcript))
         (should-not (string-search "Back to bottom" (niwa-view-composer-graphical--header dock)))
         (should (eq (selected-window) dock))
-        (should (= (point) caret))))))
+        (should (= (point) caret))
+        ;; With the end in view, a caret placed above it reads, not follows:
+        ;; the button offers the way back.
+        (set-window-point transcript
+                          (with-current-buffer view-buf
+                            (save-excursion (goto-char (point-max))
+                                            (search-backward "Earlier line 178."))))
+        (niwa-view-composer-graphical--settle)
+        (should (niwa-view-transcript-end-visible-p transcript))
+        (should (string-search "Back to bottom" (niwa-view-composer-graphical--header dock)))
+        (niwa-composer-back-to-bottom (list 'mouse-1 (posn-at-point (point) dock)))
+        (niwa-view-composer-graphical--settle)
+        (should (= (window-point transcript) (with-current-buffer view-buf (point-max))))
+        (should-not (string-search "Back to bottom" (niwa-view-composer-graphical--header dock)))))))
 
 (defun niwa-view-composer-graphical--back-to-bottom-then-stream
     (data-buf view-buf scroll parts &optional before)
@@ -429,19 +442,16 @@ end stays visible after the turn starts and after each part."
       (backward-char 4)
       (niwa-view-composer-graphical--keys "C-x 3" 'split-window-right)
       (let* ((live (niwa-view-transcript-window dock))
-             (reader (car (remq live (get-buffer-window-list view-buf))))
-             (caret (with-current-buffer view-buf
-                      (goto-char (point-max))
-                      (search-backward "Earlier line 178."))))
+             (reader (car (remq live (get-buffer-window-list view-buf)))))
         (with-current-buffer view-buf
           (goto-char (point-min))
           (search-forward "Earlier line 30.")
           (set-window-start reader (line-beginning-position))
           (set-window-point reader (search-forward "Earlier line 35.")))
+        ;; Only a caret at the end follows; one placed above it reads.
         (niwa-view-transcript-show-end live)
-        (set-window-point live caret)
+        (set-window-point live (with-current-buffer view-buf (point-max)))
         (niwa-view-composer-graphical--settle)
-        (should (pos-visible-in-window-p caret live))
         (should (niwa-view-transcript-end-visible-p live))
         (should-not (niwa-view-transcript-end-visible-p reader))
         (let ((live-start (window-start live))
@@ -461,7 +471,7 @@ end stays visible after the turn starts and after each part."
               (should (search-backward "Building 12" nil t))))
           (should (niwa-view-transcript-end-visible-p live))
           (should (> (window-start live) live-start))
-          (should (= (window-point live) caret))
+          (should (= (window-point live) (with-current-buffer view-buf (point-max))))
           (should (= (window-start reader) start))
           (should (= (window-point reader) reader-point))
           (should (eq (selected-window) dock))

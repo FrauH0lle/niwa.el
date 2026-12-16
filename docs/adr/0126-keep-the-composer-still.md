@@ -6,10 +6,15 @@ Status: accepted
 
 The transcript and [docked composer](0136-dock-the-composer-in-its-own-buffer.md)
 are separate buffers. Each transcript window follows streamed output if it
-showed the buffer end before the write; the composer's focus or caret does not
-decide. Scrolling away stops following in that window. Scrolling back or using
-Back to bottom resumes it without a sticky follow flag. An output write leaves
-the viewport alone if the new end
+showed the buffer end before the write and its own caret was at the end; the
+composer's focus or caret does not decide. A transcript caret placed above the
+end is a reader, and that window stays still. Scrolling away also stops
+following. Moving the caret to the end, by `M->` or Back to bottom, resumes it
+without a sticky follow flag; the dock offers Back to bottom whenever a window
+is not following. A new turn, from a send or an agent transcript's next turn,
+follows whatever the transcript caret and moves it to the end, so its reply
+follows too. An output write
+leaves the viewport alone if the new end
 still fits. If not, it brings the last page into view without selecting the
 transcript or disturbing the dock's draft.
 
@@ -29,7 +34,9 @@ left by the write.
 | --- | --- |
 | Visible, surviving status visit | Keep the row on its screen row even when its details shrink. |
 | Visible, surviving interaction visit | Keep the row, then fill only newly exposed blank space below the buffer. Existing blank space stays. |
-| Output write with the buffer end visible and no surviving visit | Keep the new end visible. Keep the caret if it remains visible on the new page. |
+| Output write with the buffer end and the caret at the end visible, and no surviving visit | Keep the new end visible. |
+| New turn with the buffer end visible and no surviving visit | Keep the new end visible and move the caret there. |
+| Output write with the caret placed above the end | Keep the viewport and caret, even with the end in view. |
 | Logical start removed or truncated | Fill the last page if the restored start is later than it, regardless of the new character tail. |
 | History reader with a surviving start | Keep the logical reading viewport through changes below it. |
 | Other surviving starts | Keep the start, even when text below it shrank. |
@@ -121,6 +128,14 @@ finished expansion keeps its displayed height, not just its logical line count.
 
 ## Decision history
 
+- **A placed caret reads, not follows (2026-12-16).** A live log caught a
+  view scrolling one line per streamed chunk while the user's caret stayed
+  on the thinking text being read, about 1,000 characters above the end.
+  The window showed the end, so it followed. The user chose to follow only a
+  caret at the end, like compilation and shell buffers. Wheel scrolling back
+  down no longer resumes following by itself; `M->` or Back to bottom does.
+  A new turn still follows and moves the caret to the end, so a reply sent
+  from the dock is watched without visiting the transcript.
 - **Separate draft buffer (2026-11-20).** With the inline draft, inserting
   a status row could recenter the draft by thirteen terminal rows. Composer
   anchoring kept that caret on its screen row, but draft deletion, folded

@@ -737,11 +737,23 @@ WINDOW defaults to the selected window, but need not be selected."
         (should (pos-visible-in-window-p (point-max) transcript))
         (should-not (= (point-max) (window-point transcript)))
         (should-not (pos-visible-in-window-p (point-max) reader))
+        ;; A caret placed in the transcript reads there, even with the end in view.
+        (let ((start (window-start transcript))
+              (point (window-point transcript)))
+          (niwa-view-user-state-test--add-chunk data-buf chunk)
+          (niwa-view--render-stream-update data-buf)
+          (redisplay t)
+          (should (string-search "End of this chunk." (buffer-string)))
+          (should (= start (window-start transcript)))
+          (should (= point (window-point transcript))))
+        ;; With the caret at the end, the window follows.
+        (niwa-view-transcript-show-end transcript)
+        (set-window-point transcript (point-max))
+        (redisplay t)
         (let ((start (window-start transcript)))
           (niwa-view-user-state-test--preserves (cons transcript reader)
             (niwa-view-user-state-test--add-chunk data-buf chunk)
             (niwa-view--render-stream-update data-buf))
-          (should (string-search "End of this chunk." (buffer-string)))
           (should (> (window-start transcript) start)))
         (should (pos-visible-in-window-p (point-max) transcript))
         (should-not (pos-visible-in-window-p (point-max) reader))
@@ -756,7 +768,9 @@ WINDOW defaults to the selected window, but need not be selected."
           (redisplay t)
           (should (= start (window-start transcript)))
           (should (= point (window-point transcript))))
+        ;; Back to bottom shows the end and puts the caret there.
         (niwa-view-transcript-show-end transcript)
+        (set-window-point transcript (point-max))
         (redisplay t)
         (should (pos-visible-in-window-p (point-max) transcript))
         (niwa-view-user-state-test--preserves (cons transcript reader)
@@ -801,8 +815,100 @@ WINDOW defaults to the selected window, but need not be selected."
             (search-forward "Tool detail\n")
             (delete-region start (point))))
         (niwa-view--render-stream-update data-buf)
-        (should followed)
+        ;; The caret was placed in the transcript, so its window does not
+        ;; follow even after the row it visited is gone.
+        (should-not followed)
         (should-not (string-search "Read: last.el" (buffer-string)))))))
+
+(niwa-deftest niwa-view-user-state/follow-needs-caret-at-end
+  (:doc "Streamed output follows only a caret at the end; a new turn moves it there.")
+  (niwa-view-user-state-test--with-view
+    (niwa-view-test--insert-data data-buf "Continue.\n" nil)
+    (niwa-view--full-rerender)
+    (niwa-view-user-state-test--begin-turn data-buf)
+    (let ((window (selected-window))
+          (visible (symbol-function 'pos-visible-in-window-p))
+          followed)
+      (goto-char (point-min))
+      (search-forward "Streaming response begins.")
+      (set-window-point window (point))
+      (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                 (lambda (&optional pos win partial)
+                   (or (and (eq win window)
+                            (eql pos (with-current-buffer (window-buffer win) (point-max))))
+                       (funcall visible pos win partial))))
+                ((symbol-function 'niwa-view-transcript-show-end)
+                 (lambda (win) (when (eq win window) (setq followed t)))))
+        ;; The end is in view, but the caret reads the reply.
+        (let ((point (window-point window)))
+          (niwa-view-user-state-test--add-chunk data-buf "\n\nA reader's chunk.")
+          (niwa-view--render-stream-update data-buf)
+          (should-not followed)
+          (should (= point (window-point window))))
+        ;; At the end, the same write follows.
+        (set-window-point window (point-max))
+        (niwa-view-user-state-test--add-chunk data-buf "\n\nA follower's chunk.")
+        (niwa-view--render-stream-update data-buf)
+        (should followed)
+        (should (= (point-max) (window-point window)))
+        ;; A new turn follows from a reading caret and moves it to the end.
+        (setq followed nil)
+        (goto-char (point-min))
+        (search-forward "Continue.")
+        (set-window-point window (point))
+        (niwa-view--insert-user-message "Next prompt")
+        (should followed)
+        (should (= (point-max) (window-point window)))))))
+
+(niwa-deftest niwa-view-user-state/new-turn-follows-from-tool-row
+  (:doc "A new turn follows from a caret on a visible tool row and moves it to the end.")
+  (niwa-view-user-state-test--with-view
+    (niwa-view-user-state-test--begin-turn data-buf)
+    (niwa-view-test--insert-data
+     data-buf "(:name \"Read\" :args (:file_path \"last.el\"))\n\nTool detail\n"
+     '(tool . "last-tool"))
+    (niwa-view--render-stream-update data-buf)
+    (goto-char (point-min))
+    (search-forward "Read: last.el")
+    (beginning-of-line)
+    (let ((window (selected-window))
+          (position (point))
+          (visible (symbol-function 'pos-visible-in-window-p))
+          followed)
+      (should (eq (get-text-property position 'niwa-view-type) 'tool-summary))
+      (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                 (lambda (&optional pos win partial)
+                   (or (and (eq win window) (memq pos (list position (point-max))))
+                       (funcall visible pos win partial))))
+                ((symbol-function 'niwa-view-transcript-show-end)
+                 (lambda (win) (when (eq win window) (setq followed t)))))
+        (niwa-view--insert-user-message "Next prompt")
+        (should followed)
+        (should (= (point-max) (window-point window)))))))
+
+(niwa-deftest niwa-view-user-state/follow-new-turn-hands-caret-to-end
+  (:doc "A turn without a send echo moves only a caret whose window shows the end.")
+  (niwa-view-user-state-test--with-view
+    (niwa-view-test--insert-data data-buf "Continue.\n" nil)
+    (niwa-view--full-rerender)
+    (let ((window (selected-window))
+          (visible (symbol-function 'pos-visible-in-window-p))
+          (end-visible t))
+      (goto-char (point-min))
+      (search-forward "Continue.")
+      (set-window-point window (point))
+      (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                 (lambda (&optional pos win partial)
+                   (if (and (eq win window) (eql pos (point-max)))
+                       end-visible
+                     (funcall visible pos win partial)))))
+        (setq end-visible nil)
+        (let ((point (window-point window)))
+          (niwa-view-viewport-follow-new-turn)
+          (should (= point (window-point window))))
+        (setq end-visible t)
+        (niwa-view-viewport-follow-new-turn)
+        (should (= (point-max) (window-point window)))))))
 
 (niwa-deftest niwa-view-user-state/live-reader ()
   ;; The graphical runner repeats every transition after a real wheel event
@@ -834,7 +940,8 @@ WINDOW defaults to the selected window, but need not be selected."
 	    (niwa-view-user-state-test--wheel 'wheel-up reader))
 	  (should (= position (window-point reader))))
         (unless noninteractive
-          ;; A caret in the live paragraph is a reader only when EOF is hidden.
+          ;; A placed caret reads regardless; hiding EOF also keeps these cases
+          ;; clear of output following.
           (when (pos-visible-in-window-p (point-max) reader)
             (with-selected-window reader (recenter -1))
             (redisplay t))

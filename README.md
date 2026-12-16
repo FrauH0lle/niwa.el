@@ -747,8 +747,8 @@ The **composer** is a separate draft buffer docked below the transcript, in
 both graphical and terminal Emacs. Press `C-c C-SPC` to switch between them,
 or use normal `C-x o` window cycling. From the composer, `C-M-v` and `C-M-S-v`
 page the transcript without leaving the draft. The transcript follows output
-only while you are at its end; scroll down or click **↓ Back to bottom** to
-resume following.
+only while its caret is at the end; press `M->` there or click
+**↓ Back to bottom** to resume following. Sending a prompt follows its reply.
 
 The mode, activity and pending-action rail sits above the draft. Press `C-c C-j`
 to visit a pending card in the transcript, or `C-c RET` to send the draft.

@@ -195,6 +195,7 @@
                   "niwa-view-viewport" (thunk &optional region follow-output))
 (declare-function niwa-view-transcript-tail "niwa-view-viewport" ())
 (declare-function niwa-view-transcript-tail-marker "niwa-view-viewport" ())
+(declare-function niwa-view-viewport-follow-new-turn "niwa-view-viewport" ())
 
 
 ;;
@@ -731,6 +732,9 @@ Also kill retained conversation data when KILL-RETAINED is non-nil."
                             (copy-sequence niwa-view--agent-transcript-info)
                             :live-buffer t))
                      (niwa-view-render--full-now)
+                     ;; Without a send echo, hand the caret to the end here so a
+                     ;; window showing the end follows the agent's new turn.
+                     (niwa-view-viewport-follow-new-turn)
                      (niwa-view--agent-transcript-start-streaming)
                      (force-mode-line-update t))
                  (error

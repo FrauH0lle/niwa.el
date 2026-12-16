@@ -389,19 +389,21 @@ last row separately because an empty EOF has no text pixel size."
 
 (defun niwa-view-viewport-capture (follow-output)
   "Capture viewport policy before a write to the current transcript.
-With FOLLOW-OUTPUT, remember windows showing the end.  Return an opaque
-snapshot for `niwa-view-viewport-apply'."
+With FOLLOW-OUTPUT, remember windows showing the end whose caret is at
+the end too; a caret placed in the transcript is a reader.  FOLLOW-OUTPUT
+`always' ignores the caret and moves it to the end, for a new turn.
+Return an opaque snapshot for `niwa-view-viewport-apply'."
   (when-let* ((windows (niwa-view--windows 'geometry)))
     (let (placements)
       (dolist (window windows)
         (let* ((point (window-point window))
                (visit (niwa-view-zone-visit-anchor point))
                (y (and visit (niwa-view--position-screen-y point window)))
-               (following (and follow-output (pos-visible-in-window-p (point-max) window)
-                               (if (and (memq (get-text-property point 'niwa-view-type)
-                                              '(tool-summary tool-child))
-                                        (pos-visible-in-window-p point window t))
-                                   'tool t))))
+               (following (and follow-output
+                               (or (eq follow-output 'always)
+                                   (niwa-view--caret-at-end-p point))
+                               (pos-visible-in-window-p (point-max) window)
+                               (if (eq follow-output 'always) 'caret t))))
           (when (or y following)
             (push (list window (and y visit) y
                         (and y (eq (car visit) 'interaction)
@@ -410,14 +412,29 @@ snapshot for `niwa-view-viewport-apply'."
                   placements))))
       (list windows placements))))
 
+(defun niwa-view--caret-at-end-p (point)
+  "Return non-nil if POINT follows all transcript text.
+That is the buffer end or the zones after the history."
+  (or (= point (point-max))
+      (when-let* ((status (and (markerp niwa-view--status-marker)
+                               (marker-position niwa-view--status-marker))))
+        (>= point status))))
+
+(defun niwa-view-viewport-follow-new-turn ()
+  "Hand the caret to the end in windows showing the current transcript's end.
+A new turn's output then follows there, whatever the caret was reading.
+For a turn that starts without `niwa-view--insert-user-message'."
+  (dolist (window (niwa-view--windows 'geometry))
+    (when (pos-visible-in-window-p (point-max) window)
+      (set-window-point window (point-max)))))
+
 (defun niwa-view-viewport-apply (snapshot resolved)
   "Restore the captured viewport SNAPSHOT using RESOLVED window starts.
-Each entry is (WINDOW START :lost-p LOST [NO-FOLLOW]).  NO-FOLLOW means
-an anchored tool row survived; it cancels tool-row following only."
+Each entry is (WINDOW START :lost-p LOST)."
   (pcase-let ((`(,_windows ,placements) snapshot)
               (lost nil) (placed nil))
     (dolist (entry resolved)
-      (pcase-let ((`(,window ,start :lost-p ,lost-p . ,rest) entry))
+      (pcase-let ((`(,window ,start :lost-p ,lost-p) entry))
         (when (and (window-live-p window) (eq (window-buffer window) (current-buffer)))
           (when lost-p (push window lost))
           (let* ((placement (assq window placements))
@@ -435,8 +452,11 @@ an anchored tool row survived; it cancels tool-row following only."
               ;; Check end visibility from the restored start, not the raw marker.
               (when (and start (<= start (point-max)))
                 (set-window-start window start t))
-              (when (and following (not (and (eq following 'tool) (car rest))))
+              (when following
                 (niwa-view-transcript-show-end window)
+                ;; A new turn hands the caret to the end, so its output follows.
+                (when (eq following 'caret)
+                  (set-window-point window (point-max)))
                 (push window placed)))))))
     (niwa-view--clamp-window-starts (seq-remove (lambda (window) (memq window placed)) lost))
     (niwa-view--keep-native-vscroll)))
@@ -445,8 +465,10 @@ an anchored tool row survived; it cancels tool-row following only."
     (thunk &optional positions-preserved region follow-output)
   "Call THUNK while preserving each displayed window's browsing state.
 Preserves those values for every window displaying the current buffer.
-With FOLLOW-OUTPUT, windows showing the end continue to show it unless
-they have a surviving visit to a visible tool row or managed row.
+With FOLLOW-OUTPUT, windows showing the end with their caret there
+continue to show it unless they have a surviving visit to a visible tool
+row or managed row.  FOLLOW-OUTPUT `always' disregards the caret and
+moves it to the end, as for a new turn.
 Other windows retain their reading viewport.
 
 Used to wrap delete-and-re-render operations so the user's scroll
@@ -509,10 +531,7 @@ POSITIONS-PRESERVED, REGION and FOLLOW-OUTPUT are as in
                           (set-window-point window (if (= wp old-end) (point-max)
                                                      (min (point-max) (or point wp))))
                           (when (eq window selected) (goto-char (window-point window)))
-                          (push (list window (or start ws) :lost-p (and ws-anchor (not start))
-                                      (and follow-output point
-                                           (memq (get-text-property point 'niwa-view-type)
-                                                 '(tool-summary tool-child))))
+                          (push (list window (or start ws) :lost-p (and ws-anchor (not start)))
                                 resolved))))))
                 (when (and (not positions-preserved) old-mark)
                   (set-marker (mark-marker)
@@ -591,7 +610,9 @@ This is the entry every asynchronous view writer uses: timers, process
 output, stream chunks, deferred and batched renders.  Around THUNK it keeps
 transcript point and mark, and each window's reading or visited-row
 viewport.  A lost start fills the last page.  With FOLLOW-OUTPUT, a window
-already showing the end keeps it visible, unless a row visit survives.
+already showing the end with its caret there keeps it visible, unless a
+row visit survives.  FOLLOW-OUTPUT `always' is for a new turn: such a
+window follows whatever its caret, which moves to the end.
 The separate composer is outside this write.
 
 REGION, a cons (START . END), promises that THUNK replaces only that text.
