@@ -9,9 +9,11 @@
 
 ;;; Code:
 
+(require 'niwa-agent-control)
 (require 'niwa-pending-inputs)
 (require 'niwa-publication-review)
 (require 'niwa-tool-stage-pr)
+(require 'niwa-tools)
 (require 'niwa-workspace-inbox-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-workspace-inbox-test-support"))
@@ -26,16 +28,35 @@
   (:quiet t)
   (niwa-inbox-test--with-workspace
     (let* ((root (file-name-as-directory (niwa-workspace-root workspace)))
-           wakes
+           wakes wake-ids
            (adapter (make-niwa-pub-test-adapter :workspace workspace :mode 'sent)))
-      (cl-labels ((event (thread id)
+      (cl-labels ((waking-events (session)
+                    (cl-loop for mail in (niwa-agent-control-context-mailbox session)
+                             when (plist-get mail :wake)
+                             collect (plist-get (plist-get mail :meta) :event-id)))
+                  (event (thread id &optional leave-unread)
                     (niwa-workspace-inbox-submit
                      workspace connection
                      `(:thread-id ,thread :event-id ,id
                        :facts (:author "alice" :body ,id
                                ,@(when (equal thread "pr:2") '(:review_thread "pr:2")))) #'ignore)
-                    (niwa-test--await 5 (format "%s never reached a task" id)
-                      (plist-get (niwa-workspace-inbox-find-receipt workspace connection id) :recipient)))
+                    (niwa-test--await 5 (format "%s never woke its task" id)
+                      (equal (list id) (car wake-ids)))
+                    (should (equal (niwa-workspace-inbox-route workspace connection thread) (car wakes)))
+                    (should (equal (car wakes) (plist-get (niwa-workspace-inbox-find-receipt workspace connection id)
+                                                         :recipient)))
+                    ;; An unclaimed predecessor fences later wakes on its thread.
+                    (unless leave-unread
+                      (with-current-buffer (task-buffer thread)
+                        (let* ((data (list :messages []))
+                               (info (list :buffer (current-buffer) :position (point-max-marker)
+                                           :data data :backend gptel-backend :model gptel-model)))
+                          (niwa-tools--handle-message-inject (gptel-make-fsm :info info))
+                          (should (cl-some (lambda (item)
+                                             (string-search (format "event_ref: %s]" id)
+                                                            (plist-get item :content)))
+                                           (or (plist-get data :input) (plist-get data :messages))))
+                          (should-not (waking-events niwa--session))))))
                   (task-buffer (thread)
                     (niwa-session-control-transfer-root-buffer-for-id
                      (niwa-workspace-inbox-route workspace connection thread))))
@@ -46,7 +67,9 @@
                                 :inbox (:start_rules ((:name "alice" :when (:author "alice"))))))
         (niwa-workspace-outbox-register-adapter workspace connection adapter)
         (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event)
-                   (lambda (session &rest _) (push (niwa-session-session-id session) wakes))))
+                   (lambda (session &rest _)
+                     (push (niwa-session-session-id session) wakes)
+                     (push (waking-events session) wake-ids))))
           (event "issue:7" "start")
           (event "issue:9" "other")
           (let* ((buffer (task-buffer "issue:7"))
@@ -90,16 +113,23 @@
                    (other-dir (buffer-local-value 'default-directory (task-buffer "issue:9")))
                    (other-head (niwa-pub-test--git other-dir "rev-parse" "HEAD"))
                    (other-branch (niwa-pub-test--git other-dir "branch" "--show-current")))
-              (setq wakes nil)
-              (dolist (next '(("pr:2" "review-2") ("issue:9" "other-2") ("pr:2" "review-3")))
-                (event (car next) (cadr next)))
+              (should (equal '(("start") ("other") ("review")) (reverse wake-ids)))
+              (setq wakes nil wake-ids nil)
+              (event "pr:2" "review-2")
+              (event "issue:9" "other-2" 'leave-unread)
+              (event "pr:2" "review-3")
               (should (equal (list task other task) (reverse wakes)))
+              (should (equal '(("review-2") ("other-2") ("review-3")) (reverse wake-ids)))
               ;; While a turn on the review task is open, a further review waits for it: the task
               ;; is not offered a second turn, and the unrelated task is not held up either.
-              (let ((session (buffer-local-value 'niwa--session buffer)))
+              (let ((session (buffer-local-value 'niwa--session buffer))
+                    (other-session (buffer-local-value 'niwa--session (task-buffer "issue:9"))))
                 (with-current-buffer buffer
                   (setq-local niwa--current-request (niwa-request--create :session session :id "open-turn")))
-                (event "pr:2" "review-4")
+                (event "pr:2" "review-4" 'leave-unread)
+                (should (= 4 (length wakes)))
+                (should (equal '("review-4") (waking-events session)))
+                (should (equal '("other-2") (waking-events other-session)))
                 (should (equal task (plist-get (niwa-workspace-inbox-find-receipt workspace connection "review-4")
                                                :recipient)))
                 (should-not (niwa-pending-inputs--idle-work buffer))
