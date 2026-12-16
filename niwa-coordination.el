@@ -1329,7 +1329,7 @@ Return `:unknown' when the record cannot be read."
                (hit (and key (equal key (car niwa-coordination--ids-memo)))))
           (if hit
               (cdr niwa-coordination--ids-memo)
-            (let* ((store (niwa-coordination--read workspace))
+            (let* ((store (niwa-coordination-snapshot workspace))
                    (navigation
                     (cons (plist-get store :chat-id)
                           (delq nil (append (plist-get store :tasks)

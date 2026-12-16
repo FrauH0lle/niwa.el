@@ -10,6 +10,11 @@ with `(niwa-call-tool "Read" :file_path "README.md")`. Those calls use the
 ordinary tool pipeline and retain child rows. Arbitrary Lisp is not mediated
 by tool hooks. Historical ToolCall rows remain readable but cannot execute.
 
+`tools://` describes the receiving caller's native and live Eval routes from
+the existing rosters, without loading schemas. This keeps contracts reachable
+through Read even in presets without ToolSearch. A contract is not a grant:
+each bridge child must still be callable at dispatch.
+
 The closed interpreter and its checkpoints were useful when Niwa treated
 code composition as a separate confinement boundary. Now that admitted work
 runs with the process's authority, they duplicate Lisp, add a second tool
@@ -17,3 +22,10 @@ language, and maintain a second recovery path. As in
 [Pi codemode](https://docs.pi.dev/latest/codemode), a language sequences tool
 operations without turning those operations into reversible computations.
 Niwa uses Emacs Lisp rather than Pi's JavaScript or Pi's sandbox model.
+
+## Decision history
+
+The bridge originally checked membership against the roster captured when
+Eval began. A previous child could withdraw a tool and a later child could
+still call it. Retain the admission check and recheck current membership on
+the main thread before passing each child to the ordinary pipeline.

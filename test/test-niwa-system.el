@@ -347,7 +347,8 @@
       (cl-letf (((symbol-function 'mcp-hub-get-servers)
                  (lambda () nil)))
         (let ((roster (niwa-system--resource-roster context)))
-          (dolist (scheme '("sessions://current/work/" "sessions://current/executions/output/" "memory://" "workspace://" "sessions://"))
+          (dolist (scheme '("sessions://current/work/" "sessions://current/executions/output/" "memory://"
+                            "workspace://" "sessions://" "tools://"))
             (should (string-match-p (regexp-quote scheme) roster)))
           (should (string-match-p "workspace://work/" roster))
           (should (string-match-p "niwa://" roster))

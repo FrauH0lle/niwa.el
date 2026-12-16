@@ -372,12 +372,14 @@ HISTORY is a session transcript prefix when completing conversations."
      ((string-prefix-p "info://" token)
       (niwa-resource-capf--result start end (niwa-resource-info-completions token)))
      ((string-match
-       "\\`\\(skill\\|history\\|memory\\|mcp\\|shared\\|niwa\\|workspace\\|sessions\\)://\\(.*\\)\\'"
+       "\\`\\(skill\\|history\\|memory\\|mcp\\|shared\\|niwa\\|workspace\\|sessions\\|tools\\)://\\(.*\\)\\'"
        token)
       (let* ((scheme (intern (match-string 1 token)))
              (tail (match-string 2 token))
              (metadata (niwa-resource-completion-metadata
-                        (list :session session) scheme)))
+                        (list :session session :buffer (or (bound-and-true-p niwa--data-buffer)
+                                                           (current-buffer)))
+                        scheme)))
         (setq entries
               (pcase scheme
                 ('niwa (niwa-resource-capf--niwa token metadata))
@@ -431,6 +433,8 @@ HISTORY is a session transcript prefix when completing conversations."
                                                 when (string-prefix-p token link)
                                                 collect (cons link " [session]"))
                                        (niwa-resource-capf--agents token metadata)) 100))))
+                ('tools (seq-filter (lambda (entry) (string-prefix-p token (car entry)))
+                                    (plist-get metadata :tools)))
                 ('skill (niwa-resource-capf--skills tail metadata))
                 ('history
                  (when (and (plist-get metadata :saved-history-p) (string-prefix-p tail "saved"))

@@ -508,7 +508,8 @@ new-path`. Manual: niwa://docs/tools/applypatch.md."
 where `(niwa-call-tool \"NAME\" :ARG VALUE ...)` calls niwa's other tools and \
 returns their Lisp values, so one form can run several calls and keep only \
 what you need; `(niwa-call-tool \"Read\" :file_path \"niwa://docs/tools/execution.md\")` \
-reads a manual. Pass arrays as vectors, objects as keyword plists and booleans \
+reads a manual. Read `tools://` for current callable contracts. \
+Pass arrays as vectors, objects as keyword plists and booleans \
 as t or :json-false; a failed call signals `niwa-tool-error`. `batch` runs a \
 separate `emacs -Q --batch` process. Lisp runs unsandboxed with Emacs's \
 authority; do not use Eval to work around a tool denial. Manual: \

@@ -65,7 +65,22 @@ caller's access before delivery.  A failed check withholds the snapshot."
               (niwa-tool-fs-search--resource-dispatching t)
               (niwa-tool-fs-search--resource-address address)
               (niwa-tool-fs-search--teardown cleanup)
-              (native (copy-sequence args)))
+              (native (copy-sequence args))
+              (maps (plist-get descriptor :resource-search-maps)))
+          ;; A callable name is one opaque component.  Find and Find/Sub can
+          ;; coexist; use a byte forbidden in names for the slash in both slots.
+          (when (eq (plist-get descriptor :scheme) 'tools)
+            (setq documents
+                  (cl-loop for (name . text) in documents
+                           for key = (concat "catalog/" (string-replace "/" "\037" name))
+                           for link = (concat address (niwa-resource-encode-component name))
+                           do (push (cons key (niwa-resource-text-document link text)) maps)
+                           collect (cons key text))
+                  maps (nreverse maps))
+            (when-let* ((pattern (niwa-tool-string-arg native :glob)))
+              (when (or (file-name-absolute-p pattern) (member ".." (split-string pattern "/")))
+                (error "Use a relative tool pattern without parent traversal"))
+              (plist-put native :glob (string-replace "/" "\037" (string-remove-prefix "**/" pattern)))))
           (dolist (document documents)
             (unless (and (stringp (car document))
                          (not (file-name-absolute-p (car document)))
@@ -84,7 +99,7 @@ caller's access before delivery.  A failed check withholds the snapshot."
                                  :address (or (plist-get descriptor :resource-search-base)
                                               (file-name-directory address)))))
           (plist-put native :resource-address address)
-          (plist-put native :resource-search-maps (plist-get descriptor :resource-search-maps))
+          (plist-put native :resource-search-maps maps)
           (when-let* ((warning (plist-get descriptor :resource-search-warning)))
             (plist-put native :resource-search-warning (concat warning "\n")))
           (setq cancel
@@ -807,7 +822,7 @@ results rewritten in the authored resource domain."
      (cond
       ((and (listp path) (plist-member path :history-workspace))
        (niwa-history-search-start callback args path))
-      ((and (listp path) (memq (plist-get path :scheme) '(mcp info sessions skill workspace))
+      ((and (listp path) (memq (plist-get path :scheme) '(mcp info sessions skill workspace tools))
             (not (plist-member path :resource-search-documents))
             (not (plist-member path :resource-search-roots))
             (not (stringp (plist-get path :result)))
@@ -817,7 +832,7 @@ results rewritten in the authored resource domain."
               (roster (or (eq (plist-get path :scheme) 'sessions) (eq (car-safe result) :rows)))
               (warning (and roster (plist-get result :warning)))
               (rows (if roster (plist-get result :rows) result)))
-         (when (eq (plist-get path :scheme) 'info)
+         (when (memq (plist-get path :scheme) '(info tools))
            (setq pattern (string-remove-prefix "**/" pattern)))
          (funcall callback
                   (list :result (niwa-tool-fs-search--prepend-partial-warning

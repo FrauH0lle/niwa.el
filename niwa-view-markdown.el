@@ -255,9 +255,9 @@ Both sources consulted here are already in memory."
   "Text properties that make rendered text act like a link.")
 
 (defconst niwa-view--resource-address-regexp
-  (concat "\\(?:\\(?:\\(?:skill\\|memory\\|niwa\\|info\\|shared\\|workspace\\|sessions\\)://"
+  (concat "\\(?:\\(?:\\(?:skill\\|memory\\|niwa\\|info\\|shared\\|workspace\\|sessions\\|tools\\)://"
           "\\|history://saved/\\)[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]"
-          "\\|history://saved\\|\\(?:niwa\\|info\\|workspace\\|sessions\\|memory\\)://\\)")
+          "\\|history://saved\\|\\(?:niwa\\|info\\|workspace\\|sessions\\|memory\\|tools\\)://\\)")
   "Regexp matching a resource address the view can open.
 Trailing sentence punctuation is not part of the address.")
 
@@ -357,7 +357,7 @@ Resolution waits for the click, so a redraw does no note lookup."
     (when (string-match (concat "\\`\\(niwa://docs/[^:]+\\.md\\|info://[^:/]+/[^:]+"
                                 "\\|workspace://\\(?:worktrees/\\|notes/[^:]+\\|requests/[^:]+"
                                 "\\|outbox/[^:]+\\|inbox/[^:]*\\|connections/[^:]*\\|schedules/[^:]+\\)"
-                                "\\|sessions://[^:]+\\)"
+                                "\\|sessions://[^:]+\\|tools://[^:]+\\)"
                                 ":\\([1-9][0-9]*\\)\\(?::\\|\\'\\)") address)
       (setq line (string-to-number (match-string 2 address))
             address (match-string 1 address)))
@@ -378,7 +378,7 @@ Resolution waits for the click, so a redraw does no note lookup."
       (condition-case err
           (with-current-buffer origin
             (niwa-resource-execute
-             (niwa-resource-prepare 'read address (list :session niwa--session))
+             (niwa-resource-prepare 'read address (list :session niwa--session :buffer origin))
              (lambda (target canonical)
                (cond
                 ((stringp target) (show (with-temp-buffer (insert-file-contents target) (buffer-string)) canonical))
@@ -410,7 +410,7 @@ Resolution waits for the click, so a redraw does no note lookup."
         (unless (buffer-live-p origin) (user-error "Output origin is no longer available"))
         (with-current-buffer origin (niwa-view--visit-resource url))))
      ((or (member url '("niwa://" "niwa://docs")) (string-prefix-p "niwa://docs/" url)
-          (string-prefix-p "info://" url)
+          (string-prefix-p "info://" url) (string-prefix-p "tools://" url)
           (string-prefix-p "workspace://" url) (string-prefix-p "sessions://" url))
       (niwa-view--display-catalog url))
      ((and niwa-view--catalog-origin (string-prefix-p "memory://" url))

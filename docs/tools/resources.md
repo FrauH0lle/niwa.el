@@ -36,6 +36,10 @@ the base prompt's tool-orchestration section.
   and workspace jobs at `workspace://schedules/`. Bound jobs stay there.
   Follow a job's `runs/` link for outcomes and visible execution sessions.
   Glob matches IDs. Grep searches rows, without file filters.
+- `tools://` - Read for callable tools, Glob for names or Grep for a purpose.
+  Read the returned link for current arguments and the native or live Eval
+  route. Keep encoded names intact. On refusal refresh the list; discovery
+  neither runs tools nor grants access.
 - `sessions://current/work/` - private files. `sessions://current/plans/` lists
   drafts, acceptance and execution state. Authorized peers can inspect plans
   via `sessions://SID/plans/`, not edit them or read private files. Use Read,

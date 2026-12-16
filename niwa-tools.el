@@ -70,6 +70,8 @@
 (declare-function gptel-fsm-info "ext:gptel-request" (cl-x) t)
 (declare-function gptel-get-tool "ext:gptel-request" (path))
 (declare-function gptel-make-tool "ext:gptel-request" (&rest slots))
+(declare-function gptel-tool-args "ext:gptel-request" (cl-x) t)
+(declare-function gptel-tool-description "ext:gptel-request" (cl-x) t)
 (declare-function gptel-tool-name "ext:gptel-request" (cl-x) t)
 (defvar gptel--ersatz-json-tool)
 
@@ -608,16 +610,67 @@ with catalog order preserved within each group."
          (and (member (car a) exact-identities)
               (not (member (car b) exact-identities))))))))
 
-(defun niwa-tools--tool-search-format-entry (entry)
-  "Return the complete callable contract for catalog ENTRY."
-  (let* ((path (car entry))
-         (tool (niwa-tool-get (cadr path) (car path)))
-         (name (niwa-tool-call-name tool))
+(defun niwa-tools--eval-contract (tool)
+  "Return the complete live Eval contract for TOOL."
+  (let* ((name (niwa-tool-call-name tool))
          (args (car (niwa-tool-contextual-contract tool))))
     (format "%s\n\n%s\n\nArguments (name type requirement description schema):\n%S\n\nCalling signature: %s\n\nExpression template (replace placeholders using the contract above):\n%s"
             name (or (niwa-tool-prompt tool) (niwa-tool-description tool)) args
             (niwa-tools--tool-declaration name)
             (niwa-tools--call-template name))))
+
+(defun niwa-tools--resource-entry (name provider full)
+  "Describe NAME via native PROVIDER or live Eval, including details if FULL."
+  (let ((tool (if provider (niwa-tool-for-gptel provider) (niwa-tool-for-call name))))
+    (cons name
+          (concat
+           (format "%s [%s; %s] %s" name (if provider "Native" "live Eval")
+                   (string-join (cons (niwa-tool-category tool)
+                                      (mapcar #'symbol-name (niwa-tool-groups tool))) " ")
+                   (string-clean-whitespace (or (niwa-tool-summary tool)
+                                                (niwa-tool-description tool))))
+           (when full
+             (concat
+              "\nLive contract; calls still face current permissions and hooks. If unavailable, Read tools:// again.\n"
+              (if provider
+                  (format "Native: call %s directly.\n%s\nNative arguments (:optional t marks optional inputs):\n%S"
+                          (gptel-tool-name provider) (gptel-tool-description provider)
+                          (gptel-tool-args provider))
+                (concat "Pass the filled template as live Eval(expression).\n"
+                        (niwa-tools--eval-contract tool)))))))))
+
+(defun niwa-tools--listing-engine ()
+  "Return the engine offering tools to the current conversation."
+  (cl-find-if (lambda (owner)
+                (and owner (eq (plist-get (niwa-engine-info owner) :buffer) (current-buffer))))
+              (list niwa--agent-invocation (niwa-engine-owner niwa--current-request)
+                    niwa-tools--current-engine)))
+
+(defun niwa-tools-resource-entries (context &optional selected)
+  "Return callable names and summaries for CONTEXT, or SELECTED's contract.
+Prefer the actual offered native schema to the live Eval route."
+  (let ((buffer (or (plist-get context :buffer)
+                    (niwa-tools--owner-buffer (or (plist-get context :invocation)
+                                                  (plist-get context :session))))))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (let* ((engine (or (plist-get context :engine) (niwa-tools--listing-engine)))
+               (owner (if engine (niwa-tools--context-for engine) (niwa-tools--buffer-context)))
+               (visible (niwa-tools-visibility engine))
+               (tools (niwa-tools--native-tools owner engine))
+               (native
+                (cl-loop for provider in (if engine tools
+                                           (niwa-tools--native-with-catalog tools nil visible))
+                         for tool = (niwa-tool-for-gptel provider)
+                         when (and tool (funcall visible (niwa-tool-name tool)))
+                         collect (cons (niwa-tool-call-name tool) provider)))
+               (bridge (and (assoc "Eval" native)
+                            (niwa-tools--eval-roster
+                             owner :engine engine
+                             :restriction (niwa-tools--dispatch-restriction owner engine)))))
+          (cl-loop for name in (delete-dups (append (mapcar #'car native) bridge))
+                   when (or (null selected) (equal name selected))
+                   collect (niwa-tools--resource-entry name (cdr (assoc name native)) selected)))))))
 
 (defun niwa-tools--tool-search-report (matches catalog)
   "Return complete contracts or a bounded summary catalog for MATCHES.
@@ -639,7 +692,9 @@ On a miss, suggest search terms from the effective callable CATALOG."
                     (format " (first 20 of %d)" (length terms)) "")
                 (mapconcat #'identity (seq-take terms 20) ", ")))))
    ((<= (length matches) 3)
-    (concat (mapconcat #'niwa-tools--tool-search-format-entry matches "\n\n---\n\n")
+    (concat (mapconcat (lambda (entry)
+                         (niwa-tools--eval-contract (niwa-tool-get (cadar entry) (caar entry))))
+                       matches "\n\n---\n\n")
             "\n\nFill the expression template with actual values and pass it as Eval(expression) in live mode."))
    (t
     (format "Found %d tools%s:\n%s\n\nCall a listed shape from live Eval; bracketed arguments are optional. Search one or two exact names for their full contracts."
@@ -684,15 +739,7 @@ token, caps it; tools beyond the cap stay reachable through ToolSearch."
   "Return the current conversation's specialist tool listing, or nil.
 It lists catalog tools the current role and request may call through
 live Eval, excluding native tools.  Without native Eval there is none."
-  (let* ((engine
-          (cl-find-if
-           (lambda (owner)
-             (and owner
-                  (eq (plist-get (niwa-engine-info owner) :buffer)
-                      (current-buffer))))
-           (list niwa--agent-invocation
-                 (niwa-engine-owner niwa--current-request)
-                 niwa-tools--current-engine)))
+  (let* ((engine (niwa-tools--listing-engine))
          (ctx (if engine (niwa-tools--context-for engine) (niwa-tools--buffer-context)))
          (native (niwa-tools--active-tool-names ctx engine))
          (roster (niwa-tools--eval-roster ctx :engine engine

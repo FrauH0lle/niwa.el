@@ -90,7 +90,8 @@ registration."
          (engine (bound-and-true-p niwa-tools--current-engine))
          (parent (or (niwa-pipeline-active-tool-use-id)
                      (format "eval-%s" (gensym))))
-         (roster (niwa-tools--eval-roster (niwa-tools--current-context) :engine engine))
+         (owner (niwa-tools--current-context))
+         (roster (niwa-tools--eval-roster owner :engine engine))
          (mutex (make-mutex "Niwa Eval"))
          (ready (make-condition-variable mutex))
          (direct (and expression (niwa-eval-bridge--direct-tool expression)))
@@ -154,6 +155,9 @@ registration."
                         (with-current-buffer buffer
                           (let ((niwa--current-request request)
                                 (niwa--agent-invocation invocation))
+                            ;; A previous child or a wait can revoke an admitted route.
+                            (unless (member name (niwa-tools--eval-roster owner :engine engine))
+                              (error "Tool %s is no longer available; Read tools:// for current routes" name))
                             (niwa-pipeline-run-tool-outcome
                              (niwa-tool-for-call name) finish args
                              (list :tool-use-id id :engine engine :source 'eval
@@ -173,7 +177,7 @@ registration."
          (call (name args)
            (unless (member name roster)
              (signal 'niwa-tool-error
-                     (list (format "Tool %s is not available in this Eval; use ToolSearch" name))))
+                     (list (format "Tool %s is not available in this Eval; Read tools:// for current routes" name))))
            (restore-layout)
            ;; Emacs locks a process to the thread that created it.  The form
            ;; may have started some; this wait cannot serve them.

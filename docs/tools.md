@@ -41,7 +41,7 @@ no source checkout or session-specific address. Missing guidance is an ordinary
 Read failure; use only the known contract or report the missing manual. A
 manual read adds later result context without rewriting the tool description.
 Update manuals with the implementation, and retrieve needed detail again after
-context loss or a manual change. ToolSearch delivers current contracts.
+context loss or a manual change. `tools://` and ToolSearch deliver current contracts.
 
 ## Notify
 
@@ -644,7 +644,7 @@ authored address. Malformed or unsupported addresses stop before execution.
 Authored addresses remain in model-visible errors, headings, search results,
 truncation notices, and persisted tool arguments. Backing paths and helper
 roots stay private. Directory-backed searches use the requested search roots;
-virtual resources stay in-process. Mixed local and ordinary ApplyPatch targets
+catalog searches use private snapshots of authorized summaries. Mixed local and ordinary ApplyPatch targets
 remain one atomic transaction outside standalone or sticky Plan mode.
 Standalone or sticky Plan mode keeps session-only `ApplyPatch` available, including proposals from
 retained agents, but rejects any ordinary, shared, memory, or bare endpoint before
@@ -720,6 +720,15 @@ hidden native tools cannot reappear through the catalog. Native membership
 requires the registered implementation, not merely its name. An admitted
 request's empty or omitted tool list never falls back to the buffer's wider
 native tools; only pre-admission discovery uses the buffer configuration.
+
+Read `tools://` for both native and live Eval routes, including in presets
+without ToolSearch. Glob matches callable names; Grep searches the visible
+summaries. Read a returned link to see the actual offered native description
+and argument schema, or a live Eval contract and expression template when the
+tool is available only through the bridge. Neither operation changes provider
+schemas. Live Eval checks its initial roster and the current roster before
+each child call. If a route disappears, refresh `tools://` rather than
+assuming an earlier contract still applies.
 
 Native schema additions can invalidate a cached prefix containing much more
 than the changed tool. Role/configuration changes can still alter schemas;

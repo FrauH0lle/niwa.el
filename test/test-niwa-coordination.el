@@ -555,7 +555,7 @@
       (cl-letf (((symbol-function 'niwa-collaboration--start)
                  (lambda (&rest _) '(:link-view "v" :link-full "f" :link-owner "o"))))
         ;; The real store, one read per listing, however many rows.
-        (advice-add 'niwa-coordination--read :before counter)
+        (advice-add 'niwa-coordination-snapshot :before counter)
         (unwind-protect
             (progn
               (dolist (peer '(1 2))
@@ -567,7 +567,7 @@
               (setq reads 0)
               (niwa-collaboration-lobby--listings lobby)
               (should (<= reads 1)))
-          (advice-remove 'niwa-coordination--read counter))
+          (advice-remove 'niwa-coordination-snapshot counter))
         (let ((owner (niwa-coordination-test--listed lobby 3)))
           (dolist (kind-and-id (list (cons "workspace" chat-id) (cons "task" task-id)))
             (let ((rows (seq-filter (lambda (row) (equal (cdr kind-and-id) (plist-get row :id))) owner)))
@@ -804,8 +804,8 @@
            (session (buffer-local-value 'niwa--session chat))
            (request (niwa-coordination-test--delegate session "Look."))
            (reads 0)
-           (read (symbol-function 'niwa-coordination--read)))
-      (cl-letf (((symbol-function 'niwa-coordination--read)
+           (read (symbol-function 'niwa-coordination-snapshot)))
+      (cl-letf (((symbol-function 'niwa-coordination-snapshot)
                  (lambda (&rest args) (cl-incf reads) (apply read args))))
         (let ((ids (niwa-coordination-reserved-ids workspace)))
           (should (member (plist-get request :recipient-id) ids))
@@ -828,6 +828,7 @@
                                                 (make-string (length (plist-get request :recipient-id)) ?x)
                                                 text t)))
             (let ((after (niwa-coordination-reserved-ids workspace)))
+              (should (= 1 reads))
               (should-not (member (plist-get request :recipient-id) after))
               (should (member (make-string (length (plist-get request :recipient-id)) ?x)
                               after))))

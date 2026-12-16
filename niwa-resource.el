@@ -179,6 +179,9 @@
 (declare-function niwa-system--memory-updated-header "niwa-system" (memory-file))
 (autoload 'niwa-system--memory-roots "niwa-system")
 
+;; `niwa-tools'
+(autoload 'niwa-tools-resource-entries "niwa-tools")
+
 ;; `niwa-utilities'
 (declare-function niwa--transcript-org-mode "niwa-utilities" ())
 (declare-function niwa-library-source-directory "niwa-utilities" (file))
@@ -202,7 +205,7 @@
 (autoload 'niwa-workspace-resource-execute "niwa-workspace-resource")
 
 (defconst niwa-resource-supported-schemes
-  '(skill history memory mcp shared niwa info workspace sessions)
+  '(skill history memory mcp shared niwa info workspace sessions tools)
   "Closed set of resource address schemes understood by niwa.")
 
 (defconst niwa-resource--unreserved
@@ -343,7 +346,7 @@ Characters outside the unreserved set may appear literally or escaped;
 the caller derives the canonical spelling from the decoded value.
 
 When ALLOW-SEPARATOR is non-nil, a decoded slash is data within the
-component, as in a backend name, MCP server name or native URI."
+component, as in a backend name, MCP server name, native URI or tool name."
   (let ((index 0)
         (bytes nil))
     (while (< index (length raw))
@@ -723,6 +726,11 @@ SCHEME is nil, include roster metadata without resolving skill identities."
           (and (memq scheme '(nil history))
                (niwa-resource--workspace context session) t)
           :safe-path #'niwa-resource--safe-path
+          :tools (when (eq scheme 'tools)
+                   (mapcar (lambda (entry)
+                             (cons (niwa-resource--logical-address 'tools (list (car entry)))
+                                   (concat " " (cdr entry))))
+                           (niwa-tools-resource-entries context)))
           :skills
           (delq nil
                 (mapcar
@@ -995,6 +1003,13 @@ Physical resolution is intentionally not performed here."
                              (equal (cadr parts) "*"))
                      (signal 'niwa-resource-error '("Select an Info manual or node; Read info://")))
                    (list :components parts :dynamic-p (null (cdr parts)))))
+                ('tools
+                 (let ((parts (niwa-resource--exact-components tail t)))
+                   (when (or (cdr parts) (and parts (string-suffix-p "/" address)))
+                     (signal 'niwa-resource-error '("Use one encoded name from tools://")))
+                   (when (and parts (seq-intersection (split-string (car parts) "/") '("" "." "..") #'equal))
+                     (signal 'niwa-resource-error '("Invalid tool name")))
+                   (list :components parts :dynamic-p (null parts))))
                 ('skill (niwa-resource--parse-skill-tail tail))
                 ('history
                  (let ((parts (niwa-resource--parse-components tail)))
@@ -1769,6 +1784,27 @@ the union index read, which already tolerates missing roots."
        (if (plist-get parsed :agent-path)
            (niwa-resource--agent-read (plist-get data :record) parsed (car components))
          (niwa-workspace-resource-execute operation scheme components session context)))
+      ('tools
+       (let ((entries (niwa-tools-resource-entries context (car components))))
+         (cond
+          (components
+           (or (cdar entries)
+               (signal 'niwa-resource-unavailable
+                       '("Tool unavailable to this caller; Read tools:// for current contracts"))))
+          ((eq operation 'glob)
+           (cl-loop for (name . _) in entries
+                    collect (list (niwa-resource--logical-address 'tools (list name)) name)))
+          ((eq operation 'grep)
+           (list :resource-search-documents entries
+                 :resource-search-visible-p
+                 (lambda () (equal entries (niwa-tools-resource-entries context)))))
+          (entries
+           (concat "Live callable tools; Read a link for its contract.\n"
+                   (mapconcat (lambda (entry)
+                                (concat (niwa-resource--logical-address 'tools (list (car entry)))
+                                        " " (cdr entry)))
+                              entries "\n")))
+          (t "No callable tools for this caller."))))
       ('history
        (let* ((allowed-ids (niwa-coordination-external-task-ids session))
               (workspace (if allowed-ids
@@ -2095,6 +2131,7 @@ errors before any content or handler is reached."
                                     (equal (cadr components) "schedules")
                                     (member (cdr components) '(("agents") ("tasks") ("executions")))
                                     (and (eq operation 'grep) (equal (cadr components) "tasks"))))
+                           (and (eq scheme 'tools) (null components))
                            (eq scheme 'history)))
                   (and (eq operation 'apply-patch)
                        (or working (eq scheme 'memory)
@@ -2180,7 +2217,7 @@ errors before any content or handler is reached."
                 root (plist-get data :root)
                 physical (plist-get data :physical-path)
                 logical-p (and (null (nthcdr 3 components)) (or (eq operation 'read) (not root))))))
-       ((memq scheme '(info workspace))
+       ((memq scheme '(info workspace tools))
         (setq logical-p t))
        ((eq scheme 'mcp)
         (setq logical-p t))

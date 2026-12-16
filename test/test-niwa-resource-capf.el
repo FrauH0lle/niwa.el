@@ -55,7 +55,7 @@
         (should (equal
                  '("history://" "info://"
                    "mcp://" "memory://" "niwa://" "sessions://"
-                   "shared://" "skill://" "workspace://")
+                   "shared://" "skill://" "tools://" "workspace://")
                  (sort (niwa-resource-capf-test--candidates result)
                        #'string-lessp)))
         (dolist (candidate (niwa-resource-capf-test--candidates result))

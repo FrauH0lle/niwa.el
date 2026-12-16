@@ -52,6 +52,8 @@ are not filesystem paths.
 | `mcp://` and selected server | Yes | Names | Catalog | Known status, then advertised resources; exact resources are Read-only |
 | `info://` and `info://MANUAL` | Yes | Names | No | Installed local manuals and node listings |
 | `info://MANUAL/NODE` | Yes | No | Yes | One exact Info node |
+| `tools://` | Yes | Names | Summaries | Current caller's callable tools |
+| `tools://ENCODED-NAME` | Yes | No | No | Live contract and invocation route |
 
 Read `niwa://docs/` for the index and immediate entries, or Glob `**/*.md`
 there to list manuals recursively. Packaged manuals do not grant tool access.

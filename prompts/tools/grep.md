@@ -9,6 +9,7 @@ Use Glob for filenames and Read for a known contiguous range.
   `sessions://current/history/root` or an explicit retained-agent path below it,
   `shared://` text views, `workspace://notes/` or a returned note address,
   and `niwa://docs/` or its descendants.
+  Search callable summaries at `tools://`.
   Search exact Info nodes at `info://MANUAL/NODE` without file filters.
   Search visible lists at `sessions://` or `workspace://worktrees/`.
   Search `sessions://SID/tasks/` for status rows or `sessions://SID/tasks/ID` for details.

@@ -17,7 +17,8 @@ Use Grep for file contents and Read for a known file.
   At `sessions://SID/agents/` match paths such as `root/review/*`.
   Match visible names or IDs under `workspace://connections/` and `workspace://inbox/`.
   Use `workspace://outbox/` to match outgoing item IDs.
-  At `skill://`, `info://`, `info://MANUAL`, `mcp://` or a selected MCP server,
+  At `tools://` (callable names), `skill://`, `info://`, `info://MANUAL`,
+  `mcp://` or a selected MCP server,
   match whole names with `*`, `?`
   or bracket classes, ignoring case. Live history and agent results do not support Glob.
 - Results are newline-separated paths or resource addresses, with unspecified

@@ -560,6 +560,8 @@ present."
                     "permitted connections, Inbox records and Outbox items.") lines)
       (push "- `sessions://` - workspace roots and mail targets; Read `sessions://current` for your handoff link." lines))
     (when session
+      (push "- `tools://` - callable tools, live contracts and invocation routes for this caller." lines))
+    (when session
       (push (concat "- `sessions://current/work/` - private files; `sessions://current/plans/` - plans. "
                     "`workspace://work/` carries temporary notes and "
                     "handoffs between agents and sessions.")

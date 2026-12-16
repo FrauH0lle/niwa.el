@@ -54,6 +54,7 @@ resource URI.
 | MCP resource | `mcp://`, `mcp://ENCODED-SERVER`, `mcp://ENCODED-SERVER/ENCODED-URI` | yes | names | catalog | no |
 | Shared item | `shared://`, `shared://ID[/PART]`, `shared://library[/NAME][/sheet.png]` | yes | no | text views | attached remote HTML files only |
 | Niwa catalogs | `niwa://` | yes | no | no | no |
+| Callable tools | `tools://`, `tools://ENCODED-NAME` | yes | names at root | summaries at root | no |
 | Packaged documentation | `niwa://docs/`, `niwa://docs/RELATIVE-PATH` | yes | yes | yes | no |
 | Subscription quotas | `niwa://quotas/`, `niwa://quotas/BACKEND` | yes | no | no | no |
 | Installed Info manuals | `info://`, `info://MANUAL[/NODE]` | yes | manual and node names | selected node | no |
@@ -162,7 +163,8 @@ Inspection does not start sessions, acknowledge notices or change timers.
 
 The main and built-in agent prompts render a compact request-time roster.
 `niwa://` and `info://` are always advertised because installed documentation
-needs no session. A valid request session advertises `sessions://current/work/`,
+needs no session. A valid request session advertises `tools://` without scanning the
+roster or promising any particular tool. It advertises `sessions://current/work/`,
 `sessions://current/plans/` and `sessions://current/executions/output/` without
 an existing save path. Local state is materialized on its first write, and
 retained output may arise during the request. The remaining families are advertised only when the
@@ -757,6 +759,17 @@ a Read offset within that node. Both use an undisplayed temporary buffer;
 only an explicit click opens a preview. Lookup rechecks the local installation
 on each call. If a node disappears, Read the manual address for current names.
 For a symbol's documentation or source use `EmacsDescribe` instead.
+
+### `tools://`
+
+Read `tools://` for this conversation's current callable tools. Glob matches
+logical names, including the category for wrapped tools. Grep matches one
+summary line per tool, including route, category and groups, not the argument
+schema or manual. Line 1 of the exact contract is that same summary. Use the
+returned address unchanged: `plugin/Find` becomes `tools://plugin%2FFind`.
+Only the collection supports search. If the callable summaries change while
+Grep runs, it withholds the stale results. Reading a link in another conversation
+resolves it against that recipient's current roster, not the sender's.
 
 ### `niwa://`
 
