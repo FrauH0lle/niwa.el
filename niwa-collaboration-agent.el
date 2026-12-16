@@ -90,12 +90,16 @@
                   "niwa-session-artifacts"
                   (session live-buffer &optional agent-transcript-p))
 
+;; `niwa-session-output'
+(autoload 'niwa-session-output-project "niwa-session-output")
+
 ;; `niwa-collaboration-transport'
 (declare-function niwa-collaboration--transport-send
                   "niwa-collaboration-transport" (transport peer frame))
 
 ;; `niwa-structs'
 (declare-function niwa-session-agent-registry "niwa-structs" (session))
+(declare-function niwa-session-output-bindings "niwa-structs" (session))
 (declare-function niwa-session-save-path "niwa-structs" (session))
 (defvar niwa--session)
 
@@ -451,11 +455,24 @@ a client cannot authorize a result by naming another agent or a path."
                       (let ((audit (plist-get span :record)))
                         (when (and (equal owner (plist-get audit :owner))
                                    (equal id (plist-get audit :execution-id)))
-                          audit)))
+                          (plist-put (copy-sequence audit) :facts
+                                     (niwa-collaboration--project-execution
+                                      buffer (plist-get audit :tool-use-id)
+                                      (plist-get audit :facts))))))
                     (reverse (niwa-transcript-audit-buffer-spans
                               'execution-breadcrumb))))
                  (not (equal owner "/root"))))))
     (cons record buffer)))
+
+(defun niwa-collaboration--project-execution (buffer tool-id facts)
+  "Project TOOL-ID's FACTS for live BUFFER using the current source segment.
+An archive visits its logical file but does not own the session."
+  (let ((session (buffer-local-value 'niwa--session buffer)))
+    (if-let* ((path buffer-file-name)
+              ((niwa-session-output-bindings session))
+              (save (niwa-session-save-path session)))
+        (niwa-session-output-project session (file-relative-name path save) tool-id facts)
+      facts)))
 
 (defun niwa-collaboration--execution-row-facts (buffer tool-id id agent-transcript-p)
   "Find TOOL-ID's terminal Bash render data for ID in BUFFER's segments.
@@ -469,7 +486,7 @@ AGENT-TRANSCRIPT-P selects child history."
          (when (and (equal (plist-get data :execution-id) id)
                     (memq (plist-get data :state)
                           '(completed interrupted lost)))
-           data)))
+           (niwa-collaboration--project-execution buffer tool-id data))))
      agent-transcript-p)))
 
 (defun niwa-collaboration--terminal-execution-facts
@@ -491,7 +508,8 @@ matching tool-use id.  Nested Bash children have no separate source row."
                        (equal id (plist-get facts :execution-id))
                        (or (null tool-id)
                            (equal tool-id (plist-get record :tool-use-id))))
-              facts)))
+              (niwa-collaboration--project-execution
+               buffer (plist-get record :tool-use-id) facts))))
         (reverse (niwa-transcript-audit-buffer-spans))))
      agent-transcript-p)))
 
@@ -520,15 +538,12 @@ guest-supplied artifact address or read paths from a forwarded mailbox."
                         (condition-case nil
                             (niwa-resource-visit-path path (list :session session))
                           (error nil)))))
-    (or (and (stringp physical) (file-regular-p physical)
-             (file-readable-p physical)
-             (with-temp-buffer
-               (insert-file-contents physical nil 0
-                                     (min (1+ niwa-collaboration--execution-result-limit)
-                                          (file-attribute-size
-                                           (file-attributes physical))))
-               (buffer-string)))
-        (plist-get facts :execution-output))))
+    (when (and (stringp physical) (file-regular-p physical) (file-readable-p physical))
+      (with-temp-buffer
+        (insert-file-contents physical nil 0
+                              (min (1+ niwa-collaboration--execution-result-limit)
+                                   (file-attribute-size (file-attributes physical))))
+        (buffer-string)))))
 
 (defun niwa-collaboration--handle-execution-result-get (room peer frame)
   "Serve bounded, read-only execution evidence to registered guest PEER.
@@ -557,8 +572,9 @@ path grants authority."
                                (and forwarded
                                     (niwa-collaboration--agent-conversation
                                      room owner))))
-             (child-session (and (buffer-live-p child-buffer)
-                                 (buffer-local-value 'niwa--session child-buffer)))
+             (session (or (and (buffer-live-p child-buffer)
+                               (buffer-local-value 'niwa--session child-buffer))
+                          (plist-get room :session)))
              (facts (or (and forwarded
                              (niwa-collaboration--child-execution-facts
                               room owner id))
@@ -571,10 +587,9 @@ path grants authority."
                                        child-buffer id (not (equal owner "/root"))
                                        (plist-get (car local) :tool-use-id)))
                                  (plist-get (car local) :facts)))))
-             (canonical-output (and facts (or child-session
-                                               (plist-get room :session))
-                                    (niwa-collaboration--retained-execution-output
-                                     (or child-session (plist-get room :session)) facts)))
+             (retained (and facts session
+                            (niwa-collaboration--retained-execution-output session facts)))
+             (canonical-output (and session (or retained (plist-get facts :execution-output))))
              (mailbox-output (and forwarded
                                   (plist-get (plist-get forwarded :facts)
                                              :execution-output)))
@@ -595,7 +610,10 @@ path grants authority."
                              ((stringp output) "forwarded")
                              (t "missing"))
                :output (or bounded "")
-               :truncated (and (stringp output) (not (equal output bounded)))
+               :truncated (and (stringp output)
+                               (or (not (equal output bounded))
+                                   (and canonical-output (not retained)
+                                        (plist-get facts :output-preview-truncated-p))))
                :error (cond (throttled "Retry result fetch shortly.")
                             ((not (stringp output))
                              "Original execution row and retained output are unavailable."))))))))

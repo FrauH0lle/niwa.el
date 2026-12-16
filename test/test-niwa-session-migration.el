@@ -6,6 +6,16 @@
 ;;; Code:
 
 (require 'niwa-plugin-registry)
+(require 'niwa-coordination)
+(require 'niwa-memory-notes)
+(require 'niwa-memory-store)
+(require 'niwa-mentions)
+(require 'niwa-pipeline)
+(require 'niwa-view-history)
+(require 'niwa-view-markdown)
+(require 'niwa-history-test-helpers
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-history-test-helpers"))
 (require 'niwa-session-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-session-test-support"))
@@ -391,6 +401,348 @@ independent of the converter: plain text substitution, no shared helpers."
   "Return FILE's content, or nil when it does not exist."
   (when (file-exists-p file)
     (with-temp-buffer (insert-file-contents file) (buffer-string))))
+
+(defun niwa-migration-test--cli (directory &optional setup)
+  "Run the standalone converter on DIRECTORY after optional SETUP in batch Emacs.
+Return (EXIT-STATUS . OUTPUT)."
+  (with-temp-buffer
+    (let ((status (call-process
+                   (expand-file-name invocation-name invocation-directory) nil t nil
+                   "--batch" "-Q" "--eval"
+                   (prin1-to-string `(setq load-path ',load-path debug-on-error nil))
+                   "-l" (file-name-concat (file-name-directory (locate-library "niwa"))
+                                          "scripts" "migrate-sessions.el")
+                   "--eval" (prin1-to-string setup)
+                   "-f" "niwa-migrate-session-main" "--" directory)))
+      (cons status (buffer-string)))))
+
+(defun niwa-migration-test--tree (root)
+  "Record all relative names and exact file bytes below ROOT, including hidden files."
+  (mapcar (lambda (path)
+            (cons (file-relative-name path root)
+                  (unless (file-directory-p path)
+                    (with-temp-buffer
+                      (insert-file-contents-literally path)
+                      (secure-hash 'sha256 (current-buffer))))))
+          (directory-files-recursively root "." t)))
+
+(niwa-deftest niwa-migrate-project (:quiet t)
+  ,test
+  (test)
+  :doc "a workspace collision, lock or unreadable expiry record blocks session publication"
+  (dolist (fault '(collision lock expiry))
+    (niwa-migration-test--with-source "v0.9.0"
+      (let* ((state (file-name-concat root ".niwa"))
+             (sessions (file-name-concat state "sessions")))
+        (make-directory sessions t)
+        (rename-file source (file-name-concat sessions "old"))
+        (niwa-migration-test--put state "permissions.el")
+        (pcase fault
+          ('collision (niwa-migration-test--put state "permissions.eld"))
+          ('lock (make-directory (file-name-concat state ".migration-lock")))
+          ('expiry (niwa-migration-test--put
+                    state (concat "state/journal/expiry/" (make-string 64 ?a) ".json") "{invalid")))
+        (let ((before (niwa-migration-test--tree state))
+              (result (niwa-migration-test--cli root)))
+          (should-not (zerop (car result)))
+          (should-not (string-search "old: MIGRATED" (cdr result)))
+          (should (equal before (niwa-migration-test--tree state)))))))
+
+  :doc "retry refuses a hidden-only interrupted swap until the verified original is restored"
+  (niwa-migration-test--with-source "v0.9.0"
+    (let* ((state (file-name-concat root ".niwa"))
+           (sessions (file-name-concat state "sessions"))
+           (active (file-name-concat sessions "old"))
+           (lock (file-name-concat sessions ".migration-lock"))
+           (original (niwa-migration-test--tree source)))
+      (make-directory sessions t)
+      (rename-file source active)
+      ;; Stop the child after the real rename, before it can install or unwind.
+      (should (= 71 (car (niwa-migration-test--cli
+                          root `(advice-add 'rename-file :after
+                                            (lambda (from &rest _)
+                                              (when (equal from ,active) (kill-emacs 71))))))))
+      (should-not (file-exists-p active))
+      (should (file-directory-p lock))
+      (should (directory-files sessions nil "\\`\\.migration-stage-"))
+      (let* ((backups (directory-files sessions t "\\`\\.migration-backup-old-"))
+             (backup (file-name-concat (car backups) "session"))
+             (interrupted (niwa-migration-test--tree state)))
+        (should (length= backups 1))
+        (should (equal original (niwa-migration-test--tree backup)))
+        (dolist (entry (list root sessions))
+          (let ((retry (niwa-migration-test--cli entry)))
+            (should-not (zerop (car retry)))
+            (should (string-search lock (cdr retry)))
+            (should (equal interrupted (niwa-migration-test--tree state)))))
+        (copy-directory backup active)
+        (should (equal original (niwa-migration-test--tree active)))
+        (delete-directory lock)
+        (let ((restored (niwa-migration-test--cli root)))
+          (should (zerop (car restored)))
+          (should (string-search "old: MIGRATED" (cdr restored))))
+        (should (equal original (niwa-migration-test--tree backup)))
+        (let ((once (niwa-migration-test--tree state))
+              (again (niwa-migration-test--cli root)))
+          (should (zerop (car again)))
+          (should (string-search "old: CURRENT" (cdr again)))
+          (should (equal once (niwa-migration-test--tree state))))))))
+
+(niwa-deftest niwa-migrate-project/note-history
+  (:quiet t :doc "recalled note and reference bindings never follow a reused display number")
+  (let* ((root (make-temp-file "niwa-recall-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (session (niwa-session-create "recall" workspace))
+         (file (file-name-concat root "source.txt"))
+         (state (file-name-concat root ".niwa"))
+         (niwa--instruction-states (make-hash-table :test #'equal))
+         buffer id uuid)
+    (unwind-protect
+        (progn
+          (with-temp-file file (insert "Selected code\n"))
+          (setq buffer (find-file-noselect file))
+          (with-current-buffer buffer
+            (setq-local niwa--workspace workspace)
+            (let ((note (niwa-note-create "Original")))
+              (setq id (niwa--instruction-id note) uuid (overlay-get note 'niwa-uuid))
+              (with-temp-buffer
+                (setq-local niwa--session session)
+                (dolist (kind '(note ref))
+                  (niwa-view-history-add
+                   (niwa-mentions-prepare-user-input (format "@%s:%d" kind id) session)))
+                (niwa-view-history-save))
+              (niwa--delete-instruction note buffer t)
+              (push id (niwa--instruction-retired-ids))
+              (should (= id (niwa--instruction-id (niwa-note-create "Replacement"))))))
+          (kill-buffer buffer)
+          (niwa--clear-instruction-state workspace)
+          (rename-file (file-name-concat state "input-history.eld") (file-name-concat state "input-history.el"))
+          (should (zerop (car (niwa-migration-test--cli root))))
+          (with-temp-buffer
+            (niwa-view-history-load session)
+            (let ((entries (niwa-view-history--entries)))
+              (should (length= entries 2))
+              (dolist (entry entries)
+                (let* ((binding (get-text-property 0 'niwa-mention-binding entry))
+                       (key (if (string-prefix-p "@note:" entry) :note-uuid :reference-uuid))
+                       (fresh (niwa-mentions-prepare-user-input (substring-no-properties entry) session)))
+                  (should (equal uuid (plist-get binding key)))
+                  (should (string-search "Replacement" (prin1-to-string (niwa-mentions-expand-user-input fresh session))))
+                  (let ((expanded (niwa-mentions-expand-user-input entry session)))
+                    (should (string-search "unavailable" (plist-get expanded :text)))
+                    (should-not (string-search "Replacement" (prin1-to-string expanded)))))))))
+      (when (buffer-live-p buffer) (kill-buffer buffer))
+      (delete-directory root t)
+      (niwa-workspace-clear-registry))))
+
+(defun niwa-migration-test--tool (name &rest args)
+  "Run registered tool NAME with ARGS as the current session."
+  (let (outcome)
+    (niwa-pipeline-run-tool-outcome
+     (niwa-tool-ensure name) (lambda (value) (setq outcome value)) args)
+    (niwa-test--await 15 (format "Pending: %s %S" name args) outcome)
+    (ert-info ((format "%S" outcome))
+      (should (eq 'success (plist-get outcome :status)))
+      (plist-get outcome :result))))
+
+(niwa-deftest niwa-migrate-project/memory
+  (:quiet t :doc "a retained review reads its captured document, not a replacement shared note")
+  (let* ((root (make-temp-file "niwa-review-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (niwa-memory-dirs '(".agents/memory" ".niwa/memory"))
+         (id "work://shared/report.md")
+         (body "Original finding: failed.\n")
+         (note (niwa-migration-test--put root ".niwa/shared/report.md" body))
+         claim)
+    (unwind-protect
+        (progn
+          (niwa-workspace-identity-ensure root)
+          (set-file-times note (time-subtract nil (days-to-time 15)))
+          (dolist (dir niwa-memory-dirs)
+            (niwa-migration-test--put root (concat dir "/MEMORY.md") "- [Same](topic.md)\n")
+            (niwa-migration-test--put root (concat dir "/topic.md") (concat dir " cites " id "\n")))
+          (setq claim (niwa-journal-claim-acquire (niwa-memory-store--claim-directory workspace) 180))
+          (let* ((scope (niwa-memory-scope-capture workspace))
+                 (row (plist-get (niwa-memory-notes-capture workspace nil :citation-scope scope) :root))
+                 (record (assoc "report.md" (plist-get (cdr row) :notes))))
+            (should record)
+            ;; The historical evidence ID belongs to this snapshot, not the live resolver.
+            (setf (plist-get (cdr record) :id) id
+                  (plist-get scope :roots) (append (plist-get scope :roots) (list row)))
+            (let* ((prepared (niwa-memory-store-prepare workspace claim scope nil ""))
+                   (pass (plist-get prepared :id))
+                   (dir (niwa-memory-store--directory workspace pass)))
+              (rename-file (file-name-concat dir "prepared.eld") (file-name-concat dir "prepared.el"))
+              (niwa-migration-test--put root ".niwa/shared/report.md" "Replacement: passed.\n")
+              (should (zerop (car (niwa-migration-test--cli root))))
+              (let* ((saved (niwa-memory-store-read workspace pass))
+                     (docs (niwa-memory-notes-documents (plist-get saved :scope))))
+                (should (equal (plist-get prepared :hash) (plist-get saved :hash)))
+                (should (length= docs 1))
+                (should (equal id (plist-get (car docs) :id)))
+                (should (equal body (plist-get (car docs) :body)))
+                (should (plist-get (car docs) :cited)))))
+          (should (string-search "still reference" (niwa-memory-notes-citation-hold workspace "report.md")))
+          (with-temp-buffer
+            (setq-local niwa--session (niwa-session-create "memory" workspace) niwa--data-buffer (current-buffer))
+            (let ((index (niwa-migration-test--tool "Read" :file_path "memory://")))
+              (cl-mapc (lambda (owner dir)
+                         (let ((link (concat "memory://" owner "/topic.md")))
+                           (should (string-search link index))
+                           (should (string-search (concat dir " cites " id)
+                                                  (niwa-migration-test--tool "Read" :file_path link)))))
+                       '("local-agents" "local-niwa") niwa-memory-dirs))))
+      (when claim (niwa-journal-claim-settle claim 'cancelled ""))
+      (delete-directory root t)
+      (niwa-workspace-clear-registry))))
+
+(niwa-deftest niwa-migrate-project/private-report
+  (:quiet t :doc "a copied 0.9 publication retains REPORT bytes but cannot claim them by lineage")
+  (let* ((root (make-temp-file "niwa-old-copy-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (source (test-niwa-history-search--source workspace "copy" ""))
+         (session (car source)) (buffer (cdr source))
+         (directory (niwa-session-save-path session)))
+    (unwind-protect
+        (progn
+          (with-current-buffer buffer
+            (let ((niwa-session-codec-format-version "v0.9.0"))
+              (goto-char (point-max))
+              (insert "Public question.\n\n" (propertize "Done.\n" 'gptel 'response))
+              (setf (niwa-session-forked-from-session-id session) "source"
+                    (niwa-session-forked-from-fork-point-id session) "stale"
+                    (niwa-session-messages session)
+                    '((:id "report:r-123" :type REPORT :sender "session:task" :recipient "/root"
+                           :meta (:request-id "r-123") :payload "Private report.")))
+              (niwa-tools--handle-message-inject
+               (gptel-make-fsm :info (list :buffer buffer :backend nil :data (list :messages []))))
+              (niwa-session-artifacts-save session buffer)))
+          (test-niwa-session-persistence--release-and-kill buffer session)
+          (let* ((pub (niwa-session-publication-read directory))
+                 (file (plist-get (cdr (assoc "segment-0001.chat.org" (plist-get pub :artifacts))) :published))
+                 (before (niwa-migration-test--text file)))
+            (should (string-search "Private report." before))
+            (should (zerop (car (niwa-migration-test--cli root))))
+            (should (equal before (niwa-migration-test--text file))))
+          (setq buffer (niwa-session-persistence-restore directory nil nil workspace)
+                session (buffer-local-value 'niwa--session buffer))
+          (with-current-buffer buffer
+            (let ((history (niwa-migration-test--tool "Read" :file_path "sessions://current/history/root")))
+              (should (string-search "Public question." history))
+              (should-not (string-search "Private report." history)))))
+      (when (buffer-live-p buffer) (test-niwa-session-persistence--release-and-kill buffer session))
+      (delete-directory root t)
+      (niwa-workspace-clear-registry))))
+
+(defun niwa-migration-test--follow (peer handoff link)
+  "Have PEER read HANDOFF and follow its rendered LINK to the earlier turn."
+  (with-temp-buffer
+    (setq-local niwa--session peer niwa--data-buffer (current-buffer))
+    (let ((text (niwa-migration-test--tool "Read" :file_path handoff))
+          (catalog (format "*%s*" link)))
+      (should (equal (concat "See " link "\n") (replace-regexp-in-string "^ *[0-9]+\t" "" text)))
+      (insert text)
+      (niwa-view--decorate-markdown-in-range (point-min) (point-max))
+      (goto-char (point-min))
+      (search-forward link)
+      (should-not (get-buffer catalog))
+      (save-window-excursion
+        (unwind-protect
+            (progn
+              (button-activate (button-at (match-beginning 0)))
+              (niwa-test--await 15 "No evidence opened" (get-buffer catalog))
+              (with-current-buffer catalog
+                (should (equal (concat "--- evidence item; provenance: user ---\nEarlier?\n--- end evidence item ---\n\n"
+                                       "--- evidence item; provenance: assistant ---\nPassed.\n--- end evidence item ---")
+                               (buffer-string)))))
+          (when (get-buffer catalog) (kill-buffer catalog)))))))
+
+(niwa-deftest niwa-migrate-project/reopen (:quiet t)
+  ,test
+  (test)
+  :doc "a continued range survives project migration and local then TRAMP reopen"
+  (let* ((root (make-temp-file "niwa-reopen-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (logical "segment-0002.chat.org")
+         (expected (concat "--- evidence item; provenance: user ---\nResult?\n--- end evidence item ---\n\n"
+                           "--- evidence item; provenance: assistant ---\nChecking.\n--- end evidence item ---\n\n"
+                           "--- evidence item; provenance: assistant ---\nFailed.\n--- end evidence item ---"))
+         (handoff "workspace://work/handoff.md")
+         (plan "Keep work://plans/current.md and memory://root as written.")
+         sid dir proof link accepted)
+    (unwind-protect
+        (progn
+          (let* ((niwa-session-codec-format-version "v0.9.0")
+                 (source (test-niwa-history-search--source workspace "legacy" ""))
+                 (session (car source)) (buffer (cdr source))
+                 (tail (concat "Result?\n\n" (propertize "Checking." 'gptel 'response) "\n\n")))
+            (unwind-protect
+                (with-current-buffer buffer
+                  (setq dir (niwa-session-save-path session) sid (niwa-session-session-id session))
+                  (setq accepted (plist-get (niwa-plan-accept plan session buffer t) :accepted))
+                  (setf (niwa-session-goal session)
+                        (niwa-goal--create :id "legacy" :objective "Verify" :status 'paused
+                                           :reason "Review the handoff"
+                                           :tokens-used 0 :time-used-seconds 0 :turns-run 0
+                                           :created-at "created" :updated-at "updated"
+                                           :plan-reference (plist-get accepted :path)))
+                  (goto-char (point-max))
+                  (insert "Earlier?\n" (propertize "Passed." 'gptel 'response))
+                  (cl-incf (niwa-session-turn-count session))
+                  (niwa-session-artifacts-save session buffer t)
+                  (goto-char (point-max))
+                  (insert "\n\n" tail)
+                  (niwa-session-artifacts-rotate-segment session buffer "Summary" :tail-text tail)
+                  ;; A v0.9 successor recorded no exact copied-prefix bounds.
+                  (org-entry-delete (point-min) "NIWA_INHERITED")
+                  (goto-char (point-max))
+                  (insert (propertize "Failed." 'gptel 'response))
+                  (niwa-session-artifacts-save session buffer))
+              (test-niwa-session-persistence--release-and-kill buffer session)))
+          (let* ((publication (niwa-session-publication-read dir))
+                 (entry (cdr (assoc logical (plist-get publication :artifacts))))
+                 (published (file-relative-name (plist-get entry :published) dir))
+                 (digest (plist-get entry :sha256))
+                 (run (niwa-migration-test--cli root)))
+            (ert-info ((cdr run))
+              (should (zerop (car run)))
+              (should (string-search (concat sid ": MIGRATED") (cdr run))))
+            (setq proof (niwa-migrate-session-history-range dir sid logical published digest)))
+          (niwa-test--with-local-shell-tramp '("reopen")
+            (dolist (prefix '("" "/niwamock:reopen:"))
+              (let* ((project (test-niwa-session-persistence--make-workspace (concat prefix root)))
+                     (peer (niwa-session-create "peer" project))
+                     (niwa-session-durability--disclosed-targets (make-hash-table :test #'equal))
+                     (niwa-session-durability--client-id (make-string 64 (if (equal prefix "") ?a ?b))))
+                (puthash (niwa-execution-target-identity (niwa-session-execution-target peer))
+                         t niwa-session-durability--disclosed-targets)
+                (let* ((buffer (niwa-session-persistence-restore (concat prefix dir) nil nil project))
+                       (owner (buffer-local-value 'niwa--session buffer)))
+                  (unwind-protect
+                      (progn
+                        (should (equal sid (niwa-session-session-id owner)))
+                        (should (equal prefix (or (file-remote-p (niwa-session-save-path owner)) "")))
+                        (let ((artifact (list :path (niwa-goal-plan-reference (niwa-session-goal owner))
+                                              :hash (plist-get (niwa-session-plan-metadata owner) :accepted-hash))))
+                          (should (equal accepted artifact))
+                          (should (equal plan (niwa-plan-read-artifact owner artifact))))
+                        (should (equal expected (niwa-history-search-read-evidence peer sid proof)))
+                        (if (equal prefix "")
+                            (with-current-buffer buffer
+                              (let* ((turns (format "sessions://%s/history/turns/" sid))
+                                     (listing (niwa-migration-test--tool "Read" :file_path turns)))
+                                (should (string-match (concat (regexp-quote turns) "[[:xdigit:]]+") listing))
+                                (setq link (match-string 0 listing)))
+                              (niwa-migration-test--tool
+                               "ApplyPatch" :patch
+                               (format "*** Begin Patch\n*** Add File: %s\n+See %s\n*** End Patch" handoff link)))
+                          (should-not (equal sid (niwa-session-session-id peer)))
+                          (niwa-migration-test--follow peer handoff link)
+                          (niwa-coordination-register-task project (niwa-session-session-id peer) t)
+                          (should-error (niwa-history-search-read-evidence peer sid proof))))
+                    (test-niwa-session-persistence--release-and-kill buffer owner)))))))
+      (delete-directory root t)
+      (niwa-workspace-clear-registry))))
 
 (niwa-deftest niwa-migrate-session-v0.8.0 (:quiet t)
   ,test

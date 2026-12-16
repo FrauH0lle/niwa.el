@@ -2838,10 +2838,13 @@ transfer records, publication `manifest`s, the per-session logs and
 records. Published `.data` files keep their names; only the published
 sidecar's bytes change, and its checksum is recomputed. The migrator rejects
 versions outside the chain and does not import per-session artifacts. Before
-opening an older session with the current package, close niwa and run:
+opening an older project with 0.10.0, stop Niwa on all clients, back up the
+project state and run the project command locally, even for 0.9.0 projects.
+Upgrades from before 0.7.0 also need the user command.
 
 ```bash
-# Rename the user-level state (~/.niwa and the XDG state directory).
+# Only for upgrades from before 0.7.0: rename the user-level state
+# (~/.niwa and the XDG state directory).
 # A batch run does not read your init file: for a customized
 # niwa-user-dir, add --eval '(setq niwa-user-dir "...")' before -f; to try
 # it on a copy first, run it with HOME and XDG_STATE_HOME pointing at the copy.
@@ -2858,8 +2861,11 @@ npx @emacs-eask/cli emacs --batch -L . -l scripts/migrate-sessions.el \
 ```
 
 `--help` prints usage. The command reports each outcome and exits nonzero on
-failure. A project run continues past individual validation failures, but a
-live session or pending recovery aborts the whole run before staging. An
+failure. A project run checks workspace changes before staging any sessions
+and rechecks them under the workspace lock before applying them. Resolve
+conflicting names or unreadable records before retrying. This is not a single
+transaction: a project run continues past individual session validation
+failures, but a live session or pending recovery aborts the whole run before staging. An
 expired active lease counts as closed. A released lease with no publication
 is renamed like any other v0.6.0 session and reported as empty on later runs;
 a stale fixed sidecar in it is converted, or dropped when it cannot be.
@@ -2911,9 +2917,25 @@ the current layout. Each upgraded session's original stays in a hidden sibling
 backup; project migration skips those backups. The migrator refuses
 PID locks, symlinks and special files. A `.migration-lock` serializes runs in the
 same sessions directory (and in `.niwa` or the user directory for the other
-passes); temporary staging parents are named `.migration-stage-*`. Remove a lock
-left behind by an interrupted run only after checking that the process has
-stopped.
+passes); temporary staging parents are named `.migration-stage-*`.
+
+**After an interruption**, a sessions lock blocks retry even if no session
+directories are visible. The converter may have moved the original into a
+backup but not yet installed the replacement.
+
+1. Verify the converter has stopped and keep Niwa closed. Preserve a copy of
+   the interrupted state, including hidden directories.
+2. Compare the session list with your pre-migration backup. For a missing
+   `SESSION-ID`, verify the file names and checksums of the original under
+   `.niwa/sessions/.migration-backup-SESSION-ID-*/session/` against that backup.
+   Copy the verified original back to `.niwa/sessions/SESSION-ID/`. Never
+   overwrite a present session, guess among backups or install a leftover
+   stage. If you cannot verify the original, stop and recover from a known
+   good backup instead.
+3. Only after verifying the restored files, remove the stale empty
+   `.niwa/sessions/.migration-lock` directory. Rerun the project command and
+   check the restored session is listed as `MIGRATED` or `CURRENT`. Repeat
+   once more: the session should report `CURRENT` without further changes.
 
 ### Incompatible session inspection
 

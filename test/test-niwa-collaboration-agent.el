@@ -765,6 +765,7 @@
                                     (list :execution-id id :state 'completed
                                           :outcome 'failure :status 'error
                                           :output-path "sessions://owner/executions/output/executions/unavailable.log"
+                                          :output-preview-truncated-p (eq buffer child)
                                           :execution-output output)))
                              (niwa--format-hook-audit-record
                               (list :type 'execution-completion
@@ -778,11 +779,13 @@
              room 1 '(:reqId 1 :owner "/root" :executionId "exec-nested-root"))
             (should (equal "child" (plist-get sent :source)))
             (should (equal "ROOT NESTED OUTPUT" (plist-get sent :output)))
+            (should-not (plist-get sent :truncated))
             (plist-put (gethash 1 guests) :last-execution-result-fetch nil)
             (niwa-collaboration--handle-execution-result-get
              room 1 '(:reqId 2 :owner "/root/child" :executionId "exec-nested-child"))
             (should (equal "child" (plist-get sent :source)))
-            (should (equal "CHILD NESTED OUTPUT" (plist-get sent :output)))))
+            (should (equal "CHILD NESTED OUTPUT" (plist-get sent :output)))
+            (should (plist-get sent :truncated))))
       (when (buffer-live-p parent) (kill-buffer parent))
       (when (buffer-live-p child) (kill-buffer child))
       (delete-directory directory t))))

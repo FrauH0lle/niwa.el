@@ -18,7 +18,12 @@
 (require 'niwa-session-persistence)
 (require 'niwa-session-output)
 (require 'niwa-execution)
+(require 'niwa-agent-control)
 (require 'niwa-chat)
+(require 'niwa-collaboration)
+(require 'niwa-collaboration-agent)
+(require 'niwa-collaboration-guest)
+(require 'niwa-collaboration-transport)
 (require 'niwa-pipeline)
 (require 'niwa-tools)
 (require 'niwa-artifact-store)
@@ -585,6 +590,100 @@
                 (should-not (niwa-resource-visit-path link (list :session owner)))
                 (delete-file file)
                 (should-not (path owner "call/1" row))))))
+      (when (buffer-live-p buffer) (test-niwa-session-persistence--release-and-kill buffer owner))
+      (delete-directory root t)
+      (niwa-workspace-clear-registry))))
+
+(defun test-niwa-output--guest-result (buffer id &optional owner)
+  "Fetch ID for OWNER as a view-only guest of BUFFER."
+  (let* ((guests (make-hash-table :test #'eql))
+         (room (list :session (buffer-local-value 'niwa--session buffer)
+                     :data-buffer buffer :transport 'transport :guests guests))
+         sent)
+    (puthash 1 (list :ready t :writable nil) guests)
+    (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
+               (lambda (_transport _peer frame) (setq sent frame) t)))
+      (niwa-collaboration--handle-execution-result-get
+       room 1 (list :reqId 1 :owner (or owner "/root") :executionId id)))
+    (should (equal "child" (plist-get sent :source)))
+    (list (plist-get sent :output) (plist-get sent :truncated))))
+
+(niwa-deftest niwa-resource-executions-guest-reopen
+  (:quiet t :doc "Show result reopens a manifest-proven log beyond the saved preview")
+  (let* ((root (make-temp-file "niwa-guest-reopen-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (current niwa-session-codec-format-version)
+         (niwa-session-codec-format-version "v0.9.0")
+         (source (test-niwa-history-search--source workspace "output" ""))
+         (owner (car source)) (buffer (cdr source))
+         (directory (niwa-session-save-path owner))
+         (file (file-name-concat directory "tool-results/executions/build.log"))
+         (agent "agents/worker.chat.org") child
+         (facts '(:execution-id "build" :state completed :output-bytes 7
+                  :output-path "artifact://executions/build.log"
+                  :execution-output "fail" :output-preview-truncated-p t)))
+    (unwind-protect
+        (progn
+          (should (niwa-session-artifacts-publish-text owner file "failed\n" 'utf-8-unix))
+          (with-current-buffer buffer
+            (insert "Check.\n\n" (propertize "Checking." 'gptel 'response)
+                    "\n\n#+begin_tool (Bash)\n"
+                    (propertize (concat "(:name \"Bash\" :args nil)\n\ninitial"
+                                        (niwa-tool-render-data-format facts "call"))
+                                'gptel '(tool . "call"))
+                    "\n#+end_tool\n\n"
+                    (niwa--format-hook-audit-record
+                     '(:type execution-breadcrumb :owner "/root" :execution-id "build"
+                       :tool-use-id "call" :facts (:execution-id "build" :outcome failure))))
+            (cl-loop for (type id body) in '((execution-archive "archive" "fail A\n")
+                                             (execution-completion "completion" "fail B\n")
+                                             (execution-breadcrumb "child" "fail C\n")
+                                             (execution-completion "unpublished" nil)) do
+                     (let ((data (copy-sequence facts))
+                           (path (file-name-concat (file-name-directory file) (concat id ".log"))))
+                       (setf (plist-get data :execution-id) id
+                             (plist-get data :output-path) (concat "artifact://executions/" id ".log"))
+                       (if body (should (niwa-session-artifacts-publish-text owner path body 'utf-8-unix))
+                         (with-temp-file path (insert "fail D\n")))
+                       (if (eq type 'execution-breadcrumb)
+                           (with-temp-buffer
+                             (org-mode)
+                             (insert ":PROPERTIES:\n:GPTEL_BOUNDS: nil\n:END:\n\n"
+                                     (niwa--format-hook-audit-record
+                                      (list :type type :owner "/root/worker" :execution-id id
+                                            :tool-use-id id :facts data)))
+                             (niwa-session-artifacts-stabilize-gptel-bounds)
+                             (should (niwa-session-artifacts-publish-text
+                                      owner (file-name-concat directory agent) (buffer-string) 'utf-8-unix)))
+                         (insert (niwa--format-hook-audit-record
+                                  (list :type 'execution-breadcrumb :owner "/root" :execution-id id
+                                        :tool-use-id id :facts (list :execution-id id :outcome 'failure)))
+                                 (niwa--format-hook-audit-record
+                                  (list :type type :owner "/root" :tool-use-id id :render-data data))))))
+            (niwa-session-artifacts-save owner buffer t))
+          (test-niwa-session-persistence--release-and-kill buffer owner)
+          (let ((niwa-session-codec-format-version current))
+            (should (eq 'migrated (plist-get (cdar (niwa-migrate-sessions directory)) :status)))
+            (setq buffer (niwa-session-persistence-restore directory nil nil workspace)
+                  owner (buffer-local-value 'niwa--session buffer))
+            (should (equal '("failed\n" nil) (test-niwa-output--guest-result buffer "build")))
+            (niwa-session-artifacts-rotate-segment owner buffer "Summarized")
+            (should (equal '("failed\n" nil) (test-niwa-output--guest-result buffer "build")))
+            (should (equal '("fail A\n" nil) (test-niwa-output--guest-result buffer "archive")))
+            (should (equal '("fail B\n" nil) (test-niwa-output--guest-result buffer "completion")))
+            (setq child (niwa-session-artifacts-read-transcript-segment owner (list :logical agent)))
+            (with-current-buffer child (setq-local niwa--session owner))
+            (setf (niwa-session-agent-registry owner)
+                  (list (cons "/root/worker" (niwa-agent-record--create
+                                              :path "/root/worker" :conversation-buffer child))))
+            (should (equal '("fail C\n" nil)
+                           (test-niwa-output--guest-result buffer "child" "/root/worker")))
+            (should (equal '("fail" t) (test-niwa-output--guest-result buffer "unpublished")))
+            (with-temp-file file (insert "passed\n"))
+            (should (equal '("fail" t) (test-niwa-output--guest-result buffer "build")))
+            (delete-file file)
+            (should (equal '("fail" t) (test-niwa-output--guest-result buffer "build")))))
+      (when (buffer-live-p child) (kill-buffer child))
       (when (buffer-live-p buffer) (test-niwa-session-persistence--release-and-kill buffer owner))
       (delete-directory root t)
       (niwa-workspace-clear-registry))))

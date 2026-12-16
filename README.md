@@ -1517,10 +1517,11 @@ or external setup encrypts them.
 Persisted Lisp data uses the `.eld` extension; `.el` is reserved for code such as
 `hooks.el`. Version 0.7.0 renamed the data files that earlier versions wrote as
 `.el`. Version 0.8.0 added the latest late wake-up delivery to session metadata;
-0.9.0 removes the retired permission mode from saved implementation policies.
-Before opening an existing project with 0.9.0, close Niwa and run the
+0.9.0 removed the retired permission mode from saved implementation policies.
+Version 0.10.0 records verified history and execution output references.
+Before opening an existing project with 0.10.0, close Niwa on every client and run the
 [migration script](docs/sessions.md#explicit-session-migration) for each project,
-even if it was already migrated to 0.8.0. When upgrading from before 0.7.0, also
+even if it was already migrated to 0.9.0. When upgrading from before 0.7.0, also
 run it with `--user` to rename user-level data files.
 
 **Upgrading an existing workspace.** Run the migration script at the project

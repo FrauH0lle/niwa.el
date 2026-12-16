@@ -2173,6 +2173,10 @@ segments. They prefer the child's trusted terminal row or completion audit and
 retained output when the child transcript is resident. If it is cold, the bounded
 forwarded mailbox output is the fallback. Missing archives or evidence are
 reported explicitly, not resolved from a browser-supplied path.
+For migrated results, the host uses a retained log only when the session,
+source transcript, tool call, recorded facts and log bytes match the migration
+proof. Otherwise a saved preview marked as clipped stays marked `truncated`
+in the reply. A link in the transcript text is not proof.
 Each response is capped at 50,000 output bytes and repeated requests from one
 guest are throttled. View-only guests can use the link.
 Nested open and closed choices survive record updates, reconnect snapshots

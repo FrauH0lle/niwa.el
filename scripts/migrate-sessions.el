@@ -193,13 +193,16 @@ so a caller can refuse before writing anything."
   (dolist (move moves)
     (rename-file (car move) (cdr move))))
 
+(defun niwa-migrate--locked (lock)
+  "Refuse migration while LOCK may protect an interrupted install."
+  (error "Migration lock already exists: %s; verify the converter has stopped and restore missing sessions before removing it"
+         lock))
+
 (defun niwa-migrate--with-lock (lock function)
   "Call FUNCTION holding the migration LOCK directory, refusing a second run."
   (condition-case nil
       (make-directory lock)
-    (file-already-exists
-     (error "Migration lock already exists: %s; check for a running converter before removing it"
-            lock)))
+    (file-already-exists (niwa-migrate--locked lock)))
   (unwind-protect (funcall function)
     (delete-directory lock)))
 
@@ -423,8 +426,8 @@ For unpublished local spools require the complete original observation."
             (with-temp-buffer
               (niwa-history-search-restore-artifact
                (niwa-session-publication--capture-publication directory (car manifests)) name)
-              (goto-char (point-min))
-              (when (search-forward "artifact://" nil t)
+              ;; An encoded audit can be the only record of an output path.
+              (let ((transcript (buffer-string)))
                 (cl-labels
                     ((bind (id facts)
                        (let ((execution (plist-get facts :execution-id))
@@ -437,11 +440,11 @@ For unpublished local spools require the complete original observation."
                                        :turn (plist-get data :total-turn-count)
                                        :evidence (niwa-session-output-evidence facts)
                                        :handle (car proof) :sha256 (cadr proof) :compressed (nth 2 proof)) proven)))))
-                  (pcase-dolist (`(,start ,end ,stored) (niwa-tool-render-data-blocks (buffer-string)))
+                  (pcase-dolist (`(,start ,end ,stored) (niwa-tool-render-data-blocks transcript))
                     (when (niwa-tool-render-data-call-range-p stored (1+ start) (1+ end))
                       (niwa-session-output-map (plist-get stored :niwa-tool-use-id)
                                                (niwa-tool-render-data-without-owner stored) #'bind)))
-                  (dolist (record (niwa-transcript-audit-records (buffer-string)))
+                  (dolist (record (niwa-transcript-audit-records transcript))
                     (when (memq (plist-get record :type)
                                 '(execution-archive execution-completion execution-breadcrumb))
                       (niwa-session-output-map (plist-get record :tool-use-id)
@@ -682,6 +685,14 @@ Refuse links and special files before reading or copying their contents."
               snapshot)))
     (sort snapshot (lambda (a b) (string< (car a) (car b))))))
 
+(defun niwa-migrate-session--children (sessions)
+  "List visible directories in SESSIONS unless a migration holds the lock."
+  ;; Between the two install renames, even the only session can be hidden.
+  (let ((entries (directory-files sessions t "\\`\\(?:[^.]\\|\\.migration-lock\\'\\)"))
+        (lock (file-name-concat sessions ".migration-lock")))
+    (when (member lock entries) (niwa-migrate--locked lock))
+    (cl-remove-if-not #'file-directory-p entries)))
+
 (defun niwa-migrate-session--directories (directory)
   "Resolve local DIRECTORY to a list of session directories.
 Accept one session, a project root, or its `.niwa/sessions' container."
@@ -708,13 +719,11 @@ Accept one session, a project root, or its `.niwa/sessions' container."
       (when (file-symlink-p sessions)
         (error "Sessions directory is a symbolic link: %s" sessions))
       (when (file-directory-p sessions)
-        (cl-remove-if-not #'file-directory-p
-                          (directory-files sessions t "\\`[^.]")))))
+        (niwa-migrate-session--children sessions))))
    ((and (equal (file-name-nondirectory directory) "sessions")
          (equal (file-name-nondirectory
                  (directory-file-name (file-name-directory directory))) ".niwa"))
-    (cl-remove-if-not #'file-directory-p
-                      (directory-files directory t "\\`[^.]")))
+    (niwa-migrate-session--children directory))
    (t (error "Expected a session directory or project directory: %s" directory))))
 
 (defun niwa-migrate-session--authoritative-data (directory lease)
@@ -1070,13 +1079,26 @@ becomes `dropped', every other one `ready'.  The runtime reads no old shape."
           (let ((print-length nil) (print-level nil))
             (list (cons file (prin1-to-string (plist-put store :requests requests))))))))))
 
+(defun niwa-migrate-workspace--plan (state)
+  "Validate workspace STATE and return its pending changes without applying them."
+  (let ((journal (file-name-concat state "state" "journal")))
+    (list (niwa-migrate-workspace--v0.8.0-instruction-move state)
+          (niwa-migrate--moves
+           (niwa-migrate--files state '("sessions" "worktrees" "shared" "memory"))
+           state niwa-migrate-workspace--v0.6.0-families)
+          (niwa-migrate-workspace--schedule-writes state)
+          (append (niwa-migrate-workspace--capture-writes journal)
+                  (niwa-migrate-workspace--expiry-writes journal)
+                  (niwa-migrate-workspace--report-writes state))
+          ;; Check the index after the other scans, just before moving.
+          (niwa-migrate-workspace--v0.9.0-plugin-move state))))
+
 (defun niwa-migrate-workspace (root)
   "Migrate the persisted workspace state of project ROOT.
 Return a plist with status `migrated' or `current' and any changed counts.
 Refuse before writing anything while a session is live, when both spellings
 of a file exist, or when a record is unreadable."
-  (let* ((state (file-name-concat (directory-file-name (expand-file-name root)) ".niwa"))
-         (journal (file-name-concat state "state" "journal")))
+  (let ((state (file-name-concat (directory-file-name (expand-file-name root)) ".niwa")))
     (when (file-symlink-p state)
       (error "Project state directory is a symbolic link"))
     (unless (file-directory-p state)
@@ -1086,16 +1108,8 @@ of a file exist, or when a record is unreadable."
     (niwa-migrate--with-lock
      (file-name-concat state ".migration-lock")
      (lambda ()
-       (let ((instruction (niwa-migrate-workspace--v0.8.0-instruction-move state))
-             (moves (niwa-migrate--moves
-                     (niwa-migrate--files state '("sessions" "worktrees" "shared" "memory"))
-                     state niwa-migrate-workspace--v0.6.0-families))
-             (schedules (niwa-migrate-workspace--schedule-writes state))
-             (writes (append (niwa-migrate-workspace--capture-writes journal)
-                             (niwa-migrate-workspace--expiry-writes journal)
-                             (niwa-migrate-workspace--report-writes state)))
-             ;; Check the index after the other scans, just before moving.
-             (plugin (niwa-migrate-workspace--v0.9.0-plugin-move state)))
+       (pcase-let ((`(,instruction ,moves ,schedules ,writes ,plugin)
+                    (niwa-migrate-workspace--plan state)))
          (when (consp plugin)
            (make-directory (file-name-directory (cdr plugin)) t)
            (rename-file (car plugin) (cdr plugin)))
@@ -1146,9 +1160,11 @@ Return the session rows of `niwa-migrate-sessions', followed by a
   (let ((state (file-name-concat directory ".niwa")))
     (when (file-directory-p state)
       (when (file-symlink-p state) (error "Project state directory is a symbolic link"))
-      ;; Validate plugin and schedule changes before migrating any sessions.
-      (niwa-migrate-workspace--v0.9.0-plugin-move state)
-      (niwa-migrate-workspace--schedule-writes state))
+      ;; Refuse known conflicts before staging sessions.  Recheck under lock
+      ;; rather than applying a plan made before the session pass.
+      (let ((lock (file-name-concat state ".migration-lock")))
+        (when (or (file-exists-p lock) (file-symlink-p lock)) (niwa-migrate--locked lock)))
+      (niwa-migrate-workspace--plan state))
     (let ((report (niwa-migrate-sessions directory)))
       (if (file-directory-p state)
           (append report
