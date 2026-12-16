@@ -702,23 +702,28 @@ and private media paths therefore do not become history content."
        (point-min) (point-max) session
        (and session (not (niwa-session-forked-from-session-id session)) (point-min))))))
 
-(defun niwa-agent-conversation-project-range (start end session private-start)
+(defun niwa-agent-conversation-redact-media (text)
+  "Hide media placeholder paths in history TEXT, including clipped previews."
+  (replace-regexp-in-string "\\[media: [^];\n]+; MIME [^];\n]+\\(; path [^]\n]*\\)" "" text t t 1))
+
+(defun niwa-agent-conversation-project-range (start end session private-start &optional classified output-links)
   "Project START to END for SESSION, allowing private rows only from PRIVATE-START.
 Nil PRIVATE-START excludes all participant-only rows.
+CLASSIFIED can supply the canonical segments for this buffer.
+OUTPUT-LINKS projects structured destinations for visible calls.
 Classify before clipping: a range must not turn hidden text into user input."
   (let ((segments
-         (cl-loop for (kind from to) in (niwa-transcript-segments (point-min) (point-max))
+         (cl-loop for (kind from to) in (or classified (niwa-transcript-segments (point-min) (point-max)))
+                  while (< from end)
                   when (and (memq kind '(user response tool mailbox))
-                            (< from end) (> to start)
+                            (> to start)
                             (or (and private-start (>= from private-start))
                                 (not (niwa-transcript-private-delegation-p kind from to))))
                   collect (list kind (max from start) (min to end)))))
-    (replace-regexp-in-string
-     "; path [^]]+" ""
-     (substring-no-properties
-      (niwa-transcript-project-segments
-       segments :tool-results-dir (niwa-session-tool-results-directory session)
-       :hide-render-data t)))))
+    (niwa-agent-conversation-redact-media
+     (niwa-transcript-project-segments
+      segments :tool-results-dir (niwa-session-tool-results-directory session)
+      :hide-render-data t :output-links output-links))))
 
 (defun niwa-agent-conversation-history-markdown (invocation)
   "Return concise Markdown for retained agent INVOCATION's conversation.

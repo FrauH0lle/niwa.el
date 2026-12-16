@@ -68,6 +68,23 @@ whose actual destination still has the recorded bytes."
                      ((ignore-errors (niwa-resource-visit-path link (list :session session)))))
            link))))))
 
+(defun niwa-session-output-history-links (session logical id data)
+  "Return verified output links or gaps for tool ID and DATA in LOGICAL.
+Nil SESSION means this caller cannot follow a private output handle."
+  (let (lines)
+    (niwa-session-output-map
+     id data
+     (lambda (child facts)
+       (let ((link (and session (plist-get (niwa-session-output-project session logical child facts)
+                                           :output-path))))
+         (push (if (and link (string-prefix-p (niwa-resource-output-prefix session) link)
+                        (ignore-errors
+                          (let ((file (niwa-resource-visit-path link (list :session session))))
+                            (and file (file-regular-p file) (not (file-symlink-p file))))))
+                   (concat "Full output: " (propertize link 'niwa-history-link t))
+                 "[Full output unavailable]") lines))))
+    (when lines (string-join (nreverse lines) "\n"))))
+
 (defun niwa-session-output-entries (session)
   "List logical output in SESSION without fetching published bodies.
 Only compressed execution logs can survive takeover outside the manifest."

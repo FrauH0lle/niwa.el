@@ -14,6 +14,9 @@
 (require 'niwa-structs)
 (require 'niwa-turn)
 
+;; `niwa-history-search'
+(autoload 'niwa-history-search-fork-origin "niwa-history-search")
+
 ;; `niwa-coordination'
 (declare-function niwa-coordination-external-task-ids "niwa-coordination" (session))
 (autoload 'niwa-coordination-external-task-ids "niwa-coordination")
@@ -136,6 +139,8 @@
           :effort (if live (niwa-session-reasoning-effort source) (plist-get summary :reasoning-effort))
           :parent (if live (niwa-session-forked-from-session-id source)
                     (plist-get summary :forked-from-session-id))
+          :fork-point (if live (niwa-session-forked-from-fork-point-id source)
+                        (plist-get summary :forked-from-fork-point-id))
           :saved (if live (niwa-session-updated-at source) (plist-get summary :updated-at))
           :revision (when head (file-name-nondirectory (directory-file-name (file-name-directory head)))))))
 
@@ -357,7 +362,10 @@ Use t for PROGRESS-ID to check all local completion links."
                     (concat "\nWake-ups: " (niwa-workspace-resource--link id) "/schedules/") "")
                 (if (and parent (seq-some (lambda (r) (equal (plist-get r :address)
                                                              (concat "session:" parent))) rows))
-                    (concat "\nForked from: " (niwa-workspace-resource--link parent)) "")
+                    (let ((link (niwa-workspace-resource--link parent))
+                          (turn (niwa-history-search-fork-origin session parent (plist-get row :fork-point))))
+                      (concat "\nForked from: " link
+                              (when turn (concat "\nOriginating turn: " link "/history/turns/" turn)))) "")
                 (if (not (equal (plist-get row :state) "closed"))
                     (concat "\n" (niwa-workspace-resource--link id) "/executions/") "")
                 (mapconcat (lambda (link) (concat "\n" link))

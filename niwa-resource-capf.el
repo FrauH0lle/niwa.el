@@ -240,6 +240,8 @@ consulted; no candidate file is opened."
 
 HISTORY is a session transcript prefix when completing conversations."
   (let ((prefix (or history (plist-get metadata :agent-base))) entries)
+    (when (and history (plist-get metadata :turns-p) (string-prefix-p token (concat history "turns/")))
+      (push (cons (concat history "turns/") " [history] saved root exchanges") entries))
     (when (and prefix (not history) (string-prefix-p token prefix))
       (push (cons prefix " [agent activity]") entries))
     (dolist (entry (plist-get metadata :agents))

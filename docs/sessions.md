@@ -2646,6 +2646,10 @@ classify the verified transcript before clipping from the indexed prompt to
 the matching completion record. Across rotations, each successor starts
 after its [verified inherited prefix](compaction.md#segment-integration).
 An incomplete or unproved exchange cannot substitute a nearby answer.
+The [conversation tools](address-to-resource.md#agent-activity-results-and-history)
+use `sessions://SID/history/turns/ID` for this proof. A fork's metadata links
+to the parent's exchange by the recorded fork point, not the display number.
+Neither a copied prefix nor a link transfers access to a private tool result.
 
 Delivered reminders and completed tool-response fragments also persist as
 trusted transcript records. The [history adapter](tools.md#retained-provider-history)

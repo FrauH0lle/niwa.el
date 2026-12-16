@@ -47,6 +47,7 @@ resource URI.
 | Live agent tree | `sessions://SID/agents/` | yes | paths | activity | no |
 | Retained result | `sessions://SID/agents/root/PATH[#POINTER]` | owner | no | no | no |
 | Conversation history | `sessions://SID/history/`, `sessions://SID/history/root[/PATH]` | yes | no | root or selected transcript | no |
+| Root exchanges | `sessions://SID/history/turns/`, `sessions://SID/history/turns/ID` | yes | IDs | authorized exchange text | no |
 | Saved workspace conversations | `history://saved[/SESSION[/SEGMENT]]` | yes | yes | yes | no |
 | Persistent memory | `memory://`, `memory://ROOT-KEY/`, `memory://ROOT-KEY/RELATIVE-PATH` | yes | yes | yes | explicit file descendants |
 | Workspace journal | `memory://journal/`, `memory://journal/FILE` | yes | yes | yes | no |
@@ -507,6 +508,24 @@ If the recorded length and digest cannot be verified, the text is retained
 with a warning. A historical citation instead requires its exact recorded
 owner and evidence proof; neither a turn number nor this combined view
 can replace it.
+
+Read `sessions://current/history/turns/` for saved root exchange links and
+short prompt previews. Glob matches the opaque IDs. Grep on this collection
+searches the visible bodies, not just previews, and cites the lines of each
+exact Read. A turn covers its request through its recorded completion, even
+across multiple rotations. There are no child turn paths or fragments.
+
+Root Grep links proved hits to the same exchanges, keeping root line numbers
+in content mode. Standalone mail, unsaved changes and unverified evidence stay
+on the root. A listing flags incomplete exchanges instead of guessing at
+their boundaries. Fork metadata links to the originating turn only if the
+caller can open the verified parent exchange. A rewind can invalidate that
+address, but a replacement never inherits it.
+
+Turn readers see bounded tool results. A **Full output** link comes from
+the call's recorded execution data and is checked in the owner's session.
+Missing, unverified or private destinations show a gap instead. A path in
+transcript prose is not proof of an output binding.
 
 Virtual-document searches (session history,
 published journal entries and shared-item text views) run over authorized

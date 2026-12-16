@@ -368,8 +368,14 @@ Resolution waits for the click, so a redraw does no note lookup."
                   (with-current-buffer (generate-new-buffer (format "*%s*" address))
                     (insert text)
                     ;; Transcript prose does not prove a historical link's owner.
-                    (unless (string-match-p "\\`sessions://[^/]+/history/root" canonical)
-                      (niwa-view--linkify-resource-addresses-in-range (point-min) (point-max)))
+                    (cond
+                     ((string-match-p "\\`sessions://[^/]+/history/turns/" canonical)
+                      (goto-char (point-min))
+                      (while-let ((span (text-property-search-forward 'niwa-history-link t t)))
+                        (niwa-view--linkify-resource-addresses-in-range
+                         (prop-match-beginning span) (prop-match-end span))))
+                     ((not (string-match-p "\\`sessions://[^/]+/history/root" canonical))
+                      (niwa-view--linkify-resource-addresses-in-range (point-min) (point-max))))
                     (goto-char (point-min))
                     (forward-line (1- line))
                     (special-mode)

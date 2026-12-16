@@ -261,8 +261,9 @@ Nil EXPECTED-TOOL-USE-ID selects only unbound render data."
     plain))
 
 (defun niwa-tool-render-data-strip
-    (string &optional expected-tool-use-id)
+    (string &optional expected-tool-use-id project)
   "Remove render-data owned by EXPECTED-TOOL-USE-ID from STRING.
+PROJECT, if supplied, receives the owned facts before they are stripped.
 Nil EXPECTED-TOOL-USE-ID removes only unbound blocks."
   (if-let* ((blocks
              (cl-remove-if-not
@@ -272,6 +273,8 @@ Nil EXPECTED-TOOL-USE-ID removes only unbound blocks."
               (niwa-tool-render-data-blocks string))))
       (let ((cursor 0)
             parts)
+        (when project
+          (funcall project (niwa-tool-render-data-without-owner (caddr (car (last blocks))))))
         (dolist (block blocks)
           (push (substring string cursor (car block)) parts)
           (setq cursor (cadr block)))

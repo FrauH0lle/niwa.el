@@ -377,6 +377,14 @@
               (setq owner niwa--session)
               (should (equal before (niwa-session-artifacts-read-artifact owner logical)))
               (should (string-search prose (buffer-string)))
+              (let* ((turn (concat "sessions://current/history/turns/"
+                                   (plist-get (cadar (niwa-session-prompt-index owner)) :exchange-id)))
+                     (text (test-niwa-output--call t "Read" :file_path turn)))
+                (should (string-search prose text))
+                (should (string-search link text))
+                (should (string-search "executions/retired.log" text))
+                (should-not (string-search "duplicate.log" text))
+                (should (string-search "Full output unavailable" text)))
               (let ((mail (niwa-session-messages owner)))
                 (should (equal '("pending" "second") (mapcar (lambda (m) (plist-get m :id)) mail)))
                 (should (equal prose (plist-get (car mail) :payload)))
@@ -415,6 +423,13 @@
                   (should-not (path fork "call/1" row)))
                 (with-temp-file file (insert "passed\n"))
                 (should-not (path owner "call/1" row))
+                (let* ((turn (concat "sessions://current/history/turns/"
+                                     (plist-get (cadar (niwa-session-prompt-index owner)) :exchange-id)))
+                       (text (test-niwa-output--call t "Read" :file_path turn)))
+                  (should (string-search prose text))
+                  (should-not (string-search link text))
+                  (should-not (string-search "executions/retired.log" text))
+                  (should (string-search "Full output unavailable" text)))
                 ;; A queued or already rendered link must fail at use, too.
                 (test-niwa-output--call nil "Read" :file_path link)
                 (should-not (niwa-resource-visit-path link (list :session owner)))

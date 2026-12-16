@@ -571,7 +571,9 @@ present."
     (when retained
       (push "- `sessions://current/agents/` - live activity and this session's retained results." lines))
     (when (seq-some (lambda (entry) (plist-get entry :history-p)) (plist-get metadata :agents))
-      (push "- `sessions://current/history/` - conversation history; Read lists transcripts, Grep searches the root." lines))
+      (push "- `sessions://current/history/` - conversation history; Read lists transcripts, Grep searches the root." lines)
+      (when (plist-get metadata :turns-p)
+        (push "- `sessions://current/history/turns/` - saved root exchanges across continuations." lines)))
     (when (plist-get metadata :saved-history-p)
       (push "- `history://saved` - saved workspace conversations." lines))
     (when (or memory (plist-get metadata :journal))

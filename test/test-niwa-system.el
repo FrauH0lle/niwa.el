@@ -376,6 +376,9 @@
                  (lambda (&rest _) (ert-fail "Roster read history"))))
         (let ((roster (niwa-system--resource-roster context)))
           (should (string-match-p "`sessions://current/history/` - conversation history" roster))
+          (should-not (string-search "sessions://current/history/turns/" roster))
+          (setf (niwa-session-save-path session) root-dir)
+          (should (string-search "sessions://current/history/turns/" (niwa-system--resource-roster context)))
           (should-not (string-match-p "agent://" roster)))))
     (should-not (string-match-p
                  "sessions://current/history/" (niwa-system--resource-roster context))))

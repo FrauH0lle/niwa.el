@@ -78,6 +78,10 @@ the base prompt's tool-orchestration section.
   link it: the user clicks it to jump to the note in its file. These are
   distinct from working files under `workspace://work/`; reading a note does not
   send it or start a conversation.
+- `sessions://current/history/turns/` - Read lists saved root exchanges with
+  prompt previews. Glob matches IDs; Grep searches authorized text. Follow a
+  turn link through compaction and use verified full-output links when present.
+  Missing evidence is marked, not replaced by a nearby exchange.
 - `sessions://current/history/` - Read lists conversations; Grep searches the
   root across archives. Read/Grep `sessions://current/history/root` for the
   main conversation including unsaved decisions or follow a returned child

@@ -38,6 +38,13 @@ It answers only while `niwa-coordination-test--answers' holds a text."
                        (error (message "Answer failed: %S" err)))))))
   nil)
 
+(defun niwa-coordination-test--finish-turn (buffer)
+  "Drive BUFFER's running gptel request to its end."
+  (let ((fsm (niwa-request-fsm (buffer-local-value 'niwa--current-request buffer))))
+    (dotimes (_ 5)
+      (unless (memq (gptel-fsm-state fsm) '(DONE ABRT ERRS))
+        (gptel--fsm-transition fsm)))))
+
 (defun niwa-coordination-test--delegate (session assignment &optional launch)
   "Delegate ASSIGNMENT from SESSION and wait until the task holds its request."
   (let* ((request (niwa-coordination-delegate session assignment launch))

@@ -41,6 +41,7 @@ are not filesystem paths.
 | `sessions://SID/agents/root/PATH` | Owner only | No | No | Latest settled result or active-turn status |
 | `sessions://SID/history/` | Yes | No | Yes | List transcripts or search the root across archives |
 | `sessions://SID/history/root[/PATH]` | Yes | No | Yes | Root or exact retained-agent conversation |
+| `sessions://SID/history/turns/` and `…/turns/ID` | Yes | IDs | Yes | Saved root exchanges across continuations |
 | `history://saved[/SESSION[/SEGMENT]]` | Yes | Yes | Yes | Filtered saved workspace conversations, including archives |
 | `memory://`, `memory://ROOT-KEY/` and descendants | Yes | Yes | Yes | Ordered curated indexes and topics |
 | `memory://journal/` | Yes | Yes | Yes | Validated published workspace journal records |
@@ -68,6 +69,11 @@ by its returned path. Read and Grep use the same lines. Another session ID
 can expose only authorized saved root text, never live drafts or children.
 There is no `sessions://SID/agents/root` result. Missing sources fail rather
 than being silently replaced.
+
+Read `sessions://current/history/turns/` for IDs and prompt previews. Grep
+searches the visible exchange bodies and cites exact turn Read lines. Follow
+a returned turn link for the request, answers, calls, bounded results and
+delivered messages. Standalone messages and live edits remain on the root.
 
 Use `history://saved` to search across saved workspace sessions. Read or Glob
 returns source addresses; use a returned session or segment path to narrow a

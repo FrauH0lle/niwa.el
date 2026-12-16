@@ -30,6 +30,12 @@ copy boundary bound to the new session identifies its own private rows.
 Apply that audience before clipping an exchange or artifact range, not by
 redacting matching prose. Curated memory and journal retention are independent.
 
+`sessions://SID/history/turns/ID` selects the committed root exchange by its
+[session-scoped identity](0073-identify-fork-points-stably.md). Search and fork
+metadata use that destination only for verified ranges. Standalone messages
+and live-only hits still cite the root. Project permitted output links from
+owned call metadata before stripping it, never by interpreting transcript prose.
+
 `workspace://notes/` projects the session workspace's marked code through Read,
 Glob and Grep. UUID addresses retain identity while discovery and each document
 show the display number used by `@note:N`. The family is read-only, includes
@@ -156,6 +162,11 @@ boundaries. Empty discovery does not create storage, and an address is never a
 substitute for checking a settled operation's result.
 
 ## Decision history
+
+- **Exchange destinations.** A transcript line alone can move across compaction
+  or rewind. A display ordinal was reused by a different answer in the rewind
+  fixture. Search now resolves the original prompt through its completion by
+  ID; edits to live evidence cannot make a saved citation claim the new text.
 
 - **Session conversation links.** `history://root` was relative to the
   reader and omitted pre-compaction decisions. Returned links now identify

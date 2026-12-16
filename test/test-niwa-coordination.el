@@ -114,6 +114,14 @@
         (should (= 1 (cl-count-if (lambda (p) (string-match-p "abc123: passed" p))
                                   payloads)))))))
 
+(defmacro niwa-coordination-test--expect (text &rest body)
+  "Return BODY's result, requiring just one diagnostic containing TEXT."
+  (declare (indent 1))
+  `(let (diagnostics)
+     (prog1 (niwa-test--with-captured-diagnostics diagnostics ,@body)
+       (should (length= (split-string diagnostics "\n" t) 1))
+       (should (string-search ,text diagnostics)))))
+
 (niwa-deftest niwa-coordination-report/ignores-a-requester-of-another-workspace ()
   (niwa-coordination-test--with-workspace
     (let* ((other-root (make-temp-file "niwa-coordination-other-" t))
@@ -131,17 +139,20 @@
              (lambda (r) (plist-put (copy-sequence r) :requester-id
                                     (niwa-session-session-id
                                      (buffer-local-value 'niwa--session stranger)))))
-            (niwa-coordination-report
-             (buffer-local-value 'niwa--session
-                                 (niwa-coordination--live-buffer
-                                  (plist-get request :recipient-id)))
-             "Leak.")
+            (niwa-coordination-test--expect "the requester is outside this workspace"
+              (niwa-coordination-report
+               (buffer-local-value 'niwa--session (niwa-coordination--live-buffer (plist-get request :recipient-id)))
+               "Leak."))
             (let ((answer (niwa-coordination--get workspace id)))
               (should (eq 'undeliverable (plist-get answer :status)))
               (should (eq 'revoked (plist-get answer :report-destination))))
             (should-not (niwa-agent-control-context-mailbox
                          (buffer-local-value 'niwa--session stranger))))
-        (delete-directory other-root t)))))
+        (unwind-protect
+            (let (kill-buffer-query-functions)
+              (kill-buffer stranger)
+              (should-not (buffer-live-p stranger)))
+          (delete-directory other-root t))))))
 
 (defun niwa-coordination-test--report-destination (failure expected)
   "Check that destination FAILURE produces the EXPECTED report state."
@@ -160,8 +171,9 @@
                  (if (eq failure 'inaccessible)
                      (lambda (&rest _) (signal 'file-error '("Storage is offline")))
                    resume)))
-        (let ((answer (niwa-coordination-report (buffer-local-value 'niwa--session task)
-                                                report)))
+        (let ((answer (niwa-coordination-test--expect
+                          (if (eq failure 'gone) "the requester was deleted" "the requester's store is inaccessible")
+                        (niwa-coordination-report (buffer-local-value 'niwa--session task) report))))
           (should (eq expected (plist-get answer :status)))
           (should (eq failure (plist-get answer :report-destination)))
           (should (equal (symbol-name failure)
@@ -169,10 +181,14 @@
                                     :report_destination)))
           (should (equal report (plist-get answer :report)))))
       (when (eq failure 'inaccessible)
-        (niwa-coordination-chat workspace)
+        (setq chat (niwa-coordination-chat workspace))
         (niwa-test--await 5 "Saved report was not delivered on resume"
           (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))
-        (should-not (plist-get (niwa-coordination--get workspace id) :report-destination))))))
+        (should-not (plist-get (niwa-coordination--get workspace id) :report-destination))
+        (niwa-test--await 5 "Reopened requester never read the restored report"
+          (= 2 (length payloads)))
+        (should (string-search report (car payloads)))
+        (should (niwa-coordination-mail-seen-p chat (concat "report:" id)))))))
 
 (niwa-deftest niwa-coordination-report/distinguishes-destination-failures ()
   ,test
@@ -351,7 +367,7 @@
       (niwa-coordination--set-status workspace id 'delivered)
       (with-current-buffer chat
         (cl-letf (((symbol-function 'yes-or-no-p) #'always))
-          (niwa-cmd--clear nil)))
+          (niwa-coordination-test--expect "started a fresh chat segment" (niwa-cmd--clear nil))))
       (should (eq chat (niwa-coordination-chat workspace))))))
 
 (defun niwa-coordination-test--tool (buffer args)
@@ -419,7 +435,7 @@
                         workspace (plist-get request :recipient-id))))
       (with-current-buffer view
         (niwa-view-composer-insert "Also check the flaky test.")
-        (niwa-view-send)
+        (niwa-coordination-test--expect "queued steering for this turn" (niwa-view-send))
         (should (string-empty-p (niwa-view-composer-draft-text nil t))))
       (should (string-search "flaky test"
                              (format "%S" (niwa-session-pending-steering task-session))))
@@ -586,6 +602,14 @@
               (should (eq :json-false (plist-get (open peer id) :ok)))
               (should-not (string-match-p id (format "%S" (open peer id))))))
           (should (eq t (plist-get (open 3 task-id) :ok))))
+        (niwa-test--await 5 "Task never read its assignment before store corruption"
+          (= 1 (length payloads)))
+        (should (string-search "Investigate #42." (car payloads)))
+        ;; Teardown cannot settle the task against a deliberately broken store.
+        (let ((task (niwa-coordination--live-buffer task-id)))
+          (niwa-abort task)
+          (niwa-test--await 5 "Task still active before store corruption"
+            (not (buffer-local-value 'niwa--current-request task))))
         ;; An unreadable record is unknown, not absent: nothing is listed to
         ;; view or full links, while the owner still lists every session.
         (with-temp-file (niwa-coordination--file workspace) (insert "(unbalanced"))
@@ -687,7 +711,7 @@
       ;; The address survives /clear once the report is received.
       (with-current-buffer chat
         (cl-letf (((symbol-function 'yes-or-no-p) #'always))
-          (niwa-cmd--clear nil)))
+          (niwa-coordination-test--expect "started a fresh chat segment" (niwa-cmd--clear nil))))
       (should (eq chat (niwa-coordination-chat workspace))))))
 
 (niwa-deftest niwa-coordination-store/is-protected-from-task-writes ()
@@ -846,11 +870,12 @@
            (request (niwa-coordination-test--delegate session "Test this revision."))
            (id (plist-get request :id))
            (task (niwa-coordination--live-buffer (plist-get request :recipient-id))))
-      (niwa-test--await 5 "Helper never finished its assignment"
-        (and (= 1 (length payloads)) (not (niwa-turn-busy-p task))))
-      (niwa-coordination-replay session)
+      (niwa-coordination-test--expect (concat "ended without reporting on request " id)
+        (niwa-test--await 5 "Helper never finished its assignment"
+          (and (= 1 (length payloads)) (not (niwa-turn-busy-p task))))
+        (niwa-coordination-replay session))
       (should (eq 'lost (plist-get (niwa-coordination--get workspace id) :status)))
-      (with-current-buffer chat (niwa-cmd--clear nil))
+      (with-current-buffer chat (niwa-coordination-test--expect "started a fresh chat segment" (niwa-cmd--clear nil)))
       (should-not (niwa-coordination-outstanding-requests
                    workspace (niwa-session-session-id session))))))
 
@@ -949,7 +974,8 @@
             (if missing (rename-file directory offline)
               (set-file-modes directory 0)
               (when (file-accessible-directory-p directory) (ert-skip "Can bypass file modes")))
-            (should (= 0 (niwa-session-persistence-cleanup-expired workspace t)))
+            (niwa-coordination-test--expect (if missing "Initialized coordination store is unavailable" "permission-denied")
+              (should (= 0 (niwa-session-persistence-cleanup-expired workspace t))))
             (should (file-directory-p path)))
         (if missing (rename-file offline directory) (set-file-modes directory mode)))
       (should (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status))))))
@@ -1010,14 +1036,15 @@
           (kill-buffer task)))
       (delete-directory directory t)
       (should (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status)))
-      (niwa-session-persistence-cleanup-expired workspace t)
+      (niwa-coordination-test--expect (concat "ended without reporting on request " id)
+        (niwa-session-persistence-cleanup-expired workspace t))
       (should (eq 'lost (plist-get (niwa-coordination--get workspace id) :status)))
       (save-window-excursion
         (niwa-coordination-show-status workspace)
         (with-current-buffer "*niwa tasks*"
           (should (string-search (concat (plist-get request :recipient-id) "  lost")
                                  (buffer-string)))))
-      (with-current-buffer chat (niwa-cmd--clear nil)))))
+      (with-current-buffer chat (niwa-coordination-test--expect "started a fresh chat segment" (niwa-cmd--clear nil))))))
 
 (niwa-deftest niwa-coordination-report/requester-survives-expiry-before-delivery ()
   (niwa-coordination-test--with-workspace
@@ -1040,7 +1067,8 @@
              (directory (niwa-session-save-path helper))
              (kill-buffer-query-functions nil))
         (cl-letf (((symbol-function 'niwa-coordination--send) #'ignore))
-          (niwa-coordination-report helper "Revision passes."))
+          (niwa-coordination-test--expect "the requester's store is inaccessible"
+            (niwa-coordination-report helper "Revision passes.")))
         (kill-buffer (buffer-local-value 'niwa--view-buffer task))
         (kill-buffer task)
         (delete-directory directory t))
@@ -1151,7 +1179,7 @@
       ;; Control: the sentinel really is in the sender engine's own payload.
       (with-current-buffer view
         (niwa-view-composer-insert "PRIVATE-SENTINEL-7f3a only for the owner chat.")
-        (niwa-view-send))
+        (niwa-coordination-test--expect "Querying co-test" (niwa-view-send)))
       (niwa-test--await 5 "The chat turn never reached the engine"
         (= 1 (length payloads)))
       (should (string-match-p "PRIVATE-SENTINEL-7f3a" (car payloads)))
@@ -1315,13 +1343,6 @@ Return the segment number it ends in."
             (niwa-cmd--clear nil)))
         (should (eq chat (niwa-coordination-chat workspace)))))))
 
-(defun niwa-coordination-test--finish-turn (buffer)
-  "Drive BUFFER's running gptel request to its end."
-  (let ((fsm (niwa-request-fsm (buffer-local-value 'niwa--current-request buffer))))
-    (dotimes (_ 5)
-      (unless (memq (gptel-fsm-state fsm) '(DONE ABRT ERRS))
-        (gptel--fsm-transition fsm)))))
-
 (niwa-deftest niwa-coordination/ordinary-turn-queue-and-view-survive-receipt ()
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
@@ -1332,7 +1353,7 @@ Return the segment number it ends in."
       ;; An ordinary streaming turn is running in the owner chat.
       (with-current-buffer view
         (niwa-view-composer-insert "Summarise the repository.")
-        (niwa-view-send))
+        (niwa-coordination-test--expect "Querying co-test" (niwa-view-send)))
       (niwa-test--await 5 "The chat turn never started" (= 1 (length payloads)))
       (let* ((turn (buffer-local-value 'niwa--current-request chat))
              (fsm (niwa-request-fsm turn))
@@ -1345,7 +1366,7 @@ Return the segment number it ends in."
           ;; A queued follow-up and a half-typed draft while the turn streams.
           (with-current-buffer view
             (niwa-view-composer-insert "queued question")
-            (niwa-view-send-follow-up)
+            (niwa-coordination-test--expect "queued follow-up for a separate turn" (niwa-view-send-follow-up))
             (niwa-view-composer-insert "half-typed draft"))
           (should (niwa-session-pending-follow-ups session))
           (cl-flet ((snapshot ()
@@ -1375,8 +1396,9 @@ Return the segment number it ends in."
           ;; Once the draft is gone the queued follow-up goes first.
           (with-current-buffer view (niwa-view-composer-replace ""))
           (niwa-pending-inputs-offer-idle-work chat)
-          (niwa-test--await 8 "The follow-up never ran"
-            (cl-some (lambda (p) (string-match-p "queued question" p)) payloads))
+          (niwa-coordination-test--expect "Querying co-test"
+            (niwa-test--await 8 "The follow-up never ran"
+              (cl-some (lambda (p) (string-match-p "queued question" p)) payloads)))
           (niwa-coordination-test--finish-turn chat)
           (niwa-test--await 8 "The report never reached the chat after the queue"
             (cl-some (lambda (p) (string-match-p "abc123: passed" p)) payloads))
@@ -1422,13 +1444,14 @@ Return the segment number it ends in."
           (niwa-collaboration--on-control chat 'peer-left 1))
         (should (= 0 (hash-table-count guests)))
         (should (eq room (niwa-collaboration--room-for-buffer chat)))
-        (niwa-test--await 8 "The guest's turn never started" (= 1 (length payloads)))
+        (niwa-coordination-test--expect "Querying co-test"
+          (niwa-test--await 8 "The guest's turn never started" (= 1 (length payloads))))
         ;; The turn the guest wrote is guest-driven whoever is connected now.
         (should (eq 'collaborator (niwa-coordination-turn-kind session)))
         (should-not (string-search "Legacy guest assignment." (car payloads)))
         ;; Stopping the room does not interrupt an admitted turn.
         (let ((running (buffer-local-value 'niwa--current-request chat)))
-          (niwa-collaboration-stop-session chat)
+          (niwa-coordination-test--expect "collaboration stopped" (niwa-collaboration-stop-session chat))
           (should (eq running (buffer-local-value 'niwa--current-request chat))))
         ;; Once the guest's turn ends nothing guest-written is running; whether
         ;; the settle hook has already consumed the attribution depends on which
@@ -1438,7 +1461,7 @@ Return the segment number it ends in."
           (not (niwa-turn-busy-p chat)))
         (with-current-buffer (buffer-local-value 'niwa--view-buffer chat)
           (niwa-view-composer-insert "Now run the tests.")
-          (niwa-view-send))
+          (niwa-coordination-test--expect "Querying co-test" (niwa-view-send)))
         (niwa-test--await 5 "The owner's turn never started" (= 2 (length payloads)))
         (should (offered))
         (should (niwa-session-session-id session))))))
@@ -1463,7 +1486,7 @@ Return the segment number it ends in."
       (setq niwa-coordination-test--answers '("Understood."))
       (with-current-buffer (buffer-local-value 'niwa--view-buffer chat)
         (niwa-view-composer-insert (concat marker " owner-only note."))
-        (niwa-view-send))
+        (niwa-coordination-test--expect "Querying co-test" (niwa-view-send)))
       (niwa-test--await 5 "The chat turn never completed"
         (and (= 1 (length payloads))
              (not (buffer-local-value 'niwa--current-request chat))))

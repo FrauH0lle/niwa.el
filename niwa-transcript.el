@@ -2384,12 +2384,12 @@ assistant turn."
     (when (string-match "\\`[ \t\n]*(\\s-*:name\\_>" text)
       (match-beginning 0))))
 
-(defun niwa-transcript--summary-media-placeholder (item)
-  "Return a textual context-summary placeholder for native media ITEM."
+(defun niwa-transcript--summary-media-placeholder (item &optional hide-path)
+  "Return a placeholder for native media ITEM, omitting paths when HIDE-PATH."
   (format "[media: %s; MIME %s%s]"
           (or (plist-get item :kind) "unknown")
           (or (plist-get item :mime) "unknown")
-          (if-let* ((path (plist-get item :path)))
+          (if-let* ((path (and (not hide-path) (plist-get item :path))))
               (format "; path %s" path)
             "")))
 
@@ -2480,10 +2480,11 @@ assistant turn."
             (`((Skill . ,_) . ,end) (string-blank-p (substring source end))))))))
 
 (defun niwa-transcript--summary-tool-parts
-    (text cap tool-results-dir tool-id &optional hide-render-data)
+    (text cap tool-results-dir tool-id &optional hide-render-data project)
   "Return neutral call/result evidence parts for tool TEXT.
 CAP bounds ordinary result characters; Skill instruction results stay complete.
 HIDE-RENDER-DATA omits metadata owned by TOOL-ID before applying CAP.
+PROJECT receives those facts before removal.
 TOOL-RESULTS-DIR and TOOL-ID resolve
 trusted native media metadata without returning payload bytes."
   (let* ((extracted
@@ -2508,7 +2509,7 @@ trusted native media metadata without returning payload bytes."
                      (raw (substring visible form-end close))
                      (body (string-trim
                             (if (and hide-render-data tool-id)
-                                (niwa-tool-render-data-strip raw tool-id)
+                                (niwa-tool-render-data-strip raw tool-id project)
                               raw))))
                 (setq result
                       ;; Skill results carry authored guidance, also after
@@ -2527,13 +2528,13 @@ trusted native media metadata without returning payload bytes."
       (delq nil
             (append
              (and result (not (string-empty-p result)) (list result))
-             (mapcar #'niwa-transcript--summary-media-placeholder media)))
+             (mapcar (lambda (item) (niwa-transcript--summary-media-placeholder item hide-render-data)) media)))
       "\n"))))
 
 (defun niwa-transcript--summary-evidence-item (provenance text)
   "Return one neutral evidence item labelled with PROVENANCE and TEXT."
   (format "--- evidence item; provenance: %s ---\n%s\n--- end evidence item ---"
-          provenance (string-trim text)))
+          provenance (substring-no-properties (string-trim text))))
 
 (cl-defun niwa-transcript-project-evidence
     (ranges &key (tool-output-max 8000) tool-results-dir skill-provenance)
@@ -2564,7 +2565,7 @@ invocation descriptions."
    :skill-provenance skill-provenance))
 
 (cl-defun niwa-transcript-project-segments
-    (segments &key (tool-output-max 8000) tool-results-dir skill-provenance hide-render-data)
+    (segments &key (tool-output-max 8000) tool-results-dir skill-provenance hide-render-data output-links)
   "Format already classified SEGMENTS from the current buffer as evidence.
 
 SEGMENTS uses the canonical (TYPE START END) representation returned by
@@ -2573,7 +2574,8 @@ this function never classifies them again. TOOL-OUTPUT-MAX bounds ordinary
 tool results, TOOL-RESULTS-DIR resolves media, and SKILL-PROVENANCE records
 previously selected skill invocations. These options have the same meaning
 as in `niwa-transcript-project-evidence'.  HIDE-RENDER-DATA excludes
-owned tool render metadata from conversation history."
+owned tool render metadata from conversation history.  OUTPUT-LINKS may
+project retained destinations from a tool's start, ID and owned facts."
   (unless (natnump tool-output-max)
     (error "Tool output maximum must be non-negative"))
   (let (items)
@@ -2592,11 +2594,14 @@ owned tool render metadata from conversation history."
                             "system-reminder" (plist-get entry :body))
                            items))))
                 ('tool
-                 (pcase-let
-                     ((`(,call ,result)
+                 (pcase-let*
+                     ((id (niwa-transcript--tool-id-in-range start end))
+                      (links nil)
+                      (`(,call ,result)
                        (niwa-transcript--summary-tool-parts
-                        text tool-output-max tool-results-dir
-                        (niwa-transcript--tool-id-in-range start end) hide-render-data)))
+                        text tool-output-max tool-results-dir id hide-render-data
+                        (when output-links
+                          (lambda (facts) (setq links (funcall output-links start id facts)))))))
                    (push
                     (niwa-transcript--summary-evidence-item
                      "tool-call" call)
@@ -2604,7 +2609,8 @@ owned tool render metadata from conversation history."
                    (push
                     (niwa-transcript--summary-evidence-item
                      "tool-result" result)
-                    items)))
+                    items)
+                   (when links (push links items))))
                 (_
                  (push
                   (niwa-transcript--summary-evidence-item
@@ -2625,13 +2631,8 @@ owned tool render metadata from conversation history."
       (push (niwa-transcript--summary-evidence-item
              "skill-invocation" skill)
             items))
-    ;; Tool result bodies keep their `gptel' text properties through
-    ;; media extraction and formatting.  The evidence string is later
-    ;; inserted into gptel's prompt buffer, where a stale `(tool . id)'
-    ;; span makes the provider parser `read' arbitrary result text as a
-    ;; tool-call plist and fail.  Frozen evidence is plain text.
-    (substring-no-properties
-     (mapconcat #'identity (nreverse items) "\n\n"))))
+    ;; Strip provider properties per item, retaining only generated links.
+    (mapconcat #'identity (nreverse items) "\n\n")))
 
 (provide 'niwa-transcript)
 ;;; niwa-transcript.el ends here
