@@ -44,8 +44,10 @@ the base prompt's tool-orchestration section.
   off work. Use this address rather than a cwd-relative `.niwa/shared/` path.
   Directory Read shows generated age-readiness rows, not mutation authority.
   Writes require ordinary workspace edit authority.
-- `artifact://` - session-owned persisted tool and execution output namespace;
-  read available results as evidence.
+- `sessions://current/executions/` - Read live status, Glob IDs or Grep the
+  list. Read a returned ID link for details. Inspection does not poll or stop.
+- `sessions://current/executions/output/` - Read, Glob or Grep retained
+  results, including logs, oversized tool results and saved PDFs.
 - `skill://` - enabled skill descriptions, including dormant and user-only
   sources. Glob matches names and Grep searches the catalog. Use an exact
   `skill://NAME@SOURCE-KEY` result to inspect source or search package files.

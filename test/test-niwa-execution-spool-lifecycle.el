@@ -66,7 +66,7 @@
                    (address (plist-get facts :output-path)))
               (should (eq 'running (plist-get facts :state)))
               (should (stringp id))
-              (should (string-prefix-p "artifact://executions/" address))
+              (should (string-match-p "\\`sessions://[^/]+/executions/output/executions/" address))
               (setq record (gethash id (niwa-execution--state-records
                                        (niwa-session-execution-state session)))
                     raw (niwa-execution--spool-path record))
@@ -170,7 +170,7 @@
               (should-not compression-paths)
               (should-not (file-exists-p (concat raw ".gz")))
               (should-not (niwa-execution-list session "/root"))
-              (let* ((attempt (niwa-resource-prepare 'read "artifact://" (list :session session)))
+              (let* ((attempt (niwa-resource-prepare 'read "sessions://current/executions/output/" (list :session session)))
                      (listing (plist-get (niwa-resource-execute attempt) :result)))
                 (should-not (string-search ".niwa-pending-executions" listing)))
               (write-region "release" nil (file-name-concat root "release") nil 'silent)

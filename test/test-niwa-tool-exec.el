@@ -809,13 +809,13 @@ A synchronous result must come with exactly one matching acknowledgement."
            :tool-args '(:command "make")
            :facts '(:execution-id "e1" :description "build" :command "make"
                     :state completed :termination exited :exit-code 2
-                    :outcome failure :output-path "artifact://executions/e1.log"
+                    :outcome failure :output-path "sessions://owner/executions/output/executions/e1.log"
                     :output-bytes 42 :omitted-output-bytes 3)
            :observation '(:output "boom" :facts (:execution-id "e1" :state completed)))
      session)
     (should (equal '(:execution-id "e1" :description "build" :command "make"
                      :termination "exited" :outcome "failure" :exit-code 2
-                     :output-path "artifact://executions/e1.log"
+                     :output-path "sessions://owner/executions/output/executions/e1.log"
                      :output-bytes 42 :omitted-output-bytes 3)
                    (plist-get (car (niwa-agent-control-context-mailbox session))
                               :meta))))

@@ -8,6 +8,7 @@ No output bytes are sent to stdout; the CLI returns only bounded JSON facts.
 import argparse
 from contextlib import contextmanager
 import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -167,8 +168,25 @@ def inflate(source, target, max_lines=None):
                 return total
 
 
+class CheckedInput:
+    """Hash the physical input in the worker's single forward pass."""
+
+    def __init__(self, source):
+        self.source = source
+        self.digest = hashlib.sha256()
+        self.remaining = MAX_INFLATE_BYTES
+
+    def read(self, size):
+        data = self.source.read(min(size, self.remaining + 1))
+        self.remaining -= len(data)
+        if self.remaining < 0:
+            raise ValueError("Retained input exceeds 64 MiB limit")
+        self.digest.update(data)
+        return data
+
+
 def materialize(parent, name, dest, compressed, placeholders, budget,
-                max_lines=None):
+                max_lines=None, proof=None):
     """Create one ordinary view file; never follow source file symlinks."""
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
     try:
@@ -181,7 +199,20 @@ def materialize(parent, name, dest, compressed, placeholders, budget,
         if not compressed and info.st_size > budget[0]:
             raise ValueError("View exceeds 512 MiB total limit")
         with os.fdopen(fd, "rb", closefd=False) as source:
-            if compressed:
+            if proof is not None:
+                checked = CheckedInput(source)
+                with dest.open("xb") as target:
+                    if compressed:
+                        inflate(checked, target, max_lines)
+                        # A prefix stops inflation, not the physical checksum.
+                        while checked.read(CHUNK_BYTES):
+                            pass
+                    else:
+                        shutil.copyfileobj(checked, target, CHUNK_BYTES)
+                    size = target.tell()
+                if [checked.digest.hexdigest(), compressed] != proof:
+                    raise ValueError("Retained output does not match saved proof")
+            elif compressed:
                 with dest.open("xb") as target:
                     size = inflate(source, target, max_lines)
             else:
@@ -218,7 +249,7 @@ def materialize(parent, name, dest, compressed, placeholders, budget,
         os.close(fd)
 
 
-def walk_view(parent, dest, execution_tree, mode, budget):
+def walk_view(parent, dest, execution_tree, mode, budget, proofs):
     """Walk pinned directories, exposing raw-preferred logical execution names."""
     names = set(os.listdir(parent))
     for name in sorted(names):
@@ -234,7 +265,7 @@ def walk_view(parent, dest, execution_tree, mode, budget):
             try:
                 (dest / name).mkdir()
                 walk_view(child, dest / name, execution_tree or name == "executions",
-                          mode, budget)
+                          mode, budget, proofs)
             finally:
                 os.close(child)
         elif stat.S_ISREG(info.st_mode):
@@ -251,20 +282,27 @@ def walk_view(parent, dest, execution_tree, mode, budget):
                     continue
             try:
                 materialize(parent, name, dest / logical, compressed,
-                            mode != "grep", budget)
+                            mode != "grep", budget, proof=proofs.get(dest / logical))
             except FileNotFoundError:
                 # A retired raw entry may disappear after directory discovery.
                 if execution_tree and name.endswith(".log"):
                     materialize(parent, name + ".gz", dest / name, True,
-                                mode != "grep", budget)
+                                mode != "grep", budget, proof=proofs.get(dest / name))
                 else:
                     raise
 
 
-def view(source, destination, mode, max_lines=None):
+def view(source, destination, mode, max_lines=None, proofs=None):
     """Build a disposable local view at the caller-selected final destination."""
     source = Path(os.path.abspath(source))
     dest = Path(os.path.abspath(destination))
+    checks = {}
+    if proofs is not None:
+        with open(proofs, "rb") as stream:
+            data = stream.read(4 * 1024 * 1024 + 1)
+            if len(data) > 4 * 1024 * 1024:
+                raise ValueError("Too many retained output proofs")
+            checks = {dest / key: value for key, value in json.loads(data).items()}
     if mode not in ("read", "grep", "glob"):
         raise ValueError("Unknown view mode")
     if max_lines is not None and (mode != "read" or max_lines < 1):
@@ -296,7 +334,7 @@ def view(source, destination, mode, max_lines=None):
             child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
                             dir_fd=parent)
             try:
-                walk_view(child, dest, "executions" in source.parts, mode, budget)
+                walk_view(child, dest, "executions" in source.parts, mode, budget, checks)
             except BaseException:
                 shutil.rmtree(dest)
                 raise
@@ -319,12 +357,12 @@ def view(source, destination, mode, max_lines=None):
                     name, compressed = raw, False
             try:
                 materialize(parent, name, dest, compressed, mode == "glob", budget,
-                            max_lines)
+                            max_lines, checks.get(dest))
             except FileNotFoundError:
                 if not name.endswith(".log"):
                     raise
                 materialize(parent, name + ".gz", dest, True, mode == "glob",
-                            budget, max_lines)
+                            budget, max_lines, checks.get(dest))
     return {"path": str(dest)}
 
 
@@ -335,6 +373,7 @@ def main(argv=None):
     commands.add_argument("--compress", metavar="PATH")
     commands.add_argument("--view", nargs=3, metavar=("SOURCE", "DEST", "MODE"))
     parser.add_argument("--max-lines", type=int)
+    parser.add_argument("--proofs", metavar="PATH")
     parser.add_argument("--temporary", metavar="PATH")
     args = parser.parse_args(argv)
     try:
@@ -345,7 +384,7 @@ def main(argv=None):
         else:
             if args.temporary is not None:
                 raise ValueError("Temporary path requires compression")
-            result = view(*args.view, max_lines=args.max_lines)
+            result = view(*args.view, max_lines=args.max_lines, proofs=args.proofs)
     except (OSError, ValueError, EOFError, zlib.error) as error:
         print(json.dumps({"error": str(error)[:512]}))
         return 1

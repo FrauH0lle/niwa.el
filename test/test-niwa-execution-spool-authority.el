@@ -19,7 +19,7 @@
          (execution (file-name-concat root "tool-results" "executions" "execution.log"))
          (compressed-secret "UNPUBLISHED-COMPRESSED-CACHE-BODY")
          (raw-secret "UNPUBLISHED-RAW-CACHE-BODY")
-         (execution-address "artifact://executions/execution.log"))
+         (execution-address "sessions://owner/executions/output/executions/execution.log"))
     (unwind-protect
         (progn
           (make-directory (file-name-directory execution) t)
@@ -44,7 +44,8 @@
                                :name "spool-authority"))
                    (session (niwa-session-create "main" workspace))
                    (default-directory remote-root))
-              (setf (niwa-session-save-path session) remote-root
+              (setf (niwa-session-session-id session) "owner"
+                    (niwa-session-save-path session) remote-root
                     (niwa-session-authority-mode session) 'portable
                     (niwa-session-publication session)
                     (list :head ".publications/generation/manifest.eld"
@@ -56,7 +57,7 @@
                     (condition-case err
                         (setq result
                               (test-niwa-spool--tool
-                               session 'read "artifact://ordinary.log" :offset 1 :limit 1))
+                               session 'read "sessions://owner/executions/output/ordinary.log" :offset 1 :limit 1))
                       (error (setq failure (error-message-string err))))
                     ;; Check the entire delivered value independently of how
                     ;; the handler represents denial.  An error envelope must
@@ -71,7 +72,7 @@
                 (unwind-protect
                     (progn
                       (setf (niwa-session-publication session) nil)
-                      (dolist (target '("artifact://executions" "artifact://"))
+                      (dolist (target '("sessions://owner/executions/output/executions" "sessions://owner/executions/output/"))
                         (let* ((result (test-niwa-spool--tool
                                         session 'read target :limit 1))
                                (text (plist-get result :result)))
@@ -87,7 +88,7 @@
                 (should (string-search "2\tretained execution needle" text))
                 (should-not (string-search root text))
                 (should-not (string-search ".gz" text)))
-              (dolist (target (list execution-address "artifact://executions" "artifact://"))
+              (dolist (target (list execution-address "sessions://owner/executions/output/executions" "sessions://owner/executions/output/"))
                 (dolist (mode '("content" "count" "files_with_matches"))
                   (ert-info ((format "Remote Grep %s in %s" mode target))
                     (let* ((result (test-niwa-spool--tool
@@ -117,7 +118,7 @@
          (logical "tool-results/executions/execution.log")
          (fixed (file-name-concat root logical))
          (local-published (file-name-concat root ".publications" "generation" "000001.data"))
-         (address "artifact://executions/execution.log")
+         (address "sessions://owner/executions/output/executions/execution.log")
          (authorized "authorized\n")
          (stale-raw "stale raw fixed cache")
          (stale-gzip "stale gzip fixed cache")
@@ -145,7 +146,8 @@
                    (published (file-name-concat
                                remote-root ".publications" "generation" "000001.data"))
                    (default-directory remote-root))
-              (setf (niwa-session-save-path session) remote-root
+              (setf (niwa-session-session-id session) "owner"
+                    (niwa-session-save-path session) remote-root
                     (niwa-session-authority-mode session) 'portable
                     (niwa-session-publication session)
                     (list :head ".publications/generation/manifest.eld"

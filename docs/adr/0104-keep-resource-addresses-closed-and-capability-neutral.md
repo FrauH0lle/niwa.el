@@ -4,7 +4,7 @@ Status: accepted
 
 ## Current decision
 
-Niwa exposes one closed resolver for `artifact://`, `skill://`,
+Niwa exposes one closed resolver for `skill://`,
 `history://`, `memory://`, `mcp://`, `shared://`,
 `info://`, `workspace://`, `sessions://` and `niwa://`. An address
 serializes a canonical locator; it grants no authority. Preparation validates
@@ -77,6 +77,8 @@ listing of `niwa://`, completion and link rendering use no provider transport.
 Search exclusions follow the logical resource family even after descendant
 dispatch resolves a backing directory. Artifact discovery omits unpublished
 execution spools, and installed-document discovery remains Markdown-only.
+Retained tool output belongs under `sessions://SID/executions/output/`;
+workspace roster visibility grants no access to another session's evidence.
 Retired execution output may be gzip-backed behind the same logical `.log`
 address. Authorized resource execution borrows an asynchronous, disposable
 view from the spool-storage module. Discovery and search expose logical names
@@ -156,6 +158,12 @@ substitute for checking a settled operation's result.
 - Working addresses formerly used `work://` for both session and workspace
   files. Separate collections now identify the owner before access; this
   changes links, not storage or permissions.
+
+- **Session output replaces `artifact://` (2026-12-16).** A session's log
+  and a workspace deliverable can have identical names but opposite results.
+  Move output producers and verified references to session addresses. Bind
+  trusted execution facts offline; never reinterpret an old address at runtime
+  or rewrite authored text.
 
 - **Exact skill links replace origin aliases.** Two addresses per source
   duplicated discovery rows and a readable alias could retarget after refresh.

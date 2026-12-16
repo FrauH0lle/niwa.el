@@ -592,7 +592,7 @@
     (setq final (test-niwa-execution--observe session id))
     (let ((address (plist-get (plist-get final :facts) :output-path))
           (output (plist-get final :output)))
-      (should (string-prefix-p "artifact://executions/" address))
+      (should (string-match-p "\\`sessions://[^/]+/executions/output/executions/" address))
       (should (string-match-p "tool output truncated" output))
       (should (string-match-p
                (regexp-quote (format "Read(file_path=%S, offset=1" address))
@@ -1196,7 +1196,7 @@
           (should (eq 'running (plist-get (plist-get initial :facts) :state)))
           (setq id (plist-get (plist-get initial :facts) :execution-id))
           (let ((address (plist-get (plist-get initial :facts) :output-path)))
-            (should (string-prefix-p "artifact://executions/" address))
+            (should (string-match-p "\\`sessions://[^/]+/executions/output/executions/" address))
             (should-not (file-name-absolute-p address))
             (should-not (string-match-p (regexp-quote root) address)))
           (with-temp-file finish)

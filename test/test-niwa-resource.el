@@ -128,10 +128,10 @@
   ,test
   (test)
   :doc "recognizes supported schemes and ordinary native paths"
-  (dolist (scheme '(workspace sessions artifact skill history memory mcp niwa))
+  (dolist (scheme '(workspace sessions skill history memory mcp niwa))
     (should (niwa-resource-supported-scheme-p scheme)))
   (should-not (niwa-resource-address-p "ordinary/path:with-colon"))
-  (should (niwa-resource-address-p "artifact://result.txt")))
+  (should (niwa-resource-address-p "sessions://owner/executions/output/result.txt")))
 
 (niwa-deftest niwa-resource-scheme-grammar ()
   ,test
@@ -225,10 +225,10 @@
                    :workspace workspace))
          (resource-root-function
           (symbol-function 'niwa-resource--root)))
-    (dolist (scheme '(workspace sessions artifact skill history memory mcp niwa))
+    (dolist (scheme '(workspace sessions skill history memory mcp niwa))
       (cl-letf (((symbol-function 'niwa-resource--root)
                  (lambda (root-scheme owner)
-                   (unless (eq root-scheme scheme)
+                   (unless (memq root-scheme (if (eq scheme 'sessions) '(sessions output) (list scheme)))
                      (error "Unrelated path root ran"))
                    (funcall resource-root-function root-scheme owner)))
                 ((symbol-function 'niwa-skills-scan)
@@ -252,8 +252,7 @@
           (should
            (equal (mapcar #'car (plist-get metadata :roots))
                   (pcase scheme
-                    ('sessions '(sessions))
-                    ('artifact '(artifact))
+                    ('sessions '(sessions output))
                     ('niwa '(niwa)))))))))
   :doc "drops remote skill and memory roots before identity lookup"
   (let* ((remote "/ssh:example.invalid:/tmp/resource")
@@ -418,14 +417,14 @@
   (test)
   :doc "encodes artifact path components while retaining separators"
   (let* ((save-path (make-temp-file "niwa-resource-artifact-" t))
-         (session (niwa-session--create :save-path save-path))
+         (session (niwa-session--create :session-id "owner" :save-path save-path))
          (directory (file-name-concat save-path "tool-results" "part one"))
          (path (file-name-concat directory "result.txt")))
     (unwind-protect
         (progn
           (make-directory directory t)
           (with-temp-file path (insert "result"))
-          (should (equal "artifact://part%20one/result.txt"
+          (should (equal "sessions://owner/executions/output/part%20one/result.txt"
                          (niwa-resource-artifact-address path session))))
       (delete-directory save-path t))))
 
@@ -537,18 +536,18 @@
                 (artifacts
                  (niwa-resource-execute
                   (niwa-resource-prepare
-                   'read "artifact://" (list :session session)))))
+                   'read "sessions://owner/executions/output/" (list :session session)))))
             (should (string-match-p "sessions://owner/work/note.md"
                                     (plist-get listing :result)))
             (should-not (string-match-p "escape" (plist-get listing :result)))
-            (should (string-match-p "artifact://published.log"
+            (should (string-match-p "sessions://owner/executions/output/published.log"
                                     (plist-get artifacts :result)))
             (should-not (string-match-p "hidden.log"
                                         (plist-get artifacts :result))))
           (should-error
            (niwa-resource-execute
             (niwa-resource-prepare
-             'read "artifact://.niwa-pending-executions/hidden.log"
+             'read "sessions://owner/executions/output/.niwa-pending-executions/hidden.log"
              (list :session session)))))
           (let ((attempt (niwa-resource-prepare
                           'read address (list :session session))))
@@ -592,7 +591,7 @@
   (test)
   :doc "lists local and artifact roots through logical addresses"
   (let* ((save-path (make-temp-file "niwa-resource-provider-" t))
-         (session (test-niwa-session-persistence--leased-session save-path))
+         (session (test-niwa-session-persistence--leased-session save-path :session-id "owner"))
          (local-root (file-name-concat save-path "local"))
          (artifact-root (file-name-concat save-path "tool-results")))
     (unwind-protect
@@ -613,7 +612,7 @@
                 (artifact-read
                  (niwa-resource-execute
                   (niwa-resource-prepare
-                   'read "artifact://" (list :session session))))
+                   'read "sessions://owner/executions/output/" (list :session session))))
                 (grep-path nil))
             (should (string-match-p (format "sessions://%s/work/notes.md" (niwa-session-session-id session))
                                     (plist-get local-read :result)))
@@ -623,7 +622,7 @@
                      (plist-get (niwa-resource-execute
                                  (niwa-resource-prepare 'read "sessions://current/plans/"
                                                         (list :session session))) :result)))
-            (should (string-match-p "artifact://answer.txt"
+            (should (string-match-p "sessions://owner/executions/output/answer.txt"
                                     (plist-get artifact-read :result)))
             (niwa-resource-execute
              (niwa-resource-prepare 'grep "sessions://current/work/"

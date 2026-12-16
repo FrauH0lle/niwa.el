@@ -117,7 +117,7 @@ Positive globs would widen a caller's selection, not restrict it."
     (cond
      ((string-match-p "\\`sessions://[^/]+/work/\\'" address)
       '("--iglob=!**/local/plans/**"))
-     ((string-prefix-p "artifact://" address)
+     ((niwa-resource-output-p address)
       '("--iglob=!**/.niwa-pending-executions/**"
         "--iglob=!**/.niwa-spool-*")))))
 

@@ -20,6 +20,7 @@
 (require 'niwa-view-segments)
 (require 'niwa-view-stream)
 (require 'niwa-transcript)
+(require 'niwa-resource)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-test-support
          (file-name-concat
@@ -229,7 +230,7 @@
                   "/root/worker"
                   (concat "<agent-message type=\"EXECUTION\" execution_id=\"real\" "
                           "command=\"make &gt; test\" description=\"Run tests\" "
-                          "output_path=\"artifact://result\" "
+                          "output_path=\"sessions://owner/executions/output/result\" "
                           "outcome=\"failure\" exit_code=\"1\" "
                           "output_bytes=\"128\" omitted_output_bytes=\"64\">"))))
     (should (equal "real" (plist-get record :execution-id)))
@@ -237,7 +238,7 @@
     (should (equal 'failure (plist-get (plist-get record :facts) :outcome)))
     (should (string-match-p "Background command \"Run tests\" failed"
                             (niwa-view-audit--breadcrumb-label record)))
-    (should (equal "artifact://result" (plist-get (plist-get record :facts)
+    (should (equal "sessions://owner/executions/output/result" (plist-get (plist-get record :facts)
                                                     :output-path)))
     (should (equal "/root/worker" (plist-get record :owner)))
     (should (equal 1 (plist-get (plist-get record :facts) :exit-code)))
@@ -250,7 +251,7 @@
                  "bounded output"
                  "/root/worker"
                  (concat "<agent-message type=\"EXECUTION\" execution_id=\"mailbox\" "
-                         "output_path=\"artifact://missing\" "
+                         "output_path=\"sessions://owner/executions/output/missing\" "
                          "omitted_output_bytes=\"20\">"))))
     (unwind-protect
         (cl-letf (((symbol-function 'display-buffer) (lambda (buffer) buffer)))
@@ -325,7 +326,7 @@
               :meta (:execution-id "exec-artifact"
                      :description "Build & test" :command "make > build.log"
                      :outcome failure :termination exited :exit-code 2
-                     :output-path "artifact://execution/build-output.txt"
+                     :output-path "sessions://owner/executions/output/execution/build-output.txt"
                      :output-bytes 1024 :omitted-output-bytes 768)))))
          (facts (plist-get record :facts)))
     (should (equal "exec-artifact" (plist-get record :execution-id)))
@@ -335,7 +336,7 @@
     (should (eq 'failure (plist-get facts :outcome)))
     (should (eq 'exited (plist-get facts :termination)))
     (should (equal 2 (plist-get facts :exit-code)))
-    (should (equal "artifact://execution/build-output.txt"
+    (should (equal "sessions://owner/executions/output/execution/build-output.txt"
                    (plist-get facts :output-path)))
     (should (equal 1024 (plist-get facts :output-bytes)))
     (should (equal 768 (plist-get facts :omitted-output-bytes)))
@@ -1686,12 +1687,12 @@
             (setq-local niwa--session (niwa-session--create :name "complete")))
           (with-temp-buffer
             (let ((niwa--data-buffer data))
-              (cl-letf (((symbol-function 'niwa-resource-prepare)
-                         (lambda (&rest _) (list :physical-path physical)))
+              (cl-letf (((symbol-function 'niwa-resource-visit-path)
+                         (lambda (&rest _) physical))
                         ((symbol-function 'display-buffer) (lambda (buffer) buffer)))
                 (let ((result (niwa-view-audit--evidence
                                '(:command "cat complete"
-                                 :facts (:output-path "artifact://executions/complete"
+                                 :facts (:output-path "sessions://owner/executions/output/executions/complete"
                                          :output-bytes 15
                                          :output-preview-truncated-p t
                                          :execution-output "partial")))))
@@ -1701,7 +1702,7 @@
                                                 (buffer-string)))))
                 (let ((result (niwa-view-audit--evidence
                                '(:command "cat stale"
-                                 :facts (:output-path "artifact://executions/stale"
+                                 :facts (:output-path "sessions://owner/executions/output/executions/stale"
                                          :output-bytes 30
                                          :output-preview-truncated-p t
                                          :execution-output "newer partial")))))
@@ -1711,7 +1712,7 @@
                     (should (string-match-p "complete output" (buffer-string)))))
                 (let ((result (niwa-view-audit--evidence
                                '(:command "cat capped"
-                                 :facts (:output-path "artifact://executions/capped"
+                                 :facts (:output-path "sessions://owner/executions/output/executions/capped"
                                          :termination output-limit
                                          :execution-output "partial")))))
                   (with-current-buffer result
@@ -1753,12 +1754,12 @@
             (setq-local niwa--session (niwa-session--create :name "empty")))
           (with-temp-buffer
             (let ((niwa--data-buffer data))
-              (cl-letf (((symbol-function 'niwa-resource-prepare)
-                         (lambda (&rest _) (list :physical-path physical)))
+              (cl-letf (((symbol-function 'niwa-resource-visit-path)
+                         (lambda (&rest _) physical))
                         ((symbol-function 'display-buffer) (lambda (buffer) buffer)))
                 (let ((result (niwa-view-audit--evidence
                                '(:command "true"
-                                 :facts (:output-path "artifact://executions/empty")))))
+                                 :facts (:output-path "sessions://owner/executions/output/executions/empty")))))
                   (with-current-buffer result
                     (should (equal "true\n\nExecution produced no output.\n"
                                    (buffer-string))))))))

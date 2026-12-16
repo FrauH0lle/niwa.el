@@ -90,12 +90,10 @@
 
 ;; `niwa-execution-spool'
 (declare-function niwa-execution-spool-logical-name "niwa-execution-spool" (path))
-(declare-function niwa-execution-spool-physical-path "niwa-execution-spool" (path))
 (declare-function niwa-execution-spool-private-p "niwa-execution-spool" (path))
 (declare-function niwa-execution-spool-with-path "niwa-execution-spool"
-                  (path operation callback executor &optional max-lines))
+                  (path operation callback executor &optional max-lines proofs))
 (autoload 'niwa-execution-spool-logical-name "niwa-execution-spool")
-(autoload 'niwa-execution-spool-physical-path "niwa-execution-spool")
 (autoload 'niwa-execution-spool-private-p "niwa-execution-spool")
 (autoload 'niwa-execution-spool-with-path "niwa-execution-spool")
 
@@ -140,10 +138,10 @@
 (autoload 'niwa-session-persistence-load-sidecar "niwa-session-persistence")
 (autoload 'niwa-session-artifacts-segment-number "niwa-session-artifacts")
 
-;; `niwa-session-publication'
-(declare-function niwa-session-publication-uncommitted-artifact
-                  "niwa-session-publication" (session logical))
-(autoload 'niwa-session-publication-uncommitted-artifact "niwa-session-publication")
+(autoload 'niwa-session-output-entries "niwa-session-output")
+(autoload 'niwa-session-output-local-proofs "niwa-session-output")
+(autoload 'niwa-session-output-resolve "niwa-session-output")
+(autoload 'niwa-session-output-with-view "niwa-session-output")
 
 ;; `niwa-skills-core'
 (declare-function niwa-skill-description "niwa-skills-core" (skill) t)
@@ -204,7 +202,7 @@
 (autoload 'niwa-workspace-resource-execute "niwa-workspace-resource")
 
 (defconst niwa-resource-supported-schemes
-  '(artifact skill history memory mcp shared niwa info workspace sessions)
+  '(skill history memory mcp shared niwa info workspace sessions)
   "Closed set of resource address schemes understood by niwa.")
 
 (defconst niwa-resource--unreserved
@@ -704,9 +702,8 @@ SCHEME is nil, include roster metadata without resolving skill identities."
                 (list
                  (and (memq scheme '(nil sessions))
                       (cons 'sessions (niwa-resource--root 'sessions session)))
-                 (and (memq scheme '(nil artifact))
-                      (cons 'artifact
-                            (niwa-resource--root 'artifact session)))
+                 (and (eq scheme 'sessions) session
+                      (cons 'output (niwa-resource--root 'output session)))
                  (and (memq scheme '(nil niwa))
                       (cons 'niwa
                             (niwa-resource--root 'niwa nil)))))
@@ -716,6 +713,7 @@ SCHEME is nil, include roster metadata without resolving skill identities."
              (niwa-resource--workspace context session)))
           :decode-component #'niwa-resource--decode-component
           :owner (and (eq scheme 'sessions) session (niwa-session-session-id session))
+          :output-prefix (and session (niwa-resource-output-prefix session))
           :session-addresses
           (when (eq scheme 'sessions) (niwa-workspace-resource-completions session))
           :agent-base
@@ -832,9 +830,9 @@ yield makes them public under `executions/'."
                            (niwa-resource-within-root-p path root))
                   (let ((relative (niwa-resource--canonical-relative
                                    path root)))
-                    (unless (and (eq scheme 'artifact)
+                    (unless (and (eq scheme 'output)
                                  (niwa-execution-spool-private-p relative))
-                      (if (and (eq scheme 'artifact)
+                      (if (and (eq scheme 'output)
                                (member "executions" (file-name-split relative)))
                           (niwa-execution-spool-logical-name relative)
                         relative)))))
@@ -846,17 +844,14 @@ yield makes them public under `executions/'."
   (concat (symbol-name scheme) "://"
           (niwa-resource--canonical-components components)))
 
-(defun niwa-resource--directory-list-result (scheme root)
-  "Return a logical listing for directory-backed SCHEME ROOT."
-  (let ((entries (niwa-resource--file-list root scheme)))
-    (if entries
-        (string-join
-         (mapcar (lambda (entry)
-                   (niwa-resource--logical-address
-                    scheme (split-string entry "/" t)))
-                 entries)
-         "\n")
-      (format "No files found under %s://" (symbol-name scheme)))))
+(defun niwa-resource-output-prefix (session)
+  "Return the retained output collection for SESSION."
+  (when-let* ((id (niwa-session-session-id session)))
+    (concat "sessions://" (niwa-resource-encode-component id) "/executions/output/")))
+
+(defun niwa-resource-output-p (address)
+  "Return non-nil for a canonical session output ADDRESS."
+  (and (stringp address) (string-match-p "\\`sessions://[^/]+/executions/output/" address)))
 
 (defun niwa-resource-note-uuid-p (value)
   "Return non-nil if VALUE names a workspace note by lowercase UUID."
@@ -932,6 +927,15 @@ Physical resolution is intentionally not performed here."
                          (signal 'niwa-resource-error '("Use the session's plans/ collection")))
                        (list :components parts :working (if plans 'plans 'private)
                              :dynamic-p (null (cddr parts)))))
+                    ((equal (cadr parts) "executions")
+                     (cond
+                      ((or (null (cddr parts)) (equal (cddr parts) '("output")))
+                       (list :components parts :dynamic-p t))
+                      ((or (equal (nth 2 parts) "output")
+                           (and (null (cdddr parts)) (not (string-suffix-p "/" address))))
+                       (list :components parts :locator-class
+                             (if (equal (car parts) "current") 'session-relative 'workspace-relative)))
+                      (t (signal 'niwa-resource-error '("Unknown execution resource")))))
                     ((or (cdr parts) (and parts (string-suffix-p "/" address)))
                      (signal 'niwa-resource-error '("Unknown session resource; Read sessions://")))
                     ((or (null parts) (equal parts '("current")))
@@ -1008,7 +1012,8 @@ Physical resolution is intentionally not performed here."
                                          components))
                               "")))
                  (t "")))
-               ((or (and (eq scheme 'sessions) (member (cdr components) '(("agents") ("history"))))
+               ((or (and (eq scheme 'sessions)
+                         (member (cdr components) '(("agents") ("history") ("executions") ("executions" "output"))))
                     (and (or (memq scheme '(niwa workspace memory)) (plist-get specific :working))
                          components (plist-get specific :dynamic-p)))
                 (concat (niwa-resource--canonical-components components) "/"))
@@ -1023,7 +1028,7 @@ Physical resolution is intentionally not performed here."
                    ((plist-get specific :dynamic-p) 'dynamic)
                    ((and (eq scheme 'sessions) (plist-get specific :working))
                     (if (equal (car components) "current") 'session-relative 'workspace-relative))
-                   ((memq scheme '(artifact history shared))
+                   ((memq scheme '(history shared))
                     'session-relative)
                    (t 'exact)))))
         (list :scheme scheme
@@ -1048,7 +1053,7 @@ Physical resolution is intentionally not performed here."
       (and save-path
            (pcase scheme
              ('sessions (file-name-concat save-path "local"))
-             ('artifact (file-name-concat save-path "tool-results")))))))
+             ('output (file-name-concat save-path "tool-results")))))))
 
 (defconst niwa-resource-shared-work-address "workspace://work/"
   "Canonical address of the workspace's shared working files.")
@@ -1711,16 +1716,19 @@ the union index read, which already tolerates missing roots."
               (t empty))
            (list :resource-search-roots (and exists (list (list :path root :address address)))
                  :empty-result empty))))
-      ('artifact
-       (if (null components)
-           (if (eq operation 'read)
-               (niwa-resource--directory-list-result 'artifact root)
-             (list :resource-search-roots
-                   (when (and root (file-directory-p root))
-                     (list (list :path root :address "artifact://")))
-                   :empty-result "No persisted tool results found under artifact://."))
-         (signal 'niwa-resource-unavailable
-                 (list "Internal resource error: artifact file reached discovery execution"))))
+      ((guard (plist-get data :output-p))
+       (let ((entries (if (and root (file-remote-p root))
+                          (sort (mapcar #'car (niwa-session-output-entries session)) #'string<)
+                        (niwa-resource--file-list root 'output)))
+             (base (plist-get data :address)))
+         (cond
+          ((not (eq operation 'read))
+           (list :resource-search-roots nil :empty-result (format "No persisted tool results found under %s." base)))
+          (entries
+             (mapconcat (lambda (entry)
+                          (concat base (niwa-resource--canonical-components (file-name-split entry))))
+                        entries "\n"))
+          (t (format "No persisted tool results found under %s." base)))))
       ('info (niwa-resource-info-result data))
       ('niwa
        (pcase (car components)
@@ -1921,13 +1929,15 @@ before an authorized handler receives a backing path or virtual record."
       (pcase-let ((`(,owner . ,relative) (niwa-resource--work-location data)))
         (setq root owner
               physical (niwa-resource--safe-path owner relative))))
-     ((eq scheme 'artifact)
-      (setq root (niwa-resource--root scheme session)
-            physical (niwa-resource--safe-path root components))
-      (when (or (niwa-execution-spool-private-p (string-join components "/"))
-                (and (equal (car components) "executions")
-                     (string-suffix-p ".log.gz" (car (last components)))))
-        (setq data (plist-put data :unavailable-p t))))
+     ((plist-get data :output-p)
+      (let ((handle (nthcdr 3 components)))
+        (if (or (not session) (not (equal (car components) (niwa-session-session-id session)))
+                (niwa-execution-spool-private-p (string-join handle "/"))
+                (and (equal (car handle) "executions") (string-suffix-p ".log.gz" (car (last handle)))))
+            (setq data (plist-put data :unavailable-p t))
+          (setq root (niwa-resource--root 'output session)
+                physical (niwa-resource--safe-path root handle))
+          (when (and handle (not physical)) (setq data (plist-put data :unavailable-p t))))))
      ((eq scheme 'niwa)
       (when (equal (car components) "docs")
         (setq root (niwa-resource--root scheme nil)
@@ -2027,6 +2037,8 @@ errors before any content or handler is reached."
                        :scheme scheme
                        :components components
                        :source-key (plist-get parsed :source-key)
+                       :output-p (and (eq scheme 'sessions) (equal (cadr components) "executions")
+                                      (equal (nth 2 components) "output"))
                        :parsed parsed
                        :locator-class (plist-get parsed :locator-class)
                        :dynamic-p (plist-get parsed :dynamic-p)
@@ -2052,14 +2064,15 @@ errors before any content or handler is reached."
                   (and (eq operation 'grep) (eq scheme 'workspace) (equal components '("worktrees")))
                   (and (eq operation 'grep) (eq scheme 'sessions) (equal (cadr components) "history"))
                   (and (memq operation '(glob grep))
-                       (or working (memq scheme '(artifact skill memory niwa))
+                       (or working (memq scheme '(skill memory niwa))
                            (and (eq scheme 'workspace)
                                 (member (car components) '("notes" "requests" "connections" "inbox")))
                            (and (eq scheme 'workspace) (equal (car components) "outbox")
                                 (or (eq operation 'grep) (null (cdr components))))
                            (and (eq scheme 'mcp) (null (cdr components)))
                            (and (eq scheme 'sessions)
-                                (or (null components) (equal (cdr components) '("agents"))))
+                                (or (null components) (plist-get data :output-p)
+                                    (member (cdr components) '(("agents") ("executions")))))
                            (eq scheme 'history)))
                   (and (eq operation 'apply-patch)
                        (or working (eq scheme 'memory)
@@ -2098,15 +2111,6 @@ errors before any content or handler is reached."
                    (not (file-directory-p physical)))
           (niwa-resource--record-shared-access
            workspace (string-join (cdr components) "/") session)))
-       ((eq scheme 'artifact)
-        (setq root (niwa-resource--root scheme session)
-              physical (and root
-                            (niwa-resource--safe-path root components))
-              logical-p (null components))
-        (when (or (niwa-execution-spool-private-p (string-join components "/"))
-                  (and (equal (car components) "executions")
-                       (string-suffix-p ".log.gz" (car (last components)))))
-          (setq data (plist-put data :unavailable-p t))))
        ((eq scheme 'niwa)
         (when (and (equal (car components) "quotas") (not (eq operation 'read)))
           (signal 'niwa-resource-error '("Subscription quotas support Read only")))
@@ -2148,7 +2152,12 @@ errors before any content or handler is reached."
        ((eq scheme 'sessions)
         (setq logical-p t)
         (when (plist-get parsed :agent-path)
-          (setq data (niwa-resource--refresh-data data))))
+          (setq data (niwa-resource--refresh-data data)))
+        (when (plist-get data :output-p)
+          (setq data (niwa-resource--refresh-data data)
+                root (plist-get data :root)
+                physical (plist-get data :physical-path)
+                logical-p (and (null (nthcdr 3 components)) (or (eq operation 'read) (not root))))))
        ((memq scheme '(info workspace))
         (setq logical-p t))
        ((eq scheme 'mcp)
@@ -2193,17 +2202,17 @@ errors before any content or handler is reached."
       (unless (or root (plist-get data :logical-p)) "Session working file unavailable"))
      ((and (eq scheme 'sessions) (equal (cadr components) "history"))
       (unless session "Conversation history requires a session"))
+     ((plist-get data :output-p)
+      (when unavailable "Session output unavailable or not published; Read sessions://current/executions/output/"))
      ((memq scheme '(workspace sessions))
       (unless (and session (niwa-session-workspace session))
         "Workspace discovery requires a session workspace"))
      ((eq scheme 'history)
       (when unavailable "Saved history requires a workspace"))
-     ((and (memq scheme '(artifact history shared)) (null session))
+     ((and (memq scheme '(history shared)) (null session))
       (format "%s resources require a session"
               (capitalize (symbol-name scheme))))
      ((not unavailable) nil)
-     ((eq scheme 'artifact)
-      "Artifact is not published; Read artifact:// to discover available results")
      ((eq scheme 'niwa)
       (cond
        ((or (null root) (not (file-directory-p root))
@@ -2284,6 +2293,13 @@ authorized as an edit like SharedEdit's, not as a local file."
                                    "Writable resource owner is unavailable"))
                          (plist-get data :address))))))))
 
+(defun niwa-resource--visit-path (data &optional async)
+  "Resolve the file for DATA, deferring view selection when ASYNC."
+  (let ((path (plist-get data :physical-path)))
+    (if (not (plist-get data :output-p)) path
+      (niwa-session-output-resolve
+       (plist-get data :session) (string-join (nthcdr 3 (plist-get data :components)) "/") path async))))
+
 (defun niwa-resource-execute (attempt &optional executor options)
   "Execute authorized opaque ATTEMPT.
 
@@ -2295,6 +2311,10 @@ EXECUTOR, virtual resources return that descriptor.  OPTIONS replaces the
 prepared operation options for virtual execution and is never reparsed as an
 address.  No backing path is returned for a file-backed attempt without an
 executor."
+  (niwa-resource--execute attempt executor options nil))
+
+(defun niwa-resource--execute (attempt executor options async)
+  "Consume ATTEMPT with EXECUTOR and OPTIONS.  ASYNC borrows its own output view."
   (let ((data (gethash attempt niwa-resource--attempt-table)))
     (unwind-protect
         (condition-case err
@@ -2307,7 +2327,7 @@ executor."
                 (signal 'niwa-resource-unavailable
                         (list reason)))
               (when (and (plist-get data :logical-p)
-                         (or (plist-get data :working) (eq (plist-get data :scheme) 'artifact))
+                         (or (plist-get data :working) (plist-get data :output-p))
                          (plist-get data :root)
                          (file-exists-p (plist-get data :root))
                          (not (file-directory-p (plist-get data :root))))
@@ -2351,7 +2371,8 @@ executor."
                   (signal 'niwa-resource-error
                           (list "Internal resource error: file-backed resource has no executor")))
                 (funcall executor
-                         (plist-get data :physical-path)
+                         (or (niwa-resource--visit-path data async)
+                             (signal 'niwa-resource-unavailable '("Session output unavailable")))
                          (plist-get data :address))))
           (error
            (signal (car err)
@@ -2397,8 +2418,9 @@ callback.  Execution spools borrow a disposable logical view owned by
 that callback or the returned canceller, not by attempt consumption.  OPTIONS
 are the operation's arguments, including any Read pagination."
   (let* ((data (gethash attempt niwa-resource--attempt-table))
-         (artifact (eq (plist-get data :scheme) 'artifact))
-         (execution (equal (car (plist-get data :components)) "executions"))
+         (artifact (plist-get data :output-p))
+         (handle (nthcdr 3 (plist-get data :components)))
+         (execution (equal (car handle) "executions"))
          (operation (plist-get data :operation))
          (session (plist-get data :session))
          (resume (niwa-pipeline-handler-resumable
@@ -2408,52 +2430,32 @@ are the operation's arguments, including any Read pagination."
                                (memq operation '(glob grep)))
                           (niwa-resource--execute-memory-search executor path address deliver)
                         (funcall executor path address deliver)))))))
-    (niwa-resource-execute
+    (niwa-resource--execute
      attempt
      (lambda (path address)
-       (let* ((roots (and (listp path) (plist-get path :resource-search-roots)))
-              (physical (if roots (plist-get (car roots) :path)
-                          (and (stringp path) path)))
-              (published-read
-               (and execution (eq operation 'read) physical
-                    (not (file-directory-p physical))
-                    (file-remote-p physical)
-                    (eq (niwa-session-authority-mode session) 'portable)
-                    (let* ((publication (niwa-session-publication session))
-                           (logical (concat "tool-results/"
-                                            (string-join (plist-get data :components) "/"))))
-                      (or (null publication)
-                          (assoc logical (plist-get publication :artifacts))
-                          (niwa-session-publication-uncommitted-artifact session logical))))))
-         ;; Ordinary portable artifacts keep their publication-aware Read path.
-         ;; Only execution files, or directory discovery containing them, borrow
-         ;; storage views; a gzip suffix alone never grants that authority.
-         ;; Published/staged remote execution bytes still outrank fixed output;
-         ;; gzip storage never rescues a failed publication verification.
-         (if (not (and artifact physical (not published-read)
-                       (or execution (file-directory-p physical))))
-             (funcall resume path address callback)
-           (niwa-execution-spool-with-path
-            physical operation callback
-            (lambda (selected deliver)
-              (let ((target path))
-                (if roots
-                    (let ((root (copy-sequence (car roots))))
-                      (setq target (copy-sequence path))
-                      (plist-put root :path selected)
-                      (plist-put target :resource-search-roots (list root)))
-                  (setq target selected))
-                (funcall resume target address deliver)))
-            (when (and (eq operation 'read)
-                       (not (file-directory-p physical))
-                       (integerp (plist-get options :limit))
-                       (> (plist-get options :limit) 0)
-                       (or (null (plist-get options :offset))
-                           (and (integerp (plist-get options :offset))
-                                (> (plist-get options :offset) 0))))
-              (+ (or (plist-get options :offset) 1)
-                 (plist-get options :limit)))))))
-     options)))
+       (cond
+        ((or (not artifact) (not (stringp path))) (funcall resume path address callback))
+        ((file-remote-p path)
+         (niwa-session-output-with-view
+          session (string-join handle "/") operation callback
+          (lambda (selected deliver) (funcall resume selected address deliver))))
+        ((or execution (file-directory-p path))
+         (niwa-execution-spool-with-path
+          path operation callback
+          (lambda (selected deliver) (funcall resume selected address deliver))
+          (when (and (eq operation 'read)
+                     (not (file-directory-p path))
+                     (integerp (plist-get options :limit))
+                     (> (plist-get options :limit) 0)
+                     (or (null (plist-get options :offset))
+                         (and (integerp (plist-get options :offset))
+                              (> (plist-get options :offset) 0))))
+            (+ (or (plist-get options :offset) 1)
+               (plist-get options :limit)))
+          (when (or (eq operation 'grep) (and (eq operation 'read) (not (file-directory-p path))))
+            (niwa-session-output-local-proofs session (string-join handle "/")))))
+        (t (funcall resume path address callback))))
+     options t)))
 
 (defun niwa-resource-visit-path (address &optional context)
   "Return the file or directory ADDRESS names in CONTEXT, or nil.
@@ -2465,10 +2467,7 @@ have no backing file and return nil, as does an unavailable owner."
           (and data
                (not (plist-get data :unavailable-p))
                (not (plist-get data :logical-p))
-               (let ((path (plist-get data :physical-path)))
-                 (if (eq (plist-get data :scheme) 'artifact)
-                     (niwa-execution-spool-physical-path path)
-                   path))))
+               (niwa-resource--visit-path data)))
       (when attempt (niwa-resource-discard-attempts (list attempt))))))
 
 (defun niwa-resource-current-attempt (address)
@@ -2477,17 +2476,13 @@ have no backing file and return nil, as does an unavailable owner."
 
 (defun niwa-resource-artifact-address (path session)
   "Return the logical artifact address for PATH owned by SESSION."
-  (when-let* ((root (niwa-resource--root 'artifact session))
+  (when-let* ((root (niwa-resource--root 'output session))
               (path (expand-file-name path))
               ((niwa-resource-within-root-p path root))
               (relative (niwa-resource--canonical-relative path root))
-              ((not (string-match-p
-                     "\\`\\.niwa-pending-executions\\(?:/\\|\\'\\)"
-                     relative))))
-    (concat "artifact://"
-            (mapconcat #'niwa-resource-encode-component
-                       (split-string relative "/" t)
-                       "/"))))
+              ((not (niwa-execution-spool-private-p relative)))
+              (prefix (niwa-resource-output-prefix session)))
+    (concat prefix (niwa-resource--canonical-components (file-name-split relative)))))
 
 (provide 'niwa-resource)
 ;;; niwa-resource.el ends here

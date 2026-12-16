@@ -43,11 +43,11 @@
   (let* ((root (make-temp-file "niwa-legacy-" t))
          (workspace (niwa-workspace--create :root root))
          (home (file-name-concat root "first"))
-         (owner (niwa-session--create :workspace workspace :save-path home))
+         (owner (niwa-session--create :session-id "owner" :workspace workspace :save-path home))
          (peer (niwa-session--create :workspace workspace
                                      :save-path (file-name-concat root "second")))
          (results (file-name-concat home "tool-results"))
-         (address "artifact://build"))
+         (address "sessions://owner/executions/output/build"))
     (unwind-protect
         (progn
           (make-directory results t)
@@ -55,13 +55,13 @@
           (niwa-artifact-store-create-meta workspace "build" "index.html")
           (with-temp-file (niwa-artifact-store-file-path workspace "build" "index.html")
             (insert "<p>build passed</p>\n"))
-          (should (string-search address (test-niwa-legacy--read owner "artifact://")))
+          (should (string-search address (test-niwa-legacy--read owner "sessions://owner/executions/output/")))
           (let ((page (niwa-artifact-store-read-file workspace "build" "index.html"))
                 (log (test-niwa-legacy--read owner address)))
             (should (equal "<p>build passed</p>\n" page))
             (should (equal "build failed\n" log))
             (should-not (equal page log)))
-          (should (equal "File not found: artifact://build"
+          (should (string-search "Session output unavailable"
                          (error-message-string
                           (should-error (test-niwa-spool--tool peer 'read address))))))
       (delete-directory root t)))
@@ -94,8 +94,8 @@
             (with-temp-file (file-name-concat root "tool-results" "build")
               (insert "peer build\n"))
             (let ((link (cadr (split-string note))))
-              (should (equal "sender build\n" (test-niwa-legacy--read sender link)))
-              (should (equal "peer build\n" (test-niwa-legacy--read peer link)))))
+              (dolist (session (list sender peer))
+                (should-error (test-niwa-legacy--read session link) :type 'niwa-resource-error))))
           (should (string-search "File not found"
                                  (error-message-string
                                   (should-error (test-niwa-spool--tool other 'read address))))))
@@ -318,10 +318,13 @@
                        "\n\n#+begin_tool (Read :file_path \"artifact://build\")\n"
                        (propertize "(:name \"Read\" :args (:file_path \"artifact://build\"))\n\nbuild failed\n"
                                    'gptel '(tool . "call-log"))
+                       "#+end_tool\n\n#+begin_tool (Read :file_path \"README.md\")\n"
+                       (propertize "(:name \"Read\" :args (:file_path \"README.md\"))\n\nRun make.\n"
+                                   'gptel '(tool . "call-readme"))
                        "#+end_tool\n\n"))
          (exchange '((user "Check build.") (assistant "Checking.")
-                     (tool-call "(:name \"Read\" :args (:file_path \"artifact://build\"))")
-                     (tool-result "build failed")))
+                     (tool-call "(:name \"Read\" :args (:file_path \"README.md\"))")
+                     (tool-result "Run make.")))
          (source (test-niwa-history-search--source workspace "continued" ""))
          (session (car source))
          (buffer (cdr source)))
@@ -352,6 +355,13 @@
                       (peer (niwa-session-create "peer" workspace)))
             (should (string-suffix-p "/segment-0001.chat.org" before))
             (should (string-suffix-p "/segment-0002.chat.org" after))
+            ;; Both saved segments retain the private call, unlike the peer projections below.
+            (let ((publication (niwa-session-publication-read (niwa-session-save-path session))))
+              (dolist (address (list before after))
+                (with-temp-buffer
+                  (niwa-history-search-restore-artifact publication (file-name-nondirectory address))
+                  (should (string-search "(:name \"Read\" :args (:file_path \"artifact://build\"))\n\nbuild failed\n"
+                                         (buffer-string))))))
             (should (equal (test-niwa-legacy--read peer before)
                            (test-niwa-legacy--projection
                             before (cons (list 'agent-message mail) exchange))))

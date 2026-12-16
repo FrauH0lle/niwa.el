@@ -185,12 +185,13 @@ until they finish; errors leave the original evidence untouched."
       ;; Selection and traversal belong to the worker, not the editor thread.
       (file-directory-p path)))
 
-(defun niwa-execution-spool-with-path (path operation callback executor &optional max-lines)
+(defun niwa-execution-spool-with-path (path operation callback executor &optional max-lines proofs)
   "Execute authorized OPERATION on logical PATH with CALLBACK and EXECUTOR.
 EXECUTOR receives an ordinary path and a wrapped result callback.  Hold raw
 reader leases through asynchronous delivery.  If needed, build a disposable
 logical view off-thread, retaining it through success, failure or cancellation.
-MAX-LINES bounds prefix inflation for a ranged Read.  Return a canceller."
+MAX-LINES bounds prefix inflation for a ranged Read.  PROOFS maps local
+view names to expected checksums and compression flags.  Return a canceller."
   (let* ((lease (list (expand-file-name path)))
          (directory nil) (cancels nil) (released nil) (cancelled nil) (delivered nil)
          (release
@@ -220,7 +221,7 @@ MAX-LINES bounds prefix inflation for a ranged Read.  Return a canceller."
                                             :result "Error: Could not read execution output"))))))))
     (push lease niwa-execution-spool--readers)
     (condition-case err
-        (if (not (niwa-execution-spool--view-needed-p path))
+        (if (not (or proofs (niwa-execution-spool--view-needed-p path)))
             (funcall run path)
           (setq directory
                 (if (file-remote-p path)
@@ -236,7 +237,13 @@ MAX-LINES bounds prefix inflation for a ranged Read.  Return a canceller."
             (push (niwa-execution-spool--worker
                    (append (list "--view" (file-local-name path)
                                  (file-local-name destination) (symbol-name operation))
-                           (when max-lines (list "--max-lines" (number-to-string max-lines))))
+                           (when max-lines (list "--max-lines" (number-to-string max-lines)))
+                           (when proofs
+                             (let ((file (file-name-concat directory "proofs.json")))
+                               (with-temp-file file
+                                 (json-insert proofs)
+                                 (when (> (buffer-size) (* 4 1024 1024)) (error "Too many output proofs")))
+                               (list "--proofs" file))))
                    (lambda (success)
                      (unless cancelled
                        (if success (funcall run destination)

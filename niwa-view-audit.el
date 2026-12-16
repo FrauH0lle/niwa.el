@@ -8,6 +8,9 @@
 
 ;;; Code:
 
+(autoload 'niwa-resource-output-p "niwa-resource")
+(autoload 'niwa-session-output-project "niwa-session-output")
+
 ;; `cl-extra'
 (declare-function cl-some "cl-extra" (predicate sequence &rest more-sequences))
 
@@ -20,9 +23,7 @@
 (autoload 'niwa-reminders--entry-label "niwa-reminders")
 
 ;; `niwa-resource'
-(declare-function niwa-resource-prepare "niwa-resource"
-                  (operation address context))
-(autoload 'niwa-resource-prepare "niwa-resource")
+(autoload 'niwa-resource-visit-path "niwa-resource")
 
 ;; `niwa-transcript'
 (declare-function niwa-transcript--mailbox-any-block-at-point
@@ -813,14 +814,8 @@ The completion's source target may be a later segment after compaction."
          (path (plist-get facts :output-path))
          (session (and (buffer-live-p niwa--data-buffer)
                        (buffer-local-value 'niwa--session niwa--data-buffer)))
-         (artifact (and session (stringp path)
-                        (string-prefix-p "artifact://" path)
-                        (condition-case nil
-                            (niwa-resource-prepare
-                             'read path (list :session session))
-                          (error nil))))
-         (physical (and artifact (not (plist-get artifact :unavailable-p))
-                        (plist-get artifact :physical-path)))
+         (physical (and session (niwa-resource-output-p path)
+                        (ignore-errors (niwa-resource-visit-path path (list :session session)))))
          (artifact-size
           (and (stringp physical)
                (condition-case nil
@@ -998,13 +993,24 @@ their own source IDs even though they share the outer view row."
 Search current and readable older transcripts without opening a view.
 AGENT-TRANSCRIPT-P restricts history to this child's own compact archives."
   (when (buffer-live-p live)
-    (or (niwa-view-audit--control-record-in-buffer live execution-id)
-        (niwa-session-artifacts-find-in-transcript
-         session live (lambda (descriptor)
-                        (unless (plist-get descriptor :current-p)
-                          (niwa-view-audit--control-record-in-buffer
-                           (current-buffer) execution-id)))
-         agent-transcript-p))))
+    (cl-labels
+        ((lookup (buffer logical)
+           (when-let* ((record (niwa-view-audit--control-record-in-buffer buffer execution-id)))
+             (let* ((id (plist-get record :tool-use-id))
+                    (facts (or (plist-get record :facts) (niwa-tool-render-data-for-tool buffer id))))
+               (if (not (and session facts (niwa-session-output-bindings session))) record
+                 (plist-put (copy-sequence record) :facts
+                            (niwa-session-output-project session logical id facts)))))))
+      (or (lookup live (when-let* ((save (and session (niwa-session-save-path session)))
+                                   (path (buffer-local-value 'buffer-file-name live)))
+                         (file-relative-name path save)))
+          (niwa-session-artifacts-find-in-transcript
+           session live (lambda (descriptor)
+                          (unless (plist-get descriptor :current-p)
+                            (lookup (current-buffer)
+                                    (or (plist-get descriptor :logical)
+                                        (format "segment-%04d.chat.org" (plist-get descriptor :number))))))
+           agent-transcript-p)))))
 
 (defun niwa-view-audit-show-control-result (execution-id)
   "Open EXECUTION-ID's original Bash row from an input or stop interaction.

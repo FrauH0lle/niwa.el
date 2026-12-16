@@ -355,6 +355,8 @@ so TRANSACTION captures the new one."
                   (niwa-session-turn-count child)
                   (niwa-session-history-copy-boundary session)
                   (niwa-session-history-copy-boundary child)
+                  (niwa-session-output-bindings session)
+                  (niwa-session-output-bindings child)
                   (niwa-session-updated-at session)
                   (niwa-session-updated-at child)
                   (niwa-session-publication session)

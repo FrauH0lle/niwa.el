@@ -487,6 +487,7 @@ The resulting plist is round-trippable via
    :tasks                  (mapcar #'niwa-session-codec--task-to-plist
                                    (niwa-session-tasks session))
    :prompt-index           (niwa-session-prompt-index session)
+   :output-bindings        (niwa-session-output-bindings session)
    :chapters               (copy-tree (niwa-session-chapters session))
    :file-snapshots         (niwa-session-file-snapshots session)
    :untracked-effects      (niwa-session-untracked-effects session)
@@ -706,6 +707,17 @@ it had then, or nil, and when it closed."
           (unless (and (niwa-session-codec-exchange-id-p id) (not (gethash id seen)))
             (error "Invalid or repeated root exchange identity"))
           (puthash id t seen)))))
+  (dolist (binding (plist-get plist :output-bindings))
+    (unless (and (equal (plist-get binding :session-id) (plist-get plist :session-id))
+                 (stringp (plist-get binding :logical)) (natnump (plist-get binding :turn))
+                 (stringp (plist-get binding :tool-use-id))
+                 (stringp (plist-get binding :handle))
+                 (string-match-p "\\`executions/[[:alnum:]_-]+\\.log\\'" (plist-get binding :handle))
+                 (cl-every (lambda (k)
+                             (and (stringp (plist-get binding k))
+                                  (string-match-p "\\`[[:xdigit:]]\\{64\\}\\'" (plist-get binding k))))
+                           '(:sha256 :evidence)))
+      (error "Invalid retained output proof")))
   (let ((chapters (plist-get plist :chapters)))
     (unless (and (proper-list-p chapters)
                  (cl-every #'niwa-session-codec--chapter-p chapters))
@@ -896,6 +908,7 @@ owners is dropped."
                      :worktree-base-commit
                      (plist-get plist :worktree-base-commit)
                      :prompt-index     prompt-index
+                     :output-bindings  (copy-tree (plist-get plist :output-bindings))
                      :chapters         (copy-tree (plist-get plist :chapters))
                      :file-snapshots   (plist-get plist :file-snapshots)
                      :untracked-effects (plist-get plist :untracked-effects)

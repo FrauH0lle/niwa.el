@@ -11,6 +11,7 @@
 (require 'niwa-note-draft)
 (require 'niwa-resource)
 (require 'niwa-structs)
+(require 'niwa-turn)
 
 ;; `niwa-coordination'
 (declare-function niwa-coordination-external-task-ids "niwa-coordination" (session))
@@ -28,6 +29,12 @@
 (autoload 'niwa-history-search--observed-root "niwa-history-search")
 (declare-function niwa-history-search-inherited-end "niwa-history-search" ())
 (declare-function niwa-history-search-restore-artifact "niwa-history-search" (publication logical))
+
+;; `niwa-execution'
+(autoload 'niwa-execution-list "niwa-execution")
+
+;; `niwa-tool-exec'
+(autoload 'niwa-tool-exec--execution-facts-xml "niwa-tool-exec")
 
 ;; `niwa-tool-ui'
 (declare-function niwa-tool-ui--workspace-roots "niwa-tool-ui" (workspace))
@@ -186,7 +193,7 @@
              (reason (and target (niwa-workspace-resource--checkout-unavailable session target))))
         (unless row
           (signal 'niwa-resource-unavailable '("Session unavailable; Read sessions:// for visible roots")))
-        (format "%s\nobserved %s\n%scwd: %s\nisolation: %s\npreset: %s\nmodel: %s\neffort: %s%s%s%s%s"
+        (format "%s\nobserved %s\n%scwd: %s\nisolation: %s\npreset: %s\nmodel: %s\neffort: %s%s%s%s%s%s"
                 (niwa-workspace-resource--row row) stamp (if reason "recorded " "")
                 (or (plist-get row :cwd) "unknown")
                 (if reason (format "unknown (%s)" reason)
@@ -200,16 +207,46 @@
                     (concat "\n" (niwa-workspace-resource--link id) "/work/ - Private working files") "")
                 (if (and parent (seq-some (lambda (r) (equal (plist-get r :address)
                                                              (concat "session:" parent))) rows))
-                    (concat "\nForked from: " (niwa-workspace-resource--link parent)) "")))))))
+                    (concat "\nForked from: " (niwa-workspace-resource--link parent)) "")
+                (if (not (equal (plist-get row :state) "closed"))
+                    (concat "\n" (niwa-workspace-resource--link id) "/executions/") "")))))))
 
-(defun niwa-workspace-resource--agent-owner (caller id)
+(defun niwa-workspace-resource--activity-owner (caller id)
   "Return the live owner of ID if CALLER may inspect activity."
   (or (and (equal id (niwa-session-session-id caller)) caller)
       (let ((allowed (niwa-coordination-external-task-ids caller)))
         (when (or (not allowed) (member id allowed))
           (cl-find id (niwa-tool-ui--workspace-roots (niwa-session-workspace caller))
                    :key #'niwa-session-session-id :test #'equal)))
-      (signal 'niwa-resource-unavailable '("Live agent activity unavailable; Read sessions://"))))
+      (signal 'niwa-resource-unavailable '("Live activity unavailable; Read sessions://"))))
+
+(defun niwa-workspace-resource--executions (caller components operation)
+  "Inspect live executions for CALLER at COMPONENTS using OPERATION."
+  (let* ((sid (car components))
+         (id (nth 2 components))
+         (base (concat (niwa-workspace-resource--link sid) "/executions/"))
+         (source (niwa-workspace-resource--activity-owner caller sid))
+         (own (eq caller source))
+         (facts (niwa-execution-list source (if own (niwa-current-origin) "/root")))
+         (rows (cl-loop for item in facts
+                        for key = (plist-get item :execution-id)
+                        when (or (not id) (equal key id))
+                        collect (list (concat base (niwa-resource-encode-component key)) key
+                                      (if own (niwa-tool-exec--execution-facts-xml item)
+                                        (symbol-name (plist-get item :state)))))))
+    (unless (or rows (not id))
+      (signal 'niwa-resource-unavailable '("Live execution unavailable here")))
+    (if (eq operation 'glob) (list :rows rows)
+      (let ((text (format "Live here %s\n%s%s" (format-time-string "%FT%T%z")
+                          (if own (concat "Retained: " base "output/\n") "")
+                          (if rows (mapconcat (lambda (row) (concat (car row) " " (nth 2 row))) rows "\n")
+                            "No yielded executions."))))
+        (if (eq operation 'grep)
+            (list :resource-search-visible-p
+                  (lambda () (eq source (niwa-workspace-resource--activity-owner caller sid)))
+                  :resource-search-documents (list (cons "session/executions" text))
+                  :resource-search-maps (list (cons "session/executions" (niwa-resource-text-document base text))))
+          text)))))
 
 (defun niwa-workspace-resource--agent-row (owner row record result-base)
   "Render OWNER's activity ROW for RECORD, linking results only with RESULT-BASE."
@@ -232,7 +269,7 @@
 
 (defun niwa-workspace-resource--agents (caller id operation)
   "Run OPERATION on live activity in session ID visible to CALLER."
-  (let* ((owner (niwa-workspace-resource--agent-owner caller id))
+  (let* ((owner (niwa-workspace-resource--activity-owner caller id))
          (base (concat (niwa-workspace-resource--link id) "/agents/"))
          (result-base (and (eq caller owner) base))
          (rows (niwa-agent-control-list-agents owner))
@@ -254,7 +291,7 @@
             (let ((doc (niwa-resource-text-document base text)))
               (list :resource-search-documents (list (cons "session/agents" text))
                     :resource-search-visible-p
-                    (lambda () (eq owner (niwa-workspace-resource--agent-owner caller id)))
+                    (lambda () (eq owner (niwa-workspace-resource--activity-owner caller id)))
                     :resource-search-maps
                     (list (cons "session/agents" (plist-put doc :links (vconcat (cons base (mapcar #'car hits))))))))
           text)))))
@@ -471,6 +508,8 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
     (cond
      ((and (eq scheme 'sessions) (equal (cadr components) "agents"))
       (niwa-workspace-resource--agents session (car components) operation))
+     ((and (eq scheme 'sessions) (equal (cadr components) "executions"))
+      (niwa-workspace-resource--executions session components operation))
      ((eq scheme 'sessions) (niwa-workspace-resource--sessions session (car components) operation))
      ((member (car components) '("connections" "inbox"))
       (niwa-workspace-inbox-resource-execute operation components session))

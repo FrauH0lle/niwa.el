@@ -71,7 +71,7 @@
          (niwa-memory-dirs '(".niwa/memory"))
          (context (list :session session)))
     (unwind-protect
-        (dolist (address '("sessions://current/work/" "workspace://work/" "artifact://" "memory://"))
+        (dolist (address '("sessions://current/work/" "workspace://work/" "sessions://owner/executions/output/" "memory://"))
           (dolist (operation '(read glob grep))
             (let* ((attempt (niwa-resource-prepare operation address context))
                    (niwa-resource-current-attempts (list (cons address attempt)))
@@ -111,7 +111,7 @@
          (niwa-memory-dirs '(".niwa/memory")))
     (unwind-protect
         (dolist (address '("sessions://owner/work/missing.md" "workspace://work/missing.md"
-                          "artifact://missing.md" "memory://local-niwa/missing.md"))
+                          "sessions://owner/executions/output/missing.md" "memory://local-niwa/missing.md"))
           (dolist (operation '(read glob grep))
             (let* ((attempt (niwa-resource-prepare operation address (list :session session)))
                    (niwa-resource-current-attempts (list (cons address attempt)))
@@ -144,9 +144,9 @@
   (test)
   :doc "unsupported operations retain their cause without claiming the address is malformed"
   (let ((failure (should-error
-                  (niwa-resource-prepare 'apply-patch "artifact://report.txt" nil))))
+                  (niwa-resource-prepare 'apply-patch "sessions://owner/executions/output/report.txt" nil))))
     (should (string-search "ApplyPatch" (cadr failure)))
-    (should (string-search "artifact://report.txt" (cadr failure)))
+    (should (string-search "sessions://owner/executions/output/report.txt" (cadr failure)))
     (should-not (string-search "Invalid resource address" (cadr failure))))
   :doc "a trailing slash names the directory and diagnostics use its canonical spelling"
   (let* ((session (niwa-session--create))

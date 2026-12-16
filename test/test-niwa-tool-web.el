@@ -361,7 +361,7 @@ the requested timeout budget but remove the race with connection/redirect I/O."
          (let* ((result (test-niwa-tool-web--call "WebFetch" (list :url base)))
                 (text (plist-get result :result)))
            (should (eq 'success (plist-get result :handler-status)))
-           (should (string-match "\\`PDF saved as \\(artifact://[^;]+\\);" text))
+           (should (string-match "\\`PDF saved as \\(sessions://[^/]+/executions/output/[^;]+\\);" text))
            (should (equal test-niwa-tool-web--pdf
                           (test-niwa-tool-web--artifact-bytes
                            session (match-string 1 text))))
@@ -1072,7 +1072,7 @@ display URL and snippet all link to DuckDuckGo's redirect for URL."
           (,session (progn
                       (make-directory save-path t)
                       (niwa-session--create
-                       :name "main" :save-path save-path
+                       :session-id "owner" :name "main" :save-path save-path
                        :workspace (niwa-workspace--create
                                    :type 'project :id root :root root)
                        :execution-target (niwa-execution-target-create root)))))
@@ -1088,7 +1088,7 @@ display URL and snippet all link to DuckDuckGo's redirect for URL."
     (set-buffer-multibyte nil)
     (insert-file-contents-literally
      (file-name-concat (niwa-session-save-path session) "tool-results"
-                       (string-remove-prefix "artifact://" address)))
+                       (string-remove-prefix (niwa-resource-output-prefix session) address)))
     (buffer-string)))
 
 (niwa-deftest niwa-tool-web--save-pdf ()
@@ -1098,7 +1098,7 @@ display URL and snippet all link to DuckDuckGo's redirect for URL."
   (test-niwa-tool-web--with-session session
     (let ((address (niwa-tool-web--save-pdf
                     test-niwa-tool-web--pdf session (current-buffer))))
-      (should (string-match-p "\\`artifact://WebFetch-[^/]+\\.pdf\\'" address))
+      (should (string-match-p "\\`sessions://[^/]+/executions/output/WebFetch-[^/]+\\.pdf\\'" address))
       (should (equal test-niwa-tool-web--pdf
                      (test-niwa-tool-web--artifact-bytes session address)))))
   :doc "Read opens the saved PDF as a document"
@@ -1128,8 +1128,8 @@ display URL and snippet all link to DuckDuckGo's redirect for URL."
   ,test
   (test)
   :doc "leads with the saved address, then the text"
-  (should (equal "PDF saved as artifact://a.pdf; Read it to view the pages themselves.\n\ntext"
-                 (niwa-tool-web--pdf-result "text" nil "artifact://a.pdf")))
+  (should (equal "PDF saved as sessions://owner/executions/output/a.pdf; Read it to view the pages themselves.\n\ntext"
+                 (niwa-tool-web--pdf-result "text" nil "sessions://owner/executions/output/a.pdf")))
   :doc "explains missing text and failed saves"
   (should (equal "No text extracted; the PDF may contain only scanned images."
                  (niwa-tool-web--pdf-result " \n\f" nil nil)))

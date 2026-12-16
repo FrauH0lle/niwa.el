@@ -565,7 +565,7 @@ present."
                     "handoffs between agents and sessions.")
             lines))
     (when session
-      (push "- `artifact://` - persisted tool and execution output." lines))
+      (push "- `sessions://current/executions/output/` - persisted tool and execution output." lines))
     (when retained
       (push "- `sessions://current/agents/` - live activity and this session's retained results." lines))
     (when (seq-some (lambda (entry) (plist-get entry :history-p)) (plist-get metadata :agents))

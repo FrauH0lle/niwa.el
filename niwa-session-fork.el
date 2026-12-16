@@ -297,7 +297,7 @@ only through PICKED-CUM-TURN.  Entries with non-integer
     lease-renewal-timer lease-renewal-job save-path session-id created-at updated-at
     current-segment forked-from-session-id forked-from-turn fork-type
     forked-from-fork-point-id history-copy-boundary worktree-source-root worktree-directory
-    worktree-branch worktree-base-commit prompt-index chapters file-snapshots
+    worktree-branch worktree-base-commit prompt-index output-bindings chapters file-snapshots
     untracked-effects
     durable-tree-ensured allocation-in-progress
     agent-transcripts invoked-skills
@@ -489,6 +489,7 @@ NATIVE-CANDIDATE supplies independent histories for `plan-origin' only."
               (niwa-session-prompt-index session))
             t)
            ;; A fork keeps only the chats that ended before its fork segment.
+           :output-bindings nil ; A clone cannot inherit its source's output authority.
            :chapters
            (copy-tree
             (if fork-p

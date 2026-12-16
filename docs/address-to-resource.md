@@ -34,7 +34,8 @@ resource URI.
 | Session metadata | `sessions://current`, `sessions://SID` | yes | no | no | no |
 | Working files | `workspace://work/[PATH]`, `sessions://SID/work/[PATH]`, `sessions://SID/plans/[PATH]` | yes | yes | yes | yes |
 | Skill catalog | `skill://` | yes | names | descriptions | no |
-| Persisted output | `artifact://`, `artifact://HANDLE` | yes | yes | yes | no |
+| Live executions | `sessions://SID/executions/`, `…/executions/ID` | yes | IDs | list | no |
+| Persisted output | `sessions://SID/executions/output/`, `…/output/HANDLE` | yes | yes | text | no |
 | Skill package | `skill://NAME@SOURCE-KEY[/RELATIVE-PATH]` | yes | yes | yes | no |
 | Live agent tree | `sessions://SID/agents/` | yes | paths | activity | no |
 | Retained result | `sessions://SID/agents/root/PATH[#POINTER]` | owner | no | no | no |
@@ -121,10 +122,10 @@ grant no access to another root's private files, conversation or controls.
 
 The main and built-in agent prompts render a compact request-time roster.
 `niwa://` and `info://` are always advertised because installed documentation
-needs no session. A valid request session advertises `sessions://current/work/` and `sessions://current/plans/` and `artifact://` as
-normal session capabilities: local state is materialized on its first write,
-and artifact output may arise during the request, so neither family requires
-an existing save path. The remaining families are advertised only when the
+needs no session. A valid request session advertises `sessions://current/work/`,
+`sessions://current/plans/` and `sessions://current/executions/output/` without
+an existing save path. Local state is materialized on its first write, and
+retained output may arise during the request. The remaining families are advertised only when the
 current resource metadata has a usable surface:
 
 - `workspace://` and `sessions://` require a session workspace, not a save;
@@ -193,7 +194,7 @@ The address forms have these identity rules:
 - `workspace://work/` belongs to the current workspace. `sessions://SID/work/`
   and `sessions://SID/plans/` belong to one session. `current` selects the
   caller; discovery links use its resolved session ID.
-- `artifact://` handles are session-relative names derived from existing
+- `sessions://SID/executions/output/` handles are session-relative names derived from existing
   persisted output; there is no artifact index or generated ID allocator.
 - `skill://NAME@SOURCE-KEY` uses the full lowercase SHA-256 digest of the
   canonical skill source key. `NAME` labels the source; the digest is the
@@ -351,11 +352,19 @@ managed plan is addressable. `local/plans/` is also the one part of `local/`
 that a Fork does not copy verbatim: the child keeps only the artifact already
 accepted at the fork point, after its recorded hash is re-verified.
 
-### `artifact://`
+### Live executions and retained output
 
-Artifacts are a read-only logical view over existing session-owned persisted
-tool results and retained output from yielded executions. The empty address
-lists current handles; descendants resolve only existing artifacts. A yielded
+Read `sessions://current/executions/` for the calling root or agent's live
+commands. Glob matches execution IDs; Grep searches the listing. Read the
+returned `sessions://SID/executions/ID` for one command. Authorized peers in
+the workspace see only root execution IDs and state, never commands, logs or
+controls. Inspection does not consume output. `ListExecutions` also works
+without granting general Read to a status-only role.
+
+`sessions://SID/executions/output/` lists the session's retained logs,
+oversized results and saved PDFs, even without a live command. Read a handle
+for ordinary text or media delivery. Glob matches paths and Grep searches
+text. A yielded
 execution may still append to its spool: each `Read` observes a bounded
 snapshot of bytes available when that read begins, while later pagination may
 observe growth. A foreground execution that has not yielded is not listed.
@@ -364,12 +373,12 @@ Before the first result is persisted, bare Read, Glob, and Grep return successfu
 empty discovery results. Discovery does not create session storage. An explicit
 missing handle is a missing-target error, and a missing session is an owner error.
 
-Oversized tool and execution notices emit followable `artifact://` addresses,
-never absolute session-storage paths. No artifact address can rewrite,
+Oversized tool and execution notices emit followable `sessions://SID/executions/output/` addresses,
+never absolute session-storage paths. No output address can rewrite,
 truncate, or otherwise mutate the captured evidence.
 
 Retired local execution logs may be stored as gzip without changing their
-`artifact://executions/*.log` handles. Read pagination, explicit-file and
+`sessions://SID/executions/output/executions/*.log` handles. Read pagination, explicit-file and
 directory Grep, and Glob patterns such as `**/*.log` use the logical names and
 uncompressed text. Private compression temporaries are never artifacts. The
 physical `.log.gz` names are not artifact aliases; explicit Read/Grep/Glob
@@ -473,6 +482,12 @@ includes archived segments, needs no live view buffer, and never resumes a
 session. Read and Grep line references address the same projection rather than
 raw Org file offsets. Search result order is unspecified. Unsaved changes remain
 available only through live history.
+
+Only the owning session sees recorded Read, Glob and Grep calls and replies
+for `sessions://SID/executions/output/` or any `artifact://` address, including
+structured calls inside Eval or ToolCall. History does not resolve these
+addresses or infer their era. Authored text, ordinary Bash evidence and
+execution status remain visible under the usual history rules.
 
 At execution, preparation runs in cooperative steps: discovery, pinned
 batch reads, canonical bounds restoration and classification, then temporary
@@ -792,7 +807,7 @@ address. No attempt outlives the click.
 
 ## Execution target and Plan mode
 
-Private work, `artifact://`, retained results and live `sessions://current/history/root[/PATH]`
+Private work, `sessions://SID/executions/output/`, retained results and live `sessions://current/history/root[/PATH]`
 resources belong to the current session's execution target. Their addresses cannot cross
 sessions or targets. Authorized peers on the same target can inspect plans
 through `sessions://SID/plans/`. `history://saved` spans saved sessions in the current

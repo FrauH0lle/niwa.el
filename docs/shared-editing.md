@@ -540,7 +540,7 @@ top-left corner at `x`, `y` as new elements.
 ### Images in and out
 
 The `image` action takes one `source`: a file path or a resource address the
-model can read (`workspace://work/`, `sessions://current/work/`, `sessions://current/plans/`, `artifact://`, or a `shared://ID/images/KEY` or
+model can read (`workspace://work/`, `sessions://current/work/`, `sessions://current/plans/`, `sessions://current/executions/output/`, or a `shared://ID/images/KEY` or
 `shared://ID/view.png` of any item). Reading the source uses the same path and
 resource checks as Read. The tool sends the bytes to the host, which decides
 the format from the bytes, not the name:

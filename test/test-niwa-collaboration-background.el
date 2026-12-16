@@ -412,7 +412,7 @@
                      session buffer tool-id (not (equal owner "/root"))))
             (let ((local (niwa-collaboration--local-execution room owner id)))
               (should (plist-get (car local) :live))
-              (should (string-prefix-p "artifact://executions/"
+              (should (string-match-p "\\`sessions://[^/]+/executions/output/executions/"
                                        (plist-get (plist-get (car local) :facts) :output-path)))
               (should (equal "first\nsecond\nthird\nlast\n"
                              (niwa-collaboration--retained-execution-output
@@ -421,7 +421,7 @@
                        (lambda (_transport _peer frame) (setq sent frame) t)))
               (niwa-collaboration--handle-execution-result-get
                room 1 (list :reqId 1 :owner owner :executionId id
-                            :outputPath "artifact://unrelated"))
+                            :outputPath "sessions://current/executions/output/unrelated"))
               (should (equal "live" (plist-get sent :source)))
               (should (equal "first\nsecond\nthird\nlast\n" (plist-get sent :output)))
               (should-not (plist-get sent :error))
@@ -488,7 +488,7 @@
                      '(:type execution-breadcrumb :owner "/root"
                        :execution-id "retained" :tool-use-id "tool-retained"
                        :facts (:execution-id "retained" :state completed
-                               :output-path "artifact://executions/execution-retained.log"
+                               :output-path "sessions://current/executions/output/executions/execution-retained.log"
                                :execution-output "inline fallback")))))
           (let ((attempts (hash-table-count niwa-resource--attempt-table)))
             (cl-letf (((symbol-function 'niwa-collaboration--transport-send)

@@ -1025,7 +1025,7 @@ every byte and error.  Other files are read normally."
   ,test
   (test)
   :doc "names the artifact and how to Read it, keeping the marker intact"
-  (let* ((address "artifact://executions/x.log")
+  (let* ((address "sessions://owner/executions/output/executions/x.log")
          (text (plist-get
                 (niwa--head-tail-preview-parts
                  "1234\n67890" "abc\ndefghi" 30 10 address)
@@ -1034,7 +1034,7 @@ every byte and error.  Other files are read normally."
              "\\[niwa: tool output truncated; omitted 20 chars\\]" text))
     (should (string-match-p
              (regexp-quote
-              "Read(file_path=\"artifact://executions/x.log\", offset=1, limit=2000)")
+              "Read(file_path=\"sessions://owner/executions/output/executions/x.log\", offset=1, limit=2000)")
              text))))
 
 (niwa-deftest niwa--clamped-integer ()

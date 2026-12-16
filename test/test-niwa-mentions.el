@@ -2415,7 +2415,7 @@ injector would once the payload exists."
                     (lambda (path) (push path staged) (funcall original path))))
           (let ((prompt (niwa-mentions-wrap-prompt-media
                          (car (gptel--parse-list backend (list (cons 'prompt "look"))))
-                         (list (list "artifact://board.png" "image/png" "artifact bytes"))
+                         (list (list "sessions://current/executions/output/board.png" "image/png" "artifact bytes"))
                          backend model request)))
             (should (equal (base64-encode-string "artifact bytes" t)
                            (plist-get (plist-get (aref (plist-get prompt :content) 0) :source)

@@ -33,6 +33,9 @@
 (autoload 'niwa-gptel-retry-available-p "niwa-gptel-retry")
 (autoload 'niwa-gptel-retry-failed-turn "niwa-gptel-retry")
 
+;; `niwa-session-output'
+(autoload 'niwa-session-output-project "niwa-session-output")
+
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-read-transcript-segment
                   "niwa-session-artifacts" (session descriptor))
@@ -272,7 +275,17 @@ renderer to fall back to the bare `Tool' one-liner."
                                   (niwa-view--strip-trailing-tool-marker
                                    visible-result)
                                 visible-result)
-                      :render-data (cdr extract)
+                      :render-data
+                      (if (and niwa--session (cdr extract) tool-id
+                               (or (plist-get (cdr extract) :output-path)
+                                   (plist-get (cdr extract) :calls)))
+                          (niwa-session-output-project
+                           niwa--session
+                           (when-let* ((save (niwa-session-save-path niwa--session))
+                                       (file buffer-file-name))
+                             (file-relative-name file save))
+                           tool-id (cdr extract))
+                        (cdr extract))
                       :hook-audits hook-audits))))
         (error nil)))))
 

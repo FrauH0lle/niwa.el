@@ -130,7 +130,7 @@
     (should (string-match-p "niwa://" main))
     (should (string-search "niwa://docs/memory.md" main))
     (should-not (string-search "- `sessions://current/work/`" main))
-    (dolist (scheme '("artifact://" "skill://" "agent://"
+    (dolist (scheme '("sessions://current/executions/output/" "skill://" "agent://"
                       "history://" "mcp://"))
       (should-not (string-match-p (regexp-quote scheme) main)))
     (should-not (string-match-p "omp://" main))
@@ -347,7 +347,7 @@
       (cl-letf (((symbol-function 'mcp-hub-get-servers)
                  (lambda () nil)))
         (let ((roster (niwa-system--resource-roster context)))
-          (dolist (scheme '("sessions://current/work/" "artifact://" "memory://" "workspace://" "sessions://"))
+          (dolist (scheme '("sessions://current/work/" "sessions://current/executions/output/" "memory://" "workspace://" "sessions://"))
             (should (string-match-p (regexp-quote scheme) roster)))
           (should (string-match-p "workspace://work/" roster))
           (should (string-match-p "niwa://" roster))
@@ -413,7 +413,7 @@
                        :workspace workspace
                        :working-directory root-dir
                        :session session))))
-                (dolist (scheme '("sessions://current/work/" "artifact://"
+                (dolist (scheme '("sessions://current/work/" "sessions://current/executions/output/"
                                   "memory://" "mcp://" "niwa://"))
                   (should (string-match-p (regexp-quote scheme) roster)))
                 ;; Skills advertise their root once, in their own observation.
@@ -447,7 +447,7 @@
     (should (string-match-p "When delegating or reporting measurements, use labeled lists" prompt))
     (should (string-match-p "metric, value, unit" prompt))
     (should (string-match-p "sessions://current/work/" prompt))
-    (should (string-match-p "artifact://" prompt))
+    (should (string-match-p "sessions://current/executions/output/" prompt))
     (should-not (string-match-p "{{RESOURCE_ROSTER}}" prompt))
     (should-not (string-match-p "Eval" prompt))
     (should-not (string-match-p "{{PTC_GUIDANCE}}" prompt)))

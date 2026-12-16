@@ -1057,7 +1057,7 @@ Each call is a plist of :backend, :model, :effort, :prompt, :callback,
                                         :exit-code)))
                   (let ((artifact
                          (plist-get (plist-get terminal :facts) :output-path)))
-                    (should (string-prefix-p "artifact://" artifact))
+                    (should (string-match-p "\\`sessions://[^/]+/executions/output/" artifact))
                     (should
                      (equal "beforeafter"
                             (niwa-resource-execute

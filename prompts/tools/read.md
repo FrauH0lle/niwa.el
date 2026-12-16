@@ -9,12 +9,14 @@ Read does not expand wildcards or read ordinary directories.
   connections, stored Inbox and Outbox records),
   `sessions://` (coordination metadata and conversations),
   `workspace://work/`, `sessions://current/work/`, `sessions://current/plans/`,
-  `artifact://`, `skill://`, `history://saved`, `memory://`,
+  `skill://`, `history://saved`, `memory://`,
   `mcp://`, `shared://`, `info://`, and `niwa://`. Read bare roots for
   available entries. `memory://` groups topics by source and links dated evidence
   separately. `sessions://current/history/` lists conversations.
   `sessions://SID/agents/` lists live activity. Only your session's
   `sessions://SID/agents/root/PATH` returns a result, never a transcript.
+  `sessions://current/executions/` lists your live commands; its `output/`
+  collection holds retained logs and tool results, even after completion.
 - Text returns numbered lines starting at 1, by default up to 2000 lines.
   Use `offset` and `limit` for a focused range; files over 512 KB require a
   range. Lines over 2000 characters and output over 50 Ki characters are

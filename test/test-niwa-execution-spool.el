@@ -5,6 +5,9 @@
 
 ;;; Code:
 
+(require 'niwa-view)
+(require 'niwa-view-execution)
+
 (require 'niwa-execution-spool-test-support
          (file-name-concat (file-name-directory
                             (or buffer-file-name load-file-name byte-compile-current-file))
@@ -40,7 +43,7 @@
           (should-not (plist-get (plist-get result :facts) :execution-id))
           (let* ((output (plist-get result :output))
                  (address (and (string-match
-                                "Read(file_path=\"\\(artifact://[^\"]+\\)\"" output)
+                                "Read(file_path=\"\\(sessions://[^/]+/executions/output/[^\"]+\\)\"" output)
                                (match-string 1 output))))
             (should (string-match-p "tool output truncated" output))
             (should address)
@@ -54,10 +57,10 @@
 (niwa-deftest niwa-execution-spool-tools
   (:doc "Read pagination, directory/file Grep and logical Glob survive compression")
   (let* ((root (make-temp-file "niwa-spool-tools-" t))
-         (session (niwa-session--create :save-path root))
+         (session (niwa-session--create :session-id "owner" :save-path root))
          (directory (file-name-concat root "tool-results" "executions"))
          (file (file-name-concat directory "execution-one.log"))
-         (address "artifact://executions/execution-one.log")
+         (address "sessions://owner/executions/output/executions/execution-one.log")
          (body (concat "alpha\nneedle\nomega\n" (make-string 70000 ?x) "\n"))
          (make-temp (symbol-function 'make-temp-file)) views)
     (unwind-protect
@@ -80,21 +83,21 @@
                                    session 'read address :offset 2 :limit 1))))
           (with-temp-file (file-name-concat directory "execution-raw.log")
             (insert "second needle\n"))
-          (dolist (target '("artifact://" "artifact://executions"))
+          (dolist (target '("sessions://owner/executions/output/" "sessions://owner/executions/output/executions"))
             (let ((listing (plist-get (test-niwa-spool--tool
                                       session 'read target :limit 1) :result))
                   (glob (plist-get (test-niwa-spool--tool
                                     session 'glob target :pattern "**/*.log") :result)))
               (dolist (text (list listing glob))
-                (should (string-match-p "artifact://executions/execution-one.log" text))
+                (should (string-match-p "sessions://owner/executions/output/executions/execution-one.log" text))
                 (should-not (string-match-p "\\.gz" text))
                 (should-not (string-match-p (regexp-quote root) text))))
             (dolist (mode '("content" "count" "files_with_matches"))
               (let ((text (plist-get
                            (test-niwa-spool--tool
                             session 'grep target :pattern "needle" :output_mode mode) :result)))
-                (should (string-match-p "artifact://executions/execution-one.log" text))
-                (should (string-match-p "artifact://executions/execution-raw.log" text))
+                (should (string-match-p "sessions://owner/executions/output/executions/execution-one.log" text))
+                (should (string-match-p "sessions://owner/executions/output/executions/execution-raw.log" text))
                 (should-not (string-match-p "\\.gz" text)))))
           (let ((text (plist-get (test-niwa-spool--tool
                                  session 'grep address :pattern "needle" :output_mode "content")
@@ -143,7 +146,7 @@
           (niwa-test--with-local-shell-tramp '("spool")
             (let* ((remote-root (format "/niwamock:spool:%s/" root))
                    (session (test-niwa-session-persistence--leased-session
-                             remote-root :name "main"))
+                             remote-root :session-id "owner" :name "main"))
                    (default-directory remote-root))
               (unwind-protect
                   (progn
@@ -162,12 +165,28 @@
                       (should (equal (file-remote-p remote-root) (file-remote-p selected)))
                       (should (string-prefix-p (file-name-as-directory temporary-file-directory)
                                                (file-local-name selected))))
+                    ;; Only the retired gzip survived takeover, not this fixed cache.
+                    (with-temp-file path (insert "first\nstale raw\n"))
                     (let ((result (test-niwa-spool--tool
-                                   session 'read "artifact://executions/execution.log"
+                                   session 'read "sessions://owner/executions/output/executions/execution.log"
                                    :offset 2 :limit 1)))
                       (should-not (eq 'error (plist-get result :status)))
                       (should (string-match-p "2\tneedle" (plist-get result :result))))
-                    (dolist (target '("artifact://" "artifact://executions"))
+                    (let ((niwa--session session)
+                          (niwa-view-execution--selected
+                           (list :session session :state 'completed :terminal-p t
+                                 :owner "/root" :execution-id "execution"
+                                 :output-path "sessions://owner/executions/output/executions/execution.log"))
+                          shown)
+                      (unwind-protect
+                          (cl-letf (((symbol-function 'display-buffer)
+                                     (lambda (buffer &rest _) (setq shown buffer))))
+                            (niwa-view-execution--full-output session niwa-view-execution--selected)
+                            (test-niwa-spool--wait (lambda () shown))
+                            (with-current-buffer shown
+                              (should (search-forward "first\nneedle\n" nil t))))
+                        (when (buffer-live-p shown) (kill-buffer shown))))
+                    (dolist (target '("sessions://owner/executions/output/" "sessions://owner/executions/output/executions"))
                       (dolist (operation '(read glob grep))
                         (let* ((options (pcase operation
                                           ('read '(:limit 1))
@@ -177,7 +196,7 @@
                                               session operation target options))
                                (text (plist-get result :result)))
                           (should-not (eq 'error (plist-get result :status)))
-                          (should (string-match-p "artifact://executions/execution.log" text))
+                          (should (string-match-p "sessions://owner/executions/output/executions/execution.log" text))
                           (should-not (string-match-p "\\.gz" text))
                           (should-not (string-match-p (regexp-quote root) text)))))
                     (should-not niwa-execution-spool--readers))
@@ -188,7 +207,7 @@
 (niwa-deftest niwa-execution-spool-view-errors
   (:doc "corrupt gzip produces one error and cleans the disposable view")
   (let* ((root (make-temp-file "niwa-spool-corrupt-" t))
-         (session (niwa-session--create :save-path root))
+         (session (niwa-session--create :session-id "owner" :save-path root))
          (path (file-name-concat root "tool-results" "executions" "bad.log.gz"))
          (make-temp (symbol-function 'make-temp-file)) views)
     (unwind-protect
@@ -201,7 +220,7 @@
           (let ((file-name-handler-alist nil))
             (write-region "not gzip" nil path nil 'silent))
           (let ((result (test-niwa-spool--tool
-                         session 'read "artifact://executions/bad.log" :offset 2 :limit 1)))
+                         session 'read "sessions://owner/executions/output/executions/bad.log" :offset 2 :limit 1)))
             (should (eq 'error (plist-get result :status)))
             (should (string-match-p "Could not decode" (plist-get result :result)))
             (should-not (string-match-p (regexp-quote root) (plist-get result :result))))

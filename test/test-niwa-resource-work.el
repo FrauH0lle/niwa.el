@@ -149,7 +149,7 @@
     (unwind-protect
         (progn
           (dolist (address '("workspace://work/" "sessions://current/work/" "memory://"
-                             "memory://local-niwa/" "artifact://x" "memory://journal/"))
+                             "memory://local-niwa/" "sessions://owner/executions/output/x" "memory://journal/"))
             (should-error (niwa-resource-prepare 'apply-patch address context)))
           (dolist (entry '(("workspace://work/note.md" ".niwa/shared/note.md")
                            ("memory://local-niwa/topic.md" ".niwa/memory/topic.md")))

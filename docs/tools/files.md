@@ -26,7 +26,8 @@ are not filesystem paths.
 | `sessions://` | Yes | IDs | Summaries | Workspace roots and mail targets |
 | `sessions://current`, `sessions://SID` | Yes | No | No | Coordination metadata, not transcript access |
 | `workspace://work/`, `sessions://SID/work/`, `sessions://SID/plans/` | Yes | Yes | Yes | Shared work, private files and plans |
-| `artifact://` | Yes | Yes | Yes | Persisted tool/execution output |
+| `sessions://SID/executions/` | Yes | IDs | List | Live status; exact ID is Read-only |
+| `sessions://SID/executions/output/` | Yes | Yes | Text | Persisted tool/execution output |
 | `skill://` | Yes | Names | Catalog | Enabled skill descriptions |
 | Selected `skill://` package | Yes | Yes | Yes | Discovered skill package |
 | `sessions://SID/agents/` | Yes | Paths | Activity | Live `/root` tree, including visible peers |
@@ -194,7 +195,7 @@ at most 2000 source characters. Follow successive hints to reach any part of
 a long line, including artifact logs and history projections:
 
 ```text
-Read(file_path="artifact://executions/run.log", offset=42, limit=1, char_offset=2000)
+Read(file_path="sessions://current/executions/output/executions/run.log", offset=42, limit=1, char_offset=2000)
 ```
 
 The line number stays 42; this call starts at its 2001st character. Zero starts

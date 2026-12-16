@@ -54,12 +54,17 @@
 
 ;; `niwa-execution-spool'
 (declare-function niwa-execution-spool-with-path
-                  "niwa-execution-spool" (path operation callback executor &optional max-lines))
+                  "niwa-execution-spool" (path operation callback executor &optional max-lines proofs))
 (autoload 'niwa-execution-spool-with-path "niwa-execution-spool")
 
 ;; `niwa-resource'
 (declare-function niwa-resource-visit-path "niwa-resource" (address &optional context))
+(autoload 'niwa-resource-output-p "niwa-resource")
+(autoload 'niwa-resource-parse-address "niwa-resource")
 (autoload 'niwa-resource-visit-path "niwa-resource")
+
+;; `niwa-session-output'
+(autoload 'niwa-session-output-with-view "niwa-session-output")
 
 ;; `niwa-view'
 (declare-function niwa-view--display-fragment-keymap "niwa-view" (&rest maps))
@@ -939,23 +944,26 @@ joins the header instead of adding a line.  SCOPE is a captured diagnostic root.
          (address (plist-get current :output-path))
          (path (or (and (stringp spool) (not (file-remote-p spool))
                         (file-readable-p spool) spool)
-                   (and (stringp address) (string-prefix-p "artifact://" address)
+                   (and (stringp address) (niwa-resource-output-p address)
                         (condition-case nil
                             (niwa-resource-visit-path address (list :session session))
                           (error nil)))))
          (compressed (and path (string-suffix-p ".log.gz" path))))
-    (if compressed
-        (niwa-execution-spool-with-path
-         path 'read
-         (lambda (result)
-           (when (eq (plist-get result :status) 'error)
-             (niwa-view-execution--render-full-output
-              current nil (or (plist-get result :result) "Could not read retained output") scope)))
-         (lambda (selected callback)
-           (niwa-view-execution--render-full-output current selected nil scope)
-           (funcall callback nil)
-           nil))
-      (niwa-view-execution--render-full-output current path nil scope))))
+    (if (not compressed)
+        (niwa-view-execution--render-full-output current path nil scope)
+      (cl-labels ((finish (result)
+                    (when (eq (plist-get result :status) 'error)
+                      (niwa-view-execution--render-full-output
+                       current nil (or (plist-get result :result) "Could not read retained output") scope)))
+                  (show (selected callback)
+                    (niwa-view-execution--render-full-output current selected nil scope)
+                    (funcall callback nil)
+                    nil))
+        (if (file-remote-p path)
+            (niwa-session-output-with-view
+             session (string-join (nthcdr 3 (plist-get (niwa-resource-parse-address address) :components)) "/")
+             'read #'finish #'show)
+          (niwa-execution-spool-with-path path 'read #'finish #'show))))))
 
 (defun niwa-view-execution--render-full-output (current path &optional failure scope)
   "Inspect CURRENT's output at PATH, showing FAILURE attributed to captured SCOPE."

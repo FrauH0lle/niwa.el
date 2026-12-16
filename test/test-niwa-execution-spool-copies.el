@@ -42,7 +42,7 @@ only after successful compression; production retirement is tested elsewhere."
 (defun test-niwa-execution-spool-copies--read (session)
   "Read SESSION's stable execution address through the public Read handler.
 The shared Read helper waits at most ten seconds and cancels on unwind."
-  (let* ((address "artifact://executions/retained.log")
+  (let* ((address "sessions://current/executions/output/executions/retained.log")
          (attempt (niwa-resource-prepare 'read address (list :session session)))
          (niwa-resource-current-attempts (list (cons address attempt)))
          (niwa--session session)
@@ -72,6 +72,10 @@ The shared Read helper waits at most ten seconds and cancels on unwind."
                   parent-gzip (test-niwa-execution-spool-copies--fixture session)
                   digest (secure-hash 'sha256
                                       (niwa-session-artifacts-read-file-raw parent-gzip)))
+            (setf (niwa-session-output-bindings session)
+                  (list (list :session-id (niwa-session-session-id session) :logical "segment-0001.chat.org"
+                              :turn 0 :tool-use-id "parent-call" :evidence (secure-hash 'sha256 "parent facts")
+                              :handle "executions/retained.log" :compressed t :sha256 digest)))
             (test-niwa-execution-spool-copies--read session)
             (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "child")))
               (niwa-save-session t))
@@ -85,11 +89,12 @@ The shared Read helper waits at most ten seconds and cancels on unwind."
                                                (niwa-session-artifacts-read-file-raw child-gzip))))
             (should-not (file-equal-p parent-gzip child-gzip))
             (test-niwa-execution-spool-copies--read session)
+            (should-not (niwa-session-output-bindings session))
             ;; Deleting the child's copy must not alter the parent's evidence.
             (delete-file child-gzip)
             (should (equal digest (secure-hash 'sha256
                                                (niwa-session-artifacts-read-file-raw parent-gzip))))
-            (let ((parent (niwa-session--create :authority-mode 'portable
+            (let ((parent (niwa-session--create :session-id "parent" :authority-mode 'portable
                                                    :save-path parent-path)))
               (test-niwa-execution-spool-copies--read parent)))
         (test-niwa-session-persistence--release-and-kill buffer session)
@@ -194,7 +199,7 @@ The shared Read helper waits at most ten seconds and cancels on unwind."
             (should-not (niwa-session-execution-state child))
             (should-not (file-exists-p child-log))
             (should-not (file-exists-p (concat child-log ".gz")))
-            (let* ((address "artifact://executions/retained.log")
+            (let* ((address "sessions://current/executions/output/executions/retained.log")
                    (attempt (niwa-resource-prepare 'read address (list :session child)))
                    (niwa-resource-current-attempts (list (cons address attempt)))
                    (niwa--session child))

@@ -47,7 +47,7 @@
                       (plist-get (plist-get (plist-get delivered :render-data)
                                            :output-accounting) :disposition)))
           (let ((result (plist-get delivered :result)))
-            (should (string-match "artifact://\\([^\" \n]+\\)" result))
+            (should (string-match "sessions://[^/]+/executions/output/\\([^\" \n]+\\)" result))
             (should (equal text (niwa-session-artifacts-read-artifact
                                 session (file-name-concat
                                          "tool-results"

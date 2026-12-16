@@ -558,7 +558,7 @@ the text `pdftotext -layout` extracts; the bytes go to a private temporary file
 for a helper that always runs on this machine, whatever the session's execution
 target, under the web timeout. With durable session storage, a PDF of at most
 25 MiB is also saved as a `WebFetch-*.pdf` session artifact, and the result
-leads with its `artifact://` address, which `Read` opens as a document or as
+leads with its `sessions://SID/executions/output/` address, which `Read` opens as a document or as
 rendered pages. The saved copy covers what extraction misses: scans, figures
 and layout. A PDF yielding only whitespace says so; a failed extraction, or a
 missing `pdftotext`, still succeeds with the saved address. Without a saved
@@ -990,7 +990,7 @@ When `:max-result-size` is set and result exceeds the effective limit
 (min of tool value and 50,000-char global cap), the full result is saved
 to the owning session's `tool-results/` directory and replaced with a preview wrapped in
 `<persisted-output>` XML. The LLM can `Read` the file to see the full
-output, and the notice provides a followable `artifact://` address plus exact
+output, and the notice provides a followable `sessions://SID/executions/output/` address plus exact
 bounded `Read` continuation and `Grep` recovery calls. `Grep` accepts an
 explicit artifact address; absolute session-storage paths remain internal.
 When persistence is unavailable, the notice says the omitted text is

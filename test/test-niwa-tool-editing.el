@@ -26,7 +26,7 @@
 		 (:doc "The real tool pipeline commits authorized edits and fences cancelled work" :quiet t)
 		 (let* ((directory (make-temp-file "niwa-editing-tools-" t))
 			(workspace (niwa-workspace--create :root directory))
-			(session (niwa-session--create :save-path directory
+			(session (niwa-session--create :session-id "owner" :save-path directory
 							  :workspace workspace :working-directory directory ))
 			(buffer (generate-new-buffer " *editing-tools-test*"))
 			(niwa-shared-editing--runtimes (make-hash-table :test #'equal))
@@ -536,7 +536,7 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
                      (niwa-tool-editing-test--file-id
                       (parse (run "SharedEdit" (list :id id :action "image" :source link
                                                      :x 0 :y 0))))))))
-  :doc "stores JPEG and WebP images as they are, from an artifact:// address or a path"
+  :doc "stores JPEG and WebP images as they are, from an sessions://current/executions/output/ address or a path"
   (niwa-tool-editing-test--with-session
     (let* ((id (plist-get (parse (run "SharedCreate" '(:kind "whiteboard" :title "Photos"))) :id))
            (webp (niwa-tool-editing-test--write
@@ -545,7 +545,7 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
       (niwa-tool-editing-test--write
        (file-name-concat directory "tool-results" "photo.jpg")
        (base64-decode-string niwa-tool-editing-test--jpeg-base64))
-      (cl-loop for (source mime) in `(("artifact://photo.jpg" "image/jpeg") (,webp "image/webp"))
+      (cl-loop for (source mime) in `(("sessions://current/executions/output/photo.jpg" "image/jpeg") (,webp "image/webp"))
                for file-id = (niwa-tool-editing-test--file-id
                               (parse (run "SharedEdit" (list :id id :action "image" :source source
                                                              :x 0 :y 0))))

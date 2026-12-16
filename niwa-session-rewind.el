@@ -642,6 +642,12 @@ candidate's surviving turn count."
       (cl-remove-if-not
        (lambda (chapter) (< (plist-get chapter :segment) segment))
        (niwa-session-chapters session)))
+     (niwa-session-output-bindings candidate)
+     (cl-loop for binding in (niwa-session-output-bindings session)
+              for n = (niwa-session-artifacts-segment-number (plist-get binding :logical))
+              when (and n (or (< n segment)
+                              (and (= n segment) (<= (plist-get binding :turn) turn))))
+              collect binding)
      (niwa-session-prompt-index candidate)
      (copy-tree
       (niwa-session-rewind-reduce-prompt-index

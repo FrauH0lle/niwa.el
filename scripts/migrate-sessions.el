@@ -26,6 +26,10 @@
 (require 'niwa-session-codec)
 (require 'niwa-session-publication)
 (require 'niwa-history-search)
+(require 'niwa-session-output)
+(require 'niwa-resource)
+(require 'niwa-tool-render-data)
+(require 'niwa-transcript-audit)
 (require 'niwa-journal-capture)
 (require 'niwa-workspace-schedule)
 
@@ -111,6 +115,15 @@ Return POLICY itself when no conversion is needed."
     (setq data (plist-put data :goal (plist-put (copy-sequence goal) :implementation-policy converted))))
   data)
 
+(defun niwa-migrate-session--execution-metadata (data)
+  "Return only queued execution metadata from root and agent mailboxes in DATA."
+  (cl-loop for mailbox in (cons (plist-get data :messages)
+                                (mapcar (lambda (entry) (plist-get entry :mailbox))
+                                        (plist-get data :agent-registry)))
+           append (cl-loop for message in mailbox
+                           when (eq (plist-get message :type) 'EXECUTION)
+                           collect (plist-get message :meta))))
+
 (defun niwa-migrate-session--v0.9.0-sidecar (data)
   "Keep unproved exchanges in DATA uncitable until publication verification."
   ;; A fork point can predate Save As.  Old copies have no grant boundary.
@@ -120,7 +133,12 @@ Return POLICY itself when no conversion is needed."
     (dolist (prompt (cdr entry))
       (when (plist-member prompt :exchange-id)
         (error "Unexpected exchange identity in old sidecar"))))
-  data)
+  (when (plist-get data :output-bindings) (error "Unexpected old output proof"))
+  (dolist (meta (niwa-migrate-session--execution-metadata data))
+    (when-let* ((path (plist-get meta :output-path)))
+      (setf (plist-get meta :output-path) nil)
+      (nconc meta (list :unverified-output-path path))))
+  (plist-put data :output-bindings nil))
 
 (defconst niwa-migrate-session--steps
   '(("v0.6.0" "v0.7.0" identity niwa-migrate-session--v0.6.0-layout)
@@ -340,10 +358,100 @@ exact range proof, or stop the link conversion on missing evidence."
         (error "Missing visible transcript evidence")))
     proof))
 
+(defun niwa-migrate-session--observed-log-p (file text)
+  "Verify the complete original observation TEXT against raw or compressed FILE."
+  (let* ((compressed (string-suffix-p ".gz" file))
+         (scratch (and compressed (make-temp-file "niwa-verify-log-" t)))
+         (raw (if scratch (file-name-concat scratch "output.log") file)))
+    (unwind-protect
+        (and (or (not compressed)
+                 (and (executable-find "python3")
+                      (equal 0 (call-process "python3" nil nil nil niwa-execution-spool--worker
+                                             "--view" file raw "read"))))
+             (equal (file-attribute-size (file-attributes raw)) (string-bytes text))
+             (equal (encode-coding-string text 'utf-8-unix) (niwa-session-artifacts-read-file-raw raw)))
+      (when scratch (delete-directory scratch t)))))
+
+(defun niwa-migrate-session--output-proof (facts directory manifests)
+  "Return (HANDLE SHA256 COMPRESSED) for execution FACTS in DIRECTORY and MANIFESTS.
+Published bytes must agree across the owners of the original evidence.
+For unpublished local spools require the complete original observation."
+  (when-let* ((path (plist-get facts :output-path))
+              ((stringp path))
+              ((string-match "\\`artifact://\\(executions/[[:alnum:]_-]+\\.log\\)\\'" path))
+              (handle (match-string 1 path))
+              (logical (concat "tool-results/" handle))
+              (digests (delete-dups
+                        (mapcar (lambda (manifest)
+                                  (plist-get (cdr (assoc logical (plist-get manifest :artifacts))) :sha256))
+                                manifests)))
+              ((length= digests 1)))
+    (let ((text (plist-get facts :execution-output))
+          (fixed (niwa-execution-spool-physical-path (file-name-concat directory logical))))
+      (cond
+       ((car digests) (list handle (car digests)))
+       ((and (stringp text) (not (plist-get facts :output-preview-truncated-p))
+             (file-regular-p fixed) (equal (plist-get facts :output-bytes) (string-bytes text))
+             (<= (file-attribute-size (file-attributes fixed)) (* 64 1024 1024))
+             (niwa-migrate-session--observed-log-p fixed text))
+        (list handle (niwa-migrate-session--hash fixed) (string-suffix-p ".gz" fixed)))))))
+
+(defun niwa-migrate-session--output-bindings (data directory manifests)
+  "Bind trusted execution evidence from DATA in DIRECTORY to its MANIFESTS."
+  (let ((sid (plist-get data :session-id))
+        (owners (make-hash-table :test #'equal))
+        (locators (make-hash-table :test #'equal)) proven)
+    (unless (plist-get data :forked-from-session-id)
+      (dolist (entry (plist-get (car manifests) :artifacts))
+        (let ((name (car entry)))
+          (when (and (or (niwa-session-artifacts-segment-number name)
+                         (and (string-prefix-p "agents/" name) (string-suffix-p ".chat.org" name)))
+                     (cl-every (lambda (m) (equal entry (assoc name (plist-get m :artifacts)))) manifests))
+            (with-temp-buffer
+              (niwa-history-search-restore-artifact
+               (niwa-session-publication--capture-publication directory (car manifests)) name)
+              (goto-char (point-min))
+              (when (search-forward "artifact://" nil t)
+                (cl-labels
+                    ((bind (id facts)
+                       (let ((execution (plist-get facts :execution-id))
+                             (path (plist-get facts :output-path)))
+                         (cl-pushnew execution (gethash path owners) :test #'equal)
+                         (cl-pushnew path (gethash execution locators) :test #'equal)
+                         (when-let* (((stringp id))
+                                     (proof (niwa-migrate-session--output-proof facts directory manifests)))
+                           (push (list (cons execution path) :session-id sid :logical name :tool-use-id id
+                                       :turn (plist-get data :total-turn-count)
+                                       :evidence (niwa-session-output-evidence facts)
+                                       :handle (car proof) :sha256 (cadr proof) :compressed (nth 2 proof)) proven)))))
+                  (pcase-dolist (`(,start ,end ,stored) (niwa-tool-render-data-blocks (buffer-string)))
+                    (when (niwa-tool-render-data-call-range-p stored (1+ start) (1+ end))
+                      (niwa-session-output-map (plist-get stored :niwa-tool-use-id)
+                                               (niwa-tool-render-data-without-owner stored) #'bind)))
+                  (dolist (record (niwa-transcript-audit-records (buffer-string)))
+                    (when (memq (plist-get record :type)
+                                '(execution-archive execution-completion execution-breadcrumb))
+                      (niwa-session-output-map (plist-get record :tool-use-id)
+                                               (or (plist-get record :render-data) (plist-get record :facts))
+                                               #'bind))))))))))
+    (setq proven (cl-loop for entry in proven
+                          when (and (length= (gethash (cdar entry) owners) 1)
+                                    (length= (gethash (caar entry) locators) 1))
+                          collect entry))
+    (dolist (meta (niwa-migrate-session--execution-metadata data))
+      (when-let* ((path (plist-get meta :unverified-output-path))
+                  ((assoc (cons (plist-get meta :execution-id) path) proven)))
+        (setf (plist-get meta :output-path)
+              (concat "sessions://" (niwa-resource-encode-component sid) "/executions/output/"
+                      (string-remove-prefix "artifact://" path)))
+        (cl-remf meta :unverified-output-path)))
+    (setf (plist-get data :output-bindings) (delete-dups (mapcar #'cdr proven)))))
+
 (defun niwa-migrate-session--v0.9.0-backfill (data directory manifests)
   "Prove completed exchanges in DATA against all owning MANIFESTS in DIRECTORY.
 Unknown turns remain in the index without an ID.  Old continuations have
 no exact inherited prefix, so cannot prove a whole exchange."
+  (niwa-migrate-session--output-bindings data directory manifests)
   (let ((counts (make-hash-table :test #'equal)))
     (dolist (entry (plist-get data :prompt-index))
       (dolist (prompt (cdr entry))

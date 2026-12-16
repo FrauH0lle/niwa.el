@@ -53,7 +53,7 @@
     (let ((niwa--session nil))
       (let ((result (niwa-resource-capf)))
         (should (equal
-                 '("artifact://" "history://" "info://"
+                 '("history://" "info://"
                    "mcp://" "memory://" "niwa://" "sessions://"
                    "shared://" "skill://" "workspace://")
                  (sort (niwa-resource-capf-test--candidates result)
@@ -107,11 +107,18 @@
                       (niwa-resource-capf)))))
           (with-temp-buffer
             (setq niwa--session session)
-            (insert "artifact://batch/")
+            (insert "sessions://here/executions/output/batch/")
             (should
-             (member "artifact://batch/result.txt"
+             (member "sessions://here/executions/output/batch/result.txt"
                      (niwa-resource-capf-test--candidates
                       (niwa-resource-capf)))))
+          (make-directory (file-name-concat artifact-root "executions"))
+          (with-temp-file (file-name-concat artifact-root "executions" "old.log.gz"))
+          (with-temp-buffer
+            (setq niwa--session session)
+            (insert "sessions://here/executions/output/executions/")
+            (should (equal '("sessions://here/executions/output/executions/old.log")
+                           (niwa-resource-capf-test--candidates (niwa-resource-capf)))))
           (let ((remote-session
                  (niwa-resource-capf-test--session
                   "/ssh:example.invalid:/tmp/resource-capf")))

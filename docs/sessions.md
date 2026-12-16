@@ -640,8 +640,14 @@ inserted into the buffer leaves behind, before computing `GPTEL_BOUNDS`; the
 file is read back decoded, so bounds counted over the bytes would drift. The
 first such repair in a buffer emits one diagnostic warning naming its position.
 
+The standalone v0.9.0 migration keeps transcript bytes and message bodies
+unchanged. It binds structured execution evidence to the original session,
+transcript, call and output digest. Only corroborated execution mailbox
+metadata gets a new link. A copied transcript, bare notice or matching
+workspace filename is not proof; an unresolved reference is not a link.
+
 Retired local execution output may use lossless gzip storage behind stable
-`artifact://executions/*.log` handles. Compression runs outside the editor and
+`sessions://SID/executions/output/executions/*.log` handles. Compression runs outside the editor and
 does not rewrite old sessions. Save As copies retained gzip evidence just like
 raw evidence; Fork continues to exclude execution history, and cooperative
 ownership transfer leaves the same stored evidence in place. A receiving TRAMP
@@ -649,7 +655,7 @@ client reads compressed output through the same resource-storage seam, not
 through a persistent inflated cache. This representation is retained output,
 not a replacement authority for portable session state or published artifacts.
 See [execution output storage](tools/execution.md) and
-[artifact addresses](address-to-resource.md#artifact).
+[session output](address-to-resource.md#live-executions-and-retained-output).
 
 The data buffer is locked to bare `org-mode` so `gptel-org--save-state` can
 round-trip text-property bounds via `GPTEL_BOUNDS`. Entering the mode suppresses
@@ -1088,7 +1094,7 @@ plan state rather than free-form local content. A Fork drops the copied
 accepted at the fork point, after re-verifying its recorded hash. The child
 therefore starts without an inherited current-plan draft.
 
-Session-owned working files and plans, `artifact://`, retained results and live `sessions://current/history/` addresses
+Session-owned working files and plans, `sessions://SID/executions/output/`, retained results and live `sessions://current/history/` addresses
 belong to the session's execution target. Client-local skill and memory roots
 retain their origin, while MCP addresses use the current configured connection;
 no resource address changes a session's target. See

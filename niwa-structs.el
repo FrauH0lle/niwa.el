@@ -229,6 +229,7 @@ workspace."
   worktree-branch   ; generated branch name for a Worktree Fork
   worktree-base-commit ; full HEAD commit used to create a Worktree Fork
   prompt-index      ; alist: (segment-number . list of prompt plists) for picker
+  output-bindings   ; verified, owner-bound execution references from offline conversion
   chapters          ; closed /clear chats, oldest first: (:segment LAST :title STR-OR-NIL :closed-at ISO)
   file-snapshots    ; alist: (turn-number . file-map alist) for file-history restore
   untracked-effects ; alist: (turn-number . ((tool . reason) ...)) outside file-snapshots

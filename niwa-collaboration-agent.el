@@ -8,6 +8,8 @@
 
 ;;; Code:
 
+(autoload 'niwa-resource-output-p "niwa-resource")
+
 (eval-when-compile
   (require 'cl-lib))
 
@@ -514,7 +516,7 @@ has no resident transcript, so its forwarded parent delivery is the fallback."
 Only trusted source-backed child/local facts supply a path; never accept a
 guest-supplied artifact address or read paths from a forwarded mailbox."
   (let* ((path (plist-get facts :output-path))
-         (physical (and (stringp path) (string-prefix-p "artifact://" path)
+         (physical (and (stringp path) (niwa-resource-output-p path)
                         (condition-case nil
                             (niwa-resource-visit-path path (list :session session))
                           (error nil)))))

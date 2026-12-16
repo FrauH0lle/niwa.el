@@ -19,6 +19,10 @@
 (declare-function niwa-agent-control-result-ready-p
                   "niwa-agent-control" (record))
 
+;; `niwa-execution-spool'
+(declare-function niwa-execution-spool-logical-name "niwa-execution-spool" (path))
+(declare-function niwa-execution-spool-private-p "niwa-execution-spool" (path))
+
 ;; `niwa-resource'
 (defvar niwa-resource-supported-schemes)
 
@@ -126,13 +130,16 @@ consulted; no candidate file is opened."
                            (niwa-resource-capf--directory-files directory)))
                (prefix (or address-prefix (format "%s://" scheme)))
                entries)
-          (dolist (file files (nreverse entries))
+          (dolist (file files (delete-dups (nreverse entries)))
             (let* ((name (file-name-nondirectory file))
                    (components (append directory-components (list name)))
+                   (logical (if (and (eq scheme 'output) (equal (car directory-components) "executions"))
+                                (append directory-components (list (niwa-execution-spool-logical-name name)))
+                              components))
                    (relative
                     (mapconcat #'niwa-resource-encode-component
-                               components "/"))
-                   (address (niwa-resource-capf--address prefix components))
+                               logical "/"))
+                   (address (niwa-resource-capf--address prefix logical))
                    (safe
                     (condition-case nil
                         (funcall (plist-get metadata :safe-path)
@@ -140,9 +147,8 @@ consulted; no candidate file is opened."
                       (error nil))))
               (when (and safe
                          (not (and (eq scheme 'private) (equal (car components) "plans")))
-                         (not (and (eq scheme 'artifact)
-                                   (string= (car components)
-                                            ".niwa-pending-executions")))
+                         (not (and (eq scheme 'output)
+                                   (niwa-execution-spool-private-p relative)))
                          (string-prefix-p tail relative))
                 (push
                  (cons address
@@ -355,7 +361,7 @@ HISTORY is a session transcript prefix when completing conversations."
      ((string-prefix-p "info://" token)
       (niwa-resource-capf--result start end (niwa-resource-info-completions token)))
      ((string-match
-       "\\`\\(artifact\\|skill\\|history\\|memory\\|mcp\\|shared\\|niwa\\|workspace\\|sessions\\)://\\(.*\\)\\'"
+       "\\`\\(skill\\|history\\|memory\\|mcp\\|shared\\|niwa\\|workspace\\|sessions\\)://\\(.*\\)\\'"
        token)
       (let* ((scheme (intern (match-string 1 token)))
              (tail (match-string 2 token))
@@ -391,6 +397,12 @@ HISTORY is a session transcript prefix when completing conversations."
                              (equal owner (niwa-resource-encode-component (niwa-session-session-id session))))
                      (niwa-resource-capf--agents token metadata
                                                  (concat "sessions://" (substring tail 0 end))))))
+                ((and 'sessions (guard (and (plist-get metadata :output-prefix)
+                                            (string-prefix-p (plist-get metadata :output-prefix) token))))
+                 (let ((prefix (plist-get metadata :output-prefix)))
+                   (niwa-resource-capf--path-entries
+                    'output (cdr (assq 'output (plist-get metadata :roots)))
+                    (substring token (length prefix)) metadata prefix)))
                 ('sessions
                  (let ((owner (plist-get metadata :owner))
                        (root (cdr (assq scheme (plist-get metadata :roots)))))
@@ -406,10 +418,6 @@ HISTORY is a session transcript prefix when completing conversations."
                                                 when (string-prefix-p token link)
                                                 collect (cons link " [session]"))
                                        (niwa-resource-capf--agents token metadata)) 100))))
-                ('artifact
-                 (niwa-resource-capf--path-entries
-                  scheme (cdr (assq scheme (plist-get metadata :roots)))
-                  tail metadata))
                 ('skill (niwa-resource-capf--skills tail metadata))
                 ('history
                  (when (and (plist-get metadata :saved-history-p) (string-prefix-p tail "saved"))

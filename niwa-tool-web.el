@@ -12,6 +12,8 @@
 
 ;;; Code:
 
+(autoload 'niwa-resource-output-p "niwa-resource")
+
 (require 'cl-lib)
 (require 'eww)
 (require 'mail-parse)
@@ -588,7 +590,7 @@ storage or when DATA exceeds `niwa-tool-web--pdf-save-max-bytes'."
 SAVED is the PDF's artifact address, or an error string when saving
 failed, or nil."
   (concat
-   (cond ((and saved (string-prefix-p "artifact://" saved))
+   (cond ((and saved (niwa-resource-output-p saved))
           (format "PDF saved as %s; Read it to view the pages themselves.\n\n" saved))
          (saved (format "The PDF could not be saved: %s\n\n" saved)))
    (cond (error (format "No text extracted: %s." error))

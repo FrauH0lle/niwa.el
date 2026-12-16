@@ -364,7 +364,7 @@
                  (path (plist-get facts :output-path)))
             (should (stringp id))
             (should (eq 'running (plist-get facts :state)))
-            (should (string-prefix-p "artifact://executions/" path))
+            (should (string-match-p "\\`sessions://[^/]+/executions/output/executions/" path))
             (should (directory-files
                      (file-name-concat
                       (niwa-session-save-path session)
@@ -442,7 +442,7 @@
           (should (= 64 (plist-get (plist-get final :facts)
                                    :output-bytes)))
           (let ((path (plist-get (plist-get final :facts) :output-path)))
-            (should (string-prefix-p "artifact://executions/" path))
+            (should (string-match-p "\\`sessions://[^/]+/executions/output/executions/" path))
             (should (directory-files
                      (file-name-concat
                       (niwa-session-save-path session)

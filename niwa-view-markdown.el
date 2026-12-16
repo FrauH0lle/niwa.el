@@ -45,6 +45,7 @@
 (declare-function niwa-resource-visit-path "niwa-resource"
                   (address &optional context))
 (autoload 'niwa-resource-execute "niwa-resource")
+(autoload 'niwa-resource-output-p "niwa-resource")
 (autoload 'niwa-resource-parse-address "niwa-resource")
 (autoload 'niwa-resource-prepare "niwa-resource")
 (autoload 'niwa-resource-visit-path "niwa-resource")
@@ -254,7 +255,7 @@ Both sources consulted here are already in memory."
   "Text properties that make rendered text act like a link.")
 
 (defconst niwa-view--resource-address-regexp
-  (concat "\\(?:\\(?:\\(?:artifact\\|skill\\|memory\\|niwa\\|info\\|shared\\|workspace\\|sessions\\)://"
+  (concat "\\(?:\\(?:\\(?:skill\\|memory\\|niwa\\|info\\|shared\\|workspace\\|sessions\\)://"
           "\\|history://saved/\\)[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]"
           "\\|history://saved\\|\\(?:niwa\\|info\\|workspace\\|sessions\\|memory\\)://\\)")
   "Regexp matching a resource address the view can open.
@@ -295,9 +296,15 @@ source buffer.  Resolution runs here, on click, never during a redraw."
       (unless (and path (file-exists-p path))
         (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Nothing to open for %s" address))
       ;; Only working files and memory are editable through their address.
-      (if (string-match-p "\\`\\(?:workspace://work/\\|sessions://[^/]+/work/\\|memory://\\)" address)
-          (find-file-other-window path)
-        (find-file-read-only-other-window path))))))
+      (cond
+       ((string-match-p "\\`\\(?:workspace://work/\\|sessions://[^/]+/work/\\|memory://\\)" address)
+        (find-file-other-window path))
+       ((and (niwa-resource-output-p address) (file-remote-p (niwa-session-save-path niwa--session))
+             (not (string-suffix-p ".log.gz" path)))
+        (let ((handle (nthcdr 3 (plist-get (niwa-resource-parse-address address) :components))))
+          (pop-to-buffer (niwa-session-artifacts-find-artifact-noselect
+                          niwa--session (concat "tool-results/" (string-join handle "/")) t))))
+       (t (find-file-read-only-other-window path)))))))
 
 (defun niwa-view--visit-note (identity label)
   "Jump to open note IDENTITY, or preview a retained UUID document.
@@ -396,6 +403,11 @@ Resolution waits for the click, so a redraw does no note lookup."
         (unless (buffer-live-p origin)
           (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer))
                                       "Working file origin is no longer available"))
+        (with-current-buffer origin (niwa-view--visit-resource url))))
+     ((and (niwa-resource-output-p url) (not (string-suffix-p "/" url))
+           (not (string-match-p ":[1-9][0-9]*\\(?::\\|\\'\\)" url)))
+      (let ((origin (or niwa-view--catalog-origin (current-buffer))))
+        (unless (buffer-live-p origin) (user-error "Output origin is no longer available"))
         (with-current-buffer origin (niwa-view--visit-resource url))))
      ((or (member url '("niwa://" "niwa://docs")) (string-prefix-p "niwa://docs/" url)
           (string-prefix-p "info://" url)

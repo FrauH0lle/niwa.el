@@ -33,7 +33,7 @@ Input event variables are rebound because `execute-kbd-macro' leaves its
 mouse events in them, which later interactive calls would read."
   (declare (indent 0) (debug t))
   `(niwa-view-test--with-buffers
-     (let ((session (niwa-session--create :name "execution-ui" :root-buffer data-buf))
+     (let ((session (niwa-session--create :session-id "owner" :name "execution-ui" :root-buffer data-buf))
            (live (list (list :execution-id "e1" :owner "/root" :tool-use-id "tool1"
                              :yielded t :state 'running :command "same command"
                              :output-tail "" :output-bytes 0)))
@@ -2141,7 +2141,7 @@ mouse events in them, which later interactive calls would read."
       (setf (niwa-session-save-path session) directory)
       (setq niwa-view-execution--selected
             (append (list :session session :terminal-p t :state 'completed
-                          :output-path "artifact://executions/output.log" :artifact-path path
+                          :output-path "sessions://current/executions/output/executions/output.log" :artifact-path path
                           :output-bytes (string-bytes body)
                           :whole-output "preview" :whole-output-truncated-p t)
                     (car live))
@@ -2216,7 +2216,7 @@ mouse events in them, which later interactive calls would read."
       (setf (niwa-session-save-path session) directory)
       (setq niwa-view-execution--selected
             (append (list :session session :terminal-p t :state 'completed
-                          :output-path "artifact://output.log" :artifact-path "/missing/spool"
+                          :output-path "sessions://current/executions/output/output.log" :artifact-path "/missing/spool"
                           :whole-output "preview" :whole-output-truncated-p t)
                     (car live))
             live nil)

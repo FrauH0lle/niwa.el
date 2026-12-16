@@ -1771,7 +1771,7 @@ cover, so the permission step's warning about it is captured here."
               "*** Update File: sessions://current/work/notes/bare-source.txt"
               "*** Move to: sessions://current/work/" "*** End Patch") "\n")
            (string-join
-            '("*** Begin Patch" "*** Add File: artifact://notes/bad.txt"
+            '("*** Begin Patch" "*** Add File: sessions://owner/executions/output/notes/bad.txt"
               "+bad" "*** End Patch") "\n")))
          (niwa-memory-dirs '(".niwa/memory"))
          result)
@@ -3234,7 +3234,7 @@ cover, so the permission step's warning about it is captured here."
 			(save-path (file-name-as-directory
 				    (file-name-concat tmpdir ".niwa" "sessions" "main")))
 			(_ (make-directory save-path t))
-			(session (niwa-session--create
+			(session (niwa-session--create :session-id "owner"
 				  :name "main" :workspace ws :save-path save-path
 				  :execution-target
 				  (niwa-execution-target-create tmpdir)))
@@ -3251,11 +3251,11 @@ cover, so the permission step's warning about it is captured here."
 				 (should (string-match-p "Use Read(file_path=" persisted))
 				 (should (string-match-p "or Grep(pattern=" persisted))
 				 (should (string-match-p
-					      "Full output saved to: artifact://TestTool-[^[:space:]]+\\.txt"
+					      "Full output saved to: sessions://owner/executions/output/TestTool-[^[:space:]]+\\.txt"
 					      persisted))
 				 (should-not (string-search save-path persisted))
-				 (should (string-match-p "Read(file_path=\"artifact://" persisted))
-				 (should (string-match-p "Grep(pattern=PATTERN, path=\"artifact://"
+				 (should (string-match-p "Read(file_path=\"sessions://owner/executions/output/" persisted))
+				 (should (string-match-p "Grep(pattern=PATTERN, path=\"sessions://owner/executions/output/"
 							      persisted))
 			 ;; The persisted file should exist and contain the full result
 			 (let ((files (directory-files
@@ -3280,7 +3280,7 @@ cover, so the permission step's warning about it is captured here."
 				(save-path (file-name-as-directory
 					    (file-name-concat
 					     root ".niwa" "sessions" "main")))
-				(session (niwa-session--create
+				(session (niwa-session--create :session-id "owner"
 					  :name "main" :workspace ws
 					  :save-path save-path
 					  :execution-target target))
@@ -3307,7 +3307,7 @@ cover, so the permission step's warning about it is captured here."
 				 ;; The model sees the logical artifact address, never a
 				 ;; target path and never a client TRAMP prefix.
 				 (should (string-search
-					  (concat "artifact://"
+					  (concat (niwa-resource-output-prefix session)
 						  (file-name-nondirectory path))
 					  preview))
 				 (should-not
@@ -3546,7 +3546,7 @@ cover, so the permission step's warning about it is captured here."
 				    (file-name-concat tmpdir ".niwa" "sessions" "main")))
 			(_ (make-directory save-path t))
 			(session (niwa-session--create
-				  :name "main" :workspace ws :save-path save-path
+				  :session-id "owner" :name "main" :workspace ws :save-path save-path
 				  :execution-target
 				  (niwa-execution-target-create tmpdir)))
 			(tool (niwa-tool--create :name "BigResult" :max-result-size 100))
@@ -3605,7 +3605,7 @@ cover, so the permission step's warning about it is captured here."
 				    (file-name-concat tmpdir ".niwa" "sessions" "main")))
 			(_ (make-directory save-path t))
 			(session (niwa-session--create
-				  :name "main" :workspace ws :save-path save-path
+				  :session-id "owner" :name "main" :workspace ws :save-path save-path
 				  :execution-target
 				  (niwa-execution-target-create tmpdir)))
 			;; Tool declares 100000 but global cap is 50000

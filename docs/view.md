@@ -2505,7 +2505,7 @@ Markdown rendering adds small view-only affordances:
   cited line, leaving historical prose inert.
   `sessions://SID/plans/` shows a read-only preview;
   `workspace://work/`, `sessions://current/work/` and `memory://` files open for editing; and
-  `artifact://` and `skill://` files open read-only. `niwa://` discovery,
+  `sessions://SID/executions/output/` and `skill://` files open read-only. `niwa://` discovery,
   `niwa://docs/` directories, packaged Markdown and `info://` listings and
   nodes open in a read-only preview
   without selecting its window. Grep citations open at the matching line.

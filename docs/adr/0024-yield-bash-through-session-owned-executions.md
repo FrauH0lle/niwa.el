@@ -9,7 +9,9 @@ its model-facing owner. Bash and fresh Eval wait through `yield_time_ms`, then r
 output and an opaque handle if still running. Yield detaches the process from
 request abort while retaining its owner, working directory, permission grant,
 and confinement. Input, observation, and stop reuse that captured authority;
-explicit denies and hooks remain authoritative.
+explicit denies and hooks remain authoritative. Session execution inspection
+uses that same caller identity. A visible peer root may expose IDs and state,
+not the command, output, input or stop authority.
 
 Fresh Eval previously held its tool callback until the child exited, with no
 deadline or model control. It now shares managed admission, polling, stop and
@@ -138,7 +140,7 @@ representation, Fork still excludes execution history, and transfer does not
 copy or rewrite it. Historical sessions are not proactively transformed.
 
 `niwa-execution-spool.el` owns physical selection and asynchronous,
-operation-lifetime logical views behind stable artifact addresses. Read,
+operation-lifetime logical views behind stable session output addresses. Read,
 Grep, Glob and Full output share that seam rather than individual gzip
 fallbacks. Views use logical names, bounded inflation, raw preference during
 coexistence, and disposal on settlement or cancellation. No persistent
@@ -171,6 +173,11 @@ on elapsed time or on whether a view happened to be open. Distinct executions
 of the same command remain independently navigable.
 
 ## Decision history
+
+- **Separate live status from retained output (2026-12-16).** A completed
+  log outlives the managed record, and a saved PDF never had one. Keep
+  inspection separate from polling and address evidence by session and
+  handle rather than requiring an active execution ID.
 
 - **An unsent draft no longer holds the wake (2026-12-14).** The completion
   wake, which also carries agent results, Monitor events and due wake-ups,

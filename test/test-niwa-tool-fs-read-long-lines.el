@@ -70,13 +70,13 @@
             (with-temp-file path (insert "heading\n" line "\nlast\n")))
           (niwa-tool-fs--register)
           (should (= 7849 (length line)))
-          (dolist (address (list file "artifact://executions/escaped%20log.log" "sessions://s/history/root"))
+          (dolist (address (list file "sessions://s/executions/output/executions/escaped%20log.log" "sessions://s/history/root"))
             (let* ((grep (test-niwa-read-long-lines--call
                           "Grep" (list :path address :pattern "DECISIVE"
                                        :output_mode "content")))
                    ;; History adds a role heading. Discover the line from the
                    ;; same projection the caller searches, not raw Org offsets.
-                   (line-number (if (string-prefix-p "sessions://" address) 3 2))
+                   (line-number (if (equal address "sessions://s/history/root") 3 2))
                    (args (list :file_path address :offset line-number :limit 1))
                    (reconstructed "") (pages 0))
               (should-not (string-prefix-p "Error:" grep))

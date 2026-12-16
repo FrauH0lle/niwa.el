@@ -2415,10 +2415,12 @@ assistant turn."
     ((or "Read" "Grep" "Glob")
      (let ((path (plist-get args (if (equal name "Read") :file_path :path)))
            (case-fold-search t))
-       (when (and (stringp path) (string-match-p "\\`\\(?:workspace\\|sessions\\|history\\)://" path))
+       (when (and (stringp path) (string-match-p "\\`\\(?:workspace\\|sessions\\|history\\|artifact\\)://" path))
          (let ((target (url-unhex-string path)))
            (or (string-match-p (rx bos "workspace://" (or "requests" "connections" "inbox" "outbox") (or "/" eos))
                                target)
+               (string-prefix-p "artifact://" target t)
+               (string-match-p "\\`sessions://[^/]+/executions/output\\(?:/\\|\\'\\)" target)
                (and (not (equal name "Glob"))
                     (or (string-prefix-p "history://" target t)
                         (string-match-p "\\`\\(?:sessions://[^/]+/\\|workspace://\\)history\\(?:/\\|\\'\\)"

@@ -596,7 +596,7 @@
             (plist-put (gethash 1 guests) :last-execution-result-fetch nil)
             (niwa-collaboration--handle-execution-result-get
              room 1 '(:reqId 5 :owner "/root/child" :executionId "exec-1"
-                     :outputPath "artifact://unrelated"))
+                     :outputPath "sessions://owner/executions/output/unrelated"))
             (should (equal "missing" (plist-get (cdar sent) :source)))
             (should (plist-get (cdar sent) :error))))
       (when (buffer-live-p parent) (kill-buffer parent))
@@ -705,7 +705,7 @@
             (plist-put (gethash 1 guests) :last-execution-result-fetch nil)
             (niwa-collaboration--handle-execution-result-get
              room 1 '(:reqId 3 :owner "/root/other" :executionId "exec-child"
-                     :outputPath "artifact://forged"))
+                     :outputPath "sessions://owner/executions/output/forged"))
             (should (equal "missing" (plist-get sent :source)))
             (should (plist-get sent :error))
             ;; The breadcrumb still authorizes a read, but missing source
@@ -764,7 +764,7 @@
                                     :render-data
                                     (list :execution-id id :state 'completed
                                           :outcome 'failure :status 'error
-                                          :output-path "artifact://executions/unavailable.log"
+                                          :output-path "sessions://owner/executions/output/executions/unavailable.log"
                                           :execution-output output)))
                              (niwa--format-hook-audit-record
                               (list :type 'execution-completion

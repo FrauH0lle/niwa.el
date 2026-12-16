@@ -388,7 +388,7 @@
                                (niwa-transcript-project-evidence (list (cons (point-min) (point-max))))))))))
 
 (niwa-deftest niwa-history-session-private-tools
-  (:doc "Delegation calls and replies are private, unlike authored examples and ordinary calls")
+  (:doc "Private lookups and replies are owner-only, unlike authored examples and ordinary calls")
   (let* ((root (make-temp-file "niwa-history-tools-" t))
          (workspace (test-niwa-session-persistence--make-workspace root))
          (source (test-niwa-history-search--source workspace "source" ""))
@@ -402,6 +402,20 @@
             (goto-char (point-max))
             (setq id (niwa-request-exchange-id (niwa-request-begin session)))
             (insert "Discuss Delegate and workspace://requests/example.\n\n")
+            (insert "Discuss artifact://example and sessions://current/executions/output/.\n\n")
+            (test-niwa-history-session--tool "Bash" '(:command "echo artifact://example") "Bash evidence")
+            (test-niwa-history-session--tool "Read" '(:file_path "sessions://current/executions/") "Execution status")
+            (dolist (path (list (format "sessions://%s/executions/output/secret.log" sid)
+                                "sessions://current/executions/%6futput/" "artifact://secret.log" "artifact://"))
+              (test-niwa-history-session--tool "Read" (list :file_path path) "Output bytes")
+              (test-niwa-history-session--tool "Glob" (list :path path :pattern "*") "Output list")
+              (test-niwa-history-session--tool "Grep" (list :path path :pattern ".") "Output match"))
+            (test-niwa-history-session--tool
+             "Eval" '(:expression "(inspect)") "Output bridge"
+             '(:kind eval :calls ((:tool "Read" :args (:file_path "sessions://current/executions/output")))))
+            (test-niwa-history-session--tool
+             "ToolCall" '(:expression "(inspect)") "Output bridge"
+             '(:kind ptc :calls ((:tool "Grep" :args (:path "artifact://secret.log")))))
             (test-niwa-history-session--tool "Delegate" '(:action "start" :assignment "Private brief") "Private route")
             (test-niwa-history-session--tool "Delegate" '(:action "report" :summary "Private answer") "Private state")
             (test-niwa-history-session--tool "Read" '(:file_path "workspace://requests/r-123") "Private reply")
@@ -444,6 +458,11 @@
                                   (test-niwa-history-session--call t "Grep" :path link :pattern "." :output_mode "content")
                                   (niwa-history-search-read-evidence caller sid id)))
                 (should (string-search "Discuss Delegate and workspace://requests/example." text))
+                (should (string-search "Discuss artifact://example and sessions://current/executions/output/." text))
+                (should (string-search "Bash evidence" text))
+                (should (string-search "Execution status" text))
+                (should (= (if (eq session caller) 14 0) (test-niwa-history-session--count "Output " text)))
+                (should (eq (eq session caller) (and (string-search "secret.log" text) t)))
                 (should (string-search "Public result" text))
                 (should (string-search "Ordinary Eval" text))
                 (should-not (string-search "Hidden child preview" text))

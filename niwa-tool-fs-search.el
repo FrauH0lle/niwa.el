@@ -43,8 +43,8 @@
 (defvar niwa-tool-fs-search--teardown nil
   "Optional cleanup for copied virtual documents if the helper is torn down.")
 
-(defvar niwa-tool-fs-search--local-snapshot nil
-  "Non-nil when the helper searches an authorized client-local copy.")
+(defvar niwa-tool-fs-search--snapshot-owner nil
+  "Original caller when the helper searches an authorized client-local copy.")
 
 (defun niwa-tool-fs-search--documents (callback args descriptor operation)
   "Search validated virtual documents from DESCRIPTOR with OPERATION.
@@ -61,7 +61,7 @@ caller's access before delivery.  A failed check withholds the snapshot."
          (cleanup (lambda () (ignore-errors (delete-directory directory t)))))
     (condition-case err
         (let ((default-directory (file-name-as-directory directory))
-              (niwa-tool-fs-search--local-snapshot t)
+              (niwa-tool-fs-search--snapshot-owner (niwa-current-origin))
               (niwa-tool-fs-search--resource-dispatching t)
               (niwa-tool-fs-search--resource-address address)
               (niwa-tool-fs-search--teardown cleanup)
@@ -675,12 +675,13 @@ downstream callback errors."
           (niwa-execution-start-helper
            (if address #'finish callback) name command read-paths nil
            ;; A local copy changes the helper target, not the caller's policy.
-           :session (unless niwa-tool-fs-search--local-snapshot session)
+           :session session
            :client-local (and address
-                              (or (string-prefix-p "niwa://docs/" address)
+                              (or (stringp niwa-tool-fs-search--snapshot-owner)
+                                  (string-prefix-p "niwa://docs/" address)
                                   (and (string-prefix-p "skill://" address)
                                        (not (file-remote-p (car read-paths))))))
-           :owner (niwa-current-origin)
+           :owner (or niwa-tool-fs-search--snapshot-owner (niwa-current-origin))
            :teardown-callback niwa-tool-fs-search--teardown
            :timeout niwa-tool-fs-search-timeout)
         (error
