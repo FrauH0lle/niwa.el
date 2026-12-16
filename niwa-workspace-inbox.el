@@ -267,6 +267,13 @@ only after one local store write.  FN must not yield or perform effects."
                      (string-join (delq nil (list (or (plist-get receipt :kind) "Event")
                                                  (plist-get receipt :author_login))) " · "))))
 
+(defun niwa-workspace-inbox-visible-p (thread id chat-id)
+  "Whether session ID may inspect THREAD in the workspace with CHAT-ID."
+  (and thread (stringp id)
+       (or (equal id chat-id)
+           (equal id (plist-get (plist-get thread :owner) :session))
+           (assoc id (niwa-workspace-inbox--subscriptions thread)))))
+
 (defun niwa-workspace-inbox-lookup (session connection target)
   "Return SESSION's read-only summary for CONNECTION and TARGET.
 TARGET is a single-key plist with :event_id or :thread_id.
@@ -276,25 +283,25 @@ Return nil for an unknown or out-of-scope target."
          (event-id (plist-get target :event_id))
          (thread (if event-id (niwa-workspace-inbox--event-thread store connection event-id)
                    (niwa-workspace-inbox--thread-in store connection (plist-get target :thread_id))))
-         (owner (plist-get thread :owner))
-         (responsible (plist-get owner :session))
-         (subscribers (niwa-workspace-inbox--observers thread))
-         (key (plist-get thread :thread-id))
          (id (niwa-session-session-id session)))
-    (when (and thread (stringp id)
-               (or (equal id (niwa-coordination-workspace-chat-id workspace))
-                   (equal id responsible) (member id subscribers)))
-      (let ((route (list :connection connection :thread_id (and (stringp key) key)
-                         :binding (when responsible
-                                    (list :session_id responsible :generation (plist-get thread :epoch)))
-                         :subscribers (vconcat subscribers))))
-        (if event-id
-            (append route (niwa-workspace-inbox--lookup-event (niwa-workspace-inbox--event-in thread event-id)))
-          (let* ((events (reverse (plist-get thread :events)))
-                 (more (nthcdr 50 events)))
-            (append route (list :events (vconcat (mapcar #'niwa-workspace-inbox--lookup-summary
-                                                        (if more (take 50 events) events)))
-                                :more (if more t :false)))))))))
+    (when (and thread (niwa-workspace-inbox-visible-p thread id (niwa-coordination-workspace-chat-id workspace)))
+      (niwa-workspace-inbox-summary thread (and event-id (niwa-workspace-inbox--event-in thread event-id))))))
+
+(defun niwa-workspace-inbox-summary (thread &optional event)
+  "Project an authorized THREAD or one EVENT to bounded lookup facts."
+  (let* ((responsible (plist-get (plist-get thread :owner) :session))
+         (key (plist-get thread :thread-id))
+         (route (list :connection (plist-get thread :connection) :thread_id (and (stringp key) key)
+                      :binding (when responsible
+                                 (list :session_id responsible :generation (plist-get thread :epoch)))
+                      :subscribers (vconcat (niwa-workspace-inbox--observers thread)))))
+    (if event
+        (append route (niwa-workspace-inbox--lookup-event event))
+      (let* ((events (reverse (plist-get thread :events)))
+             (more (nthcdr 50 events)))
+        (append route (list :events (vconcat (mapcar #'niwa-workspace-inbox--lookup-summary
+                                                    (if more (take 50 events) events)))
+                            :more (if more t :false)))))))
 
 (defun niwa-workspace-inbox-find-receipt-for-recipient (workspace connection event-id recipient-id)
   "Find CONNECTION's claimed EVENT-ID addressed to RECIPIENT-ID in WORKSPACE."

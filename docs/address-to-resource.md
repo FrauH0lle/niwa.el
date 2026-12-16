@@ -23,6 +23,10 @@ resource URI.
 | --- | --- |:---:|:---:|:---:|:---:|
 | Current workspace | `workspace://` | yes | no | no | no |
 | Git worktrees | `workspace://worktrees/` | yes | no | list | no |
+| Connections | `workspace://connections/`, `workspace://connections/NAME` | yes | names | metadata | no |
+| Stored Inbox | `workspace://inbox/`, `workspace://inbox/NAME/` | yes | names | summaries | no |
+| Events | `workspace://inbox/NAME/events/`, `workspace://inbox/NAME/events/ID` | yes | IDs | stored text | no |
+| Threads | `workspace://inbox/NAME/threads/`, `workspace://inbox/NAME/threads/ID` | yes | IDs | stored text | no |
 | Session roster | `sessions://` | yes | IDs | summaries | no |
 | Session metadata | `sessions://current`, `sessions://SID` | yes | no | no | no |
 | Working files | `workspace://work/[PATH]`, `sessions://SID/work/[PATH]`, `sessions://SID/plans/[PATH]` | yes | yes | yes | yes |
@@ -54,6 +58,16 @@ a pending replacement. Otherwise its cwd is recorded only and isolation is
 unknown. Discovery does not probe or accept a replacement to resolve this.
 Use ordinary paths for files. Neither reading nor following a link switches
 checkouts or resumes a session.
+
+Roots with stored Inbox lookup access can inspect accepted connections and
+stored receipts. Workspace chat sees all; other roots see only threads they
+own or subscribe to, their events and the associated connections. Follow
+the returned links: IDs are opaque, encoded as one component and scoped to
+their connection. Threadless events supply `event_ref`, not a thread link.
+Glob matches immediate logical names or IDs; Grep cites the same lines as
+Read and rechecks visibility and content before returning results. Neither
+search descends into linked records or contacts a provider. See
+[Inbox lookup](workspace-providers.md#look-up-an-inbox-event-or-thread).
 
 `sessions://` shares the [workspace mail roster](agents.md) and applies the
 caller's Inbox restrictions, including on exact reads. Glob matches session

@@ -22,6 +22,12 @@
 (autoload 'niwa-tool-ui--workspace-roots "niwa-tool-ui")
 (autoload 'niwa-tool-ui-workspace-roster "niwa-tool-ui")
 
+;; `niwa-workspace-inbox-resource'
+(declare-function niwa-workspace-inbox-resource-available-p "niwa-workspace-inbox-resource" (session))
+(autoload 'niwa-workspace-inbox-resource-available-p "niwa-workspace-inbox-resource")
+(declare-function niwa-workspace-inbox-resource-execute "niwa-workspace-inbox-resource" (operation components session))
+(autoload 'niwa-workspace-inbox-resource-execute "niwa-workspace-inbox-resource")
+
 ;; `niwa-worktree'
 (declare-function niwa-worktree-entries "niwa-worktree" (directory))
 (autoload 'niwa-worktree-entries "niwa-worktree")
@@ -278,15 +284,20 @@
      ((and (eq scheme 'sessions) (equal (cadr components) "agents"))
       (niwa-workspace-resource--agents session (car components) operation))
      ((eq scheme 'sessions) (niwa-workspace-resource--sessions session (car components) operation))
+     ((member (car components) '("connections" "inbox"))
+      (niwa-workspace-inbox-resource-execute operation components session))
      (components (niwa-workspace-resource--worktrees session operation))
      (t
       (format (concat "Workspace: %s\nProject root: %s\nExecution target: %s\n"
                       "Live observation: %s\nworkspace://worktrees/ - Git worktrees\n"
                       "workspace://notes/ - Marked-code notes\n"
                       "workspace://work/ - Temporary shared working files and handoffs\n"
-                      "sessions:// - Workspace roots and mail targets")
+                      "sessions:// - Workspace roots and mail targets%s")
               (or (niwa-workspace-name workspace) root) root
-              (niwa-execution-target-label target) (format-time-string "%FT%T%z"))))))
+              (niwa-execution-target-label target) (format-time-string "%FT%T%z")
+              (if (niwa-workspace-inbox-resource-available-p session)
+                  (concat "\nworkspace://connections/ - Accepted connections and capabilities"
+                          "\nworkspace://inbox/ - Stored receipts and threads") ""))))))
 
 (provide 'niwa-workspace-resource)
 ;;; niwa-workspace-resource.el ends here

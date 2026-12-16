@@ -36,6 +36,11 @@ within the operation, without visiting source or initializing conversations.
 Discovery advertises capability without loading note contents or observing the
 store. Note actions, not ApplyPatch, own mutation.
 
+Workspace connection and Inbox resources share the stored lookup audience.
+Search rechecks the caller and visible projection before delayed delivery.
+Capabilities describe the connector, not the caller's authority. Provider
+lookups, routing and reply decisions remain explicit operations.
+
 MCP discovery uses local hub metadata at two levels: configured servers,
 then one connected server's advertised resources. Glob matches names and
 Grep searches those catalog rows. Only an exact Read or an `@mcp` attachment
@@ -157,6 +162,12 @@ All revisions below refine ADR 0104's closed resolver decision.
   Records and bound mentions already carry UUIDs. Derive links from those
   identities, not display numbers or historical text. Inspect a read-only
   snapshot because ordinary store observation can install overlays or write.
+
+- **Stored Inbox discovery (2026-12-16).** Owner configuration and live
+  connector fetches expose more than a receipt search needs. Project accepted
+  source identifiers and stored facts instead. Existing bindings store
+  connection, event and thread IDs, not resource addresses; no persisted
+  locator changes meaning.
 
 - **Workspace handoffs (2026-12-16).** Window focus cannot identify the
   requesting agent's root. Resolve `sessions://current` from the caller and

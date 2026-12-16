@@ -73,6 +73,8 @@
 (declare-function niwa-session-control-fs-call-with-locks "niwa-session-control-fs"
                   (directories function))
 (autoload 'niwa-session-control-fs-call-with-locks "niwa-session-control-fs")
+(declare-function niwa-session-control-fs-prove-absent "niwa-session-control-fs" (path))
+(autoload 'niwa-session-control-fs-prove-absent "niwa-session-control-fs")
 (defvar niwa-session-control-fs--lock-budget)
 (declare-function niwa-session-control-fs-lock-session-run "niwa-session-control-fs"
                   (session operations))
@@ -133,6 +135,38 @@
         (niwa-session-control-fs-call-with-locks
          (list (niwa-coordination--lock-directory workspace))
          (lambda (owner) (niwa-coordination--ensure-initialized workspace owner)))))))
+
+(defun niwa-coordination-snapshot-file (file &optional missing)
+  "Read one current list from FILE, returning MISSING only on proved absence."
+  (let ((remote-file-name-inhibit-cache t) (read-circle nil))
+    (with-temp-buffer
+      (condition-case err
+          (progn
+            (insert-file-contents file)
+            (let ((store (read (current-buffer))))
+              (skip-chars-forward " \t\r\n")
+              (unless (and (eobp) (proper-list-p store)) (error "Invalid workspace store"))
+              store))
+        ;; TRAMP also signals file-missing for inaccessible files.
+        (file-missing (if (niwa-session-control-fs-prove-absent file) missing
+                        (signal (car err) (cdr err))))))))
+
+(defun niwa-coordination-snapshot (workspace)
+  "Read WORKSPACE's coordination plist without creating an initialization marker."
+  (let ((store (niwa-coordination-snapshot-file (niwa-coordination--file workspace) :missing)))
+    (if (eq store :missing)
+        (unless (niwa-session-control-fs-prove-absent (niwa-coordination--initialization-marker workspace))
+          (error "Initialized coordination store is unavailable"))
+      (unless (and store (plistp store)
+                   (cl-loop for (key value . rest) on store by #'cddr
+                            always (and (not (plist-member rest key))
+                                        (pcase key
+                                          (:chat-id (stringp value))
+                                          (:requests (proper-list-p value))
+                                          ((or :tasks :external-tasks)
+                                           (and (proper-list-p value) (seq-every-p #'stringp value)))))))
+        (error "Invalid coordination store"))
+      store)))
 
 (defun niwa-coordination--read (workspace &optional lock)
   "Read WORKSPACE's coordination plist, using LOCK if already held.

@@ -17,6 +17,9 @@ are not filesystem paths.
 |---|---|---|---|---|
 | `workspace://` | Yes | No | No | Current project and execution target |
 | `workspace://worktrees/` | Yes | No | Yes | Git worktrees and visible live roots |
+| `workspace://connections/` and `workspace://connections/NAME` | Yes | Names | Metadata | Accepted connections; capabilities are not grants |
+| `workspace://inbox/` and `workspace://inbox/NAME/` | Yes | Names | Summaries | Visible stored receipts by connection |
+| `workspace://inbox/NAME/events/` or `threads/`, optionally followed by an ID | Yes | IDs | Stored text | No provider fetch or acknowledgement |
 | `sessions://` | Yes | IDs | Summaries | Workspace roots and mail targets |
 | `sessions://current`, `sessions://SID` | Yes | No | No | Coordination metadata, not transcript access |
 | `workspace://work/`, `sessions://SID/work/`, `sessions://SID/plans/` | Yes | Yes | Yes | Shared work, private files and plans |

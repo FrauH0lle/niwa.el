@@ -34,6 +34,10 @@
 (autoload 'niwa-tool-usage-available-p "niwa-tool-usage")
 (autoload 'niwa-tool-usage-links "niwa-tool-usage")
 
+;; `niwa-workspace-inbox-resource'
+(declare-function niwa-workspace-inbox-resource-completions "niwa-workspace-inbox-resource" (session token))
+(autoload 'niwa-workspace-inbox-resource-completions "niwa-workspace-inbox-resource")
+
 (defvar niwa--data-buffer)
 (defvar niwa--session)
 
@@ -371,11 +375,15 @@ History candidates include saved workspace, root and retained conversations."
                     (string-remove-prefix niwa-resource-shared-work-address token)
                     metadata niwa-resource-shared-work-address))
                   (session
-                   (seq-filter (lambda (entry) (string-prefix-p token (car entry)))
-                               (append '(("workspace://worktrees/" . " [Git worktrees]")
-                                         ("workspace://work/" . " [workspace working files]"))
-                                       (when (niwa-session-workspace session)
-                                         '(("workspace://notes/" . " [marked-code notes]"))))))))
+                   (seq-take
+                    (seq-filter (lambda (entry) (string-prefix-p token (car entry)))
+                                (append '(("workspace://worktrees/" . " [Git worktrees]")
+                                          ("workspace://work/" . " [workspace working files]"))
+                                        (when (niwa-session-workspace session)
+                                          '(("workspace://notes/" . " [marked-code notes]")))
+                                        (mapcar (lambda (link) (cons link " [workspace]"))
+                                                (niwa-workspace-inbox-resource-completions session token))))
+                    100))))
                 ('sessions
                  (let ((owner (plist-get metadata :owner))
                        (root (cdr (assq scheme (plist-get metadata :roots)))))

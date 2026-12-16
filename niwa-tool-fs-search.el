@@ -806,7 +806,7 @@ results rewritten in the authored resource domain."
      (cond
       ((and (listp path) (plist-member path :history-workspace))
        (niwa-history-search-start callback args path))
-      ((and (listp path) (memq (plist-get path :scheme) '(mcp info sessions skill))
+      ((and (listp path) (memq (plist-get path :scheme) '(mcp info sessions skill workspace))
             (not (plist-member path :resource-search-documents))
             (not (plist-member path :resource-search-roots))
             (not (stringp (plist-get path :result)))
@@ -824,7 +824,8 @@ results rewritten in the authored resource domain."
                                  (niwa-tool-fs-search--glob-names pattern rows)
                                  niwa-tool-fs-search--glob-max-output-bytes)))))
       ((and (listp path) (plist-member path :resource-search-documents))
-       (when (and (memq (plist-get path :scheme) '(mcp info skill))
+       (when (and (or (memq (plist-get path :scheme) '(mcp info skill))
+                      (string-match-p "\\`workspace://\\(?:connections\\|inbox\\)/" authored))
                   (or (niwa-tool-string-arg args :glob) (niwa-tool-string-arg args :type)))
          (error "Catalogs and Info nodes have no file filters; use Glob for names"))
        (niwa-tool-fs-search--documents callback args path operation))

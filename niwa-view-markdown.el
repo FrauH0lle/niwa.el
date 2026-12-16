@@ -349,7 +349,9 @@ Resolution waits for the click, so a redraw does no note lookup."
   (let ((scope (niwa-diagnostic-scope (current-buffer)))
         (origin (or niwa-view--catalog-origin (current-buffer)))
         (line 1))
-    (when (string-match (concat "\\`\\(niwa://docs/[^:]+\\.md\\|info://[^:/]+/[^:]+\\|workspace://worktrees/\\|workspace://notes/[^:]+\\|sessions://[^:]+\\)"
+    (when (string-match (concat "\\`\\(niwa://docs/[^:]+\\.md\\|info://[^:/]+/[^:]+"
+                                "\\|workspace://\\(?:worktrees/\\|notes/[^:]+\\|inbox/[^:]*\\|connections/[^:]*\\)"
+                                "\\|sessions://[^:]+\\)"
                                 ":\\([1-9][0-9]*\\)\\(?::\\|\\'\\)") address)
       (setq line (string-to-number (match-string 2 address))
             address (match-string 1 address)))
@@ -389,7 +391,9 @@ Resolution waits for the click, so a redraw does no note lookup."
      ((or (member url '("niwa://" "niwa://docs")) (string-prefix-p "niwa://docs/" url)
           (string-prefix-p "info://" url)
           (string-prefix-p "workspace://" url) (string-prefix-p "sessions://" url))
-      (niwa-view--display-catalog url))
+      (if (and niwa-view--catalog-origin (string-prefix-p "workspace://" url))
+          (with-current-buffer niwa-view--catalog-origin (niwa-view--display-catalog url))
+        (niwa-view--display-catalog url)))
      ((and niwa-view--catalog-origin (string-prefix-p "memory://" url))
       (unless (buffer-live-p niwa-view--catalog-origin)
         (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer))

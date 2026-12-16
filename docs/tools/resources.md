@@ -17,6 +17,10 @@ the base prompt's tool-orchestration section.
   without moving editor focus. Use `EmacsDescribe` for symbol queries.
 - `workspace://` - Read for project root and target. Read or Grep
   `workspace://worktrees/` for native paths, HEADs and live session links.
+  Under `workspace://connections/` and `workspace://inbox/`, Read visible
+  records, Glob names or IDs, or Grep stored summaries without file filters.
+  Follow returned event and thread links. Discovery never fetches a provider
+  body or grants permission to reply.
 - `sessions://` - Read the roster, Glob IDs or Grep summaries. Read
   `sessions://current` for your resolved `sessions://SID` handoff link, or
   Read another visible root's link for coordination metadata. Use `session:SID`

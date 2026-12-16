@@ -12,6 +12,7 @@ Use Grep for file contents and Read for a known file.
   `workspace://notes/` or a returned note UUID address, and `niwa://docs/` or its descendants.
   Use `sessions://` to match workspace session IDs, not titles.
   At `sessions://SID/agents/` match paths such as `root/review/*`.
+  Match visible names or IDs under `workspace://connections/` and `workspace://inbox/`.
   At `skill://`, `info://`, `info://MANUAL`, `mcp://` or a selected MCP server,
   match whole names with `*`, `?`
   or bracket classes, ignoring case. Live history and agent results do not support Glob.

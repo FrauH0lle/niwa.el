@@ -236,6 +236,14 @@ draft. The Router cannot supply public reply text.
 
 ### Look up an Inbox event or thread
 
+Read `workspace://connections/` for accepted sources, runtime status and
+known capabilities. The list excludes pending-only and removed connections.
+It shows recognized GitHub repository and GitLab host and project identifiers,
+not settings, credentials or grants. A stopped connector's live capabilities
+are unknown. Read `workspace://inbox/` to find stored receipts, even after a
+connector stops. Follow the connection's `events/` or `threads/` links or
+Grep their summaries. This never acknowledges an event or wakes a session.
+
 Use the **InboxLookup** specialist with the connection name and an event or
 thread ID. The workspace chat can read all its receipts. Other sessions can
 read threads they are responsible for or subscribe to. A thread lookup shows
