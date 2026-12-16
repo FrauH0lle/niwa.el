@@ -313,10 +313,14 @@ filesystem cannot resolve a TRAMP name on another target."
                  (concat "\\`" (regexp-quote marker)
                          "\\([0-9]+\\):\\([0-9]+\\)\\'")
                  line)
-                (setf (niwa-execution-process--child-group-id child)
-                      (string-to-number (match-string 1 line))
-                      (niwa-execution-process--child-group-start-time child)
-                      (match-string 2 line))
+                (progn
+                  (setf (niwa-execution-process--child-group-id child)
+                        (string-to-number (match-string 1 line))
+                        (niwa-execution-process--child-group-start-time child)
+                        (match-string 2 line))
+                  (when (and (niwa-execution-process--child-stop-p child)
+                             (niwa-execution-process--child-force-timer child))
+                    (niwa-execution-process--schedule-stop child 0)))
               (niwa-execution-process--consume-output
                child (substring chunk 0 (1+ newline))))
             (let ((rest (substring chunk (1+ newline))))
@@ -863,6 +867,18 @@ deferred work, so that case deletes immediately rather than leak."
              niwa-execution-process--child-kill-delay
              #'niwa-execution-process--force-kill child)))))
 
+(defun niwa-execution-process--schedule-stop (child delay)
+  "Start CHILD's remote stop outside the filter, after DELAY seconds."
+  (when-let* ((old (niwa-execution-process--child-force-timer child)))
+    (cancel-timer old))
+  ;; A timer held inside TRAMP can still fire after cancellation.
+  (let (timer)
+    (setq timer (niwa-transport-run-at-time
+                 delay (lambda ()
+                         (when (eq timer (niwa-execution-process--child-force-timer child))
+                           (niwa-execution-process--start-stop child)))))
+    (setf (niwa-execution-process--child-force-timer child) timer)))
+
 (defun niwa-execution-process-stop (child reason)
   "Latch REASON and terminate CHILD with TERM then bounded KILL grace."
   (unless (or (niwa-execution-process--child-finished-p child)
@@ -885,14 +901,20 @@ deferred work, so that case deletes immediately rather than leak."
                #'niwa-execution-process--force-kill child)))
        ((and (processp process)
              (memq (process-status process) '(exit signal)))
-        (niwa-execution-process--ended child process))
+        ;; The sentinel may already have queued ordinary exit settlement.
+        (if (and remote (not (niwa-execution-process--child-group-id child)))
+            (niwa-execution-process--mark-unknown
+             child '(error "Remote process-group identity was not received"))
+          (niwa-execution-process--ended child process)))
        ((not (process-live-p process))
         (niwa-execution-process--finish
          child (or (niwa-execution-process--child-exit-code child) -1)))
        (remote
-        (setf (niwa-execution-process--child-force-timer child)
-              (niwa-transport-run-at-time
-               0 #'niwa-execution-process--start-stop child)))
+        ;; Keep the transport alive for the launcher's identity line.  Its
+        ;; arrival advances this deadline; absence still fails closed.
+        (niwa-execution-process--schedule-stop
+         child (if (niwa-execution-process--child-group-id child)
+                   0 niwa-execution-process--child-kill-delay)))
        (t
         (niwa-execution-process--signal child 'TERM)
         (setf (niwa-execution-process--child-force-timer child)

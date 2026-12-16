@@ -746,6 +746,58 @@
 (niwa-deftest niwa-execution-process-stop ()
   ,test
   (test)
+  :doc "Remote cancellation sends one TERM whether the identity arrives first or last"
+  (niwa-test--with-local-shell-tramp '("stop")
+    (dolist (ready '(nil t))
+      (let* ((workdir (concat "/niwamock:stop:" default-directory))
+             (signal (symbol-function 'signal-process))
+             signals result
+             (child (niwa-execution-process-create
+                     :workdir workdir :service t
+                     :terminal-function (lambda (_child value) (setq result value)))))
+        (unwind-protect
+            (cl-letf (((symbol-function 'signal-process)
+                       (lambda (pid sig &optional remote)
+                         (when (equal remote workdir) (push (cons pid sig) signals))
+                         (funcall signal pid sig remote))))
+              (should (niwa-execution-process-start
+                       child :name "niwa-group" :command '("bash" "-c" "read -t 8")
+                       :coding 'utf-8-unix))
+              (if ready
+                  (niwa-test--await 5 "Missing group marker"
+                    (plist-get (niwa-execution-process-status child) :group-id))
+                (should-not (plist-get (niwa-execution-process-status child) :group-id)))
+              (should (niwa-execution-process-stop child 'aborted))
+              (should-not (niwa-execution-process-stop child 'aborted))
+              (niwa-test--await 7 "Remote stop did not settle" result)
+              (should (eq 'aborted (plist-get result :termination)))
+              (should (equal signals (list (cons (- (plist-get result :group-id)) 'TERM)))))
+          (niwa-execution-process-release child)))))
+
+  :doc "A remote stop without a valid marker stays unknown even if the sentinel wins"
+  (niwa-test--with-local-shell-tramp '("stop")
+    (dolist (launcher '(":" "printf '%s123:bad\\n' \"$0\""))
+      (let* ((niwa-execution-process--remote-group-script launcher)
+             (niwa-execution-process--child-kill-delay 0.1)
+             results
+             (child (niwa-execution-process-create
+                     :workdir (concat "/niwamock:stop:" default-directory)
+                     :terminal-function (lambda (_child value) (push value results)))))
+        (unwind-protect
+            (progn
+              (should (niwa-execution-process-start
+                       child :name "niwa-no-group" :command '("true") :coding 'utf-8-unix))
+              (unless (equal launcher ":")
+                (test-niwa-execution-process--wait-for-exit
+                 (niwa-execution-process--child-process child)))
+              (should (niwa-execution-process-stop child 'aborted))
+              (should-not (niwa-execution-process-stop child 'aborted))
+              (niwa-test--await 5 "Missing marker did not settle" results)
+              (should (= 1 (length results)))
+              (should-not (plist-get (car results) :group-id))
+              (should (eq 'unknown (plist-get (car results) :termination))))
+          (niwa-execution-process-release child)))))
+
   :doc "terminates a live child and preserves the latched reason"
   (let* ((root (make-temp-file "niwa-process-stop-" t))
          (spool (file-name-concat root "output"))

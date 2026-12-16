@@ -8,6 +8,11 @@ Remote process-group liveness is decided by one target-side probe that
 ignores zombies, and a stopping execution whose main process exits is
 settled by that probe instead of by waiting out the kill grace.
 
+A stop requested before the launcher reports its group waits at most one
+kill-grace interval for that identity. Receipt schedules the usual first
+probe outside the process filter, replacing the deadline. Missing or
+malformed identity cannot prove settlement, even if the transport exits.
+
 The probe answers with one of three words.  `live`: a non-zombie member
 with the group's id remains and the leader's start-time token matches the
 one captured at launch -- the group may be signalled.  `dead`: no
@@ -44,6 +49,11 @@ group id cannot prove ownership -- a fully-collected group frees its id
 for reuse -- so the conservative reading stands.
 
 ## Decision history
+
+Immediate cancellation of a remote search used to close its transport
+before it could deliver the identity, leaving the session unable to prove
+the group dead. Waiting for the launcher's first line avoids manufacturing
+that uncertainty without relaxing the identity check.
 
 The probe
 replaces the previous pair of round trips (a leader identity check
