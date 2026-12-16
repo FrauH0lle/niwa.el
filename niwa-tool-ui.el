@@ -143,9 +143,9 @@
       (when niwa--current-request
         (niwa-request-push-canceller niwa--current-request cancel)))))
 
-(defun niwa-tool-ui--workspace-roots (workspace)
-  "Return live root sessions in WORKSPACE, including unsaved roots."
-  (cl-loop for buffer in (buffer-list)
+(defun niwa-tool-ui--workspace-roots (workspace &optional limit)
+  "Return live roots in WORKSPACE, optionally inspecting only LIMIT recent buffers."
+  (cl-loop for buffer in (if limit (seq-take (buffer-list) limit) (buffer-list))
            for session = (buffer-local-value 'niwa--session buffer)
            when (and (niwa-session-p session)
                      (eq buffer (niwa-session-root-buffer session))

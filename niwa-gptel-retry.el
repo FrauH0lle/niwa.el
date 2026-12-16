@@ -43,25 +43,21 @@
 (declare-function niwa-agent-conversation-record-activity
                   "niwa-agent-conversation" (invocation item &optional suppress-rerender))
 
-;; `niwa-claude-code-history'
-(declare-function niwa-claude-code-history-unresumable-p "niwa-claude-code-history" (record))
-(autoload 'niwa-claude-code-history-unresumable-p "niwa-claude-code-history")
-
 ;; `niwa-claude-code-fork'
 (declare-function niwa-claude-code-fork-histories
                   "niwa-claude-code-fork" (histories complete &optional session))
 (autoload 'niwa-claude-code-fork-histories "niwa-claude-code-fork")
 
+;; `niwa-claude-code-history'
+(declare-function niwa-claude-code-history-unresumable-p "niwa-claude-code-history" (record))
+(autoload 'niwa-claude-code-history-unresumable-p "niwa-claude-code-history")
+
 ;; `niwa-claude-code-session'
+(declare-function niwa-claude-code-reset-root-delivery "niwa-claude-code-session" (session))
 (declare-function niwa-claude-code-send
                   "niwa-claude-code-session" (&optional model-input model-policy prepared-input))
-(autoload 'niwa-claude-code-send "niwa-claude-code-session")
-(declare-function niwa-claude-code-reset-root-delivery "niwa-claude-code-session" (session))
 (autoload 'niwa-claude-code-reset-root-delivery "niwa-claude-code-session")
-
-;; `niwa-prompt-index'
-(declare-function niwa-prompt-index-reopen "niwa-prompt-index" (request))
-(autoload 'niwa-prompt-index-reopen "niwa-prompt-index")
+(autoload 'niwa-claude-code-send "niwa-claude-code-session")
 
 ;; `niwa-goal'
 (declare-function niwa-goal-capture-request "niwa-goal" (fsm))
@@ -71,10 +67,14 @@
                   "niwa-gptel-stream-bridge" (info))
 (autoload 'niwa-gptel-stream-bridge-discard-batch "niwa-gptel-stream-bridge")
 
+;; `niwa-prompt-index'
+(declare-function niwa-prompt-index-reopen "niwa-prompt-index" (request))
+(autoload 'niwa-prompt-index-reopen "niwa-prompt-index")
+
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-content-start "niwa-session-artifacts" (buffer))
-(autoload 'niwa-session-artifacts-content-start "niwa-session-artifacts")
 (declare-function niwa-session-artifacts-save "niwa-session-artifacts" (session &optional buffer require-commit))
+(autoload 'niwa-session-artifacts-content-start "niwa-session-artifacts")
 (autoload 'niwa-session-artifacts-save "niwa-session-artifacts")
 
 ;; `niwa-view'

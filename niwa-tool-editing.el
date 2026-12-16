@@ -20,7 +20,6 @@
 (require 'niwa-structs)
 (require 'niwa-tool-registry)
 (autoload 'niwa-artifact-backend-call "niwa-artifact-backend")
-(autoload 'niwa-artifact-backend-kind "niwa-artifact-backend")
 (autoload 'niwa-artifact-backend-registered-p "niwa-artifact-backend")
 (autoload 'niwa-shared-editing--json "niwa-shared-editing")
 (autoload 'niwa-shared-editing-create "niwa-shared-editing")
@@ -190,13 +189,9 @@ from the same Read lines, joining output string chunks only for matching.
 A remote HTML artifact's `files' lists its files and `files/PATH' is one
 file's text; searched, they are every text file at or under the path."
   (condition-case err
-      (if-let* ((search)
-                (files (pcase components
-                         (`(,id "files" . ,path) (cons id path))
-                         (`(,id) (unless (memq (niwa-artifact-backend-kind (niwa-tool-editing--workspace) id)
-                                               '(whiteboard document))
-                                   (list id))))))
-          (niwa-tool-editing--search-files (car files) (string-join (cdr files) "/") callback (eq search 'glob))
+      (if (and search (equal (cadr components) "files"))
+          (niwa-tool-editing--search-files (car components) (string-join (cddr components) "/")
+                                           callback (eq search 'glob))
         (let ((args
                (pcase components
                (`(,id "library" . ,rest) (niwa-tool-editing--library-args rest id))
@@ -231,7 +226,9 @@ file's text; searched, they are every text file at or under the path."
                                                (when name (concat (niwa-resource-encode-component name) "/")))))
                             (list :rows (cl-loop for key across (plist-get result :keys)
                                                  collect (list (concat base (niwa-resource-encode-component key)
-                                                                       (when name "/view.png")) key)))))
+                                                                       (cond (name "/view.png")
+                                                                             ((and (equal (cadr components) "library")
+                                                                                   (equal key "sheet.png")) "/"))) key)))))
                          (search (list :documents (plist-get result :documents)))
                          ((plist-get result :text) (list :text (plist-get result :text)))
                          ((equal (plist-get args :action) "files")

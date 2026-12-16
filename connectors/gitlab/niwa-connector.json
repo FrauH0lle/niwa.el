@@ -5,5 +5,7 @@
   "command": ["python3", "-B", "connector/main.py"],
   "settings": "settings.json",
   "provides": ["inbox", "outbox"],
-  "outbox_actions": {"reply": true}
+  "outbox_actions": {
+    "reply": {"effect": "reply", "inputs": {"event_ref": "string", "text": "string", "keep_as_draft": "optional_boolean"}}
+  }
 }

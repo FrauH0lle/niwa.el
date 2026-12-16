@@ -57,18 +57,38 @@
       (map-pairs actions))
      (t (error "Invalid connector inbox_actions")))))
 
+(defun niwa-connector--outbox-inputs-p (effect inputs)
+  "Check the complete INPUTS descriptor against a supported EFFECT."
+  (and (hash-table-p inputs)
+       (pcase effect
+         ("reply"
+          (let ((text (gethash "text" inputs)) (draft (gethash "keep_as_draft" inputs :absent)))
+            (and (equal (gethash "event_ref" inputs) "string")
+                 (or (equal text "string") (and (integerp text) (> text 0)))
+                 (if (eq draft :absent) (= 2 (hash-table-count inputs))
+                   (and (= 3 (hash-table-count inputs)) (equal draft "optional_boolean"))))))
+         ("pull_request"
+          (and (cl-every (lambda (key) (equal (gethash key inputs) "string")) '("thread_id" "title" "body" "tests"))
+               (pcase (hash-table-count inputs)
+                 (5 (equal (gethash "branch" inputs) "string"))
+                 (6 (and (equal (gethash "branch" inputs) "one_of")
+                         (equal (gethash "update_of" inputs) "one_of")))))))))
+
 (defun niwa-connector--outbox-contract (manifest provides)
-  "Validate MANIFEST's operation limits against PROVIDES."
-  (let ((actions (gethash "outbox_actions" manifest :absent)))
-    (cond
-     ((eq actions :absent) nil)
-     ((and (member "outbox" provides) (hash-table-p actions)
-           (cl-loop for key being the hash-keys of actions using (hash-values value)
-                    always (pcase key
-                             ("reply" (or (eq value t) (and (integerp value) (> value 0))))
-                             ("pull_request" (member value '("create" "create_and_update"))))))
-      (map-pairs actions))
-     (t (error "Invalid connector outbox_actions")))))
+  "Validate MANIFEST's named operations against PROVIDES and known effects."
+  (let ((actions (gethash "outbox_actions" manifest :absent)) effects)
+    (unless (eq actions :absent)
+      (unless (and (member "outbox" provides) (hash-table-p actions))
+        (error "Invalid connector outbox_actions"))
+      ;; Durable sends identify the effect, so it must have one unambiguous contract.
+      (cl-loop for name being the hash-keys of actions using (hash-values action)
+               for effect = (and (hash-table-p action) (gethash "effect" action))
+               unless (and (niwa-connector--name-p name) effect (= 2 (hash-table-count action))
+                           (not (member effect effects))
+                           (niwa-connector--outbox-inputs-p effect (gethash "inputs" action)))
+               do (error "Invalid connector outbox_actions")
+               do (push effect effects)
+               collect (cons name action)))))
 
 (defun niwa-connector-read-package (root)
   "Read and validate the connector manifest at ROOT, without executing it."
@@ -289,25 +309,46 @@ With REGISTRATION, instead serialize first reference creation and removal."
   (when-let* ((package (niwa-connector--connection-package workspace connection)))
     (niwa-connector-package-inbox-actions package)))
 
-(defun niwa-connector-check-outbox (workspace connection operation value)
-  "Check authorized OPERATION and VALUE on WORKSPACE's CONNECTION locally."
-  (let* ((package (niwa-connector--connection-package workspace connection))
-         (reason (niwa-connector--outbox-refusal package operation value)))
-    (when reason (user-error "Outbox: %s" reason))))
+(defun niwa-connector-outbox-action (workspace connection operation)
+  "Resolve OPERATION on WORKSPACE's CONNECTION without starting a connector."
+  (or (when-let* ((package (niwa-connector--connection-package workspace connection)))
+        (cdr (assoc operation (niwa-connector-package-outbox-actions package))))
+      (user-error "Outbox: operation or input unsupported.  Ask the owner to check the installed connector and update it if needed (M-x niwa-connector-update)")))
 
-(defun niwa-connector--outbox-refusal (package operation value)
-  "Return a reason if PACKAGE disallows OPERATION on text or publication VALUE."
-  (let ((limit (and package (cdr (assoc operation (niwa-connector-package-outbox-actions package))))))
-    (cond
-     ((and limit (equal operation "reply") (stringp value))
-      (when (and (integerp limit) (> (length value) limit))
-        (format "Shorten the reply to at most %d characters" limit)))
-     ((and limit (equal operation "pull_request") (or (not value) (equal limit "create_and_update"))) nil)
-     (t "operation or input unsupported. Ask the owner to check whether the installed connector supports this operation and update it if needed (M-x niwa-connector-update)"))))
+(defun niwa-connector--supports-value-p (action value)
+  "Check the staged text or publication update VALUE against ACTION."
+  (let ((inputs (gethash "inputs" action)))
+    (pcase (gethash "effect" action)
+      ("reply" (let ((limit (gethash "text" inputs)))
+                 (and (stringp value) (or (not (integerp limit)) (<= (length value) limit)))))
+      ("pull_request" (or (not value) (gethash "update_of" inputs))))))
+
+(defun niwa-connector-check-outbox (action args)
+  "Check authorized ARGS exactly against the declared ACTION."
+  (let ((inputs (gethash "inputs" action)) seen)
+    ;; gptel supplies nil for omitted optional arguments.
+    (cl-loop for (key value) on args by #'cddr
+             do (when (or (memq key seen) (not (keywordp key))
+                          (and value (not (memq key '(:operation :connection)))
+                               (not (gethash (substring (symbol-name key) 1) inputs))))
+                  (user-error "Outbox: unexpected or duplicate input %s" key))
+             do (push key seen))
+    (cl-loop for field being the hash-keys of inputs using (hash-values type)
+             for value = (plist-get args (intern (concat ":" field)))
+             unless (if (equal type "optional_boolean") (memq value '(nil t :false :json-false))
+                      (or (and (equal type "one_of") (null value))
+                          (and (stringp value) (not (string-blank-p value)))))
+             do (user-error "Outbox: missing or invalid %s" field))
+    (if (equal (gethash "effect" action) "reply")
+        (unless (niwa-connector--supports-value-p action (plist-get args :text))
+          (user-error "Outbox: Shorten the reply to at most %d characters" (gethash "text" inputs)))
+      (unless (xor (plist-get args :branch) (plist-get args :update_of))
+        (user-error "Outbox: supply branch or update_of, not both")))))
 
 (cl-defmethod niwa-workspace-adapter-supports-p ((adapter niwa-connector--instance) operation value)
   "Recheck OPERATION and VALUE against ADAPTER's running package."
-  (not (niwa-connector--outbox-refusal (niwa-connector--instance-package adapter) operation value)))
+  (cl-loop for (_ . action) in (niwa-connector-package-outbox-actions (niwa-connector--instance-package adapter))
+           thereis (and (equal operation (gethash "effect" action)) (niwa-connector--supports-value-p action value))))
 
 (defun niwa-connector--log (instance format-string &rest args)
   "Append FORMAT-STRING with ARGS to INSTANCE's stderr log."

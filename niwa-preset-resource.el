@@ -11,12 +11,21 @@
 (require 'niwa-resource)
 (require 'niwa-tool-registry)
 
+;; `niwa-agents'
 (declare-function niwa-agents-specs "niwa-agents" (&optional buffer))
+
+;; `niwa-coordination'
 (declare-function niwa-coordination-delegate-denial "niwa-coordination" (session))
-(declare-function niwa-workspace-schedule-default-preset "niwa-workspace-schedule" ())
+
+;; `niwa-system'
 (defvar niwa-context-components)
 (defvar niwa-system-retained-components)
+
+;; `niwa-tools'
 (autoload 'niwa-tools-resource-scope "niwa-tools")
+
+;; `niwa-workspace-schedule'
+(declare-function niwa-workspace-schedule-default-preset "niwa-workspace-schedule" ())
 
 (defun niwa-preset-resource-entries ()
   "Return canonical (ADDRESS NAME) rows for registered presets."

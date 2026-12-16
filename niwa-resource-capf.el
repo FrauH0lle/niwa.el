@@ -88,7 +88,7 @@ name without treating an encoded slash as a path separator."
   "Return visible immediate entries in DIRECTORY, or nil on failure."
   (condition-case nil
       (when (file-directory-p directory)
-        (directory-files directory t "\\`[^.]"))
+        (directory-files directory t "\\`[^.]" nil 100))
     (error nil)))
 
 (defun niwa-resource-capf--address (prefix components)
@@ -405,8 +405,8 @@ HISTORY is a session transcript prefix when completing conversations."
       (let* ((scheme (intern (match-string 1 token)))
              (tail (match-string 2 token))
              (metadata (niwa-resource-completion-metadata
-                        (list :session session :buffer (or (bound-and-true-p niwa--data-buffer)
-                                                           (current-buffer)))
+                        (list :session session :tail tail
+                              :buffer (or (bound-and-true-p niwa--data-buffer) (current-buffer)))
                         scheme)))
         (setq entries
               (pcase scheme

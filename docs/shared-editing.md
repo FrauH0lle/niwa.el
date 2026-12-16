@@ -485,9 +485,11 @@ for a session workspace even before its first item.
 
 Glob matches library names in `library/` and item IDs in a named library.
 Grep searches the same listing Read shows. Follow its encoded links for
-previews; use the plain `LIBRARY/ITEM-ID` for insertion. A library named
-`sheet.png` appears in the combined listing only, since that address shows
-the combined sheet. An imported ID that cannot form one address component
+previews; use the plain `LIBRARY/ITEM-ID` for insertion. For a library named
+`sheet.png`, follow `artifact://ID/library/sheet.png/` for its listing.
+`artifact://ID/library/sheet.png` is the combined sheet, and
+`artifact://ID/library/sheet.png/sheet.png` is that library's sheet.
+An imported ID that cannot form one address component
 has no preview link. Reading these views never inserts anything.
 
 Glob matches version numbers and discussion IDs, not contribution IDs. Grep

@@ -14,10 +14,6 @@
 (declare-function niwa-artifact-backend-kind "niwa-artifact-backend" (workspace id))
 (autoload 'niwa-artifact-backend-kind "niwa-artifact-backend")
 
-;; `niwa-tool-editing'
-(declare-function niwa-tool-editing-view "niwa-tool-editing" (components callback &optional search))
-(autoload 'niwa-tool-editing-view "niwa-tool-editing")
-
 ;; `niwa-collaboration'
 (declare-function niwa-browser-open-item
                   "niwa-collaboration" (data-buffer id &optional route))
@@ -69,14 +65,19 @@
 ;; `niwa-session-publication'
 (declare-function niwa-session-publication-logical-path-p
                   "niwa-session-publication" (path))
-(autoload 'niwa-session-publication-logical-path-p
-  "niwa-session-publication")
 (declare-function niwa-session-publication-uncommitted-artifact
                   "niwa-session-publication" (session logical))
+(autoload 'niwa-session-publication-logical-path-p
+  "niwa-session-publication")
 (autoload 'niwa-session-publication-uncommitted-artifact
   "niwa-session-publication")
 
+;; `niwa-tool-editing'
+(declare-function niwa-tool-editing-view "niwa-tool-editing" (components callback &optional search))
+(autoload 'niwa-tool-editing-view "niwa-tool-editing")
+
 ;; `niwa-utilities'
+(autoload 'niwa-diagnostic-format "niwa-utilities")
 (autoload 'niwa-diagnostic-scope "niwa-utilities")
 (autoload 'niwa-diagnostic-user-error "niwa-utilities")
 
@@ -360,7 +361,7 @@ Resolution waits for the click, so a redraw does no note lookup."
   "Show discovery ADDRESS or a Grep citation without visiting a backing file."
   (let ((scope (niwa-diagnostic-scope (current-buffer)))
         (origin (or niwa-view--catalog-origin (bound-and-true-p niwa--data-buffer) (current-buffer)))
-        (line 1))
+        (line 1) preview)
     (when (string-match (concat "\\`\\(niwa://docs/[^:]+\\.md\\|info://[^:/]+/[^:]+"
                                 "\\|niwa://models/[^:/]+/[^:/]+"
                                 "\\|niwa://presets/"
@@ -372,9 +373,17 @@ Resolution waits for the click, so a redraw does no note lookup."
             address (match-string 1 address)))
     (unless (buffer-live-p origin)
       (niwa-diagnostic-user-error scope "The originating conversation is closed"))
-    (cl-labels ((show (text canonical)
-                  (with-current-buffer (generate-new-buffer (format "*%s*" address))
-                    (insert text)
+    (cl-labels ((open-preview ()
+                  (setq preview (generate-new-buffer (format "*%s*" address)))
+                  (with-current-buffer preview
+                    (insert "Loading...\n")
+                    (goto-char (point-min))
+                    (special-mode)
+                    (setq-local niwa-view--catalog-origin origin)
+                    (set-buffer-modified-p nil))
+                  (display-buffer preview '(nil (inhibit-same-window . t))))
+                (decorate (canonical)
+                  (save-excursion
                     ;; Transcript prose does not prove a historical link's owner.
                     (cond
                      ((string-match-p "\\`sessions://[^/]+/\\(?:history/turns\\|attachments\\)/" canonical)
@@ -389,18 +398,24 @@ Resolution waits for the click, so a redraw does no note lookup."
                                     "^artifact://[a-zA-Z0-9_-]+\\|artifact://[a-zA-Z0-9_-]+/files$")
                                    ((string-match-p "\\`artifact://[^/]+/files\\'" canonical) "^artifact://[^\t\n]+")
                                    (t niwa-view--resource-address-regexp))))
-                        (niwa-view--linkify-resource-addresses-in-range (point-min) (point-max)))))
-                    (goto-char (point-min))
-                    (forward-line (1- line))
-                    (special-mode)
-                    (setq-local niwa-view--catalog-origin origin)
-                    (set-buffer-modified-p nil)
-                    (display-buffer (current-buffer) '(nil (inhibit-same-window . t))))))
+                        (niwa-view--linkify-resource-addresses-in-range (point-min) (point-max)))))))
+                (show (text &optional canonical)
+                  (when (buffer-live-p preview)
+                    (with-current-buffer preview
+                      (let ((inhibit-read-only t))
+                        (erase-buffer)
+                        (insert text)
+                        (when canonical (decorate canonical))
+                        (goto-char (point-min))
+                        (when canonical (forward-line (1- line)))
+                        (set-buffer-modified-p nil)))))
+                (failed (reason) (show (niwa-diagnostic-format scope "%s" reason))))
       (condition-case err
           (with-current-buffer origin
             (niwa-resource-execute
              (niwa-resource-prepare 'read address (list :session niwa--session :buffer origin))
              (lambda (target canonical)
+               (open-preview)
                (cond
                 ((stringp target) (show (with-temp-buffer (insert-file-contents target) (buffer-string)) canonical))
                 ((plist-get target :shared-view)
@@ -408,22 +423,24 @@ Resolution waits for the click, so a redraw does no note lookup."
                   (plist-get target :shared-view)
                   (lambda (view)
                     (if-let* ((text (plist-get view :text))) (show text canonical)
-                      (niwa-diagnostic-message scope "%s" (plist-get view :error))))))
+                      (failed (or (plist-get view :error) "No text preview available"))))))
                 ((plist-get target :history-caller)
                  (niwa-history-search-start
                   (lambda (result)
                     (if (eq (plist-get result :status) 'error)
-                        (niwa-diagnostic-message scope "%s" (plist-get result :result))
+                        (failed (plist-get result :result))
                       (show (plist-get result :result) canonical))) nil target))
                 (t (show (plist-get target :result) canonical))))))
-        (error (niwa-diagnostic-user-error scope "%s" (error-message-string err)))))))
+        (error (failed (error-message-string err))
+               (niwa-diagnostic-user-error scope "%s" (error-message-string err)))))))
 
 (defun niwa-view--open-url-action (button)
   "Open BUTTON's URL with `browse-url', or its resource address."
   (when-let* ((url (button-get button 'niwa-view-url)))
     (cond
      ((string-prefix-p "artifact://" url)
-      (unless (buffer-live-p niwa-view--catalog-origin) (user-error "Artifact catalog origin is closed"))
+      (unless (buffer-live-p niwa-view--catalog-origin)
+        (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Artifact catalog origin is closed"))
       (with-current-buffer niwa-view--catalog-origin (niwa-view--visit-resource url)))
      ((and (not niwa-view--catalog-origin)
            (string-match-p "\\`workspace://notes/[^:/]+\\'" url))
@@ -437,7 +454,8 @@ Resolution waits for the click, so a redraw does no note lookup."
      ((and (niwa-resource-output-p url) (not (string-suffix-p "/" url))
            (not (string-match-p ":[1-9][0-9]*\\(?::\\|\\'\\)" url)))
       (let ((origin (or niwa-view--catalog-origin (current-buffer))))
-        (unless (buffer-live-p origin) (user-error "Output origin is no longer available"))
+        (unless (buffer-live-p origin)
+          (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Output origin is no longer available"))
         (with-current-buffer origin (niwa-view--visit-resource url))))
      ((or (member url '("niwa://" "niwa://docs" "niwa://models" "niwa://presets"))
           (string-prefix-p "niwa://presets/" url)

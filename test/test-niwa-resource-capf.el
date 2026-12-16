@@ -7,10 +7,12 @@
 (require 'cl-lib)
 (require 'niwa-structs)
 (require 'niwa-agent-control)
+(require 'niwa-coordination)
 (require 'niwa-resource)
 (require 'niwa-resource-capf)
 (require 'niwa-skills-core)
 (require 'niwa-system)
+(require 'niwa-tool-ui)
 (require 'mcp-hub)
 (require 'niwa-execution-spool-test-support
          (file-name-concat (file-name-directory (or buffer-file-name load-file-name))
@@ -85,9 +87,14 @@
           (with-temp-buffer
             (setq niwa--session session)
             (insert "sessions://current/work/")
-            (let ((candidates
-                   (niwa-resource-capf-test--candidates
-                    (niwa-resource-capf))))
+            (let* ((scanned nil)
+                   (candidates
+                    (cl-letf (((symbol-function 'niwa-agent-control-list-agents)
+                               (lambda (&rest _) (setq scanned t) nil))
+                              ((symbol-function 'niwa-tool-ui-workspace-roster)
+                               (lambda (&rest _) (setq scanned t) nil)))
+                      (niwa-resource-capf-test--candidates (niwa-resource-capf)))))
+              (should-not scanned)
               (should (equal '("sessions://current/work/nested"
                                "sessions://current/work/space%20name.md")
                              candidates))))
@@ -104,7 +111,10 @@
             (should
              (member "sessions://current/work/nested/note.md"
                      (niwa-resource-capf-test--candidates
-                      (niwa-resource-capf)))))
+                      (niwa-resource-capf))))
+            (dotimes (i 100)
+              (with-temp-file (file-name-concat local-root "nested" (number-to-string i))))
+            (should (length= (niwa-resource-capf-test--candidates (niwa-resource-capf)) 100)))
           (with-temp-buffer
             (setq niwa--session session)
             (insert "sessions://here/executions/output/batch/")
@@ -377,7 +387,9 @@
           (with-temp-buffer
             (setq niwa--session session)
             (insert "memory://")
-            (cl-letf (((symbol-function 'file-truename)
+            (cl-letf (((symbol-function 'niwa-coordination-snapshot)
+                       (lambda (&rest _) (ert-fail "Memory completion loaded coordination")))
+                      ((symbol-function 'file-truename)
                        (lambda (path &rest args)
                          (when (file-remote-p path)
                            (error "Remote memory root was canonicalized"))

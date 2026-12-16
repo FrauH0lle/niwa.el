@@ -15,30 +15,24 @@
   (require 'subr-x))
 
 
-;; `files'
-(defvar remote-file-name-inhibit-cache)
-
-;; `niwa-utilities'
-(declare-function niwa-collapse-leading-slashes "niwa-utilities" (path))
-(autoload 'niwa-collapse-leading-slashes "niwa-utilities")
-(declare-function niwa-file-truename "niwa-utilities" (filename))
-(autoload 'niwa-file-truename "niwa-utilities")
-
 ;; `cl-lib'
 (declare-function cl-count-if "cl-lib" (predicate sequence &rest args))
 (declare-function cl-find-if "cl-lib" (predicate sequence &rest args))
 (declare-function cl-remove-if-not "cl-lib" (predicate sequence &rest args))
 
+;; `files'
+(defvar remote-file-name-inhibit-cache)
+
 ;; `mcp'
-(declare-function mcp-hub-get-servers "mcp-hub" ())
 (declare-function mcp-read-resource "mcp" (connection uri))
 (defvar mcp-server-connections)
+
+;; `mcp-hub'
+(declare-function mcp-hub-get-servers "mcp-hub" ())
 
 ;; `niwa-agent-control'
 (declare-function niwa-agent-control-active-activity-p
                   "niwa-agent-control" (activity))
-(declare-function niwa-agent-control-list-agents
-                  "niwa-agent-control" (session &optional path-prefix))
 (declare-function niwa-agent-control-settled-result
                   "niwa-agent-control" (record))
 (declare-function niwa-agent-record-activity
@@ -49,13 +43,14 @@
                   "niwa-agent-control" (record) t)
 (declare-function niwa-agent-record-path
                   "niwa-agent-control" (record) t)
+(declare-function niwa-agent-record-role "niwa-agent-control" (record) t)
 (autoload 'niwa-agent-control-active-activity-p "niwa-agent-control")
-(autoload 'niwa-agent-control-list-agents "niwa-agent-control")
 (autoload 'niwa-agent-control-settled-result "niwa-agent-control")
 (autoload 'niwa-agent-record-activity "niwa-agent-control")
 (autoload 'niwa-agent-record-conversation-buffer "niwa-agent-control")
 (autoload 'niwa-agent-record-conversation-location "niwa-agent-control")
 (autoload 'niwa-agent-record-path "niwa-agent-control")
+(autoload 'niwa-agent-record-role "niwa-agent-control")
 
 ;; `niwa-agent-conversation'
 (declare-function niwa-agent-conversation-project-history
@@ -95,8 +90,10 @@
 (autoload 'niwa-collaboration-discussions-artifact-rows "niwa-collaboration-discussions")
 
 ;; `niwa-coordination'
+(declare-function niwa-coordination-completion-metadata "niwa-coordination" (session))
 (declare-function niwa-coordination-external-task-ids "niwa-coordination" (session))
 (declare-function niwa-coordination-externally-triggered-p "niwa-coordination" (session))
+(autoload 'niwa-coordination-completion-metadata "niwa-coordination")
 (autoload 'niwa-coordination-external-task-ids "niwa-coordination")
 (autoload 'niwa-coordination-externally-triggered-p "niwa-coordination")
 
@@ -129,32 +126,36 @@
 (autoload 'niwa-journal-store-read "niwa-journal-store")
 (autoload 'niwa-journal-store-recall-p "niwa-journal-store")
 
+;; `niwa-model-resource'
+(autoload 'niwa-model-resource-execute "niwa-model-resource")
+
 ;; `niwa-note-resource'
 (declare-function niwa-note-resource-execute "niwa-note-resource" (operation components session))
 (autoload 'niwa-note-resource-execute "niwa-note-resource")
-
-;; `niwa-resource-info'
-(autoload 'niwa-resource-info-result "niwa-resource-info")
-
-(autoload 'niwa-model-resource-execute "niwa-model-resource")
-(autoload 'niwa-preset-resource-execute "niwa-preset-resource")
 
 ;; `niwa-pipeline'
 (declare-function niwa-pipeline-handler-resumable "niwa-pipeline" (function))
 (autoload 'niwa-pipeline-handler-resumable "niwa-pipeline")
 
+;; `niwa-preset-resource'
+(autoload 'niwa-preset-resource-execute "niwa-preset-resource")
+
+;; `niwa-resource-info'
+(autoload 'niwa-resource-info-result "niwa-resource-info")
+
 ;; `niwa-session-artifacts'
-(declare-function niwa-session-artifacts-read-artifact "niwa-session-artifacts"
-                  (session logical &optional committed-only))
-(autoload 'niwa-session-artifacts-read-artifact "niwa-session-artifacts")
 (declare-function niwa-session-artifacts--read-published-artifact "niwa-session-artifacts"
                   (publication logical))
+(declare-function niwa-session-artifacts-read-artifact "niwa-session-artifacts"
+                  (session logical &optional committed-only))
 (autoload 'niwa-session-artifacts--read-published-artifact "niwa-session-artifacts")
-(declare-function niwa-session-persistence-load-sidecar "niwa-session-persistence" (path &optional scope))
-(autoload 'niwa-session-persistence-load-sidecar "niwa-session-persistence")
+(autoload 'niwa-session-artifacts-read-artifact "niwa-session-artifacts")
 
 ;; `niwa-session-codec'
 (autoload 'niwa-session-codec-exchange-id-p "niwa-session-codec")
+
+;; `niwa-session-control-fs'
+(autoload 'niwa-session-control-fs-read-file "niwa-session-control-fs")
 
 ;; `niwa-session-output'
 (autoload 'niwa-session-output-entries "niwa-session-output")
@@ -162,36 +163,37 @@
 (autoload 'niwa-session-output-resolve "niwa-session-output")
 (autoload 'niwa-session-output-with-view "niwa-session-output")
 
+;; `niwa-session-persistence'
+(declare-function niwa-session-persistence-load-sidecar "niwa-session-persistence" (path &optional scope))
+(autoload 'niwa-session-persistence-load-sidecar "niwa-session-persistence")
+
 ;; `niwa-skills-core'
-(declare-function niwa-skill-description "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-active-p "niwa-skills-core" (skill) t)
+(declare-function niwa-skill-description "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-display-name "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-effective-model-invocable-p "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-model-invocable-p "niwa-skills-core" (skill) t)
-(declare-function niwa-skill-path-patterns "niwa-skills-core" (skill) t)
-(declare-function niwa-skill-user-invocable-p "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-name "niwa-skills-core" (skill) t)
+(declare-function niwa-skill-path-patterns "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-source "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-source-dir "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-source-family "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-source-file "niwa-skills-core" (skill) t)
+(declare-function niwa-skill-user-invocable-p "niwa-skills-core" (skill) t)
 (declare-function niwa-skills-ensure-fresh "niwa-skills-core" (buffer session))
 (declare-function niwa-skills-skill-enabled-p "niwa-skills-core" (skill))
 (declare-function niwa-skills-source-key "niwa-skills-core" (source-file))
 (autoload 'niwa-skills-ensure-fresh "niwa-skills-core")
 
-;; `niwa-session-control-fs'
-(autoload 'niwa-session-control-fs-read-file "niwa-session-control-fs")
-
 ;; `niwa-structs'
 (declare-function niwa-agent-path-p "niwa-structs" (path))
 (declare-function niwa-session-agent-registry "niwa-structs" (cl-x) t)
+(declare-function niwa-session-attached-artifacts "niwa-structs" (cl-x) t)
 (declare-function niwa-session-audit-target "niwa-structs" (session))
 (declare-function niwa-session-root-buffer "niwa-structs" (cl-x) t)
 (declare-function niwa-session-save-path "niwa-structs" (cl-x) t)
 (declare-function niwa-session-session-id "niwa-structs" (cl-x) t)
 (declare-function niwa-session-skills "niwa-structs" (cl-x) t)
-(declare-function niwa-session-attached-artifacts "niwa-structs" (cl-x) t)
 (declare-function niwa-session-workspace "niwa-structs" (cl-x) t)
 (declare-function niwa-workspace-root "niwa-structs" (cl-x) t)
 (defvar niwa--session)
@@ -199,35 +201,39 @@
 
 ;; `niwa-system'
 (declare-function niwa-system--memory-roots "niwa-system"
-                  (workspace &optional session))
+                  (workspace &optional session routes))
 (declare-function niwa-system--memory-updated-header "niwa-system" (memory-file))
 (autoload 'niwa-system--memory-roots "niwa-system")
 
+;; `niwa-tool-usage'
+(autoload 'niwa-tool-usage-available-p "niwa-tool-usage")
+
 ;; `niwa-tools'
-(autoload 'niwa-tools-resource-entries "niwa-tools")
 (autoload 'niwa-tools-inspection-allowed-p "niwa-tools")
+(autoload 'niwa-tools-resource-entries "niwa-tools")
 
 ;; `niwa-utilities'
 (declare-function niwa--transcript-org-mode "niwa-utilities" ())
+(declare-function niwa-collapse-leading-slashes "niwa-utilities" (path))
+(declare-function niwa-file-truename "niwa-utilities" (filename))
 (declare-function niwa-library-source-directory "niwa-utilities" (file))
 (autoload 'niwa--transcript-org-mode "niwa-utilities")
+(autoload 'niwa-collapse-leading-slashes "niwa-utilities")
+(autoload 'niwa-file-truename "niwa-utilities")
 (autoload 'niwa-library-source-directory "niwa-utilities")
 
 ;; `niwa-working-note-files'
 (declare-function niwa-working-note-files-listing "niwa-working-note-files" (directory address))
 (autoload 'niwa-working-note-files-listing "niwa-working-note-files")
 
-;; `niwa-tool-usage'
-(autoload 'niwa-tool-usage-available-p "niwa-tool-usage")
-
 ;; `niwa-workspace-resource'
 (declare-function niwa-workspace-resource-completions "niwa-workspace-resource" (session context))
-(autoload 'niwa-workspace-resource-completions "niwa-workspace-resource")
 (declare-function niwa-workspace-resource-execute "niwa-workspace-resource"
                   (operation scheme components session context))
 (declare-function niwa-workspace-resource-plan-owner "niwa-workspace-resource" (session id))
-(autoload 'niwa-workspace-resource-plan-owner "niwa-workspace-resource")
+(autoload 'niwa-workspace-resource-completions "niwa-workspace-resource")
 (autoload 'niwa-workspace-resource-execute "niwa-workspace-resource")
+(autoload 'niwa-workspace-resource-plan-owner "niwa-workspace-resource")
 
 (defconst niwa-resource-supported-schemes
   '(skill memory mcp artifact niwa info workspace sessions tools)
@@ -665,16 +671,16 @@ digest remains the authority a readable key resolves to."
    (when components
      (concat "/" (niwa-resource--canonical-components components)))))
 
-(defun niwa-resource--memory-roots (context session &optional local-only)
+(defun niwa-resource--memory-roots (context session &optional routes)
   "Return curated roots for CONTEXT and SESSION.
-Skip remote journal probes for LOCAL-ONLY completion."
+For completion use known ROUTES and skip remote journal probes."
   (let* ((workspace (niwa-resource--workspace context session))
          (project (and workspace (niwa-workspace-root workspace)))
-         (roots (niwa-system--memory-roots workspace session))
+         (roots (niwa-system--memory-roots workspace session routes))
          (remote-file-name-inhibit-cache t))
     ;; Even a misconfigured broad root must not admit journal files through
     ;; raw traversal, bypassing validation, recall and write restrictions.
-    (when (and roots project (not (and local-only (file-remote-p project))))
+    (when (and roots project (not (and routes (file-remote-p project))))
       (let* ((public (niwa-journal-store-directory project))
              (private (niwa-journal-store-state-directory public))
              (reserved (mapcar (lambda (path) (file-name-as-directory (file-truename path)))
@@ -706,16 +712,20 @@ SCHEME is nil, include roster metadata without resolving skill identities."
                            (and (not (file-remote-p source))
                                 (niwa-skills-skill-enabled-p skill))))
                        (niwa-session-skills session))))
-         (agents (and (memq scheme '(nil sessions history))
-                      session
-                      (niwa-agent-control-list-agents session)))
-         (memory-roots (and (memq scheme '(nil memory))
-                            session
-                            (niwa-resource--workspace context session)
-                            (niwa-resource--memory-roots context session scheme)))
-         (journal-p (and (memq scheme '(nil memory))
-                         (niwa-resource--workspace context session)
-                         (not (niwa-coordination-externally-triggered-p session))))
+         (tail (or (plist-get context :tail) ""))
+         (agents (when (and session
+                            (or (memq scheme '(nil history))
+                                (and (eq scheme 'sessions)
+                                     (string-match-p "\\`[^/]+/\\(?:agents\\|history\\)/" tail))))
+                   (let ((registry (niwa-session-agent-registry session)))
+                     (cons '("/root") (if (eq scheme 'sessions) (seq-take registry 99) registry)))))
+         (memory (and (memq scheme '(nil memory)) (niwa-resource--workspace context session)))
+         (routes (and memory scheme session (niwa-coordination-completion-metadata session)))
+         (memory-roots (and memory session (or (not scheme) routes)
+                            (niwa-resource--memory-roots context session routes)))
+         (journal-p (and memory (if (and scheme session)
+                                    (and routes (not (plist-get routes :allowed)))
+                                  (not (niwa-coordination-externally-triggered-p session)))))
          (shared-items (and (memq scheme '(nil artifact))
                             session
                             (niwa-artifact-backend-catalog
@@ -744,7 +754,9 @@ SCHEME is nil, include roster metadata without resolving skill identities."
           :turns-p (and session (niwa-session-save-path session) t)
           :output-prefix (and session (niwa-resource-output-prefix session))
           :session-addresses
-          (when (eq scheme 'sessions) (niwa-workspace-resource-completions session context))
+          (when (and (eq scheme 'sessions)
+                     (string-match-p "\\`[^/]*\\(?:/\\(?:t[^/]*\\|g[^/]*\\)?\\)?\\'" tail))
+            (niwa-workspace-resource-completions session context))
           :agent-base
           (when-let* (((eq scheme 'sessions)) (id (and session (niwa-session-session-id session))))
             (concat "sessions://" (niwa-resource-encode-component id) "/agents/"))
@@ -768,18 +780,14 @@ SCHEME is nil, include roster metadata without resolving skill identities."
                  skills))
           :agents
           (mapcar
-           (lambda (item)
-             (let* ((path (plist-get item :path))
-                    (record (niwa-resource--agent-record path session)))
-               (list :item item :record record
-                     :history-p
-                     (if (equal path "/root")
-                         (buffer-live-p (niwa-session-root-buffer session))
-                       (and record
-                            (or (buffer-live-p
-                                 (niwa-agent-record-conversation-buffer record))
-                                (niwa-agent-record-conversation-location
-                                 record)))))))
+           (pcase-lambda (`(,path . ,record))
+             (list :item (list :path path :role (if record (niwa-agent-record-role record) "default")
+                               :activity (when record (symbol-name (niwa-agent-record-activity record))))
+                   :record record
+                   :history-p (if record
+                                  (or (buffer-live-p (niwa-agent-record-conversation-buffer record))
+                                      (niwa-agent-record-conversation-location record))
+                                (buffer-live-p (niwa-session-root-buffer session)))))
            agents)
           :memory-roots
           (delq nil
@@ -1052,8 +1060,12 @@ Physical resolution is intentionally not performed here."
                    (list :components parts :dynamic-p (null parts))))
                 ('skill (niwa-resource--parse-skill-tail tail))
                 ('artifact
-                 (list :components (niwa-resource--exact-components tail)
-                       :dynamic-p (string-empty-p tail)))
+                 (let ((parts (niwa-resource--exact-components tail)))
+                   ;; Only this library needs its directory separator to
+                   ;; distinguish the listing from the combined preview.
+                   (when (and directory-p (equal (cdr parts) '("library" "sheet.png")))
+                     (setq parts (append parts '(""))))
+                   (list :components parts :dynamic-p (string-empty-p tail))))
                 ('memory (niwa-resource--parse-memory-tail tail))
                 ('mcp
                  (let ((parts (niwa-resource--exact-components tail t)))
@@ -1317,7 +1329,7 @@ origin's libraries, sheets and item previews."
                    (string-match-p niwa-resource--shared-identity value)))
             (library-p (rest)
               (pcase rest
-                ((or 'nil `(,_) `(,_ "sheet.png") `(,_ ,_ "view.png")) t))))
+                ((or 'nil `(,_) '("sheet.png" "") `(,_ "sheet.png") `(,_ ,_ "view.png")) t))))
     (pcase components
       ('nil t)
       (`(,id) (id-p id))
@@ -1368,7 +1380,7 @@ FILE is relative to the artifact's directory.  Shape does not prove origin."
           (mapconcat #'niwa-resource-encode-component (split-string file "/") "/")))
 
 (defun niwa-resource--artifact-rows (session)
-  "Return (ADDRESS ID DESCRIPTION) rows for SESSION without probing origins."
+  "Return (ADDRESS ID DESCRIPTION KIND) rows for SESSION without probing origins."
   (let* ((workspace (niwa-session-workspace session))
          (print-escape-newlines t)
          (attached (niwa-session-attached-artifacts session)))
@@ -1384,7 +1396,7 @@ FILE is relative to the artifact's directory.  Shape does not prove origin."
                                  ((plist-get row :shared) "shared") (t "not shared"))
                            (if (member id attached) "attached" "not attached")
                            (if (memq kind '(whiteboard document)) "collaborative"
-                             (concat "files: " address "/files")))))))
+                             (concat "files: " address "/files"))) kind))))
 
 (defun niwa-resource--mcp-servers ()
   "Return current MCP server metadata, or signal when mcp.el is absent."
@@ -2011,15 +2023,25 @@ the union index read, which already tolerates missing roots."
                          '(whiteboard document))))
          (niwa-resource--html-discussions (niwa-session-workspace session) components operation
                                           (plist-get data :address)))
-        ((and (null components) (memq operation '(read glob)))
+        ((null components)
          (let ((rows (niwa-resource--artifact-rows session)))
            (cond ((eq operation 'glob) rows)
+                 ((eq operation 'grep)
+                  (let (views metadata)
+                    (pcase-dolist (`(,address ,id ,text ,kind) rows)
+                      (if (memq kind '(whiteboard document))
+                          (push (list id) views)
+                        (push (cons address text) metadata)))
+                    (list :shared-view nil :overviews (nreverse views)
+                          :metadata (niwa-resource--artifact-text metadata))))
                  (rows (mapconcat #'caddr rows "\n"))
                  (t "No artifacts in this workspace."))))
-        ((and components (null (cdr components)) (eq operation 'read)
+        ((and (null (cdr components))
               (not (memq (niwa-artifact-backend-kind (niwa-session-workspace session) (car components))
                          '(whiteboard document))))
-         (caddr (assoc (plist-get data :address) (niwa-resource--artifact-rows session))))
+         (let* ((address (plist-get data :address))
+                (text (caddr (assoc address (niwa-resource--artifact-rows session)))))
+           (if (eq operation 'grep) (niwa-resource--artifact-text (list (cons address text))) text)))
         (t (list :shared-view components))))
       ('mcp
        (let* ((server (car components))
@@ -2287,7 +2309,9 @@ errors before any content or handler is reached."
                            (and (eq operation 'glob)
                                 (or (null components) (equal (cadr components) "files")
                                     (and (equal (cadr components) "library")
-                                         (not (cdddr components)) (not (equal (caddr components) "sheet.png")))
+                                         (or (equal (cddr components) '("sheet.png" ""))
+                                             (and (not (cdddr components))
+                                                  (not (equal (caddr components) "sheet.png")))))
                                     (member (cdr components) '(("elements") ("images") ("versions") ("discussions")))))))
                   (and (eq operation 'grep) (eq scheme 'workspace) (equal components '("worktrees")))
                   (and (eq operation 'grep) (eq scheme 'sessions) (equal (cadr components) "history"))

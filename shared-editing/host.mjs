@@ -175,9 +175,9 @@ async function libraryView(libraries, part, at, ref) {
     const lines = items.length ? [`${items.length} library item${items.length === 1 ? '' : 's'}; insert one with SharedEdit insert and its ref.`,
       `Sheet: ${at}/sheet.png (items 1-${Math.min(SHEET_ITEMS, items.length)})`] : ['No library items.'];
     if (at === root) for (const {name} of libraries) {
-      if (name === 'sheet.png' || !component(name)) continue;
+      if (!component(name)) continue;
       keys.push(name);
-      lines.push(`Library: ${root}/${encode(name)}`);
+      lines.push(`Library: ${root}/${encode(name)}${name === 'sheet.png' ? '/' : ''}`);
     }
     items.forEach(({ref, name, library, elements, size, item}, i) => {
       const linkable = component(library) && component(item.id);
@@ -367,7 +367,8 @@ export async function handle(request) {
   if (action === 'library-view') {
     const result = await libraryView(request.libraries, request.part, request.at, request.item);
     return { result: request.search && result.text
-      ? {documents: [searchDocument(request.at.split('/').length === 4 ? request.at + '/' : request.at, result.text)]} : result };
+      ? {documents: [searchDocument(request.at.split('/').length === 4 || request.at.endsWith('/sheet.png')
+        ? request.at + '/' : request.at, result.text)]} : result };
   }
   check(
     ['create', 'import', 'read', 'view', 'update', 'patch', 'insert', 'image', 'rename', 'background', 'revert', 'restore', 'export', 'discussion-post', 'discussion-reply', 'discussion-resolve', 'discussion-answered'].includes(action),

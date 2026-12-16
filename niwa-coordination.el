@@ -151,9 +151,50 @@
         (file-missing (if (niwa-session-control-fs-prove-absent file) missing
                         (signal (car err) (cdr err))))))))
 
+(defvar niwa-coordination--completion-index (make-hash-table :weakness 'key)
+  "Local route identities observed outside the composer, keyed by workspace.")
+
+(defun niwa-coordination-local-identity (file)
+  "Identify a local FILE revision without its volatile access time."
+  (unless (file-remote-p file)
+    (when-let* ((attrs (file-attributes file)))
+      (cons file (nthcdr 5 attrs)))))
+
+(defun niwa-coordination--index-routes (workspace store identity)
+  "Remember WORKSPACE route IDs from STORE observed at file IDENTITY."
+  (when (and identity (not (equal identity (car (gethash workspace niwa-coordination--completion-index)))))
+    (let ((external (make-hash-table :test #'equal))
+          (requests (make-hash-table :test #'equal)))
+      (dolist (id (plist-get store :external-tasks)) (puthash id t external))
+      (when (niwa-coordination--request-store-p store)
+        (dolist (row (plist-get store :requests))
+          (dolist (id (delete-dups (list (plist-get row :requester-id) (plist-get row :recipient-id))))
+            (push (plist-get row :id) (gethash id requests)))))
+      (puthash workspace (list identity :external external :requests requests :chat-id (plist-get store :chat-id))
+               niwa-coordination--completion-index))))
+
+(defun niwa-coordination-completion-metadata (session)
+  "Return current local route IDs for SESSION, never loading coordination."
+  (let* ((workspace (niwa-session-workspace session))
+         (target (niwa-session-audit-target session))
+         (file (niwa-coordination--file workspace))
+         (entry (gethash workspace niwa-coordination--completion-index)))
+    (when (and (equal workspace (niwa-session-workspace target)) (not (file-remote-p file)))
+      (cond
+       ((and entry (equal (car entry) (niwa-coordination-local-identity file)))
+        (let ((external (plist-get (cdr entry) :external)))
+          (list :allowed (and (gethash (niwa-session-session-id target) external) external)
+                :chat-id (plist-get (cdr entry) :chat-id)
+                :requests (seq-take (gethash (niwa-session-session-id session) (plist-get (cdr entry) :requests)) 100))))
+       ((and (niwa-session-control-fs-prove-absent file)
+             (niwa-session-control-fs-prove-absent (niwa-coordination--initialization-marker workspace)))
+        '(:allowed nil))))))
+
 (defun niwa-coordination-snapshot (workspace)
   "Read WORKSPACE's coordination plist without creating an initialization marker."
-  (let ((store (niwa-coordination-snapshot-file (niwa-coordination--file workspace) :missing)))
+  (let* ((file (niwa-coordination--file workspace))
+         (identity (niwa-coordination-local-identity file))
+         (store (niwa-coordination-snapshot-file file :missing)))
     (if (eq store :missing)
         (unless (niwa-session-control-fs-prove-absent (niwa-coordination--initialization-marker workspace))
           (error "Initialized coordination store is unavailable"))
@@ -166,6 +207,7 @@
                                           ((or :tasks :external-tasks)
                                            (and (proper-list-p value) (seq-every-p #'stringp value)))))))
         (error "Invalid coordination store"))
+      (niwa-coordination--index-routes workspace store identity)
       store)))
 
 (defun niwa-coordination--read (workspace &optional lock)
@@ -213,6 +255,8 @@ Keep mailbox and session operations outside FUNCTION."
                       (list :op 'write-mode :path file
                             :content (concat "600\n" (prin1-to-string store)))
                       (niwa-coordination--mark-initialized-op workspace))))))
+  (ignore-errors
+    (niwa-coordination--index-routes workspace store (niwa-coordination-local-identity (niwa-coordination--file workspace))))
   store)
 
 (defun niwa-coordination-workspace-chat-id (workspace)

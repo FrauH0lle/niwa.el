@@ -651,7 +651,9 @@ Return (EXIT-STATUS . OUTPUT)."
         (unwind-protect
             (progn
               (button-activate (button-at (match-beginning 0)))
-              (niwa-test--await 15 "No evidence opened" (get-buffer catalog))
+              (should (get-buffer-window catalog))
+              (niwa-test--await 15 "No evidence loaded"
+                (with-current-buffer catalog (string-search "Earlier?" (buffer-string))))
               (with-current-buffer catalog
                 (should (equal (concat "--- evidence item; provenance: user ---\nEarlier?\n--- end evidence item ---\n\n"
                                        "--- evidence item; provenance: assistant ---\nPassed.\n--- end evidence item ---")
@@ -1156,6 +1158,23 @@ Each role supplies a name, tool specs and native provider paths."
       (should (eq 'failed (plist-get row :status)))
       (should (string-search "Both" (plist-get row :reason)))
       (should (equal before (niwa-migrate-session--snapshot source)))))
+
+  :doc "a later layout collision leaves the entire project untouched"
+  (niwa-migration-test--with-source "v0.6.0"
+    (niwa-migration-test--respell-legacy source)
+    (let* ((state (file-name-concat root ".niwa"))
+           (sessions (file-name-concat state "sessions"))
+           (later (file-name-concat sessions "z-later")))
+      (make-directory sessions t)
+      (copy-directory source later nil t t)
+      (rename-file source (file-name-concat sessions "a-peer"))
+      (niwa-migration-test--put state "permissions.el")
+      (niwa-migration-test--put later "hook-log.el")
+      (niwa-migration-test--put later "hook-log.eld")
+      (let ((before (niwa-migrate-session--snapshot state))
+            (command-line-args-left (list "--" root)))
+        (should-error (with-output-to-string (niwa-migrate-session-main)))
+        (should (equal before (niwa-migrate-session--snapshot state))))))
 
   :doc "a live v0.6.0 session blocks the project before another session changes"
   (niwa-migration-test--with-source "v0.6.0"

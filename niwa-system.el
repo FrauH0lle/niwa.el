@@ -325,11 +325,11 @@ round trip per file to discover."
           :global global
           :alias alias)))
 
-(defun niwa-system--memory-roots (workspace &optional session)
-  "Return WORKSPACE's configured roots visible to SESSION."
+(defun niwa-system--memory-roots (workspace &optional session routes)
+  "Return WORKSPACE's roots visible to SESSION, using known ROUTES for completion."
   (let ((roots (mapcar (lambda (dir) (niwa-system--memory-root workspace dir))
                        niwa-memory-dirs)))
-    (if (not (niwa-coordination-externally-triggered-p session))
+    (if (not (if routes (plist-get routes :allowed) (niwa-coordination-externally-triggered-p session)))
         roots
       (when workspace
         (let ((project (niwa-workspace-root workspace)))

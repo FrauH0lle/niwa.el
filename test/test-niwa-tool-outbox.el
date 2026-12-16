@@ -188,18 +188,34 @@ stops to say no guidance applies.")
           (copy-file (file-name-concat niwa-recording-test--root "niwa-connector.json") manifest t)
           (niwa-connector-update "recording")
           (setq id (plist-get (apply #'niwa-outbox-test--call t args) :send_id))
-          (with-temp-file manifest
-            (insert-file-contents manifest)
-            (search-forward "\"reply\": true")
-            (replace-match "\"reply\": 3"))
+          (let ((data (with-temp-buffer (insert-file-contents manifest) (json-parse-buffer))))
+            (dolist (action '("{\"effect\":\"post\",\"inputs\":{}}"
+                              "{\"effect\":\"reply\",\"inputs\":{\"text\":3}}"
+                              "{\"effect\":\"reply\",\"inputs\":{\"event_ref\":\"string\",\"text\":0}}"
+                              "{\"effect\":\"reply\",\"inputs\":{\"event_ref\":\"string\",\"text\":3,\"branch\":\"string\"}}"
+                              "{\"effect\":\"reply\",\"inputs\":{\"event_ref\":\"string\",\"text\":3}}"))
+              (puthash "outbox_actions" (json-parse-string (concat "{\"comment\":" action "}")) data)
+              (with-temp-file manifest (insert (json-serialize data)))
+              (unless (equal action "{\"effect\":\"reply\",\"inputs\":{\"event_ref\":\"string\",\"text\":3}}")
+                (should-error (niwa-connector-read-package package)))))
           (niwa-connector-update "recording")
+          (let (outcome)
+            (niwa-pipeline-run-tool-outcome
+             (niwa-tool-ensure "Read") (lambda (value) (setq outcome value))
+             (list :file_path (concat "workspace://connections/" connection)))
+            (niwa-test--await 5 "Missing connection" outcome)
+            (dolist (word '("comment" "reply" "event_ref" "text" "3"))
+              (should (string-search word (plist-get outcome :result)))))
+          (apply #'niwa-outbox-test--call nil args)
+          (setf (plist-get args :operation) "comment")
           (should (string-search "at most 3 characters" (apply #'niwa-outbox-test--call nil args)))
-          (let ((guess (niwa-outbox-test--call nil :operation "reply" :connection connection
+          (let ((guess (niwa-outbox-test--call nil :operation "comment" :connection connection
                                                :event_ref "guessed" :text "long")))
             (should (string-search "no inbox event" guess))
             (should-not (string-search "3 characters" guess)))
-          (niwa-outbox-test--call nil :operation "reply" :connection connection :event_ref "ev-limit"
-                                  :text "ok" :title "not a publication")
+          (dolist (extra '((:title "not a publication") (:keep_as_draft t)))
+            (apply #'niwa-outbox-test--call nil :operation "comment" :connection connection :event_ref "ev-limit"
+                   :text "ok" extra))
           (let ((adapter (niwa-connector-start workspace connection
                                                (niwa-connector-read-package
                                                 (file-name-concat niwa-user-dir "connectors" "recording"))
@@ -208,7 +224,7 @@ stops to say no guidance applies.")
             (should (eq 'draft-only-narrowed (plist-get (niwa-workspace-outbox-find-send workspace id) :status)))
             (should-not (niwa-recording-test--posts adapter))
             (should (= 1 (length (niwa-workspace-outbox-sends workspace))))
-            (niwa-outbox-test--call t :operation "reply" :connection connection :event_ref "ev-limit" :text "ok")
+            (niwa-outbox-test--call t :operation "comment" :connection connection :event_ref "ev-limit" :text "ok")
             (niwa-test--await 5 "Short reply never arrived" (niwa-recording-test--posts adapter))
             (should (equal '("ok") (mapcar (lambda (r) (plist-get r :text)) (niwa-recording-test--posts adapter))))))))))
 

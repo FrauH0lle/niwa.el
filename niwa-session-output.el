@@ -14,12 +14,13 @@
 (require 'niwa-turn)
 
 ;; `niwa-resource'
-(autoload 'niwa-resource-output-prefix "niwa-resource")
 (autoload 'niwa-resource-output-p "niwa-resource")
+(autoload 'niwa-resource-output-prefix "niwa-resource")
 (autoload 'niwa-resource-visit-path "niwa-resource")
 
-(defvar niwa-tool-fs-search--teardown)
+;; `niwa-tool-fs-search'
 (defvar niwa-tool-fs-search--snapshot-owner)
+(defvar niwa-tool-fs-search--teardown)
 
 (defun niwa-session-output-evidence (facts)
   "Fingerprint the complete structured execution FACTS, not their printed link."

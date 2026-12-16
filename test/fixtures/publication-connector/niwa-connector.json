@@ -5,5 +5,10 @@
   "command": ["python3", "main.py"],
   "settings": "settings.json",
   "provides": ["outbox"],
-  "outbox_actions": {"pull_request": "create_and_update"}
+  "outbox_actions": {
+    "pull_request": {"effect": "pull_request", "inputs": {
+      "thread_id": "string", "branch": "one_of", "update_of": "one_of",
+      "title": "string", "body": "string", "tests": "string"
+    }}
+  }
 }

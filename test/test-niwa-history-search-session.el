@@ -1036,7 +1036,10 @@
             (insert (concat link ":2"))
             (niwa-view--decorate-markdown-in-range (point-min) (point-max))
             (button-activate (button-at (point-min)))
-            (niwa-test--await 10 "History link did not open" (setq shown (get-buffer (format "*%s*" link))))
+            (should (setq shown (get-buffer (format "*%s*" link))))
+            (should (get-buffer-window shown))
+            (niwa-test--await 10 "History link did not load"
+              (with-current-buffer shown (looking-at-p "Published evidence")))
             (with-current-buffer shown
               (should buffer-read-only)
               (should (looking-at-p "Published evidence"))
@@ -1244,7 +1247,9 @@
               (dolist (pair (list (cons base link) (cons link output)))
                 (button-activate (button-at (point-min)))
                 (let ((name (format "*%s*" (car pair))))
-                  (niwa-test--await 10 "Missing history catalog" (get-buffer name))
+                  (should (get-buffer-window name))
+                  (niwa-test--await 10 "Missing history catalog entry"
+                    (with-current-buffer name (save-excursion (goto-char (point-min)) (search-forward (cdr pair) nil t))))
                   (set-buffer name)
                   (goto-char (point-min))
                   (search-forward (cdr pair))

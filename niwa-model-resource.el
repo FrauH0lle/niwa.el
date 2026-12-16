@@ -11,12 +11,21 @@
 (require 'niwa-resource)
 (require 'niwa-structs)
 
+;; `niwa-auth'
 (declare-function niwa-auth-observation "niwa-auth" (backend))
-(declare-function niwa-readiness-observation "niwa-readiness" (session backend model))
-(declare-function niwa-tools-resource-scope "niwa-tools" (context))
+
+;; `niwa-coordination'
 (declare-function niwa-coordination-delegate-denial "niwa-coordination" (session))
+
+;; `niwa-launch-policy'
 (declare-function niwa-launch-allowed-providers "niwa-launch-policy" ())
 (defvar niwa-launch-menu)
+
+;; `niwa-readiness'
+(declare-function niwa-readiness-observation "niwa-readiness" (session backend model))
+
+;; `niwa-tools'
+(declare-function niwa-tools-resource-scope "niwa-tools" (context))
 
 (defun niwa-model-resource--address (backend &optional model)
   "Return the catalog link for BACKEND and optional MODEL, or nil if invalid."

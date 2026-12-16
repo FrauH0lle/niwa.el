@@ -193,6 +193,10 @@ Pass the call's LIMITED grant to exact records."
          (post (and live (member "outbox" provides) (niwa-workspace-adapter-available-p instance))))
     (list (symbol-name (if (and (eq phase 'configured) (not live)) 'reconnecting phase))
           (concat "Declared: " (if provides (string-join provides ", ") "unknown"))
+          (concat "Outbox operations (not grants): "
+                  (if-let* ((actions (and package (niwa-connector-package-outbox-actions package))))
+                      (mapconcat (lambda (pair) (concat (car pair) " " (json-serialize (cdr pair)))) actions "; ")
+                    "none"))
           (concat "Live capabilities (not grants): "
                   (if live
                       (string-join (delq nil (list (when readable "read")
@@ -213,7 +217,9 @@ Pass the call's LIMITED grant to exact records."
 Only workspace chat (CHAT-P) can see connections outside visible THREADS."
   (let* ((root "workspace://connections/")
          (names (mapcar (lambda (thread) (plist-get thread :connection)) threads))
-         (entries (niwa-coordination-snapshot-file (niwa-workspace-inbox--settings-file workspace)))
+         (file (niwa-workspace-inbox--settings-file workspace))
+         (identity (niwa-coordination-local-identity file))
+         (entries (niwa-coordination-snapshot-file file))
          (rows (cl-loop with seen = (make-hash-table :test #'equal)
                         initially (dolist (entry entries)
                                     (let ((key (plist-get entry :connection)))
@@ -236,6 +242,7 @@ Only workspace chat (CHAT-P) can see connections outside visible THREADS."
                                                    workspace connection (car source))))
                                         (when inbox (list (concat "workspace://inbox/"
                                                                   (niwa-resource-encode-component connection) "/")))))))
+    (niwa-workspace-inbox--index workspace :connections identity entries)
     (if (and name (not rows)) :missing
       (niwa-resource--catalog-result operation (if name (caar rows) root) rows "No visible accepted connections"))))
 
@@ -249,7 +256,9 @@ Only workspace chat (CHAT-P) can see connections outside visible THREADS."
                  (snapshot (niwa-coordination-snapshot workspace))
                  (chat (plist-get snapshot :chat-id))
                  (id (niwa-session-session-id session))
-                 (store (niwa-coordination-snapshot-file (niwa-workspace-inbox--file workspace) '(:threads nil)))
+                 (file (niwa-workspace-inbox--file workspace))
+                 (identity (niwa-coordination-local-identity file))
+                 (store (niwa-coordination-snapshot-file file '(:threads nil)))
                  (threads (pcase store
                             (`(:threads ,(and (pred proper-list-p) items)) items)
                             (_ (error "Invalid Inbox store"))))
@@ -265,6 +274,7 @@ Only workspace chat (CHAT-P) can see connections outside visible THREADS."
                                         (niwa-workspace-inbox-resource--remember
                                          events (cons connection (plist-get event :event-id))))
                                    when (niwa-workspace-inbox-visible-p thread id chat) collect thread)))
+            (niwa-workspace-inbox--index workspace :threads identity threads)
             (if (equal (car components) "connections")
                 (niwa-workspace-inbox-resource--connections operation workspace (cadr components) visible (equal id chat))
               (niwa-workspace-inbox-resource--inbox operation components visible session snapshot limited)))
@@ -329,12 +339,26 @@ Recheck SESSION before delayed delivery."
                    (string-match-p "\\`workspace://\\(?:inbox\\|connections\\)/" parent))
           (ignore-errors
             (let* ((parsed (niwa-resource-parse-address (string-remove-suffix "/" parent)))
-                   (parts (plist-get parsed :components)))
-              (cond
-               ((plist-get parsed :dynamic-p)
-                (mapcar #'car (niwa-workspace-inbox-resource--snapshot 'glob parts session)))
-               ((and (equal (car parts) "inbox") (length= parts 4))
-                (niwa-workspace-inbox-resource--snapshot 'complete parts session))))))))))
+                   (parts (plist-get parsed :components))
+                   (workspace (niwa-session-workspace session))
+                   (routes (niwa-coordination-completion-metadata session))
+                   (chat (plist-get routes :chat-id)) (id (niwa-session-session-id session))
+                   (threads (niwa-workspace-inbox-completion-rows workspace :threads (niwa-workspace-inbox--file workspace)))
+                   (visible (seq-filter (lambda (thread) (niwa-workspace-inbox-visible-p thread id chat)) threads)))
+              (when routes
+                (cond
+                 ((equal parts '("connections"))
+                  (cl-loop for (name . source) in (niwa-workspace-inbox-completion-rows
+                                                   workspace :connections (niwa-workspace-inbox--settings-file workspace))
+                           when (and (niwa-connector--name-p name) (niwa-connector--name-p source)
+                                     (or (equal chat id) (cl-find name visible :key (lambda (row) (plist-get row :connection))
+                                                                  :test #'equal)))
+                           collect (concat parent (niwa-resource-encode-component name))))
+                 ((plist-get parsed :dynamic-p)
+                  (mapcar #'car (niwa-workspace-inbox-resource--inbox 'glob parts visible session routes nil)))
+                 ((and (equal (car parts) "inbox") (length= parts 4))
+                  (let ((links (niwa-workspace-inbox-resource--inbox 'complete parts visible session routes nil)))
+                    (when (listp links) links))))))))))))
 
 (provide 'niwa-workspace-inbox-resource)
 ;;; niwa-workspace-inbox-resource.el ends here

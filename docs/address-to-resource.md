@@ -59,8 +59,8 @@ Support depends on kind, lifecycle, audience and [inspection grants](tools.md#in
 | Conversation attachments | `sessions://SID/attachments/`, `sessions://SID/attachments/ID` | owning root | display names | metadata and delivered text | no |
 | Workspace artifacts | `artifact://`, `artifact://ID[/PART]` | yes | IDs | text views | no |
 | Authored artifact files | `artifact://ID/files[/PATH]` | yes | yes | text | permitted files |
-| Artifact versions | `artifact://ID/versions/`, `artifact://ID/versions/N` | local only | numbers | listing or saved content | no |
-| Artifact discussions | `artifact://ID/discussions/`, `artifact://ID/discussions/DISCUSSION-ID` | local only | IDs | threads | no |
+| Artifact versions | `artifact://ID/versions/`, `artifact://ID/versions/N` | local only | local numbers only | local listing or saved content only | no |
+| Artifact discussions | `artifact://ID/discussions/`, `artifact://ID/discussions/DISCUSSION-ID` | local only | local IDs only | local threads only | no |
 | Artifact edit history | `artifact://ID/history` | yes | no | contributions | no |
 | Artifact elements | `artifact://ID/elements/`, `artifact://ID/elements/ELEMENT-ID` | yes | IDs | text | no |
 | Embedded images | `artifact://ID/images/`, `artifact://ID/images/KEY` | yes | keys | no | no |
@@ -716,7 +716,9 @@ Read `artifact://` for workspace HTML, whiteboards and documents. The catalog
 shows local IDs and remote aliases, sharing and session attachment, and which
 items support collaborative editing. Sharing changes access, not identity.
 Catalog status comes from local metadata; it never probes a link or grants
-access. Glob matches IDs. Grep searches the items' text views and authored files.
+access. Glob matches IDs. Grep searches HTML metadata and expanded whiteboard
+and document overviews. Search `artifact://ID/files` or a path below it for
+authored text; neither catalog nor item Grep follows an HTML files link.
 
 Read `artifact://ID` for HTML metadata and a files link, or a whiteboard or
 document overview with hashed lines. Read `elements/` for ordered hashes and
@@ -725,6 +727,8 @@ full record links, or Grep it for text even in abbreviated entries. Read
 sources. Glob matches element IDs or image keys in the respective index.
 Other structured parts include `view.png` and `history`. A board's
 `artifact://ID/library/` selects libraries at its origin, not a global ID.
+Use `library/sheet.png/` for the library named `sheet.png`, without the
+final slash for the combined image.
 See [shared editing](shared-editing.md) for view formats and actions.
 
 For a local artifact, `artifact://ID/versions/` lists retained versions newest
@@ -930,8 +934,12 @@ Skill completion offers only exact `NAME@SOURCE-KEY` locators. `memory://`
 offers a root's digest key only when it has no unique readable key; both
 memory forms remain valid input.
 
-Once a scheme prefix is present, completion constructs only that scheme's
-metadata. Remote backing roots are not enumerated during completion; their
+Once a scheme prefix is present, completion uses metadata for the matching
+path. It suggests recent live session roots and eligible progress paths, not
+saved rosters or task contents. Request, Inbox and connection candidates use
+locally observed routing metadata while its store revision still matches.
+Missing suggestions do not rule out an explicit Read.
+Remote backing roots are not enumerated during completion; their
 bare prefix remains usable until an explicit resource operation resolves it.
 
 Addresses in the transcript view are buttons (see [the view](view.md)).

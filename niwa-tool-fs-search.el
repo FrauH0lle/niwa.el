@@ -20,11 +20,6 @@
 (declare-function niwa-pipeline-handler-resumable "niwa-pipeline" (function))
 (autoload 'niwa-pipeline-handler-resumable "niwa-pipeline")
 
-;; `niwa-artifact-backend'
-(declare-function niwa-artifact-backend-catalog "niwa-artifact-backend"
-                  (workspace &optional detail))
-(autoload 'niwa-artifact-backend-catalog "niwa-artifact-backend")
-
 ;; `niwa-tool-editing'
 (declare-function niwa-tool-editing-view "niwa-tool-editing" (components callback &optional search))
 (autoload 'niwa-tool-editing-view "niwa-tool-editing")
@@ -129,25 +124,22 @@ caller's access before delivery.  A failed check withholds the snapshot."
 
 (defun niwa-tool-fs-search--shared (callback args descriptor operation)
   "Grep the shared item text views DESCRIPTOR names with OPERATION and ARGS.
-A bare `artifact://' searches every item's expanded overview.  The editing host
+A bare `artifact://' searches HTML metadata and expanded overviews.  The host
 answers asynchronously, so the views are fetched first, one at a time, and
 then searched as virtual documents whose results CALLBACK receives."
   (let* ((components (plist-get descriptor :shared-view))
          (address (plist-get descriptor :address))
          (views (cond
-                 ((null components)
-                  (mapcar (lambda (item)
-                            (let ((id (plist-get item :id))) (cons id (list id))))
-                          (niwa-artifact-backend-catalog
-                           (niwa-session-workspace niwa--session) 'resources)))
+                 ((null components) (plist-get descriptor :overviews))
                  ((pcase components
                     ((or `(,_ "view.png") `(,_ "images" . ,_)
                          `(,_ "library" "sheet.png") `(,_ "library" ,_ "sheet.png")
                          `(,_ "library" ,_ ,_ "view.png")) t))
                   (error "Grep searches text; %s is an image" address))
-                 (t (list (cons (car (last components)) components)))))
-         (documents nil)
-         (maps nil)
+                 (t (list components))))
+         (metadata (plist-get descriptor :metadata))
+         (documents (plist-get metadata :resource-search-documents))
+         (maps (plist-get metadata :resource-search-maps))
          (next nil))
     (setq next
           (niwa-pipeline-handler-resumable
@@ -158,7 +150,7 @@ then searched as virtual documents whose results CALLBACK receives."
                   (list :resource-search-documents (nreverse documents)
                         :resource-search-maps (nreverse maps) :address address)
                   operation)
-               (pcase-let ((`(,_name . ,parts) (pop views)))
+               (let ((parts (pop views)))
                  (niwa-tool-editing-view
                   parts
                   (lambda (view)
@@ -174,7 +166,7 @@ then searched as virtual documents whose results CALLBACK receives."
                                 (push (cons name document) maps)))
                             (plist-get view :documents))
                       (funcall next))) t))))))
-    (if views
+    (if (or views documents)
         (funcall next)
       (funcall callback (list :result (format "No shared items to search under %s" address))))))
 

@@ -596,7 +596,8 @@ ENTRY identifies the origin; ARGS select the exact view at this attachment."
       (let ((path (pcase part
                     ("list" (concat base "/library/"
                                     (when-let* ((name (plist-get args :library)))
-                                      (niwa-resource-encode-component name))))
+                                      (concat (niwa-resource-encode-component name)
+                                              (when (equal name "sheet.png") "/")))))
                     ("history" (concat base "/history"))
                     ("element" (concat elements (plist-get args :element)))
                     ("elements" elements)

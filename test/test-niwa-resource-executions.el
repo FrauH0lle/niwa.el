@@ -502,7 +502,9 @@
                     (unwind-protect
                         (progn
                           (niwa-view--display-catalog turn)
-                          (niwa-test--await 8 "Missing reopened turn" (get-buffer name))
+                          (should (get-buffer-window name))
+                          (niwa-test--await 8 "Missing reopened turn"
+                            (with-current-buffer name (string-search prose (buffer-string))))
                           (with-current-buffer name
                             (search-forward prose)
                             (should-not (text-property-not-all (match-beginning 0) (point) 'button nil))

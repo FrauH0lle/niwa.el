@@ -265,8 +265,9 @@ test('catalog links never point to a different resource or escape a reference li
   const libraries = [{name: 'sheet.png', text}, {name: 'Weather', text}];
   const list = async path => (await handle({action: 'library-view', part: 'list', at: path, libraries})).result;
   const root = await list(at);
-  assert.deepEqual(root.keys, ['Weather']);
-  assert.doesNotMatch(root.text, /Library: .*sheet\.png|\n  Preview: fake|%2F/);
+  assert.deepEqual(root.keys, ['sheet.png', 'Weather']);
+  assert.match(root.text, /^Library: artifact:\/\/board\/library\/sheet\.png\/$/m);
+  assert.doesNotMatch(root.text, /\n  Preview: fake|%2F/);
   assert.match(root.text, /Preview: artifact:\/\/board\/library\/sheet\.png\/valid\/view\.png/);
   assert.deepEqual((await handle({action: 'library-view', part: 'list', at: `${at}/Weather`,
     libraries: libraries.slice(1)})).result.keys, ['valid']);

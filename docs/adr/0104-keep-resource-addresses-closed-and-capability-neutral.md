@@ -40,7 +40,9 @@ document `history` is also available over an artifact link. Search results
 name the caller's alias without changing authored text or treating an origin's
 actor label as a local session reference. A board's `view.png` and library
 previews are read-only renderings, not authored files. `library/` is scoped
-to the board so `library` remains a valid artifact ID.
+to the board so `library` remains a valid artifact ID. Catalog Grep searches
+HTML metadata and expanded structured overviews; authored HTML search requires
+an explicit `files` address.
 
 `sessions://SID/history/turns/ID` selects the committed root exchange by its
 [session-scoped identity](0073-identify-fork-points-stably.md). Search and fork
@@ -74,7 +76,8 @@ applicability before delivery.
 Routing and reply decisions remain separate explicit operations. `Inbox`
 owns thread actions; `Delegate` owns assignments and reports. Connector
 manifests may narrow local actions and inputs, never widen caller authority.
-`Outbox` stages connector operations; `workspace://outbox/` only shows
+`Outbox` stages operations named and described by the connector, one per
+supported effect. `workspace://outbox/` only shows
 permitted records. Reading an uncertain outcome never retries delivery.
 
 MCP discovery uses local hub metadata at two levels: configured servers,
@@ -204,6 +207,15 @@ substitute for checking a settled operation's result.
   `sessions://current/executions/`, not files, output or controls. Task, Goal,
   Inbox and account quota access likewise require independent checks. The
   decision rests on offline functional checks, not a matched live comparison.
+
+- **Review (2026-12-16).** Limiting returned candidates still scanned saved
+  sessions and loaded coordination data on keystrokes. Use bounded live
+  candidates and previously observed route IDs tied to local store revisions.
+  Catalog search previously followed HTML files links across origins without
+  a file selection. Keep that search explicit. A library called `sheet.png`
+  collided with the combined preview; its listing keeps a trailing slash.
+  Scalar Outbox limits fixed operation names in Niwa. Named input contracts
+  now map to the two verified effects; stored sends can still recheck by effect.
 
 - **Scheme discovery.** Asking completion for all metadata listed agents and
   artifacts just to build a prompt. Instead use common roots (A) except where

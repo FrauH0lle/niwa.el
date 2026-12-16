@@ -864,17 +864,20 @@ DIRECTORY is a session, project, or `.niwa/sessions' directory.  Return
 rows (NAME :status STATUS :backup PATH :reason TEXT), where
 STATUS is migrated, current, empty, or failed.  Failed sessions stay in place;
 independent sessions continue.  Unsafe ownership aborts before any writes."
-  (let ((directories (niwa-migrate-session--directories directory)))
+  (let* ((directories (niwa-migrate-session--directories directory))
+         (project (not (equal (car directories)
+                              (directory-file-name (expand-file-name directory))))))
     (when directories
       ;; Refuse unsafe ownership in any selected session before writing.
       (dolist (source directories)
         (when (file-symlink-p source)
           (error "Session directory is a symbolic link: %s" source))
-        (niwa-migrate-session--closed source t))
+        (niwa-migrate-session--closed source t)
+        (when project (niwa-migrate-session--layouts source)))
       (niwa-migrate--with-lock
        (file-name-concat (file-name-directory (car directories)) ".migration-lock")
        (lambda ()
-         (when (or (cdr directories) (file-directory-p (file-name-concat directory ".niwa")))
+         (when project
            (dolist (source directories)
              (niwa-migrate-session--snapshot source)
              (niwa-migrate-session--v0.9.0-cards source)))

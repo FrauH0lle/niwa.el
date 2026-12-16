@@ -229,16 +229,22 @@ Apply CALLER's audience under sidecar DATA.  LINKS admits private attachments."
             (concat text "\n\nAttachments:\n" (mapconcat #'caddr rows "\n"))
           text)))))
 
-(defun niwa-history-search--exchange (publication data id caller &optional links)
-  "Project exchange ID from PUBLICATION and DATA for CALLER with optional LINKS."
-  (let (matches)
+(defun niwa-history-search--unique-prompt (data id key)
+  "Find the one (SEGMENT . PROMPT) in DATA whose KEY returns ID."
+  (let (match)
     (dolist (entry (plist-get data :prompt-index))
       (dolist (prompt (cdr entry))
-        (when (equal id (plist-get prompt :exchange-id))
-          (push (cons (car entry) prompt) matches))))
-    (unless (and (stringp id) (length= matches 1))
+        (when (equal id (funcall key prompt))
+          (when match (error "Saved exchange is unavailable"))
+          (setq match (cons (car entry) prompt)))))
+    (unless (and (stringp id) match)
       (error "Saved exchange is unavailable"))
-    (pcase-let* ((`((,first . ,prompt)) matches)
+    match))
+
+(defun niwa-history-search--exchange (publication data id caller &optional links)
+  "Project exchange ID from PUBLICATION and DATA for CALLER with optional LINKS."
+  (let ((key (lambda (item) (plist-get item :exchange-id))))
+    (pcase-let* ((`(,first . ,prompt) (niwa-history-search--unique-prompt data id key))
                  (completion (or (plist-get prompt :continuation) prompt))
                  (last (or (plist-get completion :segment) first)))
       (unless (and (stringp (plist-get completion :fork-point-id))
@@ -255,14 +261,10 @@ Apply CALLER's audience under sidecar DATA.  LINKS admits private attachments."
   (when (stringp point)
     (ignore-errors
       (pcase-let ((`(,publication ,data) (niwa-history-search--observed-root caller sid)))
-        (let (matches)
-          (dolist (entry (plist-get data :prompt-index))
-            (dolist (prompt (cdr entry))
-              (when (equal point (plist-get (or (plist-get prompt :continuation) prompt) :fork-point-id))
-                (push (plist-get prompt :exchange-id) matches))))
-          (and (length= matches 1)
-               (niwa-history-search--exchange publication data (car matches) caller)
-               (car matches)))))))
+        (let* ((key (lambda (item) (plist-get (or (plist-get item :continuation) item) :fork-point-id)))
+               (match (niwa-history-search--unique-prompt data point key))
+               (id (plist-get (cdr match) :exchange-id)))
+          (and (niwa-history-search--exchange publication data id caller) id))))))
 
 (defun niwa-history-search-read-evidence (caller sid citation)
   "Read saved root CITATION for CALLER from SID without resuming it.

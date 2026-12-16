@@ -107,10 +107,46 @@ reports it when a store exists but its directory is inaccessible."
                 (t (error "Unrecognized Inbox store")))))
     (file-missing (when require-store (signal (car err) (cdr err))))))
 
+(defvar niwa-workspace-inbox--completion-index (make-hash-table :weakness 'key)
+  "Revision-bound receipt and connection metadata, never loaded by completion.")
+
+(defun niwa-workspace-inbox--index (workspace key identity rows)
+  "Remember bounded local WORKSPACE metadata from ROWS under KEY at IDENTITY."
+  (when identity
+    (let ((budget 100) items)
+      (dolist (row (seq-take rows 100))
+        (let ((name (plist-get row :connection)))
+          (if (eq key :connections)
+              (let ((settings (plist-get row :settings)))
+                (unless (plist-get settings :removed)
+                  (push (cons name (car (plist-get settings :source))) items)))
+            (let* ((owner (plist-get row :owner)) (router (plist-get row :router))
+                   (events (last (plist-get row :events) budget)))
+              (cl-decf budget (length events))
+              (push (list :connection name :thread-id (plist-get row :thread-id)
+                          :owner (and owner (list :session (plist-get owner :session)
+                                                  :subscriptions (seq-take (plist-get owner :subscriptions) 100)))
+                          :router (list :state (plist-get router :state)
+                                        :subscriptions (seq-take (plist-get router :subscriptions) 100))
+                          :events (cl-loop for event in events
+                                           collect (list :event-id (plist-get event :event-id)
+                                                         :kind (plist-get event :kind) :surface (plist-get event :surface))))
+                    items)))))
+      (setf (plist-get (gethash workspace niwa-workspace-inbox--completion-index) key)
+            (cons identity (nreverse items))))))
+
+(defun niwa-workspace-inbox-completion-rows (workspace key file)
+  "Return WORKSPACE's known KEY rows only while FILE is unchanged."
+  (let ((entry (plist-get (gethash workspace niwa-workspace-inbox--completion-index) key)))
+    (when (and entry (equal (car entry) (niwa-coordination-local-identity file))) (cdr entry))))
+
 (defun niwa-workspace-inbox--write (workspace store)
   "Replace WORKSPACE's Inbox STORE atomically under its writer claim."
   (niwa-workspace-writer-require workspace)
-  (niwa--write-private-data-file (niwa-workspace-inbox--file workspace) store))
+  (let ((file (niwa-workspace-inbox--file workspace)))
+    (prog1 (niwa--write-private-data-file file store)
+      (ignore-errors (niwa-workspace-inbox--index workspace :threads (niwa-coordination-local-identity file)
+                                                 (plist-get store :threads))))))
 
 (defun niwa-workspace-inbox--thread-in (store connection thread-id)
   "Find CONNECTION and THREAD-ID in STORE."
@@ -663,6 +699,9 @@ Do not undo any claim."
 See `niwa-workspace-inbox--write' for why this goes through
 `niwa--write-private-data-file' rather than a hand-rolled write."
   (niwa--write-private-data-file (niwa-workspace-inbox--settings-file workspace) entries)
+  (ignore-errors
+    (niwa-workspace-inbox--index workspace :connections
+                                 (niwa-coordination-local-identity (niwa-workspace-inbox--settings-file workspace)) entries))
   entries)
 
 (defun niwa-workspace-inbox--permission-rank (permission)

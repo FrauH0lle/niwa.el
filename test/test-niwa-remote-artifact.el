@@ -1137,8 +1137,14 @@ body of the last request that reached the origin."
       (should (string-search address (text (run "Grep" '(:path "artifact://library/files" :pattern "needle"))))))
     (should (string-search "artifact://landing/files/site.css"
                            (text (run "Glob" '(:path "artifact://landing/files" :pattern "*.css")))))
+    (let ((before (length (plist-get origin :requests))))
+      (dolist (path '("artifact://" "artifact://landing"))
+        (should (string-search "artifact://landing:1:"
+                               (text (run "Grep" (list :path path :pattern "remote" :output_mode "content")))))
+        (should-not (string-search "/files/" (text (run "Grep" (list :path path :pattern "Hello|needle"))))))
+      (should (= before (length (plist-get origin :requests)))))
     (should (string-search "artifact://landing/files/index.html"
-                           (text (run "Grep" '(:path "artifact://" :pattern "Hello")))))))
+                           (text (run "Grep" '(:path "artifact://landing/files" :pattern "Hello")))))))
 
 (niwa-deftest niwa-tool-fs-search--shared/remote-files
   (:doc "Grep searches a remote HTML artifact's files, one or all of them, by their read lines"
@@ -1154,12 +1160,24 @@ body of the last request that reached the origin."
       (let ((citation (substring found 0 (+ 2 (match-beginning 0)))) opened)
         (should (equal "artifact://landing/files/index.html:2" citation))
         (unwind-protect
-            (cl-letf (((symbol-function 'display-buffer) (lambda (buf &rest _) (setq opened buf))))
+            (save-window-excursion
+              (delete-other-windows)
               (niwa-view--visit-resource citation)
-              (niwa-test--await 5 "Opened the remote Grep result" opened)
-              (with-current-buffer opened
-                (should (looking-at-p "<h1>Hello</h1>"))
-                (should buffer-read-only)))
+              (should-not (one-window-p))
+              (setq opened (window-buffer (next-window)))
+              (delete-window (next-window))
+              (with-temp-buffer
+                (switch-to-buffer (current-buffer))
+                (insert "> draft\nstill typing")
+                (let ((window (selected-window)) (start (window-start)) (pos (point)))
+                  (niwa-test--await 5 "Filled the original preview"
+                    (with-current-buffer opened (looking-at-p "<h1>Hello</h1>")))
+                  (should (buffer-local-value 'buffer-read-only opened))
+                  (should (one-window-p))
+                  (should (eq window (selected-window)))
+                  (should (= start (window-start)))
+                  (should (= pos (point)))
+                  (should (equal "> draft\nstill typing" (buffer-string))))))
           (when (buffer-live-p opened) (kill-buffer opened)))))
     ;; Every file of the artifact, or those under a directory.
     (let ((found (text (run "Grep" '(:pattern "h1" :path "artifact://landing/files"

@@ -14,35 +14,38 @@
 (require 'niwa-structs)
 (require 'niwa-turn)
 
-;; `niwa-history-search'
-(autoload 'niwa-history-search-fork-origin "niwa-history-search")
+;; `niwa-agent-control'
+(declare-function niwa-agent-control-context-mailbox "niwa-agent-control" (context))
 
 ;; `niwa-coordination'
-(declare-function niwa-coordination-external-task-ids "niwa-coordination" (session))
-(autoload 'niwa-coordination-external-task-ids "niwa-coordination")
-(autoload 'niwa-coordination-visible-requests "niwa-coordination")
-(autoload 'niwa-coordination-request-view "niwa-coordination")
 (declare-function niwa-coordination--live-buffer "niwa-coordination" (session-id))
-
-;; `niwa-agent-control', `niwa-transcript-audit', `niwa-transcript'
-(declare-function niwa-agent-control-context-mailbox "niwa-agent-control" (context))
-(declare-function niwa-transcript-audit-buffer-spans "niwa-transcript-audit" (&optional type start end))
-(declare-function niwa-transcript--mailbox-block-at-point "niwa-transcript" (kind limit))
-
-;; `niwa-history-search'
-(autoload 'niwa-history-search--observed-root "niwa-history-search")
-(declare-function niwa-history-search-inherited-end "niwa-history-search" ())
-(declare-function niwa-history-search-restore-artifact "niwa-history-search" (publication logical))
+(declare-function niwa-coordination-external-task-ids "niwa-coordination" (session))
+(autoload 'niwa-coordination-completion-metadata "niwa-coordination")
+(autoload 'niwa-coordination-external-task-ids "niwa-coordination")
+(autoload 'niwa-coordination-request-view "niwa-coordination")
 
 ;; `niwa-execution'
 (autoload 'niwa-execution-list "niwa-execution")
 
-;; `niwa-tool-exec'
-(autoload 'niwa-tool-exec--execution-facts-xml "niwa-tool-exec")
+;; `niwa-history-search'
+(declare-function niwa-history-search-inherited-end "niwa-history-search" ())
+(declare-function niwa-history-search-restore-artifact "niwa-history-search" (publication logical))
+(autoload 'niwa-history-search--observed-root "niwa-history-search")
+(autoload 'niwa-history-search-fork-origin "niwa-history-search")
+
+;; `niwa-outbox-resource'
+(declare-function niwa-outbox-resource-execute "niwa-outbox-resource" (operation session id))
+(autoload 'niwa-outbox-resource-execute "niwa-outbox-resource")
+
+;; `niwa-schedule-resource'
+(autoload 'niwa-schedule-resource-execute "niwa-schedule-resource")
 
 ;; `niwa-session-codec'
 (declare-function niwa-session-codec-progress "niwa-session-codec" (source family))
 (autoload 'niwa-session-codec-progress "niwa-session-codec")
+
+;; `niwa-tool-exec'
+(autoload 'niwa-tool-exec--execution-facts-xml "niwa-tool-exec")
 
 ;; `niwa-tool-goal'
 (declare-function niwa-tool-goal-observation "niwa-tool-goal" (goal info &optional local))
@@ -54,38 +57,37 @@
 (autoload 'niwa-tool-task-details "niwa-tool-task")
 (autoload 'niwa-tool-task-format-for-llm "niwa-tool-task")
 
-;; `niwa-schedule-resource'
-(autoload 'niwa-schedule-resource-execute "niwa-schedule-resource")
-
 ;; `niwa-tool-ui'
-(declare-function niwa-tool-ui--workspace-roots "niwa-tool-ui" (workspace))
+(declare-function niwa-tool-ui--workspace-roots "niwa-tool-ui" (workspace &optional limit))
 (declare-function niwa-tool-ui-workspace-roster "niwa-tool-ui" (workspace target &optional project observe-sidecar))
 (autoload 'niwa-tool-ui--workspace-roots "niwa-tool-ui")
 (autoload 'niwa-tool-ui-workspace-roster "niwa-tool-ui")
 
 ;; `niwa-tools'
+(declare-function niwa-tools--eval-roster "niwa-tools" (owner &rest keys))
+(defvar niwa-tools--current-engine)
 (autoload 'niwa-tools--active-tool-names "niwa-tools")
 (autoload 'niwa-tools--current-context "niwa-tools")
 (autoload 'niwa-tools--dispatch-restriction "niwa-tools")
-(autoload 'niwa-tools-inspection-allowed-p "niwa-tools")
-(defvar niwa-tools--current-engine)
-(declare-function niwa-tools--eval-roster "niwa-tools" (owner &rest keys))
 (autoload 'niwa-tools--eval-roster "niwa-tools")
+(autoload 'niwa-tools-inspection-allowed-p "niwa-tools")
 
-;; `niwa-outbox-resource'
-(declare-function niwa-outbox-resource-execute "niwa-outbox-resource" (operation session id))
-(autoload 'niwa-outbox-resource-execute "niwa-outbox-resource")
+;; `niwa-transcript'
+(declare-function niwa-transcript--mailbox-block-at-point "niwa-transcript" (kind limit))
+
+;; `niwa-transcript-audit'
+(declare-function niwa-transcript-audit-buffer-spans "niwa-transcript-audit" (&optional type start end))
 
 ;; `niwa-workspace-inbox-resource'
 (declare-function niwa-workspace-inbox-resource-available-p "niwa-workspace-inbox-resource" (session))
-(autoload 'niwa-workspace-inbox-resource-available-p "niwa-workspace-inbox-resource")
 (declare-function niwa-workspace-inbox-resource-execute "niwa-workspace-inbox-resource" (operation components session limited))
+(autoload 'niwa-workspace-inbox-resource-available-p "niwa-workspace-inbox-resource")
 (autoload 'niwa-workspace-inbox-resource-execute "niwa-workspace-inbox-resource")
 
 ;; `niwa-worktree'
 (declare-function niwa-worktree-entries "niwa-worktree" (directory))
-(autoload 'niwa-worktree-entries "niwa-worktree")
 (declare-function niwa-worktree-repository-root "niwa-worktree" (directory))
+(autoload 'niwa-worktree-entries "niwa-worktree")
 (autoload 'niwa-worktree-repository-root "niwa-worktree")
 
 (defun niwa-workspace-resource--checkout (cwd entries)
@@ -163,8 +165,7 @@
                       when value collect (format "%s=%s" (substring (symbol-name key) 1) value)) " "))))
 
 (defun niwa-workspace-resource--roster (session &optional project progress-id)
-  "Return SESSION's roster with PROJECT fields and saved data for PROGRESS-ID.
-Use t for PROGRESS-ID to check all local completion links."
+  "Return SESSION's roster with PROJECT fields and saved data for PROGRESS-ID."
   (let* ((saved (and progress-id (make-hash-table :test #'equal)))
          (roster (niwa-tool-ui-workspace-roster
                   (niwa-session-workspace session) (niwa-session-execution-target session)
@@ -172,7 +173,7 @@ Use t for PROGRESS-ID to check all local completion links."
                   (when saved
                     (lambda (dir data)
                       (let ((sid (file-name-nondirectory (directory-file-name dir))))
-                        (when (and (or (eq progress-id t) (equal progress-id sid))
+                        (when (and (equal progress-id sid)
                                    (equal sid (plist-get data :session-id)))
                           (puthash sid data saved)))))))
          (allowed (niwa-coordination-external-task-ids session)))
@@ -197,31 +198,32 @@ Use t for PROGRESS-ID to check all local completion links."
       (signal 'niwa-resource-unavailable '("Session plans unavailable")))
     owner))
 
-(defun niwa-workspace-resource--progress-links (session context row link)
-  "Return readable progress links below LINK for ROW in SESSION's CONTEXT."
+(defun niwa-workspace-resource--progress-links (session context row link &optional completion)
+  "Return progress links below LINK for ROW in SESSION's CONTEXT.
+During COMPLETION offer eligible live routes without projecting progress."
   (let* ((live (plist-get row :live-root)) (source (or live (plist-get row :sidecar))))
     (when (and source (not (and live (niwa-workspace-resource--checkout-unavailable
                                       session (niwa-session-execution-target live)))))
       (cl-loop for family in '("tasks" "goal")
                when (and (niwa-workspace-resource--allows-progress session context family)
-                         (ignore-errors (niwa-session-codec-progress source family) t))
+                         (or completion (ignore-errors (niwa-session-codec-progress source family) t)))
                collect (concat link "/" family (when (equal family "tasks") "/"))))))
 
 (defun niwa-workspace-resource-completions (session context)
-  "Return local addresses visible in SESSION's CONTEXT, without remote probes."
+  "Offer recent live roots and eligible progress paths in SESSION's CONTEXT."
   (when-let* ((workspace (and session (niwa-session-workspace session)))
-              ((not (file-remote-p (niwa-workspace-root workspace)))))
-    (condition-case nil
-        (cl-loop with roster = (niwa-workspace-resource--roster
-                                session (lambda (source)
-                                          (when (niwa-session-p source)
-                                            (list :live-root source))) t)
-                 for row in (plist-get roster :sessions)
-                 for link = (niwa-workspace-resource--link (string-remove-prefix "session:" (plist-get row :address)))
-                 collect link into roots
-                 append (niwa-workspace-resource--progress-links session context row link) into links
-                 finally return (append roots links))
-      (file-error nil))))
+              ((not (file-remote-p (niwa-workspace-root workspace))))
+              (routes (niwa-coordination-completion-metadata session)))
+    (let ((allowed (plist-get routes :allowed))
+          (token (concat "sessions://" (plist-get context :tail))))
+      (cl-loop for peer in (niwa-tool-ui--workspace-roots workspace 100)
+               for id = (niwa-session-session-id peer)
+               when (and id (or (not allowed) (gethash id allowed)))
+               append (let ((link (niwa-workspace-resource--link id)))
+                        (cond
+                         ((string-prefix-p token link) (list link))
+                         ((string-prefix-p (concat link "/") token)
+                          (niwa-workspace-resource--progress-links session context (list :live-root peer) link t))))))))
 
 (defun niwa-workspace-resource--tasks (tasks link number operation stamp)
   "Run OPERATION on TASKS at LINK or NUMBER with observation STAMP."
@@ -658,9 +660,9 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
   (when-let* ((workspace (and session (niwa-session-workspace session)))
               ((not (file-remote-p (niwa-workspace-root workspace)))))
     (condition-case nil
-        (seq-take (cl-loop for row in (niwa-coordination-visible-requests session)
-                           for link = (niwa-resource-request-address (plist-get row :id))
-                           when (string-prefix-p token link) collect (cons link " [private request]")) 100)
+        (cl-loop for id in (plist-get (niwa-coordination-completion-metadata session) :requests)
+                 for link = (niwa-resource-request-address id)
+                 when (string-prefix-p token link) collect (cons link " [private request]"))
       (error nil))))
 
 (defun niwa-workspace-resource-execute (operation scheme components session context)

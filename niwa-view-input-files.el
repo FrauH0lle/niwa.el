@@ -152,7 +152,8 @@ handler whose command exists is used by `niwa-view-yank-dwim'."
          (append (list :kind 'file :token (copy-sequence token) :path expanded)
                  (when paste
                    (list :submission (or (niwa-attachment-intent expanded "clipboard.png" t)
-                                         (user-error "Clipboard image exceeds the media limit")))))
+                                         (niwa-diagnostic-user-error (niwa-diagnostic-scope session)
+                                                                     "Clipboard image exceeds the media limit")))))
          token)
         (push token tokens)
         (push expanded expanded-paths)))

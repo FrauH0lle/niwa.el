@@ -35,10 +35,6 @@
 (declare-function diff-no-select "diff"
                   (old new &optional switches no-async buf))
 
-;; `niwa-remote-artifact'
-(declare-function niwa-remote-artifact-binding "niwa-remote-artifact" (workspace alias))
-(autoload 'niwa-remote-artifact-binding "niwa-remote-artifact")
-
 ;; `niwa-artifact-backend'
 (declare-function niwa-artifact-backend-call "niwa-artifact-backend"
                   (workspace args callback &optional authorize commit))
@@ -57,20 +53,24 @@
 (autoload 'niwa-note-prepare-frozen-change "niwa-note-change")
 
 ;; `niwa-note-draft'
-(declare-function niwa-note-draft-session-root "niwa-note-draft" (session))
 (declare-function niwa-note-draft-assert-path "niwa-note-draft" (root path))
 (declare-function niwa-note-draft-assert-proposable "niwa-note-draft" (binding root name))
 (declare-function niwa-note-draft-freeze "niwa-note-draft" (binding origin names))
+(declare-function niwa-note-draft-session-root "niwa-note-draft" (session))
+
+;; `niwa-pipeline'
+(declare-function niwa-pipeline-canonical-path
+                  "niwa-pipeline" (path))
+(defvar niwa-pipeline--handler-active-p)
+(autoload 'niwa-pipeline-canonical-path "niwa-pipeline")
 
 ;; `niwa-plan-mode'
 (declare-function niwa-plan-mode-draft-root "niwa-plan-mode" (session &optional directory))
 (autoload 'niwa-plan-mode-draft-root "niwa-plan-mode")
 
-;; `niwa-pipeline'
-(declare-function niwa-pipeline-canonical-path
-                  "niwa-pipeline" (path))
-(autoload 'niwa-pipeline-canonical-path "niwa-pipeline")
-(defvar niwa-pipeline--handler-active-p)
+;; `niwa-remote-artifact'
+(declare-function niwa-remote-artifact-binding "niwa-remote-artifact" (workspace alias))
+(autoload 'niwa-remote-artifact-binding "niwa-remote-artifact")
 
 ;; `niwa-session-persistence'
 (declare-function niwa-session-persistence-shallow-ensure-files

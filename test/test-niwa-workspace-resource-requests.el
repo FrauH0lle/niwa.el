@@ -9,6 +9,7 @@
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-coordination-test-support"))
 (require 'niwa-chat)
+(require 'niwa-coordination)
 (require 'niwa-execution)
 (require 'niwa-pipeline)
 (require 'niwa-resource-capf)
@@ -160,8 +161,10 @@
                       (when-let* ((result (niwa-resource-capf)))
                         (all-completions "" (nth 2 result))))))
         (should (member directory (complete chat "workspace://")))
-        (should (member link (complete chat directory)))
-        (should-not (member link (complete third directory))))
+        (cl-letf (((symbol-function 'niwa-coordination-snapshot)
+                   (lambda (&rest _) (ert-fail "Composer reread the route store"))))
+          (should (member link (complete chat directory)))
+          (should-not (member link (complete third directory)))))
       (save-window-excursion
         (with-temp-buffer
           (switch-to-buffer (current-buffer))

@@ -5,7 +5,13 @@
   "command": ["python3", "-B", "connector/main.py"],
   "settings": "settings.json",
   "provides": ["inbox", "outbox"],
-  "outbox_actions": {"reply": true, "pull_request": "create_and_update"},
+  "outbox_actions": {
+    "reply": {"effect": "reply", "inputs": {"event_ref": "string", "text": "string", "keep_as_draft": "optional_boolean"}},
+    "pull_request": {"effect": "pull_request", "inputs": {
+      "thread_id": "string", "branch": "one_of", "update_of": "one_of",
+      "title": "string", "body": "string", "tests": "string"
+    }}
+  },
   "notice_watch": {
     "label": "Pull request",
     "enabled_setting": "pull_requests",

@@ -438,11 +438,25 @@ Niwa checks the running package or, when stopped, the locally installed
 package. A missing or invalid package offers no actions. This contract grants
 no authority and adds no wire requests.
 
-An Outbox package declares its supported inputs in `outbox_actions`, for example
-`{"reply": 4000}` or `{"reply": true, "pull_request": "create_and_update"}`.
-`reply` accepts a positive character limit or `true` for no package limit.
-`pull_request` accepts `"create"` or `"create_and_update"`. Omitted actions
-are unavailable. Refresh installed packages with the new manifest before use.
+An Outbox package names its operations in `outbox_actions`. Read
+`workspace://connections/NAME` for the exact names and inputs. For example,
+this connector accepts `operation: "comment"`, not `operation: "reply"`:
+
+```json
+{"comment":{"effect":"reply","inputs":{"event_ref":"string","text":4000}}}
+```
+
+Declare at most one operation per supported effect. The inputs are exact:
+
+- `reply` requires `event_ref` and `text` as nonblank strings. In place of
+  `"string"` for `text`, a positive integer limits its character count. To
+  allow private drafts, also declare `"keep_as_draft":"optional_boolean"`.
+- `pull_request` requires `thread_id`, `title`, `body` and `tests` as nonblank
+  strings. For creation only declare `"branch":"string"`. To support updates,
+  declare both `branch` and `update_of` as `"one_of"`; supply exactly one.
+
+Omitted operations are unavailable. Unknown effects or extra fields invalidate
+the manifest. Refresh installed packages with the new manifest before use.
 Niwa checks the running package (installed copy if stopped) at staging and
 the sender again before delivery. This can only narrow policy, never grant it.
 Replace `StageReply` and `StagePullRequest` calls with the respective `Outbox`

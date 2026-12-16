@@ -96,7 +96,9 @@
                   (dolist (pair (list (cons turn link) (cons link turn)))
                     (button-activate (button-at (point)))
                     (let ((name (format "*%s*" (car pair))))
-                      (niwa-test--await 10 "Missing catalog" (get-buffer name))
+                      (should (get-buffer-window name))
+                      (niwa-test--await 10 "Missing attachment catalog entry"
+                        (with-current-buffer name (string-search (cdr pair) (buffer-string))))
                       (set-buffer name)
                       (goto-char (point-min))
                       (search-forward (cdr pair))
