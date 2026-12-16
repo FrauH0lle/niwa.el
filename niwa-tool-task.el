@@ -696,7 +696,7 @@ MAX-LINES caps the rendered body without changing task storage."
                   rows)))))
     (niwa-tool-task--render-rows (nreverse rows) max-lines)))
 
-(defun niwa-tool-task--format-for-llm (tasks)
+(defun niwa-tool-task-format-for-llm (tasks)
   "Return a plain-text summary of TASKS for the LLM."
   (if (null tasks)
       "No tasks recorded."
@@ -718,7 +718,7 @@ MAX-LINES caps the rendered body without changing task storage."
 
 (defun niwa-tool-task-format-active-for-llm (session)
   "Return SESSION's non-completed tasks in the TaskList text shape."
-  (niwa-tool-task--format-for-llm
+  (niwa-tool-task-format-for-llm
    (cl-remove-if-not #'niwa-tool-task--active-p
                      (niwa-session-tasks session))))
 
@@ -1052,11 +1052,11 @@ any task changes."
                     (when created
                       (format "Created %d task%s:\n%s"
                               (length created) (if (cdr created) "s" "")
-                              (niwa-tool-task--format-for-llm created)))
+                              (niwa-tool-task-format-for-llm created)))
                     (when updated
                       (format "Updated %d task%s:\n%s"
                               (length updated) (if (cdr updated) "s" "")
-                              (niwa-tool-task--format-for-llm updated)))
+                              (niwa-tool-task-format-for-llm updated)))
                     note-feedback))
              "\n")))))
 
@@ -1083,8 +1083,8 @@ any task changes."
           (if filter
               (format "Tasks with status %s:\n%s"
                       (niwa-tool-task--status-string filter)
-                      (niwa-tool-task--format-for-llm filtered))
-            (niwa-tool-task--format-for-llm filtered)))))
+                      (niwa-tool-task-format-for-llm filtered))
+            (niwa-tool-task-format-for-llm filtered)))))
 
 (defun niwa-tool-task--handle-get (id)
   "Return full details of task ID."
@@ -1094,22 +1094,23 @@ any task changes."
     (let ((task (niwa-tool-task--find session id)))
       (unless task
         (error "No task with id %s" id))
-      (with-temp-buffer
-        (insert (format "#%d [%s] %s\n"
-                        (niwa-task-id task)
-                        (niwa-tool-task--status-string
-                         (niwa-task-status task))
-                        (niwa-task-subject task)))
-        (when-let* ((d (niwa-task-description task)))
-          (insert (format "Description: %s\n" d)))
-        (when-let* ((o (niwa-task-owner task)))
-          (insert (format "Owner: %s\n" o)))
-        (when-let* ((bb (niwa-task-blocked-by task)))
-          (insert (format "Blocked by: %s\n"
-                          (mapconcat #'number-to-string bb ", "))))
-        (when-let* ((m (niwa-task-metadata task)))
-          (insert (format "Metadata: %S\n" m)))
-        (list :result (buffer-string))))))
+      (list :result (niwa-tool-task-details task)))))
+
+(defun niwa-tool-task-details (task)
+  "Return the full TaskList record for TASK."
+  (with-temp-buffer
+    (insert (format "#%d [%s] %s\n" (niwa-task-id task)
+                    (niwa-tool-task--status-string (niwa-task-status task))
+                    (niwa-task-subject task)))
+    (when-let* ((d (niwa-task-description task)))
+      (insert (format "Description: %s\n" d)))
+    (when-let* ((o (niwa-task-owner task)))
+      (insert (format "Owner: %s\n" o)))
+    (when-let* ((bb (niwa-task-blocked-by task)))
+      (insert (format "Blocked by: %s\n" (mapconcat #'number-to-string bb ", "))))
+    (when-let* ((m (niwa-task-metadata task)))
+      (insert (format "Metadata: %S\n" m)))
+    (buffer-string)))
 
 
 ;;

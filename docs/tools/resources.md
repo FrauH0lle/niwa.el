@@ -52,6 +52,10 @@ the base prompt's tool-orchestration section.
   sources. Glob matches names and Grep searches the catalog. Use an exact
   `skill://NAME@SOURCE-KEY` result to inspect source or search package files.
   Reading does not prepare or invoke a skill.
+- `sessions://SID/tasks/` - Glob task IDs or Grep summaries. For one status use
+  a pattern like `^sessions://[^ ]+  #\d+ \[pending\]`. Read or Grep a returned
+  task link for details. Read `sessions://SID/goal` for usage and budget.
+  Use `current` for your session. Saved progress is historical, not live.
 - `sessions://SID/agents/` - Read or Grep live activity; Glob paths like
   `root/review/*`. Only your own session links to results. Read
   `sessions://current/agents/root/review` for the latest settled result or

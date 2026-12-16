@@ -401,6 +401,28 @@ are mapped below the opened workspace root before containment is checked."
    :completed-turn (plist-get plist :completed-turn)
    :metadata    (plist-get plist :metadata)))
 
+(defun niwa-session-codec-progress (source family)
+  "Observe FAMILY from SOURCE, a live session or verified sidecar."
+  (let ((live (niwa-session-p source)))
+    (pcase family
+      ("goal" (if live (niwa-session-goal source)
+                (niwa-session-codec--goal-from-plist (plist-get source :goal))))
+      ("tasks"
+       (let ((owners (unless live (mapcar (lambda (record) (list (plist-get record :path)))
+                                          (plist-get source :agent-registry))))
+             (seen (make-hash-table)))
+         (cl-loop for record in (if live (niwa-session-tasks source) (plist-get source :tasks))
+                  for task = (if live record (niwa-session-codec--task-from-plist record owners))
+                  for id = (niwa-task-id task)
+                  for blockers = (niwa-task-blocked-by task)
+                  unless (and (integerp id) (> id 0) (not (gethash id seen))
+                              (stringp (niwa-task-subject task))
+                              (memq (niwa-task-status task) '(pending in-progress completed))
+                              (proper-list-p blockers) (cl-every #'integerp blockers))
+                  do (error "Invalid task")
+                  do (puthash id t seen)
+                  collect task))))))
+
 
 ;;
 ;;; Top-level serialize / deserialize

@@ -20,6 +20,11 @@ and does not change durable accounting.
 An invalid accepted-plan address is reported as `plan_reference_error`, leaving
 the Goal inspectable without changing its state.
 
+Authorized coordinators can Read `sessions://SID/goal` for the same accounting.
+Live usage belongs to the target root's request. Saved status describes the
+checkpoint, even if it says `active`; reading never resumes the session. Peer
+reads omit private diagnostics and owner-relative plan links.
+
 Automatic continuation turns finish quietly. When a Goal becomes `complete` or
 `blocked`, it sends one [notice](tools.md#notify) with its status and objective;
 a completion claim awaiting verification does not notify.

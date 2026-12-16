@@ -13,6 +13,7 @@ Read does not expand wildcards or read ordinary directories.
   `mcp://`, `shared://`, `info://`, and `niwa://`. Read bare roots for
   available entries. `memory://` groups topics by source and links dated evidence
   separately. `sessions://current/history/` lists conversations.
+  `sessions://SID/tasks/` links task details; `sessions://SID/goal` shows status and budget.
   `sessions://SID/agents/` lists live activity. Only your session's
   `sessions://SID/agents/root/PATH` returns a result, never a transcript.
   `sessions://current/executions/` lists your live commands; its `output/`

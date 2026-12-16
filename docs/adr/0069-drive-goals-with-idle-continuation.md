@@ -4,7 +4,9 @@ A Goal is a durable objective whose active session automatically starts another
 ordinary root turn whenever the session becomes idle: when a root turn settles,
 and when the last interaction or queued follow-up holding an idle session
 clears. The model can create a Goal through `CreateGoal` on an explicit user or
-trusted instruction request and inspect any current status through `GetGoal`. It declares only
+trusted instruction request and inspect any current status through `GetGoal`.
+Authorized roots can also inspect `sessions://SID/goal` without taking control.
+The owning root declares only
 `complete` or genuinely `blocked` through `UpdateGoal`;
 user/system controls handle pause and budget limits, while runtime failures
 pause rather than making claims about task feasibility. Planning, approval,
@@ -53,6 +55,11 @@ totals persist as incomplete accounting with the known lower bound, which stops
 bounded continuation.
 
 ## Decision history
+
+`GetGoal` originally combined observation with the caller's own request.
+A coordinator needs the target's accounting instead. Share the observation,
+not the authority to start, continue or verify a Goal. Decode saved status
+without normal resume, which would turn a recorded active Goal into paused.
 
 Continuation was first scheduled only at Goal start, resume, budget and
 objective changes, and root-turn settlement. Its gate, however, also waits for

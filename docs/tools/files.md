@@ -28,6 +28,9 @@ are not filesystem paths.
 | `workspace://work/`, `sessions://SID/work/`, `sessions://SID/plans/` | Yes | Yes | Yes | Shared work, private files and plans |
 | `sessions://SID/executions/` | Yes | IDs | List | Live status; exact ID is Read-only |
 | `sessions://SID/executions/output/` | Yes | Yes | Text | Persisted tool/execution output |
+| `sessions://SID/tasks/` | Yes | IDs | Summaries | Task status, owners and blockers |
+| `sessions://SID/tasks/ID` | Yes | No | Yes | Full task record |
+| `sessions://SID/goal` | Yes | No | No | Goal status, usage and budget |
 | `skill://` | Yes | Names | Catalog | Enabled skill descriptions |
 | Selected `skill://` package | Yes | Yes | Yes | Discovered skill package |
 | `sessions://SID/agents/` | Yes | Paths | Activity | Live `/root` tree, including visible peers |

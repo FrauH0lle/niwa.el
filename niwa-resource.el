@@ -193,10 +193,10 @@
 (autoload 'niwa-tool-usage-available-p "niwa-tool-usage")
 
 ;; `niwa-workspace-resource'
-(declare-function niwa-workspace-resource-completions "niwa-workspace-resource" (session))
+(declare-function niwa-workspace-resource-completions "niwa-workspace-resource" (session context))
 (autoload 'niwa-workspace-resource-completions "niwa-workspace-resource")
 (declare-function niwa-workspace-resource-execute "niwa-workspace-resource"
-                  (operation scheme components session))
+                  (operation scheme components session context))
 (declare-function niwa-workspace-resource-plan-owner "niwa-workspace-resource" (session id))
 (autoload 'niwa-workspace-resource-plan-owner "niwa-workspace-resource")
 (autoload 'niwa-workspace-resource-execute "niwa-workspace-resource")
@@ -715,7 +715,7 @@ SCHEME is nil, include roster metadata without resolving skill identities."
           :owner (and (eq scheme 'sessions) session (niwa-session-session-id session))
           :output-prefix (and session (niwa-resource-output-prefix session))
           :session-addresses
-          (when (eq scheme 'sessions) (niwa-workspace-resource-completions session))
+          (when (eq scheme 'sessions) (niwa-workspace-resource-completions session context))
           :agent-base
           (when-let* (((eq scheme 'sessions)) (id (and session (niwa-session-session-id session))))
             (concat "sessions://" (niwa-resource-encode-component id) "/agents/"))
@@ -919,7 +919,7 @@ Physical resolution is intentionally not performed here."
                      (if (equal (car parts) "current")
                          (list :components parts :dynamic-p t)
                        (list :components parts :locator-class 'workspace-relative)))
-                    ((equal (cdr parts) '("agents"))
+                    ((member (cdr parts) '(("agents") ("tasks")))
                      (list :components parts :dynamic-p t))
                     ((member (cadr parts) '("work" "plans"))
                      (let ((plans (equal (cadr parts) "plans")))
@@ -936,6 +936,12 @@ Physical resolution is intentionally not performed here."
                        (list :components parts :locator-class
                              (if (equal (car parts) "current") 'session-relative 'workspace-relative)))
                       (t (signal 'niwa-resource-error '("Unknown execution resource")))))
+                    ((and (not (string-suffix-p "/" address))
+                          (or (equal (cdr parts) '("goal"))
+                              (and (equal (cadr parts) "tasks") (length= parts 3)
+                                   (string-match-p "\\`[1-9][0-9]*\\'" (nth 2 parts)))))
+                     (list :components parts :locator-class
+                           (if (equal (car parts) "current") 'session-relative 'workspace-relative)))
                     ((or (cdr parts) (and parts (string-suffix-p "/" address)))
                      (signal 'niwa-resource-error '("Unknown session resource; Read sessions://")))
                     ((or (null parts) (equal parts '("current")))
@@ -1013,7 +1019,8 @@ Physical resolution is intentionally not performed here."
                               "")))
                  (t "")))
                ((or (and (eq scheme 'sessions)
-                         (member (cdr components) '(("agents") ("history") ("executions") ("executions" "output"))))
+                         (member (cdr components) '(("agents") ("tasks") ("history")
+                                                    ("executions") ("executions" "output"))))
                     (and (or (memq scheme '(niwa workspace memory)) (plist-get specific :working))
                          components (plist-get specific :dynamic-p)))
                 (concat (niwa-resource--canonical-components components) "/"))
@@ -1750,7 +1757,7 @@ the union index read, which already tolerates missing roots."
       ((or 'workspace 'sessions)
        (if (plist-get parsed :agent-path)
            (niwa-resource--agent-read (plist-get data :record) parsed (car components))
-         (niwa-workspace-resource-execute operation scheme components session)))
+         (niwa-workspace-resource-execute operation scheme components session context)))
       ('history
        (let* ((allowed-ids (niwa-coordination-external-task-ids session))
               (workspace (if allowed-ids
@@ -2072,7 +2079,8 @@ errors before any content or handler is reached."
                            (and (eq scheme 'mcp) (null (cdr components)))
                            (and (eq scheme 'sessions)
                                 (or (null components) (plist-get data :output-p)
-                                    (member (cdr components) '(("agents") ("executions")))))
+                                    (member (cdr components) '(("agents") ("tasks") ("executions")))
+                                    (and (eq operation 'grep) (equal (cadr components) "tasks"))))
                            (eq scheme 'history)))
                   (and (eq operation 'apply-patch)
                        (or working (eq scheme 'memory)

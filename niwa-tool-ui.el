@@ -41,7 +41,7 @@
 (autoload 'niwa-session-artifacts-save "niwa-session-artifacts")
 
 ;; `niwa-session-catalog'
-(declare-function niwa-session-persistence-mail-catalog "niwa-session-catalog" (workspace))
+(declare-function niwa-session-persistence-mail-catalog "niwa-session-catalog" (workspace &optional observe-sidecar))
 (declare-function niwa-session-persistence-parse-iso-time "niwa-session-catalog" (str))
 (autoload 'niwa-session-persistence-mail-catalog "niwa-session-catalog")
 (autoload 'niwa-session-persistence-parse-iso-time "niwa-session-catalog")
@@ -169,13 +169,14 @@
       (niwa-turn-trigger (niwa-engine-info (niwa-engine-owner request)))
     (niwa-session-last-turn-trigger session)))
 
-(defun niwa-tool-ui-workspace-roster (workspace target &optional project)
+(defun niwa-tool-ui-workspace-roster (workspace target &optional project observe-sidecar)
   "Return WORKSPACE's root roster for TARGET and any incomplete-read warning.
-PROJECT can append fields from each admitted live session or saved entry."
+PROJECT can append fields from each admitted live session or saved entry.
+OBSERVE-SIDECAR receives catalog data before admission, never proof of access."
   (let* ((roots (make-hash-table :test #'equal))
          (catalog (condition-case nil
                       (when (niwa-session-persistence-mail-store workspace)
-                        (niwa-session-persistence-mail-catalog workspace))
+                        (niwa-session-persistence-mail-catalog workspace observe-sidecar))
                     (file-error '(:unreadable-store t))))
          rows)
     (cl-labels ((add (id title state stamp outcome trigger user-at source)

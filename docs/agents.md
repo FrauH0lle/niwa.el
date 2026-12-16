@@ -863,6 +863,11 @@ frees. Any activation reading unread Plan-sender mail retains its stamp. See
 
 ## Task status
 
+Read `sessions://current/tasks/` for the list or follow a visible session's
+[progress links](address-to-resource.md) to coordinate across roots. Each row
+links to that session's task ID. A saved list describes the checkpoint.
+Reading a task gives no authority to edit it.
+
 Tasks are tracked per caller (`/root` and each retained agent path). Agent-owned
 tasks and status notes use the retained agent's canonical path for automatic
 assignment, grouping, rendering, and terminal finalization; opaque storage IDs

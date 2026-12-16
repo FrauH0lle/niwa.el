@@ -1,12 +1,13 @@
 ;;; niwa-workspace-resource.el --- Read-only workspace discovery -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; Project workspace and root coordination metadata, never a session's contents.
+;; Project workspace metadata and authorized progress, never conversations.
 
 ;;; Code:
 
 (require 'map)
 (require 'niwa-agent-control)
+(require 'niwa-engine)
 (require 'niwa-execution-target)
 (require 'niwa-note-draft)
 (require 'niwa-resource)
@@ -36,11 +37,29 @@
 ;; `niwa-tool-exec'
 (autoload 'niwa-tool-exec--execution-facts-xml "niwa-tool-exec")
 
+;; `niwa-session-codec'
+(declare-function niwa-session-codec-progress "niwa-session-codec" (source family))
+(autoload 'niwa-session-codec-progress "niwa-session-codec")
+
+;; `niwa-tool-goal'
+(declare-function niwa-tool-goal-observation "niwa-tool-goal" (goal info &optional local))
+(autoload 'niwa-tool-goal-observation "niwa-tool-goal")
+
+;; `niwa-tool-task'
+(declare-function niwa-tool-task-details "niwa-tool-task" (task))
+(declare-function niwa-tool-task-format-for-llm "niwa-tool-task" (tasks))
+(autoload 'niwa-tool-task-details "niwa-tool-task")
+(autoload 'niwa-tool-task-format-for-llm "niwa-tool-task")
+
 ;; `niwa-tool-ui'
 (declare-function niwa-tool-ui--workspace-roots "niwa-tool-ui" (workspace))
-(declare-function niwa-tool-ui-workspace-roster "niwa-tool-ui" (workspace target &optional project))
+(declare-function niwa-tool-ui-workspace-roster "niwa-tool-ui" (workspace target &optional project observe-sidecar))
 (autoload 'niwa-tool-ui--workspace-roots "niwa-tool-ui")
 (autoload 'niwa-tool-ui-workspace-roster "niwa-tool-ui")
+
+;; `niwa-tools'
+(declare-function niwa-tools--eval-roster "niwa-tools" (owner &rest keys))
+(autoload 'niwa-tools--eval-roster "niwa-tools")
 
 ;; `niwa-outbox-resource'
 (declare-function niwa-outbox-resource-execute "niwa-outbox-resource" (operation session id))
@@ -99,7 +118,7 @@
          (cwd (if live (niwa-execution-target-native-path
                         (niwa-session-execution-target source) (niwa-session-working-directory source))
                 (plist-get summary :working-directory))))
-    (list :live-target (and live (niwa-session-execution-target source))
+    (list :live-root (and live source)
           :live-directory (and live (niwa-session-working-directory source))
           :cwd (and (stringp cwd) (not (file-remote-p cwd)) cwd)
           :isolation (cond ((if live (niwa-session-draft source)
@@ -130,16 +149,26 @@
                       for value = (plist-get row key)
                       when value collect (format "%s=%s" (substring (symbol-name key) 1) value)) " "))))
 
-(defun niwa-workspace-resource--roster (session &optional project)
-  "Return SESSION's admitted roster with optional PROJECT fields."
-  (let* ((roster (niwa-tool-ui-workspace-roster
+(defun niwa-workspace-resource--roster (session &optional project progress-id)
+  "Return SESSION's roster with PROJECT fields and saved data for PROGRESS-ID.
+Use t for PROGRESS-ID to check all local completion links."
+  (let* ((saved (and progress-id (make-hash-table :test #'equal)))
+         (roster (niwa-tool-ui-workspace-roster
                   (niwa-session-workspace session) (niwa-session-execution-target session)
-                  project))
+                  project
+                  (when saved
+                    (lambda (dir data)
+                      (let ((sid (file-name-nondirectory (directory-file-name dir))))
+                        (when (and (or (eq progress-id t) (equal progress-id sid))
+                                   (equal sid (plist-get data :session-id)))
+                          (puthash sid data saved)))))))
          (allowed (niwa-coordination-external-task-ids session)))
     (setf (plist-get roster :sessions)
           (cl-loop for row across (plist-get roster :sessions)
                    for sid = (string-remove-prefix "session:" (plist-get row :address))
-                   when (or (not allowed) (member sid allowed)) collect row))
+                   when (or (not allowed) (member sid allowed))
+                   collect (if (and saved (equal (plist-get row :state) "closed"))
+                               (plist-put row :sidecar (gethash sid saved)) row)))
     roster))
 
 (defun niwa-workspace-resource-plan-owner (session id)
@@ -155,18 +184,121 @@
       (signal 'niwa-resource-unavailable '("Session plans unavailable")))
     owner))
 
-(defun niwa-workspace-resource-completions (session)
-  "Return local session addresses visible to SESSION, without remote probes."
+(defun niwa-workspace-resource--progress-links (session context row link)
+  "Return readable progress links below LINK for ROW in SESSION's CONTEXT."
+  (let* ((live (plist-get row :live-root)) (source (or live (plist-get row :sidecar))))
+    (when (and source (not (and live (niwa-workspace-resource--checkout-unavailable
+                                      session (niwa-session-execution-target live)))))
+      (cl-loop for family in '("tasks" "goal")
+               when (and (niwa-workspace-resource--allows-progress session context family)
+                         (ignore-errors (niwa-session-codec-progress source family) t))
+               collect (concat link "/" family (when (equal family "tasks") "/"))))))
+
+(defun niwa-workspace-resource-completions (session context)
+  "Return local addresses visible in SESSION's CONTEXT, without remote probes."
   (when-let* ((workspace (and session (niwa-session-workspace session)))
               ((not (file-remote-p (niwa-workspace-root workspace)))))
     (condition-case nil
-        (cl-loop for row in (plist-get (niwa-workspace-resource--roster session) :sessions)
-                 collect (niwa-workspace-resource--link (string-remove-prefix "session:" (plist-get row :address))))
+        (cl-loop with roster = (niwa-workspace-resource--roster
+                                session (lambda (source)
+                                          (when (niwa-session-p source)
+                                            (list :live-root source))) t)
+                 for row in (plist-get roster :sessions)
+                 for link = (niwa-workspace-resource--link (string-remove-prefix "session:" (plist-get row :address)))
+                 collect link into roots
+                 append (niwa-workspace-resource--progress-links session context row link) into links
+                 finally return (append roots links))
       (file-error nil))))
 
-(defun niwa-workspace-resource--sessions (session id operation)
-  "Run OPERATION on SESSION's visible roots or their metadata for ID."
-  (let* ((roster (niwa-workspace-resource--roster session #'niwa-workspace-resource--metadata))
+(defun niwa-workspace-resource--tasks (tasks link number operation stamp)
+  "Run OPERATION on TASKS at LINK or NUMBER with observation STAMP."
+  (let ((rows (unless number
+                (cl-loop for task in tasks for id = (number-to-string (niwa-task-id task))
+                         collect (list (concat link id) id)))))
+    (if (eq operation 'glob) (list :rows rows)
+      (let* ((body
+              (cond
+               (number
+                (if-let* ((task (cl-find (string-to-number number) tasks :key #'niwa-task-id)))
+                    (niwa-tool-task-details task)
+                  (signal 'niwa-resource-unavailable (list (concat "Task unavailable; Read " link)))))
+               (rows
+                (string-join (cl-loop for task in tasks for row in rows
+                                      collect (concat (car row) "  " (replace-regexp-in-string
+                                                                     "[[:cntrl:]]" " "
+                                                                     (niwa-tool-task-format-for-llm (list task)))))
+                             "\n"))
+               (t (niwa-tool-task-format-for-llm nil))))
+             (text (concat stamp "\n" body)))
+        (if (eq operation 'grep)
+            (let* ((name (concat "tasks/" (or number "list")))
+                   (doc (niwa-resource-text-document (concat link number) text)))
+              (when rows (setq doc (plist-put doc :links (vconcat (list link) (mapcar #'car rows)))))
+              (list :resource-search-documents (list (cons name text))
+                    :resource-search-maps (list (cons name doc))))
+          text)))))
+
+(defun niwa-workspace-resource--allows-progress (session context family)
+  "Keep FAMILY inspection within the calling SESSION's tool CONTEXT."
+  (let* ((inv (plist-get context :invocation))
+         (request (plist-get context :request))
+         (engine (or (plist-get context :engine) (and request (niwa-engine-owner request)))))
+    (or (not (or inv request engine)) ; Editor navigation outside a model request.
+        (and (or (not inv) (and (equal family "tasks")
+                                (eq session (niwa-agent-invocation-parent-session inv))))
+             (not (and request (niwa-request-cancelled-p request)))
+             (member (if (equal family "tasks") "TaskList" "GetGoal")
+                     (niwa-tools--eval-roster (or inv session) :engine engine
+                                              :restriction (if request (niwa-request-bridge-tools request)
+                                                             :unrestricted)))))))
+
+(defun niwa-workspace-resource--progress-source (session sid &optional include-data)
+  "Find SID's visible source for SESSION, with saved progress if INCLUDE-DATA."
+  (if-let* ((live (cl-find sid (niwa-tool-ui--workspace-roots (niwa-session-workspace session))
+                            :key #'niwa-session-session-id :test #'equal)))
+      (let ((allowed (niwa-coordination-external-task-ids session)))
+        (and (or (not allowed) (member sid allowed))
+             (not (niwa-workspace-resource--checkout-unavailable session (niwa-session-execution-target live)))
+             live))
+    (let* ((roster (niwa-workspace-resource--roster session (lambda (row) (list :source row)) (and include-data sid)))
+           (row (cl-find (concat "session:" sid) (plist-get roster :sessions)
+                         :key (lambda (r) (plist-get r :address)) :test #'equal)))
+      (and (equal (plist-get row :state) "closed") row))))
+
+(defun niwa-workspace-resource--progress (session components operation context)
+  "Run OPERATION on COMPONENTS for a visible root in SESSION's CONTEXT."
+  (let* ((sid (car components))
+         (family (cadr components))
+         (link (niwa-workspace-resource--link sid))
+         (row (and (niwa-workspace-resource--allows-progress session context family)
+                   (niwa-workspace-resource--progress-source session sid t)))
+         (live (niwa-session-p row))
+         (source (if live row (plist-get row :source)))
+         (saved (unless live (plist-get row :sidecar))))
+    (unless (or live (and source saved))
+      (signal 'niwa-resource-unavailable '("Session progress unavailable; Read sessions://")))
+    (let ((stamp (if live (format-time-string "live observed %FT%T%z")
+                   (format "saved %s revision %s; historical, activity elsewhere unknown"
+                           (plist-get saved :updated-at) (plist-get (niwa-workspace-resource--metadata source) :revision))))
+          (progress (condition-case nil (niwa-session-codec-progress (if live source saved) family)
+                      (error (signal 'niwa-resource-unavailable '("Session progress unreadable"))))))
+      (if (equal family "goal")
+          (let* ((request (and live (buffer-local-value 'niwa--current-request (niwa-session-root-buffer source))))
+                 (info (and request (niwa-engine-info (niwa-engine-owner request)))))
+            (concat stamp "\n" (niwa-tool-goal-observation progress info (and (eq session source) session))))
+        (let ((result (niwa-workspace-resource--tasks progress (concat link "/tasks/")
+                                                      (nth 2 components) operation stamp)))
+          (if (not (eq operation 'grep)) result
+            (plist-put result :resource-search-visible-p
+                       (lambda ()
+                         (and (niwa-workspace-resource--allows-progress session context family)
+                              (let ((now (niwa-workspace-resource--progress-source session sid)))
+                                (if live (eq now source)
+                                  (and (not (niwa-session-p now)) (equal (plist-get now :source) source)))))))))))))
+
+(defun niwa-workspace-resource--sessions (session id operation context)
+  "Run OPERATION on SESSION's visible roots or metadata for ID in CONTEXT."
+  (let* ((roster (niwa-workspace-resource--roster session #'niwa-workspace-resource--metadata id))
          (rows (plist-get roster :sessions))
          (stamp (format-time-string "%FT%T%z")))
     (cond
@@ -189,11 +321,11 @@
       (let* ((row (cl-find (concat "session:" id) rows :key (lambda (r) (plist-get r :address))
                            :test #'equal))
              (parent (plist-get row :parent))
-             (target (plist-get row :live-target))
+             (target (when-let* ((live (plist-get row :live-root))) (niwa-session-execution-target live)))
              (reason (and target (niwa-workspace-resource--checkout-unavailable session target))))
         (unless row
           (signal 'niwa-resource-unavailable '("Session unavailable; Read sessions:// for visible roots")))
-        (format "%s\nobserved %s\n%scwd: %s\nisolation: %s\npreset: %s\nmodel: %s\neffort: %s%s%s%s%s%s"
+        (format "%s\nobserved %s\n%scwd: %s\nisolation: %s\npreset: %s\nmodel: %s\neffort: %s%s%s%s%s%s%s"
                 (niwa-workspace-resource--row row) stamp (if reason "recorded " "")
                 (or (plist-get row :cwd) "unknown")
                 (if reason (format "unknown (%s)" reason)
@@ -209,7 +341,10 @@
                                                              (concat "session:" parent))) rows))
                     (concat "\nForked from: " (niwa-workspace-resource--link parent)) "")
                 (if (not (equal (plist-get row :state) "closed"))
-                    (concat "\n" (niwa-workspace-resource--link id) "/executions/") "")))))))
+                    (concat "\n" (niwa-workspace-resource--link id) "/executions/") "")
+                (mapconcat (lambda (link) (concat "\n" link))
+                           (niwa-workspace-resource--progress-links session context row
+                                                                   (niwa-workspace-resource--link id)))))))))
 
 (defun niwa-workspace-resource--activity-owner (caller id)
   "Return the live owner of ID if CALLER may inspect activity."
@@ -500,8 +635,8 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
                            when (string-prefix-p token link) collect (cons link " [private request]")) 100)
       (error nil))))
 
-(defun niwa-workspace-resource-execute (operation scheme components session)
-  "Run OPERATION on SCHEME and COMPONENTS for the calling SESSION."
+(defun niwa-workspace-resource-execute (operation scheme components session context)
+  "Run OPERATION on SCHEME and COMPONENTS for the calling SESSION and CONTEXT."
   (let* ((workspace (niwa-session-workspace session))
          (target (niwa-session-execution-target session))
          (root (niwa-execution-target-native-path target (niwa-workspace-root workspace))))
@@ -510,7 +645,9 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
       (niwa-workspace-resource--agents session (car components) operation))
      ((and (eq scheme 'sessions) (equal (cadr components) "executions"))
       (niwa-workspace-resource--executions session components operation))
-     ((eq scheme 'sessions) (niwa-workspace-resource--sessions session (car components) operation))
+     ((and (eq scheme 'sessions) (member (cadr components) '("tasks" "goal")))
+      (niwa-workspace-resource--progress session components operation context))
+     ((eq scheme 'sessions) (niwa-workspace-resource--sessions session (car components) operation context))
      ((member (car components) '("connections" "inbox"))
       (niwa-workspace-inbox-resource-execute operation components session))
      ((equal (car components) "requests") (niwa-workspace-resource--requests session (cadr components) operation))

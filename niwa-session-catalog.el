@@ -466,10 +466,11 @@ directory and its sidecar."
   (plist-get (niwa-session-persistence--enumerate-sessions workspace cached nil observe-sidecar)
              :sessions))
 
-(defun niwa-session-persistence-mail-catalog (workspace)
+(defun niwa-session-persistence-mail-catalog (workspace &optional observe-sidecar)
   "Return WORKSPACE's readable sessions and count of unreadable entries.
+OBSERVE-SIDECAR runs as in `niwa-session-persistence-list-sessions'.
 Return (:sessions LIST :unreadable COUNT) without exposing unknown entries."
-  (let ((catalog (niwa-session-persistence--enumerate-sessions workspace)))
+  (let ((catalog (niwa-session-persistence--enumerate-sessions workspace nil nil observe-sidecar)))
     (list :sessions (plist-get catalog :sessions)
           :unreadable
           (cl-count-if (lambda (entry)

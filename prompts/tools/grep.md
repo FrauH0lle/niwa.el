@@ -11,6 +11,7 @@ Use Glob for filenames and Read for a known contiguous range.
   and `niwa://docs/` or its descendants.
   Search exact Info nodes at `info://MANUAL/NODE` without file filters.
   Search visible lists at `sessions://` or `workspace://worktrees/`.
+  Search `sessions://SID/tasks/` for status rows or `sessions://SID/tasks/ID` for details.
   Search live activity at `sessions://SID/agents/`, not result payloads.
   Under `workspace://connections/` and `workspace://inbox/`, search visible
   metadata and stored receipts, not provider bodies. Omit file filters.

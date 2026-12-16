@@ -90,15 +90,20 @@ Other tool names are unaffected.  Apply this to native and discovered tools."
 
 (defun niwa-tool-goal--handle-get (_args)
   "Return the current Goal and known usage without changing its state."
-  (let* ((fsm (niwa-tool-goal--request "GetGoal"))
-         (info (niwa-engine-info fsm))
-         (goal (niwa-session-goal niwa--session))
-         plan-error
+  (let ((fsm (niwa-tool-goal--request "GetGoal")))
+    (list :result (niwa-tool-goal-observation (niwa-session-goal niwa--session) (niwa-engine-info fsm) niwa--session))))
+
+(defun niwa-tool-goal-observation (goal info &optional local)
+  "Return GOAL as JSON including unaccounted usage in request INFO.
+Only the LOCAL session can use its plan references and host diagnostics."
+  (let* (plan-error
          (plan-address
           (when-let* ((path (and goal (niwa-goal-plan-reference goal))))
-            (condition-case err
-                (niwa-plan-resource-address path niwa--session)
-              (error (setq plan-error (error-message-string err)) nil))))
+            (if local
+                (condition-case err
+                    (niwa-plan-resource-address path local)
+                  (error (setq plan-error (error-message-string err)) nil))
+              (setq plan-error "Inspect the plan in its owning session") nil)))
          (in-flight (and goal
                          (not (plist-get info :niwa-goal-accounted))
                          (equal (niwa-goal-id goal)
@@ -111,15 +116,16 @@ Other tool names are unaffected.  Apply this to native and discovered tools."
                           (or (niwa-goal-tokens-incomplete-p goal)
                               (and in-flight (niwa-goal--native-usage-incomplete-p info)))))
          (budget (and goal (niwa-goal-token-budget goal))))
-    (list :result
-          (json-serialize
+    (json-serialize
            (list :goal
                  (when goal
                    (nconc
                     (list :id (niwa-goal-id goal)
                           :objective (niwa-goal-objective goal)
                           :status (symbol-name (niwa-goal-status goal))
-                          :reason (niwa-goal-reason goal)
+                          :reason (if (and (not local) (niwa-goal-reason-diagnostic goal))
+                                      (niwa-recovery-message (niwa-recovery-category (niwa-goal-reason goal)))
+                                    (niwa-goal-reason goal))
                           :token_budget budget :tokens_used (unless incomplete used))
                     ;; Complete usage has no separate lower bound to report.
                     (when incomplete (list :known_tokens_used used))
@@ -134,7 +140,7 @@ Other tool names are unaffected.  Apply this to native and discovered tools."
                           :turns_run (niwa-goal-turns-run goal)
                           :plan_reference plan-address
                           :plan_reference_error plan-error))))
-           :null-object nil :false-object :false))))
+           :null-object nil :false-object :false)))
 
 (defun niwa-tool-goal--handle-create (args)
   "Create the explicitly requested Goal in ARGS and attribute this turn."

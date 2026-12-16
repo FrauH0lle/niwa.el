@@ -172,6 +172,13 @@ substitute for checking a settled operation's result.
 
 All revisions below refine ADR 0104's closed resolver decision.
 
+- **Progress (2026-12-16).** `TaskList` and `GetGoal` alone cannot distinguish
+  a peer's state from the caller's in a handoff. Bind task and Goal links to
+  the owning session, not a local task number or a focused window. Preserve
+  the caller's inspection permissions independently of roster visibility and
+  withhold pending matches if the source or audience changes. Saved records
+  already contain structured progress, not progress URLs; no migration is needed.
+
 - **Retained results (2026-12-16).** The former `agent://root/PATH` was
   caller-relative: a handoff could identify a different worker at the same
   path. Emit `sessions://SID/agents/root/PATH` and require that owner at use.

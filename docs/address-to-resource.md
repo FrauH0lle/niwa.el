@@ -33,6 +33,8 @@ resource URI.
 | Session roster | `sessions://` | yes | IDs | summaries | no |
 | Session metadata | `sessions://current`, `sessions://SID` | yes | no | no | no |
 | Working files | `workspace://work/[PATH]`, `sessions://SID/work/[PATH]`, `sessions://SID/plans/[PATH]` | yes | yes | yes | yes |
+| Tasks | `sessions://SID/tasks/`, `sessions://SID/tasks/ID` | yes | IDs on list | list or task | no |
+| Goal | `sessions://SID/goal` | yes | no | no | no |
 | Skill catalog | `skill://` | yes | names | descriptions | no |
 | Live executions | `sessions://SID/executions/`, `…/executions/ID` | yes | IDs | list | no |
 | Persisted output | `sessions://SID/executions/output/`, `…/output/HANDLE` | yes | yes | text | no |
@@ -117,6 +119,20 @@ window. Share the returned `sessions://SID` to identify a specific root;
 `session:SID` is its separate mail target. Completion offers local visible
 session addresses without consulting remote stores. These read-only resources
 grant no access to another root's private files, conversation or controls.
+
+Follow the session's progress links for [tasks](agents.md#task-status) and
+the [Goal](goals.md). `current` also works in place of `SID` here. Model calls
+require the respective `TaskList` or `GetGoal` access, including on direct
+guesses. A pending task search checks access again before returning matches.
+A live target with unconfirmed identity relative to the caller, a different
+identity or a pending replacement never falls back to its saved progress.
+
+Glob matches decimal task IDs. Grep on the list searches one summary per task,
+not descriptions. To select a status without matching the subject, anchor the
+status field, e.g. `^sessions://[^ ]+  #\d+ \[in_progress\]` (`pending` and
+`completed` also work). Follow a task link for the full record or Grep there.
+Only `TaskWrite`, `CreateGoal` and `UpdateGoal` perform the corresponding
+model edits, subject to their own permissions.
 
 ## Prompt availability
 
