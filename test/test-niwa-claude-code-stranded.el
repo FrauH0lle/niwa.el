@@ -215,7 +215,8 @@
 (niwa-deftest niwa-agent-control/finished-agent-ends-descendants (:quiet t)
   (niwa-engine-test--with-claude-session
     (let* ((file (file-name-concat root "evidence.txt"))
-           held lead helper)
+           (agent (symbol-function 'niwa-tool-ui--agent))
+           held spawn-reply lead helper)
       (write-region "EVIDENCE" nil file nil 'silent)
       (setq-local gptel-system-prompt "Stranded descendant fixture"
                   gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
@@ -223,6 +224,17 @@
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-tool-fs-read)
                      (lambda (callback args) (setq held (cons callback args)) nil))
+                    ((symbol-function 'niwa-tool-ui--agent)
+                     (lambda (callback args)
+                       (funcall agent
+                                (if (equal (niwa-current-origin) "/root/lead")
+                                    (lambda (&rest reply)
+                                      (let ((data (plist-get (car reply) :render-data)))
+                                        (if (equal (plist-get data :path) "/root/lead/helper")
+                                            (setq spawn-reply (lambda () (apply callback reply)))
+                                          (apply callback reply))))
+                                  callback)
+                                args)))
                     ((symbol-function 'niwa-claude-code-launch)
                      (niwa-stranded-test--launch
                       `(("/root"
@@ -236,9 +248,12 @@
                         ("/root/lead/helper" . [,(niwa-stranded-test--read file)])))))
             (niwa--insert-user-turn "Delegate to a lead")
             (niwa--send-request "Delegate to a lead")
-            (niwa-test--await 8 "The helper's Read was not held" held)
+            ;; The lead must not finish before its helper is blocked in Read.
+            (niwa-test--await 8 "The helper's Read or spawn reply was not held"
+              (and held spawn-reply))
             (setq lead (cdr (assoc "/root/lead" (niwa-session-agent-registry session)))
                   helper (cdr (assoc "/root/lead/helper" (niwa-session-agent-registry session))))
+            (funcall (prog1 spawn-reply (setq spawn-reply nil)))
             ;; The root consumes the lead's RESULT; the helper then ends.
             (niwa-test--await 8 "The finished lead's helper did not end"
               (not (or (niwa-turn-busy-p buffer) (niwa-agent-control-active-turn-p session))))
