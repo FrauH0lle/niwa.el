@@ -17,6 +17,8 @@
 (require 'niwa-execution)
 (require 'niwa-hooks)
 (require 'niwa-mcp-tools)
+(require 'mcp)
+(require 'mcp-hub)
 (require 'niwa-presets)
 (require 'niwa-queue)
 (require 'niwa-tool-render-data)
@@ -163,6 +165,35 @@
 
 (ert-deftest niwa-eval-bridge-claude-mcp-boundary ()
   (niwa-eval-test--exercise 'claude))
+
+(ert-deftest niwa-eval-bridge-mcp-restricted-guesses ()
+  "Exact MCP guesses do not bypass the Eval caller's tool roster."
+  (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "mcp")
+    (niwa-tools-register)
+    (let ((mcp-server-connections (make-hash-table :test #'equal)) calls)
+      (puthash "docs" 'current mcp-server-connections)
+      (cl-letf (((symbol-function 'mcp-hub-get-servers)
+                 (lambda () '((:name "docs" :status connected :resources [(:uri "db:one" :name "Map")]))))
+                ((symbol-function 'mcp-read-resource)
+                 (lambda (&rest args) (push args calls) '(:contents [(:text "body")]))))
+        (dolist (allowed '(nil t))
+          (setq-local gptel-tools
+                      (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-get name)))
+                              (if allowed '("Eval" "Read" "Glob" "Grep") '("Eval"))))
+          (setq-local niwa--current-request
+                      (niwa-request--create
+                       :origin "/root" :session niwa--session
+                       :context (list :buffer (current-buffer) :tools gptel-tools)))
+          (dolist (case '((("Read" :file_path "mcp://docs/db%3Aone") "body")
+                          (("Glob" :path "mcp://docs" :pattern "Map") "mcp://docs/db%3Aone")
+                          (("Grep" :path "mcp://docs" :pattern "Map") "mcp://docs/db%3Aone")))
+            (let (output)
+              (niwa-eval-test--send
+               'gptel (prin1-to-string (cons 'niwa-call-tool (car case))) "live"
+               (lambda (result &rest _) (setq output result)))
+              (niwa-eval-test--wait (lambda () output))
+              (should (string-search (if allowed (cadr case) "not available in this Eval") output))))
+          (should (equal calls (when allowed '((current "db:one"))))))))))
 
 (ert-deftest niwa-eval-bridge-bash-preset-reads-manuals ()
   "The niwa-bash preset reads the niwa://docs/ manuals it names through Eval."

@@ -30,7 +30,7 @@ resource URI.
 | Persistent memory | `memory://root`, `memory://ROOT-KEY/RELATIVE-PATH` | yes | yes | yes | explicit file descendants |
 | Workspace journal | `memory://journal/`, `memory://journal/FILE` | yes | yes | yes | no |
 | Workspace notes | `notes://`, `notes://UUID.md` | yes | yes | yes | no |
-| MCP resource | `mcp://`, `mcp://ENCODED-SERVER`, `mcp://ENCODED-SERVER/ENCODED-URI` | yes | no | no | no |
+| MCP resource | `mcp://`, `mcp://ENCODED-SERVER`, `mcp://ENCODED-SERVER/ENCODED-URI` | yes | names | catalog | no |
 | Shared item | `shared://`, `shared://ID[/PART]`, `shared://library[/NAME][/sheet.png]` | yes | no | text views | attached remote HTML files only |
 | Niwa catalogs | `niwa://` | yes | no | no | no |
 | Packaged documentation | `niwa://docs/`, `niwa://docs/RELATIVE-PATH` | yes | yes | yes | no |
@@ -567,10 +567,18 @@ at the lines Read shows.
 
 ### `mcp://`
 
-Bare `mcp://` lists configured servers and availability. A server-only
-address lists resources advertised by the current connected server. A complete
-address passes the decoded native URI unchanged to the same configured-server
-read interface used by `@mcp` expansion.
+Read `mcp://` for configured servers and their last known availability. Follow
+one server link for its advertised resources. Both catalogs use local hub
+metadata: no connection probes, body reads or tool calls. Glob matches the
+logical names in that catalog, not descriptions or URIs. Grep matches the
+visible rows, including descriptions and native URIs. Its default results
+are links; content and count refer to lines of the catalog Read.
+
+Only Read accepts a complete resource link. It passes the decoded native URI
+unchanged to the same configured-server read interface used by `@mcp`
+expansion. For example, `mcp://a%2Fb/db%3A%252F` selects server `a/b` and
+URI `db:%2F`. An address alone never attaches content. Callable MCP actions
+belong in tool discovery, not the resource catalog.
 
 MCP reads are fresh on every call and use the current connection. Unknown,
 disconnected, or failed resources return no content and follow ordinary tool

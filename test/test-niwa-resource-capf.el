@@ -434,6 +434,21 @@
       (delete-directory root t))))
 
 (niwa-deftest niwa-resource-capf-mcp
+  (:doc "returns canonical addresses only for a connected server's catalog")
+  (with-temp-buffer
+    (let ((status 'connected))
+      (cl-letf (((symbol-function 'mcp-hub-get-servers)
+                 (lambda () `((:name "a/b" :status ,status
+                               :resources [(:uri "db:%2F") (:uri "") (:uri "..")])))))
+        (insert "mcp://a%2fb/")
+        (should (equal '("mcp://a%2Fb/db%3A%252F")
+                       (niwa-resource-capf-test--candidates (niwa-resource-capf))))
+        (setq status 'disconnected)
+        (erase-buffer)
+        (insert "mcp://a%2Fb/")
+        (should-not (niwa-resource-capf))))))
+
+(niwa-deftest niwa-resource-capf-mcp-metadata
   (:doc "uses configured MCP metadata without reading resources")
   (let ((servers
          '((:name "docs" :status connected

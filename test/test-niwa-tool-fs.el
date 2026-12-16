@@ -97,8 +97,12 @@
       (let ((prompt (niwa-tool-prompt (niwa-tool-get name))))
         (should (string-search "`history://saved`" prompt))
         (should (string-search "selected `skill://` package" prompt))
+        (should (string-search "`mcp://` or a selected MCP server" prompt))
         (if (equal name "Glob")
-            (should (string-search "Live history, agent, and MCP addresses do not support Glob" prompt))
+            (progn
+              (should (string-search "match whole names" prompt))
+              (should (string-search "Live history and agent addresses do not support Glob" prompt)))
+          (should (string-search "search catalog rows, not bodies" prompt))
           (should (string-search "`history://root`" prompt))
           (should (string-search "`shared://`" prompt))
           (should (string-search "Bare `history://`" prompt))

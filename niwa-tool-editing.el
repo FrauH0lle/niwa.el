@@ -48,6 +48,8 @@
 (declare-function niwa-resource-address-like-p "niwa-resource" (value))
 (declare-function niwa-resource-encode-component "niwa-resource" (component))
 (declare-function niwa-resource-execute "niwa-resource" (attempt &optional executor options))
+(declare-function niwa-resource-text-document "niwa-resource" (address text))
+(autoload 'niwa-resource-text-document "niwa-resource")
 (declare-function niwa-resource-parse-address "niwa-resource" (address))
 (autoload 'niwa-resource-address-like-p "niwa-resource")
 (autoload 'niwa-resource-encode-component "niwa-resource")
@@ -227,16 +229,6 @@ file's text; searched, they are every text file at or under the path."
                                   :mime (plist-get result :mime)))))))))))
     (error (funcall callback (list :error (error-message-string err))))))
 
-(defun niwa-tool-editing--text-document (address text)
-  "Return file TEXT, read at ADDRESS, as a search document of its Read lines."
-  (let ((lines (split-string (string-remove-suffix "\n" text) "\n"))
-        (bytes 0) (line 0) spans)
-    (dolist (value lines)
-      (let ((end (+ bytes (string-bytes value) 1)))
-        (push (vector bytes end (cl-incf line)) spans)
-        (setq bytes end)))
-    (list :address address :text text :lines (vconcat lines) :spans (vconcat (nreverse spans)))))
-
 (defun niwa-tool-editing--search-files (id prefix callback)
   "Call CALLBACK with search documents of remote artifact ID's files.
 They are the text files at PREFIX or beneath it, every one for an empty
@@ -257,7 +249,7 @@ CALLBACK receives (:documents DOCUMENTS) or (:error MESSAGE)."
                 (if-let* ((message (plist-get reply :error)))
                     (funcall callback (list :error message))
                   (when-let* ((text (plist-get (plist-get reply :result) :text)))
-                    (push (niwa-tool-editing--text-document (address (car files)) text)
+                    (push (niwa-resource-text-document (address (car files)) text)
                           documents))
                   (next (cdr files))))))))
       (niwa-artifact-backend-call

@@ -29,7 +29,7 @@ are not filesystem paths.
 | `niwa://` | Yes | No | No | Niwa catalog discovery |
 | `niwa://docs/` and descendants | Yes | Yes | Yes | Installed Markdown documentation |
 | `niwa://quotas/` or `niwa://quotas/BACKEND` | Yes | No | No | Fetch fresh subscription quotas for all supported backends or one encoded name |
-| `mcp://` | Yes | No | No | Connected servers' advertised resources |
+| `mcp://` and selected server | Yes | Names | Catalog | Known status, then advertised resources; exact resources are Read-only |
 
 Read `niwa://docs/` for the index and immediate entries, or Glob `**/*.md`
 there to list manuals recursively. Packaged manuals do not grant tool access.
@@ -105,8 +105,13 @@ alias; a missing or ambiguous origin does not fall back to another skill.
 MCP locators encode the entire server name and native resource URI as separate
 URI components: `mcp://ENCODED-SERVER/ENCODED-RESOURCE-URI`. Encode internal
 slashes, colons, fragments, percent signs, spaces, and Unicode. Reading
-`mcp://ENCODED-SERVER` lists its advertised resources; it is not a filesystem
-directory or a network access grant.
+`mcp://ENCODED-SERVER` lists only its advertised resources. Neither catalog
+contacts a server. Glob matches the whole logical name, case-insensitively,
+with `*`, `?` and bracket classes, not filesystem traversal or brace expansion.
+Grep searches visible catalog rows, not resource bodies. It returns matching
+links by default; content and count refer to catalog lines. File filters
+(`glob`, `type`) do not apply. Read an exact link to request fresh text from
+that server's current connection. A link is not a network access grant.
 
 For lifecycle, containment, and full address semantics, consult
 `niwa://docs/address-to-resource.md`.

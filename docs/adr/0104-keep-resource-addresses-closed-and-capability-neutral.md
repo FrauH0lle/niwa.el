@@ -36,6 +36,11 @@ within the operation, without visiting source or initializing conversations.
 Discovery advertises capability without loading note contents or observing the
 store. Note actions, not ApplyPatch, own mutation.
 
+MCP discovery uses local hub metadata at two levels: configured servers,
+then one connected server's advertised resources. Glob matches names and
+Grep searches those catalog rows. Only an exact Read or an `@mcp` attachment
+requests a body, on the selected server's current connection.
+
 Standalone and sticky Plan permit ApplyPatch only when every source and
 destination is a non-bare session-owned `work://` descendant outside
 `work://shared/`. This permits durable plans and private notes while preserving
@@ -135,6 +140,12 @@ All revisions below refine ADR 0104's closed resolver decision.
   cancellable retrieval and plain quota projection of `SubscriptionUsage`
   rather than probing on discovery or exposing `/usage` display data. The
   new locators introduce no stored binding or format change.
+
+- **MCP catalog search (2026-12-16).** Previously MCP supported only Read.
+  Searching the visible metadata rather than linked bodies avoids querying
+  every server or treating resource discovery as permission to invoke tools.
+  Server and native URI identity are unchanged; there is no stored link to
+  migrate.
 
 - **Sessionless catalog navigation (2026-12-16).** The original bare Read
   recursively listed every installed document. Moving documentation under

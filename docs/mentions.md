@@ -183,8 +183,9 @@ schema, send-time binding, and dispatch branches.
   apply, and read or access failure exposes no resource contents.
   URI capture is greedy past internal colons so `file:///...` works.
   mcp.el is optional (declared via `declare-function`). The same canonical
-  server/URI locator is used by `mcp://` resource addresses; both resolve the
-  current connection and fresh resource contents.
+  server/URI locator is used by `mcp://` resource addresses. A plain link
+  never attaches content. Only an explicit Read or mention dispatch requests
+  the current contents from the current connection.
 
 Every rejection branch emits a follow-up `<system-reminder>` telling the
 LLM the bracketed placeholder is a system annotation, not user text.

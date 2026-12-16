@@ -193,6 +193,9 @@ matching.  Other modes use JSON; PARTIAL allows an incomplete final event."
                (lines (plist-get document :lines)))
           (pcase mode
             ("files_with_matches" (push address out))
+            ('links
+             (dolist (line (sort (hash-table-keys selected) #'<))
+               (push (aref (plist-get document :links) (1- line)) out)))
             ("count" (push (format "%s:%d" address (hash-table-count selected)) out))
             ("content"
              (let ((visible (make-hash-table :test #'eql)) previous)
@@ -752,6 +755,20 @@ admit only contained Markdown files before any content search."
             (setq cancelled t)
             (dolist (cancel cancels) (when (functionp cancel) (funcall cancel)))))))))
 
+(defun niwa-tool-fs-search--glob-names (pattern rows)
+  "Match PATTERN against the logical names of (ADDRESS NAME ...) ROWS."
+  (when (or (string-empty-p pattern) (file-name-absolute-p pattern)
+            (member ".." (split-string pattern "/")))
+    (error "Glob pattern must be nonempty and relative without parent traversal"))
+  (let ((regexp (wildcard-to-regexp pattern))
+        (case-fold-search t))
+    (with-temp-buffer
+      (dolist (row rows)
+        (when (string-match-p regexp (cadr row))
+          (insert (car row) "\n")))
+      (if (zerop (buffer-size)) "No files found matching pattern"
+        (niwa-tool-fs-search--finalize-glob-buffer)))))
+
 (defun niwa-tool-fs-search--dispatch-resource (callback args attempt operation)
   "Dispatch prepared ATTEMPT to the Glob or Grep handler OPERATION.
 Preserve ARGS and return the handler's cancellation value.  CALLBACK receives
@@ -762,8 +779,15 @@ results rewritten in the authored resource domain."
      (cond
       ((and (listp path) (plist-member path :history-workspace))
        (niwa-history-search-start callback args path))
+      ((and (listp path) (eq (plist-get path :scheme) 'mcp)
+            (eq operation #'niwa-tool-fs-search-glob))
+       (funcall callback (list :result (niwa-tool-fs-search--glob-names
+                                        (plist-get args :pattern) (plist-get path :result)))))
       ((and (listp path) (plist-member path :resource-search-documents))
-       (niwa-tool-fs-search--documents callback args path operation))
+       (when (and (eq (plist-get path :scheme) 'mcp)
+                  (or (niwa-tool-string-arg args :glob) (niwa-tool-string-arg args :type)))
+         (error "MCP catalogs have no file filters; use Glob for names"))
+       (list :cancel (niwa-tool-fs-search--documents callback args path operation)))
       ((and (listp path) (plist-member path :shared-view))
        (niwa-tool-fs-search--shared callback args path operation))
       ((niwa-tool-fs-search--resource-search-roots path)
@@ -907,8 +931,10 @@ optional :path, :glob, :output_mode, :head_limit, :offset, :-i, :-n,
              (resource-address (or (plist-get args :resource-address)
                                    niwa-tool-fs-search--resource-address))
              (file-glob (niwa-tool-string-arg args :glob))
-             (output-mode (niwa-tool-string-arg
-                           args :output_mode "files_with_matches"))
+             (output-mode (let ((mode (niwa-tool-string-arg args :output_mode "files_with_matches")))
+                            (if (and (equal mode "files_with_matches")
+                                     (plist-get (cdar maps) :links))
+                                'links mode)))
              (head-limit (let ((v (plist-get args :head_limit)))
                            (cond ((null v) 250)
                                  ((and (integerp v) (= v 0)) nil)

@@ -1974,8 +1974,7 @@ injector would once the payload exists."
          (connections (make-hash-table :test #'equal))
          (connection (make-symbol "mcp-connection"))
          (content "first MCP contents")
-         (input (niwa-mentions-prepare-user-input
-                 "Use @mcp:docs:file:///guide" session)))
+         calls input)
     (puthash "docs" connection connections)
     (unwind-protect
         (progn
@@ -1985,13 +1984,23 @@ injector would once the payload exists."
                      (lambda ()
                        (list (list :name "docs" :status 'connected))))
                     ((symbol-function 'mcp-read-resource)
-                     (lambda (_connection _uri)
+                     (lambda (current uri)
+                       (push (list current uri) calls)
                        (list :contents
                              (vector (list :type "text" :text content))))))
             (let ((mcp-server-connections connections))
               (with-temp-buffer
+                (insert (propertize (niwa-mentions-prepare-user-input
+                                     "Use mcp://docs/file%3A%2F%2F%2Fguide" session)
+                                    'gptel 'prompt))
+                (niwa--transform-expand-mentions fsm))
+              (should-not (test-niwa-mentions--staged-bodies fsm t))
+              (setq input (niwa-mentions-prepare-user-input "Use @mcp:docs:file:///guide" session))
+              (should-not calls)
+              (with-temp-buffer
                 (insert (propertize input 'gptel 'prompt))
                 (niwa--transform-expand-mentions fsm))
+              (should (equal calls (list (list connection "file:///guide"))))
               (let ((bodies (test-niwa-mentions--staged-bodies fsm t)))
                 (should (string-match-p "first MCP contents"
                                         (car bodies))))

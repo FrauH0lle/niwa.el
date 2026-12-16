@@ -7,8 +7,9 @@ Use Glob for filenames and Read for a known contiguous range.
   `memory://journal/`, `memory://root` or a memory descendant, `history://saved`
   or its descendants, `history://root` or a retained-agent history descendant,
   `shared://` text views, `notes://` or a returned note address, and `niwa://docs/` or its descendants.
-  Bare `history://` and `skill://` are Read-only discovery roots; agent and MCP
-  addresses do not support Grep.
+  At `mcp://` or a selected MCP server, search catalog rows, not bodies;
+  omit file filters. Bare `history://` and `skill://` are Read-only discovery
+  roots; agent addresses do not support Grep.
 - Patterns use ripgrep syntax. For literal parentheses or braces, character
   classes such as `[(]` and `[{]` avoid escaping ambiguity. `multiline=true`
   permits matches across lines; ordinary patterns match within one line.

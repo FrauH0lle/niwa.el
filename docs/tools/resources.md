@@ -55,4 +55,7 @@ the base prompt's tool-orchestration section.
   attached to this session. Read `shared://` to list them and `shared://ID` for
   one line per element or block, each with the hash SharedEdit names it by; Grep
   searches them. `shared://library` lists whiteboard element libraries.
-- `mcp://` - configured MCP servers and their resources.
+- `mcp://` - configured servers and known availability. Follow one server
+  link for its advertised resources. Glob matches names and Grep searches
+  catalog rows without fetching bodies. Read an exact resource for text;
+  use tool discovery for callable MCP actions.

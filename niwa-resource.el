@@ -322,6 +322,11 @@ literal and are expanded in that same base directory."
           (push (format "%%%02X" byte) result))))
     (apply #'concat (nreverse result))))
 
+(defun niwa-resource-opaque-component-p (value)
+  "Return non-nil if decoded VALUE can name one opaque component."
+  (and (stringp value) (not (member value '("" "." "..")))
+       (not (niwa-resource--has-control-character-p value))))
+
 (defun niwa-resource--decode-component (raw &optional allow-separator)
   "Decode one RAW component and reject malformed escapes or unsafe names.
 
@@ -329,7 +334,7 @@ Characters outside the unreserved set may appear literally or escaped;
 the caller derives the canonical spelling from the decoded value.
 
 When ALLOW-SEPARATOR is non-nil, a decoded slash is data within the
-component, as in opaque backend names and native MCP URIs."
+component, as in a backend name, MCP server name or native URI."
   (let ((index 0)
         (bytes nil))
     (while (< index (length raw))
@@ -360,10 +365,7 @@ component, as in opaque backend names and native MCP URIs."
       ;; decode code points above Unicode's upper bound.
       (when (string-match-p "[^\u0000-\U0010ffff]" decoded)
         (signal 'niwa-resource-error '("Invalid UTF-8 in resource address")))
-      (when (or (string-empty-p decoded)
-                (niwa-resource--has-control-character-p decoded)
-                (and (not allow-separator)
-                     (member decoded '("." "..")))
+      (when (or (not (niwa-resource-opaque-component-p decoded))
                 (and (not allow-separator) (string-match-p "/" decoded)))
         (signal 'niwa-resource-error
                 (list "Unsafe resource path component")))
@@ -381,19 +383,18 @@ component, as in opaque backend names and native MCP URIs."
 
 (defun niwa-resource--exact-components (tail &optional opaque-catalogs)
   "Parse TAIL as exact names, rejecting wildcards before percent decoding.
-Names under OPAQUE-CATALOGS may contain encoded slashes, not dot segments."
+Allow encoded slashes below names listed in OPAQUE-CATALOGS, or in every
+component if OPAQUE-CATALOGS is t.  Dot segments are never allowed."
   (when (string-match-p "[][{}*]" tail)
     (signal 'niwa-resource-error
             '("Use Glob for patterns; percent-encode literal wildcard characters")))
   (unless (string-empty-p tail)
     (let* ((raw (split-string tail "/" nil))
-           (head (niwa-resource--decode-component (car raw)))
-           (opaque (member head opaque-catalogs)))
-      (cons head (cl-loop for part in (cdr raw)
-                          for name = (niwa-resource--decode-component part opaque)
-                          when (member name '("." ".."))
-                          do (signal 'niwa-resource-error '("Unsafe resource path component"))
-                          collect name)))))
+           (all-opaque (eq opaque-catalogs t))
+           (head (niwa-resource--decode-component (car raw) all-opaque))
+           (opaque (or all-opaque (member head opaque-catalogs))))
+      (cons head (mapcar (lambda (part) (niwa-resource--decode-component part opaque))
+                         (cdr raw))))))
 
 (defun niwa-resource--canonical-components (components)
   "Return canonical slash-separated encoding for COMPONENTS."
@@ -564,19 +565,6 @@ Return a plist containing decoded `:fragment', canonical `:raw', and pointer
       (signal 'niwa-resource-error
               (list "Agent and history addresses require a canonical agent path")))
     (list :components components :dynamic-p nil)))
-
-(defun niwa-resource--parse-mcp-tail (tail)
-  "Parse the MCP-specific TAIL and return its locator fields."
-  (if (string-empty-p tail)
-      (list :components nil :dynamic-p t)
-    (let ((raw-components (split-string tail "/" nil)))
-      (when (or (member "" raw-components) (> (length raw-components) 2))
-        (signal 'niwa-resource-error
-                (list "MCP address has an invalid component count")))
-      (list :components
-            (mapcar (lambda (raw) (niwa-resource--decode-component raw t))
-                    raw-components)
-            :dynamic-p (= (length raw-components) 1)))))
 
 (defun niwa-resource--session (context)
   "Return the owning session from CONTEXT, or nil."
@@ -988,7 +976,12 @@ Physical resolution is intentionally not performed here."
                  (niwa-resource--parse-agent-history-components
                   (niwa-resource--parse-components tail)))
                 ('memory (niwa-resource--parse-memory-tail tail))
-                ('mcp (niwa-resource--parse-mcp-tail tail))
+                ('mcp
+                 (let ((parts (niwa-resource--exact-components tail t)))
+                   (when (or (cddr parts) (and (cdr parts) (string-suffix-p "/" address)))
+                     (signal 'niwa-resource-error
+                             '("MCP address must name a server and at most one encoded URI")))
+                   (list :components parts :dynamic-p (null (cdr parts)))))
                 ('notes
                  (let ((parts (niwa-resource--parse-components tail)))
                    (unless (or (null parts)
@@ -1275,71 +1268,71 @@ Items attached to SESSION are marked."
                      contents)))
      "\n")))
 
-(defun niwa-resource--mcp-list-result (&optional server-info)
-  "Return a model-visible listing for SERVER-INFO or all MCP servers."
-  (if (null server-info)
-      (let ((servers (sort (copy-sequence (niwa-resource--mcp-servers))
-                           (lambda (left right)
-                             (string-lessp (or (plist-get left :name) "")
-                                           (or (plist-get right :name) ""))))))
-        (if servers
-            (string-join
-             (mapcar (lambda (server)
-                       (format "mcp://%s\t%s"
-                               (niwa-resource-encode-component
-                                (plist-get server :name))
-                               (or (plist-get server :status) "unknown")))
-                     servers)
-             "\n")
-          "No MCP servers configured"))
-    (let* ((server (plist-get server-info :name))
-           (resources (plist-get server-info :resources))
-           (resources (if (vectorp resources)
-                          (append resources nil)
-                        resources)))
-      (if (not (eq 'connected (plist-get server-info :status)))
-          (signal 'niwa-resource-unavailable
-                  (list (format "MCP server %s is not connected" server)))
-        (if resources
-            (string-join
-             (mapcar (lambda (resource)
-                       (format "%s\t%s"
-                               (niwa-resource--mcp-address
-                                server (plist-get resource :uri))
-                               (or (plist-get resource :name)
-                                   (plist-get resource :description)
-                                   "")))
-                     resources)
-             "\n")
-          (format "No MCP resources advertised by %s" server))))))
+(defun niwa-resource-text-document (address text)
+  "Return TEXT, read at ADDRESS, as a search document of its Read lines."
+  (let ((lines (split-string (string-remove-suffix "\n" text) "\n"))
+        (bytes 0) (line 0) spans)
+    (dolist (value lines)
+      (let ((end (+ bytes (string-bytes value) 1)))
+        (push (vector bytes end (cl-incf line)) spans)
+        (setq bytes end)))
+    (list :address address :text text :lines (vconcat lines) :spans (vconcat (nreverse spans)))))
+
+(defun niwa-resource--mcp-list-result (operation address server-info)
+  "Return OPERATION on catalog ADDRESS for SERVER-INFO, or servers if nil."
+  (let* ((server (plist-get server-info :name))
+         (items (if server (plist-get server-info :resources)
+                  (sort (niwa-resource--mcp-servers)
+                        :key (lambda (item) (plist-get item :name)) :lessp #'string<)))
+         (rows (mapcar
+                (lambda (item)
+                  (let ((name (or (plist-get item :name) ""))
+                        (uri (plist-get item :uri)))
+                    (unless (niwa-resource-opaque-component-p (if server uri name))
+                      (signal 'niwa-resource-unavailable '("Invalid MCP catalog locator")))
+                    (if server
+                        (list (niwa-resource--mcp-address server uri) name
+                              (or (plist-get item :description) "") uri)
+                      (list (concat "mcp://" (niwa-resource-encode-component name)) name
+                            (symbol-name (or (plist-get item :status) 'unknown))))))
+                items))
+         (text (unless (eq operation 'glob)
+                 (mapconcat (lambda (row)
+                              (mapconcat (lambda (field)
+                                           (replace-regexp-in-string "[[:cntrl:]]+" " " field))
+                                         row "\t"))
+                            rows "\n"))))
+    (cond
+     ((eq operation 'glob) rows)
+     ((eq operation 'grep)
+      (let ((doc (niwa-resource-text-document address text)))
+        (list :resource-search-documents (list (cons "catalog/entries" text))
+              :resource-search-maps
+              (list (cons "catalog/entries" (plist-put doc :links (vconcat (mapcar #'car rows))))))))
+     (rows text)
+     (server (format "No MCP resources advertised by %s" server))
+     (t "No MCP servers configured"))))
 
 (defun niwa-resource--mcp-read (server uri)
   "Read URI from connected MCP SERVER using the mention contract."
-  (let ((server-info (niwa-resource--mcp-server server)))
-    (unless server-info
+  (let ((connection (niwa-resource--mcp-connection server)))
+    (unless connection
       (signal 'niwa-resource-unavailable
-              (list (format "Unknown MCP server: %s" server))))
-    (unless (eq 'connected (plist-get server-info :status))
-      (signal 'niwa-resource-unavailable
-              (list (format "MCP server %s is not connected" server))))
-    (let ((connection (niwa-resource--mcp-connection server)))
-      (unless connection
-        (signal 'niwa-resource-unavailable
-                (list (format "No active MCP connection to %s" server))))
-      (condition-case err
-          (let* ((response (mcp-read-resource connection uri))
-                 (text (niwa-resource-mcp-extract-text response)))
-            (if (string-empty-p text)
-                (format "%s (%s)"
-                        (if (seq-empty-p (plist-get response :contents))
-                            "MCP resource returned no content"
-                          "MCP resource returned no text; this Read surface exposes text content only")
-                        (niwa-resource--mcp-address server uri))
-              text))
-        (error
-         (signal 'niwa-resource-unavailable
-                 (list (format "MCP resource read failed: %s"
-                               (error-message-string err)))))))))
+              (list (format "No active MCP connection to %s" server))))
+    (condition-case err
+        (let* ((response (mcp-read-resource connection uri))
+               (text (niwa-resource-mcp-extract-text response)))
+          (if (string-empty-p text)
+              (format "%s (%s)"
+                      (if (seq-empty-p (plist-get response :contents))
+                          "MCP resource returned no content"
+                        "MCP resource returned no text; this Read surface exposes text content only")
+                      (niwa-resource--mcp-address server uri))
+            text))
+      (error
+       (signal 'niwa-resource-unavailable
+               (list (format "MCP resource read failed: %s"
+                             (error-message-string err))))))))
 
 (defun niwa-resource--agent-record (path session)
   "Return retained agent record for canonical PATH in SESSION."
@@ -1728,18 +1721,17 @@ the union index read, which already tolerates missing roots."
          ;; answers asynchronously; Read and Grep fetch it themselves.
          (list :shared-view components)))
       ('mcp
-       (cond
-        ((null components)
-         (niwa-resource--mcp-list-result))
-        ((null (cdr components))
-         (let ((server-info (niwa-resource--mcp-server (car components))))
-           (unless server-info
-             (signal 'niwa-resource-unavailable
-                     (list (format "Unknown MCP server: %s"
-                                   (car components)))))
-           (niwa-resource--mcp-list-result server-info)))
-        (t (niwa-resource--mcp-read
-            (car components) (cadr components)))))
+       (let* ((server (car components))
+              (info (and server (niwa-resource--mcp-server server))))
+         (cond
+          ((and server (not info))
+           (signal 'niwa-resource-unavailable
+                   (list (format "Unknown MCP server: %s" server))))
+          ((and server (not (eq 'connected (plist-get info :status))))
+           (signal 'niwa-resource-unavailable
+                   (list (format "MCP server %s is not connected" server))))
+          ((cdr components) (niwa-resource--mcp-read server (cadr components)))
+          (t (niwa-resource--mcp-list-result operation (plist-get data :address) info)))))
       (_ (signal 'niwa-resource-error
                  (list "Internal resource error: unknown provider"))))))
 
@@ -1934,6 +1926,7 @@ errors before any content or handler is reached."
                   (and (eq operation 'grep) (eq scheme 'shared))
                   (and (memq operation '(glob grep))
                        (or (memq scheme '(work artifact skill memory niwa notes))
+                           (and (eq scheme 'mcp) (null (cdr components)))
                            (and (eq scheme 'history)
                                 (or (equal (car components) "saved")
                                     (and (eq operation 'grep)
