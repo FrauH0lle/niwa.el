@@ -42,14 +42,17 @@
 
 (defvar-local niwa-readiness--claude nil
   "Claude readiness learned in this root buffer.
-A plist with :key, :state (`ready', `failed' or `checking'), the failure
-:message and an in-flight check's :cancel function.")
+A plist with :key, :state (`ready', `failed' or `checking'), startup
+observation time :at, failure :message and an in-flight check's :cancel.")
+
+(defun niwa-readiness-runtime-key ()
+  "Return the current Claude runtime identity for startup observations."
+  (list niwa-claude-code-executable niwa-claude-code-adapter-executable
+        niwa-claude-code-directory (getenv "CLAUDE_CONFIG_DIR")))
 
 (defun niwa-readiness--key ()
   "Return the Claude configuration identity readiness is learned for."
-  (list niwa-claude-code-executable niwa-claude-code-adapter-executable
-        niwa-claude-code-directory (getenv "CLAUDE_CONFIG_DIR")
-        (gptel--model-name gptel-model)))
+  (cons (gptel--model-name gptel-model) (niwa-readiness-runtime-key)))
 
 (defun niwa-readiness--resume (session &rest ids)
   "Clear SESSION's resolved readiness issues IDS and wake its retained input."
@@ -69,7 +72,7 @@ already left its own request issue."
     (niwa-readiness-stop)
     (setq niwa-readiness--claude
           (list :key (niwa-readiness--key) :state (if ready 'ready 'failed)
-                :message failure))
+                :at (current-time) :message failure))
     (if ready
         (progn
           (when checked (message "niwa: Claude is ready"))
@@ -86,7 +89,13 @@ already left its own request issue."
 (defun niwa-readiness-record-turn (info outcome message)
   "Learn Claude readiness from a root turn's INFO and terminal OUTCOME.
 Reaching the prompt proves startup; an error before it fails with MESSAGE."
-  (when (niwa-claude-code-backend-p (plist-get info :backend))
+  (when (and (niwa-claude-code-backend-p (plist-get info :backend))
+             (eq (plist-get info :backend) gptel-backend)
+             (or (not (plist-get info :niwa-readiness-runtime))
+                 (equal (plist-get info :niwa-readiness-runtime) (niwa-readiness-runtime-key)))
+             (or (not (plist-get info :model))
+                 (equal (gptel--model-name (plist-get info :model))
+                        (gptel--model-name gptel-model))))
     (cond
      ((plist-get info :niwa-acp-prompted) (niwa-readiness-record t))
      ((eq outcome 'error)
@@ -107,7 +116,9 @@ turn startup's; a check already in flight is kept."
                     (with-current-buffer buffer
                       (when (eq operation niwa-readiness--claude)
                         (plist-put operation :cancel nil)
-                        (niwa-readiness-record (not failure) failure t))))))
+                        (if (equal (plist-get operation :key) (niwa-readiness--key))
+                            (niwa-readiness-record (not failure) failure t)
+                          (niwa-readiness-stop)))))))
         (condition-case err
             (let ((connection
                    (niwa-acp-open
@@ -137,6 +148,22 @@ uncommitted; blocking recovery issues still refuse afterwards."
       (niwa-readiness-stop))
     (niwa-recovery-clear session "authentication")
     (niwa-recovery-assert-ready session)))
+
+(defun niwa-readiness-observation (session backend model)
+  "Return safe recorded readiness for SESSION's BACKEND and MODEL, or nil.
+Never check credentials, retry, or expose the startup diagnostic."
+  (when-let* ((buffer (and session (niwa-session-root-buffer session)))
+              ((buffer-live-p buffer)))
+    (with-current-buffer buffer
+      (when (and (eq session niwa--session) (eq backend gptel-backend)
+                 (niwa-claude-code-backend-p backend)
+                 (equal (gptel--model-name model) (gptel--model-name gptel-model))
+                 (equal (plist-get niwa-readiness--claude :key) (niwa-readiness--key)))
+        (when-let* ((at (plist-get niwa-readiness--claude :at)))
+          (format "%s (session startup, %s)"
+                  (if (eq (plist-get niwa-readiness--claude :state) 'ready)
+                      "available" "last-attempt-failed")
+                  (format-time-string "%FT%TZ" at t)))))))
 
 (defun niwa-readiness-failed-p ()
   "Return non-nil when this buffer's Claude readiness check has failed."

@@ -74,6 +74,10 @@ visibility. Listing, exact inspection and search share this audience. The
 [report contract](0140-report-delegate-work-as-structured-state.md) owns
 delivery and retention; a link does not grant access or acknowledge mail.
 
+`niwa://models/` lists configured backends and their registered models.
+The catalog reports declared capabilities, scoped observations and caller
+restrictions, never a provider probe or launch decision.
+
 `niwa://quotas/` is a separate, caller-restricted catalog. Only Read of the
 collection or an exact backend starts fresh provider requests. A directory
 listing of `niwa://`, completion and link rendering use no provider transport.
@@ -247,6 +251,12 @@ All revisions below refine ADR 0104's closed resolver decision.
   one selected node, using the same undisplayed text as Read. This preserves
   the user's editor position and leaves semantic symbol inspection separate.
   `EmacsManual` remains available; no existing stored locator changes.
+
+- **Passive model inspection (2026-12-16).** Launch resolution may check
+  credentials or accept an undiscovered model. Instead, catalog operations
+  use the live registry and timestamped startup or login observations.
+  Backend and model names are separate opaque components, not file paths.
+  A session failure cannot label a provider globally unavailable.
 
 - **Explicit subscription quotas (2026-12-16).** Account usage requires network
   or adapter activity, unlike installed documentation. Reuse the authority,

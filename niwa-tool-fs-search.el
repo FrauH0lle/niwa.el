@@ -822,7 +822,7 @@ results rewritten in the authored resource domain."
      (cond
       ((and (listp path) (plist-member path :history-workspace))
        (niwa-history-search-start callback args path))
-      ((and (listp path) (memq (plist-get path :scheme) '(mcp info sessions skill workspace tools))
+      ((and (listp path) (memq (plist-get path :scheme) '(mcp info sessions skill workspace tools niwa))
             (not (plist-member path :resource-search-documents))
             (not (plist-member path :resource-search-roots))
             (not (stringp (plist-get path :result)))

@@ -12,6 +12,8 @@
 
 (require 'niwa-resource)
 
+(autoload 'niwa-model-resource-entries "niwa-model-resource")
+
 ;; `cl-lib'
 (declare-function cl-find-if "cl-lib" (predicate sequence &rest args))
 
@@ -161,10 +163,19 @@ consulted; no candidate file is opened."
 (defun niwa-resource-capf--niwa (token metadata)
   "Complete catalog TOKEN from local METADATA without opening a manual."
   (cond
+   ((string-prefix-p "niwa://models/" token)
+    (condition-case nil
+        (let* ((parent (substring token 0 (1+ (cl-position ?/ token :from-end t))))
+               (parts (plist-get (niwa-resource-parse-address parent) :components)))
+          (cl-loop for (link name) in (niwa-model-resource-entries (cadr parts))
+                   when (string-prefix-p token link) collect (cons link (concat " " name))))
+      (niwa-resource-error nil)))
    ((not (string-prefix-p "niwa://docs/" token))
     (append
      (when (string-prefix-p token "niwa://docs/")
        '(("niwa://docs/" . " [installed documentation]")))
+     (when (string-prefix-p token "niwa://models/")
+       '(("niwa://models/" . " [configured models]")))
      (when (niwa-resource-capf--session)
        (with-current-buffer (if (buffer-live-p (bound-and-true-p niwa--data-buffer))
                                 niwa--data-buffer (current-buffer))

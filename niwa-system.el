@@ -553,7 +553,7 @@ present."
                              (plist-get metadata :agents)))
          (memory (plist-get metadata :memory-roots))
          (lines nil))
-    (push "- `niwa://` - packaged Niwa documentation and tool manuals." lines)
+    (push "- `niwa://` - packaged Niwa documentation, tool manuals and configured models." lines)
     (push "- `info://` - installed Info manuals and their nodes." lines)
     (when (and session (niwa-session-workspace session))
       (push (concat "- `workspace://` - project, execution target, Git worktrees, read-only marked-code notes, "

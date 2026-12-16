@@ -629,8 +629,8 @@ The closed resource resolver accepts the documented `scheme://` families
 without adding a model-facing tool. `Read` accepts every family. Other
 operations outside the [operation matrix](address-to-resource.md#supported-families)
 fail explicitly. Bare addresses list only when the family defines discovery.
-Read `niwa://` without a session to find `niwa://docs/`. Glob and Grep can
-search that subtree, not the catalog directory itself.
+Read `niwa://` without a session to find `niwa://docs/` and `niwa://models/`.
+Glob and Grep search individual catalogs, not the catalog directory itself.
 
 Read `skill://` for exact `skill://NAME@SOURCE-KEY` addresses. Glob matches
 canonical names and Grep searches the catalog. At a selected address, Read

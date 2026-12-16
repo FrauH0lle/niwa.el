@@ -9,6 +9,9 @@ the base prompt's tool-orchestration section.
 - `niwa://` - Read to discover `niwa://docs/` without a session. Read the
   index at `niwa://docs/index.md`, Glob for Markdown or Grep for text under
   `niwa://docs/`. Packaged tool manuals are not live tool contracts.
+  Read `niwa://models/` for backends, then follow a backend and a concrete
+  model. Glob matches decoded names; Grep searches summaries. Observed
+  readiness is neither quota nor permission to launch. No provider is queried.
   When authorized, Read `niwa://quotas/BACKEND` for fresh account-wide quotas
   (encode the name as one component). Read `niwa://quotas/` only to query all
   supported backends. A failure on one does not hide the rest.

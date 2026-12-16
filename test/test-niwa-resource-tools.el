@@ -130,6 +130,8 @@
                      (nil t ("TaskList") native) (t nil ("TaskList") nil)
                      (t nil ("Agent") native) (t t ("TaskList") native)))
       (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
+        (setq-local gptel--known-backends nil)
+        (gptel-make-openai "Roster" :models '(base))
         (let ((niwa-preset-extra-tool-specs (when extra '((niwa-implement (:tool "Agent"))))))
           (niwa-preset-apply 'niwa-implement))
         (setf (niwa-session-plan-mode niwa--session) plan)
@@ -152,6 +154,8 @@
           (should (member "Read" served))
           (should (eq plan (not (member "Eval" served))))
           (should (eq (eq route 'native) (and (member "Agent" served) t)))
+          (should (string-search (if route "Agent listed" "Agent restricted")
+                                 (niwa-resource-tools-test--call t "Read" :file_path "niwa://models/Roster/base")))
           (pcase route
             ('native (should (string-search "tools://Agent Agent [Native" index))
                      (should (string-search "Native: call Agent directly" contract)))
@@ -232,6 +236,10 @@
       (setf (niwa-agent-invocation-plan-read-only niwa--agent-invocation) t)
       (read-tools nil "Eval")
       (read-tools nil "TaskList")
+      (setq-local gptel--known-backends nil)
+      (gptel-make-openai "Restricted" :models '(base))
+      (should (string-search "Agent restricted; Schedule restricted; Delegate restricted"
+                             (niwa-resource-tools-test--call t "Read" :file_path "niwa://models/Restricted/base")))
       (setf (plist-get (niwa-request-context niwa--current-request) :tools) nil)
       (should (string-search "No callable tools" (read-tools t "")))
       (read-tools nil "Read"))))
@@ -297,6 +305,26 @@
       (niwa-test--await 10 "Grep did not settle" result)
       (should (eq 'error (plist-get result :status)))
       (should-not (string-search "TaskList" (plist-get result :result))))))
+
+(niwa-deftest niwa-resource-tools-model-delayed
+  (:doc "Model Grep withholds launch hints when the caller loses its Agent route")
+  (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
+    (niwa-resource-tools-test--admit "Read" "Eval" "Grep")
+    (setq-local gptel--known-backends nil)
+    (gptel-make-openai "Roster" :models '(base))
+    (setf (niwa-session-tool-catalog niwa--session) '((("niwa" "Agent") . "Launch"))
+          (niwa-request-bridge-tools niwa--current-request) '("Agent"))
+    (let* ((address "niwa://models/Roster/base")
+           (args (list :path address :pattern "Agent listed" :output_mode "content")) result)
+      (should (string-search address (apply #'niwa-resource-tools-test--call t "Grep" args)))
+      (niwa-pipeline-run-tool-outcome
+       (niwa-tool-get "Grep" "niwa") (lambda (value) (setq result value)) args
+       (list :engine niwa--current-request))
+      (should-not result)
+      (setf (niwa-request-bridge-tools niwa--current-request) nil)
+      (niwa-test--await 10 "Model Grep did not settle" result)
+      (should (eq 'error (plist-get result :status)))
+      (should-not (string-search "Agent listed" (plist-get result :result))))))
 
 (niwa-deftest niwa-resource-tools-revocation
   (:doc "A contract grants no authority, even within a single live Eval")

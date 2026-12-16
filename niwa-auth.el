@@ -56,12 +56,26 @@
     (cl-loop for key in '(:id :status :message :url :code)
              append (list key (plist-get operation key)))))
 
+(defun niwa-auth-observation (backend)
+  "Return BACKEND's last settled login observation without checking it.
+Keep challenges, configuration and provider messages owner-only."
+  (when-let* (((niwa-auth-supported-p backend))
+              (op (gethash (niwa-auth--key backend) niwa-auth--operations))
+              (at (plist-get op :at))
+              (state (pcase (plist-get op :status)
+                       ("ready" '("available" "login succeeded"))
+                       ("required" '("unavailable" "sign-in required"))
+                       ("failed" '("last-attempt-failed" "login operation failed")))))
+    (format "%s (account login, %s; %s)" (car state)
+            (format-time-string "%FT%TZ" at t) (cadr state))))
+
 (defun niwa-auth--publish (backend status message &optional url code)
   "Publish BACKEND's STATUS and MESSAGE with optional login URL and CODE."
   (let* ((key (niwa-auth--key backend))
          (op (or (gethash key niwa-auth--operations)
                  (list :id (format "%s-%s" (emacs-pid) (float-time))))))
     (setq op (plist-put op :status status)
+          op (plist-put op :at (current-time))
           op (plist-put op :message message)
           op (plist-put op :url url)
           op (plist-put op :code code))

@@ -355,6 +355,7 @@ Resolution waits for the click, so a redraw does no note lookup."
         (origin (or niwa-view--catalog-origin (bound-and-true-p niwa--data-buffer) (current-buffer)))
         (line 1))
     (when (string-match (concat "\\`\\(niwa://docs/[^:]+\\.md\\|info://[^:/]+/[^:]+"
+                                "\\|niwa://models/[^:/]+/[^:/]+"
                                 "\\|workspace://\\(?:worktrees/\\|notes/[^:]+\\|requests/[^:]+"
                                 "\\|outbox/[^:]+\\|inbox/[^:]*\\|connections/[^:]*\\|schedules/[^:]+\\)"
                                 "\\|sessions://[^:]+\\|tools://[^:]+\\)"
@@ -409,7 +410,8 @@ Resolution waits for the click, so a redraw does no note lookup."
       (let ((origin (or niwa-view--catalog-origin (current-buffer))))
         (unless (buffer-live-p origin) (user-error "Output origin is no longer available"))
         (with-current-buffer origin (niwa-view--visit-resource url))))
-     ((or (member url '("niwa://" "niwa://docs")) (string-prefix-p "niwa://docs/" url)
+     ((or (member url '("niwa://" "niwa://docs" "niwa://models"))
+          (string-prefix-p "niwa://docs/" url) (string-prefix-p "niwa://models/" url)
           (string-prefix-p "info://" url) (string-prefix-p "tools://" url)
           (string-prefix-p "workspace://" url) (string-prefix-p "sessions://" url))
       (niwa-view--display-catalog url))

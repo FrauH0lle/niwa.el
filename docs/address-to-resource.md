@@ -56,6 +56,7 @@ resource URI.
 | Niwa catalogs | `niwa://` | yes | no | no | no |
 | Callable tools | `tools://`, `tools://ENCODED-NAME` | yes | names at root | summaries at root | no |
 | Packaged documentation | `niwa://docs/`, `niwa://docs/RELATIVE-PATH` | yes | yes | yes | no |
+| Configured models | `niwa://models/`, `niwa://models/BACKEND/`, `niwa://models/BACKEND/MODEL` | yes | names in a collection | summaries | no |
 | Subscription quotas | `niwa://quotas/`, `niwa://quotas/BACKEND` | yes | no | no | no |
 | Installed Info manuals | `info://`, `info://MANUAL[/NODE]` | yes | manual and node names | selected node | no |
 
@@ -265,6 +266,8 @@ The address forms have these identity rules:
 - `niwa://docs/RELATIVE-PATH` names a packaged Markdown document under the
   installed `docs/` root. Directory addresses end in `/`. Percent-encode
   literal wildcard characters in names; pass patterns to Glob, not in addresses.
+- `niwa://models/BACKEND/MODEL` encodes two independent names. For example,
+  `niwa://models/Lab%20A/family%2Fmini%3A8b` names `Lab A:family/mini:8b`.
 - `info://MANUAL/NODE` identifies one node by its exact name in an installed
   local manual. Encode each name separately, including any `/` in the node
   name. Neither an arbitrary Info file path nor the whole-file `*` is a node.
@@ -773,12 +776,12 @@ resolves it against that recipient's current roster, not the sender's.
 
 ### `niwa://`
 
-Read `niwa://` without a session to discover `niwa://docs/`. Read that directory
+Read `niwa://` without a session to discover catalogs. Read `niwa://docs/`
 to start at `niwa://docs/index.md`. Directory Read and completion list immediate
 children, not a recursive inventory. Read uses the usual line limits and offsets.
 Use Glob with `**/*.md` for recursive discovery and Grep for matching lines.
 Pass the returned address and line number to Read as `file_path` and `offset`.
-Search starts at `niwa://docs/` or a descendant, not the catalog directory.
+Documentation search starts at `niwa://docs/` or a descendant, not the catalog directory.
 
 Callers with `SubscriptionUsage` access also see `niwa://quotas/`. Only an
 explicit Read fetches fresh account-wide usage. Read `niwa://quotas/BACKEND`
@@ -810,9 +813,25 @@ as source-less installations. Resolving the package owner does not authorize
 symlinked resource descendants: the usual documentation containment checks still
 apply below `docs/`.
 
-The family exposes no package source files, generated source index, compression
+The documentation catalog exposes no package source files, generated source index, compression
 layer, registry, or aliases beyond the relative documentation paths. It cannot
 be used with ApplyPatch.
+
+Read `niwa://models/` for registered backends, then a backend for its models.
+Completion and Glob list the same immediate entries. Glob matches the decoded
+name, not its percent encoding. Grep searches the visible summaries in scope;
+each hit links to line 1 of the exact model. File filters do not apply.
+A removed entry is unavailable, not an invitation to select a fallback.
+If the backend name contains a colon, no `BACKEND:MODEL` string can select
+it unambiguously. Read reports the names separately instead.
+
+The model summary reports declared efforts, context in tokens and input types,
+not tier, workload or fallback budgets. Readiness is the last matching session
+startup observation or account login outcome, with its UTC time, otherwise
+unknown. A failed startup in one session says nothing about other sessions.
+The caller's launch tools and delegated menu can narrow the choices; the
+destination preset and launch checks still apply. Inspection never probes,
+signs in, retries, fetches quota or grants launch permission.
 
 ## Mentions and addresses
 

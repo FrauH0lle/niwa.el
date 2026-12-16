@@ -16,6 +16,7 @@
 (require 'niwa-context-delivery)
 (require 'niwa-implementation-policy)
 (require 'niwa-presets)
+(require 'niwa-readiness)
 (require 'niwa-reminders)
 (require 'niwa-session-artifacts)
 (require 'niwa-shared-conversation)
@@ -187,6 +188,7 @@ TRIGGER names the initiator of an automatic root turn."
                 (append (niwa-engine-info request)
                         (list :context (if (listp trigger) trigger (list :turn-trigger trigger))
                               :backend backend :model model-id :reasoning-effort effort
+                              :niwa-readiness-runtime (niwa-readiness-runtime-key)
                               :niwa-native-before-history (copy-tree history)
                               :external-history t :niwa-native-isolated isolated)))
           ;; UpdateGoal visibility depends on the request's Goal attribution.
