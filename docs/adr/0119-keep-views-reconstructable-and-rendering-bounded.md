@@ -234,9 +234,15 @@ falls back to the scheduler only when no base matches. A new or compacted
 conversation may have no rendered turn before its oldest one, whose prompt the
 view echoed live; that oldest turn then starts the redraw if the transcript
 still regroups, from where a full projection starts, into at most one prompt
-and a turn beginning at its recorded start. The redraw then begins at the
-prompt's live echo, below the header and any compaction row, so the prompt is
-projected too. The recorded range is
+and a turn beginning at its recorded start, or after it when that start now
+lies inside the one prompt. A recorded start before the projected turns, such
+as inside a compaction summary rewritten after the reply was drawn, counts as
+their start while the recorded range still reaches past it. The redraw begins
+at the prompt's live echo, below the header and any compaction row, so the
+prompt is projected too. It never redraws the compaction row, whose expanded
+body or hook audit rows go stale when text is written into the summary, so it
+requires a collapsed row and a summary without audits; otherwise the view
+falls back to the full projection. The recorded range is
 the turn's source markers, which follow records later written into earlier
 history. Non-quitting C
 primitives (including large copies and decodes), source-property restoration,
@@ -608,6 +614,23 @@ Starting right after the header deleted a compaction row. Regrouping from the
 data buffer's start, rather than the plan's, could draw inherited history.
 The region now ends at the status marker, the redraw starts at the live
 echo, and the regrouping uses the plan's bounds.
+
+Once merged, a Codex view still fell back at the end of its first turn. Codex
+had written display records at the end of the prompt after the reply was drawn,
+so the reply's recorded start lay about 170 characters inside the prompt.
+The redraw already starts at the prompt's echo, so the first-turn rule now
+accepts a recorded start inside that one prompt.
+
+A compacted Codex view then fell back the same way: text written at its first
+reply's recorded start became the end of the compaction summary, which a full
+projection skips. The rule now treats such a start as the projected turns'
+start while the recorded range still reaches past it.
+
+A review of that change found that the first-turn redraw, already before the
+clamp, kept a stale compaction row when text was written at the summary's
+end: an expanded body missed the new text and a new hook audit row was not
+shown. The redraw now requires a collapsed row without audits and falls back
+otherwise.
 
 ### November 2026: remove the reveal debounce, not the attention gate
 

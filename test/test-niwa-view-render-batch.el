@@ -966,6 +966,61 @@ echoes it as a live prompt block without a turn context."
     (with-current-buffer view-buf
       (niwa-view-stream-stop))))
 
+(defun niwa-batch-test--insert-summary (data-buf body)
+  "Insert a compaction summary with BODY into DATA-BUF."
+  (with-current-buffer data-buf
+    (goto-char (point-max))
+    (let ((start (point)))
+      (insert "#+begin_summary niwa-role=compaction-summary\n")
+      (put-text-property start (point) 'gptel 'ignore))
+    (insert body)
+    (let ((start (point)))
+      (insert "#+end_summary\n")
+      (put-text-property start (point) 'gptel 'ignore))))
+
+(defun niwa-batch-test--rewrite-summary-end (data-buf text)
+  "Rewrite DATA-BUF's summary end with TEXT before its closing line.
+Markers at the old end stay where the deletion began."
+  (with-current-buffer data-buf
+    (goto-char (point-min))
+    (search-forward "#+end_summary\n")
+    (let ((end-start (match-beginning 0)))
+      (delete-region end-start (point))
+      (goto-char end-start)
+      (insert text)
+      (let ((start (point)))
+        (insert "#+end_summary\n")
+        (put-text-property start (point) 'gptel 'ignore)))))
+
+(defun niwa-batch-test--refresh-compacted-reply (data-buf view-buf change)
+  "Refresh VIEW-BUF's compacted first reply after CHANGE; return non-nil on fallback.
+DATA-BUF holds a summary, a turn-start hook audit and the reply.  CHANGE
+runs after the full projection.  An accepted refresh must equal a full
+projection."
+  (with-current-buffer data-buf
+    (goto-char (point-max))
+    (insert (niwa--format-hook-audit-record
+             '(:type injected-reminders :phase turn-start
+               :items ((:type context-environment :body "Context"))))))
+  (niwa-view-test--insert-data data-buf "Reply 0.\n" 'response)
+  (with-current-buffer view-buf
+    (niwa-view--full-rerender)
+    (niwa-view-test--insert-composer-draft "> draft\nsecond line" 4)
+    (funcall change)
+    (let (full)
+      (niwa-batch-test--append-fork-record data-buf)
+      (cl-letf (((symbol-function 'niwa-view-rerender)
+                 (lambda (&rest _) (setq full t))))
+        (niwa-view-render-refresh-latest-turn data-buf))
+      (let ((refreshed (buffer-substring-no-properties (point-min) (point-max))))
+        (should (string-search "Reply 0." refreshed))
+        (unless full
+          (niwa-view--full-rerender)
+          (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                         refreshed))))
+      (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t)))
+      full)))
+
 (niwa-deftest niwa-view-render-refresh-latest-turn ()
   ,test
   (test)
@@ -1285,6 +1340,84 @@ echoes it as a live prompt block without a turn context."
           (should (equal (buffer-substring-no-properties (point-min) (point-max))
                          refreshed)))
         (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t))))))
+  :doc "redraws a first reply whose prompt grew at the reply's recorded start"
+  (niwa-view-test--with-buffers
+    (with-current-buffer view-buf
+      (niwa-view--full-rerender)
+      (niwa-view-test--insert-composer-draft "> draft\nsecond line" 4)
+      (let (full)
+        (niwa-batch-test--stream-background-turn
+         data-buf view-buf "Prompt 1" "Reply 1.\n")
+        ;; Codex grows the prompt where the view recorded the reply's start,
+        ;; so the only rendered turn's start now lies inside the prompt.
+        (with-current-buffer data-buf
+          (let ((reply (save-excursion
+                         (goto-char (point-max))
+                         (search-backward "Reply 1.")
+                         (copy-marker (point)))))
+            (niwa--insert-user-role-block-at-marker
+             (niwa--format-hook-audit-record
+              '(:type injected-reminders :phase turn-start
+                :items ((:type context-environment :body "Late context"))))
+             reply)
+            (set-marker reply nil)))
+        (niwa-batch-test--append-fork-record data-buf)
+        (cl-letf (((symbol-function 'niwa-view-rerender)
+                   (lambda (&rest _) (setq full t))))
+          (niwa-view-render-refresh-latest-turn data-buf))
+        (should-not full)
+        (let ((refreshed (buffer-substring-no-properties (point-min) (point-max))))
+          (niwa-view--full-rerender)
+          (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                         refreshed)))
+        (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t))))))
+  :doc "redraws a compacted first reply whose start fell into the summary"
+  ;; The summary's end is rewritten after the reply was drawn.  The reply's
+  ;; start marker stays where the deletion began, inside the summary that a
+  ;; full projection skips; the collapsed row shows only its header.
+  (niwa-view-test--with-buffers
+    (niwa-batch-test--insert-summary data-buf "Earlier work, summarized.\n\n")
+    (niwa-view-test--insert-data data-buf "Reply 0.\n" 'response)
+    (with-current-buffer view-buf
+      (niwa-view--full-rerender)
+      (niwa-view-test--insert-composer-draft "> draft\nsecond line" 4)
+      (let (full)
+        (niwa-batch-test--rewrite-summary-end data-buf "Resume from the board.\n")
+        (niwa-batch-test--append-fork-record data-buf)
+        (cl-letf (((symbol-function 'niwa-view-rerender)
+                   (lambda (&rest _) (setq full t))))
+          (niwa-view-render-refresh-latest-turn data-buf))
+        (should-not full)
+        (let ((refreshed (buffer-substring-no-properties (point-min) (point-max))))
+          (should (string-search "Reply 0." refreshed))
+          (niwa-view--full-rerender)
+          (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                         refreshed)))
+        (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t))))))
+  :doc "falls back when the summary's end was rewritten under an expanded row"
+  (niwa-view-test--with-buffers
+    (niwa-batch-test--insert-summary data-buf "Earlier work, summarized.\n")
+    (should (niwa-batch-test--refresh-compacted-reply
+             data-buf view-buf
+             (lambda ()
+               (save-excursion
+                 (goto-char (point-min))
+                 (search-forward "conversation compacted")
+                 (niwa-view-toggle-section))
+               (niwa-batch-test--rewrite-summary-end
+                data-buf "Resume from the board.\n")))))
+  :doc "falls back when a hook audit was written at the summary's end"
+  (niwa-view-test--with-buffers
+    (niwa-batch-test--insert-summary data-buf "Earlier work, summarized.\n")
+    (should (niwa-batch-test--refresh-compacted-reply
+             data-buf view-buf
+             (lambda ()
+               (niwa-batch-test--rewrite-summary-end
+                data-buf
+                (concat (niwa--format-hook-audit-record
+                         '(:type injected-reminders :phase turn-start
+                           :items ((:type context-environment :body "Late context"))))
+                        "\n"))))))
   :doc "redraws from an earlier turn when text was written inside the closest one"
   (niwa-batch-test--with-history
     (let (full)

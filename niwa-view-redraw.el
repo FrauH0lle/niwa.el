@@ -936,29 +936,61 @@ after BASE's, ending with a reply; CONTEXT is BASE's turn context."
                    (<= (length turns) (* 2 niwa-view-render--latest-turn-span)))
           (cons context turns))))))
 
+(defun niwa-view-render--summary-row-current-p (data summary end)
+  "Return non-nil when the view's compaction row before END still fits SUMMARY.
+SUMMARY is the plan's (START . END) summary range in DATA.  A collapsed row
+without hook audits shows only its header, which no summary text changes.
+An expanded body or an audit row can be stale once text is written into the
+summary, and only a full projection redraws the row."
+  (when-let* ((summary)
+              (row (text-property-any (niwa-view--after-header-position) end
+                                      'niwa-view-type 'compaction-summary)))
+    (and (get-text-property row 'niwa-view-collapsed)
+         (not (text-property-any row end 'niwa-view-type 'hook-audit))
+         (null (niwa-view--summary-hook-audits
+                data
+                (if (markerp (car summary)) (marker-position (car summary)) (car summary))
+                (if (markerp (cdr summary)) (marker-position (cdr summary)) (cdr summary)))))))
+
 (defun niwa-view-render--first-turn-candidate (data end first)
   "Return (START CONTEXT . TURNS) to redraw from the rendered turn at FIRST.
 FIRST is the oldest rendered turn and no rendered turn precedes it: a new
 or compacted conversation whose prompts the view echoed live.  DATA must
 still regroup, from where a full projection starts through END, into at
 most one prompt and then a turn of FIRST's role starting where FIRST's
-recorded start lies.  TURNS are those turns, ending with a reply; START
+recorded start lies, or after it when that start fell inside the prompt.
+A recorded start before the projected turns counts as their start while
+FIRST's recorded range still reaches past it and the compaction row above
+FIRST still shows the current summary's range.
+TURNS are those turns, ending with a reply; START
 is where the view shows the first of them: FIRST's own start, or the
 prompt's live echo below the header and any compaction row.  CONTEXT is
 FIRST's turn context."
   (let* ((context (get-text-property first 'niwa-view-turn-context))
          (role (plist-get (plist-get context :turn) :role))
-         (from (niwa-view-render--recorded-turn-start context))
          ;; Inherited history, the properties drawer and a compaction
          ;; summary lie before the projected turns.
-         (scan-start (plist-get (niwa-view-render--plan-bounds
-                                 data (current-buffer))
-                                :start))
+         (bounds (niwa-view-render--plan-bounds data (current-buffer)))
+         (scan-start (plist-get bounds :start))
          (section (car (save-excursion
                          (goto-char first)
-                         (niwa-view-disclosure-section-bounds 'niwa-view-turn-id)))))
+                         (niwa-view-disclosure-section-bounds 'niwa-view-turn-id))))
+         (from (let ((recorded (niwa-view-render--recorded-turn-start context))
+                     (to (cdr-safe (plist-get context :source))))
+                 (when (and (markerp to) (eq (marker-buffer to) data))
+                   (setq to (marker-position to)))
+                 ;; Text written at FIRST's start, such as the end of a
+                 ;; rewritten compaction summary, leaves its marker in
+                 ;; history a full projection skips.
+                 (if (and recorded scan-start (< recorded scan-start))
+                     (and (integerp to) (< scan-start to) scan-start)
+                   recorded))))
     (when (and (eq data (plist-get context :data))
-               from scan-start (<= scan-start from end))
+               from scan-start (<= scan-start from end)
+               ;; The redraw never redraws the compaction row above it.
+               (or (null (plist-get bounds :summary-source))
+                   (niwa-view-render--summary-row-current-p
+                    data (plist-get bounds :summary-source) section)))
       (let* ((all (with-current-buffer data
                     (save-restriction
                       (narrow-to-region scan-start end)
@@ -967,7 +999,8 @@ FIRST's turn context."
                        data))))
              (own (seq-drop-while (lambda (turn) (< (plist-get turn :start) from))
                                   all))
-             (start (pcase (- (length all) (length own))
+             (prompts (- (length all) (length own)))
+             (start (pcase prompts
                       (0 section)
                       ;; The prompt's live echo precedes FIRST; rows above
                       ;; it, such as a compaction's, are not turns and stay.
@@ -981,7 +1014,13 @@ FIRST's turn context."
                                       head section 'niwa-view-turn-id nil))
                                 echo))))))
         (when (and start
-                   (eql (plist-get (car own) :start) from)
+                   (or (eql (plist-get (car own) :start) from)
+                       ;; An engine can write display records at the end of
+                       ;; the prompt, where the reply's start was recorded.
+                       ;; The redraw starts at the prompt's echo, so it
+                       ;; covers that text too.
+                       (and (= prompts 1)
+                            (< from (plist-get (car own) :start))))
                    (eq (plist-get (car own) :role) role)
                    (eq 'assistant (plist-get (car (last all)) :role))
                    (<= (length all) (* 2 niwa-view-render--latest-turn-span)))
