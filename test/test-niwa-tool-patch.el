@@ -253,7 +253,7 @@
            (buffer (generate-new-buffer " *niwa-apply-patch-resource*"))
            (patch (string-join
                    '("*** Begin Patch"
-                     "*** Add File: work://notes/new.txt"
+                     "*** Add File: sessions://current/work/notes/new.txt"
                      "+created"
                      "*** End Patch")
                    "\n"))
@@ -281,7 +281,7 @@
       (should (niwa-session-durability-lease-owned-p session))
       (should (equal "created\n"
                      (niwa-test--read-file local-path)))
-      (should (string-match-p "work://notes/new.txt"
+      (should (string-match-p "sessions://current/work/notes/new.txt"
                               (plist-get result :result)))
       (should (= 0 (hash-table-count (niwa-session-touched-files session))))))
 
@@ -296,12 +296,12 @@
        (list :patch patch))
       (niwa-tool-patch-handler
        (lambda (value) (setq result value))
-       '(:patch "*** Begin Patch\n*** Update File: work://notes/new.txt\n@@\n-creat\n+new\n*** End Patch")))
+       '(:patch "*** Begin Patch\n*** Update File: sessions://current/work/notes/new.txt\n@@\n-creat\n+new\n*** End Patch")))
     (should (eq 'error (plist-get result :status)))
     (let ((text (plist-get result :result)))
       (should (string-match-p "operation 1.*hunk 1.*patch line 3" text))
       (should (string-match-p "prefix of file line 1" text))
-      (should (string-match-p "Read(file_path=\"work://notes/new.txt\"" text))
+      (should (string-match-p "Read(file_path=\"sessions://current/work/notes/new.txt\"" text))
       (should-not (string-match-p (regexp-quote root) text))
       (should-not (string-match-p (regexp-quote (niwa-session-save-path session)) text)))))
 
@@ -318,8 +318,8 @@
                                   "mixed-move" workspace root "mixed-move-id")))
                     session))
          (buffer (generate-new-buffer " *niwa-apply-patch-mixed-move*"))
-         (local-source "work://notes/from-local.txt")
-         (local-target "work://notes/to-local.txt")
+         (local-source "sessions://current/work/notes/from-local.txt")
+         (local-target "sessions://current/work/notes/to-local.txt")
          (ordinary-source (file-name-concat root "from-ordinary.txt"))
          (ordinary-target (file-name-concat root "to-ordinary.txt"))
          result)
@@ -729,7 +729,7 @@
                               "A complete *** Begin Patch / *** End Patch patch."))
                      (niwa-tool-args tool)))
       (dolist (text '("Standalone or sticky Plan mode"
-                      "permits only session-owned `work://` descendants"
+                      "permits only session-owned `sessions://current/work/` and `sessions://current/plans/` descendants"
                       "Shared, memory, ordinary, malformed, and root-only endpoints are denied before materialization"
                       "Requests carrying inherited Plan limits follow the same rule"
                       "Outside Plan mode, resource and ordinary paths may share one atomic patch"))
@@ -1496,7 +1496,7 @@
   (let ((default-directory temporary-file-directory))
     (should (equal (list (expand-file-name "ordinary.txt"))
                    (niwa-tool-patch--get-paths
-                    '(:patch "*** Begin Patch\n*** Add File: work://scratch.txt\n+x\n*** Delete File: ordinary.txt\n*** End Patch"))))))
+                    '(:patch "*** Begin Patch\n*** Add File: sessions://current/work/scratch.txt\n+x\n*** Delete File: ordinary.txt\n*** End Patch"))))))
 
 (niwa-deftest niwa-tool-patch--render
   (:doc "Produces one collapsible aggregate with per-file diff blocks") ,test (test)

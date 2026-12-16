@@ -64,7 +64,7 @@
              (lambda (url callback &rest _)
                (should (string-prefix-p "https://example.invalid/" url))
                (cl-incf calls)
-               (should (string-search "work://shared/open-handoff.md" url-request-data))
+               (should (string-search "workspace://work/open-handoff.md" url-request-data))
                (should (string-search "TODO: port the remote fix" url-request-data))
                (should (string-search "512" url-request-data))
                (should (string-search "12.25 ms median" url-request-data))
@@ -109,12 +109,12 @@
   (cl-letf (((symbol-function 'url-retrieve)
              (lambda (_url callback &rest _)
                (cl-incf calls)
-               (should (string-search "work://shared/open-handoff.md" url-request-data))
+               (should (string-search "workspace://work/open-handoff.md" url-request-data))
                (setq pending callback transport (generate-new-buffer " *note-rejected-provider-url*")))))
     (setq state (niwa-memory-pass-start workspace (lambda (value) (setq result value))))
     (should state)
     (should (= 1 calls))
-    (let* ((reply (concat "## Promote\n````proposal\nnote: \"work://shared/open-handoff.md\"\n---\n````\n"
+    (let* ((reply (concat "## Promote\n````proposal\nnote: \"workspace://work/open-handoff.md\"\n---\n````\n"
                           "## Update\n- none\n## Merge\n- none\n## Remove\n- none\n"
                           "## Instructions\n- none\n## No action\n- none"))
            (response (gptel--json-encode
@@ -172,8 +172,8 @@
                   (should (<= 1 (length ids) 2))
                   (dolist (id ids)
                     (should-not (member id offered))
-                    (should-not (equal id "work://shared/later-arrival.md"))
-                    (should-not (equal id "work://shared/recent-handoff.md"))
+                    (should-not (equal id "workspace://work/later-arrival.md"))
+                    (should-not (equal id "workspace://work/recent-handoff.md"))
                     (push id offered))
                   (push (list :pass (plist-get (plist-get running :claim) :owner) :ids ids) requests)
                   (push buffer buffers)

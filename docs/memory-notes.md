@@ -3,7 +3,7 @@
 ## Shared working-note lifecycle
 
 Main and worker guidance asks for attributed factual lessons in
-`work://shared/` when the request permits workspace writes. Agents search before
+`workspace://work/` when the request permits workspace writes. Agents search before
 creating and update relevant existing files, using Markdown with one topic per
 note and freely chosen filenames, a descriptive first heading and source/task
 attribution in prose. There is no note header, lifecycle label, kind/status or
@@ -18,7 +18,7 @@ only. `$learn` considers available notes and digests as
 additional evidence, verifies relevant claims, and acknowledges omissions.
 
 Shared files (`.niwa/shared/`) are untracked, machine-local and temporary.
-Only files below `work://shared/` participate in this working-file expiry;
+Only files below `workspace://work/` participate in this working-file expiry;
 maintained source, documentation, trackers and curated memory do not. Journal
 retention has its own separate policy.
 `niwa-memory-notes.el` owns their lifecycle: general consolidation reviews
@@ -43,7 +43,7 @@ Prior completed review, rejection or reversal outcomes do not start an additiona
 seven-day reconsideration timer; rejection evidence remains available to later
 reviews. A review leaves notes that open sessions are using for later. A note is in use while a
 session whose buffer is live, or one of its sub-agents, named that file in a
-`work://shared/` Read, Glob, Grep or ApplyPatch within a separate 24-hour access
+`workspace://work/` Read, Glob, Grep or ApplyPatch within a separate 24-hour access
 window. Folder
 listings and searches do not count, and neither does another session merely
 running a turn. This evidence lives in the editor that ran the tool and is not
@@ -95,7 +95,7 @@ blocked item and lists at most 64 with reasons. `s` in the memory cockpit
 shows it, and review completion messages report the counts.
 
 **Citations.** Memory topics and instruction files are captured first. A file
-they cite, by `work://shared/` address or `.niwa/shared/` path, including
+they cite, by `workspace://work/` address or `.niwa/shared/` path, including
 through a named folder below the shared root, is never removed as housekeeping.
 The generic shared-root address in policy or navigation is not a dependency on
 every child; the shared root itself is retained. A cited note is

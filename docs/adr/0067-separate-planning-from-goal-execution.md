@@ -10,7 +10,7 @@ Plan mode is an independent, user-approved workflow that produces a plan without
 requiring a Goal. It is orthogonal to `ask`, `edits`, and `full-auto` permission
 modes; a session with an unfinished Goal cannot enter it.
 
-Sticky Plan on the checkout permits ApplyPatch only for session-owned `work://` descendants,
+Sticky Plan on the checkout permits ApplyPatch only for session-owned `sessions://current/work/` and `sessions://current/plans/` descendants,
 excluding workspace-shared files and ordinary filesystem paths. Other edit
 tools and Eval are unavailable, and Bash is limited to recognized read-only
 commands. These workflow limits cannot be widened by ordinary allow rules;
@@ -18,7 +18,7 @@ they are not an OS sandbox.
 
 **New private Plan** runs a new local session using the same immutable draft
 target as Notes. Bash may run experiments there under ordinary command policy;
-ApplyPatch can write draft files or a separate session-owned `work://` proposal.
+ApplyPatch can write draft files or a separate session-owned `sessions://current/work/` and `sessions://current/plans/` proposal.
 Eval and the other Plan ceilings stay in place. The draft is a project copy,
 not OS isolation. The original checkout is never a fallback for a missing copy.
 
@@ -116,6 +116,10 @@ implement. Mail and results that reach an agent after Plan ends remain advisory
 text acted on under that agent's own authority.
 
 ## Decision history
+
+- Working addresses formerly used `work://` for both session and workspace
+  files. Separate collections now identify the owner before access; this
+  changes links, not storage or permissions.
 
 Directive Planning once shared the immutable Plan stamp but withheld ApplyPatch;
 Discuss had a separate read-only ceiling. ADR 0132 removes both directive actions

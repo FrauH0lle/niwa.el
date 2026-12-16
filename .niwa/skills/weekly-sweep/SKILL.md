@@ -26,7 +26,7 @@ The architecture track runs this skill unattended, with the overrides in
   matching entry joins that workstream's brief. Workers report the entries
   they resolved; the coordinator removes an entry only when a merged commit
   demonstrably fixes it, and annotates it otherwise. Backlog text never cites
-  `work://shared/` notes, which expire; put the needed facts in the entry.
+  `workspace://work/` notes, which expire; put the needed facts in the entry.
 - **Decide in the user's name.** The proxy user applies
   [DECISION-RULES.md](DECISION-RULES.md); see
   [ARCHITECTURE-TRACK.md](ARCHITECTURE-TRACK.md) for the second opinion and
@@ -55,7 +55,7 @@ The architecture track runs this skill unattended, with the overrides in
   fast-forwarding, never with a merge commit, so the integration history can
   land on `master` as is ([commits.md](../../../docs/commits.md#merges-and-history);
   the 2026-11-27 sweep's `Merge commit '…' into …` commits had to be rebuilt).
-- **The ledger is the run's memory**: `work://shared/weekly-sweep/DATE/ledger.md`.
+- **The ledger is the run's memory**: `workspace://work/weekly-sweep/DATE/ledger.md`.
   Record every dispatch, result, quota reading, measurement and decision there,
   so a fresh session can resume from the ledger alone. Stamp entries with the
   time from `date` or the latest quota reading, never an estimate. Keep `overview.md`

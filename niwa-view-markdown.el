@@ -255,7 +255,7 @@ Both sources consulted here are already in memory."
   "Text properties that make rendered text act like a link.")
 
 (defconst niwa-view--resource-address-regexp
-  (concat "\\(?:\\(?:work\\|artifact\\|skill\\|memory\\|niwa\\|info\\|history\\|shared\\|workspace\\|sessions\\)"
+  (concat "\\(?:\\(?:artifact\\|skill\\|memory\\|niwa\\|info\\|history\\|shared\\|workspace\\|sessions\\)"
           "://[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]\\|\\(?:niwa\\|info\\|workspace\\|sessions\\|memory\\)://\\)")
   "Regexp matching a resource address the view can open.
 Trailing sentence punctuation is not part of the address.")
@@ -297,7 +297,7 @@ source buffer.  Resolution runs here, on click, never during a redraw."
       (unless (and path (file-exists-p path))
         (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Nothing to open for %s" address))
       ;; Only working files and memory are editable through their address.
-      (if (string-match-p "\\`\\(?:work\\|memory\\)://" address)
+      (if (string-match-p "\\`\\(?:workspace://work/\\|sessions://[^/]+/work/\\|memory://\\)" address)
           (find-file-other-window path)
         (find-file-read-only-other-window path))))))
 
@@ -380,6 +380,12 @@ Resolution waits for the click, so a redraw does no note lookup."
      ((and (not niwa-view--catalog-origin)
            (string-match-p "\\`workspace://notes/[^:/]+\\'" url))
       (niwa-view--visit-resource url))
+     ((string-match-p "\\`\\(?:workspace://work/\\|sessions://[^/]+/work/\\)." url)
+      (let ((origin (or niwa-view--catalog-origin (current-buffer))))
+        (unless (buffer-live-p origin)
+          (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer))
+                                      "Working file origin is no longer available"))
+        (with-current-buffer origin (niwa-view--visit-resource url))))
      ((or (member url '("niwa://" "niwa://docs")) (string-prefix-p "niwa://docs/" url)
           (string-prefix-p "info://" url)
           (string-prefix-p "workspace://" url) (string-prefix-p "sessions://" url))

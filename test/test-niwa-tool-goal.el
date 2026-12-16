@@ -186,7 +186,7 @@ and `verify-callback' delivers the verifier outcome."
           (should (equal (symbol-name status) (plist-get value :status)))
           (should (= 70 (plist-get value :tokens_used)))
           (should (= 30 (plist-get value :remaining_tokens)))
-          (should (equal "work://plans/accepted-1.md" (plist-get value :plan_reference)))
+          (should (equal (format "sessions://%s/plans/accepted-1.md" (niwa-session-session-id session)) (plist-get value :plan_reference)))
           (should (equal before goal)))))
     ;; Even a Goal stopped for an invalid plan reference remains inspectable.
     (let ((goal (niwa-session-goal session)))

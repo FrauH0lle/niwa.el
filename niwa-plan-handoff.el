@@ -244,14 +244,14 @@ worktree fork, which runs its own Here handoff."
     result))
 
 (defun niwa-plan-handoff--implementation-prompt
-    (accepted-artifact plan-markdown &optional selection)
+    (accepted-artifact plan-markdown &optional selection session)
   "Return the Direct or Buddy prompt for ACCEPTED-ARTIFACT and PLAN-MARKDOWN.
-SELECTION chooses execution and supplies implementation-only input."
+SESSION owns the plan.  SELECTION supplies execution options and input."
   (niwa-plan-handoff-append-implementation-input
    (format
     "Accepted plan artifact: %s\n\nAccepted plan:\n%s\n\nImplementation instructions:\n%s"
     (niwa-plan-resource-address
-     (plist-get accepted-artifact :path))
+     (plist-get accepted-artifact :path) session)
     plan-markdown
     (if (eq (plist-get selection :execution) 'buddy)
         (concat
@@ -272,13 +272,13 @@ SELECTION chooses execution and supplies implementation-only input."
    selection))
 
 (defun niwa-plan-handoff--goal-kickoff-prompt
-    (accepted-artifact plan-markdown &optional selection)
-  "Return the Goal kickoff for ACCEPTED-ARTIFACT and PLAN-MARKDOWN."
+    (accepted-artifact plan-markdown &optional selection session)
+  "Return the Goal kickoff in SESSION for ACCEPTED-ARTIFACT and PLAN-MARKDOWN."
   (niwa-plan-handoff-append-implementation-input
    (format
     "Accepted plan artifact: %s\n\nAccepted plan:\n%s\n\nGoal kickoff:\nBegin the active Goal. Read the accepted plan supplied above before acting."
     (niwa-plan-resource-address
-     (plist-get accepted-artifact :path))
+     (plist-get accepted-artifact :path) session)
     plan-markdown)
    selection))
 
@@ -848,9 +848,9 @@ the durable retry was retained"
            (prompt
             (if goal-p
                 (niwa-plan-handoff--goal-kickoff-prompt
-                 accepted body selection)
+                 accepted body selection session)
               (niwa-plan-handoff--implementation-prompt
-               accepted body selection)))
+               accepted body selection session)))
            (display-text
             (pcase (plist-get selection :execution)
               ('goal "Implement accepted plan as Goal")

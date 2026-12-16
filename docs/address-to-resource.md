@@ -25,7 +25,7 @@ resource URI.
 | Git worktrees | `workspace://worktrees/` | yes | no | list | no |
 | Session roster | `sessions://` | yes | IDs | summaries | no |
 | Session metadata | `sessions://current`, `sessions://SID` | yes | no | no | no |
-| Working files | `work://`, `work://RELATIVE-PATH`, `work://shared/RELATIVE-PATH` | yes | yes | yes | yes |
+| Working files | `workspace://work/[PATH]`, `sessions://SID/work/[PATH]`, `sessions://SID/plans/[PATH]` | yes | yes | yes | yes |
 | Skill catalog | `skill://` | yes | names | descriptions | no |
 | Persisted output | `artifact://`, `artifact://HANDLE` | yes | yes | yes | no |
 | Skill package | `skill://NAME@SOURCE-KEY[/RELATIVE-PATH]` | yes | yes | yes | no |
@@ -73,7 +73,7 @@ grant no access to another root's private files, conversation or controls.
 
 The main and built-in agent prompts render a compact request-time roster.
 `niwa://` and `info://` are always advertised because installed documentation
-needs no session. A valid request session advertises `work://` and `artifact://` as
+needs no session. A valid request session advertises `sessions://current/work/` and `sessions://current/plans/` and `artifact://` as
 normal session capabilities: local state is materialized on its first write,
 and artifact output may arise during the request, so neither family requires
 an existing save path. The remaining families are advertised only when the
@@ -142,8 +142,9 @@ name never replaces the authoritative identity.
 
 The address forms have these identity rules:
 
-- `work://` discovers both working scopes. Descendants are session-relative,
-  except `work://shared/...`, which is relative to the current workspace root.
+- `workspace://work/` belongs to the current workspace. `sessions://SID/work/`
+  and `sessions://SID/plans/` belong to one session. `current` selects the
+  caller; discovery links use its resolved session ID.
 - `artifact://` handles are session-relative names derived from existing
   persisted output; there is no artifact index or generated ID allocator.
 - `skill://NAME@SOURCE-KEY` uses the full lowercase SHA-256 digest of the
@@ -217,24 +218,24 @@ An address never broadens roots or authorizes another tool.
 
 ## Family contracts
 
-### `work://`
+### Working files and plans
 
-`work://` exposes working files through Read, Glob, Grep, and ApplyPatch.
-Bare Read lists both scopes and bare Glob/Grep searches both. A directory
-operand may end with a slash: `work://shared/` and `work://shared` name the same
-directory, whose canonical spelling has no trailing slash.
+Use Read, Glob, Grep and ApplyPatch separately on each collection. Read of
+`workspace://work/` discovers shared files; `sessions://current/work/` lists
+private files, excluding plans. `sessions://current/plans/` shows draft,
+acceptance and execution status. Visible coordination peers may inspect plans,
+not edit them or read private work. Editing a draft does not propose, accept
+or launch it. Use `draft.md` for edits. Hash-bound managed snapshots and
+accepted archives are immutable through ApplyPatch.
 
-An unused shared root is a successful empty discovery result for Read, Glob,
-and Grep. The result explains that an authorized ApplyPatch can create a file
-under `work://shared/`; discovery itself never creates storage. Bare `work://`
-lists the union without claiming the entire union is empty when only the
-session scope is empty. A missing session or workspace owner is still an error.
+An unused collection is empty; discovery creates no storage. A missing owner
+is an error. Collection links carry a trailing slash.
 An explicit missing descendant, including an arbitrary directory descendant,
 is an error rather than an empty discovery root.
 
 Shared-directory Read (root or descendant) generates a bounded listing with
 canonical address, modification age, age-readiness reason and first Markdown
-heading. Bare `work://` includes these same shared rows. Headings are not
+heading. Headings are not
 model-generated. Incomplete inventory/reads are explicit; no maintained
 index is written. Age-readiness uses the target clock and actual mtime: all notes
 and attachments need 14 days by default, inclusive at the
@@ -243,17 +244,17 @@ capture/application safety checks remain pending. Directory discovery does not
 mark all returned files used or refresh their modification age. Glob/Grep and
 direct-file Read retain their existing output and access contracts.
 
-- `work://shared/...` maps to `WORKSPACE-ROOT/.niwa/shared/`. All agents and
+- `workspace://work/...` maps to `WORKSPACE-ROOT/.niwa/shared/`. All agents and
   sessions in that workspace see the same files. The directory is created only
   by a permitted write and has no prescribed children. Working notes, drafts,
   findings and handoffs default here: search before creating and update relevant
   existing files. Separate workspaces have separate shared areas. Worktree
   sessions created through niwa retain the parent workspace and share its
   files; a worktree opened as a separate workspace has its own shared area.
-  Use `work://shared/...` to address the workspace's files: a literal relative
+  Use `workspace://work/...` to address the workspace's files: a literal relative
   `.niwa/shared/...` path follows the session's working directory instead.
   There is no cross-project publication mechanism.
-- Other descendants map to the session's lazily materialized `local/` directory.
+- Session descendants map to the session's lazily materialized `local/` directory.
   The parent and retained agents share this session scope. First write establishes
   durable session persistence. Save, resume and rename retain it; Fork copies it
   independently, Rewind leaves it unchanged, and session cleanup removes it.
@@ -294,7 +295,7 @@ The physical session directory remains named `local/` to describe its ownership.
 
 The `local/plans/` subtree is shared by the parent and retained agents for
 current and accepted plans. Working notes, findings, contracts and handoffs
-default to `work://shared/`. It is addressed as `work://plans/...`.
+default to `workspace://work/`. Address plans as `sessions://SID/plans/...`.
 Accepted archives always use canonical `accepted-TIMESTAMP.md` names, so every
 managed plan is addressable. `local/plans/` is also the one part of `local/`
 that a Fork does not copy verbatim: the child keeps only the artifact already
@@ -742,9 +743,10 @@ address. No attempt outlives the click.
 
 ## Execution target and Plan mode
 
-Session-owned `work://` descendants, `artifact://`, retained results and live `history://root[/PATH]` resources
-belong to the current session's execution target. Their addresses cannot cross
-sessions or targets. `history://saved` spans saved sessions in the current
+Private work, `artifact://`, retained results and live `history://root[/PATH]`
+resources belong to the current session's execution target. Their addresses cannot cross
+sessions or targets. Authorized peers on the same target can inspect plans
+through `sessions://SID/plans/`. `history://saved` spans saved sessions in the current
 workspace's storage, without changing execution target or selecting another
 workspace. Validated projections are searched locally. Client-local skills and memory roots retain their origin;
 their client pathname is not reinterpreted as a target-native workspace path.

@@ -27,8 +27,8 @@
   (test)
   :doc "shared addresses and physical paths preserve plain and arbitrary header-like text"
   (with-current-buffer buffer
-    (dolist (operand '("work://shared/note.md" ".niwa/shared/physical.MD" "outside.md"))
-      (let ((path (if (string-prefix-p "work://" operand)
+    (dolist (operand '("workspace://work/note.md" ".niwa/shared/physical.MD" "outside.md"))
+      (let ((path (if (string-prefix-p "workspace://work/" operand)
                       (file-name-concat (niwa-resource-work-shared-directory workspace) "note.md")
                     (file-name-concat root operand)))
             result)

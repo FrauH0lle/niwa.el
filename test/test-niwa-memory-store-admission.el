@@ -22,16 +22,16 @@
   (test)
   :doc "actual input IDs must be a unique list within the captured note scope"
   (let ((scope '(:roots (("notes-root" :kind notes
-                         :notes (("a.md" :id "work://shared/a.md")
-                                 ("b.md" :id "work://shared/b.md")
-                                 ("c.md" :id "work://shared/c.md")))))))
+                         :notes (("a.md" :id "workspace://work/a.md")
+                                 ("b.md" :id "workspace://work/b.md")
+                                 ("c.md" :id "workspace://work/c.md")))))))
     (should (niwa-memory-store--admitted-notes-p scope nil))
     (should (niwa-memory-store--admitted-notes-p nil nil))
-    (should (niwa-memory-store--admitted-notes-p scope '("work://shared/b.md" "work://shared/a.md")))
-    (dolist (invalid '("work://shared/a.md" ["work://shared/a.md"]
-                       ("work://shared/a.md" . "work://shared/b.md")
-                       ("work://shared/a.md" "work://shared/a.md")
-                       ("work://shared/a.md" 7) ("foreign/a.md")))
+    (should (niwa-memory-store--admitted-notes-p scope '("workspace://work/b.md" "workspace://work/a.md")))
+    (dolist (invalid '("workspace://work/a.md" ["workspace://work/a.md"]
+                       ("workspace://work/a.md" . "workspace://work/b.md")
+                       ("workspace://work/a.md" "workspace://work/a.md")
+                       ("workspace://work/a.md" 7) ("foreign/a.md")))
       (should-not (niwa-memory-store--admitted-notes-p scope invalid)))))
 
 (niwa-deftest niwa-memory-store-accept/admission
@@ -39,7 +39,7 @@
              (workspace (niwa-workspace--create :root root))
              (shared (file-name-concat root ".niwa" "shared"))
              (niwa-memory-dirs nil)
-             (ids '("work://shared/b.md" "work://shared/a.md"))
+             (ids '("workspace://work/b.md" "workspace://work/a.md"))
              scope claim prepared)
      :before-each
      ((niwa-workspace-identity-ensure root)
@@ -107,9 +107,9 @@
     (should-not (plist-get accepted :proposals))
     (should (equal accepted (readback))))
   :doc "duplicate or uncaptured actual input IDs fail before any accepted bundle exists"
-  (dolist (invalid '("work://shared/a.md" ["work://shared/a.md"]
-                     ("work://shared/a.md" "work://shared/a.md")
-                     ("work://shared/a.md" "work://shared/outside.md")))
+  (dolist (invalid '("workspace://work/a.md" ["workspace://work/a.md"]
+                     ("workspace://work/a.md" "workspace://work/a.md")
+                     ("workspace://work/a.md" "workspace://work/outside.md")))
     (should-error (accept (reply) invalid))
     (should-not (niwa-journal-claim-outcome claim))
     (should-not (file-exists-p (file-name-concat (niwa-memory-store--directory workspace (plist-get prepared :id))
@@ -129,7 +129,7 @@
   :doc "structured user input cannot manufacture admission through parsed metadata"
   (let ((accepted (niwa-memory-store-accept-proposals
                    workspace prepared
-                   '(:proposals nil :no-action "- User action." :admitted-notes ("work://shared/forged.md"))
+                   '(:proposals nil :no-action "- User action." :admitted-notes ("workspace://work/forged.md"))
                    nil "user" nil)))
     (should (plist-member accepted :admitted-notes))
     (should-not (plist-get accepted :admitted-notes)))
@@ -137,13 +137,13 @@
   (progn
     (should-error
      (niwa-memory-store-accept-proposals
-      workspace prepared '(:proposals ((:action note-delete :note "work://shared/forged.md")))
+      workspace prepared '(:proposals ((:action note-delete :note "workspace://work/forged.md")))
       nil "user" nil))
     (should-not (niwa-journal-claim-outcome claim))
     (should-not (niwa-memory-store-accepted workspace (plist-get prepared :id))))
   :doc "invalid explicit admission cannot create a bundle or settle ownership"
   (let ((parsed '(:proposals nil :no-action "- none")))
-    (dolist (notes '(7 ("work://shared/outside.md") ("work://shared/a.md" "work://shared/a.md")))
+    (dolist (notes '(7 ("workspace://work/outside.md") ("workspace://work/a.md" "workspace://work/a.md")))
       (should-error (niwa-memory-store-accept-proposals workspace prepared parsed nil "test:model" nil notes))
       (should-not (niwa-journal-claim-outcome claim))
       (should-not (file-exists-p (file-name-concat (niwa-memory-store--directory workspace (plist-get prepared :id))
@@ -160,8 +160,8 @@
                        (niwa-memory-scope-capture workspace)))
          claim)
     (unwind-protect
-        (dolist (admission '(missing ("work://shared/outside.md") ["work://shared/outside.md"]
-                            ("work://shared/outside.md" "work://shared/outside.md") nil))
+        (dolist (admission '(missing ("workspace://work/outside.md") ["workspace://work/outside.md"]
+                            ("workspace://work/outside.md" "workspace://work/outside.md") nil))
           (setq claim (niwa-journal-claim-acquire (niwa-memory-store--claim-directory workspace) 180))
           (let* ((prepared (niwa-memory-store-prepare workspace claim scope nil ""))
                  (pass (plist-get prepared :id))

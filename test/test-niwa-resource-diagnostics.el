@@ -23,12 +23,12 @@
   (test)
   :doc "resource condition labels are omitted and the authored address appears once"
   (progn
-    (should (equal "File not found (work://note.md)"
+    (should (equal "File not found (sessions://current/work/note.md)"
                    (niwa-resource-error-message
-                    '(niwa-resource-unavailable "File not found") "work://note.md")))
-    (should (equal "File not found: work://note.md"
+                    '(niwa-resource-unavailable "File not found") "sessions://current/work/note.md")))
+    (should (equal "File not found: sessions://current/work/note.md"
                    (niwa-resource-error-message
-                    '(error "File not found: work://note.md") "work://note.md"))))
+                    '(error "File not found: sessions://current/work/note.md") "sessions://current/work/note.md"))))
   :doc "private local and target-native paths are replaced in nested diagnostics"
   (let ((address "memory://journal/"))
     (should (equal "Cannot open memory://journal/entry.md (memory://journal/state/lock)"
@@ -67,11 +67,11 @@
   :doc "unused discovery roots return text without creating storage or counting files"
   (let* ((root (make-temp-file "niwa-resource-diagnostics-" t))
          (workspace (niwa-workspace--create :root root))
-         (session (niwa-session--create :workspace workspace))
+         (session (niwa-session--create :session-id "owner" :workspace workspace))
          (niwa-memory-dirs '(".niwa/memory"))
          (context (list :session session)))
     (unwind-protect
-        (dolist (address '("work://" "work://shared" "artifact://" "memory://"))
+        (dolist (address '("sessions://current/work/" "workspace://work/" "artifact://" "memory://"))
           (dolist (operation '(read glob grep))
             (let* ((attempt (niwa-resource-prepare operation address context))
                    (niwa-resource-current-attempts (list (cons address attempt)))
@@ -88,7 +88,7 @@
                 (should (stringp text))
                 (should-not (string-prefix-p "Error:" text))
                 (should-not (string-search root text))
-                (when (and (eq operation 'read) (equal address "work://shared"))
+                (when (and (eq operation 'read) (equal address "workspace://work/"))
                   (should (string-search "ApplyPatch" text)))
                 (when (memq operation '(glob grep))
                   (should (equal 0 (plist-get (plist-get result :render-data) :count)))
@@ -106,11 +106,11 @@
   :doc "explicit missing files fail with the authored target and missing-file cause"
   (let* ((root (make-temp-file "niwa-resource-diagnostics-" t))
          (workspace (niwa-workspace--create :root root))
-         (session (niwa-session--create :workspace workspace
+         (session (niwa-session--create :session-id "owner" :workspace workspace
                                            :save-path (file-name-concat root "session")))
          (niwa-memory-dirs '(".niwa/memory")))
     (unwind-protect
-        (dolist (address '("work://missing.md" "work://shared/missing.md"
+        (dolist (address '("sessions://owner/work/missing.md" "workspace://work/missing.md"
                           "artifact://missing.md" "memory://local-niwa/missing.md"))
           (dolist (operation '(read glob grep))
             (let* ((attempt (niwa-resource-prepare operation address (list :session session)))
@@ -127,7 +127,7 @@
       (delete-directory root t)))
   :doc "missing owners and selected agent records are not described as empty storage"
   (let ((session (niwa-session--create :session-id "here")))
-    (dolist (entry '(("work://shared" "workspace")
+    (dolist (entry '(("workspace://work/" "workspace")
                      ("history://root" "conversation")
                      ("sessions://here/agents/root/missing" "Agent not found")
                      ("memory://global-agents/missing.md" "Memory root")))
@@ -152,10 +152,10 @@
   (let* ((session (niwa-session--create))
          (failure (should-error
                    (niwa-resource-execute
-                    (niwa-resource-prepare 'read "work://shared/" (list :session session))
+                    (niwa-resource-prepare 'read "workspace://work/" (list :session session))
                     #'ignore))))
-    (should (string-search "work://shared" (error-message-string failure)))
-    (should-not (string-search "work://shared/" (error-message-string failure)))))
+    (should (string-search "workspace://work/" (error-message-string failure)))
+    (should-not (string-search "workspace://work//" (error-message-string failure)))))
 
 (niwa-deftest niwa-resource-execute/family-diagnostics ()
   ,test
@@ -249,8 +249,8 @@
                     (lambda (context) (setq result context))
                     (lambda (&rest failure) (ert-fail failure)))
                    result)))
-            (dolist (address '("work://shared/notes.md" "history://root"))
-              (let* ((last (if (string-prefix-p "work://" address)
+            (dolist (address '("workspace://work/notes.md" "history://root"))
+              (let* ((last (if (string-prefix-p "workspace://work/" address)
                                3
                              (with-temp-buffer
                                (insert (plist-get
@@ -279,7 +279,7 @@
                        (page (pipeline-read retry)))
                   (should (eq 'success (plist-get page :handler-status)))
                   (should (string-match-p (format "%d\t" last) (plist-get page :result)))
-                  (should (string-search (if (string-prefix-p "work://" address)
+                  (should (string-search (if (string-prefix-p "workspace://work/" address)
                                             "three" "last answer line")
                                          (plist-get page :result))))))))
       (delete-directory root t))))
@@ -309,7 +309,7 @@
     (niwa-pipeline--run
      (list (lambda (&rest _)
              (signal 'niwa-resource-unavailable
-                     '("Shared working files require a workspace (work://shared/note.md)"))))
+                     '("Shared working files require a workspace (workspace://work/note.md)"))))
      (lambda (context) (setq result (plist-get context :result))) nil)
     (should (string-prefix-p "Error: Shared working files require a workspace" result))))
 

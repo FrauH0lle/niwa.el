@@ -101,7 +101,7 @@
          (niwa-plan-handoff--implementation-prompt
           '(:path "local/plans/accepted-20260813-120000.md"
             :absolute-path "/tmp/accepted.md") "# Accepted")))
-    (should (string-match-p "work://plans/accepted-20260813-120000.md"
+    (should (string-match-p "sessions://current/plans/accepted-20260813-120000.md"
                             prompt))
     (should-not (string-match-p "/tmp/accepted.md" prompt))
     (should (string-match-p "# Accepted" prompt))
@@ -142,7 +142,7 @@
                      :absolute-path "/tmp/accepted.md"))
          (body "Free-form plan")
          (prompt (niwa-plan-handoff--goal-kickoff-prompt artifact body)))
-    (should (< (string-search "work://plans/accepted-20260813-120000.md"
+    (should (< (string-search "sessions://current/plans/accepted-20260813-120000.md"
                               prompt)
                (string-search body prompt)
                (string-search "Begin the active Goal" prompt)))

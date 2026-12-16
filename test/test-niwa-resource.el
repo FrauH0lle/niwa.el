@@ -39,33 +39,33 @@
   ,test
   (test)
   :doc "parses a canonical local address as a session-relative locator"
-  (let ((parsed (niwa-resource-parse-address "work://notes%20one.md")))
-    (should (eq 'work (plist-get parsed :scheme)))
-    (should (equal '("notes one.md")
+  (let ((parsed (niwa-resource-parse-address "sessions://current/work/notes%20one.md")))
+    (should (eq 'sessions (plist-get parsed :scheme)))
+    (should (equal '("current" "work" "notes one.md")
                    (plist-get parsed :components)))
-    (should (equal "work://notes%20one.md"
+    (should (equal "sessions://current/work/notes%20one.md"
                    (plist-get parsed :canonical)))
     (should (eq 'session-relative (plist-get parsed :locator-class)))
     (should-not (plist-get parsed :dynamic-p)))
   :doc "classifies a bare local address as dynamic discovery"
-  (let ((parsed (niwa-resource-parse-address "work://")))
-    (should (eq 'work (plist-get parsed :scheme)))
-    (should-not (plist-get parsed :components))
-    (should (equal "work://" (plist-get parsed :canonical)))
+  (let ((parsed (niwa-resource-parse-address "sessions://current/work/")))
+    (should (eq 'sessions (plist-get parsed :scheme)))
+    (should (equal (plist-get parsed :components) '("current" "work")))
+    (should (equal "sessions://current/work/" (plist-get parsed :canonical)))
     (should (eq 'dynamic (plist-get parsed :locator-class)))
     (should (plist-get parsed :dynamic-p)))
   :doc "rejects malformed and unsafe path components"
-  (dolist (address '("work://a//b" "work://a/../b" "work://a/./b"
-                     "work://a%2fb" "work://a%2Fb" "work://a/%2e%2E/b"
-                     "work://a%ZZ" "work:///a" "work://a#fragment"
-                     "work://a//" "work:///" "work://a%0Ab"))
+  (dolist (address '("sessions://current/work/a//b" "sessions://current/work/a/../b" "sessions://current/work/a/./b"
+                     "sessions://current/work/a%2fb" "sessions://current/work/a%2Fb" "sessions://current/work/a/%2e%2E/b"
+                     "sessions://current/work/a%ZZ" "sessions://current/work//a" "sessions://current/work/a#fragment"
+                     "sessions://current/work/a//" "sessions://current/work//" "sessions://current/work/a%0Ab"))
     (should-error (niwa-resource-parse-address address)))
   :doc "normalizes literal characters, escape case, and one trailing slash"
-  (dolist (entry '(("work://shared/" . "work://shared")
-                   ("work://notes one/" . "work://notes%20one")
-                   ("work://a%2eb" . "work://a.b")
-                   ("work://a%c3%a4" . "work://a%C3%A4")
-                   ("work://\u00e4 b.md" . "work://%C3%A4%20b.md")
+  (dolist (entry '(("workspace://work/" . "workspace://work/")
+                   ("sessions://current/work/notes one/" . "sessions://current/work/notes%20one")
+                   ("sessions://current/work/a%2eb" . "sessions://current/work/a.b")
+                   ("sessions://current/work/a%c3%a4" . "sessions://current/work/a%C3%A4")
+                   ("sessions://current/work/\u00e4 b.md" . "sessions://current/work/%C3%A4%20b.md")
                    ("memory://journal" . "memory://journal/")
                    ("memory://journal/" . "memory://journal/")
                    ("history://root/" . "history://root")
@@ -80,7 +80,7 @@
   :doc "rejects invalid UTF-8 bytes in names and JSON pointer fragments"
   (dolist (bytes '("%FF" "%80" "%C0%AF" "%C3" "%ED%A0%80"
                    "%F4%90%80%80"))
-    (dolist (prefix '("work://" "mcp://server/" "sessions://here/agents/root/review#/"))
+    (dolist (prefix '("sessions://current/work/" "mcp://server/" "sessions://here/agents/root/review#/"))
       (should-error (niwa-resource-parse-address (concat prefix bytes))
                     :type 'niwa-resource-error)))
   :doc "rejects unknown scheme URLs instead of treating them as paths"
@@ -120,15 +120,15 @@
 (niwa-deftest niwa-resource-supported-scheme-p
   (:doc "answers a scheme name with the scheme it names")
   (progn
-    (should (eq 'work (niwa-resource-supported-scheme-p "WORK")))
-    (should (eq 'work (niwa-resource-supported-scheme-p 'work)))
+    (should (eq 'workspace (niwa-resource-supported-scheme-p "WORKSPACE")))
+    (should-not (niwa-resource-supported-scheme-p 'work))
     (should-not (niwa-resource-supported-scheme-p "https"))))
 
 (niwa-deftest niwa-resource-locator-class ()
   ,test
   (test)
   :doc "recognizes supported schemes and ordinary native paths"
-  (dolist (scheme '(work artifact skill sessions history memory mcp niwa))
+  (dolist (scheme '(workspace sessions artifact skill history memory mcp niwa))
     (should (niwa-resource-supported-scheme-p scheme)))
   (should-not (niwa-resource-address-p "ordinary/path:with-colon"))
   (should (niwa-resource-address-p "artifact://result.txt")))
@@ -175,7 +175,7 @@
                    (concat "skill://name@" (upcase digest))
                    "mcp://server/uri/extra"
                    "sessions://here/agents/root/reviewer?query=1"
-                   "work://notes?query=1"
+                   "sessions://current/work/notes?query=1"
                    "sessions://here/agents/root/reviewer#not-a-pointer"
                    "sessions://here/agents/root/reviewer#/%7E0"
                    "sessions://here/agents/root/reviewer#/bad~2escape"))
@@ -225,7 +225,7 @@
                    :workspace workspace))
          (resource-root-function
           (symbol-function 'niwa-resource--root)))
-    (dolist (scheme '(work artifact skill sessions history memory mcp niwa))
+    (dolist (scheme '(workspace sessions artifact skill history memory mcp niwa))
       (cl-letf (((symbol-function 'niwa-resource--root)
                  (lambda (root-scheme owner)
                    (unless (eq root-scheme scheme)
@@ -252,7 +252,7 @@
           (should
            (equal (mapcar #'car (plist-get metadata :roots))
                   (pcase scheme
-                    ('work '(work))
+                    ('sessions '(sessions))
                     ('artifact '(artifact))
                     ('niwa '(niwa)))))))))
   :doc "drops remote skill and memory roots before identity lookup"
@@ -299,8 +299,8 @@
   :doc "returns an opaque attempt whose execution keeps the authored address"
   (let* ((save-path (make-temp-file "niwa-resource-session-" t))
          (local (file-name-concat save-path "local"))
-         (session (niwa-session--create :save-path save-path))
-         (address "work://notes.md")
+         (session (niwa-session--create :session-id "owner" :save-path save-path))
+         (address "sessions://owner/work/notes.md")
          path seen-address)
     (unwind-protect
         (progn
@@ -327,7 +327,7 @@
   :doc "rejects symlink escapes before the handler receives an attempt"
   (let* ((save-path (make-temp-file "niwa-resource-session-" t))
          (outside (make-temp-file "niwa-resource-outside-" t))
-         (session (niwa-session--create :save-path save-path)))
+         (session (niwa-session--create :session-id "owner" :save-path save-path)))
     (unwind-protect
         (progn
           (make-directory (file-name-concat save-path "local") t)
@@ -335,7 +335,7 @@
                               (file-name-concat save-path "local" "escape"))
           (should-error
            (niwa-resource-prepare
-            'read "work://escape/missing.txt" (list :session session))))
+            'read "sessions://current/work/escape/missing.txt" (list :session session))))
       (delete-directory save-path t)
       (delete-directory outside t))))
 
@@ -345,15 +345,15 @@
   :doc "returns a file-backed address's file, nothing for a listing, and leaves no attempt"
   (let* ((save-path (make-temp-file "niwa-resource-visit-" t))
          (local (file-name-concat save-path "local"))
-         (session (niwa-session--create :save-path save-path))
+         (session (niwa-session--create :session-id "owner" :save-path save-path))
          (before (hash-table-count niwa-resource--attempt-table)))
     (unwind-protect
         (progn
           (make-directory local t)
           (with-temp-file (file-name-concat local "notes.md") (insert "note"))
           (should (equal (file-name-concat local "notes.md")
-                         (niwa-resource-visit-path "work://notes.md" (list :session session))))
-          (should-not (niwa-resource-visit-path "work://" (list :session session)))
+                         (niwa-resource-visit-path "sessions://current/work/notes.md" (list :session session))))
+          (should-not (niwa-resource-visit-path "sessions://current/work/" (list :session session)))
           (should-not (niwa-resource-visit-path "sessions://here/agents/" (list :session session)))
           (should (= before (hash-table-count niwa-resource--attempt-table))))
       (delete-directory save-path t))))
@@ -434,8 +434,8 @@
   (test)
   :doc "prepares a new local ApplyPatch target without materializing its root"
   (let* ((save-path (make-temp-file "niwa-resource-patch-" t))
-         (session (niwa-session--create :save-path save-path))
-         (address "work://notes/new.txt")
+         (session (niwa-session--create :session-id "owner" :save-path save-path))
+         (address "sessions://owner/work/notes/new.txt")
          (local-root (file-name-concat save-path "local"))
          (expected (file-name-concat local-root "notes" "new.txt")))
     (unwind-protect
@@ -457,8 +457,8 @@
   (test)
   :doc "includes the authored address without exposing session storage"
   (let* ((save-path (make-temp-file "niwa-resource-validation-" t))
-         (session (niwa-session--create :save-path save-path))
-         (address "work://notes/../bad.txt")
+         (session (niwa-session--create :session-id "owner" :save-path save-path))
+         (address "sessions://current/work/notes/../bad.txt")
          message)
     (unwind-protect
         (condition-case err
@@ -511,12 +511,12 @@
   (test)
   (let* ((save-path (make-temp-file "niwa-resource-lifecycle-" t))
          (outside (make-temp-file "niwa-resource-outside-" t))
-         (session (niwa-session--create :save-path save-path))
+         (session (niwa-session--create :session-id "owner" :save-path save-path))
          (local-root (file-name-concat save-path "local"))
          (artifact-root (file-name-concat save-path "tool-results"))
          (pending (file-name-concat artifact-root
                                     ".niwa-pending-executions"))
-         (address "work://note.md")
+         (address "sessions://owner/work/note.md")
          physical
          renamed-save)
     (unwind-protect
@@ -533,12 +533,12 @@
           (let ((listing
                  (niwa-resource-execute
                   (niwa-resource-prepare
-                   'read "work://" (list :session session))))
+                   'read "sessions://current/work/" (list :session session))))
                 (artifacts
                  (niwa-resource-execute
                   (niwa-resource-prepare
                    'read "artifact://" (list :session session)))))
-            (should (string-match-p "work://note.md"
+            (should (string-match-p "sessions://owner/work/note.md"
                                     (plist-get listing :result)))
             (should-not (string-match-p "escape" (plist-get listing :result)))
             (should (string-match-p "artifact://published.log"
@@ -609,29 +609,33 @@
           (let ((local-read
                  (niwa-resource-execute
                   (niwa-resource-prepare
-                   'read "work://" (list :session session))))
+                   'read "sessions://current/work/" (list :session session))))
                 (artifact-read
                  (niwa-resource-execute
                   (niwa-resource-prepare
                    'read "artifact://" (list :session session))))
                 (grep-path nil))
-            (should (string-match-p "work://notes.md"
+            (should (string-match-p (format "sessions://%s/work/notes.md" (niwa-session-session-id session))
                                     (plist-get local-read :result)))
-            (should (string-match-p "work://plans/current.md"
-                                    (plist-get local-read :result)))
+            (should-not (string-search "current.md" (plist-get local-read :result)))
+            (should (string-search
+                     (format "sessions://%s/plans/current.md" (niwa-session-session-id session))
+                     (plist-get (niwa-resource-execute
+                                 (niwa-resource-prepare 'read "sessions://current/plans/"
+                                                        (list :session session))) :result)))
             (should (string-match-p "artifact://answer.txt"
                                     (plist-get artifact-read :result)))
             (niwa-resource-execute
-             (niwa-resource-prepare 'grep "work://"
+             (niwa-resource-prepare 'grep "sessions://current/work/"
                                         (list :session session))
              (lambda (path authored)
                (setq grep-path (list path authored))))
-            (should (equal (list (list :path local-root :address "work://"))
+            (should (equal (list (list :path local-root :address (format "sessions://%s/work/" (niwa-session-session-id session))))
                            (plist-get (car grep-path) :resource-search-roots)))
             ;; A bare listing address is never a patch endpoint.
             (should-error
              (niwa-resource-prepare
-              'apply-patch "work://" (list :session session))
+              'apply-patch "sessions://current/work/" (list :session session))
              :type 'niwa-resource-error)))
       (niwa-session-persistence-lock-release save-path session)
       (niwa-workspace-clear-registry)
@@ -890,7 +894,7 @@
   :doc "resolves one shared local root for the parent and its retained agents"
   (let* ((save-path (make-temp-file "niwa-resource-shared-" t))
          (local-root (file-name-concat save-path "local"))
-         (parent-session (niwa-session--create :name "parent"
+         (parent-session (niwa-session--create :session-id "owner" :name "parent"
                                                   :save-path save-path))
          (agent-buffer (generate-new-buffer " *niwa-resource-agent*"))
          parent-path agent-path)
@@ -901,14 +905,14 @@
             (insert "shared note"))
           (niwa-resource-execute
            (niwa-resource-prepare
-            'read "work://shared.md" (list :session parent-session))
+            'read "sessions://current/work/shared.md" (list :session parent-session))
            (lambda (physical _authored) (setq parent-path physical)))
           ;; A retained agent conversation buffer owns the parent session, so
           ;; its context resolves the same physical root.
           (with-current-buffer agent-buffer
             (setq-local niwa--session parent-session)
             (niwa-resource-execute
-             (niwa-resource-prepare 'read "work://shared.md" nil)
+             (niwa-resource-prepare 'read "sessions://current/work/shared.md" nil)
              (lambda (physical _authored) (setq agent-path physical))))
           (should (equal (file-name-concat local-root "shared.md")
                          parent-path))

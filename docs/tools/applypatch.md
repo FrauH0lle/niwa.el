@@ -86,8 +86,11 @@ can share one proposal; keep unrelated changes separate. Working-file descendant
 and explicit `memory://ROOT-KEY/RELATIVE-PATH` targets may mix with ordinary paths
 outside Plan mode. Bare, root-only, and union addresses are invalid targets;
 other resource families are read-only.
-Standalone/sticky Plan mode permits only session-owned `work://` descendants for
-every source and destination. `work://shared/...`, memory, and ordinary paths do
+Use `sessions://current/plans/draft.md` for an editable draft. Managed snapshots
+and accepted archives cannot be patched, even as move destinations.
+Standalone/sticky Plan mode permits only session-owned `sessions://current/work/`
+and `sessions://current/plans/` descendants for
+every source and destination. `workspace://work/...`, memory, and ordinary paths do
 not receive that exception. Note conversations use the same Plan boundary.
 
 ## Validation and application

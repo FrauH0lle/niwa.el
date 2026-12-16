@@ -1,6 +1,6 @@
 # Multi-agent system
 
-Main and worker prompts ask for short attributed notes in `work://shared/`
+Main and worker prompts ask for short attributed notes in `workspace://work/`
 when there is something to hand off or a reusable lesson, and the current
 request permits shared-file writes. Routine tasks need no ceremonial note. Standalone Plan
 permits session-owned plan edits but excludes shared and memory writes. Explorer, verifier, and
@@ -75,7 +75,7 @@ there inherit the forked session's directory. The directory applies consistently
 to Bash and Eval, ordinary relative Read/Glob/Grep/ApplyPatch paths, and
 environment observations. Workspace instruction discovery
 in an external linked checkout uses that checkout's root. Logical resource
-addresses such as `work://` retain their own roots.
+addresses such as `sessions://current/work/` retain their own roots.
 
 Selecting a directory changes the working directory, not the execution target
 or the checks on protected Niwa state.
@@ -842,11 +842,11 @@ the record stays open, shows the owner "needs you" and sends no mail
 ([ADR 0140](adr/0140-report-delegate-work-as-structured-state.md)). A Router
 turn routes, makes no call, or uses Notify.
 
-The retained-agent tree shares the root session's `work://` namespace,
-with session-owned `work://plans/` and workspace-owned `work://shared/`
+The retained-agent tree shares the root session's `sessions://current/work/` namespace,
+with session-owned `sessions://current/plans/` and workspace-owned `workspace://work/`
 for notes, findings and handoffs across sessions. In Plan outside a verified
 draft, ApplyPatch stays available to retained agents only for session-owned
-`work://` descendants. It rejects ordinary, shared, memory, or bare endpoints,
+`sessions://current/work/` and `sessions://current/plans/` descendants. It rejects ordinary, shared, memory, or bare endpoints,
 including mixed proposals, before materialization. A verified draft supplies
 a working directory for Bash and ApplyPatch, not OS confinement.
 

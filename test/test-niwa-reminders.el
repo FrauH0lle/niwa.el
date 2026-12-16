@@ -1198,7 +1198,7 @@ this collapses both shapes to the delivered text."
     (should-not (niwa-reminder-interval reminder))
     (let ((content (funcall (niwa-reminder-content reminder) session)))
       (dolist (text '("Eval is unavailable"
-                      "session-owned work:// descendants"
+                      "session-owned sessions://current/work/ and sessions://current/plans/ descendants"
                       "requests carrying inherited Plan limits permit ApplyPatch only"
                       "Agents you start inherit these Plan limits"
                       "critique of a draft plan"
@@ -1558,10 +1558,10 @@ this collapses both shapes to the delivered text."
           (should (funcall (niwa-reminder-trigger r) session))
           (let ((content (funcall (niwa-reminder-content r) session)))
             (should (string-match-p
-                     "work://plans/accepted-20260813-120000.md"
+                     (format "sessions://%s/plans/accepted-20260813-120000.md" (niwa-session-session-id session))
                      content))
             (should-not (string-match-p "local/plans/current.md" content))
-            (should-not (string-match-p "work://plans/current.md" content))
+            (should-not (string-match-p "sessions://current/plans/current.md" content))
             (should-not (string-match-p (regexp-quote tmp) content))
             (should (string-match-p "# Accepted" content))
             (should-not (string-match-p "Poisoned" content))

@@ -140,14 +140,14 @@ PROPOSAL is the prepared proposal whose physical fields are private."
   (let ((session niwa--session)
         (request niwa--current-request))
     (unless session
-      (error "Session working files require a session (work://)"))
+      (error "Session working files require a session (sessions://current/work/)"))
     (when (and request (niwa-request-ephemeral-p request))
-      (error "Ephemeral requests cannot write session working files (work://)"))
+      (error "Ephemeral requests cannot write session working files (sessions://current/work/)"))
     (unless (niwa-session-save-path session)
       (require 'niwa-session-persistence)
       (unless (niwa-session-persistence-shallow-ensure-files
                session (current-buffer))
-        (error "Could not create storage for session working files (work://)")))
+        (error "Could not create storage for session working files (sessions://current/work/)")))
     (make-directory
      (file-name-concat (niwa-session-save-path session) "local") t)
     session))

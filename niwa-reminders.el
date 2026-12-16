@@ -95,7 +95,7 @@
 
 ;; `niwa-plan'
 (declare-function niwa-plan-resource-address "niwa-plan"
-                  (relative-path))
+                  (relative-path &optional session))
 (autoload 'niwa-plan-resource-address "niwa-plan")
 
 ;; `niwa-session-artifacts'
@@ -852,8 +852,8 @@ prompt transform and from WAIT-time handlers that run before injection."
             "Plan mode remains active. Follow the earlier contract; if unavailable, read `niwa://docs/plan-mode.md` (Proposal guidance). Finish with one <proposed_plan>...</proposed_plan> block replacing the prior proposal."
           (concat
            (if draft
-               "Eval is unavailable. Keep ApplyPatch experiments and session-owned work:// plan documents in separate patches. "
-             "Plan mode is active: inspect and discuss, not implement. Bash is limited to read-only-classified commands; Eval is unavailable. Standalone/sticky Plan and requests carrying inherited Plan limits permit ApplyPatch only for session-owned work:// descendants. ")
+               "Eval is unavailable. Keep ApplyPatch experiments and session-owned sessions://current/plans/ plan documents in separate patches. "
+             "Plan mode is active: inspect and discuss, not implement. Bash is limited to read-only-classified commands; Eval is unavailable. Standalone/sticky Plan and requests carrying inherited Plan limits permit ApplyPatch only for session-owned sessions://current/work/ and sessions://current/plans/ descendants. ")
            "Agents you start inherit these Plan limits. Delegate independent investigation or critique of a draft plan supplied in the task when useful. An implementation request means produce or revise the plan. Explore available evidence before asking about genuine user preferences it cannot resolve. Every new <proposed_plan> block replaces the previous proposal completely. Do not ask whether you should proceed with implementation. Finish with exactly one line-oriented block:\n\n"
           "<proposed_plan>\n"
           "# Concrete Plan Title\n\n"
@@ -914,7 +914,7 @@ your original version of those changes unless the user asks."
   (when-let* ((metadata (niwa-session-plan-metadata session))
               (path (plist-get metadata :accepted-path))
               (address (condition-case nil
-                           (niwa-plan-resource-address path)
+                           (niwa-plan-resource-address path session)
                          (error nil))))
     (when address path)))
 
@@ -953,7 +953,7 @@ your original version of those changes unless the user asks."
                      (niwa-reminders--plan-reference-content session))))
    :content (lambda (session)
               (when-let* ((path (niwa-reminders--plan-path session))
-                          (address (niwa-plan-resource-address path))
+                          (address (niwa-plan-resource-address path session))
                           (content (niwa-reminders--plan-reference-content
                                     session)))
                 (format

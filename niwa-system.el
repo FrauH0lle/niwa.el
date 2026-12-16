@@ -559,8 +559,8 @@ present."
       (push "- `workspace://` - project, execution target, Git worktrees and read-only marked-code notes." lines)
       (push "- `sessions://` - workspace roots and mail targets; Read `sessions://current` for your handoff link." lines))
     (when session
-      (push (concat "- `work://` - working files; `work://plans/` is "
-                    "session-owned, `work://shared/` carries notes and "
+      (push (concat "- `sessions://current/work/` - private files; `sessions://current/plans/` - plans. "
+                    "`workspace://work/` carries temporary notes and "
                     "handoffs between agents and sessions.")
             lines))
     (when session

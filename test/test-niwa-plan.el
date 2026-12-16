@@ -112,9 +112,9 @@ The current temporary buffer owns its lease cleanup."
   (:doc "converts contained plan paths to canonical local resource addresses")
   ,test
   (test)
-  (should (equal "work://plans/current.md"
+  (should (equal "sessions://current/plans/current.md"
                  (niwa-plan-resource-address "local/plans/current.md")))
-  (should (equal "work://plans/accepted-20260813-120000.md"
+  (should (equal "sessions://current/plans/accepted-20260813-120000.md"
                  (niwa-plan-resource-address
                   "local/plans/accepted-20260813-120000.md")))
   (dolist (path '("../plans/current.md"
@@ -254,7 +254,7 @@ The current temporary buffer owns its lease cleanup."
             (should (equal "# Plan" (niwa-plan-read-artifact session accepted)))
             ;; Every archive stays serializable as a canonical address.
             (should (string-prefix-p
-                     "work://plans/accepted-"
+                     "sessions://current/plans/accepted-"
                      (niwa-plan-resource-address
                       (plist-get accepted :path))))
             ;; A second archive never overwrites the immutable first one.

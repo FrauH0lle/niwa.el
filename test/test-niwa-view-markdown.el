@@ -349,14 +349,14 @@
   (let ((file (make-temp-file "niwa-resource-link-")))
     (unwind-protect
         (with-temp-buffer
-          (insert "See `work://notes.md`, history://root/review and shared://ab12/view.png.\n"
+          (insert "See `sessions://current/work/notes.md`, history://root/review and shared://ab12/view.png.\n"
                   "Old agent://root/review#/result\n"
-                  "```\nwork://code.md\n```\n")
+                  "```\nsessions://current/work/code.md\n```\n")
           (setq-local niwa--data-buffer (current-buffer))
           (niwa-view--decorate-markdown-in-range (point-min) (point-max))
           (let (visited agent item)
             (cl-letf (((symbol-function 'niwa-resource-visit-path)
-                       (lambda (address &rest _) (and (equal address "work://notes.md") file)))
+                       (lambda (address &rest _) (and (equal address "sessions://current/work/notes.md") file)))
                       ((symbol-function 'find-file-other-window) (lambda (path) (setq visited path)))
                       ((symbol-function 'niwa-view-open-agent-transcript)
                        (lambda (path) (setq agent path)))
@@ -365,7 +365,7 @@
               (goto-char (point-min))
               (search-forward "agent://")
               (should-not (button-at (match-beginning 0)))
-              (dolist (address '("work://notes.md" "history://root/review" "shared://ab12/view.png"))
+              (dolist (address '("sessions://current/work/notes.md" "history://root/review" "shared://ab12/view.png"))
                 (goto-char (point-min))
                 (search-forward address)
                 (let ((button (button-at (match-beginning 0))))
@@ -376,7 +376,7 @@
               (should (equal "/root/review" agent))
               (should (equal "ab12" item))
               (goto-char (point-min))
-              (search-forward "work://code.md")
+              (search-forward "sessions://current/work/code.md")
               (should-not (button-at (match-beginning 0))))))
       (delete-file file)))
   :doc "a note address jumps to the note in its source buffer"

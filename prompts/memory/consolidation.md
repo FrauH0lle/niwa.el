@@ -41,7 +41,7 @@ and Remove topics that are redundant with another topic, maintained
 documentation, or instructions. Prefer fewer, sharper topics.
 
 Shared working notes in `notes` are temporary working material from
-`work://shared/`. They are cleaned up after this review, so extract every
+`workspace://work/`. They are cleaned up after this review, so extract every
 qualifying memory from them now: cite the note's ID in a proposal's `evidence`.
 The same qualification rules apply; a note's existence is no reason to save
 it. Extract anything qualifying as ordinary memory proposals citing the note ID

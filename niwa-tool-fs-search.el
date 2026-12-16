@@ -81,7 +81,8 @@ caller's access before delivery.  A failed check withholds the snapshot."
           (plist-put native :path nil)
           (plist-put native :resource-roots
                      (list (list :path directory
-                                 :address (file-name-directory address))))
+                                 :address (or (plist-get descriptor :resource-search-base)
+                                              (file-name-directory address)))))
           (plist-put native :resource-address address)
           (plist-put native :resource-search-maps (plist-get descriptor :resource-search-maps))
           (when-let* ((warning (plist-get descriptor :resource-search-warning)))
@@ -806,6 +807,9 @@ results rewritten in the authored resource domain."
       ((and (listp path) (plist-member path :history-workspace))
        (niwa-history-search-start callback args path))
       ((and (listp path) (memq (plist-get path :scheme) '(mcp info sessions skill))
+            (not (plist-member path :resource-search-documents))
+            (not (plist-member path :resource-search-roots))
+            (not (stringp (plist-get path :result)))
             (eq operation #'niwa-tool-fs-search-glob))
        (let* ((pattern (plist-get args :pattern))
               (result (plist-get path :result))

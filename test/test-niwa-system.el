@@ -129,7 +129,7 @@
                            main))
     (should (string-match-p "niwa://" main))
     (should (string-search "niwa://docs/memory.md" main))
-    (should-not (string-search "- `work://`" main))
+    (should-not (string-search "- `sessions://current/work/`" main))
     (dolist (scheme '("artifact://" "skill://" "agent://"
                       "history://" "mcp://"))
       (should-not (string-match-p (regexp-quote scheme) main)))
@@ -347,9 +347,9 @@
       (cl-letf (((symbol-function 'mcp-hub-get-servers)
                  (lambda () nil)))
         (let ((roster (niwa-system--resource-roster context)))
-          (dolist (scheme '("work://" "artifact://" "memory://" "workspace://" "sessions://"))
+          (dolist (scheme '("sessions://current/work/" "artifact://" "memory://" "workspace://" "sessions://"))
             (should (string-match-p (regexp-quote scheme) roster)))
-          (should (string-match-p "work://shared/" roster))
+          (should (string-match-p "workspace://work/" roster))
           (should (string-match-p "niwa://" roster))
           (should (string-search "history://saved" roster))
           (dolist (scheme '("skill://" "agent://" "history://root"
@@ -413,7 +413,7 @@
                        :workspace workspace
                        :working-directory root-dir
                        :session session))))
-                (dolist (scheme '("work://" "artifact://"
+                (dolist (scheme '("sessions://current/work/" "artifact://"
                                   "memory://" "mcp://" "niwa://"))
                   (should (string-match-p (regexp-quote scheme) roster)))
                 ;; Skills advertise their root once, in their own observation.
@@ -446,7 +446,7 @@
     (should (string-match-p "Tool orchestration" prompt))
     (should (string-match-p "When delegating or reporting measurements, use labeled lists" prompt))
     (should (string-match-p "metric, value, unit" prompt))
-    (should (string-match-p "work://" prompt))
+    (should (string-match-p "sessions://current/work/" prompt))
     (should (string-match-p "artifact://" prompt))
     (should-not (string-match-p "{{RESOURCE_ROSTER}}" prompt))
     (should-not (string-match-p "Eval" prompt))
@@ -1062,7 +1062,7 @@
                                                     :working-directory root :session session)))
             (should (string-match-p "Recent journal evidence" prompt))
             (should (string-match-p "Map-only lesson" prompt))
-            (should (string-match-p "work://shared/" prompt))
+            (should (string-match-p "workspace://work/" prompt))
             (dolist (guidance '("source/task attribution" "age-readiness after 14 days"))
               (should (string-search guidance (replace-regexp-in-string "\n" " " prompt)))))
           (let ((prompt (niwa-system-build-prompt 'main :retained t
@@ -1082,7 +1082,7 @@
                 (should (string-search "memory://" context))
                 (should (string-search "separate journal" context))
                 (should-not (string-search "Map-only lesson" context))
-                (should (string-search "work://shared/" context))
+                (should (string-search "workspace://work/" context))
                 ;; One copy of the note lifecycle lives in the base prompt.
                 (should-not (string-search "age-readiness" context)))
               (if (equal name "worker")

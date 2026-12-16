@@ -169,11 +169,11 @@
           (make-directory nested)
           (should
            (equal
-            (format "rg: work://root/one: denied\nrg: artifact://nested/two: denied")
+            (format "rg: sessions://current/work/root/one: denied\nrg: artifact://nested/two: denied")
             (niwa-tool-fs-search--scrub-resource-search-output
              (format "rg: %s/one: denied\nrg: %s/two: denied"
                      root nested)
-             (list (list :path root :address "work://root")
+             (list (list :path root :address "sessions://current/work/root")
                    (list :path nested :address "artifact://nested"))))))
       (delete-directory root t)))
   :doc "scrubs the target-native spelling of remote roots"
@@ -1344,32 +1344,34 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
   :doc "searches session and shared work with real helpers and address-only results"
   (let* ((root (make-temp-file "niwa-work-search-" t))
          (workspace (niwa-workspace--create :root root))
-         (session (niwa-session--create :workspace workspace :save-path root))
+         (session (niwa-session--create :session-id "owner" :workspace workspace :save-path root))
          (local (file-name-concat root "local"))
          (shared (niwa-resource-work-shared-directory workspace)))
     (unwind-protect
         (progn
-          (make-directory local)
+          (make-directory (file-name-concat local "plans") t)
+          (with-temp-file (file-name-concat local "plans" "draft.md") (insert "needle draft\n"))
           (make-directory shared t)
           (with-temp-file (file-name-concat local "plan.md") (insert "needle private\n"))
           (with-temp-file (file-name-concat shared "decision.md") (insert "needle shared\n"))
           (dolist (operation '(glob grep))
-            (let* ((attempt (niwa-resource-prepare operation "work://" (list :session session)))
-                   (niwa-resource-current-attempts (list (cons "work://" attempt)))
+            (let* ((attempt (niwa-resource-prepare operation "sessions://current/work/" (list :session session)))
+                   (niwa-resource-current-attempts (list (cons "sessions://current/work/" attempt)))
                    (result
                     (test-niwa-tool-fs-search--await-callback
                      (if (eq operation 'glob) #'niwa-tool-fs-search-glob #'niwa-tool-fs-search-grep)
-                     (list :path "work://" :pattern (if (eq operation 'glob) "*.md" "needle")
+                     (list :path "sessions://current/work/" :pattern (if (eq operation 'glob) "*.md" "needle")
                            :output_mode "content"))))
-              (should (string-search "work://plan.md" result))
-              (should (string-search "work://shared/decision.md" result))
+              (should (string-search "sessions://owner/work/plan.md" result))
+              (should-not (string-search "draft.md" result))
+              (should-not (string-search "workspace://work/decision.md" result))
               (should-not (string-search root result)))))
       (delete-directory root t))))
 
 (niwa-deftest niwa-tool-fs-search/work-glob-prefix ()
   ,test
   (test)
-  :doc "Glob on work://shared honours a directory-prefixed ** pattern"
+  :doc "Glob on workspace://work/ honours a directory-prefixed ** pattern"
   (let* ((root (make-temp-file "niwa-work-glob-prefix-" t))
          (workspace (niwa-workspace--create :root root))
          (session (niwa-session--create :workspace workspace :save-path root))
@@ -1381,14 +1383,14 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
           (with-temp-file (file-name-concat nested "ledger.md") (insert "x\n"))
           (dolist (pattern '("weekly-sweep/**/*.md" "**/ledger.md"))
             (let* ((attempt (niwa-resource-prepare
-                             'glob "work://shared" (list :session session)))
+                             'glob "workspace://work/" (list :session session)))
                    (niwa-resource-current-attempts
-                    (list (cons "work://shared" attempt)))
+                    (list (cons "workspace://work/" attempt)))
                    (result (test-niwa-tool-fs-search--await-callback
                             #'niwa-tool-fs-search-glob
-                            (list :path "work://shared" :pattern pattern))))
+                            (list :path "workspace://work/" :pattern pattern))))
               (should (string-search
-                       "work://shared/weekly-sweep/2026-11-07/ledger.md"
+                       "workspace://work/weekly-sweep/2026-11-07/ledger.md"
                        result))
               (should-not (string-search root result)))))
       (delete-directory root t))))

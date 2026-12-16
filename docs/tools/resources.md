@@ -22,8 +22,12 @@ the base prompt's tool-orchestration section.
   Read another visible root's link for coordination metadata. Use `session:SID`
   for mail. Closed here means only saved progress is known; activity elsewhere
   is unknown. An incomplete roster can omit roots. Discovery does not wake them.
-- `work://` - working files; use Read, Glob, Grep, and ApplyPatch.
-  `work://plans/` is session-owned. `work://shared/` shares working notes and
+- `sessions://current/work/` - private files. `sessions://current/plans/` lists
+  drafts, acceptance and execution state. Authorized peers can inspect plans
+  via `sessions://SID/plans/`, not edit them or read private files. Use Read,
+  Glob and Grep; ApplyPatch can edit your own drafts, not managed snapshots.
+  Editing does not propose, accept or launch a plan.
+- `workspace://work/` shares working notes and
   handoffs between the main agent, subagents, and later sessions in the same
   workspace, including its niwa-created worktree sessions. Note contents are
   not automatically added to conversations: discover and read them with
@@ -45,7 +49,7 @@ the base prompt's tool-orchestration section.
   Read to list display numbers and UUID addresses; Read, Glob and Grep accept
   returned `workspace://notes/UUID` addresses. Write an open note's address to
   link it: the user clicks it to jump to the note in its file. These are
-  distinct from working files under `work://shared/`; reading a note does not
+  distinct from working files under `workspace://work/`; reading a note does not
   send it or start a conversation.
 - `history://` - conversation history. Read/Grep `history://root` for the main
   conversation or `history://root/PATH` for a retained agent conversation. In

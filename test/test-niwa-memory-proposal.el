@@ -127,7 +127,7 @@ Use a monotonic deadline for elapsed-time retries.
                                  niwa-test-memory-proposal--roots nil))
 
   :doc "admitted note IDs are evidence but never authorize model note actions"
-  (let* ((note "work://shared/finding.md")
+  (let* ((note "workspace://work/finding.md")
          (reply (string-replace (make-string 64 ?a) note niwa-test-memory-proposal--reply))
          (result (niwa-memory-proposal-parse reply niwa-test-memory-proposal--roots (list note))))
     (should (equal '(promote) (mapcar (lambda (item) (plist-get item :action))

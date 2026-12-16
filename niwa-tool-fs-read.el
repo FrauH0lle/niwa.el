@@ -1434,7 +1434,7 @@ content, not a read failure.\n</system-reminder>"
 (defun niwa-tool-fs-read--resource-directory (path address k)
   "Call K with a logical listing for resource ADDRESS rooted at PATH."
   (condition-case err
-      (if (string-prefix-p "work://shared/" address)
+      (if (string-prefix-p "workspace://work/" address)
           (funcall k (niwa-working-note-files-listing path address))
         (niwa-tool-fs-read-list-directory
        path

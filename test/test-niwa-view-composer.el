@@ -2527,10 +2527,10 @@ Pass VIEW explicitly to composer bounds used inside BODY."
               (should (memq #'niwa-resource-capf
                             completion-at-point-functions))
               (goto-char (niwa-view-composer-draft-start view-buf))
-              (insert "work://")
+              (insert "sessions://current/work/")
               (let* ((result (niwa-resource-capf))
                      (candidates (niwa-view-test--capf-candidates result)))
-                (should (member "work://note.md" candidates))
+                (should (member "sessions://current/work/note.md" candidates))
                 (should-not (get-text-property
                              0 'niwa-mention-binding
                              (car candidates)))))))

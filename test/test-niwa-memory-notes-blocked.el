@@ -248,7 +248,7 @@
   (progn
     (put "folder/kept.wav" (unibyte-string 0 1 2))
     (put "elsewhere/free.wav" (unibyte-string 0 3 4))
-    (put "references.json" "{\"source\": \"`work://shared/folder`\"}\n")
+    (put "references.json" "{\"source\": \"`workspace://work/folder`\"}\n")
     (let* ((capture (capture)) (files (plist-get (cdr (plist-get capture :root)) :attachments)))
       (should-not (member "folder/kept.wav" files))
       (should (member "elsewhere/free.wav" files))
@@ -257,7 +257,7 @@
   :doc "generic root mentions and a text attachment's self-reference are not references to surviving children"
   (progn
     (put "folder/free.wav" (unibyte-string 0 1 2))
-    (put "tool.sh" "# tool.sh mentions `work://shared/`, `.niwa/shared/`, `.` and `./`\n")
+    (put "tool.sh" "# tool.sh mentions `workspace://work/`, `.niwa/shared/`, `.` and `./`\n")
     (let ((files (plist-get (cdr (plist-get (capture) :root)) :attachments)))
       (should (member "folder/free.wav" files))
       (should (member "tool.sh" files))))

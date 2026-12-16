@@ -51,7 +51,7 @@
                                  "## Promote\n- none\n## Update\n- none\n## Merge\n- none\n## Remove\n- none\n## Instructions\n- none\n")
                                "## No action\n- none")))
            (setq accepted (niwa-memory-store-accept workspace prepared reply nil "test:model" nil
-                                                      '("work://shared/handoff.md"))
+                                                      '("workspace://work/handoff.md"))
                  item (car (last (plist-get accepted :proposals)))
                  pass (plist-get prepared :id))
            (niwa-memory-store-publish workspace pass)))
@@ -117,10 +117,10 @@
         "## Promote\n"
         (mapconcat
          (lambda (file)
-           (format "````proposal\nroot: %S\nfile: %S\ntype: \"project\"\ntitle: \"Lesson\"\nhook: \"When useful\"\nreason: \"Verified lesson\"\nevidence: [\"work://shared/handoff.md\"]\n---\nSelf-contained durable lesson.\n````\n"
+           (format "````proposal\nroot: %S\nfile: %S\ntype: \"project\"\ntitle: \"Lesson\"\nhook: \"When useful\"\nreason: \"Verified lesson\"\nevidence: [\"workspace://work/handoff.md\"]\n---\nSelf-contained durable lesson.\n````\n"
                    memory-id file)) '("first.md" "second.md") "")
         "## Update\n- none\n## Merge\n- none\n## Remove\n- none\n## Instructions\n"
-        (format "````proposal\nroot: %S\nfile: \"AGENTS.md\"\ntype: \"project\"\ntitle: \"Guidance\"\nhook: \"Contributors\"\nreason: \"Repair temporary source\"\nevidence: [\"work://shared/handoff.md\"]\n---\nKeep unrelated contributor guidance.\n````\n"
+        (format "````proposal\nroot: %S\nfile: \"AGENTS.md\"\ntype: \"project\"\ntitle: \"Guidance\"\nhook: \"Contributors\"\nreason: \"Repair temporary source\"\nevidence: [\"workspace://work/handoff.md\"]\n---\nKeep unrelated contributor guidance.\n````\n"
                 instructions-id)))))
   (let ((extractions (butlast (plist-get accepted :proposals))))
     (should (equal '(promote promote instructions) (mapcar (lambda (proposal) (plist-get proposal :action)) extractions)))

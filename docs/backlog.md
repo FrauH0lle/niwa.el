@@ -1,7 +1,7 @@
 # Project backlog
 
 Canonical home for concise future-work requests and unresolved defects.
-Detailed plans, investigations, and review reports belong in `work://shared/`.
+Detailed plans, investigations, and review reports belong in `workspace://work/`.
 Read this before planning work in any listed area.
 
 Use the inbox for ideas that have not been investigated yet. Promote an

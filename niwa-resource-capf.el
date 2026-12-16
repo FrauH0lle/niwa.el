@@ -132,6 +132,7 @@ consulted; no candidate file is opened."
                                  root components)
                       (error nil))))
               (when (and safe
+                         (not (and (eq scheme 'private) (equal (car components) "plans")))
                          (not (and (eq scheme 'artifact)
                                    (string= (car components)
                                             ".niwa-pending-executions")))
@@ -353,7 +354,7 @@ History candidates include saved workspace, root and retained conversations."
      ((string-prefix-p "info://" token)
       (niwa-resource-capf--result start end (niwa-resource-info-completions token)))
      ((string-match
-       "\\`\\(work\\|artifact\\|skill\\|history\\|memory\\|mcp\\|shared\\|niwa\\|workspace\\|sessions\\)://\\(.*\\)\\'"
+       "\\`\\(artifact\\|skill\\|history\\|memory\\|mcp\\|shared\\|niwa\\|workspace\\|sessions\\)://\\(.*\\)\\'"
        token)
       (let* ((scheme (intern (match-string 1 token)))
              (tail (match-string 2 token))
@@ -361,32 +362,35 @@ History candidates include saved workspace, root and retained conversations."
                         (list :session session) scheme)))
         (setq entries
               (pcase scheme
-                ('work
-                 (if (string-prefix-p (concat niwa-resource--shared-work-component "/") tail)
-                     (niwa-resource-capf--path-entries
-                      'work (plist-get metadata :shared-root)
-                      (substring tail (1+ (length niwa-resource--shared-work-component)))
-                      metadata niwa-resource-shared-work-address)
-                   (append
-                    (when (and (plist-get metadata :shared-root)
-                               (string-prefix-p tail niwa-resource--shared-work-component))
-                      (list (cons niwa-resource-shared-work-address " [workspace working files]")))
-                    (niwa-resource-capf--path-entries
-                     'work (cdr (assq 'work (plist-get metadata :roots)))
-                     tail metadata))))
                 ('niwa (niwa-resource-capf--niwa token metadata))
                 ('workspace
-                 (when session
-                   (append (when (string-prefix-p token "workspace://worktrees/")
-                             '(("workspace://worktrees/" . " [Git worktrees]")))
-                           (when (and (niwa-session-workspace session)
-                                      (string-prefix-p token "workspace://notes/"))
-                             '(("workspace://notes/" . " [marked-code notes]"))))))
+                 (cond
+                  ((string-prefix-p niwa-resource-shared-work-address token)
+                   (niwa-resource-capf--path-entries
+                    scheme (plist-get metadata :shared-root)
+                    (string-remove-prefix niwa-resource-shared-work-address token)
+                    metadata niwa-resource-shared-work-address))
+                  (session
+                   (seq-filter (lambda (entry) (string-prefix-p token (car entry)))
+                               (append '(("workspace://worktrees/" . " [Git worktrees]")
+                                         ("workspace://work/" . " [workspace working files]"))
+                                       (when (niwa-session-workspace session)
+                                         '(("workspace://notes/" . " [marked-code notes]"))))))))
                 ('sessions
-                 (seq-take (append (cl-loop for link in (plist-get metadata :session-addresses)
-                                            when (string-prefix-p token link)
-                                            collect (cons link " [session]"))
-                                   (niwa-resource-capf--agents token metadata)) 100))
+                 (let ((owner (plist-get metadata :owner))
+                       (root (cdr (assq scheme (plist-get metadata :roots)))))
+                   (if (and (string-match "\\`\\([^/]+\\)/\\(work\\|plans\\)/" tail)
+                            (member (match-string 1 tail) (list "current" owner)))
+                       (let ((plans (equal (match-string 2 tail) "plans"))
+                             (prefix (match-string 0 tail)))
+                         (niwa-resource-capf--path-entries
+                          (if plans 'plans 'private)
+                          (if (and root plans) (file-name-concat root "plans") root)
+                          (string-remove-prefix prefix tail) metadata (concat "sessions://" prefix)))
+                     (seq-take (append (cl-loop for link in (plist-get metadata :session-addresses)
+                                                when (string-prefix-p token link)
+                                                collect (cons link " [session]"))
+                                       (niwa-resource-capf--agents token metadata)) 100))))
                 ('artifact
                  (niwa-resource-capf--path-entries
                   scheme (cdr (assq scheme (plist-get metadata :roots)))

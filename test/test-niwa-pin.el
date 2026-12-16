@@ -565,7 +565,7 @@ for line in sys.stdin:
 (niwa-deftest niwa-pin-insert-file-contents ()
   ,test
   (test)
-  :doc "a work://shared read whose directory is swapped for a protected link is refused"
+  :doc "a workspace://work/ read whose directory is swapped for a protected link is refused"
   (test-niwa-pin--call-with-trees
    (lambda (trees)
      (let* ((ws (plist-get trees :ws))
@@ -578,12 +578,12 @@ for line in sys.stdin:
        (should (string-match-p
                 "SHARED-PLAIN"
                 (plist-get (test-niwa-pin--run
-                            session "Read" (list :file_path "work://shared/notes/key"))
+                            session "Read" (list :file_path "workspace://work/notes/key"))
                            :result)))
        (should-not (string-match-p
                     "DECOY"
                     (plist-get (test-niwa-pin--run
-                                session "Read" (list :file_path "work://shared/notes/key")
+                                session "Read" (list :file_path "workspace://work/notes/key")
                                 (test-niwa-pin--swap shared ssh))
                                :result)))))))
 

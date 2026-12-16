@@ -54,18 +54,18 @@ Return a plist with the `:attempt' its handler saw for the source address."
   (test)
   :doc "prepares a resource address for reading, but only when the argument declares it"
   (let* ((save-path (make-temp-file "niwa-read-access-resource-" t))
-         (session (niwa-session--create :name "read-access" :save-path save-path)))
+         (session (niwa-session--create :session-id "owner" :name "read-access" :save-path save-path)))
     (unwind-protect
         (progn
           (make-directory (file-name-concat save-path "local") t)
           (should (plist-get
                    (niwa-test--run-read-access-tool
-                    '(:source "work://plot.png")
+                    '(:source "sessions://current/work/plot.png")
                     '(source path-or-resource :required "S" :access read) session)
                    :attempt))
           (should-not (plist-get
                        (niwa-test--run-read-access-tool
-                        '(:source "work://plot.png")
+                        '(:source "sessions://current/work/plot.png")
                         '(source path-or-resource :required "S") session)
                        :attempt)))
       (delete-directory save-path t)))
@@ -82,7 +82,7 @@ Return a plist with the `:attempt' its handler saw for the source address."
           :args '((source path-or-resource :required "S" :access read))
           :handler (lambda (_) (setq handled t) '(:result "done")))
          (lambda (value) (setq result value))
-         '(:source "work://notes/../secret"))))
+         '(:source "sessions://current/work/notes/../secret"))))
     (should (string-match-p "Error:" result))
     (should-not handled)))
 

@@ -50,7 +50,7 @@
            (setf (plist-get scope :roots) (append (plist-get scope :roots) (list row)))
            (let ((prepared (niwa-memory-store-prepare workspace claim scope nil "")))
              (setq pass (plist-get prepared :id)
-                   accepted (niwa-memory-store-accept workspace prepared reply nil "test:model" nil '("work://shared/note.md"))
+                   accepted (niwa-memory-store-accept workspace prepared reply nil "test:model" nil '("workspace://work/note.md"))
                    note (car (plist-get accepted :proposals)))
              (should (eq 'note-delete (plist-get note :action)))
              (niwa-memory-store-publish workspace pass))))

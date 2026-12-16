@@ -222,8 +222,8 @@
          (root (file-name-concat base "selected"))
          (file (file-name-concat root "report:7.log"))
          (outside (file-name-concat base "selected-outside" "report:7.log"))
-         (address "work://reports")
-         (logical "work://reports/report%3A7.log"))
+         (address "sessions://current/work/reports")
+         (logical "sessions://current/work/reports/report%3A7.log"))
     (unwind-protect
         (progn
           (make-directory root t)

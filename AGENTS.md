@@ -59,7 +59,7 @@ For interactive commands, see [README.md](README.md#usage).
 ## Working material
 
 - Put ordinary investigations, reports, working notes, drafts, and handoffs in
-  `work://shared/`, not `.scratch/`. This applies to full reports as well as short
+  `workspace://work/`, not `.scratch/`. This applies to full reports as well as short
   summaries and takes precedence over general scratch-storage guidance in the
   backlog and agent docs. The [shared-note lifecycle](docs/memory-notes.md) owns
   authoring, extraction and disposal details.
@@ -71,14 +71,14 @@ For interactive commands, see [README.md](README.md#usage).
   by default (`niwa-working-note-max-age-days`, nil disables automatic disposal).
   Deletion is permanent, without undo or trash. Reading does not reset modification
   age; observed active use still prevents cleanup.
-- Keep managed session plans in `work://plans/`; curate selected durable lessons
+- Keep managed session plans in `sessions://current/plans/`; curate selected durable lessons
   into memory. Read-only requests and Plan-mode write restrictions still apply.
 - Preserve explicitly invoked skills' configured workflows and destinations,
   including the local issue tracker below. Do not rewrite plugin skills or
   relocate their files merely to follow the ordinary-notes default.
 - `.scratch/` is local-only, for skill workflow files and disposable execution
   material such as checkouts and logs. Never track or commit anything under it.
-- `.niwa/shared/`, addressed through `work://shared/`, is untracked,
+- `.niwa/shared/`, addressed through `workspace://work/`, is untracked,
   machine-local and temporary. Memory consolidation extracts lasting lessons
   from quiet files and then removes them, so never cite shared files from
   tracked documentation; put durable facts in memory or maintained docs.

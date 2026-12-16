@@ -412,7 +412,7 @@ text."
          (format
           "Plan feedback:\n\n\n\nRevise the proposal to address this feedback. Emit one complete replacement <proposed_plan> block; the current draft is reference-only.\n\nCurrent plan artifact: %s"
           (niwa-plan-resource-address
-           niwa-plan--relative-current-path))
+           niwa-plan--relative-current-path (buffer-local-value 'niwa--session chat-buffer)))
          start target)
         (with-current-buffer (niwa-view-composer-buffer target)
           (goto-char start)
@@ -429,7 +429,7 @@ opening an editable draft."
     "Plan feedback:\n\n%s\n\nRevise the proposal to address this feedback. Emit one complete replacement <proposed_plan> block; the current draft is reference-only.\n\nCurrent plan artifact: %s"
     text
     (with-current-buffer chat-buffer
-      (niwa-plan-resource-address niwa-plan--relative-current-path)))
+      (niwa-plan-resource-address niwa-plan--relative-current-path niwa--session)))
    (bound-and-true-p niwa-collaboration-answer-keys)))
 
 (defun niwa-plan-mode--approval-callback

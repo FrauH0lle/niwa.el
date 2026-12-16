@@ -4,7 +4,7 @@ Status: accepted
 
 ## Current decision
 
-Niwa exposes one closed resolver for `work://`, `artifact://`, `skill://`,
+Niwa exposes one closed resolver for `artifact://`, `skill://`,
 `history://`, `memory://`, `mcp://`, `shared://`,
 `info://`, `workspace://`, `sessions://` and `niwa://`. An address
 serializes a canonical locator; it grants no authority. Preparation validates
@@ -15,7 +15,7 @@ capabilities. The [resource manual](../address-to-resource.md) owns address
 syntax, supported operations, selectors, completion and failure behavior.
 
 Freshness and persistence remain resource-specific. Session-owned working files
-and workspace-owned `work://shared/` files use the same family but have distinct
+and workspace-owned `workspace://work/` files have distinct addresses and
 lifetimes. Shared files survive cleanup of an individual session; separate
 workspace roots remain isolated. Explicit memory-root descendants are writable
 through the native patch transaction, while `memory://journal/` exposes only
@@ -42,8 +42,7 @@ Grep searches those catalog rows. Only an exact Read or an `@mcp` attachment
 requests a body, on the selected server's current connection.
 
 Standalone and sticky Plan permit ApplyPatch only when every source and
-destination is a non-bare session-owned `work://` descendant outside
-`work://shared/`. This permits durable plans and private notes while preserving
+destination is a non-bare session-owned working file or draft plan. This permits durable plans and private notes while preserving
 the tree-wide workspace mutation boundary. Shared and memory writes cannot
 borrow that exception. Note conversations use this same session Plan boundary.
 
@@ -133,6 +132,10 @@ boundaries. Empty discovery does not create storage, and an address is never a
 substitute for checking a settled operation's result.
 
 ## Decision history
+
+- Working addresses formerly used `work://` for both session and workspace
+  files. Separate collections now identify the owner before access; this
+  changes links, not storage or permissions.
 
 - **Exact skill links replace origin aliases.** Two addresses per source
   duplicated discovery rows and a readable alias could retarget after refresh.

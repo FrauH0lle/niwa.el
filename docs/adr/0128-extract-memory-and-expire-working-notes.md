@@ -40,7 +40,7 @@ them is finished. Open work cannot become memory merely to permit cleanup.
 
 ### Note format and write boundary
 
-Markdown files (`.md`, case-insensitive) below `work://shared/` are notes. Other
+Markdown files (`.md`, case-insensitive) below `workspace://work/` are notes. Other
 files, including JSON reports, scripts and plain-text files, are attachments.
 Both expire as described below; only readable UTF-8 Markdown enters model review.
 
@@ -56,12 +56,11 @@ review, exact bytes, buffers and filesystem transactions remain unchanged.
 
 ### Generated discovery
 
-`Read(work://shared/)` generates a listing from the current contained inventory:
+`Read(workspace://work/)` generates a listing from the current contained inventory:
 canonical address, days since modification, age-readiness reason and the bounded
 first Markdown heading (empty when absent). It is not a model-generated summary,
 trusted guidance or a maintained file. Attachment rows have age and readiness
-without a heading. Bare `work://` uses the same shared rows
-beside session files; Glob/Grep retain their filename/content contracts.
+without a heading. Glob/Grep retain their filename/content contracts.
 
 Prefix reads and inventory limits are bounded; incomplete results say so.
 Listing and search do not mark every returned file in use or reset its age.
@@ -80,7 +79,7 @@ listing and review time do not reset this clock; an actual modification does.
 The default remains fourteen days as the chosen margin for unobserved use;
 users may lower the setting for themselves. Size never triggers deletion:
 review bounds can block an oversized note, not make it disposable. This expiry
-applies only below `work://shared/`, not to maintained files or curated memory;
+applies only below `workspace://work/`, not to maintained files or curated memory;
 journal retention remains separate. Edit a note to keep it temporarily, or
 promote its content to memory, maintained documentation or the tracker as
 appropriate rather than depending on the note's survival.
@@ -231,6 +230,10 @@ lifecycle”** still supports direct note review; its
 three-disposition remedy is replaced, not the separation from journal capture.
 
 ## Decision history
+
+- Working addresses formerly used `work://` for both session and workspace
+  files. Separate collections now identify the owner before access; this
+  changes links, not storage or permissions.
 
 On 2026-10-31 an architecture review proposed moving shared-note disposal
 out of the proposal-decision protocol: a notes-owned delete with fresh use,

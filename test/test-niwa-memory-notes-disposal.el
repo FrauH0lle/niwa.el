@@ -97,7 +97,7 @@
       (push reader buffers)
       (with-current-buffer reader
         (setq-local niwa--session (niwa-session--create :workspace workspace))
-        (niwa-resource-prepare 'read "work://shared/folder/capture.bin" (list :session niwa--session))))
+        (niwa-resource-prepare 'read "workspace://work/folder/capture.bin" (list :session niwa--session))))
     (not-applied))
   :doc "unsaved visiting buffers hold deletion without inspecting their drafts"
   (progn
@@ -109,12 +109,12 @@
   :doc "a new surviving shared reference holds the reviewed attachment"
   (progn
     (prepare)
-    (put (file-name-concat shared "new.json") "{\"source\": \"`work://shared/folder`\"}\n")
+    (put (file-name-concat shared "new.json") "{\"source\": \"`workspace://work/folder`\"}\n")
     (not-applied))
   :doc "an unrelated shared arrival does not hold deletion"
   (progn
     (prepare)
-    (put (file-name-concat shared "new.json") "{\"source\": \"`work://shared/elsewhere`\"}\n")
+    (put (file-name-concat shared "new.json") "{\"source\": \"`workspace://work/elsewhere`\"}\n")
     (should (eq 'applied (plist-get (apply-item) :status)))
     (should-not (file-exists-p path)))
   :doc "use beginning at the final write admission still holds deletion"
@@ -128,7 +128,7 @@
                      (push reader buffers)
                      (with-current-buffer reader
                        (setq-local niwa--session (niwa-session--create :workspace workspace))
-                       (niwa-resource-prepare 'read "work://shared/folder/capture.bin" (list :session niwa--session))))
+                       (niwa-resource-prepare 'read "workspace://work/folder/capture.bin" (list :session niwa--session))))
                    (apply commit args))))
         (not-applied))
       (should (= 1 entered)))))

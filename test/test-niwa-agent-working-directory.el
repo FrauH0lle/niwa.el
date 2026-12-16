@@ -169,7 +169,7 @@
                           (should (string-search "LINKED-ONLY-CWD-RULE" text))
                           (should-not (string-search "ROOT-ONLY-CWD-RULE" text))
                           ;; Cwd selection must not detach session resources.
-                          (should (string-search "`work://`" text)))))))
+                          (should (string-search "`sessions://current/work/`" text)))))))
                 ;; Validation failure must not reserve an identity or dispatch.
                 (let ((before (length launches)) result)
                   (with-current-buffer child

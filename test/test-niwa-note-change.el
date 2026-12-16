@@ -465,7 +465,7 @@
               (progn
                 (setf (niwa-session-note-conversation session) bound)
                 (setq result (niwa-note-change-test--patch
-                              data-buf "*** Begin Patch\n*** Update File: source.txt\n*** Move to: work://shared/moved.txt\n*** End Patch"))
+                              data-buf "*** Begin Patch\n*** Update File: source.txt\n*** Move to: workspace://work/moved.txt\n*** End Patch"))
                 (should-not (overlay-get note 'niwa-note-prepared-change))
                 (if bound
                     (progn

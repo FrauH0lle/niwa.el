@@ -131,6 +131,14 @@
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-segment-number
                   "niwa-session-artifacts" (logical))
+(declare-function niwa-session-artifacts-read-artifact "niwa-session-artifacts"
+                  (session logical &optional committed-only))
+(autoload 'niwa-session-artifacts-read-artifact "niwa-session-artifacts")
+(declare-function niwa-session-artifacts--read-published-artifact "niwa-session-artifacts"
+                  (publication logical))
+(autoload 'niwa-session-artifacts--read-published-artifact "niwa-session-artifacts")
+(declare-function niwa-session-persistence-load-sidecar "niwa-session-persistence" (path &optional scope))
+(autoload 'niwa-session-persistence-load-sidecar "niwa-session-persistence")
 (autoload 'niwa-session-artifacts-segment-number "niwa-session-artifacts")
 
 ;; `niwa-session-publication'
@@ -192,10 +200,12 @@
 (autoload 'niwa-workspace-resource-completions "niwa-workspace-resource")
 (declare-function niwa-workspace-resource-execute "niwa-workspace-resource"
                   (operation scheme components session))
+(declare-function niwa-workspace-resource-plan-owner "niwa-workspace-resource" (session id))
+(autoload 'niwa-workspace-resource-plan-owner "niwa-workspace-resource")
 (autoload 'niwa-workspace-resource-execute "niwa-workspace-resource")
 
 (defconst niwa-resource-supported-schemes
-  '(work artifact skill history memory mcp shared niwa info workspace sessions)
+  '(artifact skill history memory mcp shared niwa info workspace sessions)
   "Closed set of resource address schemes understood by niwa.")
 
 (defconst niwa-resource--unreserved
@@ -689,9 +699,8 @@ SCHEME is nil, include roster metadata without resolving skill identities."
     (list :roots
           (delq nil
                 (list
-                 (and (memq scheme '(nil work))
-                      (cons 'work
-                            (niwa-resource--root 'work session)))
+                 (and (memq scheme '(nil sessions))
+                      (cons 'sessions (niwa-resource--root 'sessions session)))
                  (and (memq scheme '(nil artifact))
                       (cons 'artifact
                             (niwa-resource--root 'artifact session)))
@@ -699,10 +708,11 @@ SCHEME is nil, include roster metadata without resolving skill identities."
                       (cons 'niwa
                             (niwa-resource--root 'niwa nil)))))
           :shared-root
-          (when (memq scheme '(nil work))
+          (when (memq scheme '(nil workspace))
             (niwa-resource-work-shared-directory
              (niwa-resource--workspace context session)))
           :decode-component #'niwa-resource--decode-component
+          :owner (and (eq scheme 'sessions) session (niwa-session-session-id session))
           :session-addresses
           (when (eq scheme 'sessions) (niwa-workspace-resource-completions session))
           :agent-base
@@ -903,6 +913,12 @@ Physical resolution is intentionally not performed here."
                      (signal 'niwa-resource-error '("Agent JSON Pointer requires a canonical agent path")))
                     ((equal (cdr parts) '("agents"))
                      (list :components parts :dynamic-p t))
+                    ((member (cadr parts) '("work" "plans"))
+                     (let ((plans (equal (cadr parts) "plans")))
+                       (when (and (not plans) (equal (caddr parts) "plans"))
+                         (signal 'niwa-resource-error '("Use the session's plans/ collection")))
+                       (list :components parts :working (if plans 'plans 'private)
+                             :dynamic-p (null (cddr parts)))))
                     ((or (cdr parts) (and parts (string-suffix-p "/" address)))
                      (signal 'niwa-resource-error '("Unknown session resource; Read sessions://")))
                     ((or (null parts) (equal parts '("current")))
@@ -917,10 +933,11 @@ Physical resolution is intentionally not performed here."
                                      (niwa-resource-note-uuid-p (cadr parts)))
                           (signal 'niwa-resource-error
                                   '("Use a UUID from workspace://notes/")))))
-                     (_ (unless (or (null parts) (equal parts '("worktrees")))
+                     (_ (unless (or (null parts) (equal parts '("worktrees")) (equal (car parts) "work"))
                           (signal 'niwa-resource-error '("Unknown workspace resource; Read workspace://")))))
-                   (list :components parts :dynamic-p (null (cdr parts))
-                         :locator-class (and (cdr parts) 'workspace-relative))))
+                   (list :components parts :working (and (equal (car parts) "work") 'shared)
+                         :dynamic-p (null (cdr parts))
+                         :locator-class (and (equal (car parts) "notes") (cdr parts) 'workspace-relative))))
                 ('niwa
                  (let ((parts (niwa-resource--exact-components tail '("quotas"))))
                    (pcase (car parts)
@@ -979,8 +996,9 @@ Physical resolution is intentionally not performed here."
                                          components))
                               "")))
                  (t "")))
-               ((or (and (eq scheme 'sessions) (equal (cdr components) '("agents")))
-                    (and (memq scheme '(niwa workspace memory)) components (plist-get specific :dynamic-p)))
+               ((and (or (and (eq scheme 'sessions) (equal (cdr components) '("agents")))
+                         (memq scheme '(niwa workspace memory)) (plist-get specific :working))
+                     components (plist-get specific :dynamic-p))
                 (concat (niwa-resource--canonical-components components) "/"))
                (t (niwa-resource--canonical-components components))))
              (canonical (concat prefix canonical-tail
@@ -991,13 +1009,14 @@ Physical resolution is intentionally not performed here."
               (or (plist-get specific :locator-class)
                   (cond
                    ((plist-get specific :dynamic-p) 'dynamic)
-                   ((and (eq scheme 'work) (niwa-resource--shared-work-p components))
-                    'exact)
-                   ((memq scheme '(work artifact history shared))
+                   ((and (eq scheme 'sessions) (plist-get specific :working))
+                    (if (equal (car components) "current") 'session-relative 'workspace-relative))
+                   ((memq scheme '(artifact history shared))
                     'session-relative)
                    (t 'exact)))))
         (list :scheme scheme
               :agent-path (plist-get specific :agent-path)
+              :working (plist-get specific :working)
               :components components
               :name (plist-get specific :name)
               :source-key (plist-get specific :source-key)
@@ -1016,14 +1035,10 @@ Physical resolution is intentionally not performed here."
     (let ((save-path (and session (niwa-session-save-path session))))
       (and save-path
            (pcase scheme
-             ('work (file-name-concat save-path "local"))
+             ('sessions (file-name-concat save-path "local"))
              ('artifact (file-name-concat save-path "tool-results")))))))
 
-(defconst niwa-resource--shared-work-component "shared"
-  "First `work://' component that addresses the workspace's shared files.")
-
-(defconst niwa-resource-shared-work-address
-  (concat "work://" niwa-resource--shared-work-component)
+(defconst niwa-resource-shared-work-address "workspace://work/"
   "Canonical address of the workspace's shared working files.")
 
 (defun niwa-resource-work-shared-directory (workspace)
@@ -1032,11 +1047,7 @@ Resolution for access goes through `niwa-resource--work-location', which
 also rejects symlink escapes."
   (when workspace
     (file-name-concat (niwa-workspace-root workspace)
-                      ".niwa" niwa-resource--shared-work-component)))
-
-(defun niwa-resource--shared-work-p (components)
-  "Return non-nil when work COMPONENTS address the workspace's shared files."
-  (equal (car components) niwa-resource--shared-work-component))
+                      ".niwa" "shared")))
 
 (defvar niwa-resource--shared-accesses (make-hash-table :test #'equal)
   "Session tool accesses to shared working files in this Emacs.
@@ -1072,23 +1083,118 @@ Each element is (RELATIVE . ACCESSES), ACCESSES being (SESSION . TIME) rows."
 
 (defun niwa-resource-session-work-p (address)
   "Return non-nil if ADDRESS names a session-owned work descendant."
-  (when (and (stringp address) (string-prefix-p "work://" address))
+  (when (and (stringp address) (string-prefix-p "sessions://" address))
     (condition-case nil
-        (let ((parts (plist-get (niwa-resource-parse-address address) :components)))
-          (and parts (not (niwa-resource--shared-work-p parts))))
+        (let ((parsed (niwa-resource-parse-address address)))
+          (and (memq (plist-get parsed :working) '(private plans))
+               (cddr (plist-get parsed :components))))
       (niwa-resource-error nil))))
 
-(defun niwa-resource--work-location (components context session)
-  "Return (ROOT . RELATIVE) for work COMPONENTS in CONTEXT and SESSION.
-Shared components resolve below the workspace's contained shared directory,
-other components below the session's own work root.  ROOT is nil when the
-owner is unavailable."
-  (if (niwa-resource--shared-work-p components)
-      (cons (when-let* ((workspace (niwa-resource--workspace context session)))
-              (niwa-resource--safe-path (niwa-workspace-root workspace)
-                                          (list ".niwa" niwa-resource--shared-work-component)))
-            (cdr components))
-    (cons (niwa-resource--root 'work session) components)))
+(defun niwa-resource--work-location (data)
+  "Return the contained working directory and relative components for DATA."
+  (let ((parts (plist-get data :components))
+        (session (plist-get data :session)))
+    (if (eq (plist-get data :working) 'shared)
+        (cons (when-let* ((workspace (plist-get data :workspace)))
+                (niwa-resource--safe-path (niwa-workspace-root workspace) '(".niwa" "shared")))
+              (cdr parts))
+      (let* ((plans (eq (plist-get data :working) 'plans))
+             (write (eq (plist-get data :operation) 'apply-patch))
+             (owner (cond
+                     ((and session (equal (car parts) (niwa-session-session-id session))) session)
+                     ((and plans session (not write))
+                      (niwa-workspace-resource-plan-owner session (car parts)))
+                     (t (signal 'niwa-resource-error '("Working files require their owning session")))))
+             (save (if (niwa-session-p owner) (niwa-session-save-path owner) (plist-get owner :save-path))))
+        (when plans
+          (setf (plist-get data :plan-owner) owner)
+          (when (and write (caddr parts))
+            (let ((logical (concat "local/plans/" (string-join (cddr parts) "/")))
+                  (metadata (niwa-session-plan-metadata owner)))
+              (when (or (string-prefix-p "accepted-" (caddr parts))
+                        (equal logical (plist-get metadata :accepted-path))
+                        (and (plist-get metadata :hash) (equal logical (plist-get metadata :path)))
+                        (assoc logical (plist-get (niwa-session-publication owner) :artifacts)))
+                (signal 'niwa-resource-error
+                        '("Managed plan snapshots are immutable; edit sessions://current/plans/draft.md instead"))))))
+        (cons (niwa-resource--safe-path save (if plans '("local" "plans") '("local")))
+              (cddr parts))))))
+
+(defun niwa-resource--plans (data)
+  "List plan state or inspect authorized draft and publication bytes for DATA."
+  (let* ((owner (plist-get data :plan-owner))
+         (live (niwa-session-p owner))
+         (publication (if live (niwa-session-publication owner) (plist-get owner :publication)))
+         (metadata (if live (niwa-session-plan-metadata owner)
+                     (plist-get (niwa-session-persistence-load-sidecar
+                                 (plist-get publication :sidecar)) :plan-metadata)))
+         (operation (plist-get data :operation))
+         (address (plist-get data :address))
+         (relative (cddr (plist-get data :components)))
+         (path (plist-get data :physical-path))
+         (directory (or (not relative) (and path (file-directory-p path))))
+         (prefix (concat "local/plans/" (when (and relative directory)
+                                           (concat (string-join relative "/") "/"))))
+         (published (append (mapcar #'car (plist-get publication :artifacts))
+                            (delq nil (list (plist-get metadata :path) (plist-get metadata :accepted-path)))))
+         (files (if directory
+                    (sort (delete-dups
+                           (append (niwa-resource--file-list path)
+                                   (cl-loop for logical in published
+                                            when (string-prefix-p prefix logical)
+                                            collect (substring logical (length prefix))))) #'string-lessp)
+                  (list (string-join relative "/"))))
+         (base (if directory (concat (string-remove-suffix "/" address) "/") (file-name-directory address))))
+    (unless (or directory (member (concat prefix (car files)) published) (and path (file-regular-p path)))
+      (signal 'niwa-resource-unavailable '("Plan file unavailable")))
+    (cl-labels
+        ((body (file)
+           (let ((logical (concat prefix file)))
+             (cond
+              ((member logical published)
+               (decode-coding-string
+                (if live (niwa-session-artifacts-read-artifact owner logical)
+                  (niwa-session-artifacts--read-published-artifact publication logical)) 'utf-8-unix))
+              (t
+               (let ((draft (niwa-resource--safe-path (plist-get data :root)
+                                                       (cddr (split-string logical "/" t)))))
+                 (unless (and draft (file-regular-p draft))
+                   (signal 'niwa-resource-unavailable '("Plan file unavailable")))
+                 (with-temp-buffer (insert-file-contents draft) (buffer-string))))))))
+      (cond
+       ((not (eq operation 'read))
+        (let* ((caller (plist-get data :session))
+               (id (car (plist-get data :components)))
+               (target (niwa-session-execution-target caller))
+               (identity (niwa-execution-target-incarnation target)))
+          (list :resource-search-base base
+                :resource-search-visible-p
+                (lambda ()
+                  (and (eq target (niwa-session-execution-target caller))
+                       (equal identity (niwa-execution-target-incarnation target))
+                       (not (niwa-execution-target-incarnation-changed-p target))
+                       (if (eq caller owner) (equal id (niwa-session-session-id caller))
+                         (let ((now (niwa-workspace-resource-plan-owner caller id)))
+                           (if live (eq now owner)
+                             (and (not (niwa-session-p now))
+                                  (equal (plist-get publication :head)
+                                         (plist-get (plist-get now :publication) :head))))))))
+                :resource-search-documents
+                (mapcar (lambda (file)
+                          (cons (if directory file (file-name-nondirectory file))
+                                (if (eq operation 'glob) "" (body file)))) files))))
+       ((not directory) (body (car files)))
+       (t
+        (format "%s plans: draft %s; acceptance: %s; execution: %s\n%s"
+                (if live "Live" "Saved")
+                (if (seq-find (lambda (f) (not (string-prefix-p "accepted-" f))) files) "available" "none")
+                (or (plist-get metadata :status) 'none)
+                (or (plist-get (plist-get metadata :implementation-retry) :step)
+                    (when (plist-get metadata :accepted-path)
+                      (plist-get (plist-get metadata :selection) :execution)) 'none)
+                (mapconcat (lambda (file)
+                             (concat base (niwa-resource--canonical-components (split-string file "/" t))))
+                           files "\n")))))))
 
 (defun niwa-resource--docs-entries (directory address)
   "Return immediate packaged Markdown and directory links for DIRECTORY at ADDRESS."
@@ -1544,33 +1650,27 @@ the union index read, which already tolerates missing roots."
          (session (plist-get data :session))
          (context (plist-get data :context))
          (root (plist-get data :root)))
-    (pcase scheme
-      ('work
-       (let* ((shared (car (niwa-resource--work-location
-                           (list niwa-resource--shared-work-component) context session)))
-              (shared-p (equal components '("shared")))
-              (empty (if shared-p
-                         "No shared working files yet. Create a file under work://shared/ using ApplyPatch when workspace writes are permitted."
-                       "No working files found under work://."))
-              (roots (cl-remove-if-not
-                      (lambda (entry)
-                        (and (plist-get entry :path)
-                             (file-directory-p (plist-get entry :path))))
-                      (list (list :path (unless shared-p root) :address "work://")
-                            (list :path shared :address-prefix niwa-resource-shared-work-address)))))
+    (pcase (if (eq (plist-get data :working) 'shared) 'shared-work (or (plist-get data :working) scheme))
+      ('plans (niwa-resource--plans data))
+      ((or 'private 'shared-work)
+       (let* ((address (plist-get data :address))
+              (exists (and root (file-directory-p root)))
+              (shared (eq (plist-get data :working) 'shared))
+              (empty (if shared
+                         "No shared working files yet. Create a file under workspace://work/ using ApplyPatch when workspace writes are permitted."
+                       (format "No working files found under %s" address))))
          (if (eq operation 'read)
-             (let ((files
-                    (cl-loop for entry in roots
-                             append
-                             (if (plist-get entry :address-prefix)
-                                 (list (niwa-working-note-files-listing
-                                        (plist-get entry :path) niwa-resource-shared-work-address))
-                               (mapcar
-                                (lambda (file)
-                                  (niwa-resource--logical-address 'work (split-string file "/" t)))
-                                (niwa-resource--file-list (plist-get entry :path)))))))
-               (if files (string-join files "\n") empty))
-           (list :resource-search-roots roots :empty-result empty))))
+             (cond
+              ((not exists) empty)
+              (shared (niwa-working-note-files-listing root address))
+              ((when-let* ((files (seq-remove (lambda (file) (string-prefix-p "plans/" file))
+                                             (niwa-resource--file-list root))))
+                 (mapconcat (lambda (file)
+                              (concat address (niwa-resource--canonical-components (split-string file "/" t))))
+                            files "\n")))
+              (t empty))
+           (list :resource-search-roots (and exists (list (list :path root :address address)))
+                 :empty-result empty))))
       ('artifact
        (if (null components)
            (if (eq operation 'read)
@@ -1788,8 +1888,8 @@ before an authorized handler receives a backing path or virtual record."
     (when (eq scheme 'memory)
       (niwa-resource--check-memory-access session components operation))
     (cond
-     ((eq scheme 'work)
-      (pcase-let ((`(,owner . ,relative) (niwa-resource--work-location components context session)))
+     ((plist-get data :working)
+      (pcase-let ((`(,owner . ,relative) (niwa-resource--work-location data)))
         (setq root owner
               physical (niwa-resource--safe-path owner relative))))
      ((eq scheme 'artifact)
@@ -1879,7 +1979,7 @@ before an authorized handler receives a backing path or virtual record."
         (setq data (plist-put data :unavailable-p t)))))
     (when (and (eq operation 'apply-patch)
                (or (eq scheme 'memory)
-                   (and (eq scheme 'work) (niwa-resource--shared-work-p components)))
+                   (eq (plist-get data :working) 'shared))
                (not (equal root (plist-get data :root))))
       (signal 'niwa-resource-error
               (list (format "Writable resource root changed after preparation: %s; retry the patch against the current workspace"
@@ -1899,10 +1999,13 @@ errors before any content or handler is reached."
         (let* ((parsed (niwa-resource-parse-address address))
            (scheme (plist-get parsed :scheme))
            (components (plist-get parsed :components))
+           (working (plist-get parsed :working))
            (session (niwa-resource--session context))
            (workspace (niwa-resource--workspace context session))
            (data (list :resource-p t
                        :operation operation
+                       :working working
+                       :plan-owner nil
                        :address (plist-get parsed :canonical)
                        :canonical (plist-get parsed :canonical)
                        :scheme scheme
@@ -1917,13 +2020,22 @@ errors before any content or handler is reached."
                        :args (copy-tree (plist-get context :args))
                        :read-only-p (not (eq operation 'apply-patch))))
            physical root logical-p)
+      (when (and (eq scheme 'sessions) session (equal (car components) "current"))
+        (let* ((id (or (niwa-session-session-id session)
+                       (signal 'niwa-resource-error '("Session has no identity"))))
+               (parts (cons id (cdr components)))
+               (link (concat (niwa-resource--logical-address scheme (list id))
+                             (substring (plist-get data :canonical) (length "sessions://current")))))
+          (setf (plist-get data :components) parts
+                (plist-get data :canonical) link
+                (plist-get data :address) link)))
       (unless (or (eq operation 'read)
                   (and (eq scheme 'info)
                        (eq operation (if (cdr components) 'grep 'glob)))
                   (and (eq operation 'grep) (eq scheme 'shared))
                   (and (eq operation 'grep) (eq scheme 'workspace) (equal components '("worktrees")))
                   (and (memq operation '(glob grep))
-                       (or (memq scheme '(work artifact skill memory niwa))
+                       (or working (memq scheme '(artifact skill memory niwa))
                            (and (eq scheme 'workspace) (equal (car components) "notes"))
                            (and (eq scheme 'mcp) (null (cdr components)))
                            (and (eq scheme 'sessions)
@@ -1933,7 +2045,7 @@ errors before any content or handler is reached."
                                     (and (eq operation 'grep)
                                          (equal (car components) "root"))))))
                   (and (eq operation 'apply-patch)
-                       (or (memq scheme '(work memory))
+                       (or working (eq scheme 'memory)
                            (and (eq scheme 'shared)
                                 (niwa-resource-shared-file-p components)))))
         (signal 'niwa-resource-error
@@ -1950,19 +2062,18 @@ errors before any content or handler is reached."
                               (symbol-name scheme)))))
       (when (and (eq operation 'apply-patch)
                  (or (and (eq scheme 'memory) (< (length components) 2))
-                     (and (eq scheme 'work) (niwa-resource--shared-work-p components)
-                          (null (cdr components)))))
+                     (and working (plist-get parsed :dynamic-p))))
         (signal 'niwa-resource-error '("Patch targets must name a file descendant")))
       (cond
-       ((eq scheme 'work)
-        (pcase-let ((`(,owner . ,relative) (niwa-resource--work-location components context session)))
+       (working
+        (pcase-let ((`(,owner . ,relative) (niwa-resource--work-location data)))
           (setq root owner
                 physical (niwa-resource--safe-path owner relative)
-                logical-p (or (null components)
-                              (equal components '("shared")))))
+                logical-p (or (null relative)
+                              (and (eq working 'plans) (not (eq operation 'apply-patch))))))
         ;; A named shared file touched by a session's tool is in use; folder
         ;; listings and searches are not.  Sub-agents carry their parent session.
-        (when (and (niwa-resource--shared-work-p components) (cdr components) physical
+        (when (and (eq working 'shared) (cdr components) physical
                    (not (file-directory-p physical)))
           (niwa-resource--record-shared-access
            workspace (string-join (cdr components) "/") session)))
@@ -2030,13 +2141,6 @@ errors before any content or handler is reached."
                     data (plist-put data :memory-root memory-root))))))
        ((eq scheme 'sessions)
         (setq logical-p t)
-        (when (and session (equal (car components) "current"))
-          (let* ((id (niwa-session-session-id session))
-                 (address (concat (niwa-resource--logical-address scheme (list id))
-                                  (substring (plist-get data :canonical) (length "sessions://current")))))
-            (setf (plist-get data :components) (cons id (cdr components))
-                  (plist-get data :canonical) address
-                  (plist-get data :address) address)))
         (when (plist-get parsed :agent-path)
           (setq data (niwa-resource--refresh-data data))))
        ((memq scheme '(info workspace))
@@ -2077,17 +2181,18 @@ errors before any content or handler is reached."
       (cond ((not (and session (equal (niwa-session-session-id session) (car components))))
              "Agent results are private to the owning session")
             (unavailable "Agent not found in this session; Read sessions://current/agents/")))
+     ((eq (plist-get data :working) 'shared)
+      (unless root "Shared working files require a workspace"))
+     ((plist-get data :working)
+      (unless (or root (plist-get data :logical-p)) "Session working file unavailable"))
      ((memq scheme '(workspace sessions))
       (unless (and session (niwa-session-workspace session))
         "Workspace discovery requires a session workspace"))
-     ((and (eq scheme 'work) (niwa-resource--shared-work-p components))
-      (unless root "Shared working files require a workspace"))
      ((and (eq scheme 'history) (equal (car components) "saved"))
       (when unavailable "Saved history requires a workspace"))
-     ((and (memq scheme '(work artifact history shared)) (null session))
+     ((and (memq scheme '(artifact history shared)) (null session))
       (format "%s resources require a session"
-              (if (eq scheme 'work) "Session working file"
-                (capitalize (symbol-name scheme)))))
+              (capitalize (symbol-name scheme))))
      ((not unavailable) nil)
      ((eq scheme 'artifact)
       "Artifact is not published; Read artifact:// to discover available results")
@@ -2140,7 +2245,9 @@ artifact's file stays current while the artifact remains attached."
                     (list (format "Remote artifact %s was detached during review: %s"
                                   id (plist-get data :address)))))
           t)))
-     ((not (niwa-resource-session-work-p (plist-get data :address)))
+     ((memq (plist-get data :working) '(plans private))
+      (lambda () (niwa-resource--refresh-data (copy-sequence data)) t))
+     (t
       (let* ((root (plist-get data :root))
              (remote-file-name-inhibit-cache t)
              (identity (and root (file-truename root))))
@@ -2163,7 +2270,7 @@ authorized as an edit like SharedEdit's, not as a local file."
   (let ((data (gethash attempt niwa-resource--attempt-table)))
     (when (and (eq (plist-get data :operation) 'apply-patch)
                (not (eq (plist-get data :scheme) 'shared))
-               (not (niwa-resource-session-work-p (plist-get data :address))))
+               (not (memq (plist-get data :working) '(plans private))))
       (or (plist-get data :physical-path)
           (signal 'niwa-resource-unavailable
                   (list (niwa-resource-error-message
@@ -2196,7 +2303,7 @@ executor."
                 (signal 'niwa-resource-unavailable
                         (list reason)))
               (when (and (plist-get data :logical-p)
-                         (memq (plist-get data :scheme) '(work artifact))
+                         (or (plist-get data :working) (eq (plist-get data :scheme) 'artifact))
                          (plist-get data :root)
                          (file-exists-p (plist-get data :root))
                          (not (file-directory-p (plist-get data :root))))
@@ -2254,7 +2361,7 @@ executor."
                                             (session (plist-get data :session))
                                             (workspace (niwa-session-workspace session)))
                                   (niwa-workspace-root workspace))
-                                (when (eq (plist-get data :scheme) 'work)
+                                (when (eq (plist-get data :working) 'shared)
                                   (niwa-resource-work-shared-directory
                                    (plist-get data :workspace)))))))))
       (remhash attempt niwa-resource--attempt-table))))

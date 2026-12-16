@@ -25,10 +25,10 @@
   (test)
   :doc "distinguishes session files from shared, memory, roots and ordinary paths"
   (progn
-    (should (niwa-resource-session-work-p "work://plans/current.md"))
-    (should (niwa-resource-session-work-p "work://sharedness.md"))
-    (dolist (address '(nil "notes.md" "work://" "work://shared"
-                          "work://shared/decision.md" "memory://local-niwa/topic.md"))
+    (should (niwa-resource-session-work-p "sessions://current/plans/current.md"))
+    (should (niwa-resource-session-work-p "sessions://current/work/sharedness.md"))
+    (dolist (address '(nil "notes.md" "sessions://current/work/" "workspace://work/"
+                          "workspace://work/decision.md" "memory://local-niwa/topic.md"))
       (should-not (niwa-resource-session-work-p address)))))
 
 (niwa-deftest niwa-resource-work-shared-directory ()
@@ -55,12 +55,12 @@
   (let* ((root (make-temp-file "niwa-work-ownership-" t))
          (workspace (niwa-workspace--create :root root))
          (save-path (file-name-concat root "session-a"))
-         (first (niwa-session--create :workspace workspace :save-path save-path))
-         (second (niwa-session--create
+         (first (niwa-session--create :session-id "first" :workspace workspace :save-path save-path))
+         (second (niwa-session--create :session-id "second"
                   :workspace workspace
                   :working-directory (file-name-concat root ".worktrees" "feature")))
          (shared (niwa-resource-work-shared-directory workspace))
-         (address "work://shared/build-decision.md"))
+         (address "workspace://work/build-decision.md"))
     (unwind-protect
         (progn
           (make-directory (file-name-concat save-path "local" "plans") t)
@@ -78,23 +78,27 @@
                        (with-temp-buffer (insert-file-contents path) (buffer-string)))))))
           (let ((listing (plist-get
                           (niwa-resource-execute
-                           (niwa-resource-prepare 'read "work://" (list :session first)))
+                           (niwa-resource-prepare 'read "sessions://current/work/" (list :session first)))
                           :result))
                 (snapshot (niwa-journal-evidence-notes second)))
-            (should (string-search "work://plans/current.md" listing))
-            (should (string-search address listing))
+            (should-not (string-search "current.md" listing))
+            (should-not (string-search address listing))
+            (should (string-search "sessions://first/plans/current.md"
+                                   (plist-get (niwa-resource-execute
+                                               (niwa-resource-prepare 'read "sessions://current/plans/"
+                                                                      (list :session first))) :result)))
             ;; Consolidation reviews shared files directly, not through capture.
             (should-not (string-search address snapshot)))
           (let ((roots (plist-get
                         (niwa-resource-execute
-                         (niwa-resource-prepare 'grep "work://" (list :session first)))
+                         (niwa-resource-prepare 'grep "sessions://current/work/" (list :session first)))
                         :resource-search-roots)))
-            (should (= 2 (length roots)))
-            (should (equal '("work://" "work://shared")
+            (should (= 1 (length roots)))
+            (should (equal '("sessions://first/work/")
                            (mapcar (lambda (entry) (or (plist-get entry :address-prefix) (plist-get entry :address))) roots))))
           (with-temp-buffer
             (setq-local niwa--session second)
-            (insert "work://shared/")
+            (insert "workspace://work/")
             (should (member address (nth 2 (niwa-resource-capf)))))
           (delete-directory save-path t)
           (should (file-exists-p (file-name-concat shared "build-decision.md")))
@@ -111,14 +115,14 @@
          (context (list :session session))
          (shared (niwa-resource-work-shared-directory workspace))
          (path (file-name-concat shared "notes one" "a#b%\u754c.md"))
-         (address "work://shared/notes%20one/a%23b%25%E7%95%8C.md"))
+         (address "workspace://work/notes%20one/a%23b%25%E7%95%8C.md"))
     (unwind-protect
         (progn
           (make-directory (file-name-directory path) t)
           (with-temp-file path (insert "Shared lesson\n"))
           (let ((listing (plist-get
                           (niwa-resource-execute
-                           (niwa-resource-prepare 'read "work://" context))
+                           (niwa-resource-prepare 'read "workspace://work/" context))
                           :result)))
             (should (member address (mapcar (lambda (line) (car (split-string line "\t")))
                                            (split-string listing "\n"))))
@@ -144,10 +148,10 @@
          (niwa-resource-attempts-cell (list nil)))
     (unwind-protect
         (progn
-          (dolist (address '("work://shared" "work://" "memory://"
+          (dolist (address '("workspace://work/" "sessions://current/work/" "memory://"
                              "memory://local-niwa/" "artifact://x" "memory://journal/"))
             (should-error (niwa-resource-prepare 'apply-patch address context)))
-          (dolist (entry '(("work://shared/note.md" ".niwa/shared/note.md")
+          (dolist (entry '(("workspace://work/note.md" ".niwa/shared/note.md")
                            ("memory://local-niwa/topic.md" ".niwa/memory/topic.md")))
             (let ((attempt (niwa-resource-prepare 'apply-patch (car entry) context)))
               (should (equal (file-name-concat root (cadr entry))
@@ -196,7 +200,7 @@
     (unwind-protect
         (with-temp-buffer
           (setq-local niwa--session session default-directory (file-name-as-directory root))
-          (dolist (address '("work://shared/decision.md" "memory://local-niwa/lesson.md"))
+          (dolist (address '("workspace://work/decision.md" "memory://local-niwa/lesson.md"))
             (let* ((proposal
                     (niwa-tool-patch-prepare-resources
                      (niwa-tool-patch-parse
@@ -254,7 +258,7 @@
     (unwind-protect
         (with-temp-buffer
           (setq-local niwa--session session default-directory (file-name-as-directory root))
-          (dolist (address '("work://shared/decision.md" "memory://local-niwa/lesson.md"))
+          (dolist (address '("workspace://work/decision.md" "memory://local-niwa/lesson.md"))
             (let* ((proposal (niwa-tool-patch-prepare-resources
                               (niwa-tool-patch-parse
                                (format "*** Begin Patch\n*** Add File: %s\n+reviewed\n*** End Patch" address))))
@@ -268,7 +272,7 @@
           (with-temp-file (file-name-concat root "source.txt") (insert "source\n"))
           (let* ((proposal (niwa-tool-patch-prepare-resources
                             (niwa-tool-patch-parse
-                             "*** Begin Patch\n*** Update File: source.txt\n*** Move to: work://shared/moved.txt\n*** End Patch")))
+                             "*** Begin Patch\n*** Update File: source.txt\n*** Move to: workspace://work/moved.txt\n*** End Patch")))
                  (changes (niwa-tool-patch-planned-changes
                            (niwa-tool-patch--materialize-resources proposal))))
             (setf (niwa-workspace-root workspace) (file-name-concat root "retargeted"))
@@ -313,11 +317,11 @@
           (with-temp-file (file-name-concat root "local" "sharedness.md") (insert "local"))
           (with-temp-buffer
             (setq-local niwa--session session)
-            (insert "work://shared")
+            (insert "sessions://current/work/shared")
             (let ((candidates (nth 2 (niwa-resource-capf))))
-              (should (member "work://shared" candidates))
-              (should (member "work://sharedness.md" candidates))
-              (should (member "work://shared-notes" candidates)))))
+              (should-not (member "workspace://work/" candidates))
+              (should (member "sessions://current/work/sharedness.md" candidates))
+              (should (member "sessions://current/work/shared-notes" candidates)))))
       (delete-directory root t))))
 
 (provide 'test-niwa-resource-work)

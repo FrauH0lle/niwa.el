@@ -20,7 +20,7 @@ Emitted `@`/`$` forms are user-composer syntax and
 do not execute; never claim that they did.
 
 When writes are permitted and there is something to hand off or a reusable
-lesson, keep short factual notes in `work://shared/`, with source/task attribution.
+lesson, keep short factual notes in `workspace://work/`, with source/task attribution.
 Use Markdown, one topic per file. Search first, update relevant existing material,
 and re-read concurrent edits before patching. No note header or lifecycle labels
 are required.
@@ -34,5 +34,5 @@ reported by read-only agents. Shared files are temporary and machine-local:
 memory review extracts their lasting lessons once they are quiet and then
 removes them, so state open handoffs explicitly. Never write journal digests
 yourself. Read-only
-requests report lessons instead. Plan permits session-owned `work://plans/`
+requests report lessons instead. Plan permits session-owned `sessions://current/plans/`
 edits, not shared or memory writes. This guidance does not grant permissions.

@@ -55,7 +55,7 @@
         (should (equal
                  '("artifact://" "history://" "info://"
                    "mcp://" "memory://" "niwa://" "sessions://"
-                   "shared://" "skill://" "work://" "workspace://")
+                   "shared://" "skill://" "workspace://")
                  (sort (niwa-resource-capf-test--candidates result)
                        #'string-lessp)))
         (dolist (candidate (niwa-resource-capf-test--candidates result))
@@ -84,25 +84,25 @@
             (insert "# Managed plan"))
           (with-temp-buffer
             (setq niwa--session session)
-            (insert "work://")
+            (insert "sessions://current/work/")
             (let ((candidates
                    (niwa-resource-capf-test--candidates
                     (niwa-resource-capf))))
-              (should (equal '("work://nested" "work://plans"
-                               "work://space%20name.md")
+              (should (equal '("sessions://current/work/nested"
+                               "sessions://current/work/space%20name.md")
                              candidates))))
           (with-temp-buffer
             (setq niwa--session session)
-            (insert "work://plans/")
+            (insert "sessions://current/plans/")
             (should
-             (member "work://plans/current.md"
+             (member "sessions://current/plans/current.md"
                      (niwa-resource-capf-test--candidates
                       (niwa-resource-capf)))))
           (with-temp-buffer
             (setq niwa--session session)
-            (insert "work://nested/")
+            (insert "sessions://current/work/nested/")
             (should
-             (member "work://nested/note.md"
+             (member "sessions://current/work/nested/note.md"
                      (niwa-resource-capf-test--candidates
                       (niwa-resource-capf)))))
           (with-temp-buffer
@@ -125,7 +125,7 @@
                          (error "Remote directory was listed"))))
               (with-temp-buffer
                 (setq niwa--session remote-session)
-                (insert "work://")
+                (insert "sessions://current/work/")
                 (should-not (niwa-resource-capf))))))
       (delete-directory save-path t))))
 
@@ -455,10 +455,10 @@
                  (setq session-create-called t)
                  (error "resource completion must not create a session"))))
       (with-temp-buffer
-        (insert "work://")
+        (insert "sessions://current/work/")
         (should-not (niwa-resource-capf))
         (should-not session-create-called)
-        (should (equal "work://" (buffer-string)))))))
+        (should (equal "sessions://current/work/" (buffer-string)))))))
 
 (provide 'test-niwa-resource-capf)
 ;;; test-niwa-resource-capf.el ends here

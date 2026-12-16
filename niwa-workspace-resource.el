@@ -112,6 +112,19 @@
                    when (or (not allowed) (member sid allowed)) collect row))
     roster))
 
+(defun niwa-workspace-resource-plan-owner (session id)
+  "Resolve ID for plan inspection within SESSION's coordination boundary."
+  (let* ((roster (niwa-workspace-resource--roster session (lambda (source) (list :owner source))))
+         (row (cl-find (concat "session:" id) (plist-get roster :sessions)
+                       :key (lambda (entry) (plist-get entry :address)) :test #'equal))
+         (owner (plist-get row :owner)))
+    ;; Saved rows already require an exact incarnation match in the roster.
+    (when (or (not owner)
+              (and (niwa-session-p owner)
+                   (niwa-workspace-resource--checkout-unavailable session (niwa-session-execution-target owner))))
+      (signal 'niwa-resource-unavailable '("Session plans unavailable")))
+    owner))
+
 (defun niwa-workspace-resource-completions (session)
   "Return local session addresses visible to SESSION, without remote probes."
   (when-let* ((workspace (and session (niwa-session-workspace session)))
@@ -150,7 +163,7 @@
              (reason (and target (niwa-workspace-resource--checkout-unavailable session target))))
         (unless row
           (signal 'niwa-resource-unavailable '("Session unavailable; Read sessions:// for visible roots")))
-        (format "%s\nobserved %s\n%scwd: %s\nisolation: %s\npreset: %s\nmodel: %s\neffort: %s%s%s"
+        (format "%s\nobserved %s\n%scwd: %s\nisolation: %s\npreset: %s\nmodel: %s\neffort: %s%s%s%s%s"
                 (niwa-workspace-resource--row row) stamp (if reason "recorded " "")
                 (or (plist-get row :cwd) "unknown")
                 (if reason (format "unknown (%s)" reason)
@@ -159,6 +172,9 @@
                 (or (plist-get row :model) "unknown") (or (plist-get row :effort) "default")
                 (if (equal (plist-get row :state) "closed") ""
                   (concat "\nAgent activity: " (niwa-workspace-resource--link id) "/agents/"))
+                (if reason "" (concat "\n" (niwa-workspace-resource--link id) "/plans/ - Plans and acceptance status"))
+                (if (equal id (niwa-session-session-id session))
+                    (concat "\n" (niwa-workspace-resource--link id) "/work/ - Private working files") "")
                 (if (and parent (seq-some (lambda (r) (equal (plist-get r :address)
                                                              (concat "session:" parent))) rows))
                     (concat "\nForked from: " (niwa-workspace-resource--link parent)) "")))))))
@@ -267,6 +283,7 @@
       (format (concat "Workspace: %s\nProject root: %s\nExecution target: %s\n"
                       "Live observation: %s\nworkspace://worktrees/ - Git worktrees\n"
                       "workspace://notes/ - Marked-code notes\n"
+                      "workspace://work/ - Temporary shared working files and handoffs\n"
                       "sessions:// - Workspace roots and mail targets")
               (or (niwa-workspace-name workspace) root) root
               (niwa-execution-target-label target) (format-time-string "%FT%T%z"))))))

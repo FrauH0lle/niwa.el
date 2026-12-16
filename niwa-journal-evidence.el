@@ -4,7 +4,7 @@
 
 ;; Captures bounded session working notes as dated, untrusted prior context.
 ;; Binary files contribute names only; plans contribute names and first lines.
-;; Shared `work://shared/' notes are not journal input: memory consolidation
+;; Shared `workspace://work/' notes are not journal input: memory consolidation
 ;; reviews them directly and then cleans them up.
 ;; Snapshot strings have no live dependency on the source files or buffer.
 
@@ -83,10 +83,11 @@ reasoning and hidden audits are represented by an explicit omission notice."
     (cons (niwa-transcript-project-segments (nreverse dialogue))
           (mapconcat #'identity (nreverse supporting) "\n"))))
 
-(defun niwa-journal-evidence--note (path relative budget)
-  "Return one bounded note from PATH, named RELATIVE, within input BUDGET.
+(defun niwa-journal-evidence--note (path relative budget session)
+  "Return one note from PATH, named RELATIVE in SESSION, within BUDGET.
 Use only a plan's first line and list binary or undecodable file names."
-  (let* ((address (concat "work://"
+  (let* ((address (concat "sessions://" (niwa-resource-encode-component (niwa-session-session-id session))
+                          (if (string-prefix-p "plans/" relative) "/" "/work/")
                           (mapconcat #'niwa-resource-encode-component
                                      (split-string relative "/") "/")))
          (header (format "\n--- prior context; source: %s ---\n" address))
@@ -143,7 +144,7 @@ Missing roots contribute nothing."
                      (concat result
                              (niwa-journal-evidence--note
                               path (concat prefix (file-relative-name path root))
-                              (max 0 (- budget (string-bytes result))))))
+                              (max 0 (- budget (string-bytes result))) session)))
                (when (> (string-bytes result) budget)
                  (setq result (niwa--truncate-bytes result budget "\n[remaining working notes omitted: byte limit]\n"))
                  (throw 'full nil)))

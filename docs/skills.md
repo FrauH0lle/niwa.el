@@ -215,7 +215,7 @@ Bundled skills currently include:
   feedback, enduring project, and reference knowledge follows the memory save
   policy. Tasks, deadlines, blockers, progress, and decisions stay in trackers or
   maintained documentation; no qualifying findings is a successful no-change result.
-  Relevant files discovered under `work://shared` and `memory://journal/` digests supply additional
+  Relevant files discovered under `workspace://work/` and `memory://journal/` digests supply additional
   evidence; the skill retains attribution, verifies cheap claims, and acknowledges
   relevant missing captures without treating repeated summaries as independent
   evidence.
@@ -974,7 +974,7 @@ when the catalog is empty. Changes to individual entries do not rewrite
 the system prefix or require a separate persisted skills-delta acknowledgement.
 See [retained instruction context](architecture.md#retained-instruction-context).
 
-The bundled `$clean-work [focus]` workflow reviews `work://shared` for confirmed
+The bundled `$clean-work [focus]` workflow reviews `workspace://work/` for confirmed
 duplicates, superseded drafts and completed handoffs. It preserves unresolved
 work and files that may still be in active use, prefers deletion when only
 future usefulness is doubtful, checks surviving sources, and uses ApplyPatch.

@@ -3,7 +3,7 @@ Search file contents with ripgrep regular expressions.
 Use Glob for filenames and Read for a known contiguous range.
 
 - Searches from the session working directory unless `path` selects another
-  file or directory. Supported resources: `work://`, `artifact://`, a selected `skill://` package,
+  file or directory. Supported resources: `workspace://work/`, `sessions://current/work/`, `sessions://current/plans/`, `artifact://`, a selected `skill://` package,
   curated `memory://` or its descendants, separate `memory://journal/` evidence, `history://saved`
   or its descendants, `history://root` or a retained-agent history descendant,
   `shared://` text views, `workspace://notes/` or a returned note address,

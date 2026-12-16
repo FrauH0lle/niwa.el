@@ -14,7 +14,7 @@ changes by the link holder. They do not go through the model, its permission
 checks, or ApplyPatch review. A view link sees no project files at all.
 
 Uploads land in any listed folder of the project, not in a confined drop
-folder such as `work://shared/`. An upload creates a new file and never
+folder such as `workspace://work/`. An upload creates a new file and never
 replaces one. Removal moves a file to the trash. The project's own listing,
 minus `.niwa/` components at every depth, is the only authority for which paths a browser may name;
 the browser never supplies a path the listing does not show. In a Git
@@ -65,6 +65,10 @@ A model that read a file before a browser removed or added one sees the
 change the way it sees any outside edit: on its next read.
 
 ## Decision history
+
+- Working addresses formerly used `work://` for both session and workspace
+  files. Separate collections now identify the owner before access; this
+  changes links, not storage or permissions.
 
 The first proposal confined uploads to `work://shared/` and left changes to
 existing project files to the model. It was dropped once whiteboard-and-chat

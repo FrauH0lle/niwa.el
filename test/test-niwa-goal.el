@@ -504,7 +504,7 @@
           ;; Goal context names the plan by address, never by storage path.
           (let ((line (cdr (assoc "plan-reference-line" replacements))))
             (should (string-match-p
-                     "work://plans/accepted-20260813-120000\\.md" line))
+                     (format "sessions://%s/plans/accepted-20260813-120000\\.md" (niwa-session-session-id session)) line))
             (should-not (string-match-p (regexp-quote root) line))))
       (niwa-session-persistence-lock-release root session)
       (niwa-workspace-clear-registry)

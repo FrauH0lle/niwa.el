@@ -85,7 +85,7 @@
                                     "## Update\n- none\n## Merge\n- none\n## Remove\n- none\n## Instructions\n- none\n"
                                     "## No action\n- none") root-id)))
         (setq accepted (niwa-memory-store-accept workspace prepared reply nil "test:model" nil
-                                                   '("work://shared/note.md"))
+                                                   '("workspace://work/note.md"))
               pass (plist-get prepared :id))))
     (cl-labels ((report (proposal)
                   (niwa-memory-list--details

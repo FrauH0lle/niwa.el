@@ -335,7 +335,7 @@
     (receive (test-niwa-review-provider--response reply) 0.5)
     (ert-info ((format "Chunk review failed: %S" result))
       (should (eq 'success (plist-get result :outcome))))
-    (should (equal '("work://shared/large.md") (plist-get result :notes)))
+    (should (equal '("workspace://work/large.md") (plist-get result :notes)))
     (should (= 3 (length sent)))
     (check-totals 3 875)
     (should (equal '(continuation continuation nil)

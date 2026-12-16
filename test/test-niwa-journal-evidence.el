@@ -82,7 +82,7 @@
          (local (file-name-concat session-dir "local")))
     (unwind-protect
         (progn
-          (should (equal "" (niwa-journal-evidence-notes (niwa-session--create :save-path session-dir))))
+          (should (equal "" (niwa-journal-evidence-notes (niwa-session--create :session-id "owner" :save-path session-dir))))
           (make-directory (file-name-concat local "plans") t)
           (write-region "The user corrected the build command.\n" nil
                         (file-name-concat local "notes.md") nil 'silent)
@@ -90,9 +90,9 @@
                         (file-name-concat local "plans" "work.md") nil 'silent)
           (write-region "binary body must not enter the prompt" nil
                         (file-name-concat local "diagram.png") nil 'silent)
-          (let ((snapshot (niwa-journal-evidence-notes (niwa-session--create :save-path session-dir))))
+          (let ((snapshot (niwa-journal-evidence-notes (niwa-session--create :session-id "owner" :save-path session-dir))))
             (should (string-match-p "prior context" snapshot))
-            (should (string-match-p "work://notes.md" snapshot))
+            (should (string-match-p "sessions://owner/work/notes.md" snapshot))
             (should (string-match-p "user corrected the build command" snapshot))
             (should (string-match-p "diagram.png" snapshot))
             (should-not (string-match-p "binary body" snapshot))
@@ -114,9 +114,9 @@
                         (file-name-concat local "aaa.md") nil 'silent)
           (write-region "Other note after the input cap" nil
                         (file-name-concat local "zzz.md") nil 'silent)
-          (let ((snapshot (niwa-journal-evidence-notes (niwa-session--create :save-path session-dir))))
+          (let ((snapshot (niwa-journal-evidence-notes (niwa-session--create :session-id "owner" :save-path session-dir))))
             (should (<= (string-bytes snapshot) 32768))
-            (should (string-match-p "work://aaa.md" snapshot))
+            (should (string-match-p "sessions://owner/work/aaa.md" snapshot))
             (should (string-match-p "omitted: byte limit" snapshot))
             (should (string-match-p "\u754c" snapshot))
             (should-not (string-match-p "Other note" snapshot))
@@ -135,12 +135,12 @@
             (write-region (unibyte-string 0 1 2 255) nil
                           (file-name-concat local "unknown.data") nil 'silent))
           (write-region "outside evidence must not be read" nil outside nil 'silent)
-          (let ((snapshot (niwa-journal-evidence-notes (niwa-session--create :save-path session-dir))))
+          (let ((snapshot (niwa-journal-evidence-notes (niwa-session--create :session-id "owner" :save-path session-dir))))
             (should (string-match-p "unknown.data" snapshot))
             (should (string-match-p "name only" snapshot))
             (should-not (string-match-p "\0" snapshot)))
           (make-symbolic-link outside (file-name-concat local "linked.md"))
-          (should-error (niwa-journal-evidence-notes (niwa-session--create :save-path session-dir))))
+          (should-error (niwa-journal-evidence-notes (niwa-session--create :session-id "owner" :save-path session-dir))))
       (delete-directory session-dir t)
       (delete-file outside)))
 
@@ -155,10 +155,10 @@
           (write-region "Session finding.\n" nil (file-name-concat session-dir "local" "notes.md") nil 'silent)
           (write-region "Shared finding from another session.\n" nil (file-name-concat shared "note.md") nil 'silent)
           (let ((snapshot (niwa-journal-evidence-notes
-                           (niwa-session--create :save-path session-dir
+                           (niwa-session--create :session-id "owner" :save-path session-dir
                                                     :workspace (niwa-workspace--create :root root)))))
             (should (string-match-p "Session finding" snapshot))
-            (should-not (string-match-p "Shared finding\\|work://shared" snapshot))))
+            (should-not (string-match-p "Shared finding\\|workspace://work/" snapshot))))
       (delete-directory root t))))
 
 (provide 'test-niwa-journal-evidence)

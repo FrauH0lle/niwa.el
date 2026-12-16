@@ -163,10 +163,10 @@ Like TRAMP, return cached data unless `remote-file-name-inhibit-cache' is t."
            (file-mtime (file-attribute-modification-time (file-attributes path)))
            (accesses (copy-tree (niwa-resource-shared-accesses workspace)))
            (root-result (plist-get (niwa-resource-execute
-                                   (niwa-resource-prepare 'read "work://shared" (list :session session))) :result))
+                                   (niwa-resource-prepare 'read "workspace://work/" (list :session session))) :result))
            descendant)
-      (niwa-tool-fs-read--resource-directory directory "work://shared/nested" (lambda (text) (setq descendant text)))
-      (should (string-search "work://shared/nested/a%20b.MD\tage=14.00d" root-result))
+      (niwa-tool-fs-read--resource-directory directory "workspace://work/nested" (lambda (text) (setq descendant text)))
+      (should (string-search "workspace://work/nested/a%20b.MD\tage=14.00d" root-result))
       (should (string-search "age-ready; capture/application safety checks pending heading=Actual heading" descendant))
       (should (string-search "data.json\tage=" descendant))
       (dolist (obsolete '("kind=" "status=" "owner="))
@@ -180,11 +180,11 @@ Like TRAMP, return cached data unless `remote-file-name-inhibit-cache' is t."
       ;; Negative control: direct Read still returns exact authored bytes.
       (should (equal "# Actual heading\nBody"
                                (niwa-resource-execute
-                                (niwa-resource-prepare 'read "work://shared/nested/a%20b.MD" (list :session session))
+                                (niwa-resource-prepare 'read "workspace://work/nested/a%20b.MD" (list :session session))
                                 (lambda (file _) (niwa-session-control-fs-read-file file)))))
       (dolist (op '(glob grep))
         (should (plist-get (niwa-resource-execute
-                            (niwa-resource-prepare op "work://shared" (list :session session))) :resource-search-roots)))))
+                            (niwa-resource-prepare op "workspace://work/" (list :session session))) :resource-search-roots)))))
   :doc "large text and JSON attachments with frontmatter-like prefixes stay typed in listing and capture"
   (progn
     (niwa-workspace-identity-ensure root)
@@ -194,12 +194,12 @@ Like TRAMP, return cached data unless `remote-file-name-inhibit-cache' is t."
         (write-region (concat "---\nkind: scratch\n" (make-string (* 40 1024) ?x)) nil file nil 'silent)
         (set-file-times file (seconds-to-time (- now (* 14 86400))))))
     (let ((root-result (plist-get (niwa-resource-execute
-                                  (niwa-resource-prepare 'read "work://shared" (list :session session))) :result))
+                                  (niwa-resource-prepare 'read "workspace://work/" (list :session session))) :result))
           descendant)
-      (niwa-tool-fs-read--resource-directory directory "work://shared/nested" (lambda (text) (setq descendant text)))
+      (niwa-tool-fs-read--resource-directory directory "workspace://work/nested" (lambda (text) (setq descendant text)))
       (dolist (listing (list root-result descendant))
         (dolist (name '("payload.txt" "payload.json"))
-          (should (string-search (concat "work://shared/nested/" name "\tage=14.00d") listing)))
+          (should (string-search (concat "workspace://work/nested/" name "\tage=14.00d") listing)))
         (should (string-search "readiness=age-ready; capture/application safety checks pending" listing))
         (should-not (string-search "observation-incomplete" listing))
         (should-not (string-search "Metadata prefix is incomplete" listing))))
@@ -214,7 +214,7 @@ Like TRAMP, return cached data unless `remote-file-name-inhibit-cache' is t."
   (progn
     (should (string-search "No shared working files" (plist-get
                                                     (niwa-resource-execute
-                                                     (niwa-resource-prepare 'read "work://shared" (list :session session))) :result)))
+                                                     (niwa-resource-prepare 'read "workspace://work/" (list :session session))) :result)))
     (should-not (file-exists-p (file-name-concat root ".niwa")))))
 
 (niwa-deftest niwa-memory-notes-capture/age
@@ -236,17 +236,17 @@ Like TRAMP, return cached data unless `remote-file-name-inhibit-cache' is t."
       (write-region body nil path nil 'silent)
       (set-file-times path (seconds-to-time (1+ (- now (* days 86400)))))
       (should (= 0 (plist-get (niwa-memory-notes-capture workspace nil) :notes)))
-      (should (string-search "readiness=age-wait" (niwa-working-note-files-listing shared "work://shared")))
+      (should (string-search "readiness=age-wait" (niwa-working-note-files-listing shared "workspace://work/")))
       (set-file-times path (seconds-to-time (- now (* days 86400))))
       (should (= 1 (plist-get (niwa-memory-notes-capture workspace nil) :notes)))
       (should (string-search "readiness=age-ready; capture/application safety checks pending"
-                             (niwa-working-note-files-listing shared "work://shared")))
+                             (niwa-working-note-files-listing shared "workspace://work/")))
       ;; An actual edit resets eligibility; reading the listing did not.
       (set-file-times path (seconds-to-time now))
       (should (= 0 (plist-get (niwa-memory-notes-capture workspace nil) :notes)))
       (set-file-times path (seconds-to-time (1+ now)))
       (should (= 0 (plist-get (niwa-memory-notes-capture workspace nil) :notes)))
-      (should (string-search "readiness=future-mtime" (niwa-working-note-files-listing shared "work://shared")))))
+      (should (string-search "readiness=future-mtime" (niwa-working-note-files-listing shared "workspace://work/")))))
   :doc "one setting changes note and attachment admission together and nil disables it"
   (let ((attachment (file-name-concat shared "a.bin")))
     (write-region "# Body\n" nil path nil 'silent)
@@ -337,7 +337,7 @@ Like TRAMP, return cached data unless `remote-file-name-inhibit-cache' is t."
                              (progn
                                (cl-incf snapshots)
                                (niwa-resource-execute
-                                (niwa-resource-prepare 'read "work://shared/note.md"
+                                (niwa-resource-prepare 'read "workspace://work/note.md"
                                                           (list :session (buffer-local-value 'niwa--session reader)))
                                 (lambda (_path _address) nil)))
                            (push (car args) other-paths))))))
@@ -367,8 +367,8 @@ Like TRAMP, return cached data unless `remote-file-name-inhibit-cache' is t."
                        (setq native-comp-jit-compilation nil
                              native-comp-eln-load-path (list ,(file-name-concat root "eln")))
                        (require 'niwa-working-note-files)
-                       (let ((listing (niwa-working-note-files-listing ,shared "work://shared")))
-                         (unless (and (string-search "work://shared/note.md\tage=" listing)
+                       (let ((listing (niwa-working-note-files-listing ,shared "workspace://work/")))
+                         (unless (and (string-search "workspace://work/note.md\tage=" listing)
                                       (string-search "heading=Cold heading" listing))
                            (error "Cold discovery did not read the note")))
                        (dolist (feature '(niwa-memory-notes niwa-memory-decision

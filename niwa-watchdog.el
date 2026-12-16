@@ -51,7 +51,7 @@ For a busy, changing root with a request older than four windows, read only its 
 and about 40 recent lines of its saved history. Judge repetition and relevance. Get an Agent
 second opinion at balanced tier before interrupting for drift or looping; otherwise don't interrupt.
 Unknown, lost or reported-but-undelivered requests: escalate, never repair or resend reports.
-Use work://shared/watchdog-ledger.md: one line per task with its state, step and time.
+Use workspace://work/watchdog-ledger.md: one line per task with its state, step and time.
 Never intervene more than once per task per window. Start by observing, then nudge with
 SendMessage to session:ID. If still stuck and live, InterruptAgent with a reason; this aborts
 delegated work. Mail the workspace chat with the request/task ID and reason so it can reassign

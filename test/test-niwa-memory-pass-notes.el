@@ -457,7 +457,7 @@
                    (should (assoc "large.md" (plist-get (niwa-memory-notes-observation workspace) :blocked))))
                  :doc "files cited by memory wait for citation repair instead of inventing a keep"
                  (let ((niwa-journal-enabled nil))
-                   (write-region "Measurements live in `work://shared/lab/`.\n" nil
+                   (write-region "Measurements live in `workspace://work/lab/`.\n" nil
                                  (file-name-concat memory "report.md") nil 'silent)
                    (let ((image (note "lab/result.png" (unibyte-string 0 1 2 3)))
                          (report (note "lab/report.md" "Measured 40 ms redraws.\n")))
@@ -582,7 +582,7 @@
                    (session-buffer (list :request 'live))
                    (use reader "handoff.md")
                    ;; A folder search is not use of every note in it.
-                   (niwa-resource-prepare 'glob "work://shared/"
+                   (niwa-resource-prepare 'glob "workspace://work/"
                                              (list :session (buffer-local-value 'niwa--session reader)))
                    (should (equal '("handoff.md") (niwa-memory-notes-in-use workspace)))
                    (should (start :automatic t))

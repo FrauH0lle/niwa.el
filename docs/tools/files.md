@@ -19,7 +19,7 @@ are not filesystem paths.
 | `workspace://worktrees/` | Yes | No | Yes | Git worktrees and visible live roots |
 | `sessions://` | Yes | IDs | Summaries | Workspace roots and mail targets |
 | `sessions://current`, `sessions://SID` | Yes | No | No | Coordination metadata, not transcript access |
-| `work://` | Yes | Yes | Yes | Session working files and workspace shared files |
+| `workspace://work/`, `sessions://SID/work/`, `sessions://SID/plans/` | Yes | Yes | Yes | Shared work, private files and plans |
 | `artifact://` | Yes | Yes | Yes | Persisted tool/execution output |
 | `skill://` | Yes | Names | Catalog | Enabled skill descriptions |
 | Selected `skill://` package | Yes | Yes | Yes | Discovered skill package |
@@ -69,9 +69,12 @@ history. Missing, unreadable or unresolved source code is explicitly unavailable
 while note metadata remains readable.
 Unopened sources are read without visiting buffers; live sources include
 unsaved edits. This read-only family is distinct from working files under
-`work://shared/` and cannot be an ApplyPatch target.
+`workspace://work/` and cannot be an ApplyPatch target.
 
-`work://RELATIVE-PATH` belongs to the root session; `work://shared/RELATIVE-PATH`
+Use `sessions://current/work/` for private files and `sessions://current/plans/`
+for plans. Coordination peers can inspect plans, not read private files or edit
+your plans. Draft edits never launch a plan. Accepted archives are immutable.
+ `workspace://work/RELATIVE-PATH`
 belongs to the workspace and persists across sessions. Search before creating
 notes and update relevant existing files. Working-file descendants and explicit
 memory file descendants can be ApplyPatch targets, subject to Plan and native
@@ -83,8 +86,8 @@ are discovery surfaces, not patch targets. Journal records are dated evidence,
 not current instructions; they remain read-only. Private pending journal state
 is unavailable.
 
-Read of `work://shared/` or a shared descendant directory generates bounded
-note rows; bare `work://` includes the same shared rows alongside session files.
+Read of `workspace://work/` or a shared descendant directory generates bounded
+note rows. Search each collection separately.
 Rows show canonical address, modification age, age-readiness and a bounded first
 Markdown heading. Notes and attachments become age-ready after 14 days untouched
 by default (`niwa-working-note-max-age-days`); future mtimes wait. No note

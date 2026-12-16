@@ -75,15 +75,15 @@
                  :workspace (niwa-workspace--create :root (file-name-concat root "other"))))
          (shared (niwa-resource-work-shared-directory workspace))
          (niwa-resource--shared-accesses (make-hash-table :test #'equal))
-         (address "work://shared/%C3%A9%20%2523%3F.md"))
+         (address "workspace://work/%C3%A9%20%2523%3F.md"))
     (unwind-protect
         (progn
           (make-directory shared t)
           (with-temp-file (file-name-concat shared "é %23?.md") (insert "See artifact://build\n"))
           (with-temp-file (file-name-concat shared "é #?.md") (insert "Wrong note\n"))
-          (should (string-search address (test-niwa-legacy--read sender "work://shared/")))
+          (should (string-search address (test-niwa-legacy--read sender "workspace://work/")))
           (should (equal "Wrong note\n"
-                         (test-niwa-legacy--read peer "work://shared/%C3%A9%20%23%3F.md")))
+                         (test-niwa-legacy--read peer "workspace://work/%C3%A9%20%23%3F.md")))
           (let ((note (test-niwa-legacy--read peer address)))
             (should (equal "See artifact://build\n" note))
             ;; The handoff does not carry the writer's session context.

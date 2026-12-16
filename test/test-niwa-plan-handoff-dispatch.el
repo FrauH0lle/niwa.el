@@ -495,7 +495,7 @@
             (dolist (prompt prompts)
               (let ((path-position
                      (string-search
-                      "work://plans/accepted-20260813-120000.md"
+                      (format "sessions://%s/plans/accepted-20260813-120000.md" (niwa-session-session-id session))
                       prompt))
                     (plan-position (string-search body prompt))
                     (instruction-position

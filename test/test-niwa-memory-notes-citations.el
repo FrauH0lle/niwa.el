@@ -78,7 +78,7 @@
     (should-not (file-exists-p local-instructions)))
   :doc "memory index citations and containing-folder citations hold until repaired"
   (progn
-    (write-region "See work://shared/lab/.\n" nil index nil 'silent)
+    (write-region "See workspace://work/lab/.\n" nil index nil 'silent)
     (should (string-search "still reference" (niwa-memory-notes-citation-hold workspace "lab/note.md")))
     (write-region "No working-note dependency.\n" nil index nil 'silent)
     (should-not (niwa-memory-notes-citation-hold workspace "lab/note.md")))
@@ -123,11 +123,11 @@
         (niwa-memory-notes-citation-hold
          workspace "lab/note.md" nil
          (lambda (_)
-           (write-region "work://shared/lab/note.md\n" nil topic nil 'silent)
+           (write-region "workspace://work/lab/note.md\n" nil topic nil 'silent)
            nil))))))
   :doc "a generic retained-root working-material policy is not a dangling note citation"
   (progn
-    (write-region "Put temporary notes in work://shared/ (.niwa/shared/).\n" nil
+    (write-region "Put temporary notes in workspace://work/ (.niwa/shared/).\n" nil
                   (file-name-concat root "AGENTS.md") nil 'silent)
     (should-not (niwa-memory-notes-citation-hold workspace "lab/note.md")))
   :doc "new topics and newly configured roots are checked after the original capture"
@@ -138,7 +138,7 @@
     (let* ((other (file-name-concat root ".niwa/other-memory"))
            (niwa-memory-dirs '(".niwa/memory" ".niwa/other-memory")))
       (make-directory other t)
-      (write-region "work://shared/lab/note.md\n" nil (file-name-concat other "MEMORY.md") nil 'silent)
+      (write-region "workspace://work/lab/note.md\n" nil (file-name-concat other "MEMORY.md") nil 'silent)
       (should (niwa-memory-notes-citation-hold workspace "lab/note.md" scope))
       (write-region "No citation\n" nil (file-name-concat other "MEMORY.md") nil 'silent)
       (should-not (niwa-memory-notes-citation-hold workspace "lab/note.md" scope))))
@@ -152,7 +152,7 @@
                   workspace nil (list :roots (niwa-system--memory-roots workspace)
                                       :instructions (list agents)))))
       (should-not (niwa-memory-notes-citation-hold workspace "lab/note.md" scope))
-      (write-region "Read work://shared/lab/note.md\n" nil local nil 'silent)
+      (write-region "Read workspace://work/lab/note.md\n" nil local nil 'silent)
       (delete-file agents)
       (should (string-search "still reference" (niwa-memory-notes-citation-hold workspace "lab/note.md" scope)))
       (delete-file local)
@@ -166,7 +166,7 @@
                   workspace nil (list :roots (niwa-system--memory-roots workspace)
                                       :instructions (list agents)))))
       (should (plist-get scope :omissions))
-      (write-region "work://shared/lab/note.md\n" nil agents nil 'silent)
+      (write-region "workspace://work/lab/note.md\n" nil agents nil 'silent)
       (should (string-search "still reference" (niwa-memory-notes-citation-hold workspace "lab/note.md" scope)))
       (write-region "Repaired complete instructions.\n" nil agents nil 'silent)
       (should-not (niwa-memory-notes-citation-hold workspace "lab/note.md" scope))))
@@ -175,7 +175,7 @@
     (write-region (make-string (* 33 1024) ?x) nil topic nil 'silent)
     (should (string-search "incomplete" (niwa-memory-notes-citation-hold workspace "lab/note.md")))
     (delete-file topic)
-    (write-region "work://shared/lab/note.md" nil (file-name-concat memory "upper.MD") nil 'silent)
+    (write-region "workspace://work/lab/note.md" nil (file-name-concat memory "upper.MD") nil 'silent)
     (should (string-search "unavailable" (niwa-memory-notes-citation-hold workspace "lab/note.md")))
     (delete-file (file-name-concat memory "upper.MD"))
     (write-region "No citation" nil topic nil 'silent)
@@ -202,7 +202,7 @@
                  (prog1 (apply snapshot path args)
                    (when (and (equal path index) (not changed))
                      (setq changed t)
-                     (write-region "work://shared/lab/note.md\n" nil index nil 'silent))))))
+                     (write-region "workspace://work/lab/note.md\n" nil index nil 'silent))))))
       (should (string-search "changed during" (niwa-memory-notes-citation-hold workspace "lab/note.md"))))
     (should changed)
     (should (string-search "still reference" (niwa-memory-notes-citation-hold workspace "lab/note.md"))))
@@ -213,7 +213,7 @@
                  (prog1 (apply check args)
                    (unless changed
                      (setq changed t)
-                     (write-region "work://shared/lab/note.md\n" nil topic nil 'silent))))))
+                     (write-region "workspace://work/lab/note.md\n" nil topic nil 'silent))))))
       (should (string-search "inventory changed" (niwa-memory-notes-citation-hold workspace "lab/note.md"))))
     (should changed))
   :doc "a configuration change during verification cannot hide a newly applicable memory root"
@@ -309,7 +309,7 @@
     (should (string-search "unsaved buffer" (niwa-memory-notes-mutation-hold workspace note-root "note.md"))))
   :doc "fresh citations hold an otherwise age-ready unchanged note"
   (progn
-    (write-region "work://shared/note.md\n" nil (file-name-concat root "AGENTS.local.md") nil 'silent)
+    (write-region "workspace://work/note.md\n" nil (file-name-concat root "AGENTS.local.md") nil 'silent)
     (should (string-search "still reference" (niwa-memory-notes-mutation-hold workspace note-root "note.md")))))
 
 (provide 'test-niwa-memory-notes-citations)

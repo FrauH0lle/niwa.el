@@ -65,7 +65,7 @@
     (should (equal '("Reference count limit reached") (plist-get input :reference_omissions))))
   :doc "chunk summaries are ordinary note evidence without a model-policy flag"
   (let* ((body "Dated candidate lesson; remaining uncertainty is not a task tracker.")
-         (note (list :id "work://shared/large.md" :path "large.md" :chunked t
+         (note (list :id "workspace://work/large.md" :path "large.md" :chunked t
                      :modified "2026-10-29T00:00:00Z" :cited t :body body))
          (input (json-parse-string
                  (niwa-memory-review--input nil nil nil nil nil nil 0 (list note))

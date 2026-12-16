@@ -73,7 +73,7 @@ bodies and complete terminal decision/write history.
 ## Working notes and completed-turn capture
 
 Shared files are not journal input: consolidation reviews them directly. A
-checkpoint captures only the session's own `work://` notes and plan titles.
+checkpoint captures only the session's own `sessions://current/work/` notes and plan titles.
 
 With `niwa-journal-enabled` (default `t`), a successful completed root-turn
 save freezes a checkpoint before generation collection. One immutable private
@@ -468,7 +468,7 @@ Unreadable proof records stop cleanup rather than being treated as garbage.
 
 The internal note snapshotter caps the entire working-note input at 32 KiB,
 including provenance and omission labels. It visits the session's own
-`work://` files in filename order without a preferred filename; shared files
+`sessions://current/work/` files in filename order without a preferred filename; shared files
 are excluded. It labels notes as untrusted prior context, lists binary or non-UTF-8 files by
 name, and includes only names and first lines for `local/plans/`. Reads are
 bounded on the execution target before transfer. Snapshot strings remain

@@ -180,23 +180,21 @@
     (let ((chat-buffer (current-buffer))
           (niwa-collaboration-answer-keys '(:guest-name "Herr Boing" :guest-role full))
           demoted queued)
-      (setq-local niwa-plan--relative-current-path "plans/current.md")
+      (setq-local niwa--session (niwa-session--create :session-id "owner"))
       (cl-letf (((symbol-function 'niwa-plan-mode--demote-proposal)
                  (lambda (_session _discard) (setq demoted t)))
-                ((symbol-function 'niwa-plan-resource-address)
-                 (lambda (path) (format "plan://%s" path)))
                 ((symbol-function 'niwa-view-enqueue-external-follow-up)
                  (lambda (buffer text &rest keys)
                    (setq queued (list buffer text
                                       (plist-get keys :guest-name))))))
         (niwa-plan-mode--approval-callback
-         "plan md" chat-buffer 'session
+         "plan md" chat-buffer niwa--session
          '(:remote-feedback "split the second step")))
       (should demoted)
       (should (eq chat-buffer (nth 0 queued)))
       (should (string-match-p "Plan feedback:\n\nsplit the second step"
                               (nth 1 queued)))
-      (should (string-match-p "plan://plans/current.md" (nth 1 queued)))
+      (should (string-search "sessions://owner/plans/current.md" (nth 1 queued)))
       (should (equal "Herr Boing" (nth 2 queued))))))
 
 ;;; test-niwa-patch-review-remote.el ends here

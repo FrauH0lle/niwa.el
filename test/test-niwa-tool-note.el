@@ -355,8 +355,8 @@
       (should (equal "before\nold\nafter\n" (niwa-test--read-file file)))))
   :doc "prepared resource writes and moves refuse without changing source"
   (niwa-tool-note-test--workspace
-    (dolist (patch '("*** Begin Patch\n*** Add File: work://shared/refused.md\n+forbidden\n*** End Patch"
-                     "*** Begin Patch\n*** Update File: source.txt\n*** Move to: work://shared/refused.md\n@@\n-old\n+new\n*** End Patch"))
+    (dolist (patch '("*** Begin Patch\n*** Add File: workspace://work/refused.md\n+forbidden\n*** End Patch"
+                     "*** Begin Patch\n*** Update File: source.txt\n*** Move to: workspace://work/refused.md\n@@\n-old\n+new\n*** End Patch"))
       (let ((outcome (niwa-tool-note-test--write
                       data-buf (vector (list :action "create" :file_path file
                                              :start_line 2 :prepared_change patch)))))

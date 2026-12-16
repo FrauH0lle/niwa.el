@@ -42,13 +42,13 @@ content for an existing filesystem-shaped tool. When both identify a file,
 skill source, or MCP server/URI, they share the same canonical resource
 locator, but they do not share side effects.
 
-Session-owned `work://` descendants, including `work://plans/...`, are
-shared by the parent and retained agents for durable plans, notes, findings,
-contracts, and handoffs. `work://shared/...` instead belongs to the workspace
-across sessions. These remain tool targets; `@file` and `@mcp` attach,
+The parent and retained agents share `sessions://current/work/` for private
+files and `sessions://current/plans/` for plans. `workspace://work/...`
+belongs to the workspace across sessions. These remain tool targets;
+`@file` and `@mcp` attach,
 user `$skill` invokes or attaches, authored `!$skill` requires instruction
-context, and `@agent` delegates. Standalone/sticky Plan mode permits
-session-only `ApplyPatch` there, while an ordinary, shared, memory, or bare endpoint is
+context, and `@agent` delegates. Standalone/sticky Plan mode permits `ApplyPatch`
+only on session-owned descendants. An ordinary, shared, memory, or bare endpoint is
 denied before the namespace can be materialized. Private Plan and Note drafts
 have separate workflows; see [the tool boundaries](address-to-resource.md#execution-target-and-plan-mode).
 

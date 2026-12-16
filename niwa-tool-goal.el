@@ -29,7 +29,7 @@
 
 ;; `niwa-plan'
 (declare-function niwa-plan-read-artifact "niwa-plan" (session artifact))
-(declare-function niwa-plan-resource-address "niwa-plan" (relative-path))
+(declare-function niwa-plan-resource-address "niwa-plan" (relative-path &optional session))
 
 ;; `niwa-review'
 (declare-function niwa-review-verify "niwa-review"
@@ -97,7 +97,7 @@ Other tool names are unaffected.  Apply this to native and discovered tools."
          (plan-address
           (when-let* ((path (and goal (niwa-goal-plan-reference goal))))
             (condition-case err
-                (niwa-plan-resource-address path)
+                (niwa-plan-resource-address path niwa--session)
               (error (setq plan-error (error-message-string err)) nil))))
          (in-flight (and goal
                          (not (plist-get info :niwa-goal-accounted))

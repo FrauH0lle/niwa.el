@@ -994,7 +994,7 @@
         (let ((draft (niwa-view-composer-draft-text)))
           (should (string-match-p "Plan feedback:" draft))
           (should (string-match-p "complete replacement" draft))
-          (should (string-match-p "work://plans/current.md" draft))
+          (should (string-match-p "sessions://current/plans/current.md" draft))
           (should-not (string-match-p "local/plans/current.md" draft))
           (should-not (string-match-p "old draft" draft))))))
 
@@ -1342,7 +1342,7 @@
                   (niwa-plan-artifact-path
                    session (list :path (plist-get metadata :accepted-path))))
                  (address (niwa-plan-resource-address
-                           (plist-get metadata :accepted-path))))
+                           (plist-get metadata :accepted-path) session)))
             (should-not (niwa-session-plan-mode session))
             (should (equal '(:model-provider "OpenAI:gpt-5" :reasoning-effort nil)
                            (plist-get implementation :implementation-policy)))
@@ -1419,7 +1419,7 @@
                   (niwa-plan-artifact-path
                    session (list :path (plist-get metadata :accepted-path))))
                  (address (niwa-plan-resource-address
-                           (plist-get metadata :accepted-path))))
+                           (plist-get metadata :accepted-path) session)))
             (should (equal niwa-plan-handoff--accepted-goal-objective
                            (niwa-goal-objective goal)))
             (should (equal reserved-id (niwa-goal-id goal)))

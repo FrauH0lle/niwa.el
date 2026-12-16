@@ -603,7 +603,8 @@ Layout:
   file-history/                      ; optional materialized backup cache
     <sha256-of-raw-file-contents>
   local/                              ; lazy session-owned shared resources
-    plans/current.md                 ; mutable Plan draft/proposal
+    plans/draft.md                   ; editable draft, not a proposal
+    plans/current.md                 ; managed Plan snapshot
     plans/accepted-*.md              ; immutable accepted plans
   tool-results/                      ; retained oversized tool output and media
     executions/*.log[.gz]             ; logical execution output, raw or gzip
@@ -1062,7 +1063,8 @@ Retained-agent sample accounting at these boundaries is described under
 
 ## Session-owned local state
 
-`local/` is created lazily when the first durable write to a session-owned `work://` descendant succeeds.
+`local/` is created lazily on the first durable write under
+`sessions://current/work/` or `sessions://current/plans/`.
 It is shared by the root and its retained-agent tree, survives save, resume,
 and rename, and is removed when its owning session is cleaned up. A Conversation
 or Worktree Fork copies it into independent child state; Rewind leaves it
@@ -1071,9 +1073,9 @@ discovery, LSP inputs, note prepared changes, or Git summary inputs. An
 ephemeral request without durable session ownership cannot create or mutate it.
 
 `local/plans/` is the shared durable plan namespace. The parent and retained
-agents use `work://plans/...` for current and accepted plans. Working
+agents use `sessions://current/plans/...` for current and accepted plans. Working
 notes, findings, contracts, and handoffs default to workspace-owned
-`work://shared/`, outside session persistence. These shared files survive session
+`workspace://work/`, outside session persistence. These shared files survive session
 cleanup and are not copied by Fork; sessions in the same workspace use the same
 files. Separate workspace roots have separate shared areas. Shared files are
 temporary: memory consolidation removes them once their knowledge is
@@ -1086,11 +1088,11 @@ plan state rather than free-form local content. A Fork drops the copied
 accepted at the fork point, after re-verifying its recorded hash. The child
 therefore starts without an inherited current-plan draft.
 
-Session-owned `work://` descendants, `artifact://`, retained results and live `history://` addresses
+Session-owned working files and plans, `artifact://`, retained results and live `history://` addresses
 belong to the session's execution target. Client-local skill and memory roots
 retain their origin, while MCP addresses use the current configured connection;
 no resource address changes a session's target. See
-[`address-to-resource.md`](address-to-resource.md#work).
+[`address-to-resource.md`](address-to-resource.md#working-files-and-plans).
 
 The workspace identity is one opaque 64-character lowercase hexadecimal value
 stored in `.niwa/workspace-id` when the first session is materialized.  The
@@ -3249,7 +3251,7 @@ suffix. Creation rejects symbolic links at the `.worktrees/` boundary and
 revalidates resolved workspace containment immediately before Git mutation.
 
 Renaming a materialized session preserves live execution ownership and every
-artifact path. Existing session-relative `work://` addresses and fork references
+artifact path. Existing working file and plan addresses and fork references
 remain valid because rename changes neither the ID nor the directory.
 
 ### Agent transcripts

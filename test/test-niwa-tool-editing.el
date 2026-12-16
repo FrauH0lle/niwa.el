@@ -98,7 +98,7 @@
   (declare (indent 0))
   `(let* ((directory (make-temp-file "niwa-editing-tools-" t))
           (workspace (niwa-workspace--create :root directory))
-          (session (niwa-session--create :save-path directory
+          (session (niwa-session--create :session-id "owner" :save-path directory
                                             :workspace workspace :working-directory directory ))
           (buffer (generate-new-buffer " *editing-tools-test*"))
           (niwa-shared-editing--runtimes (make-hash-table :test #'equal))
@@ -555,7 +555,7 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
                                           (run "Read" (list :file_path (format "shared://%s/images/%s" id file-id)))
                                           :media))
                                     :mime))))))
-  :doc "puts a work:// image after a chosen document block, described, and a second at the end"
+  :doc "puts a sessions://current/work/ image after a chosen document block, described, and a second at the end"
   (niwa-tool-editing-test--with-session
     (niwa-tool-editing-test--png (file-name-concat directory "local" "plot.png"))
     (let* ((id (plist-get (parse (run "SharedCreate" '(:kind "document" :title "Report"))) :id))
@@ -563,10 +563,10 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
             (let ((overview (text (run "Read" (list :file_path (concat "shared://" id))))))
               (should (string-match "\"id\":\"\\([^\"]+\\)\"" overview))
               (match-string 1 overview)))
-           (head (parse (run "SharedEdit" (list :id id :action "image" :source "work://plot.png"
+           (head (parse (run "SharedEdit" (list :id id :action "image" :source "sessions://current/work/plot.png"
                                                 :alt "Plot" :afterId first-block)))))
       (should (string-search "\"alt\":\"Plot\"" (aref (plist-get head :changed) 0)))
-      (run "SharedEdit" (list :id id :action "image" :source "work://plot.png"))
+      (run "SharedEdit" (list :id id :action "image" :source "sessions://current/work/plot.png"))
       (let ((overview (text (run "Read" (list :file_path (concat "shared://" id))))))
         (should (= 2 (with-temp-buffer
                        (insert overview)
@@ -601,7 +601,7 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
       (should (string-search "File not found" (funcall refuse (file-name-concat directory "missing.png"))))
       (should (string-search "is a directory" (funcall refuse directory)))
       (should (string-search "Not a supported image" (funcall refuse notes)))
-      (should (string-search "Not a supported image" (funcall refuse "work://notes.txt")))
+      (should (string-search "Not a supported image" (funcall refuse "sessions://current/work/notes.txt")))
       (should (string-search "Not a supported image" (funcall refuse gif)))
       (should (string-search "limited to" (funcall refuse huge)))
       (should (string-search "not an image: it reads as text"
@@ -656,7 +656,7 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
            (out (file-name-concat directory "never.png"))
            (refuse (lambda (source)
                      (text (run "SharedSaveImage" (list :source source :file_path out) 'error)))))
-      (should (string-search "SharedSaveImage reads shared://" (funcall refuse "work://plot.png")))
+      (should (string-search "SharedSaveImage reads shared://" (funcall refuse "sessions://current/work/plot.png")))
       (should (string-search "SharedSaveImage reads shared://" (funcall refuse "/etc/hostname")))
       (should (string-search "SharedSaveImage reads shared://" (funcall refuse (concat "shared://" id))))
       (should (string-search "No image" (funcall refuse (format "shared://%s/images/missing" id))))

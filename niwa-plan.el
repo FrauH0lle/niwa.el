@@ -106,8 +106,8 @@ line.  Tags may be indented, and prose may precede the opening tag."
   "Return a stable hash for PLAN-MARKDOWN."
   (secure-hash 'sha256 (string-trim-right (or plan-markdown ""))))
 
-(defun niwa-plan-resource-address (relative-path)
-  "Return the canonical local resource address for RELATIVE-PATH.
+(defun niwa-plan-resource-address (relative-path &optional session)
+  "Return the plan address for RELATIVE-PATH in SESSION (default: current).
 RELATIVE-PATH must name the current plan or an immutable accepted archive
 below `local/plans/'."
   (unless (and (stringp relative-path)
@@ -122,7 +122,9 @@ below `local/plans/'."
             relative-path)
            (match-string 1 relative-path))
           (t (error "Plan artifact path is outside managed plan storage")))))
-    (concat "work://plans/" tail)))
+    (concat "sessions://" (if-let* ((id (and session (niwa-session-session-id session))))
+                              (url-hexify-string id) "current")
+            "/plans/" (url-hexify-string tail))))
 
 (defun niwa-plan-artifact-path-p (path)
   "Return non-nil when PATH is a normalized session-relative artifact path."

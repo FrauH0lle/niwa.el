@@ -637,7 +637,7 @@ An error result is signalled, as a Read that failed before waiting does."
          (artifact-root (file-name-concat save-path "tool-results" "part one"))
          (local-file (file-name-concat local-root "notes.md"))
          (artifact-file (file-name-concat artifact-root "result.txt"))
-         (local-address "work://src/notes.md")
+         (local-address "sessions://current/work/src/notes.md")
          (artifact-address "artifact://part%20one/result.txt"))
     (unwind-protect
         (progn

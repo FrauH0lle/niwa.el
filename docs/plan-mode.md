@@ -29,7 +29,7 @@ Inspect the omitted inputs before relying on a build in the copy.
 
 Use Bash and ApplyPatch to run experiments there and return a plan. Ordinary
 ApplyPatch paths must resolve inside the draft. Keep a proposal to draft files
-or to session-owned `work://` files, not both. The draft is **not a
+or to session-owned `sessions://current/work/` and `sessions://current/plans/` files, not both. The draft is **not a
 sandbox**: commands capable of naming outside paths or services can still have
 effects there. Opening and resuming show the draft's cwd. An unavailable or
 invalid draft does not resume as the original checkout.
@@ -87,7 +87,7 @@ Bash runs directly with the draft as its working directory and retains the
 deployment's access. See [Private Plan experiments](#private-plan-experiments)
 and [Tool execution and access](permissions.md).
 
-Plan requests expose `ApplyPatch` for session-only `work://` descendants,
+Plan requests expose `ApplyPatch` for session-only `sessions://current/work/` and `sessions://current/plans/` descendants,
 including retained agents, so durable plans and notes can be updated through
 the ordinary `ApplyPatch` path. Before materialization, the pipeline denies any
 proposal with an ordinary, shared, memory, or bare endpoint tree-wide; this includes
@@ -154,7 +154,7 @@ ordinary discussion; the diagnostic does not try to infer plan intent from prose
 Recover the complete Plan contract here when its earlier reminder is unavailable:
 
 - Inspect and discuss, not implement. Outside a private draft, use observational
-  Bash commands and patch only session-owned `work://` descendants. Eval is
+  Bash commands and patch only session-owned `sessions://current/work/` and `sessions://current/plans/` descendants. Eval is
   unavailable. Children inherit these limits;
   delegate independent investigation or
   critique of a draft supplied in the task when useful.

@@ -68,7 +68,7 @@
 (declare-function niwa-plan-read-artifact "niwa-plan"
                   (session artifact))
 (declare-function niwa-plan-resource-address "niwa-plan"
-                  (relative-path))
+                  (relative-path &optional session))
 (autoload 'niwa-plan-artifact-path-p "niwa-plan")
 (autoload 'niwa-plan-read-artifact "niwa-plan")
 (autoload 'niwa-plan-resource-address "niwa-plan")
@@ -329,7 +329,7 @@ inherits the effective default; explicit nil means unlimited."
   "Return GOAL's validated accepted-plan resource address in SESSION, or nil.
 
 The artifact is validated through its private session-owned path, but the
-returned value is the model-facing `work://plans/...' address so Goal context
+returned value is a model-facing address so Goal context
 never discloses session storage paths."
   (when-let* ((reference (niwa-goal-plan-reference goal)))
     (unless (niwa-goal--valid-plan-reference-p reference)
@@ -356,7 +356,7 @@ never discloses session storage paths."
           goal session
           "Accepted-plan artifact no longer matches its accepted hash")))
       (condition-case nil
-          (niwa-plan-resource-address reference)
+          (niwa-plan-resource-address reference session)
         (error
          (niwa-goal--pause-for-integrity
           goal session

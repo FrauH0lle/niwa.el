@@ -60,10 +60,10 @@
           :args '((file_path path :required "Path")))))
     (should-not
      (niwa-tool-repair-validate
-      resource-tool '(:file_path "work://notes.md")))
+      resource-tool '(:file_path "sessions://current/work/notes.md")))
     (let ((issues
            (niwa-tool-repair-validate
-            path-tool '(:file_path "work://notes.md"))))
+            path-tool '(:file_path "sessions://current/work/notes.md"))))
       (should (equal '(resource-address)
                      (mapcar (lambda (issue) (plist-get issue :kind))
                              issues)))

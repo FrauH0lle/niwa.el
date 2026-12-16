@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Shared working notes under `work://shared/' are temporary, machine-local
+;; Shared working notes under `workspace://work/' are temporary, machine-local
 ;; material.  Memory consolidation reviews quiet note versions, extracts their
 ;; durable knowledge into memory, and then deletes the reviewed note.  Quiet
 ;; attachments that no remaining note references and quiet
@@ -90,9 +90,9 @@ whose contents it deletes."
                (equal (file-name-nondirectory (directory-file-name parent)) ".niwa"))
       (file-name-concat parent "state" "shared-notes"))))
 
-(defun niwa-memory-notes-address (relative)
-  "Return the canonical `work://shared/' address naming RELATIVE."
-  (concat "work://shared/"
+(defun niwa-memory-notes-address (relative &optional historical)
+  "Return the shared note address for RELATIVE, or its HISTORICAL citation."
+  (concat (if historical "work://shared/" "workspace://work/")
           (mapconcat #'niwa-resource-encode-component (split-string relative "/") "/")))
 
 (defun niwa-memory-notes-in-use (workspace)
@@ -188,6 +188,7 @@ generic root or current-directory mentions do not cite every child."
             (push path spellings)
             (push (mapconcat #'url-hexify-string (split-string path "/") "/") spellings)))
         (push (niwa-memory-notes-address prefix) spellings)
+        (push (niwa-memory-notes-address prefix t) spellings)
         (push (concat ".niwa/shared/" name) spellings)))
     (delete-dups spellings)))
 
@@ -215,6 +216,7 @@ any containing folder counts, by address or by `.niwa/shared/' path."
     (cl-some (lambda (text)
                (cl-some (lambda (prefix)
                           (or (string-search (niwa-memory-notes-address prefix) text)
+                              (string-search (niwa-memory-notes-address prefix t) text)
                               (string-search (concat ".niwa/shared/" prefix) text)))
                         prefixes))
              texts)))

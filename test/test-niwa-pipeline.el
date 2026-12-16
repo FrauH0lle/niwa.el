@@ -1484,7 +1484,7 @@ cover, so the permission step's warning about it is captured here."
            (workspace (niwa-workspace--create
                        :type 'test :id root :root root :name "patch-resource"
                        :file-cache (niwa-test-file-cache-create)))
-           (session (niwa-session--create
+           (session (niwa-session--create :session-id "owner"
                      :name "patch-resource" :workspace workspace
                      :save-path save-path :working-directory root
                      :touched-files (make-hash-table :test #'equal)))
@@ -1529,12 +1529,12 @@ cover, so the permission step's warning about it is captured here."
          tool (lambda (value) (setq result value))
          (list :patch (string-join
                        '("*** Begin Patch"
-                         "*** Add File: work://notes/../bad.txt"
+                         "*** Add File: sessions://current/work/notes/../bad.txt"
                          "+bad"
                          "*** End Patch")
                        "\n")))))
     (should (string-match-p "Error:" result))
-    (should (string-match-p "work://notes/../bad.txt" result))
+    (should (string-match-p "sessions://current/work/notes/../bad.txt" result))
     (should-not permission-called)
     (should-not handler-called)
     (should-not post-called))
@@ -1551,7 +1551,7 @@ cover, so the permission step's warning about it is captured here."
                    "@@"
                    "-old"
                    "+new"
-                   "*** Add File: work://notes/new.txt"
+                   "*** Add File: sessions://current/work/notes/new.txt"
                    "+created"
                    "*** End Patch")
                  "\n"))
@@ -1603,7 +1603,7 @@ cover, so the permission step's warning about it is captured here."
                    "@@"
                    "-old"
                    "+new"
-                   "*** Add File: work://notes/new.txt"
+                   "*** Add File: sessions://current/work/notes/new.txt"
                    "+created"
                    "*** End Patch")
                  "\n"))
@@ -1663,7 +1663,7 @@ cover, so the permission step's warning about it is captured here."
                          "@@"
                          "-does-not-match"
                          "+should-not-apply"
-                         "*** Add File: work://notes/new.txt"
+                         "*** Add File: sessions://current/work/notes/new.txt"
                          "+bad"
                          "*** End Patch")
                        "\n")))))
@@ -1697,15 +1697,15 @@ cover, so the permission step's warning about it is captured here."
        (list :patch
              (string-join
               (list "*** Begin Patch"
-                    "*** Update File: work://notes/update.txt"
+                    "*** Update File: sessions://current/work/notes/update.txt"
                     "@@"
                     "-old"
                     "+new"
-                    "*** Add File: work://notes/add.txt"
+                    "*** Add File: sessions://current/work/notes/add.txt"
                     "+added"
-                    "*** Delete File: work://notes/delete.txt"
-                    "*** Update File: work://notes/move.txt"
-                    "*** Move to: work://notes/moved.txt"
+                    "*** Delete File: sessions://current/work/notes/delete.txt"
+                    "*** Update File: sessions://current/work/notes/move.txt"
+                    "*** Move to: sessions://current/work/notes/moved.txt"
                     "*** End Patch")
               "\n"))))
     (should (string-match-p "Applied patch" result))
@@ -1745,7 +1745,7 @@ cover, so the permission step's warning about it is captured here."
                 result)
             (niwa-pipeline-run-tool
              (niwa-tool-ensure "ApplyPatch") (lambda (value) (setq result value))
-             (list :patch (format "*** Begin Patch\n*** Add File: work://notes/new.txt\n+partial\n*** Update File: work://plans/current.md\n*** Move to: %s\n*** End Patch" target)))
+             (list :patch (format "*** Begin Patch\n*** Add File: sessions://current/work/notes/new.txt\n+partial\n*** Update File: sessions://current/plans/current.md\n*** Move to: %s\n*** End Patch" target)))
             (should (string-search reason result))
             (should (equal "intact\n" (with-temp-buffer (insert-file-contents source) (buffer-string))))
             (should-not (file-exists-p local-path))
@@ -1761,23 +1761,23 @@ cover, so the permission step's warning about it is captured here."
               "-old" "+ordinary" "*** End Patch") "\n")
            (string-join
             '("*** Begin Patch" "*** Update File: ordinary.txt" "@@"
-              "-old" "+mixed" "*** Add File: work://notes/mixed.txt"
+              "-old" "+mixed" "*** Add File: sessions://current/work/notes/mixed.txt"
               "+mixed" "*** End Patch") "\n")
            (string-join
-            '("*** Begin Patch" "*** Add File: work://notes/../bad.txt"
+            '("*** Begin Patch" "*** Add File: sessions://current/work/notes/../bad.txt"
               "+bad" "*** End Patch") "\n")
            (string-join
             '("*** Begin Patch"
-              "*** Update File: work://notes/bare-source.txt"
-              "*** Move to: work://" "*** End Patch") "\n")
+              "*** Update File: sessions://current/work/notes/bare-source.txt"
+              "*** Move to: sessions://current/work/" "*** End Patch") "\n")
            (string-join
             '("*** Begin Patch" "*** Add File: artifact://notes/bad.txt"
               "+bad" "*** End Patch") "\n")))
          (niwa-memory-dirs '(".niwa/memory"))
          result)
-    (dolist (address '("work://shared/correction.md" "memory://local-niwa/lesson.md"))
+    (dolist (address '("workspace://work/correction.md" "memory://local-niwa/lesson.md"))
       (push (format "*** Begin Patch\n*** Add File: %s\n+denied\n*** End Patch" address) patches)
-      (push (format "*** Begin Patch\n*** Update File: work://plans/current.md\n*** Move to: %s\n*** End Patch" address) patches))
+      (push (format "*** Begin Patch\n*** Update File: sessions://current/plans/current.md\n*** Move to: %s\n*** End Patch" address) patches))
     (setf (niwa-session-plan-mode session) t
           (niwa-session-save-path session) nil)
     (dolist (patch patches)
@@ -2050,7 +2050,7 @@ cover, so the permission step's warning about it is captured here."
       (with-temp-buffer
         (niwa-pipeline-run-tool
          tool (lambda (value) (setq result value))
-         '(:file_path "work://notes/../secret"))))
+         '(:file_path "sessions://current/work/notes/../secret"))))
     (should (string-match-p "Error:" result))
     (should-not permission-called)
     (should-not post-called)
@@ -2058,7 +2058,7 @@ cover, so the permission step's warning about it is captured here."
 
   :doc "pre-tool rewrites are prepared after rewrite validation"
   (let* ((save-path (make-temp-file "niwa-pipeline-resource-" t))
-         (session (niwa-session--create
+         (session (niwa-session--create :session-id "owner"
                    :name "resource"
                    :save-path save-path))
          (attempt-seen nil)
@@ -2082,7 +2082,7 @@ cover, so the permission step's warning about it is captured here."
                      (if (eq event 'PreToolUse)
                          (funcall callback
                                   '(:updated-input
-                                    (:file_path "work://rewritten.txt")))
+                                    (:file_path "sessions://current/work/rewritten.txt")))
                        (funcall callback nil))))
                   ((symbol-function
                     'niwa-check-permission-async-with-metadata)
@@ -2093,7 +2093,7 @@ cover, so the permission step's warning about it is captured here."
             (setq-local niwa--session session)
             (niwa-pipeline-run-tool
              tool (lambda (value) (setq result value))
-             '(:file_path "work://original.txt")))
+             '(:file_path "sessions://current/work/original.txt")))
           (should (string-prefix-p "prepared" result))
           (should attempt-seen)))
       (delete-directory save-path t)))

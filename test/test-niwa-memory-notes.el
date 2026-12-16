@@ -41,7 +41,7 @@
                       ("notes.md" . "Raw data: `top.json`.")))))
     (should (equal '("orphan.png")
                    (niwa-memory-notes--referenced
-                    attachments '(("other.md" . "Read work://shared/orphan.png later.")))))
+                    attachments '(("other.md" . "Read workspace://work/orphan.png later.")))))
     (should-not (niwa-memory-notes--referenced attachments nil))))
 
 (niwa-deftest niwa-memory-notes--external-p ()
@@ -49,10 +49,10 @@
   (test)
   :doc "memory citations of a file or a containing folder count by address or path"
   (progn
-    (should (niwa-memory-notes--external-p "lab/run/result.png" '("Data in `work://shared/lab/`.")))
+    (should (niwa-memory-notes--external-p "lab/run/result.png" '("Data in `workspace://work/lab/`.")))
     (should (niwa-memory-notes--external-p "lab/report.md" '("See .niwa/shared/lab/report.md")))
-    (should-not (niwa-memory-notes--external-p "other/report.md" '("Data in `work://shared/lab/`.")))
-    (should-not (niwa-memory-notes--external-p "lab/report.md" '("Working notes belong in work://shared/ (.niwa/shared/).")))
+    (should-not (niwa-memory-notes--external-p "other/report.md" '("Data in `workspace://work/lab/`.")))
+    (should-not (niwa-memory-notes--external-p "lab/report.md" '("Working notes belong in workspace://work/ (.niwa/shared/).")))
     (should-not (niwa-memory-notes--external-p "lab/report.md" nil))))
 
 (niwa-deftest niwa-memory-notes--suppressed ()
@@ -177,11 +177,11 @@
       (session-buffer root (list :request 'live))
       (should-not (niwa-memory-notes-in-use workspace))
       ;; Listings and searches over folders are not use of their notes.
-      (use reader 'glob "work://shared/")
-      (use reader 'grep "work://shared/audit")
-      (use elsewhere 'read "work://shared/audit/report.md")
+      (use reader 'glob "workspace://work/")
+      (use reader 'grep "workspace://work/audit")
+      (use elsewhere 'read "workspace://work/audit/report.md")
       (should-not (niwa-memory-notes-in-use workspace))
-      (use reader 'read "work://shared/audit/report.md")
+      (use reader 'read "workspace://work/audit/report.md")
       (should (equal '("audit/report.md") (niwa-memory-notes-in-use workspace)))
       (should (eq t (niwa-memory-notes-in-use-p workspace "audit/report.md")))
       (should-not (niwa-memory-notes-in-use-p workspace "audit/other.md"))

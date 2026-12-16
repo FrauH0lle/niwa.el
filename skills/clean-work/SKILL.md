@@ -7,7 +7,7 @@ disable-model-invocation: true
 argument-hint: "[focus]"
 ---
 
-Review `work://shared` for obsolete working material, optionally limited by
+Review `workspace://work/` for obsolete working material, optionally limited by
 `$ARGUMENTS`. Search and read candidates before proposing changes. No filenames
 or folder structure are required. Shared files are temporary, machine-local
 working material; memory consolidation also removes quiet files automatically

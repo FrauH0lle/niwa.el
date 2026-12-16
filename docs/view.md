@@ -2501,7 +2501,8 @@ Markdown rendering adds small view-only affordances:
   opens the whiteboard or document in the local viewer, like `o` in the
   artifacts cockpit; `sessions://SID/agents/root/PATH` previews the owner's
   result or status; `history://root/PATH` opens that agent's transcript;
-  `work://` and `memory://` files open for editing; and
+  `sessions://SID/plans/` shows a read-only preview;
+  `workspace://work/`, `sessions://current/work/` and `memory://` files open for editing; and
   `artifact://` and `skill://` files open read-only. `niwa://` discovery,
   `niwa://docs/` directories, packaged Markdown and `info://` listings and
   nodes open in a read-only preview

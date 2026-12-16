@@ -941,7 +941,7 @@ may create review notes but cannot mutate existing ones. Requests and
 agent invocations stamped Plan read-only, such as forked skills or mail-woken
 agent turns from a Plan session, follow the same rules after Plan ends. The
 shared `local/plans/` namespace holds
-durable plans for the parent and retained agents. `work://shared/` maps to
+durable plans for the parent and retained agents. `workspace://work/` maps to
 workspace-owned, untracked `.niwa/shared/` for temporary working notes and
 handoffs across sessions, with agent-chosen filenames and folders. Memory
 consolidation extracts their lasting knowledge and removes them
