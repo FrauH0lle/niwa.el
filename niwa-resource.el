@@ -109,6 +109,7 @@
 (declare-function niwa-journal-store-file-name-p "niwa-journal-store" (name))
 (declare-function niwa-journal-store-read "niwa-journal-store" (root file))
 (declare-function niwa-journal-store-recall-p "niwa-journal-store" (entry &optional now))
+(declare-function niwa-journal-store-state-directory "niwa-journal-store" (directory))
 (autoload 'niwa-journal-store-directory "niwa-journal-store")
 (autoload 'niwa-journal-store-entries "niwa-journal-store")
 (autoload 'niwa-journal-store-file-name-p "niwa-journal-store")
@@ -167,11 +168,9 @@
 (defvar niwa--workspace)
 
 ;; `niwa-system'
-(declare-function niwa-system--memory-content "niwa-system"
-                  (roots))
 (declare-function niwa-system--memory-roots "niwa-system"
                   (workspace &optional session))
-(autoload 'niwa-system--memory-content "niwa-system")
+(declare-function niwa-system--memory-updated-header "niwa-system" (memory-file))
 (autoload 'niwa-system--memory-roots "niwa-system")
 
 ;; `niwa-utilities'
@@ -502,8 +501,9 @@ Return a plist containing decoded `:fragment', canonical `:raw', and pointer
 
 (defun niwa-resource--parse-memory-tail (tail)
   "Parse the memory-specific TAIL and return its locator fields."
-  (let ((components (niwa-resource--parse-components tail)))
+  (let ((components (niwa-resource--exact-components tail)))
     (cond
+     ((null components) (list :components nil :dynamic-p t))
      ((equal (car components) "journal")
       (unless (or (null (cdr components))
                   (and (= (length components) 2)
@@ -512,16 +512,12 @@ Return a plist containing decoded `:fragment', canonical `:raw', and pointer
                 '("Journal addresses use memory://journal/ or name one public entry")))
       (list :components components :dynamic-p (null (cdr components))
             :locator-class (unless (null (cdr components)) 'workspace-relative)))
-     ((equal components '("root"))
-      (list :components components :dynamic-p t))
-     ((and (>= (length components) 2)
-           (or (niwa-resource--lowercase-digest-p (car components))
-               (member (car components)
-                       niwa-resource--memory-alias-keys)))
-      (list :components components :dynamic-p nil))
+     ((or (niwa-resource--lowercase-digest-p (car components))
+          (member (car components) niwa-resource--memory-alias-keys))
+      (list :components components :dynamic-p (null (cdr components))))
      (t
       (signal 'niwa-resource-error
-              (list "Memory address requires 'root', 'journal/', or a root key and path"))))))
+              '("Read memory:// for configured sources and journal access"))))))
 
 (defun niwa-resource--parse-agent-history-components (components)
   "Validate retained-agent COMPONENTS for agent or history resources."
@@ -629,10 +625,31 @@ digest remains the authority a readable key resolves to."
    (when components
      (concat "/" (niwa-resource--canonical-components components)))))
 
-(defun niwa-resource--memory-roots (context session)
-  "Return configured memory root metadata for CONTEXT and SESSION."
-  (niwa-system--memory-roots
-   (niwa-resource--workspace context session) session))
+(defun niwa-resource--memory-roots (context session &optional local-only)
+  "Return curated roots for CONTEXT and SESSION.
+Skip remote journal probes for LOCAL-ONLY completion."
+  (let* ((workspace (niwa-resource--workspace context session))
+         (project (and workspace (niwa-workspace-root workspace)))
+         (roots (niwa-system--memory-roots workspace session))
+         (remote-file-name-inhibit-cache t))
+    ;; Even a misconfigured broad root must not admit journal files through
+    ;; raw traversal, bypassing validation, recall and write restrictions.
+    (when (and roots project (not (and local-only (file-remote-p project))))
+      (let* ((public (niwa-journal-store-directory project))
+             (private (niwa-journal-store-state-directory public))
+             (reserved (mapcar (lambda (path) (file-name-as-directory (file-truename path)))
+                               (list public private))))
+        (setq roots
+              (cl-remove-if
+               (lambda (root)
+                 (let ((dir (plist-get root :dir)))
+                   (and (equal (file-remote-p dir) (file-remote-p public))
+                        (let ((true (file-name-as-directory (file-truename dir))))
+                          (seq-some (lambda (path) (or (string-prefix-p path true)
+                                                       (string-prefix-p true path)))
+                                    reserved)))))
+               roots))))
+    roots))
 
 (defun niwa-resource-completion-metadata (context &optional scheme)
   "Return resource-owned metadata for completion in CONTEXT and SCHEME.
@@ -655,7 +672,10 @@ SCHEME is nil, include roster metadata without resolving skill identities."
          (memory-roots (and (memq scheme '(nil memory))
                             session
                             (niwa-resource--workspace context session)
-                            (niwa-resource--memory-roots context session)))
+                            (niwa-resource--memory-roots context session scheme)))
+         (journal-p (and (memq scheme '(nil memory))
+                         (niwa-resource--workspace context session)
+                         (not (niwa-coordination-externally-triggered-p session))))
          (shared-items (and (memq scheme '(nil shared))
                             session
                             (niwa-artifact-backend-catalog
@@ -729,8 +749,9 @@ SCHEME is nil, include roster metadata without resolving skill identities."
                              :key (niwa-resource--memory-root-address-key
                                    root memory-roots))))
                         memory-roots))
+          :journal-p journal-p
           :journal
-          (when (memq scheme '(nil memory))
+          (when journal-p
             (mapcar (lambda (entry) (list :file (plist-get entry :file)))
                     (niwa-journal-index-entries
                      (niwa-resource--workspace context session) scheme)))
@@ -947,10 +968,8 @@ Physical resolution is intentionally not performed here."
                                          components))
                               "")))
                  (t "")))
-               ((and (memq scheme '(niwa workspace)) components (plist-get specific :dynamic-p))
+               ((and (memq scheme '(niwa workspace memory)) components (plist-get specific :dynamic-p))
                 (concat (niwa-resource--canonical-components components) "/"))
-               ((and (eq scheme 'memory) (equal components '("journal")))
-                "journal/")
                (t (niwa-resource--canonical-components components))))
              (canonical (concat prefix canonical-tail
                                 (if fragment-p
@@ -1485,6 +1504,31 @@ context.  Other retained agents and their activity remain untouched."
     (niwa-resource--catalog-result operation "skill://" (sort rows :key #'car :lessp #'string<)
                                    "No discoverable skills")))
 
+(defun niwa-resource--memory-index (root base)
+  "Render ROOT's index with topic links relative to source address BASE."
+  (let ((file (plist-get root :file))
+        (heading (format "### %s: %s\n" (plist-get root :label) base)))
+    (concat
+     heading
+     (cond
+      ((not (niwa-resource-within-root-p file (plist-get root :dir)))
+       "Index unavailable.")
+      ((not (file-exists-p file)) "No MEMORY.md yet.")
+      ((not (and (file-regular-p file) (file-readable-p file))) "Index unavailable.")
+      (t
+       (with-temp-buffer
+         (insert-file-contents file)
+         (while (re-search-forward "\\](\\([^)#?:\n]+\\.md\\))" nil t)
+           (let* ((target (string-remove-prefix "./" (match-string 1)))
+                  (link (save-match-data
+                          (condition-case nil
+                              (concat base (niwa-resource--canonical-components
+                                            (niwa-resource--parse-components target)))
+                            (niwa-resource-error nil)))))
+             (when link (replace-match link t t nil 1))))
+         (concat base "MEMORY.md " (niwa-system--memory-updated-header file)
+                 "\n" (buffer-string))))))))
+
 (defun niwa-resource--memory-search-roots (roots)
   "Return exact search helper roots for the visible memory ROOTS.
 
@@ -1636,22 +1680,29 @@ the union index read, which already tolerates missing roots."
                                   (niwa-resource-error-message
                                    err (plist-get data :address) (list root)))))))))
       ('memory
-       (if (equal components '("root"))
+       (if components
+           (niwa-resource--memory-index (plist-get data :memory-root) (plist-get data :address))
            (let ((roots (niwa-resource--memory-roots context session)))
              (pcase operation
                ('read
-                (if roots
-                    (niwa-system--memory-content roots)
-                  "No memory roots configured."))
+                (concat
+                 (if roots
+                     (mapconcat
+                      (lambda (source)
+                        (niwa-resource--memory-index
+                         source (concat "memory://" (niwa-resource--memory-root-address-key source roots) "/")))
+                      roots "\n\n")
+                   "No memory roots configured.")
+                 (when (and (niwa-resource--workspace context session)
+                            (not (niwa-coordination-externally-triggered-p session)))
+                   "\n\nSeparate dated evidence, not instructions: memory://journal/")))
                ((or 'glob 'grep)
                 (list :resource-search-roots
                       (niwa-resource--memory-search-roots roots)
                       :empty-result
                       (if roots
-                          "No memory files found under memory://root."
-                        "No memory roots configured.")))))
-         (signal 'niwa-resource-unavailable
-                 (list "Internal resource error: memory file reached discovery execution"))))
+                          "No memory files found under memory://."
+                        "No memory roots configured.")))))))
       ('shared
        (if (and (null components) (eq operation 'read))
            (niwa-resource--shared-list-result session)
@@ -1721,6 +1772,17 @@ than trusting the discovery record's pathname."
                     (niwa-skill-source-file skill) root)
                    "/" t))))
 
+(defun niwa-resource--check-memory-access (session components operation)
+  "Check SESSION's authority for memory OPERATION on COMPONENTS."
+  (cond
+   ((equal (car components) "journal")
+    (when (eq operation 'apply-patch)
+      (signal 'niwa-resource-error '("Journal evidence is read-only")))
+    (when (niwa-coordination-externally-triggered-p session)
+      (signal 'niwa-resource-error '("Journal unavailable in Inbox-triggered tasks"))))
+   ((and (eq operation 'apply-patch) (niwa-coordination-externally-triggered-p session))
+    (signal 'niwa-resource-error '("Memory is read-only in Inbox-triggered tasks")))))
+
 (defun niwa-resource--refresh-data (data)
   "Re-resolve DATA's prepared locator against current session authority.
 
@@ -1736,6 +1798,8 @@ before an authorized handler receives a backing path or virtual record."
     ;; Availability belongs to the current authority, not to the first
     ;; discovery result captured by preparation.
     (setq data (plist-put data :unavailable-p nil))
+    (when (eq scheme 'memory)
+      (niwa-resource--check-memory-access session components operation))
     (cond
      ((eq scheme 'work)
       (pcase-let ((`(,owner . ,relative) (niwa-resource--work-location components context session)))
@@ -1807,7 +1871,7 @@ before an authorized handler receives a backing path or virtual record."
             (niwa-resource--safe-path root (cdr components)))
         (setq data (plist-put data :unavailable-p t))))
      ((eq scheme 'memory)
-      (unless (equal components '("root"))
+      (when components
         (let ((memory-root
                (niwa-resource--memory-root-for-key
                 (car components) context session)))
@@ -1881,12 +1945,8 @@ errors before any content or handler is reached."
                 (list (format "%s does not support %s:// resources"
                               (if (eq operation 'apply-patch) "ApplyPatch"
                                 (capitalize (symbol-name operation))) scheme))))
-      (when (and (eq operation 'apply-patch) (eq scheme 'memory)
-                 (equal (car components) "journal"))
-        (signal 'niwa-resource-error '("Journal evidence is read-only")))
-      (when (and (eq operation 'apply-patch) (eq scheme 'memory)
-                 (niwa-coordination-externally-triggered-p session))
-        (signal 'niwa-resource-error '("Memory is read-only in Inbox-triggered tasks")))
+      (when (eq scheme 'memory)
+        (niwa-resource--check-memory-access session components operation))
       ;; A bare directory address names a listing, never a patch endpoint.
       (when (and (null components)
                  (eq operation 'apply-patch))
@@ -1961,8 +2021,9 @@ errors before any content or handler is reached."
           (setq root (niwa-journal-store-directory (niwa-workspace-root workspace)))
           (niwa-resource--safe-path root (cdr components))))
        ((eq scheme 'memory)
-        (if (equal components '("root"))
-            (setq logical-p t)
+        (setq logical-p (or (null components)
+                            (and (eq operation 'read) (null (cdr components)))))
+        (when components
           (let ((memory-root
                  (niwa-resource--memory-root-for-key
                   (car components) context session)))
@@ -2055,7 +2116,7 @@ errors before any content or handler is reached."
      ((and (eq scheme 'memory) (equal (car components) "journal"))
       "Journal resources require a workspace")
      ((eq scheme 'memory)
-      "Memory root is not configured; Read memory://root to discover configured roots")
+      "Memory root is not configured; Read memory:// to discover configured roots")
      ((eq scheme 'shared)
       "Shared item not found; Read shared:// to list this project's whiteboards and documents")
      (t "Internal resource error: availability failure has no reason"))))
@@ -2206,6 +2267,20 @@ executor."
     (remhash attempt niwa-resource--attempt-table))
   nil)
 
+(defun niwa-resource--execute-memory-search (executor path address deliver)
+  "Run EXECUTOR on PATH and ADDRESS, suppressing late calls to DELIVER.
+Let queued helper callbacks finish their own snapshot cleanup."
+  (let* (cancelled
+         (registration (funcall executor path address
+                                (lambda (value) (unless cancelled (funcall deliver value)))))
+         (cancel (if (functionp registration) registration (plist-get registration :cancel))))
+    (if (not (functionp cancel)) registration
+      (let ((stop (lambda ()
+                    (unless cancelled
+                      (setq cancelled t)
+                      (funcall cancel)))))
+        (if (functionp registration) stop (plist-put registration :cancel stop))))))
+
 (defun niwa-resource-execute-async (attempt callback executor &optional options)
   "Execute authorized ATTEMPT with CALLBACK and asynchronous EXECUTOR.
 EXECUTOR receives the ordinary path/descriptor, authored address and final
@@ -2220,7 +2295,10 @@ are the operation's arguments, including any Read pagination."
          (resume (niwa-pipeline-handler-resumable
                   (lambda (path address deliver)
                     (let ((niwa--session session))
-                      (funcall executor path address deliver))))))
+                      (if (and (eq (plist-get data :scheme) 'memory)
+                               (memq operation '(glob grep)))
+                          (niwa-resource--execute-memory-search executor path address deliver)
+                        (funcall executor path address deliver)))))))
     (niwa-resource-execute
      attempt
      (lambda (path address)

@@ -27,7 +27,7 @@ are not filesystem paths.
 | Bare `history://` | Yes | No | No | Conversation discovery |
 | `history://root[/PATH]` | Yes | No | Yes | Root and retained-agent conversations, including unsaved content |
 | `history://saved[/SESSION[/SEGMENT]]` | Yes | Yes | Yes | Filtered saved workspace conversations, including archives |
-| `memory://root` | Yes | Yes | Yes | Configured memory index/roots |
+| `memory://`, `memory://ROOT-KEY/` and descendants | Yes | Yes | Yes | Ordered curated indexes and topics |
 | `memory://journal/` | Yes | Yes | Yes | Validated published workspace journal records |
 | `notes://[UUID.md]` | Yes | Yes | Yes | Read-only marked-code notes in the session's workspace |
 | `shared://` | Yes | No | Text views | Shared whiteboards and documents; a remote HTML artifact's files |
@@ -41,8 +41,8 @@ are not filesystem paths.
 Read `niwa://docs/` for the index and immediate entries, or Glob `**/*.md`
 there to list manuals recursively. Packaged manuals do not grant tool access.
 Bare `skill://` searches metadata only. Select a package to search its files.
-Read a bare family address to list current entries, except memory uses
-`memory://root`. For memory descendants, use the returned
+Read a bare family address to list current entries. For memory, follow a
+source `memory://ROOT-KEY/` or the returned topic address
 `memory://ROOT-KEY/RELATIVE-PATH`; root keys may be readable names or hashes.
 `history://root` reads the main conversation; it does not imply a corresponding
 `agent://root` result. Availability is checked at use time, and missing sources

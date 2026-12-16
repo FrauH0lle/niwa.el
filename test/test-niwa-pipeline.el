@@ -1725,6 +1725,33 @@ cover, so the permission step's warning about it is captured here."
                      (buffer-string))))
     (should (= 0 (hash-table-count (niwa-session-touched-files session)))))
 
+  :doc "invalid memory destinations and Plan limits leave both ends of a move untouched"
+  (let* ((niwa-memory-dirs '(".niwa/memory"))
+         (source (file-name-concat save-path "local/plans/current.md"))
+         (destination (file-name-concat root ".niwa/memory/lesson.md"))
+         (journal (concat "memory://journal/2026-09-07T12%3A00%3A00Z-" (make-string 64 ?a) ".md")))
+    (make-directory (file-name-directory source) t)
+    (with-temp-file source (insert "intact\n"))
+    (with-current-buffer buffer
+      (setq-local default-directory root niwa--workspace workspace niwa--session session)
+      (dolist (case `((nil "memory://" "Bare memory")
+                      (nil "memory://local-niwa/" "file descendant")
+                      (nil ,journal "Journal evidence is read-only")
+                      (sticky "memory://local-niwa/lesson.md" "Plan patches")
+                      (inherited "memory://local-niwa/lesson.md" "Plan patches")))
+        (pcase-let ((`(,mode ,target ,reason) case))
+          (setf (niwa-session-plan-mode session) (eq mode 'sticky))
+          (let ((niwa--current-request (and (eq mode 'inherited) (niwa-request--create :plan-read-only t)))
+                result)
+            (niwa-pipeline-run-tool
+             (niwa-tool-ensure "ApplyPatch") (lambda (value) (setq result value))
+             (list :patch (format "*** Begin Patch\n*** Add File: work://notes/new.txt\n+partial\n*** Update File: work://plans/current.md\n*** Move to: %s\n*** End Patch" target)))
+            (should (string-search reason result))
+            (should (equal "intact\n" (with-temp-buffer (insert-file-contents source) (buffer-string))))
+            (should-not (file-exists-p local-path))
+            (should-not (file-exists-p destination))
+            (should-not (file-exists-p (file-name-concat root ".niwa/journal"))))))))
+
   :doc "Plan denies ordinary mixed malformed and non-local proposals before materialization"
   (let* ((tool (niwa-tool-ensure "ApplyPatch"))
          (patches

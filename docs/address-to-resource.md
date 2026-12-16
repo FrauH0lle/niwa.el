@@ -32,7 +32,7 @@ resource URI.
 | Retained agent | `agent://`, `agent://root/PATH[#POINTER]` | yes | no | no | no |
 | Conversation history | `history://`, `history://root`, `history://root/PATH` | yes | no | concrete root/path | no |
 | Saved workspace conversations | `history://saved[/SESSION[/SEGMENT]]` | yes | yes | yes | no |
-| Persistent memory | `memory://root`, `memory://ROOT-KEY/RELATIVE-PATH` | yes | yes | yes | explicit file descendants |
+| Persistent memory | `memory://`, `memory://ROOT-KEY/`, `memory://ROOT-KEY/RELATIVE-PATH` | yes | yes | yes | explicit file descendants |
 | Workspace journal | `memory://journal/`, `memory://journal/FILE` | yes | yes | yes | no |
 | Workspace notes | `notes://`, `notes://UUID.md` | yes | yes | yes | no |
 | MCP resource | `mcp://`, `mcp://ENCODED-SERVER`, `mcp://ENCODED-SERVER/ENCODED-URI` | yes | names | catalog | no |
@@ -81,10 +81,9 @@ current resource metadata has a usable surface:
 - `agent://` requires at least one retained agent record;
 - live `history://root[/PATH]` requires a live root conversation or a retained
   agent conversation; `history://saved` requires the request's workspace;
-- `memory://` requires at least one configured memory root; a first permitted
-  file write can create a missing directory;
-- `memory://journal/` requires at least one validated published entry in the workspace;
-  private pending state alone does not qualify;
+- `memory://` requires a visible configured root or published journal entry;
+  a first permitted file write can create a missing directory. The roster
+  mentions dated evidence only for authorized callers with published entries;
 - `mcp://` requires at least one configured MCP server; and
 - `shared://` requires at least one shared whiteboard or document in the
   workspace.
@@ -154,7 +153,7 @@ The address forms have these identity rules:
   returned saved-session directory name and SEGMENT a canonical
   `segment-NNNN.chat.org` name. It does not accept retained agent paths or
   arbitrary files inside session storage.
-- `memory://root` is a dynamic union/index query. A listed topic uses its
+- `memory://` is a dynamic union/index query. A listed topic uses its
   root's key in `memory://ROOT-KEY/RELATIVE-PATH`. A configured `.niwa` or
   `.agents` root that is the only one of its kind uses the readable key
   `local-niwa`, `local-agents`, `global-niwa`, or `global-agents`; every
@@ -177,7 +176,7 @@ The address forms have these identity rules:
 
 Exact locators may be atomically bound and later resolve current content.
 Session-relative locators are stable only within their owning root session.
-Bare scheme listings and `memory://root` are dynamic discovery queries and
+Bare scheme listings and `memory://ROOT-KEY/` are dynamic discovery queries and
 must not become bound target identity.
 
 Agent JSON extraction uses the first literal `#` as a URI fragment. Decode the
@@ -440,9 +439,12 @@ Saved-history access does not repair corrupted stored bounds.
 
 ### `memory://`
 
-`memory://root` is a read-only, dynamic union of configured persistent-memory
-roots. Its bare read uses the same ordered and labeled index content as the
-system prompt. `Glob` and `Grep` inspect every existing configured root; collision
+`memory://` groups curated indexes by authorized source in configured order.
+Read `memory://ROOT-KEY/` for one source. Both views qualify relative topic
+links and point to `memory://ROOT-KEY/MEMORY.md` for the stored index with its
+original links. This projection does not change automatic prompt inclusion.
+`Glob` and `Grep` inspect existing curated roots, not the separate journal;
+roots overlapping public or private journal storage are ineligible. Collision
 precedence remains the existing local/global and `.niwa`/`.agents` policy,
 while search results disclose root-bound addresses and source labels for
 shadowed matches. Listed topics and disclosed search results use the readable
@@ -459,8 +461,9 @@ reads. Eligible roots are configured relative to the workspace and must stay
 inside it, including their indexes. The restriction persists when a task
 resumes, delegates, or forks; Save As and Rewind also preserve it. An Inbox
 follow-up does not change the origin of an owner-started task.
-ApplyPatch to `memory://`, memory review, and saves through the memory cockpit
-are refused from an Inbox-triggered task. Separate workspace consolidation can
+Journal discovery, exact journal access, ApplyPatch to `memory://`, memory
+review, and saves through the memory cockpit are refused from an
+Inbox-triggered task. Separate workspace consolidation can
 still extract reusable findings.
 
 This is a Niwa memory-surface restriction, not a filesystem sandbox. Bash and

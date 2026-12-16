@@ -45,6 +45,12 @@ stay short, usually one line under about 150 characters:
 - [Title](file.md) - one-line relevance hook
 ```
 
+Read `memory://` for all visible indexes in order, or `memory://ROOT-KEY/`
+for one source. These views turn relative Markdown topic links into explicit
+addresses so equally named topics remain distinct. Read the source's
+`MEMORY.md` before editing it: store relative links, not the projected ones.
+Search the journal separately at `memory://journal/` for dated evidence.
+
 ## Topic Files
 
 Each topic file uses YAML frontmatter:

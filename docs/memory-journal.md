@@ -20,7 +20,10 @@ groups of 16. Completed-turn coverage uses the same bounded read batching;
 malformed coverage fails closed. These observations are not cached across calls.
 `memory://journal/` supports ordinary Read, Glob, and Grep over validated published
 records, with cached composer completion and request-time roster availability.
+Read lists records newest first. Curated memory searches exclude them.
 The main conversation receives a bounded recent-digest map as retained context.
+Inbox-triggered tasks and their derivatives receive neither the map nor
+access through journal addresses, even if they know a filename.
 Consolidation runs on demand through `/remember` or automatically in `propose` and `auto` modes;
 the memory cockpit supports inspection, decisions, and recovery. See
 [ADR 0117](adr/0117-publish-journal-results-from-fenced-outcomes.md) for the

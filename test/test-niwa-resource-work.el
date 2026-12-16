@@ -144,8 +144,8 @@
          (niwa-resource-attempts-cell (list nil)))
     (unwind-protect
         (progn
-          (dolist (address '("work://shared" "work://" "memory://root"
-                             "memory://local-niwa" "artifact://x" "memory://journal/"))
+          (dolist (address '("work://shared" "work://" "memory://"
+                             "memory://local-niwa/" "artifact://x" "memory://journal/"))
             (should-error (niwa-resource-prepare 'apply-patch address context)))
           (dolist (entry '(("work://shared/note.md" ".niwa/shared/note.md")
                            ("memory://local-niwa/topic.md" ".niwa/memory/topic.md")))

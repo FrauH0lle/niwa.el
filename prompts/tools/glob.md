@@ -6,8 +6,9 @@ Use Grep for file contents and Read for a known file.
 - Patterns such as `**/*.ts`, `*.{js,jsx}`, and `src/**/*.py` are relative to
   `path`, which defaults to the session working directory. Absolute patterns
   and parent traversal are rejected; set `path` to the intended search root.
-- Supported resources: `work://`, `artifact://`, a selected `skill://` package, `memory://journal/`,
-  `memory://root` or a memory descendant, `history://saved` or its descendants,
+- Supported resources: `work://`, `artifact://`, a selected `skill://` package,
+  curated `memory://` or its descendants, separate `memory://journal/` evidence,
+  `history://saved` or its descendants,
   `notes://` or a returned note address, and `niwa://docs/` or its descendants.
   Use `sessions://` to match workspace session IDs, not titles.
   At `skill://`, `info://`, `info://MANUAL`, `mcp://` or a selected MCP server,

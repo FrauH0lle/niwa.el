@@ -71,7 +71,7 @@
          (niwa-memory-dirs '(".niwa/memory"))
          (context (list :session session)))
     (unwind-protect
-        (dolist (address '("work://" "work://shared" "artifact://" "memory://root"))
+        (dolist (address '("work://" "work://shared" "artifact://" "memory://"))
           (dolist (operation '(read glob grep))
             (let* ((attempt (niwa-resource-prepare operation address context))
                    (niwa-resource-current-attempts (list (cons address attempt)))

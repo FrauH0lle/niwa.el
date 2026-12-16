@@ -268,6 +268,38 @@
               (forward-line 1))))
       (mapc #'kill-buffer (delete-dups buffers))
       (delete-directory package t)))
+  :doc "memory links retain the originating workspace across read-only index views"
+  (let* ((root (make-temp-file "niwa-memory-link-" t))
+         (niwa-memory-dirs '(".niwa/memory"))
+         (memory (file-name-concat root ".niwa/memory"))
+         (session (niwa-session--create :workspace (niwa-workspace--create :root root)))
+         (window (selected-window))
+         buffers)
+    (unwind-protect
+        (save-window-excursion
+          (make-directory memory t)
+          (with-temp-file (file-name-concat memory "MEMORY.md") (insert "- [Topic](topic.md) - test\n"))
+          (with-temp-buffer
+            (switch-to-buffer (current-buffer))
+            (setq-local niwa--session session)
+            (insert "memory://")
+            (niwa-view--decorate-markdown-in-range (point-min) (point-max))
+            (let ((from (current-buffer)))
+              (dolist (pair '(("memory://" . "memory://journal/")
+                              ("memory://local-niwa/" . "memory://local-niwa/topic.md")
+                              ("memory://journal/" . "No published journal entries")))
+                (with-current-buffer (or (car (last buffers)) from)
+                  (goto-char (point-min))
+                  (search-forward (car pair))
+                  (button-activate (button-at (1- (point)))))
+                (should (eq (selected-window) window))
+                (push (window-buffer (next-window)) buffers)
+                (with-current-buffer (car buffers)
+                  (should buffer-read-only)
+                  (should (string-search (cdr pair) (buffer-string))))))))
+      (mapc #'kill-buffer (delete-dups buffers))
+      (delete-directory root t)))
+
   :doc "an unavailable manual shows the logical address, not the package path"
   (let* ((package (make-temp-file "niwa-link-error-" t))
          (niwa-resource--source-dir package)

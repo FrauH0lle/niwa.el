@@ -11,22 +11,25 @@
           (file-name-directory
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
+(require 'niwa-execution)
 (require 'niwa-journal-store)
+(require 'niwa-pipeline)
 (require 'niwa-resource)
 (require 'niwa-resource-capf)
 (require 'niwa-system)
 (require 'niwa-tool-fs-read)
 (require 'niwa-tool-fs-search)
+(require 'niwa-tools)
 (require 'niwa-workspace)
 
-(defun test-niwa-resource-journal--publish (root &optional id)
-  "Publish one real digest under ROOT using optional capture ID."
+(defun test-niwa-resource-journal--publish (root &optional id created)
+  "Publish one real digest under ROOT using optional capture ID and CREATED time."
   (niwa-journal-store-publish-digest
    root (list :capture-id (or id (make-string 64 ?a)) :session "source-session"
               :session-name "Source" :workspace (make-string 64 ?b)
               :trigger 'session-end :segment 1 :source-revision (make-string 64 ?c)
               :turns '(1) :turn-ids (list (make-string 64 ?d))
-              :created "2026-09-07T12:00:00Z" :model "provider:model")
+              :created (or created "2026-09-07T12:00:00Z") :model "provider:model")
    "## Done\n- Observed: The target passed (turn 1).\n\n## Learned\n- User: Prefer the local runner (turn 1).\n\n## Surprised\n- none\n\n## Unfinished\n- none"))
 
 (niwa-deftest niwa-resource-execute/journal-read (:vars ((niwa-journal-max-age-days nil)))
@@ -54,6 +57,45 @@
             (should (string-match-p "Prefer the local runner" (plist-get read :result)))
             (should-not (string-match-p (regexp-quote root) (plist-get listing :result)))))
       (niwa-resource-discard-attempts (car cell))
+      (delete-directory root t))))
+
+(niwa-deftest niwa-resource-execute/journal-separation (:vars ((niwa-journal-max-age-days nil)))
+  ,test
+  (test)
+  :doc "lists newest first and rejects curated roots overlapping public or private journal storage"
+  (let* ((root (make-temp-file "niwa-journal-separated-" t))
+         (workspace (niwa-workspace--create :root root))
+         (context (list :workspace workspace))
+         (public (niwa-journal-store-directory root))
+         (private (niwa-journal-store-state-directory public))
+         (niwa-memory-dirs (list ".niwa" public private ".niwa/memory")))
+    (unwind-protect
+        (let* ((new (test-niwa-resource-journal--publish root (make-string 64 ?e) "2026-09-08T12:00:00Z"))
+               (old (test-niwa-resource-journal--publish root))
+               (addresses (mapcar (lambda (entry)
+                                    (concat "memory://journal/" (niwa-resource-encode-component (plist-get entry :file))))
+                                  (list new old))))
+          (make-directory private t)
+          (with-temp-file (file-name-concat private "MEMORY.md") (insert "runner PRIVATE"))
+          (should (equal (string-join addresses "\n")
+                         (plist-get (niwa-resource-execute (niwa-resource-prepare 'read "memory://journal/" context)) :result)))
+          (dolist (address addresses)
+            (should (string-search "local runner" (plist-get (niwa-resource-execute (niwa-resource-prepare 'read address context)) :result))))
+          (should-not (string-search "PRIVATE" (plist-get (niwa-resource-execute (niwa-resource-prepare 'read "memory://" context)) :result)))
+          (dolist (dir (list public private (file-name-concat root ".niwa")))
+            (let ((base (concat "memory://" (niwa-resource-memory-root-key dir) "/")))
+              (should-error (niwa-resource-execute (niwa-resource-prepare 'read base context))
+                            :type 'niwa-resource-unavailable)))
+          (dolist (operation '(glob grep))
+            (let* ((attempt (niwa-resource-prepare operation "memory://" context))
+                   (niwa-resource-current-attempts (list (cons "memory://" attempt)))
+                   result)
+              (funcall (if (eq operation 'glob) #'niwa-tool-fs-search-glob #'niwa-tool-fs-search-grep)
+                       (lambda (value) (setq result value))
+                       (list :path "memory://" :pattern (if (eq operation 'glob) "*.md" "runner")))
+              (niwa-test--await 10 "Curated search did not settle" result)
+              (should (string-search "No memory files" (plist-get result :result))))))
+      (niwa-execution-teardown-all)
       (delete-directory root t))))
 
 (niwa-deftest niwa-resource-execute/journal-recall-expiry (:vars ((niwa-journal-max-age-days nil)))
@@ -202,6 +244,55 @@
       (niwa-execution-teardown-all)
       (delete-directory root t))))
 
+(niwa-deftest niwa-resource-execute/memory-cancel (:vars ((niwa-journal-max-age-days nil)))
+  ,test
+  (test)
+  :doc "cancelling live curated and journal searches suppresses late results"
+  (let* ((root (make-temp-file "niwa-recall-cancel-" t))
+         (context (list :workspace (niwa-workspace--create :root root)))
+         (niwa-memory-dirs '(".niwa/memory"))
+         (start (symbol-function 'niwa-execution-start-helper)))
+    (unwind-protect
+        (with-temp-buffer
+          (setq-local niwa--workspace (plist-get context :workspace)
+                      default-directory (file-name-as-directory root))
+          (test-niwa-resource-journal--publish root)
+          (make-directory (file-name-concat root ".niwa/memory") t)
+          (with-temp-file (file-name-concat root ".niwa/memory/topic.md") (insert "runner"))
+          (niwa-tools-register)
+          (dolist (case '(("memory://" t) ("memory://journal/" t)
+                          ("memory://" nil) ("memory://journal/" nil)))
+            (let* ((address (car case))
+                   (pipeline (cadr case))
+                   (args (list :path address :pattern "runner" :output_mode "content"))
+                   queued deliveries cancel snapshots
+                   (finish (lambda (value) (push value deliveries))))
+              ;; Hold the real result so cancellation always wins the delivery race.
+              (cl-letf (((symbol-function 'niwa-execution-start-helper)
+                         (lambda (callback &rest args)
+                           (setq snapshots (nth 2 args))
+                           (apply start (lambda (value)
+                                          (setq queued (lambda () (funcall callback value))))
+                                  args))))
+                (if pipeline
+                    (setq cancel (niwa-pipeline-run-tool-outcome (niwa-tool-ensure "Grep") finish args))
+                  (let* ((attempt (niwa-resource-prepare 'grep address context))
+                         (niwa-resource-current-attempts (list (cons address attempt)))
+                         (registration (niwa-tool-fs-search-grep finish args)))
+                    (setq cancel (if (functionp registration) registration (plist-get registration :cancel))))))
+              (niwa-test--await 10 "No pending search result" queued)
+              (funcall cancel)
+              (funcall cancel)
+              (funcall queued)
+              (if pipeline
+                  (should (equal (mapcar (lambda (item) (plist-get item :reason)) deliveries) '(cancelled)))
+                (should-not deliveries))
+              (when (equal address "memory://journal/")
+                (should snapshots)
+                (dolist (snapshot snapshots) (should-not (file-exists-p snapshot)))))))
+      (niwa-execution-teardown-all)
+      (delete-directory root t))))
+
 (niwa-deftest niwa-resource-execute/journal-freshness (:vars ((niwa-journal-max-age-days nil)))
   ,test
   (test)
@@ -331,11 +422,12 @@
     (unwind-protect
         (progn
           (make-directory (file-name-concat (niwa-journal-store-state-directory (niwa-journal-store-directory root)) "pending") t)
-          (should-not (string-match-p "memory://journal/" (niwa-system--resource-roster context)))
+          (should-not (string-match-p "dated evidence" (niwa-system--resource-roster context)))
           (test-niwa-resource-journal--publish root)
           (setf (niwa-workspace-journal-observation workspace) nil)
           (let ((roster (niwa-system--resource-roster context)))
-            (should (string-match-p "memory://journal/" roster))
+            (should (string-match-p "`memory://`" roster))
+            (should-not (string-match-p "memory://journal/" roster))
             (should (string-match-p "dated evidence" roster))))
       (delete-directory root t))))
 

@@ -143,8 +143,10 @@
                    (plist-get (niwa-resource-parse-address "mcp://")
                               :locator-class)))
     (should (equal 'dynamic
-                   (plist-get (niwa-resource-parse-address "memory://root")
+                   (plist-get (niwa-resource-parse-address "memory://")
                               :locator-class)))
+    (should (equal "memory://local-niwa/"
+                   (plist-get (niwa-resource-parse-address "memory://local-niwa") :canonical)))
     (should
      (equal "agent://root/reviewer#/findings/0/path"
             (plist-get
@@ -157,7 +159,10 @@
                      "agent://root/reviewer#/findings/0/path")
                     :pointer)))
     (dolist (address
-             (list "memory://"
+             (list "memory://root"
+                   "memory://local-niwa/*.md"
+                   "memory://local-niwa/topic.md?query"
+                   "memory://local-niwa/%2E%2E/personal.md"
                    "memory://root/topic.md"
                    "agent://reviewer"
                    "agent://root"
@@ -1288,7 +1293,7 @@
 (niwa-deftest niwa-resource-memory-provider ()
   ,test
   (test)
-  :doc "reads the system memory union and searches root-bound topics"
+  :doc "reads the memory union and searches root-bound topics"
   (let* ((workspace-root (make-temp-file "niwa-resource-memory-" t))
          (workspace (niwa-workspace--create
                      :type 'test :id workspace-root :root workspace-root
@@ -1312,11 +1317,11 @@
                  (index
                   (niwa-resource-execute
                    (niwa-resource-prepare
-                    'read "memory://root" context)))
+                    'read "memory://" context)))
                  (glob
                   (niwa-resource-execute
                    (niwa-resource-prepare
-                    'glob "memory://root" context)
+                    'glob "memory://" context)
                    nil '(:pattern "*.md")))
                  (read-topic
                   (niwa-resource-execute

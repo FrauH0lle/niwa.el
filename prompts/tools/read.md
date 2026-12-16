@@ -7,8 +7,9 @@ Read does not expand wildcards or read ordinary directories.
 - Relative paths start at the session working directory. Resource families:
   `workspace://` (project and worktrees), `sessions://` (coordination metadata),
   `work://`, `artifact://`, `skill://`, `agent://`, `history://`, `memory://`,
-  `memory://journal/`, `mcp://`, `shared://`, `notes://`, `info://`, and `niwa://`. Read bare roots for available entries;
-  the memory index is `memory://root`.
+  `mcp://`, `shared://`, `notes://`, `info://`, and `niwa://`. Read bare roots for
+  available entries. `memory://` groups topics by source and links dated evidence
+  separately.
 - Text returns numbered lines starting at 1, by default up to 2000 lines.
   Use `offset` and `limit` for a focused range; files over 512 KB require a
   range. Lines over 2000 characters and output over 50 Ki characters are

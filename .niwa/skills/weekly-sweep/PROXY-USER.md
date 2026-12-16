@@ -9,7 +9,7 @@ The user's intent, most specific source first:
 
 1. [DECISION-RULES.md](DECISION-RULES.md): their settled judgement. When a rule
    applies, decide by it and cite it.
-2. Memory: read `memory://root`, then the topics relevant to the question.
+2. Memory: read `memory://`, then the topics relevant to the question.
 3. `CODING_STANDARDS.md` and `docs/development.md`.
 4. ADRs in `docs/adr/`, and `CONTEXT.md` for domain terms.
 5. `docs/backlog.md`.

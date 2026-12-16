@@ -256,7 +256,7 @@ Both sources consulted here are already in memory."
 
 (defconst niwa-view--resource-address-regexp
   (concat "\\(?:\\(?:work\\|artifact\\|skill\\|memory\\|niwa\\|info\\|agent\\|history\\|shared\\|notes\\|workspace\\|sessions\\)"
-          "://[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]\\|\\(?:niwa\\|info\\|workspace\\|sessions\\)://\\)")
+          "://[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]\\|\\(?:niwa\\|info\\|workspace\\|sessions\\|memory\\)://\\)")
   "Regexp matching a resource address the view can open.
 Trailing sentence punctuation is not part of the address.")
 
@@ -284,6 +284,9 @@ source buffer.  Resolution runs here, on click, never during a redraw."
        (and workspace (eq (niwa-artifact-backend-kind workspace id) 'html) "artifact"))))
    ((string-match "\\`\\(?:agent\\|history\\)://\\(root/[^#]+\\)" address)
     (niwa-view-open-agent-transcript (concat "/" (match-string 1 address))))
+   ((or (string-match-p "\\`memory://\\(?:[^/]+/\\)?\\'" address)
+        (string-prefix-p "memory://journal/" address))
+    (niwa-view--display-catalog address))
    ((string-match "\\`notes://\\([^/]+\\)\\.md\\'" address)
     (niwa-view--visit-note (match-string 1 address) address))
    (t
@@ -373,6 +376,11 @@ Resolution waits for the click, so a redraw does no note lookup."
           (string-prefix-p "info://" url)
           (string-prefix-p "workspace://" url) (string-prefix-p "sessions://" url))
       (niwa-view--display-catalog url))
+     ((and niwa-view--catalog-origin (string-prefix-p "memory://" url))
+      (unless (buffer-live-p niwa-view--catalog-origin)
+        (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer))
+                                    "Memory catalog origin is no longer available"))
+      (with-current-buffer niwa-view--catalog-origin (niwa-view--visit-resource url)))
      ((string-match-p (concat "\\`" niwa-view--resource-address-regexp) url)
       (niwa-view--visit-resource url))
      (t (browse-url url)))))

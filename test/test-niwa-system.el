@@ -1079,7 +1079,8 @@
               (niwa-context-delivery-stage fsm)
               (let ((context (prin1-to-string
                               (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))
-                (should (string-search "memory://journal/" context))
+                (should (string-search "memory://" context))
+                (should (string-search "separate journal" context))
                 (should-not (string-search "Map-only lesson" context))
                 (should (string-search "work://shared/" context))
                 ;; One copy of the note lifecycle lives in the base prompt.

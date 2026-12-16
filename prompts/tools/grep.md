@@ -4,7 +4,7 @@ Use Glob for filenames and Read for a known contiguous range.
 
 - Searches from the session working directory unless `path` selects another
   file or directory. Supported resources: `work://`, `artifact://`, a selected `skill://` package,
-  `memory://journal/`, `memory://root` or a memory descendant, `history://saved`
+  curated `memory://` or its descendants, separate `memory://journal/` evidence, `history://saved`
   or its descendants, `history://root` or a retained-agent history descendant,
   `shared://` text views, `notes://` or a returned note address, and `niwa://docs/` or its descendants.
   Search exact Info nodes at `info://MANUAL/NODE` without file filters.

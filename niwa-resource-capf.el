@@ -237,12 +237,13 @@ History candidates include saved workspace, root and retained conversations."
   "Complete memory root topics one directory level below TAIL."
   (let ((entries
          (cond
-          ((and (not (equal tail "journal/")) (string-prefix-p tail "journal/"))
+          ((and (plist-get metadata :journal-p)
+                (not (equal tail "journal/")) (string-prefix-p tail "journal/"))
            (list '("memory://journal/" . " [journal] temporary workspace evidence")))
           ((string-prefix-p "journal/" tail)
            (niwa-resource-capf--journal (substring tail 8) metadata)))))
-    (when (string-prefix-p tail "root")
-      (push (cons "memory://root" " [memory] configured union") entries))
+    (when (string-empty-p tail)
+      (push (cons "memory://" " [memory] ordered index") entries))
     (dolist (entry (plist-get metadata :memory-roots))
       (let* ((root (plist-get entry :root))
              (key (plist-get entry :key))
@@ -255,6 +256,8 @@ History candidates include saved workspace, root and retained conversations."
                ((string-prefix-p tail prefix) "")
                (t nil))))
           (when relative
+            (when (string-prefix-p tail prefix)
+              (push (cons (concat base "/") (format " [memory] %s" (plist-get root :label))) entries))
             (let ((root-entries
                    (niwa-resource-capf--path-entries
                     'memory (plist-get root :dir) relative metadata base

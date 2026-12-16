@@ -598,7 +598,7 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
                      :name "memory-search"))
          (session (niwa-session--create
                    :workspace workspace :working-directory workspace-root))
-         (address "memory://root")
+         (address "memory://")
          (niwa-memory-dirs (list first-root second-root)))
     (unwind-protect
         (progn

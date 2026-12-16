@@ -348,17 +348,17 @@
                      :type 'test :id root :root root :name "memory-capf"))
          (session (niwa-resource-capf-test--session nil))
          (remote-root "/ssh:example.invalid:/tmp/resource-memory")
-         (niwa-memory-dirs (list root remote-root))
-         (key (niwa-resource-memory-root-key
-               (list :dir (file-name-as-directory root))))
+         (curated (file-name-concat root "curated"))
+         (niwa-memory-dirs (list curated remote-root))
+         (key (niwa-resource-memory-root-key curated))
          (file-truename-function (symbol-function 'file-truename)))
     (setf (niwa-session-workspace session) workspace)
     (unwind-protect
         (progn
-          (make-directory (file-name-concat root "nested") t)
-          (with-temp-file (file-name-concat root "topic.md")
+          (make-directory (file-name-concat curated "nested") t)
+          (with-temp-file (file-name-concat curated "topic.md")
             (insert "topic"))
-          (with-temp-file (file-name-concat root "nested" "deep.md")
+          (with-temp-file (file-name-concat curated "nested" "deep.md")
             (insert "deep"))
           (with-temp-buffer
             (setq niwa--session session)
@@ -371,7 +371,9 @@
               (let ((candidates
                      (niwa-resource-capf-test--candidates
                       (niwa-resource-capf))))
-                (should (member "memory://root" candidates))
+                (should (member "memory://" candidates))
+                (should-not (member "memory://root" candidates))
+                (should (member (format "memory://%s/" key) candidates))
                 (should (member (format "memory://%s/topic.md" key)
                                 candidates))
                 (should (member (format "memory://%s/nested" key)

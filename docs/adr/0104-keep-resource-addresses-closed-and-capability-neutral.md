@@ -167,6 +167,15 @@ All revisions below refine ADR 0104's closed resolver decision.
   Server and native URI identity are unchanged; there is no stored link to
   migrate.
 
+- **Source-qualified memory (2026-12-16).** The former `memory://root`
+  query reused prompt text, so duplicate relative topic links could lose
+  their source. `memory://` now groups source indexes in precedence order
+  and qualifies links without rewriting stored `MEMORY.md` files. Exact
+  root keys and journal addresses keep their meaning. The old union was
+  dynamic, not a persisted binding; historical tool arguments and prose
+  remain evidence, not aliases. Separate journal discovery keeps recall
+  and audience checks out of raw curated searches.
+
 - **Sessionless catalog navigation (2026-12-16).** The original bare Read
   recursively listed every installed document. Moving documentation under
   `niwa://docs/` leaves room for separate catalogs without loading them or
