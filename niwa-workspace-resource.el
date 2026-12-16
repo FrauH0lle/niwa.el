@@ -35,6 +35,19 @@
     (or (funcall lookup cwd)
         (when-let* ((root (niwa-worktree-repository-root cwd))) (funcall lookup root)))))
 
+(defun niwa-workspace-resource--checkout-unavailable (caller target)
+  "Explain why TARGET cannot be placed in CALLER's Git inventory, or nil."
+  (let* ((here (niwa-session-execution-target caller))
+         (local (niwa-execution-target-incarnation here))
+         (peer (niwa-execution-target-incarnation target)))
+    (cond
+     ((or (niwa-execution-target-incarnation-changed-p here)
+          (niwa-execution-target-incarnation-changed-p target)) "target replacement pending")
+     ((eq here target) nil)
+     ;; An unprobed remote peer is not evidence of a shared checkout.
+     ((or (not local) (not peer)) "target identity unknown")
+     ((not (equal local peer)) "different target"))))
+
 (defun niwa-workspace-resource--isolation (row workspace)
   "Show live checkout isolation for ROW in WORKSPACE or a saved binding."
   (or (plist-get row :isolation)
@@ -54,7 +67,8 @@
          (cwd (if live (niwa-execution-target-native-path
                         (niwa-session-execution-target source) (niwa-session-working-directory source))
                 (plist-get summary :working-directory))))
-    (list :live-directory (and live (niwa-session-working-directory source))
+    (list :live-target (and live (niwa-session-execution-target source))
+          :live-directory (and live (niwa-session-working-directory source))
           :cwd (and (stringp cwd) (not (file-remote-p cwd)) cwd)
           :isolation (cond ((if live (niwa-session-draft source)
                               (niwa-note-draft-directory-name-p cwd)) "draft")
@@ -129,12 +143,16 @@
      (t
       (let* ((row (cl-find (concat "session:" id) rows :key (lambda (r) (plist-get r :address))
                            :test #'equal))
-             (parent (plist-get row :parent)))
+             (parent (plist-get row :parent))
+             (target (plist-get row :live-target))
+             (reason (and target (niwa-workspace-resource--checkout-unavailable session target))))
         (unless row
           (signal 'niwa-resource-unavailable '("Session unavailable; Read sessions:// for visible roots")))
-        (format "%s\nobserved %s\ncwd: %s\nisolation: %s\npreset: %s\nmodel: %s\neffort: %s%s"
-                (niwa-workspace-resource--row row) stamp (or (plist-get row :cwd) "unknown")
-                (niwa-workspace-resource--isolation row (niwa-session-workspace session))
+        (format "%s\nobserved %s\n%scwd: %s\nisolation: %s\npreset: %s\nmodel: %s\neffort: %s%s"
+                (niwa-workspace-resource--row row) stamp (if reason "recorded " "")
+                (or (plist-get row :cwd) "unknown")
+                (if reason (format "unknown (%s)" reason)
+                  (niwa-workspace-resource--isolation row (niwa-session-workspace session)))
                 (or (plist-get row :preset) "unknown")
                 (or (plist-get row :model) "unknown") (or (plist-get row :effort) "default")
                 (if (and parent (seq-some (lambda (r) (equal (plist-get r :address)
@@ -150,7 +168,9 @@
     (unless entries
       (signal 'niwa-resource-unavailable '("Git worktree listing unavailable for this workspace")))
     (dolist (session (niwa-tool-ui--workspace-roots workspace))
-      (when (or (not allowed) (member (niwa-session-session-id session) allowed))
+      (when (and (or (not allowed) (member (niwa-session-session-id session) allowed))
+                 (not (niwa-workspace-resource--checkout-unavailable
+                       caller (niwa-session-execution-target session))))
         (when-let* ((entry (niwa-workspace-resource--checkout (niwa-session-working-directory session) entries))
                     (path (plist-get entry :path)))
           (push (niwa-workspace-resource--link (niwa-session-session-id session)) (gethash path roots)))))

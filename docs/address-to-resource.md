@@ -47,6 +47,10 @@ resource URI.
 Read `workspace://` for the caller's project root and execution target.
 `workspace://worktrees/` shows Git's target-native paths, branches or detached
 HEADs, revisions and visible live roots here. Grep cites lines of this list.
+Roster visibility alone does not establish checkout membership. A peer needs
+a known target incarnation matching the caller's, and neither target may have
+a pending replacement. Otherwise its cwd is recorded only and isolation is
+unknown. Discovery does not probe or accept a replacement to resolve this.
 Use ordinary paths for files. Neither reading nor following a link switches
 checkouts or resumes a session.
 
