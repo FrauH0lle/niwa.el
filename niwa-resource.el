@@ -119,6 +119,9 @@
 (declare-function niwa-note-resource-execute "niwa-note-resource" (operation components session))
 (autoload 'niwa-note-resource-execute "niwa-note-resource")
 
+;; `niwa-resource-info'
+(autoload 'niwa-resource-info-result "niwa-resource-info")
+
 ;; `niwa-pipeline'
 (declare-function niwa-pipeline-handler-resumable "niwa-pipeline" (function))
 (autoload 'niwa-pipeline-handler-resumable "niwa-pipeline")
@@ -183,7 +186,7 @@
 (autoload 'niwa-tool-usage-available-p "niwa-tool-usage")
 
 (defconst niwa-resource-supported-schemes
-  '(work artifact skill agent history memory mcp shared niwa notes)
+  '(work artifact skill agent history memory mcp shared niwa notes info)
   "Closed set of resource address schemes understood by niwa.")
 
 (defconst niwa-resource--unreserved
@@ -957,6 +960,13 @@ Physical resolution is intentionally not performed here."
                    (list :components parts
                          :dynamic-p (or (null (cdr parts))
                                         (string-suffix-p "/" address)))))
+                ('info
+                 (let ((parts (niwa-resource--exact-components tail t)))
+                   (when (or (cddr parts) (and parts (string-search "/" (car parts)))
+                             (and (cdr parts) (string-suffix-p "/" address))
+                             (equal (cadr parts) "*"))
+                     (signal 'niwa-resource-error '("Select an Info manual or node; Read info://")))
+                   (list :components parts :dynamic-p (null (cdr parts)))))
                 ('skill (niwa-resource--parse-skill-tail tail))
                 ('history
                  (let ((parts (niwa-resource--parse-components tail)))
@@ -1613,6 +1623,7 @@ the union index read, which already tolerates missing roots."
                    :empty-result "No persisted tool results found under artifact://."))
          (signal 'niwa-resource-unavailable
                  (list "Internal resource error: artifact file reached discovery execution"))))
+      ('info (niwa-resource-info-result data))
       ('niwa
        (pcase (car components)
          ("quotas" (list :quota (cadr components)))
@@ -1923,6 +1934,8 @@ errors before any content or handler is reached."
                        :read-only-p (not (eq operation 'apply-patch))))
            physical root logical-p)
       (unless (or (eq operation 'read)
+                  (and (eq scheme 'info)
+                       (eq operation (if (cdr components) 'grep 'glob)))
                   (and (eq operation 'grep) (eq scheme 'shared))
                   (and (memq operation '(glob grep))
                        (or (memq scheme '(work artifact skill memory niwa notes))
@@ -2059,6 +2072,8 @@ errors before any content or handler is reached."
                     physical (niwa-resource--safe-path
                               root (cdr components))
                     data (plist-put data :memory-root memory-root))))))
+       ((eq scheme 'info)
+        (setq logical-p t))
        ((eq scheme 'notes)
         (setq logical-p t))
        ((eq scheme 'mcp)

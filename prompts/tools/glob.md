@@ -9,7 +9,8 @@ Use Grep for file contents and Read for a known file.
 - Supported resources: `work://`, `artifact://`, a selected `skill://` package, `memory://journal/`,
   `memory://root` or a memory descendant, `history://saved` or its descendants,
   `notes://` or a returned note address, and `niwa://docs/` or its descendants.
-  At `mcp://` or a selected MCP server, match whole names with `*`, `?`
+  At `info://`, `info://MANUAL`, `mcp://` or a selected MCP server,
+  match whole names with `*`, `?`
   or bracket classes, ignoring case. Live history and agent addresses do not support Glob.
   Bare `skill://` is a Read-only discovery root.
 - Results are newline-separated paths or resource addresses, with unspecified

@@ -2502,7 +2502,8 @@ Markdown rendering adds small view-only affordances:
   artifacts cockpit; `agent://root/PATH` and `history://root/PATH` open that
   agent's transcript; `work://` and `memory://` files open for editing; and
   `artifact://` and `skill://` files open read-only. `niwa://` discovery,
-  `niwa://docs/` directories and packaged Markdown open in a read-only preview
+  `niwa://docs/` directories, packaged Markdown and `info://` listings and
+  nodes open in a read-only preview
   without selecting its window. Grep citations open at the matching line.
   `notes://UUID.md` links and rendered `@note:N` mentions jump to the note
   in its source buffer. Other listings with no backing file report that

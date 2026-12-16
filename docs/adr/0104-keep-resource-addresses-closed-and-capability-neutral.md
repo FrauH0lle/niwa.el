@@ -5,7 +5,7 @@ Status: accepted
 ## Current decision
 
 Niwa exposes one closed resolver for `work://`, `artifact://`, `skill://`,
-`agent://`, `history://`, `memory://`, `mcp://`, `shared://`, `notes://`, and
+`agent://`, `history://`, `memory://`, `mcp://`, `shared://`, `notes://`, `info://`, and
 `niwa://`. An address
 serializes a canonical locator; it grants no authority. Preparation validates
 an opaque attempt and logical authority facts before permission. Authorized
@@ -134,6 +134,13 @@ substitute for checking a settled operation's result.
 ## Decision history
 
 All revisions below refine ADR 0104's closed resolver decision.
+
+- **Installed Info navigation (2026-12-16).** `info://` identifies local
+  manuals and exact nodes, not arbitrary paths opened by the Info reader.
+  Name discovery stays separate from content search: Grep operates only on
+  one selected node, using the same undisplayed text as Read. This preserves
+  the user's editor position and leaves semantic symbol inspection separate.
+  `EmacsManual` remains available; no existing stored locator changes.
 
 - **Explicit subscription quotas (2026-12-16).** Account usage requires network
   or adapter activity, unlike installed documentation. Reuse the authority,

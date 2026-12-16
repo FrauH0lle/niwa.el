@@ -554,6 +554,7 @@ present."
          (memory (plist-get metadata :memory-roots))
          (lines nil))
     (push "- `niwa://` - packaged Niwa documentation and tool manuals." lines)
+    (push "- `info://` - installed Info manuals and their nodes." lines)
     (when session
       (push (concat "- `work://` - working files; `work://plans/` is "
                     "session-owned, `work://shared/` carries notes and "

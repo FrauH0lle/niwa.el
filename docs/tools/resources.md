@@ -12,6 +12,9 @@ the base prompt's tool-orchestration section.
   When authorized, Read `niwa://quotas/BACKEND` for fresh account-wide quotas
   (encode the name as one component). Read `niwa://quotas/` only to query all
   supported backends. A failure on one does not hide the rest.
+- `info://` - Read or Glob for installed Info manuals, then for node names
+  within a manual. Read or Grep an exact node such as `info://elisp/Lists`
+  without moving editor focus. Use `EmacsDescribe` for symbol queries.
 - `work://` - working files; use Read, Glob, Grep, and ApplyPatch.
   `work://plans/` is session-owned. `work://shared/` shares working notes and
   handoffs between the main agent, subagents, and later sessions in the same

@@ -35,12 +35,13 @@ resource URI.
 | Niwa catalogs | `niwa://` | yes | no | no | no |
 | Packaged documentation | `niwa://docs/`, `niwa://docs/RELATIVE-PATH` | yes | yes | yes | no |
 | Subscription quotas | `niwa://quotas/`, `niwa://quotas/BACKEND` | yes | no | no | no |
+| Installed Info manuals | `info://`, `info://MANUAL[/NODE]` | yes | manual and node names | selected node | no |
 
 ## Prompt availability
 
 The main and built-in agent prompts render a compact request-time roster.
-`niwa://` is always advertised because packaged documentation needs no
-session. A valid request session advertises `work://` and `artifact://` as
+`niwa://` and `info://` are always advertised because installed documentation
+needs no session. A valid request session advertises `work://` and `artifact://` as
 normal session capabilities: local state is materialized on its first write,
 and artifact output may arise during the request, so neither family requires
 an existing save path. The remaining families are advertised only when the
@@ -60,7 +61,7 @@ current resource metadata has a usable surface:
 - `shared://` requires at least one shared whiteboard or document in the
   workspace.
 
-With no valid request session, the roster still contains `niwa://` but no
+With no valid request session, the roster still contains `niwa://` and `info://` but no
 session-owned families. The roster reports request-time availability metadata; it does not itself
 replace resolver validation or change the operation matrix or lifecycle rules.
 
@@ -143,6 +144,9 @@ The address forms have these identity rules:
 - `niwa://docs/RELATIVE-PATH` names a packaged Markdown document under the
   installed `docs/` root. Directory addresses end in `/`. Percent-encode
   literal wildcard characters in names; pass patterns to Glob, not in addresses.
+- `info://MANUAL/NODE` identifies one node by its exact name in an installed
+  local manual. Encode each name separately, including any `/` in the node
+  name. Neither an arbitrary Info file path nor the whole-file `*` is a node.
 - `notes://UUID.md` names a note by its lowercase UUID in the session's
   workspace, not by its display number or a source-file path. It is a
   workspace-relative locator; bare `notes://` is dynamic discovery. There
@@ -589,6 +593,21 @@ Read exposes MCP text content. A successful response without content is
 distinguished from a response containing no usable text, and both notices name
 the requested address. Failures also name that address and preserve the server
 or provider reason.
+
+### `info://`
+
+Read `info://` for manual addresses and `info://elisp` for node addresses.
+Glob matches decoded names at either level, case-insensitively with `*`, `?`
+and character sets. A slash inside a node name is not a directory boundary.
+Discovery uses installed filenames, node tags or, in tagless manuals, headers.
+It does not search the text of linked nodes. Completion offers installed names
+and already known Info completions without opening manuals.
+
+Read or Grep `info://elisp/Lists` for the node text. A Grep line number is
+a Read offset within that node. Both use an undisplayed temporary buffer;
+only an explicit click opens a preview. Lookup rechecks the local installation
+on each call. If a node disappears, Read the manual address for current names.
+For a symbol's documentation or source use `EmacsDescribe` instead.
 
 ### `niwa://`
 

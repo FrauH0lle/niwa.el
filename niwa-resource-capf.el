@@ -22,6 +22,9 @@
 ;; `niwa-resource'
 (defvar niwa-resource-supported-schemes)
 
+;; `niwa-resource-info'
+(autoload 'niwa-resource-info-completions "niwa-resource-info")
+
 ;; `niwa-skills-core'
 (declare-function niwa-skill-description "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-name "niwa-skills-core" (skill) t)
@@ -429,6 +432,8 @@ History candidates include saved workspace, root and retained conversations."
           (when (string-prefix-p token address)
             (push (cons address (format " [%s] resource" scheme)) entries))))
       (niwa-resource-capf--result start end (nreverse entries)))
+     ((string-prefix-p "info://" token)
+      (niwa-resource-capf--result start end (niwa-resource-info-completions token)))
      ((string-match
        "\\`\\(work\\|artifact\\|skill\\|agent\\|history\\|memory\\|mcp\\|shared\\|niwa\\)://\\(.*\\)\\'"
        token)

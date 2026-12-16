@@ -255,8 +255,8 @@ Both sources consulted here are already in memory."
   "Text properties that make rendered text act like a link.")
 
 (defconst niwa-view--resource-address-regexp
-  (concat "\\(?:\\(?:work\\|artifact\\|skill\\|memory\\|niwa\\|agent\\|history\\|shared\\|notes\\)"
-          "://[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]\\|niwa://\\)")
+  (concat "\\(?:\\(?:work\\|artifact\\|skill\\|memory\\|niwa\\|info\\|agent\\|history\\|shared\\|notes\\)"
+          "://[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]\\|\\(?:niwa\\|info\\)://\\)")
   "Regexp matching a resource address the view can open.
 Trailing sentence punctuation is not part of the address.")
 
@@ -337,7 +337,8 @@ Resolution waits for the click, so a redraw does no note lookup."
   "Show installed ADDRESS or a Grep citation without visiting a backing file."
   (let ((scope (niwa-diagnostic-scope (current-buffer)))
         (line 1))
-    (when (string-match "\\`\\(niwa://docs/[^:]+\\.md\\):\\([1-9][0-9]*\\)\\(?::\\|\\'\\)" address)
+    (when (string-match (concat "\\`\\(niwa://docs/[^:]+\\.md\\|info://[^:/]+/[^:]+\\)"
+                                ":\\([1-9][0-9]*\\)\\(?::\\|\\'\\)") address)
       (setq line (string-to-number (match-string 2 address))
             address (match-string 1 address)))
     (condition-case err
@@ -361,7 +362,8 @@ Resolution waits for the click, so a redraw does no note lookup."
   "Open BUTTON's URL with `browse-url', or its resource address."
   (when-let* ((url (button-get button 'niwa-view-url)))
     (cond
-     ((or (member url '("niwa://" "niwa://docs")) (string-prefix-p "niwa://docs/" url))
+     ((or (member url '("niwa://" "niwa://docs")) (string-prefix-p "niwa://docs/" url)
+          (string-prefix-p "info://" url))
       (niwa-view--display-catalog url))
      ((string-match-p (concat "\\`" niwa-view--resource-address-regexp) url)
       (niwa-view--visit-resource url))

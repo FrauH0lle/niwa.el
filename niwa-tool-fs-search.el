@@ -779,14 +779,17 @@ results rewritten in the authored resource domain."
      (cond
       ((and (listp path) (plist-member path :history-workspace))
        (niwa-history-search-start callback args path))
-      ((and (listp path) (eq (plist-get path :scheme) 'mcp)
+      ((and (listp path) (memq (plist-get path :scheme) '(mcp info))
             (eq operation #'niwa-tool-fs-search-glob))
-       (funcall callback (list :result (niwa-tool-fs-search--glob-names
-                                        (plist-get args :pattern) (plist-get path :result)))))
+       (let ((pattern (plist-get args :pattern)))
+         (when (eq (plist-get path :scheme) 'info)
+           (setq pattern (string-remove-prefix "**/" pattern)))
+         (funcall callback (list :result (niwa-tool-fs-search--glob-names
+                                          pattern (plist-get path :result))))))
       ((and (listp path) (plist-member path :resource-search-documents))
-       (when (and (eq (plist-get path :scheme) 'mcp)
+       (when (and (memq (plist-get path :scheme) '(mcp info))
                   (or (niwa-tool-string-arg args :glob) (niwa-tool-string-arg args :type)))
-         (error "MCP catalogs have no file filters; use Glob for names"))
+         (error "MCP catalogs and Info nodes have no file filters; use Glob for names"))
        (list :cancel (niwa-tool-fs-search--documents callback args path operation)))
       ((and (listp path) (plist-member path :shared-view))
        (niwa-tool-fs-search--shared callback args path operation))

@@ -328,6 +328,7 @@
                    :working-directory root-dir))
          (roster (niwa-system--resource-roster context)))
     (should (string-match-p "niwa://" roster))
+    (should (string-search "`info://`" roster))
     (should-not (string-match-p "niwa://docs" roster))
     (should (string-match-p "packaged Niwa documentation" roster))
     (should-not (string-match-p "niwa://tools/" roster)))

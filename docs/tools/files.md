@@ -30,6 +30,8 @@ are not filesystem paths.
 | `niwa://docs/` and descendants | Yes | Yes | Yes | Installed Markdown documentation |
 | `niwa://quotas/` or `niwa://quotas/BACKEND` | Yes | No | No | Fetch fresh subscription quotas for all supported backends or one encoded name |
 | `mcp://` and selected server | Yes | Names | Catalog | Known status, then advertised resources; exact resources are Read-only |
+| `info://` and `info://MANUAL` | Yes | Names | No | Installed local manuals and node listings |
+| `info://MANUAL/NODE` | Yes | No | Yes | One exact Info node |
 
 Read `niwa://docs/` for the index and immediate entries, or Glob `**/*.md`
 there to list manuals recursively. Packaged manuals do not grant tool access.
