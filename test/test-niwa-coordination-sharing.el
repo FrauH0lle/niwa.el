@@ -34,11 +34,12 @@
 (defun niwa-coordination-sharing-test--share (chat &optional room-id)
   "Register a live room for CHAT with a view, a full and an owner guest.
 ROOM-ID defaults to \"room-A\"."
-  (let ((guests (make-hash-table :test #'eql))
-        (room (list :room-id (or room-id "room-A") :data-buffer chat
-                    :session (buffer-local-value 'niwa--session chat)
-                    :transport 'transport
-                    :ui-requests (make-hash-table :test #'eql))))
+  (let* ((guests (make-hash-table :test #'eql))
+         (session (buffer-local-value 'niwa--session chat))
+         (room (list :room-id (or room-id "room-A") :data-buffer chat
+                     :session session :session-label (niwa-collaboration--session-label session chat)
+                     :transport 'transport
+                     :ui-requests (make-hash-table :test #'eql))))
     (puthash 1 (list :name "Viewer" :ready t :guest-id "g-view") guests)
     (puthash 2 (list :name "Writer" :writable t :ready t :guest-id "g-full") guests)
     (puthash 3 (list :name "Owner" :writable t :owner t :ready t :guest-id "g-owner")
@@ -63,11 +64,19 @@ ROOM-ID defaults to \"room-A\"."
   "Return the attribution of CHAT's running turn."
   (buffer-local-value 'niwa-view--turn-guest-attribution chat))
 
+(defmacro niwa-coordination-sharing-test--await-query (failure condition)
+  "Await CONDITION or report FAILURE, expecting one deferred prompt send."
+  (declare (indent 1))
+  `(let (progress)
+     (niwa-test--with-captured-messages progress
+       (niwa-test--await 8 ,failure ,condition))
+     (should (equal progress "Querying co-test...\n"))))
+
 (niwa-deftest niwa-coordination-sharing/a-full-guest-prompt-keeps-role-and-room ()
   (niwa-coordination-sharing-test--with-room
     (niwa-collaboration--handle-prompt
      room 2 (list :t "prompt" :text "Test this revision and report back."))
-    (niwa-test--await 8 "The guest's turn never started" (= 1 (length payloads)))
+    (niwa-coordination-sharing-test--await-query "The guest's turn never started" (= 1 (length payloads)))
     (let ((attribution (niwa-coordination-sharing-test--turn-attribution chat)))
       (should (eq 'guest-prompt (plist-get attribution :type)))
       (should (equal "Writer" (plist-get attribution :name)))
@@ -86,7 +95,7 @@ ROOM-ID defaults to \"room-A\"."
   "Queue a full guest's request through ROOM and wait for its turn in CHAT."
   (niwa-collaboration--handle-prompt
    room 2 (list :t "prompt" :text "Test this revision and report back."))
-  (niwa-test--await 8 "The guest's turn never started"
+  (niwa-coordination-sharing-test--await-query "The guest's turn never started"
     (cl-some (lambda (p) (string-match-p "Test this revision and report back"
                                          p))
              niwa-coordination-test--payloads))
@@ -132,7 +141,7 @@ TOKEN is the room's write token; return the guest it admits."
       (setq room (plist-put room :write-token token))
       ;; The owner's turn is running: the transport holds its answer back.
       (niwa-collaboration--handle-prompt room 3 (list :t "prompt" :text "Owner is busy."))
-      (niwa-test--await 8 "The owner's turn never started" (= 1 (length payloads)))
+      (niwa-coordination-sharing-test--await-query "The owner's turn never started" (= 1 (length payloads)))
       (should (string-search "Owner is busy." (car payloads)))
       ;; A full-link holder admitted by the real matcher queues behind it ...
       (let ((guest (niwa-coordination-sharing-test--hello room 7 "Reviewer" token)))
@@ -148,7 +157,7 @@ TOKEN is the room's write token; return the guest it admits."
       (should-not (gethash 7 (plist-get room :guests)))
       ;; The owner's turn settles; the queued prompt then runs as the collaborator.
       (niwa-coordination-test--finish-turn chat)
-      (niwa-test--await 8 "The queued prompt never ran"
+      (niwa-coordination-sharing-test--await-query "The queued prompt never ran"
         (= 2 (length payloads)))
       (should (string-search "Test this revision and report back." (car payloads)))
       (niwa-test--await 5 "The queued turn never became current"
@@ -209,7 +218,7 @@ TOKEN is the room's write token; return the guest it admits."
     (should (= 0 (length payloads)))
     ;; An owner-link prompt is owner provenance, authenticated by its tier.
     (niwa-collaboration--handle-prompt room 3 (list :t "prompt" :text "Run the tests."))
-    (niwa-test--await 8 "The owner's turn never started" (= 1 (length payloads)))
+    (niwa-coordination-sharing-test--await-query "The owner's turn never started" (= 1 (length payloads)))
     (let ((session (buffer-local-value 'niwa--session chat)))
       (should (eq 'owner (niwa-coordination-turn-kind session)))
       (should-not (niwa-coordination-delegate-denial session)))))
@@ -378,7 +387,10 @@ TOKEN is the room's write token; return the guest it admits."
         (should-not settled)
         (niwa-collaboration--send-ui-requests room 3)
         (should (cl-some (lambda (e) (equal "ui-request" (plist-get (cdr e) :t))) sent))
-        (niwa-collaboration--handle-ui-response room 3 (list :reqId 41 :option 0))
+        (let (notice)
+          (niwa-test--with-captured-messages notice
+            (niwa-collaboration--handle-ui-response room 3 (list :reqId 41 :option 0)))
+          (should (equal notice "niwa: interaction answered by guest Owner\n")))
         (should (eq 'approved settled))))))
 
 (niwa-deftest niwa-coordination-sharing/stopping-the-share-revokes-through-the-real-handler ()
@@ -386,14 +398,17 @@ TOKEN is the room's write token; return the guest it admits."
     (niwa-coordination-sharing-test--guest-turn room chat 1)
     (should-not (niwa-coordination-delegate-denial
                  (buffer-local-value 'niwa--session chat)))
-    (niwa-collaboration-stop-session chat)
+    (let ((id (niwa-session-session-id (buffer-local-value 'niwa--session chat))) stopped)
+      (niwa-test--with-captured-messages stopped
+        (should (niwa-collaboration-stop-session chat)))
+      (should (equal stopped (format "niwa: collaboration stopped for %s\n" id))))
     (should-not (niwa-collaboration--room-for-buffer chat))))
 
 (niwa-deftest niwa-coordination-sharing/a-view-guest-receives-the-earlier-chat-through-the-snapshot ()
   (niwa-coordination-sharing-test--with-room
     (push "Earlier answer." niwa-coordination-test--answers)
     (niwa-collaboration--handle-prompt room 3 (list :t "prompt" :text "Earlier question."))
-    (niwa-test--await 8 "The earlier turn never settled"
+    (niwa-coordination-sharing-test--await-query "The earlier turn never settled"
       (and (cl-some (lambda (p) (string-match-p "Earlier question" p)) payloads)
            (not (buffer-local-value 'niwa--current-request chat))))
     (niwa-test--await 8 "The earlier answer was never published"
