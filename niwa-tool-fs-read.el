@@ -82,6 +82,9 @@ hands its errors here.")
 (defvar niwa-tool-fs-read--cleanups nil
   "Cell whose car lists cleanups the current Read runs when it settles.")
 
+(defvar niwa-tool-fs-read--cancellers nil
+  "Optional cell collecting helper cancellers across media continuations.")
+
 (defvar niwa-tool-fs-read--synchronous nil
   "Non-nil while a mention needs helper continuations to run inline.")
 
@@ -89,6 +92,7 @@ hands its errors here.")
   '(niwa-tool-fs-read--fail
     niwa-tool-fs-read--synchronous
     niwa-tool-fs-read--cleanups
+    niwa-tool-fs-read--cancellers
     niwa-tool-fs-read--resource-address
     niwa-tool-fs-read--local-media-copy
     niwa-tool-fs-read--scratch-directory
@@ -152,19 +156,23 @@ could not run, and any error K raises, settle the Read as an error."
         (funcall k (plist-get result :exit-code) (plist-get result :output)))
     (let ((values (mapcar (lambda (symbol) (and (boundp symbol) (symbol-value symbol)))
                           niwa-tool-fs-read--continuation-variables)))
-      (niwa-start-helper-capturing-output
-       (niwa-pipeline-handler-resumable
-        (lambda (exit-code output error)
-          (cl-progv niwa-tool-fs-read--continuation-variables values
-            (condition-case err
-                (if error
-                    (signal (car error) (cdr error))
-                  (funcall k exit-code output))
-              (error
-               (if niwa-tool-fs-read--fail
-                   (funcall niwa-tool-fs-read--fail err)
-                 (signal (car err) (cdr err))))))))
-       name command read-paths writable-roots))))
+      (let ((cancel
+             (niwa-start-helper-capturing-output
+              (niwa-pipeline-handler-resumable
+               (lambda (exit-code output error)
+                 (cl-progv niwa-tool-fs-read--continuation-variables values
+                   (condition-case err
+                       (if error
+                           (signal (car error) (cdr error))
+                         (funcall k exit-code output))
+                     (error
+                      (if niwa-tool-fs-read--fail
+                          (funcall niwa-tool-fs-read--fail err)
+                        (signal (car err) (cdr err))))))))
+              name command read-paths writable-roots)))
+        (when (and cancel niwa-tool-fs-read--cancellers)
+          (push cancel (car niwa-tool-fs-read--cancellers)))
+        cancel))))
 
 (defun niwa-tool-fs-read--visible-path (path)
   "Return PATH in the current Read operation's visible domain."
@@ -945,10 +953,11 @@ returns at most 2000 characters, followed by an exact retry when truncated."
             (forward-char 2000)
             (delete-region (point) line-end)
             (let ((print-escape-newlines t))
-              (insert (format " [... Read(file_path=%S, offset=%d, limit=1, char_offset=%d) to continue this line]"
-                              path line-num
-                              (+ 2000 (if (= line-num start-line)
-                                          (or char-offset 0) 0))))))))
+              (insert (if (eq path :submission) " [line truncated in submission]"
+                        (format " [... Read(file_path=%S, offset=%d, limit=1, char_offset=%d) to continue this line]"
+                                path line-num
+                                (+ 2000 (if (= line-num start-line)
+                                            (or char-offset 0) 0)))))))))
       (insert (format (format "%%%dd\t" width) line-num))
       (forward-line 1)
       (setq line-num (1+ line-num)))))
@@ -998,7 +1007,7 @@ number.  LINE-TRUNCATED-NEXT is the next line when an upstream line cap
 already truncated the buffer, or nil.  CHAR-OFFSET selects the first line's
 character page.  Return the model-visible string."
   (niwa-tool-fs-read--add-line-numbers
-   start-line (niwa-tool-fs-read--visible-path path) char-offset)
+   start-line (if (eq path :submission) path (niwa-tool-fs-read--visible-path path)) char-offset)
   (let (char-truncated-next)
     (when (> (buffer-size) niwa-tool-fs-read--max-output-chars)
       (goto-char (+ (point-min) niwa-tool-fs-read--max-output-chars))
@@ -1010,7 +1019,8 @@ character page.  Return the model-visible string."
     (let ((next (or char-truncated-next line-truncated-next))
           (content (buffer-substring-no-properties (point-min) (point-max))))
       (if next
-          (concat content (niwa-tool-fs-read--continuation-hint path next))
+          (concat content (if (eq path :submission) "\n\n[Submission truncated.]"
+                            (niwa-tool-fs-read--continuation-hint path next)))
         content))))
 
 (defun niwa-tool-fs-read--list-directory-command (path)
@@ -1072,6 +1082,7 @@ Synchronous, for mention expansion; the Read tool waits asynchronously."
 Apply Read-tool safety validation before reading.
 
 DISPLAY-PATH, when non-nil, is used in model-facing continuation text.
+For `:submission' mark truncation without offering access to unsent text.
 CHAR-OFFSET skips characters within the first selected line.
 
 Validate readability, reject directories, binary files, and blocking
@@ -1100,8 +1111,8 @@ wrap in `condition-case'."
     (let ((start-line (max 1 (or offset 1)))
           (num-lines (or limit niwa-tool-fs-read--default-limit))
           ;; The caller's buffer-local session is absent in temporary buffers.
-          (visible-path (niwa-tool-fs-read--visible-path
-                         (or display-path path))))
+          (visible-path (if (eq display-path :submission) display-path
+                          (niwa-tool-fs-read--visible-path (or display-path path)))))
       (if (and (not offset) (not limit))
           (let ((file-size (file-attribute-size (file-attributes path))))
             (when (> file-size (* 512 1024))
@@ -1506,6 +1517,24 @@ content, not a read failure.\n</system-reminder>"
              address start-line
              (and line-truncated-p (+ start-line num-lines))
              (plist-get args :char_offset))))))))
+
+(defun niwa-tool-fs-read-attachment (snapshot args address deliver)
+  "Read verified media SNAPSHOT with ordinary ARGS at ADDRESS and DELIVER it."
+  (let* ((niwa-tool-fs-read--resource-address address)
+         (helpers (list nil))
+         (niwa-tool-fs-read--cancellers helpers))
+    (niwa-tool-fs-read--run
+     (lambda (k)
+       (let ((file (make-temp-file "niwa-attachment-" nil (plist-get snapshot :suffix))))
+         (push (lambda () (delete-file file)) (car niwa-tool-fs-read--cleanups))
+         (let ((coding-system-for-write 'no-conversion))
+           (write-region (plist-get snapshot :bytes) nil file nil 'silent))
+         (niwa-tool-fs-read--file (plist-put (copy-sequence args) :file_path file) k)))
+     (lambda (result)
+       (let ((value (niwa-tool-fs-handler-result result)))
+         (plist-put value :result (concat (plist-get snapshot :header) (plist-get value :result)))
+         (funcall deliver value))))
+    (lambda () (mapc #'funcall (car helpers)))))
 
 (defun niwa-tool-fs-read--shared (args descriptor address k)
   "Read the shared item view DESCRIPTOR names at ADDRESS, then call K.

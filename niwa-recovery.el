@@ -18,6 +18,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'niwa-mention-bindings)
 (require 'niwa-structs)
 (require 'subr-x)
 
@@ -167,7 +168,7 @@ can name local paths or providers; other readers see their category instead."
   '(:id :category :input :guest-name :guest-id :guest-paths :guest-invoke
     :guest-skills :guest-role :shared-question :inert-skills
     :dropped-file-grants :queued-at-time :queued-at-turn :queued-at-goal-id
-    :state :request-id)
+    :state :request-id :submissions)
   "Durable input fields, excluding live grants, preparations and callbacks.
 The role alone keeps restored browser input held without a room grant.")
 
@@ -175,13 +176,36 @@ The role alone keeps restored browser input held without a room grant.")
   "Return SESSION's unsubmitted inputs without live preparation state.
 STEERING selects undelivered steering, always restored for explicit review."
   (mapcar (lambda (entry)
-            (cl-loop for key in niwa-recovery--input-keys
-                     when (plist-member entry key)
-                     append (list key (if (eq key :input)
-                                          (substring-no-properties (plist-get entry key))
-                                        (copy-tree (plist-get entry key))))))
+            (let* ((input (plist-get entry :input))
+                   (ranges (cl-loop for range in (niwa-mention-bindings-ranges input)
+                                    when (plist-get (plist-get range :binding) :submission)
+                                    collect range)))
+              (append (when ranges (list :submissions ranges))
+                      (cl-loop for key in niwa-recovery--input-keys
+                               when (and (not (eq key :submissions)) (plist-member entry key))
+                               append (list key (if (eq key :input) (substring-no-properties input)
+                                                  (copy-tree (plist-get entry key))))))))
           (if steering (niwa-session-pending-steering session)
             (niwa-session-pending-follow-ups session))))
+
+(defun niwa-recovery-restore-input (entry)
+  "Restore only exact submitted tokens on a fresh copy of retained ENTRY."
+  (let* ((copy (copy-tree entry))
+         (text (substring-no-properties (plist-get entry :input)))
+         (last 0))
+    (dolist (range (plist-get entry :submissions))
+      (let ((start (plist-get range :start)) (end (plist-get range :end))
+            (binding (plist-get range :binding)))
+        (unless (and (natnump start) (natnump end) (<= last start) (< start end) (<= end (length text))
+                     (eq 'file (plist-get binding :kind)) (plist-get binding :submission)
+                     (equal (plist-get binding :path)
+                            (niwa-mention-bindings-file-token-path (substring text (+ start 6) end))))
+          (error "Invalid retained attachment binding"))
+        (niwa-mention-bindings-set start end binding text)
+        (setq last end)))
+    (unless (niwa-mention-bindings-valid-p text) (error "Invalid retained submission"))
+    (cl-remf copy :submissions)
+    (plist-put copy :input text)))
 
 (defun niwa-recovery-save (session)
   "Schedule a coalesced sidecar-only save of SESSION's recovery and input state.

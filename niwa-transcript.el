@@ -268,7 +268,7 @@ beginning of the buffer."
             (setf (nth 0 state) pos
                   (nth 1 state) tool-depth
                   (nth 2 state) summary-depth))
-          (goto-char pos)
+          (goto-char (or (niwa-transcript-audit-steering-end pos) pos))
           (catch 'found
             (while (< (point) next)
               (let* ((line-start (point))
@@ -2420,7 +2420,7 @@ assistant turn."
            (or (string-match-p (rx bos "workspace://" (or "requests" "connections" "inbox" "outbox") (or "/" eos))
                                target)
                (string-prefix-p "artifact://" target t)
-               (string-match-p "\\`sessions://[^/]+/executions/output\\(?:/\\|\\'\\)" target)
+               (string-match-p "\\`sessions://[^/]+/\\(?:executions/output\\|attachments\\)\\(?:/\\|\\'\\)" target)
                (and (not (equal name "Glob"))
                     (or (string-prefix-p "history://" target t)
                         (string-match-p "\\`\\(?:sessions://[^/]+/\\|workspace://\\)history\\(?:/\\|\\'\\)"

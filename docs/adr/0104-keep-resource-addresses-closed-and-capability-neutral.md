@@ -42,6 +42,13 @@ metadata use that destination only for verified ranges. Standalone messages
 and live-only hits still cite the root. Project permitted output links from
 owned call metadata before stripping it, never by interpreting transcript prose.
 
+`sessions://SID/attachments/ID` is private to the submitting root. Use an
+opaque ID and the verified exchange, not a display name, message ordinal
+or project path. A path can change after admission and an identical image
+can already exist in another message. Check the actual dispatch and verify
+the retained bytes again before recovery. This preserves existing cleanup
+without archiving ordinary file mentions or creating a second media store.
+
 `workspace://notes/` projects the session workspace's marked code through Read,
 Glob and Grep. UUID addresses retain identity while discovery and each document
 show the display number used by `@note:N`. The family is read-only, includes

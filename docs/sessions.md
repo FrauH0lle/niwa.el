@@ -2651,6 +2651,23 @@ use `sessions://SID/history/turns/ID` for this proof. A fork's metadata links
 to the parent's exchange by the recorded fork point, not the display number.
 Neither a copied prefix nor a link transfers access to a private tool result.
 
+Submitted files use the same committed exchange boundary. Pending input
+retains the exact bound token ranges and submission digests, not delivery
+proof. After dispatch, the prompt index can carry an opaque attachment ID,
+owner and exchange IDs, encoded media basename and display name, kind,
+type, byte count and digests. No second media store is created. Existing
+[workspace cleanup](architecture.md) still applies. The standalone 0.9 to
+0.10 migration preserves queued file references but cannot establish past
+delivery from a filename or transcript.
+
+The evidence is the outbound message, not a claim about what the model saw.
+gptel checks the admitted message on a successful response; Claude Code
+checks the submitted ACP content after its SDK echo matches the text and
+image count. The SDK can still re-encode images. Text recovery verifies both
+the source and the bounded, formatted excerpt. A PDF sent only as converted
+pages is identified as such; those temporary pages are not retained, and
+the source PDF is not returned in their place.
+
 Delivered reminders and completed tool-response fragments also persist as
 trusted transcript records. The [history adapter](tools.md#retained-provider-history)
 preserves reminder message boundaries and exact tool-call grouping across

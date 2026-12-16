@@ -32,6 +32,7 @@
 (declare-function niwa-mentions-file-token "niwa-mentions" (path))
 (autoload 'niwa-mentions-file-paths-in-text "niwa-mentions")
 (autoload 'niwa-mentions-file-token "niwa-mentions")
+(autoload 'niwa-attachment-intent "niwa-attachment")
 
 ;; `niwa-resource'
 (declare-function niwa-resource-normalize-file-path
@@ -133,8 +134,8 @@ handler whose command exists is used by `niwa-view-yank-dwim'."
   :type '(repeat (alist :key-type keyword :value-type sexp))
   :group 'niwa)
 
-(defun niwa-view--insert-dropped-file-mentions (paths)
-  "Insert @file mentions for dropped PATHS into the composer."
+(defun niwa-view--insert-dropped-file-mentions (paths &optional paste)
+  "Insert @file mentions for dropped PATHS or a clipboard PASTE."
   (niwa-view--ensure-interactive-chat-view)
   (let ((session (niwa-view--session))
         (composer (niwa-view-composer-buffer))
@@ -148,7 +149,10 @@ handler whose command exists is used by `niwa-view-yank-dwim'."
              (token (niwa-mentions-file-token expanded)))
         (niwa-mention-bindings-set
          0 (length token)
-         (list :kind 'file :token token :path expanded)
+         (append (list :kind 'file :token (copy-sequence token) :path expanded)
+                 (when paste
+                   (list :submission (or (niwa-attachment-intent expanded "clipboard.png" t)
+                                         (user-error "Clipboard image exceeds the media limit")))))
          token)
         (push token tokens)
         (push expanded expanded-paths)))
@@ -300,7 +304,7 @@ ARG is passed through from the interactive prefix."
             ;; Avoid workspace I/O (possibly TRAMP) for a known text clipboard.
             ((not (niwa-view--clipboard-text-only-p)))
             (path (niwa-view--save-clipboard-image t)))
-      (niwa-view--insert-dropped-file-mentions (list path))
+      (niwa-view--insert-dropped-file-mentions (list path) t)
     (yank arg)))
 
 (defun niwa-view--install-dnd ()

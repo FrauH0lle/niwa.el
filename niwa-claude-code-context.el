@@ -23,6 +23,7 @@
 (require 'niwa-reminders)
 (require 'niwa-tool-fs-read)
 (require 'niwa-mentions)
+(require 'niwa-attachment)
 (require 'gptel-context)
 
 ;; `niwa-acp-turn'
@@ -77,6 +78,8 @@ without adding it to another conversation's persistent gptel context."
          (expansion (niwa-mentions-expand-user-input text session fresh model))
          (images (niwa-claude-code-context--images
                   (plist-get expansion :media-contexts) model)))
+    (when-let* ((attachments (plist-get expansion :attachments)))
+      (setf (niwa-engine-info owner) (plist-put (niwa-engine-info owner) :niwa-input-attachments attachments)))
     (dolist (item (plist-get expansion :reminder-items))
       (niwa-reminders-queue-turn-event
        (current-buffer) (cons 'mention (plist-get item :key)) (plist-get item :body)))
@@ -293,18 +296,20 @@ each entry."
     (let* ((info (niwa-engine-info owner))
            (session (niwa-request-session owner))
            (fresh (plist-get info :niwa-native-isolated))
-           texts images transcript reminders commits)
+           texts images transcript reminders commits attachments)
       (dolist (entry entries)
         (let ((expansion (with-current-buffer (plist-get info :buffer)
                            (niwa-tools-steering-expand
                             session entry fresh (plist-get info :model)))))
           (push (plist-get expansion :text) texts)
+          (setq attachments (append attachments (plist-get expansion :attachments)))
           (setq images (append images
                                (niwa-claude-code-context--images
                                 (plist-get expansion :media-contexts)
                                 (plist-get info :model)))
                 transcript (concat transcript
-                                   (or (plist-get entry :transcript-payload) (plist-get entry :input))
+                                   (niwa-transcript-audit-steering
+                                    (or (plist-get entry :transcript-payload) (plist-get entry :input)))
                                    "\n"
                                    (mapconcat #'niwa--format-hook-audit-record
                                               (plist-get entry :hook-audits) "")))
@@ -315,7 +320,7 @@ each entry."
       (dolist (entry entries)
         (niwa-tools--assert-steering-claim session entry))
       (list :text (mapconcat #'identity (nreverse texts) "\n\n")
-            :images images :transcript transcript
+            :images images :attachments attachments :transcript transcript
             :entries (nreverse reminders) :commits (nreverse commits)))))
 
 (defun niwa-claude-code-context-check (owner)
@@ -406,6 +411,7 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
                     (plist-put info :niwa-claude-context-pending
                                (list :context context :messages (nreverse selected) :body body
                                      :steering-text (plist-get steering :text)
+                                     :attachments (plist-get steering :attachments)
                                      :images (plist-get steering :images)
                                      :transcript transcript
                                      :observations (and changed observations)
@@ -529,7 +535,8 @@ The native user-message echo, not submission, confirms delivery."
       (setf (niwa-engine-info owner)
             (plist-put
              (plist-put (niwa-engine-info owner) :niwa-claude-input-commit nil)
-             :niwa-claude-input-pending (list :content content :commit commit))))
+             :niwa-claude-input-pending
+             (list :content content :commit commit :attachments (plist-get (niwa-engine-info owner) :niwa-input-attachments)))))
     content))
 
 (defun niwa-claude-code-context-observe (owner notification)
@@ -543,6 +550,7 @@ tool notifications, malformed output and duplicate receipts cannot consume mail.
                 ((niwa-claude-code-context--input-received-p (plist-get pending :content) message)))
       (setf (niwa-engine-info owner)
             (plist-put (niwa-engine-info owner) :niwa-claude-input-pending nil))
+      (niwa-attachment-delivered owner (plist-get pending :attachments) (plist-get pending :content))
       (funcall (plist-get pending :commit)))
     (dolist (key '(:niwa-claude-context-pending :niwa-claude-restoration-pending))
       (let ((pending (plist-get (niwa-engine-info owner) key)))
@@ -578,6 +586,7 @@ tool notifications, malformed output and duplicate receipts cannot consume mail.
                 (setf (niwa-engine-info owner)
                       (plist-put (niwa-engine-info owner) :niwa-claude-observations
                                  (plist-get pending :observations))))
+              (niwa-attachment-delivered owner (plist-get pending :attachments) (plist-get pending :content))
               (dolist (commit (plist-get pending :commits))
                 (funcall commit))
               (when (plist-get pending :context)

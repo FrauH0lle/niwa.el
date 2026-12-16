@@ -23,6 +23,7 @@
 (require 'subr-x)
 (require 'gptel)
 (require 'niwa-agents)
+(require 'niwa-attachment)
 (require 'niwa-engine)
 (require 'niwa-reminders)
 (require 'niwa-structs)
@@ -734,6 +735,11 @@ STATE owns the logical sample; CALLBACK-INFO is gptel's callback context."
           (unwind-protect
               (progn
                 (unless (plist-get callback-info :error)
+                  (when (and response (not (eq response 'abort)) (plist-get info :niwa-attachments))
+                    (when (plist-get state :data)
+                      (niwa-attachment-delivered (plist-get state :request) (plist-get info :niwa-attachments)
+                                                 (plist-get info :data) (plist-get state :data)))
+                    (plist-put info :niwa-attachments nil))
                   (niwa-gptel-retry--restore-status state))
                 (when (and terminal
                            (or (plist-get callback-info :error)

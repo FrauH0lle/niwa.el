@@ -1427,6 +1427,8 @@ Return nil for anything else."
                "txt"))
       (cdr (assoc mime niwa-collaboration--attachment-extensions)))))
 
+(autoload 'niwa-attachment-intent "niwa-attachment")
+
 (defun niwa-collaboration--save-guest-attachments (images)
   "Save valid guest attachments IMAGES under the session media directory.
 IMAGES is the decoded frame list of (:mime STRING :data BASE64) plists;
@@ -1478,7 +1480,14 @@ drops the whole set rather than attaching a partial one."
                                             'silent nil 'excl)
                               (setq path candidate))
                           (file-already-exists nil))))
-                    (push path paths)))
+                    (let* ((image (pop images))
+                           (name (plist-get image :name))
+                           (paste (eq t (plist-get image :paste))))
+                      ;; Board captures have no sender-supplied filename.
+                      (when-let* (name (intent (or (niwa-attachment-intent path name paste (cdr entry))
+                                                   (niwa-attachment-intent path "attachment" paste (cdr entry)))))
+                        (put-text-property 0 1 'niwa-submission intent path))
+                      (push path paths))))
                 (setq complete t)
                 (nreverse paths))
             ;; A set is attached whole or not at all, so a set that failed

@@ -718,6 +718,7 @@ Created at request start, cleared in the termination handler."
   session           ; back-reference to niwa-session
   turn              ; reserved session turn committed at settlement
   exchange-id       ; stable root exchange, shared across retry attempts
+  attachments       ; delivery proofs for this exchange, never media bytes
   fsm               ; owning root gptel FSM, or nil for non-provider requests
   context           ; request-owned workflow context for external engines
   model-policy      ; frozen effective backend/model/effort, independent of selection

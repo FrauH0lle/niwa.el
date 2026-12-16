@@ -19,6 +19,7 @@
 (require 'niwa-tool-registry)
 
 (require 'niwa-structs)
+(require 'niwa-attachment)
 (require 'niwa-utilities)
 (require 'niwa-agents)
 (require 'niwa-agent-control)
@@ -1108,6 +1109,16 @@ SKIP-COMPACTION-GATE avoids repeating a completed automatic compaction gate."
                matching
                (niwa--compact-defer-steering-p fsm)))
          (snapshot (and (not held) (not compaction) matching)))
+    (when-let* ((media (plist-get info :niwa-submitted-media)))
+      (let* ((messages (niwa-attachment-prompts (plist-get info :data)))
+             (slot (1- (length messages)))
+             (prompt (and (>= slot 0) (elt messages slot))))
+        (unless (equal (plist-get prompt :role) "user") (error "Missing submission prompt"))
+        (setf (elt messages slot)
+              (niwa-mentions-wrap-prompt-media prompt media (plist-get info :backend) (plist-get info :model)
+                                               (buffer-local-value 'niwa--current-request buffer)))
+        (niwa-attachment-bind info (plist-get info :niwa-attachments))
+        (plist-put info :niwa-submitted-media nil)))
     (plist-put info :niwa-pending-input-hold (and matching held t))
     (when snapshot
       (let ((backend (plist-get info :backend))
@@ -1154,6 +1165,9 @@ SKIP-COMPACTION-GATE avoids repeating a completed automatic compaction gate."
                   (niwa-tools--assert-steering-claim session entry)
                   (gptel--inject-prompt backend data prompt)
                   (setq delivered t)
+                  (when-let* ((candidates (plist-get expansion :attachments)))
+                    (niwa-attachment-bind info candidates)
+                    (plist-put info :niwa-attachments (append (plist-get info :niwa-attachments) candidates)))
                   ;; Mention reminders ride the reminder injector,
                   ;; which runs later in this same WAIT.
                   (dolist (item (plist-get expansion :reminder-items))
@@ -1161,9 +1175,11 @@ SKIP-COMPACTION-GATE avoids repeating a completed automatic compaction gate."
                      fsm (or (plist-get item :key) 'mention)
                      (plist-get item :body)))
                   (niwa-tools--insert-session-injected-prompt
-                   session fsm entry
-                   (or (plist-get entry :transcript-payload)
-                       (plist-get entry :input)))
+                   session fsm
+                   (plist-put (copy-sequence entry) :transcript-payload
+                              (niwa-transcript-audit-steering
+                               (or (plist-get entry :transcript-payload) (plist-get entry :input))))
+                   (plist-get entry :input))
                   ;; The steering prompt is already in the payload, so
                   ;; the dedup commit may run directly.
                   (niwa-tools-steering-commit session entry expansion)

@@ -131,7 +131,7 @@
       });
     }
 
-    async function addNow(files, current) {
+    async function addNow(files, current, paste) {
       for (const file of files) {
         if (current !== generation) return;
         let mime = attachmentMime(file), extension;
@@ -168,7 +168,7 @@
         }
         const buffer = new Uint8Array(await blob.arrayBuffer());
         if (current !== generation) return;
-        pending.push({mime: type, label, data: base64OfBytes(buffer), bytes: buffer.length,
+        pending.push({mime: type, label, paste, data: base64OfBytes(buffer), bytes: buffer.length,
                       file, share: false, ...(extension ? {extension} : {})});
       }
       render();
@@ -178,10 +178,10 @@
     return Object.freeze({
       // Queue FILES behind earlier additions; the promise settles when
       // they are in the tray.
-      add(files) {
+      add(files, paste = false) {
         const current = generation;
         inFlight += 1;
-        const next = work.then(() => addNow(files, current))
+        const next = work.then(() => addNow(files, current, paste))
           .finally(() => { inFlight -= 1; });
         work = next.catch(() => {});
         return next;
@@ -194,6 +194,8 @@
       // The frame representation of ITEMS.
       frame(items) {
         return items.map(item => ({mime: item.mime, data: item.data,
+                                   name: Array.from(item.label.split(/[\\/]/).pop()).slice(0, 255).join(''),
+                                   ...(item.paste ? {paste: true} : {}),
                                    ...(item.extension ? {extension: item.extension} : {})}));
       },
       remove(items) {
@@ -228,7 +230,7 @@
           .filter(item => item.kind === 'file')
           .map(item => item.getAsFile())
           .filter(Boolean);
-        if (files.length) tray.add(files);
+        if (files.length) tray.add(files, true);
       });
     }
     if (target) {

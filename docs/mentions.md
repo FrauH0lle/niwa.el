@@ -244,7 +244,11 @@ change tool access.
 
 `C-y` in the view composer saves a clipboard image to
 `<workspace-root>/.niwa/state/media/` and inserts an `@file` mention for it.
-The saved image follows the same media attachment path as a dropped file.
+Unlike an ordinary dropped path, the pasted image binds to the bytes just
+saved. Browser uploads use the same check. A missing or changed submission
+produces a notice instead of sending a replacement. gptel places submitted
+media on the current user message, not in the oldest message's ordinary
+context. See [conversation attachments](address-to-resource.md#workspace-discovery).
 If no clipboard image is available,
 `C-y` falls back to normal text yank.
 

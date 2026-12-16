@@ -702,7 +702,11 @@ and private media paths therefore do not become history content."
 
 (defun niwa-agent-conversation-redact-media (text)
   "Hide media placeholder paths in history TEXT, including clipped previews."
-  (replace-regexp-in-string "\\[media: [^];\n]+; MIME [^];\n]+\\(; path [^]\n]*\\)" "" text t t 1))
+  (replace-regexp-in-string
+   (rx "@file:" (or (seq "{" (*? (not (any "\n")))) (* (not (any " \n\t"))))
+       "/.niwa/state/media/" (+ (any alnum ".-")) (? "}"))
+   "[workspace media]"
+   (replace-regexp-in-string "\\[media: [^];\n]+; MIME [^];\n]+\\(; path [^]\n]*\\)" "" text t t 1) t t))
 
 (defun niwa-agent-conversation-project-range (start end session private-start &optional classified output-links)
   "Project START to END for SESSION, allowing private rows only from PRIVATE-START.

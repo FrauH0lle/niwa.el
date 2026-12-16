@@ -574,7 +574,10 @@ present."
     (when (seq-some (lambda (entry) (plist-get entry :history-p)) (plist-get metadata :agents))
       (push "- `sessions://current/history/` - conversation history; Read lists transcripts, Grep searches the root." lines)
       (when (plist-get metadata :turns-p)
-        (push "- `sessions://current/history/turns/` - saved root exchanges across continuations." lines)))
+        (push (concat "- `sessions://current/history/turns/` - saved root exchanges across continuations"
+                      (when (eq (niwa-system-context-refresh-buffer context) (niwa-session-root-buffer session))
+                        "; `sessions://current/attachments/` - submitted files and pasted images")
+                      ".") lines)))
     (when (or memory (plist-get metadata :journal))
       (push (cond
              ((niwa-coordination-externally-triggered-p session)

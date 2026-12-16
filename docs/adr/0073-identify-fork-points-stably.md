@@ -8,6 +8,11 @@ compaction; a completion record binds it to the response's fork point.
 Retry retains the exchange, not the failed answer's fork point. Neither
 the display number nor a transcript filename participates in lookup.
 
+Steering remains visible inside the active exchange. Both engines mark
+the injected span with a typed record, length and digest. Counting that
+span as a fresh prompt created an unowned exchange and displaced later
+citations. Only matching adjacent evidence excludes it from root indexing.
+
 ## Decision history
 
 Settlement alone identified an answer, not the prompt already published

@@ -10,6 +10,7 @@
 (require 'cl-lib)
 (require 'generator)
 (require 'niwa-agent-conversation)
+(require 'niwa-attachment)
 (require 'niwa-session-persistence)
 (require 'niwa-transport)
 (require 'niwa-turn)
@@ -46,6 +47,7 @@
 (autoload 'niwa-session-publication-read-batch "niwa-session-publication")
 
 ;; `niwa-tool-fs-read'
+(autoload 'niwa-tool-fs-read-attachment "niwa-tool-fs-read")
 (declare-function niwa-tool-fs-read--virtual-text
                   "niwa-tool-fs-read" (text args address))
 
@@ -209,9 +211,9 @@ Use the restored PROMPTS, completion POINTS and proved INHERITED boundary."
       (error "Cannot verify exchange boundaries"))
     (list start end (when actual (niwa-agent-conversation-redact-media (plist-get actual :preview))))))
 
-(defun niwa-history-search--part (publication number first prompt caller data)
+(defun niwa-history-search--part (publication number first prompt caller data &optional links)
   "Project segment NUMBER of PROMPT from PUBLICATION, starting in FIRST.
-Apply CALLER's audience under sidecar DATA."
+Apply CALLER's audience under sidecar DATA.  LINKS admits private attachments."
   (with-temp-buffer
     (niwa-history-search-restore-artifact publication (format "segment-%04d.chat.org" number))
     (pcase-let ((`(,start ,end ,_)
@@ -219,10 +221,16 @@ Apply CALLER's audience under sidecar DATA."
                   number first prompt (niwa-session-artifacts-collect-prompts (current-buffer))
                   (niwa-session-artifacts-fork-point-spans (current-buffer))
                   (unless (= first number) (niwa-history-search-inherited-end)))))
-      (niwa-history-search--project-range number data start end caller t))))
+      (let ((text (niwa-history-search--project-range number data start end caller t)))
+        (if-let* (links ((= number first)) ((plist-get prompt :attachments))
+                  ((equal (niwa-session-session-id caller) (plist-get data :session-id)))
+                  (private (niwa-history-search--private-start data number)) ((>= start private))
+                  (rows (niwa-attachment-rows caller prompt (niwa-attachment-identities data))))
+            (concat text "\n\nAttachments:\n" (mapconcat #'caddr rows "\n"))
+          text)))))
 
-(defun niwa-history-search--exchange (publication data id caller)
-  "Project the uniquely indexed exchange ID from PUBLICATION and DATA for CALLER."
+(defun niwa-history-search--exchange (publication data id caller &optional links)
+  "Project exchange ID from PUBLICATION and DATA for CALLER with optional LINKS."
   (let (matches)
     (dolist (entry (plist-get data :prompt-index))
       (dolist (prompt (cdr entry))
@@ -238,7 +246,7 @@ Apply CALLER's audience under sidecar DATA."
         (error "Unverified or incomplete exchange"))
       (string-join
        (cl-loop for number from first to last
-                for part = (niwa-history-search--part publication number first prompt caller data)
+                for part = (niwa-history-search--part publication number first prompt caller data links)
                 unless (string-empty-p part) collect part) "\n\n"))))
 
 ;;;###autoload
@@ -412,12 +420,13 @@ must keep the evidence visible, never discard a possibly original message."
     (concat (unless start "[Inherited boundary unverified; possible repetitions.]\n\n")
             (niwa-history-search--project-range number data (or start (point-min)) (point-max) caller))))
 
-(defun niwa-history-search--turn-parts (number data caller bodies &optional root)
+(defun niwa-history-search--turn-parts (number data caller bodies &optional root attachments)
   "Collect indexed exchange parts in restored segment NUMBER under DATA.
 Only project BODIES for CALLER on content search.  Each row contains an
 ID, a newly observed prompt preview and optional text.  A failed part
 invalidates the whole exchange, not just this segment.  For ROOT, keep
-standalone evidence between exchanges with no ID."
+standalone evidence between exchanges with no ID.  ATTACHMENTS requests
+the originating prompt for each proved private exchange."
   (let* ((prompts (niwa-session-artifacts-collect-prompts (current-buffer)))
          (points (niwa-session-artifacts-fork-point-spans (current-buffer)))
          (inherited (and (> number 1) (ignore-errors (niwa-history-search-inherited-end))))
@@ -433,7 +442,9 @@ standalone evidence between exchanges with no ID."
             (when (<= first number last)
               (if-let* ((id) ((<= last (plist-get data :current-segment)))
                         (bounds (ignore-errors (niwa-history-search--bounds number first prompt prompts points inherited))))
-                  (push (cons id bounds) ranges)
+                  (push (append (cons id bounds)
+                                (when (and attachments (= first number) owner private (>= (car bounds) private))
+                                  (list prompt))) ranges)
                 (push (list id :incomplete) rows)))))))
     (when (and root (> number 1) (not inherited))
       (push '(nil nil "[Inherited boundary unverified; possible repetitions.]") rows))
@@ -443,10 +454,10 @@ standalone evidence between exchanges with no ID."
                     (niwa-agent-conversation-project-range
                      start end owner private classified
                      (unless root (niwa-history-search--turn-links number owner private))))))
-      (pcase-dolist (`(,id ,start ,end ,preview) (sort ranges :key #'cadr :lessp #'<))
+      (pcase-dolist (`(,id ,start ,end ,preview . ,prompt) (sort ranges :key #'cadr :lessp #'<))
         (when (< start cursor) (error "Overlapping exchange evidence"))
         (when (and root (< cursor start)) (push (list nil nil (project cursor start)) rows))
-        (push (list id preview (project start end)) rows)
+        (push (append (list id preview (project start end)) prompt) rows)
         (setq cursor end))
       (when root (push (list nil nil (project cursor (point-max))) rows)))
     (nreverse rows)))
@@ -511,27 +522,30 @@ the same ID in PUBLICATION's LOGICAL segment, never search by text."
         ('grep (list :address base :resource-search-documents docs :resource-search-maps maps
                      :resource-search-warning warning))))))
 
-(iter-defun niwa-history-search--conversation (caller components root operation)
-  "Yield CALLER's authorized conversation for COMPONENTS at ROOT for OPERATION."
+(iter-defun niwa-history-search--conversation (caller components root operation &optional links)
+  "Yield CALLER's conversation for COMPONENTS at ROOT for OPERATION and LINKS."
   (pcase-let* ((`(,publication ,data) (niwa-history-search--observed-root caller (car components)))
                (segments (niwa-history-search--segments publication data))
-               (listing (and (eq operation 'read) (not (cddr components))))
+               (attachments (equal (cadr components) "attachments"))
+               (listing (and (not attachments) (eq operation 'read) (not (cddr components))))
                (turns (equal (caddr components) "turns"))
                (own (equal (niwa-session-session-id caller) (car components)))
                (last (plist-get data :current-segment))
                (parts nil))
     (cond
      ((and turns (nth 3 components))
-      (push (niwa-history-search--exchange publication data (nth 3 components) caller) parts))
+      (push (niwa-history-search--exchange publication data (nth 3 components) caller links) parts))
      ((not listing)
       (dolist (logical segments)
         (iter-yield 'restoration)
         (let* ((number (niwa-session-artifacts-segment-number logical))
                (project (lambda ()
-                          (if (or turns (eq operation 'grep))
-                              (niwa-history-search--turn-parts number data caller (eq operation 'grep) (not turns))
+                          (if (or turns attachments (eq operation 'grep))
+                              (niwa-history-search--turn-parts
+                               number data caller (and (not attachments) (eq operation 'grep))
+                               (not (or attachments turns)) attachments)
                             (niwa-history-search-project-segment number data caller))))
-               (part (if (and own (not turns) (= number last))
+               (part (if (and own (not turns) (not attachments) (= number last))
                          (let ((live (niwa-session-root-buffer caller)))
                            (unless (and (buffer-live-p live) (eql last (niwa-session-current-segment caller)))
                              (error "Live root conversation changed or unavailable"))
@@ -543,7 +557,20 @@ the same ID in PUBLICATION's LOGICAL segment, never search by text."
                          (niwa-history-search-restore-artifact publication logical)
                          (funcall project)))))
           (unless (equal part "") (push part parts))))))
+    (when attachments
+      (let* ((all (apply #'append (nreverse parts)))
+             (bad (mapcar #'car (seq-filter (lambda (p) (eq (cadr p) :incomplete)) all)))
+             (unique (niwa-attachment-identities data)))
+        (setq parts (cl-loop for (id _ _ prompt) in all
+                             when (and prompt (not (member id bad)))
+                             append (niwa-attachment-rows caller prompt unique)))
+        (when (eq operation 'grep)
+          (dolist (row parts)
+            (when (or (not (caddr components)) (equal (caddr components) (plist-get (nth 3 row) :id)))
+              (iter-yield 'attachment)
+              (nconc row (list (niwa-attachment-document caller row))))))))
     (iter-yield (list :ready (cond
+                              (attachments (niwa-attachment-result caller parts (caddr components) operation))
                               (listing (concat root "\tsaved root\n" (file-name-directory root) "turns/\troot exchanges"))
                               ((and turns (not (nth 3 components)))
                                (niwa-history-search--turn-results (concat root "/") (apply #'append (nreverse parts)) operation))
@@ -621,6 +648,9 @@ handler result; owner teardown drops delivery and releases owned resources."
         (setq head (plist-get value :head) skipped (plist-get value :skipped))
         (let ((text (plist-get value :ready)))
           (cond
+           ((and (eq operation 'read) (listp text) (plist-get text :bytes))
+            (setq helper (niwa-tool-fs-read-attachment text args address #'finish))
+            (when (and finished helper) (funcall helper)))
            ((eq operation 'read)
             (unless root (setq text (niwa-history-search--listing (plist-get text :rows))))
             (finish (list :result (if view text (niwa-tool-fs-read--virtual-text text args address)))))
@@ -663,7 +693,8 @@ handler result; owner teardown drops delivery and releases owned resources."
                       (unless iterator
                         (when (and (not root) (eq operation 'grep))
                           (setq directory (make-temp-file "niwa-history-search-" t)))
-                        (setq iterator (if root (niwa-history-search--conversation caller components root operation)
+                        (setq iterator (if root (niwa-history-search--conversation
+                                                 caller components root operation (plist-get descriptor :attachment-links))
                                          (niwa-history-search--prepare workspace allowed-ids caller directory))))
                       ;; Cheap yields can share a short event-loop turn.
                       ;; Expensive native operations still end that turn.

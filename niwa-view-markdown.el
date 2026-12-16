@@ -377,7 +377,7 @@ Resolution waits for the click, so a redraw does no note lookup."
                     (insert text)
                     ;; Transcript prose does not prove a historical link's owner.
                     (cond
-                     ((string-match-p "\\`sessions://[^/]+/history/turns/" canonical)
+                     ((string-match-p "\\`sessions://[^/]+/\\(?:history/turns\\|attachments\\)/" canonical)
                       (goto-char (point-min))
                       (while-let ((span (text-property-search-forward 'niwa-history-link t t)))
                         (niwa-view--linkify-resource-addresses-in-range

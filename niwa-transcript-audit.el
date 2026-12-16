@@ -179,6 +179,29 @@ any valid record."
    'gptel 'niwa-hook-audit
    'niwa-hook-audit t))
 
+(defun niwa-transcript-audit-steering (text)
+  "Keep authored steering TEXT visible without starting a root exchange."
+  (concat (niwa--format-hook-audit-record
+           (list :type 'steering :length (length text) :digest (secure-hash 'sha256 text)))
+          text))
+
+(defun niwa-transcript-audit-steering-end (start)
+  "Return the end of a verified steering input immediately at START."
+  (save-excursion
+    (goto-char start)
+    (when (eq (char-before) ?\n) (backward-char))
+    (when-let* ((end (point))
+                ((>= (- end (point-min)) (length niwa--hook-audit-close)))
+                ((equal niwa--hook-audit-close
+                        (buffer-substring-no-properties (- end (length niwa--hook-audit-close)) end)))
+                (span (car (last (niwa-transcript-audit-buffer-spans 'steering (max (point-min) (- end 512)) end))))
+                ((= end (plist-get span :end)))
+                (record (plist-get span :record))
+                (size (plist-get record :length)) ((natnump size))
+                (beg (1+ end)) (finish (+ beg size)) ((<= finish (point-max)))
+                ((equal (plist-get record :digest) (secure-hash 'sha256 (buffer-substring-no-properties beg finish)))))
+      finish)))
+
 (defvar-local niwa-transcript-audit--guest-prompts-memo nil
   "(TICK ATTRIBUTIONS . GUESTS) from the last whole-buffer attribution scan.")
 

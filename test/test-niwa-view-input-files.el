@@ -118,7 +118,7 @@
                     dir ".niwa" "state" "media"
                     "clipboard-20260620-121314.png"))
          (niwa-view-clipboard-image-handlers
-          `(((:command . "fake-clipboard")
+          `(((:command . "sh")
              (:save . ,(lambda (file-path)
                          (with-temp-file file-path
                            (set-buffer-multibyte nil)
@@ -137,9 +137,6 @@
                        (lambda (&optional _frame) 'x))
                       ((symbol-function 'gui-get-selection)
                        (lambda (_selection _target) '[image/tiff]))
-                      ((symbol-function 'executable-find)
-                       (lambda (command)
-                         (and (equal command "fake-clipboard") command)))
                       ((symbol-function 'format-time-string)
                        (lambda (&rest _) "20260620-121314")))
               (niwa-view-yank-dwim)))
@@ -147,6 +144,10 @@
             (should (file-exists-p expected))
             (should (equal (format "@file:%s" expected)
                            (niwa-view-composer-draft-text)))
+            (let* ((binding (get-text-property 0 'niwa-mention-binding (niwa-view-composer-draft-text)))
+                   (intent (plist-get binding :submission)))
+              (should (eq 'paste (car intent)))
+              (should (equal (secure-hash 'sha256 "png") (nth 2 intent))))
             (should (equal (list expected)
                            (niwa-session-dropped-file-grants session)))))
       (when (buffer-live-p view-buf) (kill-buffer view-buf))

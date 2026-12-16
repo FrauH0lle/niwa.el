@@ -282,6 +282,10 @@ The following changes belong to ADR 0099 unless another ID is named.
   fell from 1.5 MiB to 1.25 MiB because base64 plus prompt text could exceed the
   relay's 2 MiB frame limit. Images can be downscaled; other oversized files are
   refused rather than truncated.
+  The viewer also supplies a display basename and paste indication so the
+  host can distinguish sender attachments from generated board captures.
+  They confer no path authority. Only the prompt copy, not a separate
+  original project upload, can establish [delivery](0104-keep-resource-addresses-closed-and-capability-neutral.md).
 - **Explicit invocation and per-session rooms, 2026-08-29:** phone use needed
   planning, review, and compaction beyond free text. Typed frames and host-curated
   admission made those invocations explicit while keeping free text inert.

@@ -1556,6 +1556,9 @@ its own extension. An extension Read treats as binary becomes `.txt`; content
 with NUL bytes or invalid UTF-8 is not text. The host generates
 filenames under workspace media storage and queues them through the normal
 file-mention path; a whiteboard question's own board snapshot rides beside them.
+The viewer sends the display basename and marks clipboard pastes. These
+labels do not select a storage path. Only sender submissions, not generated
+board snapshots, can appear in `sessions://current/attachments/`.
 The viewer can downscale images; non-image files cannot be
 resampled to fit. In a room's composer, each attachment chip has a
 **＋ project** toggle. A marked file is also uploaded to the project root

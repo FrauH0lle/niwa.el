@@ -136,8 +136,12 @@ Return POLICY itself when no conversion is needed."
   ;; A fork point can predate Save As.  Old copies have no grant boundary.
   (when (plist-get data :history-copy-boundary)
     (error "Unexpected history copy boundary in old sidecar"))
+  ;; Keep guest paths and queued text, never promote legacy file intent.
+  (dolist (entry (append (plist-get data :pending-follow-ups) (plist-get data :pending-steering)))
+    (when (plist-member entry :submissions) (error "Unexpected old submission proof")))
   (dolist (entry (plist-get data :prompt-index))
     (dolist (prompt (cdr entry))
+      (when (plist-member prompt :attachments) (error "Unexpected old attachment proof"))
       (when (plist-member prompt :exchange-id)
         (error "Unexpected exchange identity in old sidecar"))))
   (when (plist-get data :output-bindings) (error "Unexpected old output proof"))

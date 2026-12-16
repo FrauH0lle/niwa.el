@@ -91,6 +91,7 @@ Data model
   niwa-reminders.el        shared reminder collection, staged delivery and firing policy
   niwa-history.el          retained reminders and provider response reconstruction
   niwa-history-search.el   cooperative saved-transcript discovery, filtering and search
+  niwa-attachment.el       submitted file identity, delivery proof and verified reads
   niwa-edit-diagnostics.el post-edit Flymake/Flycheck report state machine
   niwa-plugin-registry.el  plugin manifests, activation state, hook consent
   niwa-plugin-lifecycle.el managed Git install, update, and removal

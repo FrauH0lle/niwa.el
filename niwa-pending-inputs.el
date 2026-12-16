@@ -107,6 +107,7 @@
 (declare-function niwa-mention-bindings-copy-text
                   "niwa-mention-bindings" (text))
 (autoload 'niwa-mention-bindings-copy-text "niwa-mention-bindings")
+(autoload 'niwa-mention-bindings-set "niwa-mention-bindings")
 
 ;; `niwa-mentions'
 (declare-function niwa-mentions-file-token "niwa-mentions" (path))
@@ -535,6 +536,17 @@ because the detail body already shows it."
                :body (lambda () (niwa-view--pending-inputs-body session))
                :keymap niwa-view--pending-inputs-map))))))
 
+(defun niwa-pending-inputs--file-token (path)
+  "Keep sender metadata on the exact token for PATH, not in its text."
+  (let* ((submission (get-text-property 0 'niwa-submission path))
+         (path (substring-no-properties path))
+         (token (niwa-mentions-file-token path)))
+    (when submission
+      (niwa-mention-bindings-set 0 (length token)
+                                 (list :kind 'file :token (copy-sequence token)
+                                       :path path :submission submission) token))
+    token))
+
 (cl-defun niwa-view-enqueue-external-follow-up
     (data-buffer text &key guest-name guest-id guest-local paths invoke invoke-handler
                  guest-role guest-room guest-invitation shared-question skills)
@@ -567,8 +579,9 @@ explicitly selected skills applied together, with the same admission recheck."
       (let ((input (niwa--normalize-message-text text)))
         (when paths
           (setq input (concat input " "
-                              (mapconcat #'niwa-mentions-file-token
+                              (mapconcat #'niwa-pending-inputs--file-token
                                          paths " ")))
+          (setq paths (mapcar #'substring-no-properties paths))
           (dolist (path paths)
             (niwa-session-add-dropped-file-grant session path)))
         (let ((entry (niwa-session-enqueue-pending-input

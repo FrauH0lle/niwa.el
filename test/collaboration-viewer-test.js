@@ -2024,6 +2024,9 @@ async function main() {
   assert.equal(withFile.images.some(image => 'share' in image || 'file' in image), false);
   assert.equal(withFile.images.length, 2);
   assert.equal(withFile.images[0].mime, 'text/plain');
+  assert.equal(withFile.images[0].name, 'build.log');
+  assert.equal(withFile.images[1].name, 'tool.py');
+  assert.equal(withFile.images[0].paste, undefined);
   assert.equal(withFile.images[0].extension, undefined, 'a typed file needs no extension');
   assert.equal(Buffer.from(withFile.images[0].data, 'base64').toString(),
                'log line\n');
@@ -2077,9 +2080,10 @@ async function main() {
 
   holdBitmap = true;
   releaseBitmap = null;
-  const addingPhoto = api2.addFiles([
-    fakeFile('queued.png', 'image/png', 'pixels'),
-  ]);
+  nodes['composer-input'].dispatch('paste', {clipboardData: {items: [{
+    kind: 'file', getAsFile: () => fakeFile('foo\\queued.png', 'image/png', 'pixels'),
+  }]}});
+  const addingPhoto = api2.addFiles([]);
   await waitFor(() => releaseBitmap, 'queued image conversion');
   const beforeName = first.sent.length;
   chooseName('before-wait');
@@ -2100,6 +2104,8 @@ async function main() {
   const queuedPhoto = await unseal(key, first.sent[queuedSendBefore + 1]);
   assert.equal(queuedPhoto.images.length, 1);
   assert.equal(queuedPhoto.images[0].mime, 'image/jpeg');
+  assert.equal(queuedPhoto.images[0].name, 'queued.png');
+  assert.equal(queuedPhoto.images[0].paste, true);
   assert.equal(queuedPhoto.name, 'before-wait');
   assert.equal(nodes['composer-input'].value, '');
   assert.equal(nodes.attachments.children.length, 0);

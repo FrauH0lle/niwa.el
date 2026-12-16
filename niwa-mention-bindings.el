@@ -181,8 +181,10 @@ that is ambiguous with prose."
                  (niwa-mention-bindings--nonempty-string-p
                   (plist-get binding :note-uuid))))
            ('file
-            (and (niwa-mention-bindings--plist-shape-p
-                  binding '(:kind :token :path))
+            (and (or (niwa-mention-bindings--plist-shape-p binding '(:kind :token :path))
+                     (and (niwa-mention-bindings--plist-shape-p binding '(:kind :token :path :submission))
+                          (pcase (plist-get binding :submission)
+                            (`(,(or 'paste 'upload) ,(pred stringp) ,(pred stringp)) t))))
                  (string-match-p
                   (concat "\\`" niwa-mention-bindings-file-regexp "\\'")
                   token)

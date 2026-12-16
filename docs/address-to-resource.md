@@ -48,6 +48,7 @@ resource URI.
 | Retained result | `sessions://SID/agents/root/PATH[#POINTER]` | owner | no | no | no |
 | Conversation history | `sessions://SID/history/`, `sessions://SID/history/root[/PATH]` | yes | no | root or selected transcript | no |
 | Root exchanges | `sessions://SID/history/turns/`, `sessions://SID/history/turns/ID` | yes | IDs | authorized exchange text | no |
+| Conversation attachments | `sessions://SID/attachments/`, `sessions://SID/attachments/ID` | owning root | display names | metadata and delivered text | no |
 | Saved workspace conversations | `workspace://history/` | yes | session IDs | authorized saved text | no |
 | Persistent memory | `memory://`, `memory://ROOT-KEY/`, `memory://ROOT-KEY/RELATIVE-PATH` | yes | yes | yes | explicit file descendants |
 | Workspace journal | `memory://journal/`, `memory://journal/FILE` | yes | yes | yes | no |
@@ -136,6 +137,14 @@ window. Share the returned `sessions://SID` to identify a specific root;
 `session:SID` is its separate mail target. Completion offers local visible
 session addresses without consulting remote stores. These read-only resources
 grant no access to another root's private files, conversation or controls.
+
+Use `sessions://current/attachments/` to find delivered uploads and pasted
+images. Glob returns distinct links even for equal names. Follow the exact
+link to read the metadata and bounded text, image or PDF, or to learn why
+the content is unavailable. The first line links to the originating saved
+exchange; that exchange links back. Grep searches metadata and verified
+text, not image pixels or PDF contents. Neither a copied exchange nor
+access to its transcript grants access to the files.
 
 Follow the session's progress links for [tasks](agents.md#task-status) and
 the [Goal](goals.md). `current` also works in place of `SID` here. Model calls
