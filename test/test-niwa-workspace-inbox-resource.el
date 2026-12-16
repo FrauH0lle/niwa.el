@@ -61,6 +61,68 @@
           (should (string-search event thread))
           (should-not (string-match-p "Wrong source\\|PRIVATE" (concat thread receipt))))))))
 
+(niwa-deftest niwa-workspace-inbox-resource-duplicate-event
+  (:doc "Never publish two receipts at one connection-scoped event address" :quiet t)
+  (niwa-coordination-test--with-workspace
+    (with-current-buffer (niwa-coordination-chat workspace)
+      (niwa--ensure-chat-preset (current-buffer))
+      (let* ((events "workspace://inbox/route/events/") (event (concat events "note%3A1")))
+        (niwa-inbox-resource-test--seed workspace "route" "aaa" nil "First-title")
+        (should (string-search "First-title" (niwa-inbox-resource-test--call t "Read" :file_path event)))
+        (niwa-inbox-resource-test--seed workspace "route" "bbb" nil "Second-title")
+        (dolist (call `(("Grep" :pattern "title" :output_mode "content" :path ,events)
+                        ("Glob" :pattern "*" :path ,events) ("Read" :file_path ,event)))
+          (let ((result (apply #'niwa-inbox-resource-test--call nil call)))
+            (should (string-search "storage" result))
+            (should-not (string-search "title" result))))))))
+
+(niwa-deftest niwa-workspace-inbox-resource-ambiguous-owner
+  (:doc "A duplicate hidden by ownership cannot grant receipt or connection access" :quiet t)
+  (niwa-coordination-test--with-workspace
+    (with-current-buffer (niwa--chat-buffer "Responsible" t workspace)
+      (niwa--ensure-chat-preset (current-buffer))
+      (let* ((id (niwa-session-session-id niwa--session))
+             (entry '(:connection "route" :settings (:source ("github"))))
+             (link "workspace://connections/route")
+             (owned `(:connection "route" :thread-id "12" :owner (:session ,id)
+                       :events ((:event-id "one" :phase claimed :title "Alpine")))))
+        (niwa-workspace-inbox--settings-write-all workspace (list entry))
+        (niwa-workspace-inbox--write workspace (list :threads (list owned)))
+        (should (string-search "github" (niwa-inbox-resource-test--call t "Read" :file_path link)))
+        (pcase-dolist (`(,thread ,event) '(("12" "two") ("13" "one")))
+          (niwa-workspace-inbox--write
+           workspace `(:threads ((:connection "route" :thread-id ,thread :events ((:event-id ,event))) ,owned)))
+          (dolist (path (list link "workspace://inbox/route/threads/12" "workspace://inbox/route/events/one"))
+            (should (string-search "storage" (niwa-inbox-resource-test--call nil "Read" :file_path path)))))))))
+
+(niwa-deftest niwa-workspace-inbox-resource-duplicate-connection
+  (:doc "Reject duplicate connection names even if one entry would be filtered out" :quiet t)
+  (niwa-coordination-test--with-workspace
+    (with-current-buffer (niwa-coordination-chat workspace)
+      (niwa--ensure-chat-preset (current-buffer))
+      (niwa-workspace-inbox--settings-write-all
+       workspace '((:connection "route" :settings (:source ("github")))
+                   (:connection "route" :settings (:source ("gitlab") :removed t))))
+      (dolist (path '("workspace://connections/" "workspace://connections/route"))
+        (should (string-search "storage" (niwa-inbox-resource-test--call nil "Read" :file_path path)))
+        (niwa-inbox-resource-test--call nil "Glob" :pattern "*" :path path)
+        (niwa-inbox-resource-test--call nil "Grep" :pattern "github" :path path)))))
+
+(niwa-deftest niwa-workspace-inbox-resource-empty-glob
+  (:doc "Distinguish empty catalogs from unknown links, including threadless-only connections" :quiet t)
+  (niwa-coordination-test--with-workspace
+    (with-current-buffer (niwa-coordination-chat workspace)
+      (niwa--ensure-chat-preset (current-buffer))
+      (dolist (path '("workspace://inbox/" "workspace://connections/"))
+        (should (string-search "No files found" (niwa-inbox-resource-test--call t "Glob" :pattern "*" :path path))))
+      (niwa-workspace-inbox--tx workspace "route" '(event . "one") nil
+                                (lambda (item) (plist-put item :events '((:event-id "one" :phase held)))))
+      (should (string-search "No files found" (niwa-inbox-resource-test--call
+                                               t "Glob" :pattern "*" :path "workspace://inbox/route/threads/")))
+      (dolist (path '("workspace://inbox/unknown/" "workspace://connections/unknown"
+                      "workspace://inbox/route/threads/one" "workspace://inbox/route/events/missing"))
+        (should (string-search "Record unavailable" (niwa-inbox-resource-test--call nil "Glob" :pattern "*" :path path)))))))
+
 (niwa-deftest niwa-workspace-inbox-resource-audience
   (:doc "Follow stored links as chat, owner and observer, not unrelated roots or children" :quiet t)
   (niwa-coordination-test--with-workspace
@@ -367,7 +429,11 @@
                       (should-not (string-search native result))))
                 (set-file-modes file mode))))
           (should-not (file-exists-p marker))
-          (niwa-inbox-resource-test--call t "Read" :file_path address))))))
+          (niwa-inbox-resource-test--call t "Read" :file_path address)
+          (should (string-search "route/" (niwa-inbox-resource-test--call t "Glob" :pattern "*" :path address)))
+          (delete-file inbox)
+          (should (string-search "No files found" (niwa-inbox-resource-test--call t "Glob" :pattern "*" :path address)))
+          (should-not (file-exists-p marker)))))))
 
 (niwa-deftest niwa-workspace-inbox-resource-before-chat
   (:doc "Recognize first task or external origin registration without creating a marker" :quiet t)

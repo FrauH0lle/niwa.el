@@ -103,13 +103,13 @@
          (selected (if connection
                        (seq-filter (lambda (thread) (equal (plist-get thread :connection) connection)) threads)
                      threads)))
-    (unless (and connection (not selected))
+    (if (and connection (not selected)) :missing
       (if id
           (let* ((store (list :threads selected))
                  (event-p (equal kind "events"))
                  (thread (if event-p (niwa-workspace-inbox--event-thread store connection id)
                            (niwa-workspace-inbox--thread-in store connection id))))
-            (when thread
+            (if (not thread) :missing
               (niwa-workspace-inbox-resource--exact
                operation (niwa-workspace-inbox-resource--link connection kind id) id
                (niwa-workspace-inbox-resource--record thread (and event-p (niwa-workspace-inbox--event-in thread id))))))
@@ -151,19 +151,28 @@
                                                     "publish"))) ", ")
                     "unknown")))))
 
+(defun niwa-workspace-inbox-resource--remember (seen key)
+  "Record KEY in SEEN, rejecting ambiguous stored identities."
+  (when (gethash key seen) (error "Duplicate Inbox identity"))
+  (puthash key t seen))
+
 (defun niwa-workspace-inbox-resource--connections (operation workspace name threads chat-p)
   "Run OPERATION on WORKSPACE connection NAME or its catalog.
 Only workspace chat (CHAT-P) can see connections outside visible THREADS."
   (let* ((root "workspace://connections/")
          (names (mapcar (lambda (thread) (plist-get thread :connection)) threads))
          (entries (niwa-coordination-snapshot-file (niwa-workspace-inbox--settings-file workspace)))
-         (rows (cl-loop for entry in entries
+         (rows (cl-loop with seen = (make-hash-table :test #'equal)
+                        initially (dolist (entry entries)
+                                    (let ((key (plist-get entry :connection)))
+                                      (unless (and (plistp entry) (stringp key) (plistp (plist-get entry :settings)))
+                                        (error "Invalid connection entry"))
+                                      (niwa-workspace-inbox-resource--remember seen key)))
+                        for entry in entries
                         for connection = (plist-get entry :connection)
                         for settings = (plist-get entry :settings)
                         for source = (plist-get settings :source)
                         for inbox = (member connection names)
-                        unless (and (plistp entry) (stringp connection) (plistp settings))
-                        do (error "Invalid connection entry")
                         when (and (or chat-p inbox) (or (not name) (equal name connection))
                                   (niwa-connector--name-p connection) (niwa-connector--name-p (car source))
                                   (not (plist-get settings :removed)))
@@ -175,14 +184,15 @@ Only workspace chat (CHAT-P) can see connections outside visible THREADS."
                                                    workspace connection (car source))))
                                         (when inbox (list (concat "workspace://inbox/"
                                                                   (niwa-resource-encode-component connection) "/")))))))
-    (unless (and name (not rows))
+    (if (and name (not rows)) :missing
       (niwa-resource--catalog-result operation (if name (caar rows) root) rows "No visible accepted connections"))))
 
 (defun niwa-workspace-inbox-resource--snapshot (operation components session)
   "Run OPERATION at COMPONENTS as SESSION, without exposing store errors."
   (unless (niwa-workspace-inbox-resource-available-p session)
     (signal 'niwa-resource-unavailable '("Inbox inspection not permitted for this caller")))
-  (or (condition-case nil
+  (pcase
+      (condition-case nil
           (let* ((workspace (niwa-session-workspace session))
                  (chat (plist-get (niwa-coordination-snapshot workspace) :chat-id))
                  (id (niwa-session-session-id session))
@@ -190,15 +200,24 @@ Only workspace chat (CHAT-P) can see connections outside visible THREADS."
                  (threads (pcase store
                             (`(:threads ,(and (pred proper-list-p) items)) items)
                             (_ (error "Invalid Inbox store"))))
+                 (keys (make-hash-table :test #'equal))
+                 (events (make-hash-table :test #'equal))
                  (visible (cl-loop for thread in threads
-                                   unless (and (plistp thread) (stringp (plist-get thread :connection)))
+                                   for connection = (plist-get thread :connection)
+                                   unless (and (plistp thread) (stringp connection))
                                    do (error "Invalid Inbox thread")
+                                   do (niwa-workspace-inbox-resource--remember
+                                       keys (cons connection (plist-get thread :thread-id)))
+                                      (dolist (event (plist-get thread :events))
+                                        (niwa-workspace-inbox-resource--remember
+                                         events (cons connection (plist-get event :event-id))))
                                    when (niwa-workspace-inbox-visible-p thread id chat) collect thread)))
             (if (equal (car components) "connections")
                 (niwa-workspace-inbox-resource--connections operation workspace (cadr components) visible (equal id chat))
               (niwa-workspace-inbox-resource--inbox operation components visible)))
         (error (signal 'niwa-resource-unavailable '("Stored Inbox unavailable; check workspace storage"))))
-      (signal 'niwa-resource-unavailable '("Record unavailable; Read workspace://"))))
+    (:missing (signal 'niwa-resource-unavailable '("Record unavailable; Read workspace://")))
+    (result result)))
 
 (defun niwa-workspace-inbox-resource-execute (operation components session)
   "Run OPERATION at COMPONENTS, rechecking SESSION before delayed delivery."
