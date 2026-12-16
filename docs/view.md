@@ -2506,8 +2506,10 @@ Markdown rendering adds small view-only affordances:
   `niwa://docs/` directories, packaged Markdown and `info://` listings and
   nodes open in a read-only preview
   without selecting its window. Grep citations open at the matching line.
-  `notes://UUID.md` links and rendered `@note:N` mentions jump to the note
-  in its source buffer. Other listings with no backing file report that
+  `workspace://notes/UUID` links and rendered `@note:N` mentions jump to the
+  open note in its source buffer. UUID links to retained closed notes and
+  links from `workspace://notes/` preview the note document instead. Other
+  listings with no backing file report that
   there is nothing to open. `mcp://` addresses stay text.
 
 Markdown links, local images, paths, and fenced source-panel projection are

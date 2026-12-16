@@ -57,7 +57,7 @@ Explicit custom tool rosters still control which tools their root advertises.
 
 `NoteWrite` creates, edits, tags, closes, deletes and sends notes through an
 ordered `operations` array. It belongs to the discoverable `notes` group;
-Read, Glob and Grep expose existing notes at `notes://`. Create takes a source
+Read, Glob and Grep expose notes at `workspace://notes/`. Create takes a source
 path and inclusive 1-based line range. Use `match` to anchor exact,
 case-sensitive text within those lines instead of the whole range. It can span
 lines. If the text appears more than once, specify its 1-based `occurrence`.

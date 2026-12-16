@@ -30,7 +30,7 @@ are not filesystem paths.
 | `history://saved[/SESSION[/SEGMENT]]` | Yes | Yes | Yes | Filtered saved workspace conversations, including archives |
 | `memory://`, `memory://ROOT-KEY/` and descendants | Yes | Yes | Yes | Ordered curated indexes and topics |
 | `memory://journal/` | Yes | Yes | Yes | Validated published workspace journal records |
-| `notes://[UUID.md]` | Yes | Yes | Yes | Read-only marked-code notes in the session's workspace |
+| `workspace://notes/[UUID]` | Yes | Yes | Yes | Read-only marked-code notes in the session's workspace |
 | `shared://` | Yes | No | Text views | Shared whiteboards and documents; a remote HTML artifact's files |
 | `niwa://` | Yes | No | No | Niwa catalog discovery |
 | `niwa://docs/` and descendants | Yes | Yes | Yes | Installed Markdown documentation |
@@ -56,11 +56,11 @@ Saved sources exclude unsaved conversation changes and hidden internal notes.
 History operations are read-only and can be cancelled during preparation or
 search.
 
-`Read(notes://)` lists workspace note addresses with their display numbers,
+`Read(workspace://notes/)` lists workspace note addresses with their display numbers,
 authors and states, including retained recently closed notes and close reasons.
-Use a returned `notes://UUID.md` to read its full text, tags, author, state,
-source location and current marked code. `Glob` matches these logical Markdown
-names; `Grep` searches the same documents and line numbers as Read. A UUID from
+Use a returned `workspace://notes/UUID` to read its full text, tags, author,
+state, source location and current authorized code. `Glob` matches UUIDs;
+`Grep` searches the same documents and line numbers as Read. A UUID from
 another workspace cannot select a note here. Missing selections fail rather
 than falling back to a display number.
 

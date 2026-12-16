@@ -344,6 +344,23 @@ before replacing existing instructions.  QUIET suppresses messages."
      confirm quiet workspace
      (expand-file-name path))))
 
+(defun niwa-instruction-store--split (files base-directory)
+  "Separate open and closed FILES records relative to BASE-DIRECTORY."
+  (let (open closed)
+    (dolist (entry files)
+      (let* ((file (expand-file-name (car entry) base-directory))
+             (instructions
+              (cl-remove-if
+               (lambda (instruction)
+                 (when (eq (plist-get (plist-get instruction :properties)
+                                      'niwa-note-state) 'closed)
+                   (push (list :file file :instruction instruction) closed)
+                   t))
+               (plist-get (cdr entry) :instructions))))
+        (when instructions
+          (push (cons file (plist-put (cdr entry) :instructions instructions)) open))))
+    (list :instructions (nreverse open) :closed-notes (nreverse closed))))
+
 (defun niwa--install-instructions
     (save-file base-directory &optional confirm quiet workspace source lazy)
   "Install instruction snapshot SAVE-FILE into WORKSPACE.
@@ -376,34 +393,12 @@ restore when their file is visited."
         (setf (niwa--instruction-id-counter) (or id-counter 0)
               (niwa--instruction-id-usage-map) hm
               (niwa--instruction-retired-ids) retired-ids)))
-    (let (closed)
-      (dolist (entry file-alist)
-        (setcdr entry
-                (plist-put
-                 (cdr entry) :instructions
-                 (cl-remove-if
-                  (lambda (instruction)
-                    (when (eq (plist-get (plist-get instruction :properties)
-                                         'niwa-note-state)
-                              'closed)
-                      (push (list :file (expand-file-name (car entry) base-directory)
-                                  :instruction instruction)
-                            closed)
-                      t))
-                  (plist-get (cdr entry) :instructions)))))
+    (let ((snapshot (niwa-instruction-store--split file-alist base-directory)))
       (setf (plist-get (niwa--instruction-state
                         (niwa--instruction-operation-state-key))
                        :closed-notes)
-            (nreverse closed)))
-    (setf (niwa--instruction-alist)
-          (cl-remove-if-not (lambda (entry) (plist-get (cdr entry) :instructions))
-                            file-alist))
-    (cl-loop for cons in (niwa--instruction-alist)
-             do (when (stringp (car cons))
-                  (setf (car cons)
-                        ;; We want to turn the relative paths of the save file to be absolute paths
-                        ;; that we will be able to handle.
-                        (expand-file-name (car cons) base-directory)))))
+            (plist-get snapshot :closed-notes)
+            (niwa--instruction-alist) (plist-get snapshot :instructions))))
     (let ((total-restored 0)
           (total-kia 0)
           (total (niwa--instructions-saved-count
@@ -1522,6 +1517,36 @@ The bytes are hashed on the execution target and never transferred."
   (null (plist-get (niwa--instruction-state
                     (niwa--instruction-workspace-key workspace))
                    :instructions)))
+
+(defun niwa-instruction-store-snapshot (workspace)
+  "Inspect WORKSPACE's notes without installing overlays, pruning or writing.
+Return read-only :instructions and retained :closed-notes.  A competing
+write with local edits needs ordinary synchronization, never a read repair."
+  (let* ((state (gethash (niwa--instruction-workspace-key workspace) niwa--instruction-states))
+         (hash (plist-get (plist-get state :store-observation) :hash)))
+    (unless (or (not (niwa-instruction-store--applicable-p workspace))
+                (niwa-instruction-store--inhibited-p workspace)
+                (and hash (equal hash (niwa-instruction-store--current-hash workspace))))
+      (let ((observation (niwa-instruction-store--read workspace)))
+        (pcase (plist-get observation :status)
+          ('absent (when hash (error "Note store disappeared; check workspace storage")))
+          ('ok
+           (when (and (memq workspace niwa-instruction-store--dirty)
+                      (or (plist-get state :instructions) (plist-get state :closed-notes)))
+             (error "Note store changed; synchronize workspace notes before reading"))
+           (setq state (niwa-instruction-store--split
+                        (plist-get (plist-get observation :data) :files)
+                        (niwa-instruction-store--root workspace))))
+          (_ (niwa-instruction-store--unreadable workspace observation)))))
+    (let* ((closed (plist-get state :closed-notes))
+           (keep (niwa-instruction-store--retained-closed
+                  (mapcar (lambda (entry) (plist-get entry :instruction)) closed))))
+      (list :instructions (plist-get state :instructions)
+            :closed-notes
+            (cl-loop for entry in closed
+                     when (gethash (niwa-instruction-store--instruction-uuid
+                                    (plist-get entry :instruction)) keep)
+                     collect entry)))))
 
 (defun niwa-instruction-store-observe (workspace)
   "Bring WORKSPACE's in-memory instructions up to date with its store.

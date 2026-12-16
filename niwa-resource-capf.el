@@ -376,8 +376,12 @@ History candidates include saved workspace, root and retained conversations."
                      tail metadata))))
                 ('niwa (niwa-resource-capf--niwa token metadata))
                 ('workspace
-                 (when (and session (string-prefix-p token "workspace://worktrees/"))
-                   '(("workspace://worktrees/" . " [Git worktrees]"))))
+                 (when session
+                   (append (when (string-prefix-p token "workspace://worktrees/")
+                             '(("workspace://worktrees/" . " [Git worktrees]")))
+                           (when (and (niwa-session-workspace session)
+                                      (string-prefix-p token "workspace://notes/"))
+                             '(("workspace://notes/" . " [marked-code notes]"))))))
                 ('sessions
                  (seq-take (append (cl-loop for link in (plist-get metadata :session-addresses)
                                             when (string-prefix-p token link)

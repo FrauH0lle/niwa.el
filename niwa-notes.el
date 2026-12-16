@@ -213,17 +213,18 @@ or observe a store from redisplay."
   (setq global-mode-string (list global-mode-string)))
 (add-to-list 'global-mode-string '(:eval (niwa-notes-mode-line)) t)
 
-(defun niwa-notes-open (workspace)
-  "Return lightweight open note snapshots in WORKSPACE without visiting files.
+(defun niwa-notes-open (workspace &optional snapshot)
+  "Return open notes in WORKSPACE without visiting files.
+Use the read-only store SNAPSHOT when provided, else loaded state.
 Each snapshot holds :file, :line, :properties, :uuid and cached :source-missing.
 The :source is a live overlay or a stashed instruction record; treat it as
 opaque.  :properties is a fresh plist; stashed entries copy theirs, so changing
 a snapshot never changes the canonical note.  Stashed positions refer to the
 last observed source; visiting re-anchors it."
   (let (notes)
-    (dolist (entry (plist-get (niwa--instruction-state
-                             (niwa--instruction-workspace-key workspace))
-                            :instructions))
+    (dolist (entry (plist-get (or snapshot (niwa--instruction-state
+                                           (niwa--instruction-workspace-key workspace)))
+                              :instructions))
       (if (bufferp (car entry))
           (when (buffer-live-p (car entry))
             (with-current-buffer (car entry)

@@ -266,6 +266,7 @@
      (t
       (format (concat "Workspace: %s\nProject root: %s\nExecution target: %s\n"
                       "Live observation: %s\nworkspace://worktrees/ - Git worktrees\n"
+                      "workspace://notes/ - Marked-code notes\n"
                       "sessions:// - Workspace roots and mail targets")
               (or (niwa-workspace-name workspace) root) root
               (niwa-execution-target-label target) (format-time-string "%FT%T%z"))))))

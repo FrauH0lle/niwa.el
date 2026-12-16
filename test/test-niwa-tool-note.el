@@ -42,7 +42,7 @@
                                              :start_line 2 :text "Finding") fields)))))
     (ert-info ((format "%S" outcome))
       (should (eq 'success (plist-get outcome :status))))
-    (should (string-match "notes://\\([a-z0-9-]+\\)\\.md" (plist-get outcome :result)))
+    (should (string-match "workspace://notes/\\([a-z0-9-]+\\)" (plist-get outcome :result)))
     (match-string 1 (plist-get outcome :result))))
 
 (defmacro niwa-tool-note-test--workspace (&rest body)
@@ -113,7 +113,7 @@
   (dolist (tags '(["needs review"] ["123"] ["and"]))
     (niwa-tool-note-test--workspace
       (niwa-tool-note-test--create data-buf file)
-      (let* ((before (niwa-tool-note-test--read data-buf "notes://"))
+      (let* ((before (niwa-tool-note-test--read data-buf "workspace://notes/"))
              (store (niwa-test--read-file (niwa-instruction-store-path workspace)))
              (outcome (niwa-tool-note-test--write
                        data-buf
@@ -122,13 +122,13 @@
                                      "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** End Patch")))))
         (should (eq 'error (plist-get outcome :status)))
         (should (string-search "cannot be used in a note query" (plist-get outcome :result)))
-        (should (equal before (niwa-tool-note-test--read data-buf "notes://")))
+        (should (equal before (niwa-tool-note-test--read data-buf "workspace://notes/")))
         (should (equal store (niwa-test--read-file (niwa-instruction-store-path workspace))))
         (should (equal "before\nold\nafter\n" (niwa-test--read-file file))))))
   :doc "invalid edit tags preserve the note's existing text, tags and store"
   (niwa-tool-note-test--workspace
     (let* ((id (niwa-tool-note-test--create data-buf file :tags ["review"]))
-           (address (concat "notes://" id ".md"))
+           (address (concat "workspace://notes/" id))
            (before (niwa-tool-note-test--read data-buf address))
            (store (niwa-test--read-file (niwa-instruction-store-path workspace)))
            (outcome (niwa-tool-note-test--write
@@ -157,15 +157,15 @@
                                         :text "Second finding")))))
             (ert-info ((format "%S" outcome))
               (should (eq 'success (plist-get outcome :status))))
-            (should (string-search "notes://" (plist-get outcome :result)))
+            (should (string-search "workspace://notes/" (plist-get outcome :result)))
             (should (= 1 syncs)))
         (advice-remove 'niwa-instruction-store-sync counter)))
     (kill-buffer (find-buffer-visiting file))
     (niwa--clear-instruction-state workspace)
     (niwa-instruction-store-observe workspace)
-    (let* ((listing (niwa-tool-note-test--read data-buf "notes://"))
+    (let* ((listing (niwa-tool-note-test--read data-buf "workspace://notes/"))
            (document (progn
-                       (should (string-match "notes://[a-z0-9-]+\\.md" listing))
+                       (should (string-match "workspace://notes/[a-z0-9-]+" listing))
                        (niwa-tool-note-test--read data-buf (match-string 0 listing)))))
       (should (string-search "#2" listing))
       (dolist (expected '("Review this" "review" "agent" "unsent"))
@@ -173,7 +173,7 @@
   :doc "edits text and replaces tags, then retains done and deleted notes after reload"
   (niwa-tool-note-test--workspace
     (let* ((id (niwa-tool-note-test--create data-buf file))
-           (address (concat "notes://" id ".md")))
+           (address (concat "workspace://notes/" id)))
       (should (eq 'success (plist-get
                            (niwa-tool-note-test--write
                             data-buf (vector (list :action "edit" :id id
@@ -207,7 +207,7 @@
                                                :path "/root/review" :parent-session session
                                                :agent (niwa-agent-get 'explorer))))))
       (let* ((id (niwa-tool-note-test--create data-buf file))
-             (address (concat "notes://" id ".md")))
+             (address (concat "workspace://notes/" id)))
         (dolist (action '("edit" "done" "delete" "close" "send"))
           (let ((outcome (niwa-tool-note-test--write
                           data-buf (vector (list :action action :id id :text "Forbidden")))))
@@ -231,7 +231,7 @@
         (niwa-note-apply-change note)
         (should (equal "before\nnew\nafter\n" (niwa-test--read-file file)))
         (should (string-search "State: closed"
-                               (niwa-tool-note-test--read data-buf (concat "notes://" id ".md")))))))
+                               (niwa-tool-note-test--read data-buf (concat "workspace://notes/" id)))))))
   :doc "creation refuses to steal a source buffer from a different workspace"
   (niwa-tool-note-test--workspace
     (let* ((nested (file-name-concat root "nested"))
@@ -252,7 +252,7 @@
                             (list :action "create" :file_path file :start_line 999)))))
       (should (eq 'error (plist-get outcome :status)))
       (should (string-search "Completed" (plist-get outcome :result)))
-      (should (string-match "notes://[a-z0-9-]+\\.md" (plist-get outcome :result)))
+      (should (string-match "workspace://notes/[a-z0-9-]+" (plist-get outcome :result)))
       (let ((address (match-string 0 (plist-get outcome :result))))
         (kill-buffer (find-buffer-visiting file))
         (niwa--clear-instruction-state workspace)
@@ -280,7 +280,7 @@
     (niwa-instruction-store-observe workspace)
     (let ((ids (mapcar (lambda (entry) (plist-get entry :uuid)) (niwa-notes-open workspace))))
       (should (= 2 (length ids)))
-      (list (concat "notes://" (car (remove queued ids)) ".md") queued syncs report))))
+      (list (concat "workspace://notes/" (car (remove queued ids))) queued syncs report))))
 
 (niwa-deftest niwa-tool-note-write/partial-create (:quiet t)
   ,test
@@ -292,7 +292,7 @@
       (should (= 1 syncs))
       (should (string-search "Partial finding" (niwa-tool-note-test--read data-buf address)))
       (should (string-search "unsent" (niwa-tool-note-test--read
-                                       data-buf (concat "notes://" queued ".md"))))
+                                       data-buf (concat "workspace://notes/" queued))))
       (should-not (string-search queued report)))))
 
 (niwa-deftest niwa-tool-note-write/partial-create-retry (:quiet t)
@@ -321,7 +321,7 @@
            (report (plist-get outcome :result))
            (entry (car (niwa-notes-open workspace)))
            (note (niwa-note-resolve (plist-get entry :uuid) workspace))
-           (label (format "Note #%s notes://%s.md" (overlay-get note 'niwa-id) (plist-get entry :uuid))))
+           (label (format "Note #%s workspace://notes/%s" (overlay-get note 'niwa-id) (plist-get entry :uuid))))
       (should (eq 'error (plist-get outcome :status)))
       (should (string-search "Injected extent failure" report))
       (should (string-search (concat "create " label) report))
@@ -531,7 +531,7 @@
         (niwa-note-create "Human note"))
       (niwa-note-dismiss (niwa-note-resolve first workspace))
       (should (string-search "dismissed" (niwa-tool-note-test--read
-                                          data-buf (concat "notes://" first ".md"))))
+                                          data-buf (concat "workspace://notes/" first))))
       (niwa-note-restore first workspace)
       (niwa-instruction-store-flush t)
       (kill-buffer (find-buffer-visiting file))
@@ -545,8 +545,8 @@
           (advice-remove 'niwa-instruction-store-sync counter)))
       (dolist (id (list first second))
         (should (string-search "dismissed" (niwa-tool-note-test--read
-                                            data-buf (concat "notes://" id ".md")))))
-      (let ((listing (niwa-tool-note-test--read data-buf "notes://")))
+                                            data-buf (concat "workspace://notes/" id)))))
+      (let ((listing (niwa-tool-note-test--read data-buf "workspace://notes/")))
         (should (string-match-p "user unsent" listing)))))
   :doc "missing sources refuse dismiss-all before it can dismiss a different note at point"
   (niwa-tool-note-test--workspace
@@ -561,7 +561,7 @@
         (forward-line 1)
         (should-error (niwa-note-dismiss-agent-notes workspace) :type 'user-error))
       (should (string-search "unsent" (niwa-tool-note-test--read
-                                       data-buf (concat "notes://" id ".md")))))))
+                                       data-buf (concat "workspace://notes/" id)))))))
 
 (niwa-deftest niwa-note-dismiss-agent-notes/lookup-cost (:quiet t)
   ,test
@@ -637,7 +637,7 @@
         (should (string-search "Injected sent render failure" report))
         (should (member failed-render (list id second-id)))
         (dolist (uuid (list id second-id))
-          (let ((label (format "Note #%s notes://%s.md"
+          (let ((label (format "Note #%s workspace://notes/%s"
                                (overlay-get (niwa-note-resolve uuid workspace) 'niwa-id) uuid)))
             (should (string-search (concat "dispatched " label) report))
             (if (equal uuid failed-render)

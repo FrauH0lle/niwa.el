@@ -166,7 +166,7 @@ clobbering another conversation's later edits.
 ## Consequences
 
 - User and model note operations share identity, authorship, storage and closing.
-  Read uses the note resource family; NoteWrite performs note mutations. In
+  Read follows `workspace://notes/UUID`; NoteWrite performs note mutations. In
   Plan it may create review notes with optional prepared changes, not change or
   close existing notes. Sending and marking done require the user's request in
   the tool contract; this is not a new permission grant.
@@ -182,6 +182,10 @@ clobbering another conversation's later edits.
   is retained.
 
 ## Decision history
+
+**Inspection follows workspace ownership.** [ADR 0104](0104-keep-resource-addresses-closed-and-capability-neutral.md)
+moves note links under the workspace without changing stored identity,
+attachment intent or the retention policy. A note link never sends the note.
 
 **The original note preset was fixed.** The first implementation used a dedicated
 `niwa-note` preset inheriting `niwa-implement`, and refused ordinary preset

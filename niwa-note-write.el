@@ -140,7 +140,7 @@
 
 (defun niwa-note-write--record (outcome kind note)
   "Record KIND for NOTE in OUTCOME and return the new entry."
-  (let ((entry (list kind (format "Note #%s notes://%s.md" (overlay-get note 'niwa-id)
+  (let ((entry (list kind (format "Note #%s workspace://notes/%s" (overlay-get note 'niwa-id)
                                   (overlay-get note 'niwa-uuid))
                      (and (eq kind 'queued) note))))
     (push entry (niwa-note-write--outcome-effects outcome))

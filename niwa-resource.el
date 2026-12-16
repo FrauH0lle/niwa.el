@@ -195,7 +195,7 @@
 (autoload 'niwa-workspace-resource-execute "niwa-workspace-resource")
 
 (defconst niwa-resource-supported-schemes
-  '(work artifact skill history memory mcp shared niwa notes info workspace sessions)
+  '(work artifact skill history memory mcp shared niwa info workspace sessions)
   "Closed set of resource address schemes understood by niwa.")
 
 (defconst niwa-resource--unreserved
@@ -711,9 +711,6 @@ SCHEME is nil, include roster metadata without resolving skill identities."
           :saved-history-p
           (and (memq scheme '(nil history))
                (niwa-resource--workspace context session) t)
-          :notes-p
-          (and (memq scheme '(nil notes)) session
-               (niwa-session-workspace session) t)
           :safe-path #'niwa-resource--safe-path
           :skills
           (delq nil
@@ -848,6 +845,13 @@ yield makes them public under `executions/'."
          "\n")
       (format "No files found under %s://" (symbol-name scheme)))))
 
+(defun niwa-resource-note-uuid-p (value)
+  "Return non-nil if VALUE names a workspace note by lowercase UUID."
+  (let ((case-fold-search nil))
+    (and (stringp value)
+         (string-match-p
+          "\\`[0-9a-f]\\{8\\}\\(?:-[0-9a-f]\\{4\\}\\)\\{3\\}-[0-9a-f]\\{12\\}\\'" value))))
+
 (defun niwa-resource-parse-address (address)
   "Parse ADDRESS and return a locator plist.
 
@@ -906,9 +910,17 @@ Physical resolution is intentionally not performed here."
                     (t (list :components parts :locator-class 'workspace-relative)))))
                 ('workspace
                  (let ((parts (niwa-resource--exact-components tail)))
-                   (unless (or (null parts) (equal parts '("worktrees")))
-                     (signal 'niwa-resource-error '("Unknown workspace resource; Read workspace://")))
-                   (list :components parts :dynamic-p t)))
+                   (pcase (car parts)
+                     ("notes"
+                      (when (cdr parts)
+                        (unless (and (null (cddr parts)) (not (string-suffix-p "/" address))
+                                     (niwa-resource-note-uuid-p (cadr parts)))
+                          (signal 'niwa-resource-error
+                                  '("Use a UUID from workspace://notes/")))))
+                     (_ (unless (or (null parts) (equal parts '("worktrees")))
+                          (signal 'niwa-resource-error '("Unknown workspace resource; Read workspace://")))))
+                   (list :components parts :dynamic-p (null (cdr parts))
+                         :locator-class (and (cdr parts) 'workspace-relative))))
                 ('niwa
                  (let ((parts (niwa-resource--exact-components tail '("quotas"))))
                    (pcase (car parts)
@@ -949,17 +961,6 @@ Physical resolution is intentionally not performed here."
                      (signal 'niwa-resource-error
                              '("MCP address must name a server and at most one encoded URI")))
                    (list :components parts :dynamic-p (null (cdr parts)))))
-                ('notes
-                 (let ((parts (niwa-resource--parse-components tail)))
-                   (unless (or (null parts)
-                               (and (= (length parts) 1)
-                                    (string-match-p
-                                     "\\`[0-9a-f]\\{8\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{12\\}\\.md\\'"
-                                     (car parts))))
-                     (signal 'niwa-resource-error
-                             '("Notes use notes:// or notes://UUID.md from discovery")))
-                   (list :components parts :dynamic-p (null parts)
-                         :locator-class (and parts 'workspace-relative))))
                 (_ (list :components (niwa-resource--parse-components tail)
                          :dynamic-p (string-empty-p tail)))))
              (components (plist-get specific :components))
@@ -1594,11 +1595,12 @@ the union index read, which already tolerates missing roots."
            (niwa-resource--skill-list-result session operation)
          (signal 'niwa-resource-unavailable
                  (list "Internal resource error: skill file reached discovery execution"))))
+      ((guard (and (eq scheme 'workspace) (equal (car components) "notes")))
+       (niwa-note-resource-execute operation (cdr components) session))
       ((or 'workspace 'sessions)
        (if (plist-get parsed :agent-path)
            (niwa-resource--agent-read (plist-get data :record) parsed (car components))
          (niwa-workspace-resource-execute operation scheme components session)))
-      ('notes (niwa-note-resource-execute operation components session))
       ('history
        (cond
         ((equal (car components) "saved")
@@ -1921,7 +1923,8 @@ errors before any content or handler is reached."
                   (and (eq operation 'grep) (eq scheme 'shared))
                   (and (eq operation 'grep) (eq scheme 'workspace) (equal components '("worktrees")))
                   (and (memq operation '(glob grep))
-                       (or (memq scheme '(work artifact skill memory niwa notes))
+                       (or (memq scheme '(work artifact skill memory niwa))
+                           (and (eq scheme 'workspace) (equal (car components) "notes"))
                            (and (eq scheme 'mcp) (null (cdr components)))
                            (and (eq scheme 'sessions)
                                 (or (null components) (equal (cdr components) '("agents"))))
@@ -2036,7 +2039,7 @@ errors before any content or handler is reached."
                   (plist-get data :address) address)))
         (when (plist-get parsed :agent-path)
           (setq data (niwa-resource--refresh-data data))))
-       ((memq scheme '(info workspace notes))
+       ((memq scheme '(info workspace))
         (setq logical-p t))
        ((eq scheme 'mcp)
         (setq logical-p t))
@@ -2077,9 +2080,6 @@ errors before any content or handler is reached."
      ((memq scheme '(workspace sessions))
       (unless (and session (niwa-session-workspace session))
         "Workspace discovery requires a session workspace"))
-     ((eq scheme 'notes)
-      (unless (and session (niwa-session-workspace session))
-        "Note resources require a session workspace"))
      ((and (eq scheme 'work) (niwa-resource--shared-work-p components))
       (unless root "Shared working files require a workspace"))
      ((and (eq scheme 'history) (equal (car components) "saved"))
@@ -2250,7 +2250,7 @@ executor."
                                 (plist-get data :root)
                                 (when-let* ((session (plist-get data :session)))
                                   (niwa-session-save-path session))
-                                (when-let* (((eq (plist-get data :scheme) 'notes))
+                                (when-let* (((eq (plist-get data :scheme) 'workspace))
                                             (session (plist-get data :session))
                                             (workspace (niwa-session-workspace session)))
                                   (niwa-workspace-root workspace))

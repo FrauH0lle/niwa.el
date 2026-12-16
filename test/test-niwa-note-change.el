@@ -1717,7 +1717,7 @@ runpy.run_path(%s, run_name='__main__')
                    (vector (list :action "create" :file_path "source.txt" :start_line 2
                                  :text "AI suggestion" :prepared_change
                                  "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** End Patch"))))))
-    (should (string-match "notes://\\([a-z0-9-]+\\)\\.md" (plist-get result :result)))
+    (should (string-match "workspace://notes/\\([a-z0-9-]+\\)" (plist-get result :result)))
     (let* ((uuid (match-string 1 (plist-get result :result)))
            (suggestion (niwa-note-resolve uuid workspace)))
       (should-not (overlay-get suggestion 'niwa-note-session-id))
@@ -1751,7 +1751,7 @@ runpy.run_path(%s, run_name='__main__')
                      (vector (list :action "create" :file_path "source.txt" :start_line 2
                                    :text "AI suggestion" :prepared_change
                                    "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** End Patch"))))))
-      (should (string-match "notes://\\([a-z0-9-]+\\)\\.md" (plist-get result :result)))
+      (should (string-match "workspace://notes/\\([a-z0-9-]+\\)" (plist-get result :result)))
       (let ((suggestion (niwa-note-resolve (match-string 1 (plist-get result :result)) workspace)))
         (niwa-note-apply-change suggestion)
         (should (equal "before\nnew\nafter\n" (niwa-test--read-file file)))
@@ -1781,7 +1781,7 @@ runpy.run_path(%s, run_name='__main__')
                          (vector (list :action "create" :file_path "source.txt" :start_line 2
                                        :text "AI suggestion" :prepared_change
                                        "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** End Patch"))))))
-          (should (string-match "notes://\\([a-z0-9-]+\\)\\.md" (plist-get result :result)))
+          (should (string-match "workspace://notes/\\([a-z0-9-]+\\)" (plist-get result :result)))
           (let* ((uuid (match-string 1 (plist-get result :result)))
                  (suggestion (niwa-note-resolve uuid workspace)))
             (niwa-note-apply-change suggestion)
@@ -1831,7 +1831,7 @@ runpy.run_path(%s, run_name='__main__')
       (goto-char (point-min))
       (insert "USER LINE\n")
       (save-buffer))
-    (should (string-match "notes://\\([a-z0-9-]+\\)\\.md" (plist-get result :result)))
+    (should (string-match "workspace://notes/\\([a-z0-9-]+\\)" (plist-get result :result)))
     (niwa-note-apply-change
      (niwa-note-resolve (match-string 1 (plist-get result :result)) workspace))
     (let ((target (copy-sequence
@@ -1852,7 +1852,7 @@ runpy.run_path(%s, run_name='__main__')
                    (vector (list :action "create" :file_path "source.txt" :start_line 2
                                  :text "AI suggestion" :prepared_change
                                  "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** End Patch"))))))
-    (should (string-match "notes://\\([a-z0-9-]+\\)\\.md" (plist-get result :result)))
+    (should (string-match "workspace://notes/\\([a-z0-9-]+\\)" (plist-get result :result)))
     (let* ((uuid (match-string 1 (plist-get result :result)))
            (suggestion (niwa-note-resolve uuid workspace)))
       (niwa-note-apply-change suggestion)
@@ -1880,7 +1880,7 @@ runpy.run_path(%s, run_name='__main__')
                    (vector (list :action "create" :file_path "source.txt" :start_line 2
                                  :text "AI suggestion" :prepared_change
                                  "*** Begin Patch\n*** Update File: source.txt\n@@\n-old\n+new\n*** End Patch"))))))
-    (should (string-match "notes://\\([a-z0-9-]+\\)\\.md" (plist-get result :result)))
+    (should (string-match "workspace://notes/\\([a-z0-9-]+\\)" (plist-get result :result)))
     (let ((suggestion (niwa-note-resolve (match-string 1 (plist-get result :result)) workspace)))
       (niwa-note-apply-change suggestion)
       (should-not (overlay-get suggestion 'niwa-note-session-id))

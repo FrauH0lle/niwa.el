@@ -5,9 +5,9 @@ Use Glob for filename patterns/directories and Grep for content searches.
 Read does not expand wildcards or read ordinary directories.
 
 - Relative paths start at the session working directory. Resource families:
-  `workspace://` (project and worktrees), `sessions://` (coordination metadata),
+  `workspace://` (project, worktrees, marked-code notes), `sessions://` (coordination metadata),
   `work://`, `artifact://`, `skill://`, `history://`, `memory://`,
-  `mcp://`, `shared://`, `notes://`, `info://`, and `niwa://`. Read bare roots for
+  `mcp://`, `shared://`, `info://`, and `niwa://`. Read bare roots for
   available entries. `memory://` groups topics by source and links dated evidence
   separately.
   `sessions://SID/agents/` lists live activity. Only your session's

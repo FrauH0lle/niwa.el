@@ -57,7 +57,7 @@
 (autoload 'niwa-note-mentions-resolve "niwa-note-mentions")
 
 ;; `niwa-notes'
-(declare-function niwa-notes-open "niwa-notes" (workspace))
+(declare-function niwa-notes-open "niwa-notes" (workspace &optional snapshot))
 
 ;; `niwa-persistence'
 (declare-function niwa--restore-file-instructions

@@ -556,7 +556,7 @@ present."
     (push "- `niwa://` - packaged Niwa documentation and tool manuals." lines)
     (push "- `info://` - installed Info manuals and their nodes." lines)
     (when (and session (niwa-session-workspace session))
-      (push "- `workspace://` - project, execution target and Git worktrees." lines)
+      (push "- `workspace://` - project, execution target, Git worktrees and read-only marked-code notes." lines)
       (push "- `sessions://` - workspace roots and mail targets; Read `sessions://current` for your handoff link." lines))
     (when session
       (push (concat "- `work://` - working files; `work://plans/` is "
@@ -567,9 +567,6 @@ present."
       (push "- `artifact://` - persisted tool and execution output." lines))
     (when retained
       (push "- `sessions://current/agents/` - live activity and this session's retained results." lines))
-    (when (plist-get metadata :notes-p)
-      (push "- `notes://` - read-only marked-code notes; Read lists them."
-            lines))
     (when (or (plist-get metadata :saved-history-p)
               (seq-some (lambda (entry) (plist-get entry :history-p))
                         (plist-get metadata :agents)))

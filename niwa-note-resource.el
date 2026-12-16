@@ -10,6 +10,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'niwa-notes)
+(require 'niwa-permission-rules)
 (require 'niwa-persistence)
 
 (defvar niwa-note-resource--source-buffers nil
@@ -24,15 +25,16 @@
         (with-current-buffer buffer (insert-file-contents file))
         buffer)))
 
-(defun niwa-note-resource--header (entry workspace)
-  "Return Markdown metadata for note ENTRY in WORKSPACE."
+(defun niwa-note-resource--header (entry workspace denied)
+  "Return Markdown metadata for ENTRY in WORKSPACE, hiding DENIED paths."
   (let ((properties (plist-get entry :properties)))
-    (format "# Note #%s\n\nAddress: notes://%s.md\nLocation: %s:%d\nAuthor: %s\nState: %s%s\nTags: %s\n\n%s\n"
+    (format "# Note #%s\n\nAddress: workspace://notes/%s\nLocation: %s:%d\nAuthor: %s\nState: %s%s\nTags: %s\n\n%s\n"
             (plist-get properties 'niwa-id)
             (plist-get entry :uuid)
-            (if-let* ((file (plist-get entry :file)))
-                (file-relative-name file (niwa-workspace-root workspace))
-              "(unsaved buffer)")
+            (cond (denied "(unavailable)")
+                  ((plist-get entry :file)
+                   (file-relative-name (plist-get entry :file) (niwa-workspace-root workspace)))
+                  (t "(unsaved buffer)"))
             (plist-get entry :line)
             (plist-get properties 'niwa-note-author)
             (plist-get properties 'niwa-note-state)
@@ -50,10 +52,11 @@
               (widen)
               (when-let* ((range (if (overlayp source)
                                     (cons (overlay-start source) (overlay-end source))
-                                  (niwa-note-anchor-resolve
-                                   (plist-get source :anchor)
-                                   (plist-get source :overlay-start)
-                                   (plist-get source :overlay-end)))))
+                                  (when-let* ((anchor (plist-get source :anchor)))
+                                    (niwa-note-anchor-resolve
+                                     anchor (plist-get source :overlay-start)
+                                     (plist-get source :overlay-end)))))
+                          ((< (car range) (cdr range))))
                 (let* ((text (buffer-substring-no-properties (car range) (cdr range)))
                        (fence (niwa--delimiting-markdown-backticks text)))
                   (list :line (line-number-at-pos (car range))
@@ -64,18 +67,29 @@
           (funcall read-code))
       (file-error nil))))
 
+(defun niwa-note-resource--source-permitted-p (file session)
+  "Return non-nil if SESSION may inspect workspace source FILE."
+  (condition-case nil
+      (and (not (or (niwa-session-draft session) (niwa-session-note-conversation session)))
+           (file-in-directory-p file (niwa-workspace-root (niwa-session-workspace session)))
+           (not (niwa-permission-rules-path-protected-p
+                 file (niwa-session-execution-target session) 'read)))
+    (file-error nil)))
+
 (defun niwa-note-resource--document (entry session)
   "Return ENTRY's text and current code for SESSION."
   (let* ((workspace (niwa-session-workspace session))
          (file (plist-get entry :file))
+         (denied (and file (not (niwa-note-resource--source-permitted-p file session))))
          (observation
           (cond
+           (denied (list :code "Code unavailable: source access restricted."))
            ((not file) (list :code "Code unavailable: no source file."))
-           (t (or (niwa-note-resource--code entry)
+           (t (or (and (file-readable-p file) (niwa-note-resource--code entry))
                   (list :code "Code unavailable: source or anchor missing."))))))
     (when (plist-get observation :line)
       (setq entry (plist-put (copy-sequence entry) :line (plist-get observation :line))))
-    (concat (niwa-note-resource--header entry workspace) "\n" (plist-get observation :code))))
+    (concat (niwa-note-resource--header entry workspace denied) "\n" (plist-get observation :code))))
 
 ;;;###autoload
 (defun niwa-note-resource-execute (operation components session)
@@ -83,11 +97,10 @@
   (let ((workspace (niwa-session-workspace session))
         (niwa-note-resource--source-buffers (make-hash-table :test #'equal)))
     (unwind-protect
-        (progn
-          (niwa-instruction-store-observe workspace)
+        (let ((snapshot (niwa-instruction-store-snapshot workspace)))
           (let* ((entries
                   (append
-                   (niwa-notes-open workspace)
+                   (niwa-notes-open workspace snapshot)
                    (mapcar
                     (lambda (closed)
                       (let* ((source (plist-get closed :instruction))
@@ -97,19 +110,19 @@
                               :uuid (plist-get properties 'niwa-uuid)
                               :properties properties
                               :closed-reason (plist-get source :closed-reason))))
-                    (niwa-notes-closed workspace t))))
+                    (plist-get snapshot :closed-notes))))
                  (selected (and components
-                                (cl-find (file-name-base (car components)) entries
+                                (cl-find (car components) entries
                                          :key (lambda (entry) (plist-get entry :uuid))
                                          :test #'equal))))
             (when (and components (not selected))
               (signal 'niwa-resource-unavailable
-                      '("Note not found in this workspace; Read notes:// to discover notes")))
+                      '("Note not found; Read workspace://notes/ to discover notes")))
             (cond
              ((memq operation '(glob grep))
               (list :resource-search-documents
                     (mapcar (lambda (entry)
-                              (cons (concat (plist-get entry :uuid) ".md")
+                              (cons (plist-get entry :uuid)
                                     (if (eq operation 'glob) ""
                                       (niwa-note-resource--document entry session))))
                             (if selected (list selected) entries))))
@@ -119,7 +132,7 @@
                   (mapconcat
                    (lambda (entry)
                      (let ((properties (plist-get entry :properties)))
-                       (format "notes://%s.md\t#%s %s %s%s"
+                       (format "workspace://notes/%s\t#%s %s %s%s"
                                (plist-get entry :uuid) (plist-get properties 'niwa-id)
                                (plist-get properties 'niwa-note-author)
                                (plist-get properties 'niwa-note-state)

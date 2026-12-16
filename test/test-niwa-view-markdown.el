@@ -392,11 +392,11 @@
                       (make-overlay 5 8)))
               resolved)
           (with-temp-buffer
-            (insert (format "See notes://%s.md." uuid))
+            (insert (format "See workspace://notes/%s." uuid))
             (setq-local niwa--session session)
             (niwa-view--decorate-markdown-in-range (point-min) (point-max))
             (goto-char (point-min))
-            (search-forward "notes://")
+            (search-forward "workspace://notes/")
             (cl-letf (((symbol-function 'niwa-note-resolve)
                        (lambda (identity workspace)
                          (setq resolved (list identity workspace))

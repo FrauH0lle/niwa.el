@@ -5,7 +5,7 @@ Status: accepted
 ## Current decision
 
 Niwa exposes one closed resolver for `work://`, `artifact://`, `skill://`,
-`history://`, `memory://`, `mcp://`, `shared://`, `notes://`,
+`history://`, `memory://`, `mcp://`, `shared://`,
 `info://`, `workspace://`, `sessions://` and `niwa://`. An address
 serializes a canonical locator; it grants no authority. Preparation validates
 an opaque attempt and logical authority facts before permission. Authorized
@@ -26,7 +26,7 @@ conversations use it for deliberate retrieval of parent decisions; no new scheme
 or automatic context import is needed. Bare `history://` remains Read-only
 discovery. Curated memory and journal retention are independent of it.
 
-`notes://` projects marked-code notes in the session's workspace through Read,
+`workspace://notes/` projects the session workspace's marked code through Read,
 Glob and Grep. UUID addresses retain identity while discovery and each document
 show the display number used by `@note:N`. The family is read-only, includes
 retained closed notes, and exposes no conversation history. Code is current
@@ -148,6 +148,12 @@ All revisions below refine ADR 0104's closed resolver decision.
   The durable registry already stores paths and payloads under the owning
   session, not resource URLs. Rebuild links there; do not rewrite historical
   prose or tool arguments or resolve old aliases at runtime.
+
+- **Note ownership (2026-12-16).** Replace `notes://UUID.md` with
+  `workspace://notes/UUID`. Notes belong to the workspace and are not files.
+  Records and bound mentions already carry UUIDs. Derive links from those
+  identities, not display numbers or historical text. Inspect a read-only
+  snapshot because ordinary store observation can install overlays or write.
 
 - **Workspace handoffs (2026-12-16).** Window focus cannot identify the
   requesting agent's root. Resolve `sessions://current` from the caller and

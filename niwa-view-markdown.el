@@ -255,7 +255,7 @@ Both sources consulted here are already in memory."
   "Text properties that make rendered text act like a link.")
 
 (defconst niwa-view--resource-address-regexp
-  (concat "\\(?:\\(?:work\\|artifact\\|skill\\|memory\\|niwa\\|info\\|history\\|shared\\|notes\\|workspace\\|sessions\\)"
+  (concat "\\(?:\\(?:work\\|artifact\\|skill\\|memory\\|niwa\\|info\\|history\\|shared\\|workspace\\|sessions\\)"
           "://[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]\\|\\(?:niwa\\|info\\|workspace\\|sessions\\|memory\\)://\\)")
   "Regexp matching a resource address the view can open.
 Trailing sentence punctuation is not part of the address.")
@@ -287,7 +287,7 @@ source buffer.  Resolution runs here, on click, never during a redraw."
    ((or (string-match-p "\\`memory://\\(?:[^/]+/\\)?\\'" address)
         (string-prefix-p "memory://journal/" address))
     (niwa-view--display-catalog address))
-   ((string-match "\\`notes://\\([^/]+\\)\\.md\\'" address)
+   ((string-match "\\`workspace://notes/\\([^/]+\\)\\'" address)
     (niwa-view--visit-note (match-string 1 address) address))
    (t
     (let ((path (condition-case err
@@ -302,20 +302,25 @@ source buffer.  Resolution runs here, on click, never during a redraw."
         (find-file-read-only-other-window path))))))
 
 (defun niwa-view--visit-note (identity label)
-  "Jump to the open note with numeric ID or UUID IDENTITY in its file.
-LABEL names the reference in the error when no such note is open."
+  "Jump to open note IDENTITY, or preview a retained UUID document.
+LABEL names a numeric reference when no such note is open."
   (let* ((session (bound-and-true-p niwa--session))
          (note (and session
                     (niwa-note-resolve identity (niwa-session-workspace session)))))
-    (unless note
-      (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "No open note for %s" label))
-    (pop-to-buffer (overlay-buffer note))
-    (goto-char (overlay-start note))))
+    (cond
+     (note (pop-to-buffer (overlay-buffer note))
+           (goto-char (overlay-start note)))
+     ((stringp identity)
+      (niwa-view--display-catalog (concat "workspace://notes/" identity)))
+     (t (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "No open note for %s" label)))))
 
 (defun niwa-view--note-mention-action (button)
   "Jump to the note BUTTON's `@note:N' mention names."
-  (niwa-view--visit-note (button-get button 'niwa-view-note-id)
-                         (button-label button)))
+  (let* ((text (buffer-substring (button-start button) (button-end button)))
+         (binding (niwa-mention-bindings-starting-at text 0)))
+    (niwa-view--visit-note (or (plist-get binding :note-uuid)
+                               (button-get button 'niwa-view-note-id))
+                           (button-label button))))
 
 (defun niwa-view--linkify-note-mentions-in-range (start end)
   "Make `@note:N' mentions between START and END jump to their note.
@@ -344,7 +349,7 @@ Resolution waits for the click, so a redraw does no note lookup."
   (let ((scope (niwa-diagnostic-scope (current-buffer)))
         (origin (or niwa-view--catalog-origin (current-buffer)))
         (line 1))
-    (when (string-match (concat "\\`\\(niwa://docs/[^:]+\\.md\\|info://[^:/]+/[^:]+\\|workspace://worktrees/\\|sessions://[^:]+\\)"
+    (when (string-match (concat "\\`\\(niwa://docs/[^:]+\\.md\\|info://[^:/]+/[^:]+\\|workspace://worktrees/\\|workspace://notes/[^:]+\\|sessions://[^:]+\\)"
                                 ":\\([1-9][0-9]*\\)\\(?::\\|\\'\\)") address)
       (setq line (string-to-number (match-string 2 address))
             address (match-string 1 address)))
@@ -372,6 +377,9 @@ Resolution waits for the click, so a redraw does no note lookup."
   "Open BUTTON's URL with `browse-url', or its resource address."
   (when-let* ((url (button-get button 'niwa-view-url)))
     (cond
+     ((and (not niwa-view--catalog-origin)
+           (string-match-p "\\`workspace://notes/[^:/]+\\'" url))
+      (niwa-view--visit-resource url))
      ((or (member url '("niwa://" "niwa://docs")) (string-prefix-p "niwa://docs/" url)
           (string-prefix-p "info://" url)
           (string-prefix-p "workspace://" url) (string-prefix-p "sessions://" url))

@@ -35,7 +35,7 @@ resource URI.
 | Saved workspace conversations | `history://saved[/SESSION[/SEGMENT]]` | yes | yes | yes | no |
 | Persistent memory | `memory://`, `memory://ROOT-KEY/`, `memory://ROOT-KEY/RELATIVE-PATH` | yes | yes | yes | explicit file descendants |
 | Workspace journal | `memory://journal/`, `memory://journal/FILE` | yes | yes | yes | no |
-| Workspace notes | `notes://`, `notes://UUID.md` | yes | yes | yes | no |
+| Workspace notes | `workspace://notes/`, `workspace://notes/UUID` | yes | IDs | yes | no |
 | MCP resource | `mcp://`, `mcp://ENCODED-SERVER`, `mcp://ENCODED-SERVER/ENCODED-URI` | yes | names | catalog | no |
 | Shared item | `shared://`, `shared://ID[/PART]`, `shared://library[/NAME][/sheet.png]` | yes | no | text views | attached remote HTML files only |
 | Niwa catalogs | `niwa://` | yes | no | no | no |
@@ -81,7 +81,7 @@ current resource metadata has a usable surface:
 
 - `workspace://` and `sessions://` require a session workspace, not a save;
 - `skill://` requires at least one enabled, discoverable skill;
-- `notes://` requires the session's workspace; discovery advertises the family
+- `workspace://notes/` requires the session's workspace; discovery advertises it
   without observing the instruction store or reading note contents;
 - `sessions://current/agents/` is highlighted when agents are retained;
 - live `history://root[/PATH]` requires a live root conversation or a retained
@@ -174,9 +174,9 @@ The address forms have these identity rules:
 - `info://MANUAL/NODE` identifies one node by its exact name in an installed
   local manual. Encode each name separately, including any `/` in the node
   name. Neither an arbitrary Info file path nor the whole-file `*` is a node.
-- `notes://UUID.md` names a note by its lowercase UUID in the session's
+- `workspace://notes/UUID` names a note by its lowercase UUID in the session's
   workspace, not by its display number or a source-file path. It is a
-  workspace-relative locator; bare `notes://` is dynamic discovery. There
+  workspace-relative locator; `workspace://notes/` is dynamic discovery. There
   are no workspace selectors, nested paths or numeric aliases.
 
 Exact locators may be atomically bound and later resolve current content.
@@ -531,22 +531,22 @@ composer can still insert `memory://journal/`; request-time discovery populates 
 descendants. Authorized operations always validate current storage, independently
 of the discovery observation and whether automatic capture is enabled.
 
-### `notes://`
+### `workspace://notes/`
 
 This family exposes marked-code notes, not shared working files. It supports
 Read, Glob and Grep only. The session's workspace is the sole owner, including
 when a retained agent supplies the call; an explicit alternative workspace
 cannot redirect it. A session without a workspace is unavailable.
 
-Bare Read returns note addresses with display numbers, authors and lifecycle
-states. Each `notes://UUID.md` reads a Markdown document with its number and
+Collection Read returns note addresses with display numbers, authors and lifecycle
+states. Each `workspace://notes/UUID` reads a Markdown document with its number and
 address, complete text, tags, author, lifecycle state, source location and current
 marked code. Recently closed notes remain discoverable and readable within the
 existing closed-note retention policy, with their close reason. Expired or
 unknown UUIDs fail with discovery guidance. Empty discovery succeeds without
 creating storage, a session or a note.
 
-Glob matches the logical `UUID.md` names without reading source contents.
+Glob matches UUIDs without reading source contents.
 Grep searches the same Markdown documents Read returns, using the ordinary
 search filters, bounds and canonical address projection. A content match's
 line number addresses the note document, not the source file. Authorized
@@ -558,7 +558,11 @@ buffers without visiting files or creating source overlays. Each unopened file
 is read at most once per operation, and temporary buffers and search snapshots
 are discarded on settlement. Unreadable code and missing or unresolved source
 anchors are explicit unavailable annotations, never old anchor text represented
-as current code. The note's own text and metadata remain readable.
+as current code. The note's own text and metadata remain readable. Sources
+outside the workspace, inaccessible paths and checkout code from a private
+draft session expose neither the path nor the code. Inspection does not install
+notes, synchronize a competing write or prune the store. If local note edits
+conflict with a changed store, synchronize before retrying.
 
 Discovery advertises only the family and its capabilities, never note contents.
 Completion offers its prefix without loading notes or observing their store;

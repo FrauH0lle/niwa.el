@@ -20,7 +20,7 @@ Leave findings on code or manage notes the user asks you to change.
 
 ### When NOT to use
 Do not close notes, send them or mark them done unless the user asks. Creating a note
-does not send it. Read existing notes with Read at notes:// instead.
+does not send it. Read existing notes at workspace://notes/ instead.
 
 ### How to use
 Pass operations in order; one call performs one store sync. Create needs
@@ -29,7 +29,7 @@ start_line. Omit match for whole lines. To point at an expression or other
 exact text, set match to that case-sensitive text, including any line breaks,
 within the line range. If it appears more than once, supply occurrence (1-based).
 Text defaults to empty. Tags replace the whole tag list; [] clears.
-Other actions name an existing note's UUID as id (from notes://UUID.md).
+Other actions name an existing note's UUID as id (from workspace://notes/UUID).
 In read-only conversations only create is allowed. Optional prepared_change
 captures an ApplyPatch-format suggestion without writing source; the user
 applies it. Hard path denials still apply, but preparation needs no approval.

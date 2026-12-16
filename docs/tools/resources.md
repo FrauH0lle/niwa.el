@@ -41,9 +41,9 @@ the base prompt's tool-orchestration section.
   `root/review/*`. Only your own session links to results. Read
   `sessions://current/agents/root/review` for the latest settled result or
   NOT READY. This neither waits for the agent nor reads its transcript.
-- `notes://` - read-only marked-code notes in this session's workspace. Use
+- `workspace://notes/` - read-only marked-code notes in this workspace. Use
   Read to list display numbers and UUID addresses; Read, Glob and Grep accept
-  returned `notes://UUID.md` addresses. Write a note's address in a reply to
+  returned `workspace://notes/UUID` addresses. Write an open note's address to
   link it: the user clicks it to jump to the note in its file. These are
   distinct from working files under `work://shared/`; reading a note does not
   send it or start a conversation.
