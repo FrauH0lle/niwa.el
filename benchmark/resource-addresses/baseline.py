@@ -118,7 +118,7 @@ def snapshot(temp, revision=BASE):
         with tarfile.open(temp / 'source.tar') as archive:
             archive.extractall(dest, filter='data')
 
-    extract(ROOT, revision, temp / 'src', 'niwa*.el', 'prompts', 'skills', 'docs',
+    extract(ROOT, revision, temp / 'src', 'niwa*.el', 'prompts', 'skills', 'agents', 'docs',
             'test/*.el', 'test/fixtures/acp-agent.py', 'scripts')
     deps = temp / 'deps'
     packages = BENCH['freeze_dependencies'](ROOT / '.eask/31.1/elpa', deps)
