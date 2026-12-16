@@ -68,8 +68,8 @@
                    ("sessions://current/work/\u00e4 b.md" . "sessions://current/work/%C3%A4%20b.md")
                    ("memory://journal" . "memory://journal/")
                    ("memory://journal/" . "memory://journal/")
-                   ("history://root/" . "history://root")
-                   ("history://%72oot" . "history://root")
+                   ("sessions://s/history" . "sessions://s/history/")
+                   ("sessions://s/history/%72oot" . "sessions://s/history/root")
                    ("history://%73aved/session" . "history://saved/session")
                    ("mcp://server/" . "mcp://server")
                    ("shared://library/System Design/sheet.png"
@@ -166,11 +166,11 @@
                    "memory://root/topic.md"
                    "sessions://here/agents/reviewer"
                    "sessions://here/agents/root"
-                   "history://reviewer"
-                   "history://root#"
-                   "history://root/../other"
+                   "sessions://here/history/reviewer"
+                   "sessions://here/history/root#"
+                   "sessions://here/history/root/../other"
                    "sessions://here/agents/root/Reviewer"
-                   "history://root/reviewer.name"
+                   "sessions://here/history/root/reviewer.name"
                    "skill://name@ABC"
                    (concat "skill://name@" (upcase digest))
                    "mcp://server/uri/extra"
@@ -185,14 +185,14 @@
              (parsed (niwa-resource-parse-address address)))
         (should (equal address (plist-get parsed :canonical)))
         (should (= (length "here/agents/root/reviewer") (plist-get parsed :fragment-p))))))
-  :doc "accepts the root history as a session-relative read-only address"
-  (let ((parsed (niwa-resource-parse-address "history://root")))
-    (should (equal '("root") (plist-get parsed :components)))
-    (should (equal "history://root" (plist-get parsed :canonical)))
-    (should (eq 'session-relative (plist-get parsed :locator-class)))
+  :doc "accepts the root history as a workspace-relative read-only address"
+  (let ((parsed (niwa-resource-parse-address "sessions://s/history/root")))
+    (should (equal '("s" "history" "root") (plist-get parsed :components)))
+    (should (equal "sessions://s/history/root" (plist-get parsed :canonical)))
+    (should (eq 'workspace-relative (plist-get parsed :locator-class)))
     (should-not (plist-get parsed :dynamic-p))
     (dolist (operation '(glob apply-patch))
-      (should-error (niwa-resource-prepare operation "history://root" nil)
+      (should-error (niwa-resource-prepare operation "sessions://s/history/root" nil)
                     :type 'niwa-resource-error)))
   :doc "decodes one encoded MCP URI component without splitting it"
   (let ((parsed (niwa-resource-parse-address "mcp://server/a%2Fb%3Fx")))
@@ -1052,7 +1052,7 @@
              (list :file_path address :offset 1000000 :limit 1))
             (should (stringp result))
             (should (string-search "NOT READY" result))
-            (should (string-search "history://root/reviewer" result))
+            (should (string-search "sessions://here/history/root/reviewer" result))
             (should-not (string-prefix-p "Error:" result))
             (should-not (string-search "stale secret result" result))
             (should-not (string-search "#/findings" result))))))))
@@ -1075,7 +1075,7 @@
         (let ((status (read-agent nil)))
           (should (string-search "NOT READY" status))
           (should (string-search "history is not yet available" status))
-          (should-not (string-search "history://root/reviewer" status)))
+          (should-not (string-search "sessions://here/history/root/reviewer" status)))
         (dolist (options '((:offset -1) (:limit -1) (:pages "1") (:max_width 10)))
           (should (string-prefix-p "Error:" (read-agent options))))
         (setf (niwa-agent-record-activity record) 'idle)
@@ -1106,7 +1106,7 @@
         (let* ((record (niwa-agent-record--create
                         :path "/root/reviewer" :role "reviewer"
                         :activity 'idle :conversation-buffer buffer))
-               (session (niwa-session--create)))
+               (session (niwa-session--create :session-id "s")))
           (with-current-buffer buffer
             (org-mode)
             (insert "A user request\n")
@@ -1119,13 +1119,13 @@
           (let ((listing
                  (niwa-resource-execute
                   (niwa-resource-prepare
-                   'read "history://" (list :session session))))
+                   'read "sessions://s/history/" (list :session session))))
                 (history
                  (niwa-resource-execute
                   (niwa-resource-prepare
-                   'read "history://root/reviewer"
+                   'read "sessions://s/history/root/reviewer"
                    (list :session session)))))
-            (should (string-match-p "history://root/reviewer"
+            (should (string-match-p "sessions://s/history/root/reviewer"
                                     (plist-get listing :result)))
             (should (string-match-p "An assistant decision"
                                     (plist-get history :result)))
@@ -1136,7 +1136,7 @@
   (with-temp-buffer
     (org-mode)
     (let* ((root (current-buffer))
-           (session (niwa-session--create))
+           (session (niwa-session--create :session-id "s"))
            (record (niwa-agent-record--create
                     :path "/root/reviewer" :role "reviewer" :activity 'idle
                     :conversation-buffer root)))
@@ -1162,7 +1162,7 @@
             (position (point)))
         (with-temp-buffer
           (org-mode)
-          (setq-local niwa--session (niwa-session--create))
+          (setq-local niwa--session (niwa-session--create :session-id "s"))
           (insert "Unrelated caller conversation\n")
           (cl-labels
               ((read-history (address)
@@ -1171,9 +1171,9 @@
                    (niwa-resource-prepare
                     'read address (list :session session)))
                   :result)))
-            (should (equal "history://root\tdefault\tready"
-                           (read-history "history://")))
-            (let ((root-history (read-history "history://root")))
+            (should (equal "sessions://s/history/root\tdefault\tready"
+                           (read-history "sessions://s/history/")))
+            (let ((root-history (read-history "sessions://s/history/root")))
               (should (string-match-p "Root user request" root-history))
               (should (string-match-p "Root assistant answer" root-history))
               (should (string-match-p "visible tool evidence" root-history))
@@ -1185,15 +1185,15 @@
               (niwa-session--set-agent-registry
                session (list (cons "/root/reviewer" record)))
               (should (equal root-history
-                             (read-history "history://root/reviewer")))
-              (dolist (address '("history://root" "history://root/reviewer"))
+                             (read-history "sessions://s/history/root/reviewer")))
+              (dolist (address '("sessions://s/history/root" "sessions://s/history/root/reviewer"))
                 (let ((search (niwa-resource-execute
                                (niwa-resource-prepare
                                 'grep address (list :session session)))))
                   (should (equal root-history
                                  (cdar (plist-get search :resource-search-documents))))))
               (let (pages)
-                (dolist (address '("history://root" "history://root/reviewer"))
+                (dolist (address '("sessions://s/history/root" "sessions://s/history/root/reviewer"))
                   (let* ((attempt (niwa-resource-prepare
                                    'read address (list :session session)))
                          (niwa-resource-current-attempts
@@ -1213,9 +1213,9 @@
         (should (= position (point)))
         (should-not (niwa-session-save-path session)))))
   :doc "refreshes root availability without reading another ambient session"
-  (let* ((session (niwa-session--create))
+  (let* ((session (niwa-session--create :session-id "s"))
          (attempt (niwa-resource-prepare
-                   'read "history://root" (list :session session))))
+                   'read "sessions://s/history/root" (list :session session))))
     (with-temp-buffer
       (org-mode)
       (insert "Root appeared while permission was pending\n")
@@ -1224,9 +1224,9 @@
                "Root appeared"
                (plist-get (niwa-resource-execute attempt) :result)))
       (setq attempt (niwa-resource-prepare
-                     'read "history://root" (list :session session))))
+                     'read "sessions://s/history/root" (list :session session))))
     (with-temp-buffer
-      (setq-local niwa--session (niwa-session--create))
+      (setq-local niwa--session (niwa-session--create :session-id "s"))
       (niwa-session-set-root-buffer niwa--session (current-buffer))
       (insert "Unrelated live root\n")
       (should-error (niwa-resource-execute attempt)
@@ -1234,7 +1234,7 @@
       (should-error
        (niwa-resource-execute
         (niwa-resource-prepare
-         'read "history://root" (list :session session)))
+         'read "sessions://s/history/root" (list :session session)))
        :type 'niwa-resource-unavailable))))
 
 (niwa-deftest niwa-resource-history-provider-cold-hydration ()
@@ -1282,7 +1282,7 @@
           (let ((result
                  (niwa-resource-execute
                   (niwa-resource-prepare
-                   'read "history://root/reviewer"
+                   'read "sessions://current/history/root/reviewer"
                    (list :session session)))))
             (should (string-match-p "Cold retained decision"
                                     (plist-get result :result)))

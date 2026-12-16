@@ -44,6 +44,10 @@
 (autoload 'niwa-plan-artifact-path-p "niwa-plan")
 (autoload 'niwa-plan-hash "niwa-plan")
 
+;; `niwa-prompt-index'
+(declare-function niwa-session-artifacts-content-start "niwa-prompt-index" (buffer))
+(autoload 'niwa-session-artifacts-content-start "niwa-prompt-index")
+
 ;; `niwa-reminders'
 (declare-function niwa-reminders-clone-list "niwa-reminders" (reminders))
 (autoload 'niwa-reminders-clone-list "niwa-reminders")
@@ -292,7 +296,7 @@ only through PICKED-CUM-TURN.  Entries with non-integer
     lease ownership-epoch
     lease-renewal-timer lease-renewal-job save-path session-id created-at updated-at
     current-segment forked-from-session-id forked-from-turn fork-type
-    forked-from-fork-point-id worktree-source-root worktree-directory
+    forked-from-fork-point-id history-copy-boundary worktree-source-root worktree-directory
     worktree-branch worktree-base-commit prompt-index chapters file-snapshots
     untracked-effects
     durable-tree-ensured allocation-in-progress
@@ -463,6 +467,7 @@ NATIVE-CANDIDATE supplies independent histories for `plan-origin' only."
            :forked-from-fork-point-id
            (unless fork-p
              (niwa-session-forked-from-fork-point-id session))
+           :history-copy-boundary nil
            :worktree-source-root
            (unless fork-p
              (niwa-session-worktree-source-root session))
@@ -668,6 +673,7 @@ caches never become fork authority."
                       rel-path staging-path)))
           (niwa-session-fork--materialize-fork-artifact
            source rel-path staging-path))))
+    (niwa-session-fork-record-copy-boundary child staging-path)
     (niwa-session-codec-write
      (niwa-session-artifacts-sidecar-path staging-path)
      (niwa-session-artifacts--live-sidecar child staging-buffer))
@@ -683,6 +689,20 @@ caches never become fork authority."
         (error "Fork staging validation failed"))
       (setf (niwa-session-checkpoint-state child)
             (niwa-session-checkpoint-state (plist-get restored :session))))))
+
+(defun niwa-session-fork-record-copy-boundary (child staging-path)
+  "Bind CHILD's copied prefix to its own identity before publication.
+Read the exact staged segment in STAGING-PATH, not the live parent.
+The leading drawer can change independently when gptel saves bounds."
+  (let* ((segment (or (niwa-session-current-segment child) 1))
+         (path (niwa-session-artifacts-segment-path staging-path segment)))
+    (with-temp-buffer
+      (let ((coding-system-for-read 'utf-8-unix)) (insert-file-contents path))
+      (let ((body (buffer-substring-no-properties (niwa-session-artifacts-content-start (current-buffer))
+                                                  (point-max))))
+        (setf (niwa-session-history-copy-boundary child)
+              (list (niwa-session-session-id child) segment
+                    (format "%d %s" (length body) (secure-hash 'sha256 body))))))))
 
 (defun niwa-session-fork--publish-fork
     (child buffer staging-buffer parent-save-path staging-path new-save-path

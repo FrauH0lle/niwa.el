@@ -57,10 +57,20 @@ the base prompt's tool-orchestration section.
   link it: the user clicks it to jump to the note in its file. These are
   distinct from working files under `workspace://work/`; reading a note does not
   send it or start a conversation.
-- `history://` - conversation history. Read/Grep `history://root` for the main
-  conversation or `history://root/PATH` for a retained agent conversation. In
-  scoped conversations, retrieve relevant earlier decisions here when the
-  request needs broader context. Read/Glob/Grep `history://saved` for saved
+- `sessions://current/history/` - Read lists conversations; Grep searches the
+  root across archives. Read/Grep `sessions://current/history/root` for the
+  main conversation including unsaved decisions or follow a returned child
+  path to inspect that transcript, not its result. Other session IDs expose
+  only authorized saved root text. Private delegation mail and request tool
+  records stay in the receiving or calling session, not a fork or Save As copy.
+  Recorded history lookups can contain that same private text. Read and Grep
+  omit those calls outside their proven owner, including in retained child
+  transcripts after a copy. Child records have no per-session boundary, so
+  this also covers later lookups there. Ordinary child text and tools remain.
+  An Eval or ToolCall row with a recorded bridge block whose ownership
+  cannot be verified is also withheld from other sessions.
+  History shows tool results without their internal render metadata.
+  Read/Glob/Grep `history://saved` for saved
   workspace conversations; narrow by the session/segment paths returned there.
 - `memory://` - curated indexes by source in precedence order. Read one source
   at `memory://ROOT-KEY/` or its original `MEMORY.md`. Follow the returned

@@ -5,7 +5,8 @@ Use Glob for filenames and Read for a known contiguous range.
 - Searches from the session working directory unless `path` selects another
   file or directory. Supported resources: `workspace://work/`, `sessions://current/work/`, `sessions://current/plans/`, `artifact://`, a selected `skill://` package,
   curated `memory://` or its descendants, separate `memory://journal/` evidence, `history://saved`
-  or its descendants, `history://root` or a retained-agent history descendant,
+  or its descendants, `sessions://SID/history/` (root across archives),
+  `sessions://current/history/root` or an explicit retained-agent path below it,
   `shared://` text views, `workspace://notes/` or a returned note address,
   and `niwa://docs/` or its descendants.
   Search exact Info nodes at `info://MANUAL/NODE` without file filters.
@@ -15,7 +16,7 @@ Use Glob for filenames and Read for a known contiguous range.
   metadata and stored receipts, not provider bodies. Omit file filters.
   Search your private assignments and reports at `workspace://requests/`.
   At `skill://`, `mcp://` or a selected MCP server, search catalog rows, not bodies;
-  omit file filters. Bare `history://` and agent results do not support Grep.
+  omit file filters. Agent result addresses do not support Grep.
 - Patterns use ripgrep syntax. For literal parentheses or braces, character
   classes such as `[(]` and `[{]` avoid escaping ambiguity. `multiline=true`
   permits matches across lines; ordinary patterns match within one line.

@@ -1088,7 +1088,7 @@ plan state rather than free-form local content. A Fork drops the copied
 accepted at the fork point, after re-verifying its recorded hash. The child
 therefore starts without an inherited current-plan draft.
 
-Session-owned working files and plans, `artifact://`, retained results and live `history://` addresses
+Session-owned working files and plans, `artifact://`, retained results and live `sessions://current/history/` addresses
 belong to the session's execution target. Client-local skill and memory roots
 retain their origin, while MCP addresses use the current configured connection;
 no resource address changes a session's target. See
@@ -2775,6 +2775,14 @@ The `v0.10.0` step uses a unique settled fork point as the exchange ID only
 when the published index and verified transcript agree on the prompt and
 completion. Unknown turns remain readable in history without an exchange
 ID. In particular, an old continuation lacks exact copied-tail bounds.
+
+Migration never infers a `:history-copy-boundary` from lineage. A fork point
+can survive a later Save As. Old copies without that field keep ordinary
+history but cannot prove ownership of private delegation rows. New forks
+and Save As copies record the new session ID, segment and exact copied
+body length and SHA-256, excluding the mutable leading property drawer.
+Only rows after that verified prefix belong to the new session. Later
+segments need their own session ID and verified inherited prefix.
 
 An old transcript citation is a separate question: one may include several
 turns or only delivered mail. `niwa-migrate-session-history-range` requires

@@ -10,6 +10,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'url-util)
 (require 'niwa-tool-render-data)
 (require 'niwa-transcript-audit)
 (require 'niwa-transcript-source)
@@ -2394,6 +2395,76 @@ assistant turn."
 
 (defvar read-eval)
 
+(defun niwa-transcript--mail-receipt-p (end prefix)
+  "Check for PREFIX in the trusted receipt following the block at END."
+  (save-excursion
+    (goto-char end)
+    (skip-chars-forward " \t\r\n")
+    (when-let* ((start (point))
+                ((looking-at-p (regexp-quote niwa--hook-audit-open)))
+                (limit (search-forward niwa--hook-audit-close nil t))
+                (span (car (niwa-transcript-audit-buffer-spans 'mailbox-receipt start limit)))
+                ((= start (plist-get span :start)))
+                (id (plist-get (plist-get span :record) :id)))
+      (and (stringp id) (string-prefix-p prefix id)))))
+
+(defun niwa-transcript--private-call-p (name args)
+  "Whether tool NAME with ARGS can return participant-only evidence."
+  (pcase name
+    ("Delegate" t)
+    ((or "Read" "Grep" "Glob")
+     (let ((path (plist-get args (if (equal name "Read") :file_path :path)))
+           (case-fold-search t))
+       (when (and (stringp path) (string-match-p "\\`\\(?:workspace\\|sessions\\|history\\)://" path))
+         (let ((target (url-unhex-string path)))
+           (or (string-match-p "\\`workspace://requests\\(?:/\\|\\'\\)" target)
+               (and (not (equal name "Glob"))
+                    (or (string-prefix-p "history://" target t)
+                        (string-match-p "\\`\\(?:sessions://[^/]+/\\|workspace://\\)history\\(?:/\\|\\'\\)"
+                                        target))))))))))
+
+(defun niwa-transcript--private-child-call-p (start end)
+  "Check recorded bridge calls in START..END, not the expression or result."
+  (save-excursion
+    (goto-char start)
+    (cl-loop while (search-forward niwa-tool-render-data-open end t)
+             thereis
+             (let* ((pos (match-beginning 0))
+                    (verified (niwa-transcript--render-data-block-at pos end))
+                    (block (or verified (niwa-transcript--render-data-block-at pos end t)))
+                    (data (caddr block))
+                    (calls (plist-get data :calls)))
+               (when block (goto-char (cadr block)))
+               ;; An unverified bridge may still carry private child previews.
+               (and (memq (plist-get data :kind) '(eval ptc))
+                    (or (not verified) (not (proper-list-p calls))
+                        (cl-some (lambda (call)
+                                   (niwa-transcript--private-call-p (plist-get call :tool) (plist-get call :args)))
+                                 calls)))))))
+
+(defun niwa-transcript-private-delegation-p (kind start end)
+  "Whether classified KIND at START..END contains participant-only evidence."
+  (pcase kind
+    ('mailbox
+     (save-excursion
+       (goto-char start)
+       (skip-chars-forward " \t\r\n" end)
+       (or (looking-at-p "<agent-message type=\"REPORT\"")
+           (and (looking-at-p "<agent-message type=\"REQUEST\"")
+                (not (and (looking-at-p "<agent-message type=\"REQUEST\" sender=\"/inbox/")
+                          (niwa-transcript--mail-receipt-p end "inbox:"))))
+           (and (looking-at-p "<agent-message type=\"MAIL\"")
+                (niwa-transcript--mail-receipt-p end "assignment-hold:")))))
+    ('tool
+     (let* ((text (buffer-substring-no-properties start end))
+            (pos (niwa-transcript--summary-tool-sexp-start text))
+            (read-eval nil)
+            (form (and pos (ignore-errors (car (read-from-string text pos)))))
+            (name (plist-get form :name)))
+       (or (niwa-transcript--private-call-p name (plist-get form :args))
+           (and (member name '("Eval" "ToolCall"))
+                (niwa-transcript--private-child-call-p start end)))))))
+
 (defun niwa-transcript--instruction-tool-p (form)
   "Return non-nil if transcript call FORM delivers Skill instructions."
   (or (equal (plist-get form :name) "Skill")
@@ -2406,9 +2477,10 @@ assistant turn."
             (`((Skill . ,_) . ,end) (string-blank-p (substring source end))))))))
 
 (defun niwa-transcript--summary-tool-parts
-    (text cap tool-results-dir tool-id)
+    (text cap tool-results-dir tool-id &optional hide-render-data)
   "Return neutral call/result evidence parts for tool TEXT.
 CAP bounds ordinary result characters; Skill instruction results stay complete.
+HIDE-RENDER-DATA omits metadata owned by TOOL-ID before applying CAP.
 TOOL-RESULTS-DIR and TOOL-ID resolve
 trusted native media metadata without returning payload bytes."
   (let* ((extracted
@@ -2430,9 +2502,11 @@ trusted native media metadata without returning payload bytes."
                       form (max 80 (min 800 cap)))))
               (let* ((close (string-match "\n#\\+end_tool[^\n]*\n?\\'"
                                           visible form-end))
+                     (raw (substring visible form-end close))
                      (body (string-trim
-                            (substring visible form-end
-                                       (or close (length visible))))))
+                            (if (and hide-render-data tool-id)
+                                (niwa-tool-render-data-strip raw tool-id)
+                              raw))))
                 (setq result
                       ;; Skill results carry authored guidance, also after
                       ;; cold restore has lost the live invocation records.
@@ -2487,7 +2561,7 @@ invocation descriptions."
    :skill-provenance skill-provenance))
 
 (cl-defun niwa-transcript-project-segments
-    (segments &key (tool-output-max 8000) tool-results-dir skill-provenance)
+    (segments &key (tool-output-max 8000) tool-results-dir skill-provenance hide-render-data)
   "Format already classified SEGMENTS from the current buffer as evidence.
 
 SEGMENTS uses the canonical (TYPE START END) representation returned by
@@ -2495,7 +2569,8 @@ SEGMENTS uses the canonical (TYPE START END) representation returned by
 this function never classifies them again. TOOL-OUTPUT-MAX bounds ordinary
 tool results, TOOL-RESULTS-DIR resolves media, and SKILL-PROVENANCE records
 previously selected skill invocations. These options have the same meaning
-as in `niwa-transcript-project-evidence'."
+as in `niwa-transcript-project-evidence'.  HIDE-RENDER-DATA excludes
+owned tool render metadata from conversation history."
   (unless (natnump tool-output-max)
     (error "Tool output maximum must be non-negative"))
   (let (items)
@@ -2518,7 +2593,7 @@ as in `niwa-transcript-project-evidence'."
                      ((`(,call ,result)
                        (niwa-transcript--summary-tool-parts
                         text tool-output-max tool-results-dir
-                        (niwa-transcript--tool-id-in-range start end))))
+                        (niwa-transcript--tool-id-in-range start end) hide-render-data)))
                    (push
                     (niwa-transcript--summary-evidence-item
                      "tool-call" call)

@@ -128,7 +128,7 @@
   :doc "missing owners and selected agent records are not described as empty storage"
   (let ((session (niwa-session--create :session-id "here")))
     (dolist (entry '(("workspace://work/" "workspace")
-                     ("history://root" "conversation")
+                     ("sessions://here/history/root" "conversation")
                      ("sessions://here/agents/root/missing" "Agent not found")
                      ("memory://global-agents/missing.md" "Memory root")))
       (let ((niwa-memory-dirs nil))
@@ -222,7 +222,7 @@
   :doc "file-backed and virtual history EOF give private, followable pipeline diagnostics"
   (let* ((root (make-temp-file "niwa-resource-eof-" t))
          (workspace (niwa-workspace--create :root root))
-         (session (niwa-session--create :workspace workspace))
+         (session (niwa-session--create :session-id "s" :workspace workspace))
          (file (file-name-concat root ".niwa" "shared" "notes.md"))
          (niwa-tool-fs-read--default-limit 2))
     (unwind-protect
@@ -249,7 +249,7 @@
                     (lambda (context) (setq result context))
                     (lambda (&rest failure) (ert-fail failure)))
                    result)))
-            (dolist (address '("workspace://work/notes.md" "history://root"))
+            (dolist (address '("workspace://work/notes.md" "sessions://s/history/root"))
               (let* ((last (if (string-prefix-p "workspace://work/" address)
                                3
                              (with-temp-buffer

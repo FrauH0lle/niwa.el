@@ -226,6 +226,7 @@ so TRANSACTION captures the new one."
             (make-directory target t)
             (copy-file file (file-name-concat target (file-name-nondirectory file))
                        nil t)))))
+    (niwa-session-fork-record-copy-boundary child staging-path)
     (niwa-session-codec-write
      (niwa-session-artifacts-sidecar-path staging-path)
      (niwa-session-artifacts--live-sidecar child buffer))
@@ -352,6 +353,8 @@ so TRANSACTION captures the new one."
                   (plist-get transaction :old-id)
                   (niwa-session-forked-from-turn session)
                   (niwa-session-turn-count child)
+                  (niwa-session-history-copy-boundary session)
+                  (niwa-session-history-copy-boundary child)
                   (niwa-session-updated-at session)
                   (niwa-session-updated-at child)
                   (niwa-session-publication session)

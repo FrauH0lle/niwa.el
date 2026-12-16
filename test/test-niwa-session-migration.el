@@ -449,6 +449,29 @@ independent of the converter: plain text substitution, no shared helpers."
                          (niwa-goal-implementation-policy restored))))
         (should (eq 'current (plist-get (cdar (niwa-migrate-sessions destination)) :status)))))))
 
+(niwa-deftest niwa-migrate-session-history-copy (:quiet t)
+  (niwa-migration-test--with-source "v0.9.0"
+    (let* ((manifest-file (file-name-concat source head))
+           (manifest (niwa-migrate-session--read manifest-file))
+           (entry (cdar (plist-get manifest :artifacts)))
+           (file (file-name-concat source (plist-get entry :published))))
+      (cl-labels ((write-head ()
+                    (niwa-migrate-session--write file old)
+                    (setf (plist-get entry :sha256) (niwa-migrate-session--hash file))
+                    (niwa-migrate-session--write manifest-file manifest)))
+        (setf (plist-get old :forked-from-session-id) "fork"
+              (plist-get old :forked-from-fork-point-id) "stale"
+              (plist-get old :history-copy-boundary) (list (plist-get old :session-id) 1 "0 bogus"))
+        (write-head)
+        (should-error (niwa-migrate-session-copy source destination))
+        (cl-remf old :history-copy-boundary)
+        (write-head)
+        (should (niwa-migrate-session-copy source destination))
+        (let ((saved (niwa-session-persistence-load-sidecar
+                      (file-name-concat destination (plist-get entry :published)))))
+          (should (equal "stale" (plist-get saved :forked-from-fork-point-id)))
+          (should-not (plist-get saved :history-copy-boundary)))))))
+
 (niwa-deftest niwa-migrate-session-v0.7.0 (:quiet t)
   (dolist (receipt '(nil (:delivered-at 1800 :late-seconds 90)))
     (niwa-migration-test--with-source "v0.7.0"

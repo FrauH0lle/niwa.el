@@ -20,11 +20,15 @@ lifetimes. Shared files survive cleanup of an individual session; separate
 workspace roots remain isolated. Explicit memory-root descendants are writable
 through the native patch transaction, while `memory://journal/` exposes only
 validated, temporary, read-only evidence. Saved conversation search uses
-`history://saved`. Concrete live `history://root[/PATH]` supports Read and Grep
-over the same projected text, including unsaved turns. Scoped item and note
-conversations use it for deliberate retrieval of parent decisions; no new scheme
-or automatic context import is needed. Bare `history://` remains Read-only
-discovery. Curated memory and journal retention are independent of it.
+`history://saved`. `sessions://SID/history/` lists conversations and searches
+the root across continuations. Read and Grep on `root[/PATH]` share one
+filtered projection. The owning session can inspect unsaved text; other
+sessions can only retrieve authorized committed root evidence. A roster entry
+or copied transcript does not grant the source's private delegation mail or
+tool evidence. Save As can retain an earlier fork point, so only a verified
+copy boundary bound to the new session identifies its own private rows.
+Apply that audience before clipping an exchange or artifact range, not by
+redacting matching prose. Curated memory and journal retention are independent.
 
 `workspace://notes/` projects the session workspace's marked code through Read,
 Glob and Grep. UUID addresses retain identity while discovery and each document
@@ -142,6 +146,12 @@ boundaries. Empty discovery does not create storage, and an address is never a
 substitute for checking a settled operation's result.
 
 ## Decision history
+
+- **Session conversation links.** `history://root` was relative to the
+  reader and omitted pre-compaction decisions. Returned links now identify
+  the owner, and root retrieval joins archives without treating similar text
+  as proof of a copied prefix. A saved citation may cover several turns or
+  none: only its recorded evidence proof, never the joined view, identifies it.
 
 - Working addresses formerly used `work://` for both session and workspace
   files. Separate collections now identify the owner before access; this

@@ -223,6 +223,7 @@ workspace."
   forked-from-turn  ; integer or nil: parent's turn number at fork point
   fork-type         ; conversation, worktree, or nil
   forked-from-fork-point-id ; string or nil: stable parent response identity
+  history-copy-boundary ; (child-id segment prefix-proof) captured at fork or Save As
   worktree-source-root ; original Git worktree root for path retargeting
   worktree-directory ; originally allocated linked-worktree directory
   worktree-branch   ; generated branch name for a Worktree Fork

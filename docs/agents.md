@@ -476,19 +476,15 @@ streaming or stale result and are reported as not ready. A later idle turn repla
 `sessions://SID/agents/` shows the live tree, including each agent's own cwd.
 Visible workspace peers may inspect activity but not results. In the owning
 session, `sessions://SID/agents/root/PATH` reads the settled payload and
-`history://root/PATH` reads the same retained identity's transcript through
+`sessions://current/history/root/PATH` reads the same retained identity's transcript through
 the shared read-only resource-address resolver. Neither address changes the
 conversation, mailbox, transcript, or settlement state. The canonical path,
 not the registry's opaque storage identity, is the only addressable identity.
-`history://root` uses the same projection for the main agent's current
-conversation, including unsaved transcript content. It resolves the owning
-session's root data buffer even when called by a retained agent, and appears
-in history listings and completion without requiring a child agent. Both
-history forms support the existing Read pagination and concise tool results;
-neither traverses pre-compaction archives or supports search. Root history
-requires a live root buffer, including one restored by normal session resume;
-the read itself never resumes a session.
-See [`address-to-resource.md`](address-to-resource.md#agent-activity-results-and-history).
+`sessions://current/history/root` combines the owning session's root archives
+and live text even when called by a retained agent. Both history forms support
+paginated Read and Grep on the same filtered lines. Reading another session's
+history never resumes it and exposes only authorized saved root evidence.
+See [agent activity, results and history](address-to-resource.md#agent-activity-results-and-history).
 
 ## Interrupting retained agent turns
 

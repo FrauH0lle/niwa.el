@@ -149,7 +149,7 @@ labelled plain text, for engines that read no gptel roles or hidden records."
        (concat
         (format "Conversation about shared item %s (%s).\n" (plist-get shared :title) id)
         "Earlier snapshots below are historical; the current question carries its reviewed content.\n"))
-     "Read/Grep history://root for relevant room decisions; history://saved includes archived conversations.\n"
+     "Read/Grep sessions://current/history/root for relevant room decisions; history://saved includes archived conversations.\n"
      (if (plist-get history :truncated)
          "Older item turns were omitted from this request; retrieve them from session history when needed.\n"
        "")

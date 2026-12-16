@@ -7,12 +7,12 @@ Read does not expand wildcards or read ordinary directories.
 - Relative paths start at the session working directory. Resource families:
   `workspace://` (project, worktrees, marked-code notes, private requests,
   connections and stored Inbox records),
-  `sessions://` (coordination metadata),
+  `sessions://` (coordination metadata and conversations),
   `workspace://work/`, `sessions://current/work/`, `sessions://current/plans/`,
-  `artifact://`, `skill://`, `history://`, `memory://`,
+  `artifact://`, `skill://`, `history://saved`, `memory://`,
   `mcp://`, `shared://`, `info://`, and `niwa://`. Read bare roots for
   available entries. `memory://` groups topics by source and links dated evidence
-  separately.
+  separately. `sessions://current/history/` lists conversations.
   `sessions://SID/agents/` lists live activity. Only your session's
   `sessions://SID/agents/root/PATH` returns a result, never a transcript.
 - Text returns numbered lines starting at 1, by default up to 2000 lines.

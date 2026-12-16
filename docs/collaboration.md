@@ -1629,7 +1629,7 @@ automatically.
 The model receives the message, then the target as it now stands behind the
 shared-content heading, framed as user-provided data, then the discussion so
 far, newest messages first kept within 32,000 characters. Earlier turns about
-the same item are included; other room work is not, and `history://root`
+the same item are included; other room work is not, and `sessions://current/history/root`
 reaches the rest of the conversation. The request's audit data names the
 discussion and the message it answers, so every view places the answer
 beneath that message.

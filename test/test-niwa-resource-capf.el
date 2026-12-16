@@ -285,8 +285,8 @@
         (should (member "sessions://here/agents/root/reviewer" candidates))))
     (with-temp-buffer
       (setq niwa--session session)
-      (insert "history://")
-      (should (equal '("history://root/reviewer")
+      (insert "sessions://current/history/")
+      (should (equal '("sessions://current/history/root/reviewer")
                      (niwa-resource-capf-test--candidates
                       (niwa-resource-capf))))))
   :doc "offers root history without children or reading the root transcript"
@@ -299,17 +299,17 @@
           (setq-local niwa--session session)
           (cl-letf (((symbol-function 'niwa-agent-conversation-project-history)
                      (lambda (&rest _) (ert-fail "Completion read history"))))
-            (insert "history://")
+            (insert "sessions://current/history/")
             (let ((result (niwa-resource-capf)))
-              (should (equal '("history://root")
+              (should (equal '("sessions://current/history/root")
                              (niwa-resource-capf-test--candidates result)))
               (should (string-match-p
                        "ready"
                        (niwa-resource-capf-test--annotation
-                        result "history://root"))))
+                        result "sessions://current/history/root"))))
             (erase-buffer)
-            (insert "history://ro")
-            (should (equal '("history://root")
+            (insert "sessions://current/history/ro")
+            (should (equal '("sessions://current/history/root")
                            (niwa-resource-capf-test--candidates
                             (niwa-resource-capf)))))
           (erase-buffer)
@@ -319,7 +319,7 @@
                                (niwa-resource-capf)))))))
     (with-temp-buffer
       (setq-local niwa--session session)
-      (insert "history://")
+      (insert "sessions://current/history/")
       (should-not (niwa-resource-capf-test--candidates
                    (niwa-resource-capf))))
     (should-not (niwa-session-save-path session)))

@@ -25,7 +25,7 @@
   :doc "registered virtual Grep reads session resources through local helpers"
   (let* ((root (make-temp-file "niwa-search-authority-" t))
          (workspace (niwa-workspace--create :root root :id root :type 'project))
-         (session (niwa-session--create
+         (session (niwa-session--create :session-id "s"
                    :workspace workspace :working-directory root))
 
          (niwa-journal-max-age-days nil)
@@ -53,7 +53,7 @@
            (lambda (value) (setq shared value)))
           (niwa-test--await 10 "shared item creation" shared)
           (should-not (plist-get shared :error))
-          (dolist (address (list "history://root" "memory://journal/"
+          (dolist (address (list "sessions://s/history/root" "memory://journal/"
                                  (concat "shared://" (plist-get shared :id))))
             (ert-info (address)
               (let (result launches)

@@ -157,9 +157,13 @@ addressable locator."
        "" result t)
     result))
 
-(defun niwa-tool-fs--search-registration (value)
-  "Adapt a bare search canceller VALUE only at the pipeline boundary."
+(defun niwa-tool-fs--async-registration (value)
+  "Adapt a bare canceller VALUE only at the pipeline boundary."
   (if (functionp value) (list :cancel value) value))
+
+(defun niwa-tool-fs--registered-read (callback args)
+  "Run Read with CALLBACK and ARGS at the named pipeline boundary."
+  (niwa-tool-fs--async-registration (niwa-tool-fs-read callback args)))
 
 (defun niwa-tool-fs-handler-result (result)
   "Return RESULT as a canonical native handler envelope."
@@ -184,7 +188,7 @@ whole PATH from inside gptel's curl sentinel."
     :description "Find paths matching a glob, with bounded results and search time."
     :prompt-file "prompts/tools/glob.md"
     :handler (lambda (callback args)
-               (niwa-tool-fs--search-registration (niwa-tool-fs-search-glob callback args)))
+               (niwa-tool-fs--async-registration (niwa-tool-fs-search-glob callback args)))
     :args ((pattern string :required
                    "The glob pattern to match files against.")
            (path path-or-resource :optional
@@ -200,7 +204,7 @@ whole PATH from inside gptel's curl sentinel."
     :name "Read"
     :description "Read supported text or media from a file or resource address."
     :prompt-file "prompts/tools/read.md"
-    :handler #'niwa-tool-fs-read
+    :handler #'niwa-tool-fs--registered-read
     :async-p t
     :args ((file_path path-or-resource :required "Absolute or relative path to the file to read, or a canonical resource address. Relative paths are resolved from the session working directory.")
            (offset integer :optional
@@ -227,7 +231,7 @@ whole PATH from inside gptel's curl sentinel."
     :description "Search file contents using ripgrep."
     :prompt-file "prompts/tools/grep.md"
     :handler (lambda (callback args)
-               (niwa-tool-fs--search-registration (niwa-tool-fs-search-grep callback args)))
+               (niwa-tool-fs--async-registration (niwa-tool-fs-search-grep callback args)))
     :args ((pattern string :required
                    "The regular expression pattern to search for in file contents.")
            (path path-or-resource :optional

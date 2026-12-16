@@ -325,13 +325,16 @@ whiteboard or document, whose reviewed content travels with each question
 within a bound and names its address for the rest, an artifact can be megabytes of HTML: the request names its file and
 frames it as untrusted content, and the model reads what it needs.
 
-Read and Grep of `history://root` give scoped conversations deliberate access to
-parent decisions, including unsaved turns. `history://saved` covers archived
-segments. This extends the existing resource family for directives and all other
-session callers; neither an address nor retrieval expands editing authority.
+Read and Grep of `sessions://current/history/root` give scoped conversations
+deliberate access to the owning session's decisions across archives and
+unsaved turns. Neither an address nor retrieval expands editing authority.
 The model chooses retrieval from the task, without an automatic keyword router.
 
 ### Decision history
+
+The former `history://root` required a separate archive search after
+compaction. Session history now includes those decisions without adding
+unrelated room turns to each prompt.
 
 An isolated native-request benchmark exposed unnecessary work in the first
 history selector: ordinary room requests classified the transcript twice even

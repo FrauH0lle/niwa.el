@@ -1622,35 +1622,35 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
   :doc "searches unsaved root history with the same addresses and lines as Read"
   (with-temp-buffer
     (org-mode)
-    (let* ((session (niwa-session--create :name "history"))
+    (let* ((session (niwa-session--create :session-id "s" :name "history"))
            (root (current-buffer)))
       (niwa-session-set-root-buffer session root)
       (insert "Architecture decision: host owns persistence.\n")
       (let* ((attempt (niwa-resource-prepare
-                       'grep "history://root" (list :session session)))
+                       'grep "sessions://s/history/root" (list :session session)))
              (niwa-resource-current-attempts
-              (list (cons "history://root" attempt)))
+              (list (cons "sessions://s/history/root" attempt)))
              (result (test-niwa-tool-fs-search--await-callback
                       #'niwa-tool-fs-search-grep
-                      '(:path "history://root" :pattern "host owns" :output_mode "content")))
+                      '(:path "sessions://s/history/root" :pattern "host owns" :output_mode "content")))
              (read (plist-get (niwa-resource-execute
                               (niwa-resource-prepare
-                               'read "history://root" (list :session session))) :result)))
-        (should (string-search "history://root" result))
+                               'read "sessions://s/history/root" (list :session session))) :result)))
+        (should (string-search "sessions://s/history/root" result))
         (should (string-search "2:Architecture decision: host owns persistence." result))
         (should (equal "Architecture decision: host owns persistence."
                        (nth 1 (split-string read "\n")))))
       (goto-char (point-max))
       (insert "Latest unsaved correction: host also validates edits.\n")
       (let* ((attempt (niwa-resource-prepare
-                       'grep "history://root" (list :session session)))
+                       'grep "sessions://s/history/root" (list :session session)))
              (niwa-resource-current-attempts
-              (list (cons "history://root" attempt))))
+              (list (cons "sessions://s/history/root" attempt))))
         (should (string-search
                  "Latest unsaved correction"
                  (test-niwa-tool-fs-search--await-callback
                   #'niwa-tool-fs-search-grep
-                  '(:path "history://root" :pattern "Latest" :output_mode "content"))))))))
+                  '(:path "sessions://s/history/root" :pattern "Latest" :output_mode "content"))))))))
 
 (niwa-deftest niwa-tool-fs-search--documents/diagnostics ()
   ,test

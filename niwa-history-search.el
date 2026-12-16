@@ -28,6 +28,7 @@
 (autoload 'niwa-pipeline-handler-resumable "niwa-pipeline")
 
 ;; `niwa-resource'
+(declare-function niwa-resource-conversation-document "niwa-resource" (address text))
 (declare-function niwa-resource-encode-component "niwa-resource" (value))
 (declare-function niwa-resource-error-message
                   "niwa-resource" (failure &optional address private-paths))
@@ -45,6 +46,8 @@
                   "niwa-tool-fs-read" (text args address))
 
 ;; `niwa-tool-fs-search'
+(declare-function niwa-tool-fs-search--documents
+                  "niwa-tool-fs-search" (callback args descriptor operation))
 (declare-function niwa-tool-fs-search-glob
                   "niwa-tool-fs-search" (callback args))
 (declare-function niwa-tool-fs-search-grep
@@ -104,9 +107,15 @@
 (defun niwa-history-search-inherited-end ()
   "Return the end of the proved inherited prefix in this restored segment.
 Never extrapolate from a prompt count or a matching suffix."
-  (let* ((proof (niwa-transcript-leading-property "NIWA_INHERITED"))
-         (start (niwa-session-artifacts-content-start (current-buffer))))
-    (unless (and proof (string-match "\\`\\([0-9]+\\) \\([0-9a-f]\\{64\\}\\)\\'" proof))
+  (niwa-history-search--prefix-end (niwa-transcript-leading-property "NIWA_INHERITED")))
+
+(defconst niwa-history-search--prefix-regexp "\\`\\([0-9]+\\) \\([0-9a-f]\\{64\\}\\)\\'"
+  "Length and SHA-256 of a copied transcript prefix.")
+
+(defun niwa-history-search--prefix-end (proof)
+  "Verify PROOF against the current segment body and return its prefix end."
+  (let ((start (niwa-session-artifacts-content-start (current-buffer))))
+    (unless (and (stringp proof) (string-match niwa-history-search--prefix-regexp proof))
       (error "Missing inherited transcript boundary"))
     (let ((end (+ start (string-to-number (match-string 1 proof))))
           (digest (match-string 2 proof)))
@@ -138,8 +147,30 @@ Only compare recorded provenance; never open a path taken from PROOF."
   (niwa--transcript-org-mode)
   (niwa-transcript-restore-properties))
 
-(defun niwa-history-search--part (publication number first last prompt id)
+(defun niwa-history-search--private-start (data number)
+  "Find the first position in segment NUMBER owned by the session in DATA.
+A fork copies earlier segments and its source's prefix, not their grants."
+  (if (not (plist-get data :forked-from-session-id)) (point-min)
+    (pcase (plist-get data :history-copy-boundary)
+      (`(,sid ,segment ,proof)
+       (when (and (equal sid (plist-get data :session-id)) (integerp segment) (> segment 0)
+                  (stringp proof) (string-match-p niwa-history-search--prefix-regexp proof))
+         (ignore-errors
+           (cond
+            ((= number segment) (niwa-history-search--prefix-end proof))
+            ((and (> number segment) (equal (niwa-transcript-leading-property "NIWA_SESSION_ID") sid))
+             (niwa-history-search-inherited-end)))))))))
+
+(defun niwa-history-search--project-range (number data start end caller)
+  "Project START to END of authorized segment NUMBER under DATA for CALLER."
+  (let ((owner (and caller (plist-get data :session-id)
+                    (equal (niwa-session-session-id caller) (plist-get data :session-id)) caller)))
+    (niwa-agent-conversation-project-range start end owner
+                                           (and owner (niwa-history-search--private-start data number)))))
+
+(defun niwa-history-search--part (publication number first last prompt id caller data)
   "Project segment NUMBER of ID from PUBLICATION, from FIRST through LAST.
+Apply CALLER's audience under sidecar DATA.
 PROMPT owns the start and the completion, even across several rotations."
   (with-temp-buffer
     (niwa-history-search-restore-artifact publication (format "segment-%04d.chat.org" number))
@@ -163,10 +194,10 @@ PROMPT owns the start and the completion, even across several rotations."
       (unless (and start (<= start end)
                    (not (seq-some (lambda (p) (< start (plist-get p :pos) end)) prompts)))
         (error "Cannot verify exchange boundaries"))
-      (niwa-agent-conversation-project-range start end))))
+      (niwa-history-search--project-range number data start end caller))))
 
-(defun niwa-history-search--exchange (publication data id)
-  "Project the uniquely indexed exchange ID from PUBLICATION and DATA."
+(defun niwa-history-search--exchange (publication data id caller)
+  "Project the uniquely indexed exchange ID from PUBLICATION and DATA for CALLER."
   (let (matches)
     (dolist (entry (plist-get data :prompt-index))
       (dolist (prompt (cdr entry))
@@ -182,7 +213,7 @@ PROMPT owns the start and the completion, even across several rotations."
         (error "Unverified or incomplete exchange"))
       (string-join
        (cl-loop for number from first to last
-                for part = (niwa-history-search--part publication number first last prompt id)
+                for part = (niwa-history-search--part publication number first last prompt id caller data)
                 unless (string-empty-p part) collect part) "\n\n"))))
 
 (defun niwa-history-search-read-evidence (caller sid citation)
@@ -191,11 +222,12 @@ Resolve the exchange ID or exact artifact proof in one verified head,
 never against the live buffer."
   (pcase-let ((`(,publication ,data) (niwa-history-search--observed-root caller sid)))
     (if (stringp citation)
-        (niwa-history-search--exchange publication data citation)
+        (niwa-history-search--exchange publication data citation caller)
       (with-temp-buffer
-        (niwa-history-search-restore-artifact
-         publication (niwa-history-search-range-name publication sid citation))
-        (niwa-agent-conversation-project-history (current-buffer))))))
+        (let ((name (niwa-history-search-range-name publication sid citation)))
+          (niwa-history-search-restore-artifact publication name)
+          (niwa-history-search--project-range
+           (niwa-session-artifacts-segment-number name) data (point-min) (point-max) caller))))))
 
 (iter-defun niwa-history-search--prepare (workspace components args directory &optional allowed-ids)
   "Yield preparation steps for WORKSPACE and selected COMPONENTS.
@@ -310,21 +342,65 @@ The final yielded value is (:ready SOURCES), using relative public names."
                 (write-region text nil file nil 'silent)))))))
     (iter-yield (list :ready sources :skipped skipped))))
 
+(defun niwa-history-search-project-segment (number data &optional caller)
+  "Project authorized segment NUMBER under verified sidecar DATA for CALLER.
+Without CALLER, omit participant-only evidence.
+After the first, a segment can inherit a copy.  Missing or changed proof
+must keep the evidence visible, never discard a possibly original message."
+  (let ((start (if (= number 1) (point-min)
+                 (condition-case nil (niwa-history-search-inherited-end) (error nil)))))
+    (concat (unless start "[Inherited boundary unverified; possible repetitions.]\n\n")
+            (niwa-history-search--project-range number data (or start (point-min)) (point-max) caller))))
+
+(iter-defun niwa-history-search--conversation (caller components root operation)
+  "Yield CALLER's authorized conversation for COMPONENTS at ROOT for OPERATION."
+  (pcase-let* ((`(,publication ,data) (niwa-history-search--observed-root caller (car components)))
+               (segments (niwa-session-artifacts--cold-segments publication))
+               (listing (and (eq operation 'read) (not (cddr components))))
+               (own (equal (niwa-session-session-id caller) (car components)))
+               (last (plist-get data :current-segment))
+               (parts nil))
+    (unless (and segments (equal (length segments) last)
+                 (cl-loop for logical in segments for n from 1
+                          always (= n (niwa-session-artifacts-segment-number logical))))
+      (error "Incomplete saved conversation"))
+    (unless listing
+      (dolist (logical segments)
+        (iter-yield 'restoration)
+        (let* ((number (niwa-session-artifacts-segment-number logical))
+               (part (if (and own (= number last))
+                         (let ((live (niwa-session-root-buffer caller)))
+                           (unless (and (buffer-live-p live) (eql last (niwa-session-current-segment caller)))
+                             (error "Live root conversation changed or unavailable"))
+                           (with-current-buffer live (niwa-history-search-project-segment number data caller)))
+                       (with-temp-buffer
+                         (niwa-history-search-restore-artifact publication logical)
+                         (niwa-history-search-project-segment number data caller)))))
+          (unless (string-empty-p part) (push part parts)))))
+    (iter-yield (list :ready (if listing (concat root "\tsaved root")
+                              (string-join (nreverse parts) "\n\n"))
+                      :head (plist-get publication :head)))))
+
 ;;;###autoload
 (defun niwa-history-search-start (callback args descriptor)
   "Run an authorized saved-history operation from DESCRIPTOR with ARGS.
+For a session conversation opened by the view, nil ARGS requests the
+whole filtered document rather than a numbered tool page.
 Return an idempotent canceller immediately. CALLBACK receives one ordinary
 handler result; owner teardown drops delivery and releases owned resources."
   (let* ((workspace (plist-get descriptor :history-workspace))
          (components (plist-get descriptor :history-components))
+         (caller (plist-get descriptor :history-caller))
+         (root (plist-get descriptor :history-root))
          (allowed-ids (plist-get descriptor :history-allowed-ids))
          (operation (plist-get descriptor :operation))
          (address (plist-get descriptor :address))
          (request (bound-and-true-p niwa--current-request))
          (origin-buffer (current-buffer))
          (invocation niwa--agent-invocation)
+         (view (null args))
          (args (plist-put (copy-sequence args) :operation operation))
-         directory iterator timer helper finished stepping delivery skipped resume-step)
+         directory iterator timer helper finished stepping delivery skipped resume-step head)
     (cl-labels
      ((cleanup ()
         ;; A producer may settle or be cancelled while its launch is still
@@ -344,6 +420,13 @@ handler result; owner teardown drops delivery and releases owned resources."
                 (funcall callback result))))))
       (finish (result)
         (unless finished
+          ;; An audience change or rewind can race the search helper.
+          (when (and caller head (not (eq (plist-get result :status) 'error))
+                     (not (condition-case nil
+                              (equal head (plist-get (car (niwa-history-search--observed-root
+                                                           caller (car components))) :head))
+                            (error nil))))
+            (setq result '(:status error :result "Error: Conversation changed or unavailable")))
           (when (and skipped (> skipped 0) (not (eq (plist-get result :status) 'error)))
             (setq result (copy-sequence result))
             (plist-put result :result
@@ -358,6 +441,15 @@ handler result; owner teardown drops delivery and releases owned resources."
           (when helper (funcall helper))
           (cleanup)))
       (teardown () (cancel t))
+      (conversation (value)
+        (setq head (plist-get value :head))
+        (let ((text (plist-get value :ready)))
+          (if (eq operation 'read)
+              (finish (list :result (if view text (niwa-tool-fs-read--virtual-text text args address))))
+            (setq helper (niwa-tool-fs-search--documents
+                          #'finish args (niwa-resource-conversation-document root text)
+                          #'niwa-tool-fs-search-grep))
+            (when (and finished helper) (funcall helper)))))
       (ready (sources skipped-count)
         (setq skipped skipped-count)
         (if (eq operation 'read)
@@ -405,9 +497,11 @@ handler result; owner teardown drops delivery and releases owned resources."
                (t
                 (condition-case err
                     (progn
-                      (unless directory
-                        (setq directory (make-temp-file "niwa-history-search-" t)
-                              iterator (niwa-history-search--prepare workspace components args directory allowed-ids)))
+                      (unless iterator
+                        (if caller
+                            (setq iterator (niwa-history-search--conversation caller components root operation))
+                          (setq directory (make-temp-file "niwa-history-search-" t)
+                                iterator (niwa-history-search--prepare workspace components args directory allowed-ids))))
                       ;; Cheap yields can share a short event-loop turn.
                       ;; Expensive native operations still end that turn.
                       (let ((deadline (+ (float-time) 0.005)) ready-p)
@@ -417,7 +511,8 @@ handler result; owner teardown drops delivery and releases owned resources."
                             (when (and (not finished) (listp value)
                                        (plist-member value :ready))
                               (setq ready-p t)
-                              (ready (plist-get value :ready) (plist-get value :skipped)))))
+                              (if caller (conversation value)
+                                (ready (plist-get value :ready) (plist-get value :skipped))))))
                         (unless (or finished ready-p)
                           (setq timer (run-at-time 0.001 nil resume-step)))))
                   (error

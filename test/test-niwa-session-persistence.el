@@ -5569,7 +5569,7 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
                        (history
                         (niwa-resource-execute
                          (niwa-resource-prepare
-                          'read "history://root"
+                          'read "sessions://current/history/root"
                           (list :session restored-session)))))
                   (should (eq restored
                               (niwa-session-root-buffer restored-session)))

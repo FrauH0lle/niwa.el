@@ -36,7 +36,7 @@ resource URI.
 | Skill package | `skill://NAME@SOURCE-KEY[/RELATIVE-PATH]` | yes | yes | yes | no |
 | Live agent tree | `sessions://SID/agents/` | yes | paths | activity | no |
 | Retained result | `sessions://SID/agents/root/PATH[#POINTER]` | owner | no | no | no |
-| Conversation history | `history://`, `history://root`, `history://root/PATH` | yes | no | concrete root/path | no |
+| Conversation history | `sessions://SID/history/`, `sessions://SID/history/root[/PATH]` | yes | no | root or selected transcript | no |
 | Saved workspace conversations | `history://saved[/SESSION[/SEGMENT]]` | yes | yes | yes | no |
 | Persistent memory | `memory://`, `memory://ROOT-KEY/`, `memory://ROOT-KEY/RELATIVE-PATH` | yes | yes | yes | explicit file descendants |
 | Workspace journal | `memory://journal/`, `memory://journal/FILE` | yes | yes | yes | no |
@@ -116,7 +116,7 @@ current resource metadata has a usable surface:
 - `workspace://notes/` requires the session's workspace; discovery advertises it
   without observing the instruction store or reading note contents;
 - `sessions://current/agents/` is highlighted when agents are retained;
-- live `history://root[/PATH]` requires a live root conversation or a retained
+- live `sessions://current/history/root[/PATH]` requires a live root conversation or a retained
   agent conversation; `history://saved` requires the request's workspace;
 - `memory://` requires a visible configured root or published journal entry;
   a first permitted file write can create a missing directory. The roster
@@ -182,11 +182,13 @@ The address forms have these identity rules:
 - `skill://NAME@SOURCE-KEY` uses the full lowercase SHA-256 digest of the
   canonical skill source key. `NAME` labels the source; the digest is the
   authority. Origin labels are metadata, not address aliases.
-- `sessions://SID/agents/root/PATH` and `history://root/PATH` name the canonical retained
+- `sessions://SID/agents/root/PATH` and `sessions://current/history/root/PATH` name the canonical retained
   agent path without its leading slash. Caller-relative paths and opaque
-  storage IDs are rejected. `history://root` names the owning session's main
+  storage IDs are rejected. `sessions://current/history/root` names the owning session's main
   agent conversation; it is session-relative and does not make `sessions://SID/agents/root`
-  a valid result address.
+  a valid result address. Neither a result nor a transcript path accepts
+  a trailing slash. Inside a result's JSON Pointer a final slash instead
+  selects an empty key.
 - `history://saved[/SESSION[/SEGMENT]]` is workspace-relative. SESSION is a
   returned saved-session directory name and SEGMENT a canonical
   `segment-NNNN.chat.org` name. It does not accept retained agent paths or
@@ -389,23 +391,21 @@ user-only guidance. Glob matches canonical names. Grep searches catalog rows;
 file matches link to packages, while content hits cite the catalog's Read
 lines. No operation on the catalog prepares or invokes a skill.
 
-### Agent activity, results and `history://`
+### Agent activity, results and history
 
 Read `sessions://SID/agents/` for the live `/root` tree in canonical path
 order, with roles, activity, delay, quiet seconds and target-native working
 directories. Use Glob `root/review/*` for descendants or Grep `^/root/review(/| )`
 for the entire subtree. Grep matches activity, not payloads. Owner hits link
 to retained results; other hits cite the activity list. A visible workspace
-peer may inspect activity, not results or transcripts. The resolver rechecks
+peer may inspect activity, not results or live transcripts. The resolver rechecks
 visibility at use and before delivering pending searches. It never restores
 a closed peer or waits, wakes, consumes a result or acknowledges mail.
 
-Bare `history://`
-lists the live root conversation and available retained agent conversations
-in the same order. Root history is available even when there are no retained
-agents. Listings and completion inspect availability metadata only; they do
-not read transcripts or create sessions.
-When a workspace is available, bare history also links to `history://saved`.
+Read `sessions://current/history/` to list the live root and available retained
+agent conversations by concrete session ID and canonical path. Discovery
+inspects availability metadata, not transcript bodies. Grep on the collection
+searches the root alone; select a child explicitly to search it.
 
 An owner's exact result address returns the complete payload of its
 latest settled turn. Completed, errored, and interrupted turns expose the same
@@ -420,24 +420,25 @@ settled result remain unavailable errors. JSON selection
 is read-only and cannot alter the conversation, settled result, or `RESULT`
 mailbox.
 
-`history://root` renders the session's registered root data buffer, including
-unsaved transcript content. A retained agent reading this address gets its
-owning session's root conversation, regardless of its caller buffer. A missing
-or killed root buffer is unavailable; reading does not resume a session.
-Execution rechecks the current root buffer.
+`sessions://current/history/root` combines committed predecessors with the
+registered live root, including unsaved edits, even for a child caller. A
+missing live root is not replaced with saved content. For a different SID,
+only the committed root in the caller's workspace is eligible, subject to
+the saved-history audience below. Discovery of another session does not
+authorize its unsaved text or children. Retrieval never resumes a session.
 
-`history://root/PATH` renders the retained conversation through the same
-transcript classification and source mapping. Live and resumed conversations
-use the same concise Markdown projection, excluding hidden audit encoding,
-provider bookkeeping, and persistence scaffolding. History is observational
-and cannot rewrite the transcript. Delivered mailbox records are included as
-`agent-message` evidence with their sender and recipient, not user instructions.
-Both addresses retain the existing tool
-output truncation and Read offset/limit behavior. They project the current
-conversation representation, without traversing pre-compaction archives.
-Grep accepts either concrete address and searches exactly that Read projection,
-including unsaved content, with matching line references. Bare `history://`
-is a Read-only discovery listing. Virtual-document searches (live history,
+`sessions://current/history/root/PATH` selects one retained transcript.
+Both forms use the same filtered Markdown for paginated Read and Grep line
+numbers. Hidden audit encoding, provider bookkeeping and storage scaffolding
+are excluded; tool results stay concise. Delivered mail retains type, sender
+and recipient, including outside turns. Inspection does not drain queues.
+Across root continuations, only a verified inherited prefix is dropped.
+If the recorded length and digest cannot be verified, the text is retained
+with a warning. A historical citation instead requires its exact recorded
+owner and evidence proof; neither a turn number nor this combined view
+can replace it.
+
+Virtual-document searches (session history,
 published journal entries and shared-item text views) run over authorized
 client-local snapshots. A shared-item conversation can
 retrieve relevant room decisions this way without including the entire room
@@ -775,7 +776,7 @@ address. No attempt outlives the click.
 
 ## Execution target and Plan mode
 
-Private work, `artifact://`, retained results and live `history://root[/PATH]`
+Private work, `artifact://`, retained results and live `sessions://current/history/root[/PATH]`
 resources belong to the current session's execution target. Their addresses cannot cross
 sessions or targets. Authorized peers on the same target can inspect plans
 through `sessions://SID/plans/`. `history://saved` spans saved sessions in the current

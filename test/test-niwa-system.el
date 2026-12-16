@@ -352,7 +352,7 @@
           (should (string-match-p "workspace://work/" roster))
           (should (string-match-p "niwa://" roster))
           (should (string-search "history://saved" roster))
-          (dolist (scheme '("skill://" "agent://" "history://root"
+          (dolist (scheme '("skill://" "agent://" "sessions://current/history/"
                             "mcp://" "shared://"))
             (should-not (string-match-p (regexp-quote scheme) roster)))))
       ;; Shared items appear with the project's first whiteboard or document.
@@ -374,10 +374,10 @@
       (cl-letf (((symbol-function 'niwa-agent-conversation-project-history)
                  (lambda (&rest _) (ert-fail "Roster read history"))))
         (let ((roster (niwa-system--resource-roster context)))
-          (should (string-match-p "`history://` - conversation history" roster))
+          (should (string-match-p "`sessions://current/history/` - conversation history" roster))
           (should-not (string-match-p "agent://" roster)))))
     (should-not (string-match-p
-                 "history://root" (niwa-system--resource-roster context))))
+                 "sessions://current/history/" (niwa-system--resource-roster context))))
 
   :doc "advertises configured resource families when their targets exist"
   (let* ((workspace (niwa-workspace-get-or-create
@@ -418,7 +418,7 @@
                   (should (string-match-p (regexp-quote scheme) roster)))
                 ;; Skills advertise their root once, in their own observation.
                 (should-not (string-search "skill://" roster))
-                (dolist (scheme '("agent://" "history://root"))
+                (dolist (scheme '("agent://" "sessions://current/history/"))
                   (should-not (string-match-p (regexp-quote scheme) roster)))))))
       (delete-directory save-path t))))
 

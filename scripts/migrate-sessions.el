@@ -113,6 +113,9 @@ Return POLICY itself when no conversion is needed."
 
 (defun niwa-migrate-session--v0.9.0-sidecar (data)
   "Keep unproved exchanges in DATA uncitable until publication verification."
+  ;; A fork point can predate Save As.  Old copies have no grant boundary.
+  (when (plist-get data :history-copy-boundary)
+    (error "Unexpected history copy boundary in old sidecar"))
   (dolist (entry (plist-get data :prompt-index))
     (dolist (prompt (cdr entry))
       (when (plist-member prompt :exchange-id)

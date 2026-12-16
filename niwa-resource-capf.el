@@ -210,21 +210,15 @@ consulted; no candidate file is opened."
 (defun niwa-resource-capf--agents (token metadata &optional history)
   "Complete agent resource paths for TOKEN and METADATA.
 
-History candidates include saved workspace, root and retained conversations."
-  (let ((prefix (if history "history://" (plist-get metadata :agent-base)))
-        entries)
+HISTORY is a session transcript prefix when completing conversations."
+  (let ((prefix (or history (plist-get metadata :agent-base))) entries)
     (when (and prefix (not history) (string-prefix-p token prefix))
       (push (cons prefix " [agent activity]") entries))
-    (when (and history (plist-get metadata :saved-history-p)
-               (string-prefix-p token "history://saved"))
-      (push '("history://saved" . " [history] saved workspace conversations") entries))
     (dolist (entry (plist-get metadata :agents))
       (let* ((item (plist-get entry :item))
              (path (plist-get item :path))
              (record (plist-get entry :record))
-             (ready (or (and history (equal path "/root")
-                             (plist-get entry :history-p))
-                        (and record (niwa-agent-control-result-ready-p record))))
+             (ready (or history (and record (niwa-agent-control-result-ready-p record))))
              (address (and prefix path (concat prefix (substring path 1)))))
           (when (and address
                      (if history (plist-get entry :history-p)
@@ -390,6 +384,12 @@ History candidates include saved workspace, root and retained conversations."
                                         (mapcar (lambda (link) (cons link " [workspace]"))
                                                 (niwa-workspace-inbox-resource-completions session token))))
                     100))))
+                ((and 'sessions (guard (and session (string-match "\\`\\([^/]+\\)/history/" tail))))
+                 (let ((owner (match-string 1 tail)) (end (match-end 0)))
+                   (when (or (equal owner "current")
+                             (equal owner (niwa-resource-encode-component (niwa-session-session-id session))))
+                     (niwa-resource-capf--agents token metadata
+                                                 (concat "sessions://" (substring tail 0 end))))))
                 ('sessions
                  (let ((owner (plist-get metadata :owner))
                        (root (cdr (assq scheme (plist-get metadata :roots)))))
@@ -410,7 +410,9 @@ History candidates include saved workspace, root and retained conversations."
                   scheme (cdr (assq scheme (plist-get metadata :roots)))
                   tail metadata))
                 ('skill (niwa-resource-capf--skills tail metadata))
-                ('history (niwa-resource-capf--agents token metadata t))
+                ('history
+                 (when (and (plist-get metadata :saved-history-p) (string-prefix-p tail "saved"))
+                   '(("history://saved" . " [history] saved workspace conversations"))))
                 ('memory (niwa-resource-capf--memory tail metadata))
                 ('mcp (niwa-resource-capf--mcp tail metadata))
                 ('shared (niwa-resource-capf--shared tail metadata)))))

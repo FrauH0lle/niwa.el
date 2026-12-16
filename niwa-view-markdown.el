@@ -30,6 +30,10 @@
 (autoload 'niwa-execution-target-prefix "niwa-execution-target")
 (autoload 'niwa-execution-target-remote-p "niwa-execution-target")
 
+;; `niwa-history-search'
+(declare-function niwa-history-search-start "niwa-history-search" (callback args descriptor))
+(autoload 'niwa-history-search-start "niwa-history-search")
+
 ;; `niwa-notes'
 (declare-function niwa-note-resolve "niwa-notes" (identity workspace))
 (autoload 'niwa-note-resolve "niwa-notes")
@@ -73,11 +77,6 @@
 
 ;; `niwa-view'
 (defvar niwa-view-inline-image-max-width)
-
-;; `niwa-view-agent'
-(declare-function niwa-view-open-agent-transcript "niwa-view-agent"
-                  (agent-path))
-(autoload 'niwa-view-open-agent-transcript "niwa-view-agent")
 
 ;; `niwa-view-fontify'
 (declare-function niwa-view--fontify-as "niwa-view-fontify" (text mode))
@@ -255,15 +254,16 @@ Both sources consulted here are already in memory."
   "Text properties that make rendered text act like a link.")
 
 (defconst niwa-view--resource-address-regexp
-  (concat "\\(?:\\(?:artifact\\|skill\\|memory\\|niwa\\|info\\|history\\|shared\\|workspace\\|sessions\\)"
-          "://[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]\\|\\(?:niwa\\|info\\|workspace\\|sessions\\|memory\\)://\\)")
+  (concat "\\(?:\\(?:\\(?:artifact\\|skill\\|memory\\|niwa\\|info\\|shared\\|workspace\\|sessions\\)://"
+          "\\|history://saved/\\)[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]"
+          "\\|history://saved\\|\\(?:niwa\\|info\\|workspace\\|sessions\\|memory\\)://\\)")
   "Regexp matching a resource address the view can open.
 Trailing sentence punctuation is not part of the address.")
 
 (defun niwa-view--visit-resource (address)
   "Open resource ADDRESS from the transcript.
-A shared item opens in the local browser, an agent history its transcript, and
-a file-backed address the file.  A note address jumps to the note in its
+A shared item opens in the local browser and a file-backed address
+opens the file.  A note address jumps to the note in its
 source buffer.  Resolution runs here, on click, never during a redraw."
   (setq address
         (condition-case err
@@ -282,8 +282,6 @@ source buffer.  Resolution runs here, on click, never during a redraw."
       (niwa-browser-open-item
        (bound-and-true-p niwa--data-buffer) id
        (and workspace (eq (niwa-artifact-backend-kind workspace id) 'html) "artifact"))))
-   ((string-match "\\`history://\\(root/[^#]+\\)" address)
-    (niwa-view-open-agent-transcript (concat "/" (match-string 1 address))))
    ((or (string-match-p "\\`memory://\\(?:[^/]+/\\)?\\'" address)
         (string-prefix-p "memory://journal/" address))
     (niwa-view--display-catalog address))
@@ -356,25 +354,35 @@ Resolution waits for the click, so a redraw does no note lookup."
                                 ":\\([1-9][0-9]*\\)\\(?::\\|\\'\\)") address)
       (setq line (string-to-number (match-string 2 address))
             address (match-string 1 address)))
-    (condition-case err
-        (let ((text (niwa-resource-execute
-                     (niwa-resource-prepare
-                      'read address (when (buffer-live-p origin)
-                                      (list :session (buffer-local-value 'niwa--session origin))))
-                     (lambda (target _address)
-                       (if (stringp target)
-                           (with-temp-buffer (insert-file-contents target) (buffer-string))
-                         (plist-get target :result))))))
-          (with-current-buffer (generate-new-buffer (format "*%s*" address))
-            (insert text)
-            (niwa-view--linkify-resource-addresses-in-range (point-min) (point-max))
-            (goto-char (point-min))
-            (forward-line (1- line))
-            (special-mode)
-            (setq-local niwa-view--catalog-origin origin)
-            (set-buffer-modified-p nil)
-            (display-buffer (current-buffer) '(nil (inhibit-same-window . t)))))
-      (error (niwa-diagnostic-user-error scope "%s" (error-message-string err))))))
+    (unless (buffer-live-p origin)
+      (niwa-diagnostic-user-error scope "The originating conversation is closed"))
+    (cl-labels ((show (text canonical)
+                  (with-current-buffer (generate-new-buffer (format "*%s*" address))
+                    (insert text)
+                    ;; Transcript prose does not prove a historical link's owner.
+                    (unless (string-match-p "\\`sessions://[^/]+/history/root" canonical)
+                      (niwa-view--linkify-resource-addresses-in-range (point-min) (point-max)))
+                    (goto-char (point-min))
+                    (forward-line (1- line))
+                    (special-mode)
+                    (setq-local niwa-view--catalog-origin origin)
+                    (set-buffer-modified-p nil)
+                    (display-buffer (current-buffer) '(nil (inhibit-same-window . t))))))
+      (condition-case err
+          (niwa-resource-execute
+           (niwa-resource-prepare 'read address (list :session (buffer-local-value 'niwa--session origin)))
+           (lambda (target canonical)
+             (cond
+              ((stringp target) (show (with-temp-buffer (insert-file-contents target) (buffer-string)) canonical))
+              ((plist-get target :history-caller)
+               (with-current-buffer origin
+                 (niwa-history-search-start
+                  (lambda (result)
+                    (if (eq (plist-get result :status) 'error)
+                        (niwa-diagnostic-message scope "%s" (plist-get result :result))
+                      (show (plist-get result :result) canonical))) nil target)))
+              (t (show (plist-get target :result) canonical)))))
+        (error (niwa-diagnostic-user-error scope "%s" (error-message-string err)))))))
 
 (defun niwa-view--open-url-action (button)
   "Open BUTTON's URL with `browse-url', or its resource address."
@@ -937,6 +945,8 @@ waits for the click, so a redraw does no target I/O."
         (let ((mb (match-beginning 0))
               (me (match-end 0)))
           (unless (or (button-at mb)
+                      (and (equal (match-string-no-properties 0) "history://saved")
+                           (looking-at-p "[^][ \t\n`'\"()<>{}.,;:!?/]"))
                       (memq (char-syntax (or (char-before mb) ?\s)) '(?w ?_))
                       (niwa-view--decoration-blocked-p mb src-ranges))
             (make-text-button

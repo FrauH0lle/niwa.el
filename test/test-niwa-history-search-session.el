@@ -1,0 +1,746 @@
+;;; test-niwa-history-search-session.el --- Session conversation resources -*- lexical-binding: t -*-
+
+;;; Commentary:
+;; Exercise conversation links through the registered filesystem tools.
+
+;;; Code:
+
+(require 'niwa-history-test-helpers
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-history-test-helpers"))
+(require 'niwa-coordination-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-coordination-test-support"))
+(require 'niwa-chat)
+(require 'niwa-coordination)
+(require 'niwa-execution)
+(require 'niwa-history-search)
+(require 'niwa-models)
+(require 'niwa-pipeline)
+(require 'niwa-resource-capf)
+(require 'niwa-session-fork)
+(require 'niwa-tool-fs-search)
+(require 'niwa-tool-media)
+(require 'niwa-tools)
+(require 'niwa-view-markdown)
+
+(defun test-niwa-history-session--call (success name &rest args)
+  "Run NAME with ARGS and assert expected SUCCESS."
+  (let (outcome)
+    (niwa-pipeline-run-tool-outcome
+     (niwa-tool-ensure name) (lambda (value) (setq outcome value)) args)
+    (niwa-test--await 10 "Conversation operation timed out" outcome)
+    (ert-info ((format "%s %S: %S" name args outcome))
+      (should (eq success (eq 'success (plist-get outcome :status))))
+      (plist-get outcome :result))))
+
+(niwa-deftest niwa-history-session-live ()
+  ,test
+  (test)
+  :doc "Child finds the owner's live root and its own transcript, never its result"
+  (let* ((root (make-temp-file "niwa-history-live-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (session (niwa-session-create "owner" workspace nil "owner"))
+         (index "sessions://current/history/")
+         (link "sessions://owner/history/root"))
+    (unwind-protect
+        (with-temp-buffer
+          (niwa--transcript-org-mode)
+          (setq-local niwa--session session)
+          (niwa-session-set-root-buffer session (current-buffer))
+          (insert "Unsaved root decision\n")
+          (with-temp-buffer
+            (niwa--transcript-org-mode)
+            (setq-local niwa--session session)
+            (insert "Unsaved child decision\n")
+            (niwa-session--set-agent-registry
+             session (list (cons "/root/check"
+                                 (niwa-agent-record--create
+                                  :path "/root/check" :role "worker" :activity 'idle
+                                  :conversation-buffer (current-buffer)
+                                  :settled-result "{\"x\":{\"\":\"Not the transcript\"}}" :settled-outcome 'completed))))
+            (let ((result "sessions://owner/agents/root/check"))
+              (should (string-search "Not the transcript"
+                                     (test-niwa-history-session--call t "Read" :file_path (concat result "#/x/"))))
+              (dolist (address (list (concat result "/") (concat result "/#/x")
+                                     (concat link "/") (concat link "/check/")))
+                (test-niwa-history-session--call nil "Read" :file_path address)))
+            (let ((listing (test-niwa-history-session--call t "Read" :file_path index)))
+              (should (string-search (concat link "/check") listing))
+              (should-not (string-search "current" listing))
+              (should-not (string-search "decision" listing)))
+            (let ((hits (test-niwa-history-session--call t "Grep" :path index :pattern "decision"
+                                                         :output_mode "content")))
+              (should (string-search (concat link ":2:Unsaved root decision") hits))
+              (should-not (string-search "child" hits)))
+            (dolist (pair '(("" . "root") ("/check" . "child")))
+              (let* ((address (concat link (car pair)))
+                     (text (format "Unsaved %s decision" (cdr pair)))
+                     (page (test-niwa-history-session--call t "Read" :file_path address :offset 2 :limit 1))
+                     (hit (test-niwa-history-session--call t "Grep" :path address :pattern "decision"
+                                                           :output_mode "content")))
+                (should (string-search text page))
+                (should (string-search (concat address ":2:" text) hit))))
+            (should (string-search "Unsaved root decision"
+                                   (test-niwa-history-session--call
+                                    t "Read" :file_path (concat index "root"))))
+            (should-not (niwa-session-save-path session))))
+      (niwa-execution-teardown-all)
+      (niwa-workspace-clear-registry)
+      (delete-directory root t))))
+
+(niwa-deftest niwa-history-session-active
+  (:doc "An active child's link opens its transcript, not the unsettled result or a peer's copy")
+  (let* ((root (make-temp-file "niwa-history-active-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (owner (niwa-session-create "owner" workspace nil "owner"))
+         (activity "sessions://owner/agents/")
+         (result (concat activity "root/check"))
+         (index "sessions://owner/history/")
+         (link (concat index "root/check"))
+         (encoded (concat index "root/%63heck"))
+         shown)
+    (unwind-protect
+        (save-window-excursion
+          (with-temp-buffer
+            (niwa--transcript-org-mode)
+            (setq-local niwa--session owner)
+            (insert "Private progress.\n")
+            (niwa-session--set-agent-registry
+             owner (list (cons "/root/check" (niwa-agent-record--create
+                                              :path "/root/check" :role "worker" :activity 'running
+                                              :settled-result "Stale payload" :settled-outcome 'completed
+                                              :conversation-buffer (current-buffer)))))
+            (with-temp-buffer
+              (setq-local niwa--session owner)
+              (let ((hit (test-niwa-history-session--call t "Grep" :path activity :pattern "worker")))
+                (should (equal result (string-trim hit)))
+                (let ((status (test-niwa-history-session--call t "Read" :file_path (string-trim hit))))
+                  (should (string-search "NOT READY" status))
+                  (should-not (string-search "Stale payload" status))
+                  (should (string-search link status))
+                  (insert status)
+                  (niwa-view--decorate-markdown-in-range (point-min) (point-max))
+                  (goto-char (point-min))
+                  (search-forward link)
+                  (button-activate (button-at (match-beginning 0)))
+                  (setq shown (get-buffer (format "*%s*" link)))
+                  (with-current-buffer shown (should (string-search "Private progress" (buffer-string))))
+                  (kill-buffer shown)
+                  (erase-buffer)))
+              (should (string-search (concat link ":2:Private progress")
+                                     (test-niwa-history-session--call t "Grep" :path link :pattern "progress"
+                                                                      :output_mode "content")))
+              (insert activity)
+              (let* ((capf (niwa-resource-capf))
+                     (annotation (plist-get (nthcdr 3 capf) :annotation-function)))
+                (should (string-search "(running)" (funcall annotation result))))
+              (erase-buffer)
+              (let ((listing (test-niwa-history-session--call t "Read" :file_path index)))
+                (should (string-search (concat link "\tworker\tready") listing)))
+              (insert index)
+              (let* ((capf (niwa-resource-capf))
+                     (annotation (plist-get (nthcdr 3 capf) :annotation-function)))
+                (should (string-search "(ready)" (funcall annotation link))))
+              (erase-buffer)
+              (insert encoded ":2")
+              (niwa-view--decorate-markdown-in-range (point-min) (point-max))
+              (button-activate (button-at (point-min)))
+              (setq shown (get-buffer (format "*%s*" encoded)))
+              (with-current-buffer shown (should (looking-at-p "Private progress")))
+              (setq-local niwa--session (niwa-session-create "other" workspace))
+              (should-error (button-activate (button-at (point-min))) :type 'user-error)
+              (test-niwa-history-session--call nil "Grep" :path link :pattern "progress"))))
+      (when (buffer-live-p shown) (kill-buffer shown))
+      (niwa-workspace-clear-registry)
+      (delete-directory root t))))
+
+(niwa-deftest niwa-history-session-scope
+  (:doc "Discovery does not authorize writes, globs, fragments, aliases or public storage names")
+  (let* ((root (make-temp-file "niwa-history-scope-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (index "sessions://current/history/"))
+    (unwind-protect
+        (with-temp-buffer
+          (niwa--transcript-org-mode)
+          (setq-local niwa--session (niwa-session-create "scope" workspace))
+          (niwa-session-set-root-buffer niwa--session (current-buffer))
+          (insert "Intact\n")
+          (dolist (tail '("" "root" "root/check"))
+            (let ((address (concat index tail)))
+              (test-niwa-history-session--call nil "Glob" :pattern "*" :path address)
+              (test-niwa-history-session--call
+               nil "ApplyPatch" :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" address))))
+          (dolist (tail '("segment-0001.chat.org" "root#" "root?x" "root/*" "root/%2F" "root/../x"
+                          "root/check/turns/id"))
+            (test-niwa-history-session--call nil "Read" :file_path (concat index tail)))
+          (test-niwa-history-session--call nil "Read" :file_path "history://root")
+          (should (equal "Intact\n" (buffer-string)))
+          (setq-local niwa--session (niwa-session--create :session-id "isolated"))
+          (test-niwa-history-session--call nil "Read" :file_path "sessions://elsewhere/history/root"))
+      (niwa-workspace-clear-registry)
+      (delete-directory root t))))
+
+(niwa-deftest niwa-history-session-saved
+  (:doc "Another session reads only authorized committed root evidence, never the owner's live edits")
+  (let* ((root (make-temp-file "niwa-history-saved-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (source (test-niwa-history-search--source workspace "source" "Saved decision.\n"))
+         (session (car source)) (buffer (cdr source))
+         (sid (niwa-session-session-id session))
+         (index (format "sessions://%s/history/" sid))
+         (link (concat index "root")))
+    (unwind-protect
+        (with-temp-buffer
+          (setq-local niwa--session (niwa-session-create "other" workspace))
+          (with-current-buffer buffer
+            (goto-char (point-max))
+            (insert "Unsaved decision.\n"))
+          (should (string-search link (test-niwa-history-session--call t "Read" :file_path index)))
+          (let ((page (test-niwa-history-session--call t "Read" :file_path link :offset 2 :limit 1)))
+            (should (string-search "Saved decision." page)))
+          (dolist (address (list index link))
+            (let ((hits (test-niwa-history-session--call t "Grep" :path address :pattern "decision"
+                                                         :output_mode "content")))
+              (should (string-search (concat link ":2:Saved decision.") hits))
+              (should-not (string-search "Unsaved" hits))))
+          (test-niwa-history-session--call nil "Read" :file_path (concat link "/check"))
+          (niwa-coordination-register-task workspace (niwa-session-session-id niwa--session) t)
+          (dolist (address (list index link))
+            (test-niwa-history-session--call nil "Read" :file_path address)
+            (test-niwa-history-session--call nil "Grep" :path address :pattern "decision"))
+          (niwa-coordination-register-task workspace sid t)
+          (should (string-search "Saved decision." (test-niwa-history-session--call t "Read" :file_path link)))
+          (should (eq buffer (niwa-session-root-buffer session))))
+      (niwa-execution-teardown-all)
+      (test-niwa-session-persistence--release-and-kill buffer session)
+      (niwa-workspace-clear-registry)
+      (delete-directory root t))))
+
+(defun test-niwa-history-session--count (regexp text)
+  "Count occurrences of REGEXP in TEXT."
+  (with-temp-buffer
+    (insert text)
+    (count-matches regexp (point-min) (point-max))))
+
+(niwa-deftest niwa-history-session-archive
+  (:doc "Only proved inherited copies disappear from live and saved root search")
+  (let* ((root (make-temp-file "niwa-history-archive-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (source (test-niwa-history-search--source workspace "source" ""))
+         (session (car source)) (buffer (cdr source))
+         (peer (niwa-session-create "other" workspace))
+         (index (format "sessions://%s/history/" (niwa-session-session-id session)))
+         (link (concat index "root"))
+         (tail (concat "Again?\n\n" (propertize "Repeated answer." 'gptel 'response) "\n\n")))
+    (unwind-protect
+        (progn
+          (with-current-buffer buffer
+            (goto-char (point-max))
+            (insert "Archived question.\n\n" (propertize "Archived answer.\n\n" 'gptel 'response) tail)
+            (niwa-session-artifacts-rotate-segment session buffer "Summary" :tail-text tail)
+            (goto-char (point-max))
+            (let ((middle (propertize "Continuation.\n\n" 'gptel 'response)))
+              (insert middle)
+              (niwa-session-artifacts-rotate-segment session buffer "Summary2" :tail-text (concat tail middle)))
+            (goto-char (point-max))
+            (insert (propertize "Repeated answer.\n\n" 'gptel 'response))
+            (niwa-session-artifacts-save session buffer)
+            (goto-char (point-max))
+            (insert "Live correction.\n"))
+          (dolist (caller (list session peer))
+            (with-temp-buffer
+              (setq-local niwa--session caller)
+              (let ((page (test-niwa-history-session--call t "Read" :file_path link)))
+                (should (string-search "Archived answer." page))
+                (should (eq (eq caller session) (and (string-search "Live correction." page) t))))
+              (dolist (address (list index link))
+                (let ((hits (test-niwa-history-session--call
+                             t "Grep" :path address :pattern "Archived|Again|Repeated|Continuation|Live"
+                             :output_mode "content")))
+                  (should (string-search (concat link ":2:Archived question.") hits))
+                  (should (= 1 (test-niwa-history-session--count "Again" hits)))
+                  (should (= 1 (test-niwa-history-session--count "Continuation" hits)))
+                  (should (= 2 (test-niwa-history-session--count "Repeated" hits)))
+                  (should (eq (eq caller session) (and (string-search "Live correction." hits) t)))))))
+          (with-current-buffer buffer
+            (org-entry-put (point-min) "NIWA_INHERITED" (concat "1 " (make-string 64 ?a)))
+            (let ((text (test-niwa-history-session--call t "Read" :file_path link)))
+              (should (string-search "unverified" text))
+              (should (= 3 (test-niwa-history-session--count "Repeated" text))))))
+      (niwa-execution-teardown-all)
+      (test-niwa-session-persistence--release-and-kill buffer session)
+      (niwa-workspace-clear-registry)
+      (delete-directory root t))))
+
+(niwa-deftest niwa-history-session-mail
+  (:doc "Standalone delivered mail is attributed and searchable without draining pending input")
+  (let* ((root (make-temp-file "niwa-history-mail-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (source (test-niwa-history-search--source workspace "source" ""))
+         (session (car source)) (buffer (cdr source))
+         (index (format "sessions://%s/history/" (niwa-session-session-id session)))
+         (link (concat index "root"))
+         (pending '((:id "second" :type MAIL :sender "/root/check" :recipient "/root" :payload "Queued decision."))))
+    (unwind-protect
+        (progn
+          (with-current-buffer buffer
+            (setf (niwa-session-messages session)
+                  '((:id "first" :type MAIL :sender "/root/check" :recipient "/root" :payload "Delivered decision.")
+                    (:id "assignment-hold:r-123" :type MAIL :sender "session:task" :recipient "/root"
+                         :payload "Held decision.")
+                    (:id "ordinary" :type MAIL :sender "session:task" :recipient "/root"
+                         :payload "Ordinary decision about assignment-hold:r-123.")))
+            (niwa-tools--handle-message-inject
+             (gptel-make-fsm :info (list :buffer buffer :backend nil :data (list :messages []))))
+            (setf (niwa-session-messages session) pending)
+            (niwa-session-artifacts-save session buffer))
+          (dolist (caller (list session (niwa-session-create "peer" workspace)))
+            (with-temp-buffer
+              (setq-local niwa--session caller)
+              (let ((text (test-niwa-history-session--call t "Read" :file_path link))
+                    (hit (test-niwa-history-session--call t "Grep" :path index :pattern "decision"
+                                                          :output_mode "content" :context 1)))
+                (dolist (result (list text hit))
+                  (should (string-search "type=\"MAIL\" sender=\"/root/check\" recipient=\"/root\"" result))
+                  (should (string-search "Delivered decision." result))
+                  (should (string-search "Ordinary decision about assignment-hold:r-123." result))
+                  (should (eq (eq caller session) (and (string-search "Held decision." result) t)))
+                  (should-not (string-search "Queued decision." result))))))
+          (should (equal pending (niwa-session-messages session))))
+      (niwa-execution-teardown-all)
+      (test-niwa-session-persistence--release-and-kill buffer session)
+      (niwa-workspace-clear-registry)
+      (delete-directory root t))))
+
+(niwa-deftest niwa-history-session-private-mail
+  (:doc "Delegation mail stays in its recipient's history, not a sibling's Read or Grep")
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (owner (buffer-local-value 'niwa--session chat))
+           (request (niwa-coordination-test--delegate owner "Private assignment."))
+           (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
+           (other (niwa-coordination-test--delegate owner "Sibling work."))
+           (sibling (niwa-coordination--live-buffer (plist-get other :recipient-id))))
+      (niwa-coordination-report (buffer-local-value 'niwa--session task) "Private report.")
+      (niwa-test--await 10 "Report not consumed" (= 3 (length payloads)))
+      (dolist (buffer (list task chat))
+        (let* ((session (buffer-local-value 'niwa--session buffer))
+               (sid (niwa-session-session-id session))
+               (link (format "sessions://%s/history/root" sid))
+               (private (if (eq task buffer) "Private assignment." "Private report.")))
+          (with-current-buffer buffer
+            (goto-char (point-max))
+            (insert (propertize "\nPublic evidence.\n" 'gptel 'response))
+            (niwa-session-artifacts-save session buffer)
+            (should (string-search private (test-niwa-history-session--call t "Read" :file_path link))))
+          (let (kill-buffer-query-functions) (kill-buffer buffer))
+          (with-current-buffer sibling
+            (let* ((dir (niwa-session-save-path session))
+                   (entry (cdr (assoc "segment-0001.chat.org"
+                                      (plist-get (niwa-session-publication-read dir) :artifacts))))
+                   (proof (list :session-id sid :sha256 (plist-get entry :sha256)
+                                :published (file-relative-name (plist-get entry :published) dir))))
+              (should (string-search private (niwa-history-search-read-evidence session sid proof)))
+              (should-not (string-search private (niwa-history-search-read-evidence niwa--session sid proof))))
+            (dolist (text (list (test-niwa-history-session--call t "Read" :file_path link)
+                                (test-niwa-history-session--call t "Grep" :path link :pattern "."
+                                                                 :output_mode "content")))
+              (should (string-search "Public evidence." text))
+              (should-not (string-search (plist-get request :id) text))
+              (should-not (string-search private text)))))))))
+
+(defun test-niwa-history-session--tool (name args result &optional data)
+  "Insert a transcript call to NAME with ARGS, RESULT and optional render DATA."
+  (let ((id (format "%s-%d" name (point))))
+    (insert (propertize (format "#+begin_tool\n(:name %S :args %S)\n\n%s%s\n#+end_tool\n" name args result
+                                (if data (niwa-tool-render-data-format data id) ""))
+                        'gptel (cons 'tool id)))))
+
+(niwa-deftest niwa-history-session-render
+  (:doc "History strips owned renderer data only, before truncation and after media extraction")
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (setq-local niwa--session (niwa-session--create :session-id "owner"))
+    (niwa-session-set-root-buffer niwa--session (current-buffer))
+    (let ((niwa-tool-media--store nil)
+          (address "sessions://owner/history/root"))
+      (insert "Authored text.\n\n")
+      (test-niwa-history-session--tool
+       "Read" '(:file_path "diagram.png")
+       (concat (niwa-tool-media-attach-result
+                "Visible result" '((:kind image :mime "image/png" :data "QUJD" :path "diagram.png"))
+                nil (format "Read-%d" (point)))
+               (niwa-tool-render-data-format '(:note "Literal marker") "different-id"))
+       (list :note "Hidden accounting" :detail (make-string 8100 ?x)))
+      (insert (propertize "Following answer.\n" 'gptel 'response))
+      (let ((text (test-niwa-history-session--call t "Read" :file_path address))
+            (hits (test-niwa-history-session--call t "Grep" :path address :pattern "." :output_mode "content")))
+        (dolist (item '("Authored text." "Visible result" "Literal marker" "[media: image; MIME image/png]"))
+          (should (string-search item text))
+          (should (string-search item hits)))
+        (should (string-match "\\([0-9]+\\)\tFollowing answer" text))
+        (should (string-search (concat address ":" (match-string 1 text) ":Following answer") hits))
+        (dolist (hidden '("Hidden accounting" "tool output truncated" "QUJD"))
+          (should-not (string-search hidden text))
+          (should-not (string-search hidden hits)))
+        (should (string-search "Hidden accounting"
+                               (niwa-transcript-project-evidence (list (cons (point-min) (point-max))))))))))
+
+(niwa-deftest niwa-history-session-private-tools
+  (:doc "Delegation calls and replies are private, unlike authored examples and ordinary calls")
+  (let* ((root (make-temp-file "niwa-history-tools-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (source (test-niwa-history-search--source workspace "source" ""))
+         (session (car source)) (buffer (cdr source))
+         (peer (niwa-session-create "other" workspace))
+         (sid (niwa-session-session-id session))
+         (link (format "sessions://%s/history/root" sid)) id)
+    (unwind-protect
+        (progn
+          (with-current-buffer buffer
+            (goto-char (point-max))
+            (setq id (niwa-request-exchange-id (niwa-request-begin session)))
+            (insert "Discuss Delegate and workspace://requests/example.\n\n")
+            (test-niwa-history-session--tool "Delegate" '(:action "start" :assignment "Private brief") "Private route")
+            (test-niwa-history-session--tool "Delegate" '(:action "report" :summary "Private answer") "Private state")
+            (test-niwa-history-session--tool "Read" '(:file_path "workspace://requests/r-123") "Private reply")
+            (test-niwa-history-session--tool "Grep" '(:path "workspace://%72equests/") "Private match")
+            (test-niwa-history-session--tool "Glob" '(:path "workspace://requests/") "Private list")
+            (test-niwa-history-session--tool "Read" '(:file_path "history://root") "Private lookup")
+            (test-niwa-history-session--tool "Grep" '(:path "workspace://history/") "Private hits")
+            (test-niwa-history-session--tool
+             "Eval" '(:expression "(niwa-call-tool \"Delegate\" :action \"start\" :assignment task)") "Private route"
+             '(:kind eval :direct-tool "Delegate" :calls ((:tool "Delegate" :args (:action "start" :assignment "task")))))
+            (test-niwa-history-session--tool
+             "Eval" '(:expression "(niwa-call-tool \"Read\" :file_path path)") "Private via Eval"
+             '(:kind eval :calls ((:tool "Read" :args (:file_path "sessions://current/%68istory/root")))))
+            (test-niwa-history-session--tool
+             "Eval" '(:expression "(niwa-call-tool \"Read\" :file_path path)") "Ordinary Eval"
+             '(:kind eval :calls ((:tool "Read" :args (:file_path "sessions://current/work/history/foo")
+                                   :result "Hidden child preview"))))
+            (test-niwa-history-session--tool
+             "Eval" '(:expression "(inspect)")
+             (concat "Unverified result"
+                     (niwa-tool-render-data-format
+                      '(:kind eval :calls ((:tool "Delegate" :result "Unverified preview"))) "wrong-owner")))
+            (test-niwa-history-session--tool "Eval" '(:expression "(+ 1 1)") "Plain Eval")
+            (test-niwa-history-session--tool "Read" '(:file_path "ordinary.txt") "Public result")
+            (insert (propertize "Done.\n" 'gptel 'response))
+            (setf (niwa-session-turn-count session) 1)
+            (niwa-session-artifacts-save session buffer t)
+            (niwa-request-end))
+          (pcase-let ((`(,publication ,data) (niwa-history-search--observed-root peer sid)))
+            (with-temp-buffer
+              (niwa-history-search-restore-artifact publication "segment-0001.chat.org")
+              (dolist (text (list (niwa-history-search-project-segment 1 data)
+                                  (niwa-history-search-project-segment 1 data peer)))
+                (should (string-search "Public result" text))
+                (should-not (string-search "Private" text)))))
+          (dolist (caller (list session peer session))
+            (with-temp-buffer
+              (setq-local niwa--session caller)
+              (dolist (text (list (test-niwa-history-session--call t "Read" :file_path link)
+                                  (test-niwa-history-session--call t "Grep" :path link :pattern "." :output_mode "content")
+                                  (niwa-history-search-read-evidence caller sid id)))
+                (should (string-search "Discuss Delegate and workspace://requests/example." text))
+                (should (string-search "Public result" text))
+                (should (string-search "Ordinary Eval" text))
+                (should-not (string-search "Hidden child preview" text))
+                (should (string-search "Plain Eval" text))
+                (should (eq (eq session caller) (and (string-search "Unverified result" text) t)))
+                (if (eq session caller)
+                    (should (= 11 (test-niwa-history-session--count "Private" text)))
+                  (should-not (string-search "Unverified preview" text))
+                  (should-not (string-search "Private" text))
+                  (should-not (string-search "r-123" text)))))))
+      (niwa-execution-teardown-all)
+      (test-niwa-session-persistence--release-and-kill buffer session)
+      (niwa-workspace-clear-registry)
+      (delete-directory root t))))
+
+(niwa-deftest niwa-history-session-copied-lookup
+  (:doc "Save As cannot republish a private root lookup from a retained child or the root")
+  (niwa-coordination-test--with-workspace
+    (let* ((chat (niwa-coordination-chat workspace))
+           (request (niwa-coordination-test--delegate (buffer-local-value 'niwa--session chat) "Private assignment."))
+           (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
+           (session (buffer-local-value 'niwa--session task))
+           (original (niwa-session-session-id session))
+           (root-link "sessions://current/history/root")
+           (child-link (concat root-link "/check"))
+           (child (generate-new-buffer " *history-check*"))
+           (relative "agents/check.chat.org")
+           (inv (niwa-agent-invocation--create
+                 :agent-id "check--1" :path "/root/check" :parent-session session :buffer child
+                 :transcript-relative-path relative :parent-data-buffer task))
+           (record (niwa-agent-record--create
+                    :id "check--1" :role "default" :activity 'idle :conversation-location relative
+                    :configuration (test-niwa-session-persistence--agent-configuration)
+                    :path "/root/check" :parent-path "/root" :conversation-buffer child))
+           path sid)
+      (niwa-test--await 10 "Assignment not consumed" (= 1 (length payloads)))
+      (niwa-session--set-agent-registry session (list (cons "/root/check" record)))
+      (with-current-buffer child
+        (niwa--transcript-org-mode)
+        (setq-local buffer-file-name (expand-file-name relative (niwa-session-save-path session)))
+        (gptel-mode 1)
+        (setq-local niwa--session session niwa--agent-invocation inv)
+        (should (funcall (niwa-tools-visibility inv) "Read"))
+        (insert "Ordinary child history.\n\n")
+        (test-niwa-history-session--tool "Read" '(:file_path "ordinary.txt") "Ordinary result.")
+        (test-niwa-history-session--tool "Read" (list :file_path root-link)
+                                         (test-niwa-history-session--call t "Read" :file_path root-link))
+        (niwa-agent-conversation-save inv))
+      (with-current-buffer task
+        (goto-char (point-max))
+        (let ((args '(:path "sessions://current/history/" :pattern "Private" :output_mode "content")))
+          (test-niwa-history-session--tool "Grep" args (apply #'test-niwa-history-session--call t "Grep" args)))
+        (niwa-session-artifacts-save session task)
+        (should (string-search "Private assignment." (test-niwa-history-session--call t "Read" :file_path child-link)))
+        (should (= 2 (test-niwa-history-session--count
+                      "Private assignment." (test-niwa-history-session--call t "Read" :file_path root-link))))
+        (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Synthetic copy")))
+          (setq path (niwa-save-session t)))
+        (setq sid (niwa-session-session-id session))
+        (should-not (equal sid original))
+        (should (string-search "Private assignment." (niwa-session-artifacts-read-artifact session relative t))))
+      (dotimes (pass 2)
+        (when (= pass 1)
+          (let (kill-buffer-query-functions) (kill-buffer task))
+          (when (buffer-live-p child) (kill-buffer child))
+          (setq task (niwa-session-persistence-restore path nil nil workspace)))
+        (with-current-buffer task
+          (should (equal sid (niwa-session-session-id niwa--session)))
+          (dolist (link (list child-link root-link))
+            (dolist (text (list (test-niwa-history-session--call t "Read" :file_path link)
+                                (test-niwa-history-session--call t "Grep" :path link :pattern "." :output_mode "content")))
+              (when (equal link child-link)
+                (should (string-search "Ordinary child history." text))
+                (should (string-search "Ordinary result." text)))
+              (should-not (string-search "Private assignment." text))
+              (should-not (string-search (plist-get request :id) text)))))))))
+
+(niwa-deftest niwa-history-session-private-fork
+  (:doc "A fork can read its own new private rows but not the source's copied ones")
+  (let* ((root (make-temp-file "niwa-history-fork-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (source (test-niwa-history-search--source workspace "source" ""))
+         (session (car source)) (buffer (cdr source))
+         (link "sessions://current/history/root") child id)
+    (unwind-protect
+        (progn
+          (with-current-buffer buffer
+            (goto-char (point-max))
+            (setq id (niwa-request-exchange-id (niwa-request-begin session)))
+            (insert "Public question.\n\n")
+            (test-niwa-history-session--tool "Delegate" '(:action "start") "Source secret")
+            (insert (propertize "Done.\n" 'gptel 'response))
+            (setf (niwa-session-turn-count session) 1)
+            (niwa-session-artifacts-save session buffer t)
+            (niwa-request-end))
+          (cl-letf (((symbol-function 'niwa--run-session-start-hooks) #'ignore)
+                    ((symbol-function 'niwa-model-apply-session-policy) #'ignore))
+            (setq child (niwa-session-fork-create buffer (cadar (niwa-session-prompt-index session)) 'conversation)))
+          (with-current-buffer child
+            (goto-char (point-max))
+            (test-niwa-history-session--tool "Delegate" '(:action "start") "Child secret")
+            (let ((text (test-niwa-history-session--call t "Read" :file_path link)))
+              (should (string-search "Public question." text))
+              (should (string-search "Child secret" text))
+              (should-not (string-search "Source secret" text)))
+            (let ((text (niwa-history-search-read-evidence niwa--session (niwa-session-session-id niwa--session) id)))
+              (should (string-search "Public question." text))
+              (should-not (string-search "Source secret" text)))
+            (niwa-session-artifacts-rotate-segment
+             niwa--session child "Summary"
+             :tail-text (buffer-substring (niwa-session-artifacts-content-start child) (point-max)))
+            (goto-char (point-max))
+            (test-niwa-history-session--tool "Delegate" '(:action "report") "Later secret")
+            (let ((text (test-niwa-history-session--call t "Grep" :path link :pattern "secret" :output_mode "content")))
+              (should (string-search "Child secret" text))
+              (should (string-search "Later secret" text))
+              (should-not (string-search "Source secret" text)))
+            (let* ((data (niwa-session-codec-serialize niwa--session))
+                   (sid (niwa-session-session-id niwa--session))
+                   (proof (caddr (plist-get data :history-copy-boundary))))
+              (dolist (boundary (list nil (list "other" 1 proof) (list sid 1 "bogus")))
+                (setf (plist-get data :history-copy-boundary) boundary)
+                (should-not (string-search "Later secret" (niwa-history-search-project-segment 2 data niwa--session)))))
+            (org-entry-delete (point-min) "NIWA_INHERITED")
+            (let ((text (test-niwa-history-session--call t "Read" :file_path link)))
+              (should (string-search "unverified" text))
+              (should (string-search "Child secret" text))
+              (should-not (string-search "Later secret" text))
+              (should-not (string-search "Source secret" text)))))
+      (niwa-execution-teardown-all)
+      (when (buffer-live-p child)
+        (test-niwa-session-persistence--release-and-kill child (buffer-local-value 'niwa--session child)))
+      (test-niwa-session-persistence--release-and-kill buffer session)
+      (niwa-workspace-clear-registry)
+      (delete-directory root t))))
+
+(niwa-deftest niwa-history-session-save-as
+  (:doc "Save As from a real fork does not transfer private evidence to the next identity")
+  (let* ((root (make-temp-file "niwa-history-save-as-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (source (test-niwa-history-search--source workspace "source" ""))
+         (session (car source)) (buffer (cdr source))
+         (link "sessions://current/history/root") child path fork-sid sid)
+    (unwind-protect
+        (cl-letf (((symbol-function 'niwa--run-session-start-hooks) #'ignore)
+                  ((symbol-function 'niwa-model-apply-session-policy) #'ignore))
+          (with-current-buffer buffer
+            (goto-char (point-max))
+            (niwa-request-begin session)
+            (insert "Public question.\n\n" (propertize "Done.\n" 'gptel 'response))
+            (setf (niwa-session-turn-count session) 1)
+            (niwa-session-artifacts-save session buffer t)
+            (niwa-request-end))
+          (setq child (niwa-session-fork-create buffer (cadar (niwa-session-prompt-index session)) 'conversation))
+          (with-current-buffer child
+            (setq fork-sid (niwa-session-session-id niwa--session))
+            (goto-char (point-max))
+            (setf (niwa-session-messages niwa--session)
+                  '((:id "report:r-123" :type REPORT :sender "session:task" :recipient "/root"
+                         :meta (:request-id "r-123") :payload "Private report.")))
+            (niwa-tools--handle-message-inject
+             (gptel-make-fsm :info (list :buffer child :backend nil :data (list :messages []))))
+            (niwa-session-artifacts-save niwa--session child)
+            (should (string-search "Private report." (test-niwa-history-session--call t "Read" :file_path link)))
+            (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Synthetic copy")))
+              (setq path (niwa-save-session t)))
+            (setq sid (niwa-session-session-id niwa--session))
+            (should (length= (delete-dups (list sid fork-sid (niwa-session-session-id session))) 3))
+            (should (equal fork-sid (niwa-session-forked-from-session-id niwa--session)))
+            (should (niwa-session-forked-from-fork-point-id niwa--session))
+            (goto-char (point-max))
+            (test-niwa-history-session--tool "Delegate" '(:action "start") "New secret")
+            (test-niwa-history-session--tool "Read" (list :file_path link) "New lookup")
+            (niwa-session-artifacts-save niwa--session child))
+          (dotimes (pass 2)
+            (when (= pass 1)
+              (test-niwa-session-persistence--release-and-kill child (buffer-local-value 'niwa--session child))
+              (setq child (niwa-session-persistence-restore path nil nil workspace)))
+            (with-current-buffer child
+              (should (equal sid (niwa-session-session-id niwa--session)))
+              (let* ((data (niwa-session-codec-serialize niwa--session))
+                     (proof (caddr (plist-get data :history-copy-boundary))))
+                (dolist (boundary (list nil (list fork-sid 1 proof) (list sid 1 (concat "0 " (make-string 64 ?a)))))
+                  (setf (plist-get data :history-copy-boundary) boundary)
+                  (let ((text (niwa-history-search-project-segment 1 data niwa--session)))
+                    (should (string-search "Public question." text))
+                    (should-not (string-search "New secret" text))
+                    (should-not (string-search "New lookup" text))
+                    (should-not (string-search "Private report." text)))))
+              (dolist (text (list (test-niwa-history-session--call t "Read" :file_path link)
+                                  (test-niwa-history-session--call t "Grep" :path link :pattern "." :output_mode "content")))
+                (should (string-search "Public question." text))
+                (should (string-search "New secret" text))
+                (should (string-search "New lookup" text))
+                (should-not (string-search "Private report." text))))))
+      (niwa-execution-teardown-all)
+      (when (buffer-live-p child)
+        (test-niwa-session-persistence--release-and-kill child (buffer-local-value 'niwa--session child)))
+      (test-niwa-session-persistence--release-and-kill buffer session)
+      (niwa-workspace-clear-registry)
+      (delete-directory root t))))
+
+(niwa-deftest niwa-history-session-link
+  (:doc "Opening a saved hit from another session visits its exact line without resuming")
+  (let* ((root (make-temp-file "niwa-history-link-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (source (test-niwa-history-search--source workspace "source" "Published evidence: artifact://old-output\n"))
+         (session (car source)) (buffer (cdr source))
+         (link (format "sessions://%s/history/root" (niwa-session-session-id session)))
+         shown)
+    (unwind-protect
+        (save-window-excursion
+          (test-niwa-session-persistence--release-and-kill buffer session)
+          (with-temp-buffer
+            (setq-local niwa--session (niwa-session-create "peer" workspace))
+            (insert (concat link ":2"))
+            (niwa-view--decorate-markdown-in-range (point-min) (point-max))
+            (button-activate (button-at (point-min)))
+            (niwa-test--await 10 "History link did not open" (setq shown (get-buffer (format "*%s*" link))))
+            (with-current-buffer shown
+              (should buffer-read-only)
+              (should (looking-at-p "Published evidence"))
+              (search-forward "artifact://")
+              (should-not (button-at (point))))
+            (should-not (buffer-live-p (niwa-session-root-buffer session)))))
+      (when (buffer-live-p shown) (kill-buffer shown))
+      (niwa-workspace-clear-registry)
+      (delete-directory root t))))
+
+(niwa-deftest niwa-history-session-revalidate
+  (:doc "A saved Grep result cannot outlive its publication or the caller's audience")
+  (let* ((root (make-temp-file "niwa-history-revalidate-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (source (test-niwa-history-search--source workspace "source" "Saved decision.\n"))
+         (session (car source)) (buffer (cdr source))
+         (link (format "sessions://%s/history/root" (niwa-session-session-id session)))
+         (caller (niwa-session-create "other" workspace))
+         (search (symbol-function 'niwa-tool-fs-search--documents)))
+    (unwind-protect
+        (with-temp-buffer
+          (setq-local niwa--session caller)
+          (dolist (change '(save restrict))
+            (let (hit)
+              (cl-letf (((symbol-function 'niwa-tool-fs-search--documents)
+                         (lambda (deliver &rest args)
+                           (apply search
+                                  (lambda (result)
+                                    (setq hit (plist-get result :result))
+                                    (if (eq change 'save)
+                                        (with-current-buffer buffer
+                                          (goto-char (point-max))
+                                          (insert "Revised decision.\n")
+                                          (niwa-session-artifacts-save session buffer))
+                                      (niwa-coordination-register-task workspace (niwa-session-session-id caller) t))
+                                    (funcall deliver result)) args))))
+                (let ((result (test-niwa-history-session--call nil "Grep" :path link :pattern "decision"
+                                                               :output_mode "content" :head_limit 1)))
+                  (should (string-search "Saved decision." hit))
+                  (should-not (string-search "Revised decision." hit))
+                  (should-not (string-search "decision" result))
+                  (should (string-search "unavailable" result)))))))
+      (niwa-execution-teardown-all)
+      (test-niwa-session-persistence--release-and-kill buffer session)
+      (niwa-workspace-clear-registry)
+      (delete-directory root t))))
+
+(niwa-deftest niwa-history-session-cancel
+  (:doc "Cancelling registered Read and Grep stops preparation once and rejects late callbacks")
+  (let* ((root (make-temp-file "niwa-history-cancel-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (source (test-niwa-history-search--source workspace "source" "Saved decision.\n"))
+         (link (format "sessions://%s/history/root" (niwa-session-session-id (car source))))
+         (start (symbol-function 'niwa-history-search-start)))
+    (unwind-protect
+        (with-temp-buffer
+          (setq-local niwa--session (niwa-session-create "other" workspace))
+          (dolist (tool '("Grep" "Read"))
+            (let ((stops 0) results late)
+              (cl-letf (((symbol-function 'niwa-history-search-start)
+                         (lambda (callback args descriptor)
+                           (setq late callback)
+                           (let ((stop (funcall start callback args descriptor)))
+                             (lambda () (cl-incf stops) (funcall stop))))))
+                (let ((cancel (niwa-pipeline-run-tool-outcome
+                               (niwa-tool-ensure tool) (lambda (value) (push value results))
+                               (if (equal tool "Read") (list :file_path link)
+                                 (list :path link :pattern "decision")))))
+                  (should (functionp late))
+                  (funcall cancel)
+                  (funcall cancel)
+                  (funcall late '(:result "Late evidence"))
+                  (should (equal (cons tool 1) (cons tool stops)))
+                  (should (length= results 1))
+                  (should-not (string-search "Late evidence" (plist-get (car results) :result))))))))
+      (test-niwa-session-persistence--release-and-kill (cdr source) (car source))
+      (niwa-workspace-clear-registry)
+      (delete-directory root t))))
+
+(provide 'test-niwa-history-search-session)
+;;; test-niwa-history-search-session.el ends here

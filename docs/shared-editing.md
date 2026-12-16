@@ -737,9 +737,9 @@ This is context selection, not a privacy boundary or a separate execution agent.
 Questions keep the session's tools, queue, and checkpoints, so they can edit
 content. Note conversations instead own separate sessions and use Plan mode.
 
-When broader context matters, the assistant can search `history://root` with
-Grep and read the matching line range with Read. This includes unsaved room
-turns; `history://saved` covers archived segments. The prompt advertises those
+When broader context matters, the assistant can search `sessions://current/history/root`
+with Grep and read the matching line range with Read. This includes unsaved
+room turns and archived decisions. The prompt advertises those
 resources, and the model chooses whether to retrieve them from the request's
 meaning. No keyword trigger or automatic full-room attachment runs. For example,
 “Make this consistent with our earlier architecture decision” can prompt a

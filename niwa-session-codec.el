@@ -463,6 +463,7 @@ The resulting plist is round-trippable via
    :fork-type              (niwa-session-fork-type session)
    :forked-from-fork-point-id
    (niwa-session-forked-from-fork-point-id session)
+   :history-copy-boundary (niwa-session-history-copy-boundary session)
    :worktree-source-root (niwa-session-worktree-source-root session)
    :worktree-directory   (niwa-session-worktree-directory session)
    :worktree-branch      (niwa-session-worktree-branch session)
@@ -885,6 +886,7 @@ owners is dropped."
                      :fork-type (plist-get plist :fork-type)
                      :forked-from-fork-point-id
                      (plist-get plist :forked-from-fork-point-id)
+                     :history-copy-boundary (plist-get plist :history-copy-boundary)
                      :worktree-source-root
                      (plist-get plist :worktree-source-root)
                      :worktree-directory
