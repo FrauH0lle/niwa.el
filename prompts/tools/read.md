@@ -6,8 +6,8 @@ Read does not expand wildcards or read ordinary directories.
 
 - Relative paths start at the session working directory. Resource families:
   `workspace://` (project, worktrees, marked-code notes, private requests,
-  connections, stored Inbox and Outbox records),
-  `sessions://` (coordination metadata and conversations),
+  connections, stored Inbox and Outbox records, jobs and runs),
+  `sessions://` (coordination metadata, conversations and own wake-ups),
   `workspace://work/`, `sessions://current/work/`, `sessions://current/plans/`,
   `skill://`, `history://saved`, `memory://`,
   `mcp://`, `shared://`, `info://`, and `niwa://`. Read bare roots for

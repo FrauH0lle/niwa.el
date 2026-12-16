@@ -31,6 +31,9 @@ are not filesystem paths.
 | `sessions://SID/tasks/` | Yes | IDs | Summaries | Task status, owners and blockers |
 | `sessions://SID/tasks/ID` | Yes | No | Yes | Full task record |
 | `sessions://SID/goal` | Yes | No | No | Goal status, usage and budget |
+| `workspace://schedules/`, `workspace://schedules/ID` | Yes | IDs | Rows | Workspace jobs, including bound jobs |
+| `workspace://schedules/ID/runs/`, `workspace://schedules/ID/runs/RUN-ID` | Yes | IDs | Rows | Stored runs and visible execution links |
+| `sessions://SID/schedules/`, `sessions://SID/schedules/ID` | Yes | IDs | Rows | Own root's wake-ups only |
 | `skill://` | Yes | Names | Catalog | Enabled skill descriptions |
 | Selected `skill://` package | Yes | Yes | Yes | Discovered skill package |
 | `sessions://SID/agents/` | Yes | Paths | Activity | Live `/root` tree, including visible peers |

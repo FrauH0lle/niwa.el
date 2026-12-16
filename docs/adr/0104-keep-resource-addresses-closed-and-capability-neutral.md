@@ -179,6 +179,12 @@ All revisions below refine ADR 0104's closed resolver decision.
   withhold pending matches if the source or audience changes. Saved records
   already contain structured progress, not progress URLs; no migration is needed.
 
+- **Schedule inspection (2026-12-16).** Project [existing schedules](0135-wake-sessions-through-schedules.md)
+  under their owner, not their execution target. Resolve run links from the
+  stored job ID and scheduled time. Those identities already persist, so
+  no stored address or format changes. A roster entry grants neither the
+  right to inspect another root's wake-ups nor a new way to schedule work.
+
 - **Retained results (2026-12-16).** The former `agent://root/PATH` was
   caller-relative: a handoff could identify a different worker at the same
   path. Emit `sessions://SID/agents/root/PATH` and require that owner at use.

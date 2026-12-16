@@ -35,6 +35,9 @@ resource URI.
 | Working files | `workspace://work/[PATH]`, `sessions://SID/work/[PATH]`, `sessions://SID/plans/[PATH]` | yes | yes | yes | yes |
 | Tasks | `sessions://SID/tasks/`, `sessions://SID/tasks/ID` | yes | IDs on list | list or task | no |
 | Goal | `sessions://SID/goal` | yes | no | no | no |
+| Workspace jobs | `workspace://schedules/`, `workspace://schedules/ID` | yes | IDs | rows | no |
+| Job runs | `workspace://schedules/ID/runs/`, `workspace://schedules/ID/runs/RUN-ID` | yes | IDs | rows | no |
+| Own wake-ups | `sessions://SID/schedules/`, `sessions://SID/schedules/ID` | yes | IDs | rows | no |
 | Skill catalog | `skill://` | yes | names | descriptions | no |
 | Live executions | `sessions://SID/executions/`, `…/executions/ID` | yes | IDs | list | no |
 | Persisted output | `sessions://SID/executions/output/`, `…/output/HANDLE` | yes | yes | text | no |
@@ -133,6 +136,20 @@ status field, e.g. `^sessions://[^ ]+  #\d+ \[in_progress\]` (`pending` and
 `completed` also work). Follow a task link for the full record or Grep there.
 Only `TaskWrite`, `CreateGoal` and `UpdateGoal` perform the corresponding
 model edits, subject to their own permissions.
+
+### Schedules
+
+A root with [Schedule](tools.md#schedule) can inspect pending and expired
+wake-ups at `sessions://current/schedules/`. A bound job, including Watchdog,
+belongs to `workspace://schedules/`, not to the session it wakes. Completion
+offers these directories without opening the store. Read a job and follow its
+`runs/` link for the newest runs first. The run ID is the scheduled time in
+epoch seconds, not the firing time. Display times include the local offset.
+
+Glob matches IDs. Grep searches the visible rows and cites line 1 of each
+matching item. Omit file filters. A target or execution link opens only
+visible session metadata. An unavailable link is not proof of deletion.
+Inspection does not start sessions, acknowledge notices or change timers.
 
 ## Prompt availability
 

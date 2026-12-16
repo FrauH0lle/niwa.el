@@ -1549,6 +1549,10 @@ expression, or null), `note`, `expires` and `status`, plus the current local
 time as `now`. `list` shows wake-ups (`target` `session`) followed by the
 workspace's schedules (`target` `workspace`).
 
+The same root can [inspect schedules](address-to-resource.md#schedules)
+with Read, Glob and Grep. Follow a workspace job's `runs/` link to see
+outcomes and available execution sessions. Changes still require `Schedule`.
+
 Local times follow one daylight-saving rule for one-shot and cron timing: a
 time in an hour the clock skips fires at the first valid minute after the gap
 (02:30 on a spring-forward night fires at 03:00), and a time in an hour the

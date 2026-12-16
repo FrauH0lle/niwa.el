@@ -44,6 +44,7 @@
 
 ;; `niwa-workspace-resource'
 (autoload 'niwa-workspace-resource-request-completions "niwa-workspace-resource")
+(autoload 'niwa-workspace-resource-schedules-p "niwa-workspace-resource")
 
 (defvar niwa--data-buffer)
 (defvar niwa--session)
@@ -212,6 +213,16 @@ consulted; no candidate file is opened."
                      'skill (niwa-skill-source-dir skill)
                      (substring tail (1+ (length locator))) metadata address
                      (string-trim-left annotation))))))
+
+(defun niwa-resource-capf--schedules (token session)
+  "Complete TOKEN for SESSION without consulting the schedule store."
+  (when-let* ((id (and session (niwa-session-session-id session))))
+    (let* ((jobs (string-prefix-p "workspace://" token))
+           (link (if jobs "workspace://schedules/"
+                   (concat "sessions://" (niwa-resource-encode-component id) "/schedules/"))))
+      (with-current-buffer (if (buffer-live-p (bound-and-true-p niwa--data-buffer)) niwa--data-buffer (current-buffer))
+        (when (and (string-prefix-p token link) (niwa-workspace-resource-schedules-p session))
+          (list (cons link (if jobs " [workspace jobs]" " [wake-ups]"))))))))
 
 (defun niwa-resource-capf--agents (token metadata &optional history)
   "Complete agent resource paths for TOKEN and METADATA.
@@ -388,6 +399,7 @@ HISTORY is a session transcript prefix when completing conversations."
                                         (when (niwa-session-workspace session)
                                           '(("workspace://notes/" . " [marked-code notes]")
                                             ("workspace://outbox/" . " [outgoing items and receipts]")))
+                                        (niwa-resource-capf--schedules token session)
                                         (mapcar (lambda (link) (cons link " [workspace]"))
                                                 (niwa-workspace-inbox-resource-completions session token))))
                     100))))
@@ -414,7 +426,8 @@ HISTORY is a session transcript prefix when completing conversations."
                           (if plans 'plans 'private)
                           (if (and root plans) (file-name-concat root "plans") root)
                           (string-remove-prefix prefix tail) metadata (concat "sessions://" prefix)))
-                     (seq-take (append (cl-loop for link in (plist-get metadata :session-addresses)
+                     (seq-take (append (niwa-resource-capf--schedules token session)
+                                       (cl-loop for link in (plist-get metadata :session-addresses)
                                                 when (string-prefix-p token link)
                                                 collect (cons link " [session]"))
                                        (niwa-resource-capf--agents token metadata)) 100))))

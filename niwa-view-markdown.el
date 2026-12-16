@@ -352,11 +352,11 @@ Resolution waits for the click, so a redraw does no note lookup."
 (defun niwa-view--display-catalog (address)
   "Show discovery ADDRESS or a Grep citation without visiting a backing file."
   (let ((scope (niwa-diagnostic-scope (current-buffer)))
-        (origin (or niwa-view--catalog-origin (current-buffer)))
+        (origin (or niwa-view--catalog-origin (bound-and-true-p niwa--data-buffer) (current-buffer)))
         (line 1))
     (when (string-match (concat "\\`\\(niwa://docs/[^:]+\\.md\\|info://[^:/]+/[^:]+"
                                 "\\|workspace://\\(?:worktrees/\\|notes/[^:]+\\|requests/[^:]+"
-                                "\\|outbox/[^:]+\\|inbox/[^:]*\\|connections/[^:]*\\)"
+                                "\\|outbox/[^:]+\\|inbox/[^:]*\\|connections/[^:]*\\|schedules/[^:]+\\)"
                                 "\\|sessions://[^:]+\\)"
                                 ":\\([1-9][0-9]*\\)\\(?::\\|\\'\\)") address)
       (setq line (string-to-number (match-string 2 address))
@@ -376,19 +376,19 @@ Resolution waits for the click, so a redraw does no note lookup."
                     (set-buffer-modified-p nil)
                     (display-buffer (current-buffer) '(nil (inhibit-same-window . t))))))
       (condition-case err
-          (niwa-resource-execute
-           (niwa-resource-prepare 'read address (list :session (buffer-local-value 'niwa--session origin)))
-           (lambda (target canonical)
-             (cond
-              ((stringp target) (show (with-temp-buffer (insert-file-contents target) (buffer-string)) canonical))
-              ((plist-get target :history-caller)
-               (with-current-buffer origin
+          (with-current-buffer origin
+            (niwa-resource-execute
+             (niwa-resource-prepare 'read address (list :session niwa--session))
+             (lambda (target canonical)
+               (cond
+                ((stringp target) (show (with-temp-buffer (insert-file-contents target) (buffer-string)) canonical))
+                ((plist-get target :history-caller)
                  (niwa-history-search-start
                   (lambda (result)
                     (if (eq (plist-get result :status) 'error)
                         (niwa-diagnostic-message scope "%s" (plist-get result :result))
-                      (show (plist-get result :result) canonical))) nil target)))
-              (t (show (plist-get target :result) canonical)))))
+                      (show (plist-get result :result) canonical))) nil target))
+                (t (show (plist-get target :result) canonical))))))
         (error (niwa-diagnostic-user-error scope "%s" (error-message-string err)))))))
 
 (defun niwa-view--open-url-action (button)
@@ -412,9 +412,7 @@ Resolution waits for the click, so a redraw does no note lookup."
      ((or (member url '("niwa://" "niwa://docs")) (string-prefix-p "niwa://docs/" url)
           (string-prefix-p "info://" url)
           (string-prefix-p "workspace://" url) (string-prefix-p "sessions://" url))
-      (if (and niwa-view--catalog-origin (string-prefix-p "workspace://" url))
-          (with-current-buffer niwa-view--catalog-origin (niwa-view--display-catalog url))
-        (niwa-view--display-catalog url)))
+      (niwa-view--display-catalog url))
      ((and niwa-view--catalog-origin (string-prefix-p "memory://" url))
       (unless (buffer-live-p niwa-view--catalog-origin)
         (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer))

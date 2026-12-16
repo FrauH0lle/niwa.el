@@ -51,6 +51,9 @@
 (autoload 'niwa-tool-task-details "niwa-tool-task")
 (autoload 'niwa-tool-task-format-for-llm "niwa-tool-task")
 
+;; `niwa-schedule-resource'
+(autoload 'niwa-schedule-resource-execute "niwa-schedule-resource")
+
 ;; `niwa-tool-ui'
 (declare-function niwa-tool-ui--workspace-roots "niwa-tool-ui" (workspace))
 (declare-function niwa-tool-ui-workspace-roster "niwa-tool-ui" (workspace target &optional project observe-sidecar))
@@ -58,6 +61,10 @@
 (autoload 'niwa-tool-ui-workspace-roster "niwa-tool-ui")
 
 ;; `niwa-tools'
+(autoload 'niwa-tools--active-tool-names "niwa-tools")
+(autoload 'niwa-tools--current-context "niwa-tools")
+(autoload 'niwa-tools--dispatch-restriction "niwa-tools")
+(defvar niwa-tools--current-engine)
 (declare-function niwa-tools--eval-roster "niwa-tools" (owner &rest keys))
 (autoload 'niwa-tools--eval-roster "niwa-tools")
 
@@ -296,6 +303,15 @@ Use t for PROGRESS-ID to check all local completion links."
                                 (if live (eq now source)
                                   (and (not (niwa-session-p now)) (equal (plist-get now :source) source)))))))))))))
 
+(defun niwa-workspace-resource-schedules-p (session)
+  "Return non-nil if SESSION is the calling root and can call Schedule."
+  (and session (eq session (niwa-tools--current-context))
+       (equal (niwa-current-origin) "/root")
+       (let ((engine niwa-tools--current-engine))
+         (and (seq-intersection '("Eval" "Schedule") (niwa-tools--active-tool-names session engine))
+              (member "Schedule" (niwa-tools--eval-roster
+                                  session :engine engine :restriction (niwa-tools--dispatch-restriction session engine)))))))
+
 (defun niwa-workspace-resource--sessions (session id operation context)
   "Run OPERATION on SESSION's visible roots or metadata for ID in CONTEXT."
   (let* ((roster (niwa-workspace-resource--roster session #'niwa-workspace-resource--metadata id))
@@ -325,7 +341,7 @@ Use t for PROGRESS-ID to check all local completion links."
              (reason (and target (niwa-workspace-resource--checkout-unavailable session target))))
         (unless row
           (signal 'niwa-resource-unavailable '("Session unavailable; Read sessions:// for visible roots")))
-        (format "%s\nobserved %s\n%scwd: %s\nisolation: %s\npreset: %s\nmodel: %s\neffort: %s%s%s%s%s%s%s"
+        (format "%s\nobserved %s\n%scwd: %s\nisolation: %s\npreset: %s\nmodel: %s\neffort: %s%s%s%s%s%s%s%s"
                 (niwa-workspace-resource--row row) stamp (if reason "recorded " "")
                 (or (plist-get row :cwd) "unknown")
                 (if reason (format "unknown (%s)" reason)
@@ -337,6 +353,8 @@ Use t for PROGRESS-ID to check all local completion links."
                 (if reason "" (concat "\n" (niwa-workspace-resource--link id) "/plans/ - Plans and acceptance status"))
                 (if (equal id (niwa-session-session-id session))
                     (concat "\n" (niwa-workspace-resource--link id) "/work/ - Private working files") "")
+                (if (and (equal id (niwa-session-session-id session)) (niwa-workspace-resource-schedules-p session))
+                    (concat "\nWake-ups: " (niwa-workspace-resource--link id) "/schedules/") "")
                 (if (and parent (seq-some (lambda (r) (equal (plist-get r :address)
                                                              (concat "session:" parent))) rows))
                     (concat "\nForked from: " (niwa-workspace-resource--link parent)) "")
@@ -647,6 +665,8 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
       (niwa-workspace-resource--executions session components operation))
      ((and (eq scheme 'sessions) (member (cadr components) '("tasks" "goal")))
       (niwa-workspace-resource--progress session components operation context))
+     ((equal (if (eq scheme 'sessions) (cadr components) (car components)) "schedules")
+      (niwa-schedule-resource-execute operation scheme components session))
      ((eq scheme 'sessions) (niwa-workspace-resource--sessions session (car components) operation context))
      ((member (car components) '("connections" "inbox"))
       (niwa-workspace-inbox-resource-execute operation components session))
@@ -660,9 +680,10 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
                       "workspace://notes/ - Marked-code notes\n"
                       "workspace://outbox/ - Outgoing items and receipts\n"
                       "workspace://work/ - Temporary shared working files and handoffs\n"
-                      "sessions:// - Workspace roots and mail targets%s")
+                      "sessions:// - Workspace roots and mail targets%s%s")
               (or (niwa-workspace-name workspace) root) root
               (niwa-execution-target-label target) (format-time-string "%FT%T%z")
+              (if (niwa-workspace-resource-schedules-p session) "\nworkspace://schedules/ - Workspace jobs" "")
               (if (niwa-workspace-inbox-resource-available-p session)
                   (concat "\nworkspace://connections/ - Accepted connections and capabilities"
                           "\nworkspace://inbox/ - Stored receipts and threads") ""))))))

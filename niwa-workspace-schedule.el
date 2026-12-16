@@ -331,15 +331,44 @@ Statuses and keys added by other modules are allowed."
 
 (defun niwa-workspace-schedule-list (workspace)
   "Return WORKSPACE's workspace schedules, oldest first."
+  (niwa-workspace-schedule--list workspace nil))
+
+(defun niwa-workspace-schedule--inspect-record (bytes)
+  "Return a single record from BYTES, never a prefix of a damaged store."
+  (let ((read-circle nil))
+    (ignore-errors
+      (pcase-let ((`(,entry . ,end) (read-from-string bytes)))
+        (unless (string-match-p "[^ \t\r\n]" bytes end) entry)))))
+
+(defun niwa-workspace-schedule--paths (directory regexp inspect)
+  "List DIRECTORY paths matching REGEXP, proving absence for INSPECT."
+  (if (not inspect) (niwa-session-control-fs-list-directory directory regexp)
+    ;; Preserve the distinction between an empty listing and a failed parent lookup.
+    (let ((dir (niwa-session-control-fs-physical-path directory)))
+      (condition-case err
+          (cl-loop for name in (niwa-session-control-fs-program-value
+                                (car (niwa-session-control-fs-run-program
+                                      (list (list :op 'list-directory :path dir)))))
+                   when (string-match-p regexp name) collect (expand-file-name name dir))
+        (niwa-session-control-fs-absent
+         (unless (niwa-session-control-fs-prove-absent dir) (signal (car err) (cdr err))))))))
+
+(defun niwa-workspace-schedule--list (workspace incomplete &optional id)
+  "List WORKSPACE schedules or only ID, calling INCOMPLETE for inspection skips."
   (let (schedules)
-    (dolist (directory (niwa-session-control-fs-list-directory
-                        (niwa-workspace-schedule--path workspace)
-                        "\\`s-[0-9a-f]\\{6\\}\\'"))
-      (when-let* ((stored (niwa-workspace-schedule--read (file-name-concat directory "schedule.eld"))))
-        (let ((entry (car stored)))
-          (when (and (niwa-workspace-schedule-entry-p entry)
-                     (equal (plist-get entry :id) (file-name-nondirectory directory)))
-            (push entry schedules)))))
+    (dolist (directory (if id (list (niwa-workspace-schedule--path workspace (niwa-workspace-schedule--id id)))
+                         (niwa-workspace-schedule--paths
+                          (niwa-workspace-schedule--path workspace) "\\`s-[0-9a-f]\\{6\\}\\'" incomplete)))
+      (let* ((file (file-name-concat directory "schedule.eld"))
+             (entry (if incomplete
+                        (condition-case nil
+                            (niwa-workspace-schedule--inspect-record (niwa-session-control-fs-read-file file))
+                          ((file-error niwa-session-control-fs-absent) nil))
+                      (car (niwa-workspace-schedule--read file)))))
+        (if (and (niwa-workspace-schedule-entry-p entry)
+                 (equal (plist-get entry :id) (file-name-nondirectory directory)))
+            (push entry schedules)
+          (when incomplete (funcall incomplete)))))
     (sort schedules (lambda (a b) (< (plist-get a :created-at) (plist-get b :created-at))))))
 
 (defun niwa-workspace-schedule-get (workspace id)
@@ -364,21 +393,35 @@ Only a proven deletion permits discarding its queued watchdog wake."
 
 (defun niwa-workspace-schedule-runs (workspace id)
   "Return the run records of WORKSPACE's schedule ID, oldest first."
-  (let* ((paths (niwa-session-control-fs-list-directory
-                 (niwa-workspace-schedule--path
-                  workspace (niwa-workspace-schedule--id id) "runs")
-                 "\\`[0-9]+\\.eld\\'"))
+  (niwa-workspace-schedule--runs workspace id nil))
+
+(defun niwa-workspace-schedule--runs (workspace id incomplete &optional at)
+  "Read WORKSPACE schedule ID's runs or only the run AT a given epoch.
+For inspection, verify each record's identity and call INCOMPLETE on
+mismatch.  Recovery still sees every structurally valid record."
+  (let* ((paths (if at (list (niwa-workspace-schedule--run-path workspace id at))
+                  (niwa-workspace-schedule--paths
+                   (niwa-workspace-schedule--path
+                    workspace (niwa-workspace-schedule--id id) "runs")
+                   "\\`[0-9]+\\.eld\\'" incomplete)))
          (results (and paths
                        (niwa-session-control-fs-run-program
                         (mapcar (lambda (path) (list :op 'read :path path :optional t))
                                 paths))))
          runs)
-    (dolist (result results)
-      (when-let* (((eq 'ok (plist-get result :status)))
-                  (run (niwa-workspace-schedule--parse
-                        (niwa-session-control-fs-program-value result)))
-                  ((niwa-workspace-schedule-run-p run)))
-        (push run runs)))
+    (cl-loop for path in paths for result in results do
+             (if-let* (((eq 'ok (plist-get result :status)))
+                       (bytes (niwa-session-control-fs-program-value result))
+                       (run (if incomplete (niwa-workspace-schedule--inspect-record bytes)
+                              (niwa-workspace-schedule--parse bytes)))
+                       ((niwa-workspace-schedule-run-p run))
+                       ((or (not incomplete)
+                            (and (equal id (plist-get run :schedule-id))
+                                 (equal (file-name-nondirectory path) (format "%d.eld" (plist-get run :scheduled-at)))
+                                 (symbolp (plist-get run :outcome))
+                                 (integerp (or (plist-get run :settled-at) 0))))))
+                 (push run runs)
+               (when incomplete (funcall incomplete))))
     (sort runs (lambda (a b) (< (plist-get a :scheduled-at) (plist-get b :scheduled-at))))))
 
 (defun niwa-workspace-schedule-cleanup-runs (workspace cutoff)

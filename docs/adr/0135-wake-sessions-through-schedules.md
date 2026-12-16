@@ -25,6 +25,10 @@ starts a fresh session for each run.
   permissions, so it grants nothing the conversation does not already hold.
   Invalid timing, a time not in the future, an expiry not after the time and a
   51st pending wake-up are tool errors at creation, not failures at fire time.
+- **Inspection.** [Schedule addresses](../address-to-resource.md#schedules)
+  require the root's Schedule capability. Read stored jobs and runs without
+  firing or reconciling them. A session binding changes where a job runs,
+  not which collection owns it.
 - **Model and effort per wake-up.** `create` takes an optional `model` and
   `effort`, validated at creation like an Agent's. They travel in the `WAKE_UP`
   record's metadata and become the woken turn's request-local model policy
@@ -291,6 +295,10 @@ across Emacs instances relies on first-request settlement and the run
 session's own lease, since only the owner sees the active request.
 
 ## Decision history
+
+- `Schedule list` initially provided the model's only schedule inventory.
+  Resource discovery adds separate wake-up and job lists and links to run
+  outcomes without granting new mutation or session access.
 
 - Workspace schedule creation and changes originally required a dedicated
   standing-authority card even in Full Access. The direct-tool admission

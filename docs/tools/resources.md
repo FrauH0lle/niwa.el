@@ -31,6 +31,10 @@ the base prompt's tool-orchestration section.
   Read another visible root's link for coordination metadata. Use `session:SID`
   for mail. Closed here means only saved progress is known; activity elsewhere
   is unknown. An incomplete roster can omit roots. Discovery does not wake them.
+- With `Schedule`, inspect your wake-ups at `sessions://current/schedules/`
+  and workspace jobs at `workspace://schedules/`. Bound jobs stay there.
+  Follow a job's `runs/` link for outcomes and visible execution sessions.
+  Glob matches IDs. Grep searches rows, without file filters.
 - `sessions://current/work/` - private files. `sessions://current/plans/` lists
   drafts, acceptance and execution state. Authorized peers can inspect plans
   via `sessions://SID/plans/`, not edit them or read private files. Use Read,

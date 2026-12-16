@@ -13,6 +13,7 @@ Use Grep for file contents and Read for a known file.
   Use `sessions://` to match workspace session IDs, not titles, and
   `workspace://requests/` for your private request IDs.
   At `sessions://SID/tasks/` match task IDs.
+  Match wake-up, job and run IDs under the corresponding schedule links.
   At `sessions://SID/agents/` match paths such as `root/review/*`.
   Match visible names or IDs under `workspace://connections/` and `workspace://inbox/`.
   Use `workspace://outbox/` to match outgoing item IDs.
