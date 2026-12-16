@@ -2943,16 +2943,20 @@ CONTINUATION-P appends an already-started assistant turn without a new header."
         (segments (plist-get turn :segments))
         (turn-start (plist-get turn :start))
         (turn-end (plist-get turn :end))
+        (turn-source nil)
         (context (unless continuation-p
                    (with-current-buffer data-buf
                      (list :data data-buf :tick (buffer-modified-tick)
                            :turn turn :start (point-min) :end (point-max)
                            :session variant-session
                            :fork-points niwa-view--conversation-fork-points
-                           :variants niwa-view--conversation-variant-sessions))))
-        (turn-source nil))
+                           :variants niwa-view--conversation-variant-sessions)))))
     (setq turn-source
           (niwa-view-disclosure-source-range data-buf turn-start turn-end))
+    ;; TURN's integers go stale when earlier history grows; the markers
+    ;; follow the turn for a later latest-turn refresh.
+    (when context
+      (setq context (plist-put context :source turn-source)))
     ;; Skip user turns that are empty after cleaning (e.g., turns
     ;; containing only org reasoning markers or response separators).
     (unless (and (eq role 'user)

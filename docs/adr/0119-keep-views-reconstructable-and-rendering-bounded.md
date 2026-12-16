@@ -215,9 +215,30 @@ refresh after a Session Fork use this scheduler: they only change what is displa
 view positions. In-flight reconciliation, explicit immediate refreshes, callers
 that read rendered positions, and other writers' correctness fallbacks remain
 synchronous. Saving a settled turn appends its fork-point record after the
-newest response and changes nothing else in the transcript, so the save
-re-renders only that newest assistant turn, regrouped through the new end, and
-falls back to the scheduler when the tail no longer matches it. Non-quitting C
+newest response, so the save re-renders only that newest assistant turn,
+regrouped through the new end. Engines also write at turn boundaries after the
+view recorded them: Claude Code acknowledges prompt context at the reply's
+recorded start, and the previous reply's fork-point record can land after the
+next prompt was rendered; a background message starts a streamed reply whose
+prompt context arrives after it. The refresh therefore redraws everything
+after a base turn, at most three rendered turns back, through the end of
+history, including the prompt blocks the view echoed live without a turn
+context. The status and interaction zones below history stay; a history
+boundary above the newest turn's end falls back rather than cut into history.
+The base is the newest rendered turn whose recorded source range still
+regroups into exactly one turn of its role and kept its recorded length, so
+nothing was written inside it; the redraw then starts at a boundary a full
+projection would draw. The fresh tail may hold up to twice that bound of turns;
+a turn keeps its identity when the next rendered turn has its role. The refresh
+falls back to the scheduler only when no base matches. A new or compacted
+conversation may have no rendered turn before its oldest one, whose prompt the
+view echoed live; that oldest turn then starts the redraw if the transcript
+still regroups, from where a full projection starts, into at most one prompt
+and a turn beginning at its recorded start. The redraw then begins at the
+prompt's live echo, below the header and any compaction row, so the prompt is
+projected too. The recorded range is
+the turn's source markers, which follow records later written into earlier
+history. Non-quitting C
 primitives (including large copies and decodes), source-property restoration,
 Markdown mode setup and private-buffer handoff, state/cache commits, prompt-first
 publication, grouped tool insertion, and GC can still make a callback exceed its
@@ -535,6 +556,58 @@ Observers must not change execution or steal focus; a failed projection warns
 and retains the last good display where possible.
 
 ## Decision history
+
+### December 2026: redraw drifted turns instead of the whole history
+
+October's refresh accepted only a tail that regrouped into the one recorded
+assistant turn. A window-start recorder in live sessions found it rejected at
+most turn ends in both engines, each time scheduling the batched full
+projection that moves windows and shows "Loading conversation turn..."
+placeholders. Of twelve logged rejections, five regrouped the recorded reply
+start into the prompt's tail plus the reply (late prompt context or display
+records), four into the previous reply's late record, the next prompt and the
+reply, and three into one reply starting slightly earlier or later. Each kept
+the start of an earlier rendered turn intact, so the refresh now redraws from
+that turn, up to three turns back.
+
+With the first version loaded, a Codex view still fell back after a 376-character
+record landed in earlier history: every recorded integer start had shifted
+by that much. Turn contexts now keep the marker range their rendering already
+creates, and the match reads starts from it.
+
+A Claude Code view also fell back when a background message started a turn.
+Streaming draws the reply as a turn of its own; the engine then writes the
+message's prompt text and context at that turn's start, which regroups into a
+prompt and a reply. Three rendered turns became four fresh ones, and the
+equal-count match rejected them. The refresh now replaces a run of rendered
+turns with however many fresh turns regroup from a confirmed boundary. On a
+compiled 40-exchange history (about 123,000 characters), the ordinary
+turn-end refresh took a median of 1.9 ms against 1.8 ms before (nine samples
+each, two runs), because it regroups from one turn further back.
+
+That match still compared rendered turn contexts with fresh turns one for one,
+and a prompt the view echoes live has no turn context. When two background
+messages started turns in a row, the view held three consecutive reply
+contexts while the transcript held prompts between them, and no count matched.
+The refresh now confirms only the base turn's recorded range and length, then
+redraws the whole view region after it, live prompt blocks included. On the
+same history, run medians were 2.0 to 3.0 ms against 2.0 to 2.8 ms for the
+previous match (nine samples each, four runs each), within run-to-run noise.
+
+With that version loaded, a Claude Code view fell back once more after a
+compaction: its only turn context was the reply, so no earlier turn could be
+the base. The first turn of every new conversation has the same shape, since
+its prompt is a live echo. When no rendered turn precedes the oldest one, the
+refresh now regroups from where a full projection starts and redraws from that
+turn, or from the prompt's live echo when one prompt precedes it.
+
+A review of these two changes found three ways the redraw could still differ
+from a full projection, each reproduced in a test. The region ended at the
+transcript tail, so every refresh deleted the status and interaction zones.
+Starting right after the header deleted a compaction row. Regrouping from the
+data buffer's start, rather than the plan's, could draw inherited history.
+The region now ends at the status marker, the redraw starts at the live
+echo, and the regrouping uses the plan's bounds.
 
 ### November 2026: remove the reveal debounce, not the attention gate
 

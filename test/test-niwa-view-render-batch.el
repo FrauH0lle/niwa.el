@@ -297,6 +297,9 @@ Turns below TEXT stay offscreen, so they remain pending placeholders."
       (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t))))))
 
 (niwa-deftest niwa-view-render--priority-turns ()
+  ,test
+  (test)
+  :doc "selects the turn under point"
   (niwa-batch-test--with-history
     (goto-char (point-min)) (search-forward "Response 2")
     (let* ((plan (niwa-view--full-rerender-plan data-buf data-buf view-buf nil))
@@ -306,7 +309,30 @@ Turns below TEXT stay offscreen, so they remain pending placeholders."
       (should (with-current-buffer data-buf
                 (string-search "Response 2" (buffer-substring-no-properties
                                              (plist-get (car turns) :start)
-                                             (plist-get (car turns) :end))))))))
+                                             (plist-get (car turns) :end)))))))
+  :doc "selects the reply under point when its recorded start drifted into the prompt"
+  (niwa-batch-test--with-history
+    (goto-char (point-min)) (search-forward "Response 2")
+    ;; Prompt text written at the reply's recorded start regroups into the
+    ;; prompt, leaving the rendered reply's source starting inside it.
+    (with-current-buffer data-buf
+      (goto-char (point-min))
+      (search-forward "Response 2")
+      (goto-char (match-beginning 0))
+      (insert "Late prompt line\n"))
+    (let* ((plan (niwa-view--full-rerender-plan data-buf data-buf view-buf nil))
+           (reply (seq-find (lambda (turn)
+                              (with-current-buffer data-buf
+                                (string-search "Response 2"
+                                               (buffer-substring-no-properties
+                                                (plist-get turn :start)
+                                                (plist-get turn :end)))))
+                            (plist-get plan :turns)))
+           (source (get-text-property (point) 'niwa-view-source)))
+      (should (< (niwa-view-disclosure-source-start source) (plist-get reply :start)))
+      (should (memq reply (niwa-view-render--priority-turns (plist-get plan :turns))))
+      (should (memq reply (niwa-view-render--priority-turns
+                           (plist-get plan :turns) t))))))
 
 (niwa-deftest niwa-view--group-into-turns/slices ()
   ,test
@@ -924,6 +950,22 @@ Turns below TEXT stay offscreen, so they remain pending placeholders."
                (list :type 'fork-point :fork-point-id "fp-test" :segment 1
                      :turn 6 :file-turn 6 :cum-turn 6 :captured-file-turn 6))))))
 
+(defun niwa-batch-test--stream-background-turn (data-buf view-buf prompt reply)
+  "Stream a background turn for PROMPT answered by REPLY.
+The prompt enters DATA-BUF and VIEW-BUF the way a wake's does: the view
+echoes it as a live prompt block without a turn context."
+  (let ((data-turn-start
+         (with-current-buffer data-buf
+           (goto-char (point-max))
+           (niwa--insert-user-turn prompt)
+           (copy-marker (point) nil))))
+    (with-current-buffer view-buf
+      (niwa-view--begin-external-turn prompt data-turn-start))
+    (niwa-view-test--insert-data data-buf reply 'response)
+    (niwa-view-render-live-update data-buf)
+    (with-current-buffer view-buf
+      (niwa-view-stream-stop))))
+
 (niwa-deftest niwa-view-render-refresh-latest-turn ()
   ,test
   (test)
@@ -950,11 +992,324 @@ Turns below TEXT stay offscreen, so they remain pending placeholders."
                                'niwa-view-turn-id)))
              (source (get-text-property turn-start 'niwa-view-source)))
         (should (= (cdr source) (with-current-buffer data-buf (point-max)))))))
-  :doc "schedules a full projection when the tail is no longer the newest turn"
+  :doc "redraws the prompt when its context was written at the reply's recorded start"
   (niwa-batch-test--with-history
     (let (full)
-      (niwa-view-test--insert-data data-buf "Prompt 6\n" nil)
+      ;; Claude Code writes acknowledged prompt context where the view
+      ;; already recorded the reply's start.
+      (with-current-buffer data-buf
+        ;; A real prompt follows the previous reply after a blank line.
+        (save-excursion
+          (goto-char (point-max))
+          (search-backward "Prompt 5")
+          (insert "\n"))
+        (let ((reply (save-excursion
+                       (goto-char (point-max))
+                       (search-backward "Response 5")
+                       (copy-marker (point)))))
+          (niwa--insert-user-role-block-at-marker
+           (niwa--format-hook-audit-record
+            '(:type injected-reminders :phase turn-start
+              :items ((:type context-environment :body "Late context"))))
+           reply)
+          (set-marker reply nil)))
+      (niwa-batch-test--append-fork-record data-buf)
+      (cl-letf (((symbol-function 'niwa-view-rerender)
+                 (lambda (&rest _) (setq full t))))
+        (niwa-view-render-refresh-latest-turn data-buf))
+      (should-not full)
+      (should-not niwa-view-render--batch)
+      (let ((refreshed (buffer-substring-no-properties (point-min) (point-max))))
+        (niwa-view--full-rerender)
+        (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                       refreshed)))
+      (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t)))))
+  :doc "redraws earlier turns when a record was appended before the newest prompt"
+  (niwa-batch-test--with-history
+    (let (full)
+      ;; The previous reply's fork-point record can land after the next
+      ;; prompt was rendered, shifting that prompt and its reply.
+      (with-current-buffer data-buf
+        (save-excursion
+          (goto-char (point-max))
+          (search-backward "Prompt 5")
+          (insert (niwa--format-hook-audit-record
+                   (list :type 'fork-point :fork-point-id "fp-late" :segment 1
+                         :turn 5 :file-turn 5 :cum-turn 5 :captured-file-turn 5)))))
+      (niwa-batch-test--append-fork-record data-buf)
+      (cl-letf (((symbol-function 'niwa-view-rerender)
+                 (lambda (&rest _) (setq full t))))
+        (niwa-view-render-refresh-latest-turn data-buf))
+      (should-not full)
+      (let ((refreshed (buffer-substring-no-properties (point-min) (point-max))))
+        (niwa-view--full-rerender)
+        (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                       refreshed)))
+      (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t)))))
+  :doc "follows the newest turn when earlier history grew after rendering"
+  (niwa-batch-test--with-history
+    (let (full)
+      ;; A record written into earlier history moves every later turn.
+      (with-current-buffer data-buf
+        (save-excursion
+          (goto-char (point-min))
+          (search-forward "Response 2 with target text.")
+          (insert (niwa--format-hook-audit-record
+                   (list :type 'fork-point :fork-point-id "fp-early" :segment 1
+                         :turn 2 :file-turn 2 :cum-turn 2 :captured-file-turn 2)))))
+      (niwa-batch-test--append-fork-record data-buf)
+      (cl-letf (((symbol-function 'niwa-view-rerender)
+                 (lambda (&rest _) (setq full t))))
+        (niwa-view-render-refresh-latest-turn data-buf))
+      (should-not full)
+      (let ((refreshed (buffer-substring-no-properties
+                        (niwa-view-render--last-turn-position) (point-max))))
+        (niwa-view--full-rerender)
+        (should (equal (buffer-substring-no-properties
+                        (niwa-view-render--last-turn-position) (point-max))
+                       refreshed)))
+      (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t)))))
+  :doc "adds the turns that regrouping found after the newest rendered turn"
+  (niwa-batch-test--with-history
+    (let ((id (progn (goto-char (point-min))
+                     (search-forward "Response 5")
+                     (get-text-property (point) 'niwa-view-turn-id)))
+          full)
+      ;; A message that starts a turn on its own, and the reply to it.
+      (niwa-view-test--insert-data data-buf "\nPrompt 6\n" nil)
       (niwa-view-test--insert-data data-buf "Response 6.\n" 'response)
+      (cl-letf (((symbol-function 'niwa-view-rerender)
+                 (lambda (&rest _) (setq full t))))
+        (niwa-view-render-refresh-latest-turn data-buf))
+      (should-not full)
+      (goto-char (point-min))
+      (search-forward "Response 5")
+      (should (eq id (get-text-property (point) 'niwa-view-turn-id)))
+      (search-forward "Prompt 6")
+      (should-not (eq id (get-text-property (point) 'niwa-view-turn-id)))
+      (let ((refreshed (buffer-substring-no-properties (point-min) (point-max))))
+        (niwa-view--full-rerender)
+        (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                       refreshed)))
+      (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t)))))
+  :doc "splits a background-started turn whose prompt context arrived later"
+  (niwa-batch-test--with-history
+    (let (full roles)
+      ;; A background message starts a streamed turn of its own.
+      (niwa-view-stream-begin-turn
+       (niwa-view-transcript-tail-marker)
+       (with-current-buffer data-buf (copy-marker (point-max))))
+      (niwa-view-test--insert-data
+       data-buf
+       "<agent-message type=\"MONITOR\" sender=\"/root\" recipient=\"/root\">\nevent\n</agent-message>\n"
+       nil)
+      (niwa-view-test--insert-data data-buf "Wake reply.\n" 'response)
+      (niwa-view-render-live-update data-buf)
+      (niwa-view-stream-stop)
+      (setq roles (mapcar (lambda (pos)
+                            (plist-get (plist-get (get-text-property
+                                                   pos 'niwa-view-turn-context)
+                                                  :turn)
+                                       :role))
+                          (niwa-view-render--last-turn-positions 2)))
+      (should (equal '(assistant assistant) roles))
+      ;; The engine then writes the wake's prompt context at that turn's
+      ;; start, which regroups it into a prompt of its own.
+      (with-current-buffer data-buf
+        (let ((wake (save-excursion
+                      (goto-char (point-max))
+                      (search-backward "<agent-message")
+                      (copy-marker (point)))))
+          (niwa--insert-user-role-block-at-marker
+           (concat "Background work has reported.\n"
+                   (niwa--format-hook-audit-record
+                    '(:type injected-reminders :phase turn-start
+                      :items ((:type context-environment :body "Wake context")))))
+           wake)
+          (set-marker wake nil)))
+      (niwa-batch-test--append-fork-record data-buf)
+      (cl-letf (((symbol-function 'niwa-view-rerender)
+                 (lambda (&rest _) (setq full t))))
+        (niwa-view-render-refresh-latest-turn data-buf))
+      (should-not full)
+      (let ((refreshed (buffer-substring-no-properties (point-min) (point-max))))
+        (should (string-search "Background work has reported." refreshed))
+        (niwa-view--full-rerender)
+        (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                       refreshed)))
+      (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t)))))
+  :doc "redraws stacked background turns whose prompts the view echoed live"
+  (niwa-batch-test--with-history
+    (let (full)
+      (niwa-batch-test--stream-background-turn
+       data-buf view-buf "Background work has reported." "Wake reply 1.\n")
+      ;; The first wake's turn end appended metadata the view never redrew.
+      (niwa-batch-test--append-fork-record data-buf)
+      (niwa-batch-test--stream-background-turn
+       data-buf view-buf "Background work has reported again." "Wake reply 2.\n")
+      (niwa-batch-test--append-fork-record data-buf)
+      (cl-letf (((symbol-function 'niwa-view-rerender)
+                 (lambda (&rest _) (setq full t))))
+        (niwa-view-render-refresh-latest-turn data-buf))
+      (should-not full)
+      (let ((refreshed (buffer-substring-no-properties (point-min) (point-max))))
+        (should (string-search "Wake reply 2." refreshed))
+        (niwa-view--full-rerender)
+        (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                       refreshed)))
+      (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t)))))
+  :doc "keeps the status and interaction zones below the redrawn history"
+  (niwa-batch-test--with-history
+    (let (full)
+      (niwa-batch-test--stream-background-turn
+       data-buf view-buf "Background work has reported." "Wake reply.\n")
+      ;; Tasks and a pending approval are on display when the turn ends.
+      (niwa-view-zone-reconcile
+       'status niwa-view--status-marker niwa-view--interaction-marker
+       (list (list :namespace 'status :id 'tasks :body "STATUS-ROW")))
+      (niwa-view-zone-reconcile
+       'interaction niwa-view--interaction-marker (niwa-view-transcript-tail-marker)
+       (list (list :namespace 'interaction :id 'card :body "INTERACTION-CARD")))
+      (niwa-batch-test--append-fork-record data-buf)
+      (cl-letf (((symbol-function 'niwa-view-rerender)
+                 (lambda (&rest _) (setq full t))))
+        (niwa-view-render-refresh-latest-turn data-buf))
+      (should-not full)
+      (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+        (should (string-search "STATUS-ROW" text))
+        (should (string-search "INTERACTION-CARD" text))
+        ;; The redrawn history stays above both zones.
+        (should (< (string-search "Wake reply." text)
+                   (string-search "STATUS-ROW" text)
+                   (string-search "INTERACTION-CARD" text))))
+      (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t)))))
+  :doc "falls back when the history boundary lies inside the newest turn"
+  (niwa-batch-test--with-history
+    (let ((before (buffer-substring-no-properties (point-min) (point-max)))
+          full)
+      (niwa-batch-test--append-fork-record data-buf)
+      (save-excursion
+        (goto-char (point-min))
+        (search-forward "Response 5")
+        (set-marker niwa-view--status-marker (point)))
+      (cl-letf (((symbol-function 'niwa-view-rerender)
+                 (lambda (&rest _) (setq full t))))
+        (niwa-view-render-refresh-latest-turn data-buf))
+      (should full)
+      (should (equal before (buffer-substring-no-properties (point-min) (point-max))))))
+  :doc "redraws a conversation whose only rendered turns are live replies"
+  (niwa-view-test--with-buffers
+    (with-current-buffer view-buf
+      (niwa-view--full-rerender)
+      (niwa-view-test--insert-composer-draft "> draft\nsecond line" 4)
+      (let (full)
+        (dolist (index '(1 2))
+          (niwa-batch-test--stream-background-turn
+           data-buf view-buf (format "Prompt %d" index)
+           (format "Reply %d.\n" index))
+          (niwa-batch-test--append-fork-record data-buf)
+          (cl-letf (((symbol-function 'niwa-view-rerender)
+                     (lambda (&rest _) (setq full t))))
+            (niwa-view-render-refresh-latest-turn data-buf))
+          (should-not full))
+        (let ((refreshed (buffer-substring-no-properties (point-min) (point-max))))
+          (niwa-view--full-rerender)
+          (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                         refreshed)))
+        (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t))))))
+  :doc "keeps the compaction row above a live prompt it redraws"
+  (niwa-view-test--with-buffers
+    (with-current-buffer data-buf
+      (let ((start (point)))
+        (insert "#+begin_summary niwa-role=compaction-summary\n")
+        (put-text-property start (point) 'gptel 'ignore))
+      (insert "Earlier work, summarized.\n")
+      (let ((start (point)))
+        (insert "#+end_summary\n\n")
+        (put-text-property start (point) 'gptel 'ignore)))
+    (with-current-buffer view-buf
+      (niwa-view--full-rerender)
+      (niwa-view-test--insert-composer-draft "> draft\nsecond line" 4)
+      (let (full)
+        (niwa-batch-test--stream-background-turn
+         data-buf view-buf "Prompt 1" "Reply 1.\n")
+        (niwa-batch-test--append-fork-record data-buf)
+        (cl-letf (((symbol-function 'niwa-view-rerender)
+                   (lambda (&rest _) (setq full t))))
+          (niwa-view-render-refresh-latest-turn data-buf))
+        (should-not full)
+        (let ((refreshed (buffer-substring-no-properties (point-min) (point-max))))
+          (should (string-search "conversation compacted" refreshed))
+          (niwa-view--full-rerender)
+          (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                         refreshed)))
+        (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t))))))
+  :doc "leaves history before the view's transcript start out of the redraw"
+  (niwa-view-test--with-buffers
+    (niwa-view-test--insert-data data-buf "Inherited prompt\n" nil)
+    (with-current-buffer view-buf
+      (setq-local niwa-view--transcript-start
+                  (with-current-buffer data-buf (copy-marker (point-max) nil)))
+      (niwa-view--full-rerender)
+      (niwa-view-test--insert-composer-draft "> draft\nsecond line" 4)
+      (let (full)
+        (niwa-batch-test--stream-background-turn
+         data-buf view-buf "Prompt 1" "Reply 1.\n")
+        (niwa-batch-test--append-fork-record data-buf)
+        (cl-letf (((symbol-function 'niwa-view-rerender)
+                   (lambda (&rest _) (setq full t))))
+          (niwa-view-render-refresh-latest-turn data-buf))
+        (let ((refreshed (buffer-substring-no-properties (point-min) (point-max))))
+          (should-not (string-search "Inherited prompt" refreshed))
+          (unless full
+            (niwa-view--full-rerender)
+            (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                           refreshed))))
+        (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t))))))
+  :doc "redraws a compacted conversation whose transcript starts with a reply"
+  (niwa-view-test--with-buffers
+    ;; Compaction leaves a summary that regroups into no prompt of its own.
+    (niwa-view-test--insert-data data-buf "Reply 0.\n" 'response)
+    (with-current-buffer view-buf
+      (niwa-view--full-rerender)
+      (niwa-view-test--insert-composer-draft "> draft\nsecond line" 4)
+      (let (full)
+        (niwa-batch-test--append-fork-record data-buf)
+        (cl-letf (((symbol-function 'niwa-view-rerender)
+                   (lambda (&rest _) (setq full t))))
+          (niwa-view-render-refresh-latest-turn data-buf))
+        (should-not full)
+        (let ((refreshed (buffer-substring-no-properties (point-min) (point-max))))
+          (should (string-search "Reply 0." refreshed))
+          (niwa-view--full-rerender)
+          (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                         refreshed)))
+        (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t))))))
+  :doc "redraws from an earlier turn when text was written inside the closest one"
+  (niwa-batch-test--with-history
+    (let (full)
+      (with-current-buffer data-buf
+        (save-excursion
+          (goto-char (point-min))
+          (search-forward "Prompt 5")
+          (insert " revised")))
+      (niwa-batch-test--append-fork-record data-buf)
+      (cl-letf (((symbol-function 'niwa-view-rerender)
+                 (lambda (&rest _) (setq full t))))
+        (niwa-view-render-refresh-latest-turn data-buf))
+      (should-not full)
+      (let ((refreshed (buffer-substring-no-properties (point-min) (point-max))))
+        (should (string-search "Prompt 5 revised" refreshed))
+        (niwa-view--full-rerender)
+        (should (equal (buffer-substring-no-properties (point-min) (point-max))
+                       refreshed)))
+      (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t)))))
+  :doc "schedules a full projection when many turns followed the newest rendered one"
+  (niwa-batch-test--with-history
+    (let (full)
+      (dotimes (index 3)
+        (niwa-view-test--insert-data data-buf (format "\nPrompt %d\n" (+ 6 index)) nil)
+        (niwa-view-test--insert-data data-buf (format "Response %d.\n" (+ 6 index)) 'response))
       (cl-letf (((symbol-function 'niwa-view-rerender)
                  (lambda (&rest _) (setq full t))))
         (niwa-view-render-refresh-latest-turn data-buf))

@@ -414,6 +414,10 @@ Once ready, the refresh
 renders every turn a displaying window shows, the turns needed to restore
 point, selection, and window anchors, and all chat prompt turns immediately (so
 moving onto pending responses still has an accurate prompt and click target).
+A rendered position selects every regrouped turn its source range overlaps, not
+only the turn holding the range's start: a turn boundary written after that
+rendering can move the start into the previous prompt, and the reply under the
+window would otherwise stay a placeholder while the window loses its place.
 Offscreen turn placeholders are then replaced one per timer callback; a reader
 never sees a placeholder replaced in front of them. Each callback
 captures the current draft and reader state, so typing between callbacks is

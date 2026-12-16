@@ -685,14 +685,23 @@ turns may follow in callbacks."
           (when-let* ((source (get-text-property pos 'niwa-view-source))
                       ((consp source))
                       (start (niwa-view-disclosure-source-start source)))
-            (push start sources))
+            ;; Keep the whole range: a turn boundary written after this
+            ;; rendering can move its start into the previous turn.
+            (let ((end (if (markerp (cdr source))
+                           (marker-position (cdr source))
+                         (cdr source))))
+              (push (cons start (if (and (integerp end) (> end start))
+                                    end
+                                  (1+ start)))
+                    sources)))
           (setq pos (next-single-property-change pos 'niwa-view-source nil end)))))
     (dolist (turn turns)
       (when (and anchors-only (eq (plist-get turn :role) 'user))
         (setq prompt turn))
       (when (seq-some (lambda (source)
-                       (and (<= (plist-get turn :start) source)
-                            (< source (plist-get turn :end)))) sources)
+                       (and (< (plist-get turn :start) (cdr source))
+                            (< (car source) (plist-get turn :end))))
+                      sources)
         (when (and anchors-only prompt (not (eq prompt turn))
                    (not (memq prompt selected)))
           (push prompt selected))
@@ -771,6 +780,58 @@ non-nil on success; nil leaves the old rendering in place."
       (set-marker from nil)
       (set-marker to nil))))
 
+(defun niwa-view-render--replace-turns (data plan turns start end)
+  "Re-render TURNS from DATA under PLAN in place of the view's START..END.
+The region holds whole rendered turns and the live prompt blocks between
+them; END may be the history boundary above the status zone, which stays
+below the new text.  A fresh turn keeps the identity of the next rendered
+turn with its role, so disclosure and reader state stay attached.  Return
+non-nil on success; nil leaves the old rendering in place."
+  (let* ((from (copy-marker start))
+         (to (copy-marker end))
+         (rendered (let ((pos start) found)
+                     (while (< pos end)
+                       (when-let* ((id (get-text-property pos 'niwa-view-turn-id))
+                                   (context (get-text-property pos 'niwa-view-turn-context))
+                                   ((not (eq id (cdar found)))))
+                         (push (cons (plist-get (plist-get context :turn) :role) id)
+                               found))
+                       (setq pos (next-single-property-change
+                                  pos 'niwa-view-turn-id nil end)))
+                     (nreverse found)))
+         (copies (mapcar (lambda (turn)
+                           (let ((copy (copy-sequence turn)))
+                             (when (and rendered
+                                        (eq (caar rendered) (plist-get turn :role)))
+                               (setf (plist-get copy :render-id) (cdr (pop rendered))))
+                             copy))
+                         turns))
+         (job (list :data data :plan plan
+                    :index (make-hash-table :test #'eq)
+                    :audits (make-hash-table :test #'equal)
+                    :states (niwa-view-disclosure-capture-state from to)))
+         markers)
+    (unwind-protect
+        (condition-case err
+            (progn
+              (niwa-view-call-preserving-user-view-state
+               (lambda ()
+                 (niwa-view-render--with-boundaries-advancing
+                   (atomic-change-group
+                     (niwa-view-render--batch-turn job (list (car copies) from to))
+                     (dolist (copy (cdr copies))
+                       (let ((start (copy-marker to))
+                             (end (copy-marker to)))
+                         (setq markers (nconc (list start end) markers))
+                         (niwa-view-render--batch-turn job (list copy start end))
+                         (set-marker to end)))))))
+              t)
+          (error
+           (niwa-view--debug-log 'local-render-recovery :error err)
+           nil))
+      (dolist (marker (nconc (list from to) markers))
+        (set-marker marker nil)))))
+
 (defun niwa-view-render--refresh-source (data start end)
   "Refresh the rendered turn containing DATA's START..END, if still current.
 Return non-nil on success.  The caller already owns view mutation.  A source
@@ -795,17 +856,168 @@ change or missing context leaves the existing full-history fallback in charge."
 
 (defun niwa-view-render--last-turn-position ()
   "Return the start of the last rendered turn before the composer, or nil."
+  (car (last (niwa-view-render--last-turn-positions 1))))
+
+(defun niwa-view-render--last-turn-positions (count)
+  "Return the starts of up to COUNT last rendered turns, oldest first.
+A local redraw can give part of a turn its own context; such runs belong
+to the turn they share an identity with."
   (let ((pos (niwa-view-transcript-tail))
         found)
-    (while (and (not found) pos (> pos (point-min)))
+    (while (and pos (> pos (point-min))
+                (or (< (length found) count)
+                    ;; The oldest found turn may start farther up.
+                    (eq (get-text-property (1- pos) 'niwa-view-turn-id)
+                        (get-text-property (car found) 'niwa-view-turn-id))))
       (setq pos (previous-single-property-change
                  pos 'niwa-view-turn-context nil (point-min)))
       (when (get-text-property pos 'niwa-view-turn-context)
-        (setq found pos)))
+        (if (and found
+                 (eq (get-text-property pos 'niwa-view-turn-id)
+                     (get-text-property (car found) 'niwa-view-turn-id)))
+            (setcar found pos)
+          (push pos found))))
     found))
 
+(defun niwa-view-render--recorded-turn-start (context)
+  "Return the current data position where CONTEXT's turn starts.
+Its source marker follows insertions earlier in the transcript; the
+recorded integer is a fallback for contexts without one."
+  (let ((marker (car-safe (plist-get context :source))))
+    (if (and (markerp marker)
+             (eq (marker-buffer marker) (plist-get context :data)))
+        (marker-position marker)
+      (plist-get (plist-get context :turn) :start))))
+
+(defconst niwa-view-render--latest-turn-span 3
+  "Most rendered turns a latest-turn refresh may look back over.
+An engine can write context or bookkeeping at a turn boundary after the
+view drew it: prompt context the SDK acknowledges late, the previous
+reply's fork-point record, or the prompt text of a turn a background
+message started.  The refresh redraws everything after the newest
+rendered turn that DATA still regroups exactly, so the fresh tail may
+hold up to twice this many turns.")
+
+(defun niwa-view-render--latest-turn-candidate (data end base)
+  "Return (CONTEXT . TURNS) to redraw after the rendered turn at BASE.
+BASE's recorded source range must still hold exactly one turn of its role
+when DATA regroups from its start through END, and must have kept its
+recorded length, so nothing was written inside it.  A prompt written at the
+start of a reply that a background message began comes first; the view
+shows it as the live block above that reply.  TURNS are the fresh turns
+after BASE's, ending with a reply; CONTEXT is BASE's turn context."
+  (let* ((context (get-text-property base 'niwa-view-turn-context))
+         (recorded (plist-get context :turn))
+         (role (plist-get recorded :role))
+         (limit (cdr-safe (plist-get context :source)))
+         (from (niwa-view-render--recorded-turn-start context))
+         (to (and (markerp limit) (eq (marker-buffer limit) data)
+                  (marker-position limit))))
+    (when (and (eq data (plist-get context :data))
+               from to (<= from to end)
+               (eql (- to from) (- (plist-get recorded :end)
+                                   (plist-get recorded :start))))
+      (let* ((all (with-current-buffer data
+                    (save-restriction
+                      (narrow-to-region (plist-get context :start) end)
+                      (niwa-view--group-into-turns
+                       (niwa-transcript-segments from end)
+                       data))))
+             (own (if (and (eq role 'assistant)
+                           (eq 'user (plist-get (car all) :role)))
+                      (cdr all)
+                    all))
+             (turns (cdr own)))
+        (when (and (eql (plist-get (car all) :start) from)
+                   (eq (plist-get (car own) :role) role)
+                   (eql (plist-get (car own) :end) to)
+                   turns
+                   (eq 'assistant (plist-get (car (last turns)) :role))
+                   (<= (length turns) (* 2 niwa-view-render--latest-turn-span)))
+          (cons context turns))))))
+
+(defun niwa-view-render--first-turn-candidate (data end first)
+  "Return (START CONTEXT . TURNS) to redraw from the rendered turn at FIRST.
+FIRST is the oldest rendered turn and no rendered turn precedes it: a new
+or compacted conversation whose prompts the view echoed live.  DATA must
+still regroup, from where a full projection starts through END, into at
+most one prompt and then a turn of FIRST's role starting where FIRST's
+recorded start lies.  TURNS are those turns, ending with a reply; START
+is where the view shows the first of them: FIRST's own start, or the
+prompt's live echo below the header and any compaction row.  CONTEXT is
+FIRST's turn context."
+  (let* ((context (get-text-property first 'niwa-view-turn-context))
+         (role (plist-get (plist-get context :turn) :role))
+         (from (niwa-view-render--recorded-turn-start context))
+         ;; Inherited history, the properties drawer and a compaction
+         ;; summary lie before the projected turns.
+         (scan-start (plist-get (niwa-view-render--plan-bounds
+                                 data (current-buffer))
+                                :start))
+         (section (car (save-excursion
+                         (goto-char first)
+                         (niwa-view-disclosure-section-bounds 'niwa-view-turn-id)))))
+    (when (and (eq data (plist-get context :data))
+               from scan-start (<= scan-start from end))
+      (let* ((all (with-current-buffer data
+                    (save-restriction
+                      (narrow-to-region scan-start end)
+                      (niwa-view--group-into-turns
+                       (niwa-transcript-segments (point-min) end)
+                       data))))
+             (own (seq-drop-while (lambda (turn) (< (plist-get turn :start) from))
+                                  all))
+             (start (pcase (- (length all) (length own))
+                      (0 section)
+                      ;; The prompt's live echo precedes FIRST; rows above
+                      ;; it, such as a compaction's, are not turns and stay.
+                      (1 (let* ((head (niwa-view--after-header-position))
+                                (echo (and (< head section)
+                                           (text-property-any
+                                            head section 'niwa-view-type 'user))))
+                           (and echo
+                                (eq 'user (plist-get (car all) :role))
+                                (not (text-property-not-all
+                                      head section 'niwa-view-turn-id nil))
+                                echo))))))
+        (when (and start
+                   (eql (plist-get (car own) :start) from)
+                   (eq (plist-get (car own) :role) role)
+                   (eq 'assistant (plist-get (car (last all)) :role))
+                   (<= (length all) (* 2 niwa-view-render--latest-turn-span)))
+          (cons start (cons context all)))))))
+
+(defun niwa-view-render--latest-turn-match (data end)
+  "Return (START CONTEXT . TURNS) to redraw the view's tail from DATA, or nil.
+START is the view position where the redraw begins: the end of the newest
+rendered turn that DATA still regroups exactly through END, at most
+`niwa-view-render--latest-turn-span' turns back, trying the closest
+first; see `niwa-view-render--latest-turn-candidate'.  When no rendered
+turn precedes the oldest one found, START can instead be that turn's own
+start; see `niwa-view-render--first-turn-candidate'."
+  (let* ((found (nreverse (niwa-view-render--last-turn-positions
+                           (1+ niwa-view-render--latest-turn-span))))
+         (positions found)
+         match)
+    (when-let* ((newest (car positions))
+                (context (get-text-property newest 'niwa-view-turn-context))
+                ((eq 'assistant (plist-get (plist-get context :turn) :role))))
+      (while (and (not match) (setq positions (cdr positions)))
+        (when-let* ((candidate (niwa-view-render--latest-turn-candidate
+                                data end (car positions))))
+          (setq match (cons (cdr (save-excursion
+                                   (goto-char (car positions))
+                                   (niwa-view-disclosure-section-bounds
+                                    'niwa-view-turn-id)))
+                            candidate))))
+      (when-let* (((not match))
+                  ((< (length found) (1+ niwa-view-render--latest-turn-span)))
+                  (first (car (last found))))
+        (setq match (niwa-view-render--first-turn-candidate data end first))))
+    match))
+
 (defun niwa-view-render--refresh-latest-turn-now (data)
-  "Re-render DATA's newest assistant turn through DATA's end.
+  "Re-render DATA's newest assistant turn, and any drifted turns before it.
 Return non-nil when the view is current afterwards; nil asks for a full
 projection.  The caller owns view mutation."
   (cond
@@ -814,40 +1026,39 @@ projection.  The caller owns view mutation."
    ((not (eq data (niwa-view-segments-display-buffer))) t)
    ((niwa-view-stream-in-flight-turn-start-position) nil)
    (t
-    (when-let* ((pos (niwa-view-render--last-turn-position))
-                (context (get-text-property pos 'niwa-view-turn-context))
-                ((eq data (plist-get context :data)))
-                (turn (plist-get context :turn))
-                ((eq (plist-get turn :role) 'assistant))
-                (end (with-current-buffer data (point-max)))
-                ((<= (plist-get turn :end) end))
-                (turns
-                 (with-current-buffer data
-                   (save-restriction
-                     (narrow-to-region (plist-get context :start) end)
-                     (niwa-view--group-into-turns
-                      (niwa-transcript-segments (plist-get turn :start) end)
-                      data))))
-                (fresh (car turns))
-                ((null (cdr turns)))
-                ((eq (plist-get fresh :role) 'assistant))
-                ((eql (plist-get fresh :start) (plist-get turn :start))))
-      (let ((plan (copy-sequence context))
-            (metadata (niwa-view-render--plan-finish
-                       nil nil data niwa--data-buffer
-                       niwa-view--agent-transcript-p)))
+    (when-let* ((end (with-current-buffer data (point-max)))
+                (match (niwa-view-render--latest-turn-match data end))
+                ;; The status zone starts where history ends; a boundary
+                ;; above the newest turn would cut into history.
+                (history-end
+                 (if (and (markerp niwa-view--status-marker)
+                          (eq (marker-buffer niwa-view--status-marker)
+                              (current-buffer)))
+                     (marker-position niwa-view--status-marker)
+                   (niwa-view--history-tail-position)))
+                ((<= (car match)
+                     (cdr (save-excursion
+                            (goto-char (niwa-view-render--last-turn-position))
+                            (niwa-view-disclosure-section-bounds
+                             'niwa-view-turn-id)))
+                     history-end)))
+      (let* ((plan (copy-sequence (cadr match)))
+             (metadata (niwa-view-render--plan-finish
+                        nil nil data niwa--data-buffer
+                        niwa-view--agent-transcript-p)))
         (setf (plist-get plan :end) end
               (plist-get plan :variants) (plist-get metadata :variants)
               (plist-get plan :fork-points) (plist-get metadata :fork-points))
-        (niwa-view-render--replace-turn data plan fresh pos))))))
+        (niwa-view-render--replace-turns
+         data plan (cddr match) (car match) history-end))))))
 
 (defun niwa-view-render-refresh-latest-turn (data)
   "Re-render the newest assistant turn after settlement appended to DATA.
 Saving a settled turn appends its durable fork-point record after the
-response, outside the coordinates that turn was rendered with.  Only that
-turn needs new source coordinates, so it is rendered again alone instead
-of rebuilding history.  When the newest rendered turn cannot be matched
-to DATA's tail, schedule a full projection instead."
+response, outside the coordinates that turn was rendered with.  Render
+that turn again, with any recent turns whose boundaries drifted, instead
+of rebuilding history.  When the view's tail cannot be matched to DATA's,
+schedule a full projection instead."
   ;; A pending history job revalidates the source tick and restarts by
   ;; itself.  Entering the writer queue would force it to finish now.
   (unless niwa-view-render--batch
