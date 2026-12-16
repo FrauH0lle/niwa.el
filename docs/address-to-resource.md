@@ -21,6 +21,10 @@ resource URI.
 
 | Address family | Canonical forms | Read | Glob | Grep | ApplyPatch |
 | --- | --- |:---:|:---:|:---:|:---:|
+| Current workspace | `workspace://` | yes | no | no | no |
+| Git worktrees | `workspace://worktrees/` | yes | no | list | no |
+| Session roster | `sessions://` | yes | IDs | summaries | no |
+| Session metadata | `sessions://current`, `sessions://SID` | yes | no | no | no |
 | Working files | `work://`, `work://RELATIVE-PATH`, `work://shared/RELATIVE-PATH` | yes | yes | yes | yes |
 | Persisted output | `artifact://`, `artifact://HANDLE` | yes | yes | yes | no |
 | Skill package | `skill://NAME@SOURCE-KEY[/RELATIVE-PATH]` | yes | yes | yes | no |
@@ -37,6 +41,28 @@ resource URI.
 | Subscription quotas | `niwa://quotas/`, `niwa://quotas/BACKEND` | yes | no | no | no |
 | Installed Info manuals | `info://`, `info://MANUAL[/NODE]` | yes | manual and node names | selected node | no |
 
+## Workspace discovery
+
+Read `workspace://` for the caller's project root and execution target.
+`workspace://worktrees/` shows Git's target-native paths, branches or detached
+HEADs, revisions and visible live roots here. Grep cites lines of this list.
+Use ordinary paths for files. Neither reading nor following a link switches
+checkouts or resumes a session.
+
+`sessions://` shares the [workspace mail roster](agents.md) and applies the
+caller's Inbox restrictions, including on exact reads. Glob matches session
+IDs. Grep searches summary rows only and cites the first line of the matching
+`sessions://SID`. Read that address for cwd, isolation, preset, model, effort
+and a link to a visible fork parent. Live observations take precedence over
+saved progress. A saved revision and timestamp describe a checkpoint, not
+current activity on another host. An incomplete list cannot establish absence.
+
+`sessions://current` resolves against the calling session, not the selected
+window. Share the returned `sessions://SID` to identify a specific root;
+`session:SID` is its separate mail target. Completion offers local visible
+session addresses without consulting remote stores. These read-only resources
+grant no access to another root's private files, conversation or controls.
+
 ## Prompt availability
 
 The main and built-in agent prompts render a compact request-time roster.
@@ -47,6 +73,7 @@ and artifact output may arise during the request, so neither family requires
 an existing save path. The remaining families are advertised only when the
 current resource metadata has a usable surface:
 
+- `workspace://` and `sessions://` require a session workspace, not a save;
 - `skill://` requires at least one enabled, discoverable skill;
 - `notes://` requires the session's workspace; discovery advertises the family
   without observing the instruction store or reading note contents;

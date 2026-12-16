@@ -76,6 +76,7 @@ Data model
   niwa-resource.el         resource-address grammar and attempt lifecycle
   niwa-resource-capf.el    resource-address completion
   niwa-resource-info.el    installed Info manual and exact node lookup
+  niwa-workspace-resource.el  project, worktree and session discovery
   niwa-tool-media.el       tool media storage, scrubbing, provider payloads
   niwa-tool-render-data.el render-data codec, provider scrubber, transcript mutation
   niwa-tool-registry.el    niwa-tool struct, niwa-define-tool macro

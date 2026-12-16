@@ -169,15 +169,16 @@
       (niwa-turn-trigger (niwa-engine-info (niwa-engine-owner request)))
     (niwa-session-last-turn-trigger session)))
 
-(defun niwa-tool-ui-workspace-roster (workspace target)
-  "Return WORKSPACE's root roster for TARGET and any incomplete-read warning."
+(defun niwa-tool-ui-workspace-roster (workspace target &optional project)
+  "Return WORKSPACE's root roster for TARGET and any incomplete-read warning.
+PROJECT can append fields from each admitted live session or saved entry."
   (let* ((roots (make-hash-table :test #'equal))
          (catalog (condition-case nil
                       (when (niwa-session-persistence-mail-store workspace)
                         (niwa-session-persistence-mail-catalog workspace))
                     (file-error '(:unreadable-store t))))
          rows)
-    (cl-labels ((add (id title state stamp outcome trigger user-at)
+    (cl-labels ((add (id title state stamp outcome trigger user-at source)
                   (unless (gethash id roots)
                     (puthash id t roots)
                     (push (append (list :address (concat "session:" id) :title title :state state)
@@ -185,13 +186,14 @@
                                     (list :age_seconds (max 0 (floor (- (float-time) (float-time time))))))
                                   (when (symbolp outcome) (and outcome (list :last_outcome (symbol-name outcome))))
                                   (when (symbolp trigger) (and trigger (list :last_origin (symbol-name trigger))))
-                                  (when (numberp user-at) (list :last_user_at user-at)))
+                                  (when (numberp user-at) (list :last_user_at user-at))
+                                  (when project (funcall project source)))
                           rows))))
       (dolist (session (niwa-tool-ui--workspace-roots workspace))
         (add (niwa-session-session-id session) (niwa-session-name session)
              (if (eq (niwa-session-agent-root-activity session) 'idle) "idle" "busy")
              (niwa-session-updated-at session) (niwa-session-last-outcome session)
-             (niwa-tool-ui-root-trigger session) (niwa-session-last-user-turn-at session)))
+             (niwa-tool-ui-root-trigger session) (niwa-session-last-user-turn-at session) session))
       (dolist (entry (plist-get catalog :sessions))
         (let* ((summary (plist-get entry :summary))
                (id (plist-get summary :session-id))
@@ -203,7 +205,7 @@
                       workspace (plist-get summary :workspace)))
             (add id (plist-get summary :session-name) "closed"
                  (plist-get summary :updated-at) (plist-get summary :last-outcome)
-                 (plist-get summary :last-turn-trigger) (plist-get summary :last-user-turn-at))))))
+                 (plist-get summary :last-turn-trigger) (plist-get summary :last-user-turn-at) entry)))))
     (let ((unreadable (or (plist-get catalog :unreadable) 0)))
       (append
        (list :sessions (vconcat (sort rows :key (lambda (row) (plist-get row :address))

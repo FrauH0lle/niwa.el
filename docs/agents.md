@@ -223,6 +223,10 @@ the result includes an incomplete-roster warning without naming them. Rows
 include `age_seconds` since the last checkpoint, `last_outcome`, `last_origin`
 and `last_user_at` (Unix seconds), where available.
 
+Read `sessions://` to discover the visible roots and `sessions://SID` to
+inspect one root without resuming it. Use the resolved link returned by
+`sessions://current` in handoffs, not the caller-relative spelling.
+
 From a root, pass a different root's `address` to `SendMessage` to commit
 mail to its mailbox. The recipient can reply to the sender's root address from the
 delivery. A busy root reads the mail at its next model boundary; an idle

@@ -555,6 +555,9 @@ present."
          (lines nil))
     (push "- `niwa://` - packaged Niwa documentation and tool manuals." lines)
     (push "- `info://` - installed Info manuals and their nodes." lines)
+    (when (and session (niwa-session-workspace session))
+      (push "- `workspace://` - project, execution target and Git worktrees." lines)
+      (push "- `sessions://` - workspace roots and mail targets; Read `sessions://current` for your handoff link." lines))
     (when session
       (push (concat "- `work://` - working files; `work://plans/` is "
                     "session-owned, `work://shared/` carries notes and "

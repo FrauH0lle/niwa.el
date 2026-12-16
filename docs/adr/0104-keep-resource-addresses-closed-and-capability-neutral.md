@@ -5,8 +5,8 @@ Status: accepted
 ## Current decision
 
 Niwa exposes one closed resolver for `work://`, `artifact://`, `skill://`,
-`agent://`, `history://`, `memory://`, `mcp://`, `shared://`, `notes://`, `info://`, and
-`niwa://`. An address
+`agent://`, `history://`, `memory://`, `mcp://`, `shared://`, `notes://`,
+`info://`, `workspace://`, `sessions://` and `niwa://`. An address
 serializes a canonical locator; it grants no authority. Preparation validates
 an opaque attempt and logical authority facts before permission. Authorized
 execution consumes that attempt without reparsing or exposing private backing
@@ -134,6 +134,13 @@ substitute for checking a settled operation's result.
 ## Decision history
 
 All revisions below refine ADR 0104's closed resolver decision.
+
+- **Workspace handoffs (2026-12-16).** Window focus cannot identify the
+  requesting agent's root. Resolve `sessions://current` from the caller and
+  return a concrete workspace-relative SID. Git and the [mail roster](0038-list-the-addressable-agent-roster.md)
+  supply read-only observations, not a second registry or a path into another
+  session's files. Existing mail targets remain unchanged; no stored locator
+  changes meaning.
 
 - **Installed Info navigation (2026-12-16).** `info://` identifies local
   manuals and exact nodes, not arbitrary paths opened by the Info reader.

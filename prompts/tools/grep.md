@@ -8,6 +8,7 @@ Use Glob for filenames and Read for a known contiguous range.
   or its descendants, `history://root` or a retained-agent history descendant,
   `shared://` text views, `notes://` or a returned note address, and `niwa://docs/` or its descendants.
   Search exact Info nodes at `info://MANUAL/NODE` without file filters.
+  Search visible lists at `sessions://` or `workspace://worktrees/`.
   At `mcp://` or a selected MCP server, search catalog rows, not bodies;
   omit file filters. Bare `history://` and `skill://` are Read-only discovery
   roots; agent addresses do not support Grep.

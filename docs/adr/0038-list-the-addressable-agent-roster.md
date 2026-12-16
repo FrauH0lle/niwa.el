@@ -14,8 +14,9 @@ last-turn outcomes already delivered through the mailbox. Listing reflects
 addressable identities rather than runtime residency.
 
 With `scope: "workspace"`, the addressable identities are root sessions,
-not retained agents. The roster exposes only stable addresses, titles, and
-host-local state (`idle`, `busy`, or `closed`). Session addresses route mail
+not retained agents. The roster exposes stable addresses, titles, host-local
+state (`idle`, `busy`, or `closed`) and available activity markers (checkpoint
+age, outcome, origin and last user time). Session addresses route mail
 between existing roots without delegation or a new conversation service.
 The workspace is the boundary, not the sessions directory: saved metadata
 must match the workspace's durable identity and native root on its execution
@@ -30,6 +31,12 @@ Mail from roots never grants transcript access or execution under the other
 session's identity.
 
 ## Decision history
+
+**December 2026: share admission with session discovery.** `sessions://`
+projects the same roots for inspection, with the caller's Inbox restrictions.
+An exact link rechecks visibility. The live root takes precedence over its
+saved row; a closed row describes saved progress, not liveness elsewhere.
+Discovery never exercises the mail path's ability to wake a recipient.
 
 **December 2026: add a liveness signal.** Turns in a twenty-agent tree stopped
 silently while the roster still read `running`, so stalls surfaced only after

@@ -236,10 +236,17 @@ repositories and submodules have different common directories."
       (user-error "Git worktree support is required on the session execution target: %s"
                   (plist-get result :output)))))
 
-(defun niwa-worktree--parse-worktree-list (output)
-  "Parse `git worktree list --porcelain' OUTPUT into plist entries."
+(defun niwa-worktree-entries (directory)
+  "List Git worktrees of DIRECTORY without probing status or switching.
+Return nil when Git cannot supply the listing."
+  (when-let* ((output (niwa-worktree--git-success-output
+                       directory "worktree" "list" "--porcelain" "-z")))
+    (niwa-worktree--parse-worktree-list output "\0")))
+
+(defun niwa-worktree--parse-worktree-list (output &optional separator)
+  "Parse Git worktree porcelain OUTPUT with field SEPARATOR, default newline."
   (let (entries current)
-    (dolist (line (split-string (or output "") "\n"))
+    (dolist (line (split-string (or output "") (or separator "\n")))
       (cond
        ((string-empty-p line)
         (when current

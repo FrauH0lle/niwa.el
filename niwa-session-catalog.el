@@ -146,6 +146,8 @@ session."
         :target-incarnation (plist-get sidecar :target-incarnation)
         :latest-late-delivery (plist-get sidecar :latest-late-delivery)
         :preset-name (plist-get sidecar :preset-name)
+        :model-provider (plist-get sidecar :model-provider)
+        :reasoning-effort (plist-get sidecar :reasoning-effort)
         :note-conversation (plist-get sidecar :note-conversation)
         :workspace (plist-get sidecar :workspace)
         :created-at (plist-get sidecar :created-at)

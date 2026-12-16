@@ -53,7 +53,8 @@
       (let ((result (niwa-resource-capf)))
         (should (equal
                  '("agent://" "artifact://" "history://" "info://"
-                   "mcp://" "memory://" "niwa://" "notes://" "shared://" "skill://" "work://")
+                   "mcp://" "memory://" "niwa://" "notes://" "sessions://"
+                   "shared://" "skill://" "work://" "workspace://")
                  (sort (niwa-resource-capf-test--candidates result)
                        #'string-lessp)))
         (dolist (candidate (niwa-resource-capf-test--candidates result))

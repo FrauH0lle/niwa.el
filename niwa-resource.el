@@ -157,6 +157,7 @@
 (declare-function niwa-session-audit-target "niwa-structs" (session))
 (declare-function niwa-session-root-buffer "niwa-structs" (cl-x) t)
 (declare-function niwa-session-save-path "niwa-structs" (cl-x) t)
+(declare-function niwa-session-session-id "niwa-structs" (cl-x) t)
 (declare-function niwa-session-skills "niwa-structs" (cl-x) t)
 (declare-function niwa-session-attached-artifacts "niwa-structs" (cl-x) t)
 (declare-function niwa-session-workspace "niwa-structs" (cl-x) t)
@@ -185,8 +186,15 @@
 ;; `niwa-tool-usage'
 (autoload 'niwa-tool-usage-available-p "niwa-tool-usage")
 
+;; `niwa-workspace-resource'
+(declare-function niwa-workspace-resource-completions "niwa-workspace-resource" (session))
+(autoload 'niwa-workspace-resource-completions "niwa-workspace-resource")
+(declare-function niwa-workspace-resource-execute "niwa-workspace-resource"
+                  (operation scheme components session))
+(autoload 'niwa-workspace-resource-execute "niwa-workspace-resource")
+
 (defconst niwa-resource-supported-schemes
-  '(work artifact skill agent history memory mcp shared niwa notes info)
+  '(work artifact skill agent history memory mcp shared niwa notes info workspace sessions)
   "Closed set of resource address schemes understood by niwa.")
 
 (defconst niwa-resource--unreserved
@@ -769,6 +777,8 @@ SCHEME is nil, include metadata for every scheme."
             (niwa-resource-work-shared-directory
              (niwa-resource--workspace context session)))
           :decode-component #'niwa-resource--decode-component
+          :session-addresses
+          (when (eq scheme 'sessions) (niwa-workspace-resource-completions session))
           :saved-history-p
           (and (memq scheme '(nil history))
                (niwa-resource--workspace context session) t)
@@ -949,6 +959,18 @@ Physical resolution is intentionally not performed here."
                 (list "Fragments are not supported by this resource scheme")))
       (let* ((specific
               (pcase scheme
+                ('sessions
+                 (let ((parts (niwa-resource--exact-components tail)))
+                   (when (or (cdr parts) (and parts (string-suffix-p "/" address)))
+                     (signal 'niwa-resource-error '("Unknown session resource; Read sessions://")))
+                   (if (or (null parts) (equal parts '("current")))
+                       (list :components parts :dynamic-p t)
+                     (list :components parts :locator-class 'workspace-relative))))
+                ('workspace
+                 (let ((parts (niwa-resource--exact-components tail)))
+                   (unless (or (null parts) (equal parts '("worktrees")))
+                     (signal 'niwa-resource-error '("Unknown workspace resource; Read workspace://")))
+                   (list :components parts :dynamic-p t)))
                 ('niwa
                  (let ((parts (niwa-resource--exact-components tail '("quotas"))))
                    (pcase (car parts)
@@ -1023,7 +1045,7 @@ Physical resolution is intentionally not performed here."
                                          components))
                               "")))
                  (t "")))
-               ((and (eq scheme 'niwa) components (plist-get specific :dynamic-p))
+               ((and (memq scheme '(niwa workspace)) components (plist-get specific :dynamic-p))
                 (concat (niwa-resource--canonical-components components) "/"))
                ((and (eq scheme 'memory) (equal components '("journal")))
                 "journal/")
@@ -1642,6 +1664,8 @@ the union index read, which already tolerates missing roots."
            (niwa-resource--agent-list-result session)
          (niwa-resource--agent-read
           (plist-get data :record) parsed)))
+      ((or 'workspace 'sessions)
+       (niwa-workspace-resource-execute operation scheme components session))
       ('notes (niwa-note-resource-execute operation components session))
       ('history
        (cond
@@ -1937,9 +1961,11 @@ errors before any content or handler is reached."
                   (and (eq scheme 'info)
                        (eq operation (if (cdr components) 'grep 'glob)))
                   (and (eq operation 'grep) (eq scheme 'shared))
+                  (and (eq operation 'grep) (eq scheme 'workspace) (equal components '("worktrees")))
                   (and (memq operation '(glob grep))
                        (or (memq scheme '(work artifact skill memory niwa notes))
                            (and (eq scheme 'mcp) (null (cdr components)))
+                           (and (eq scheme 'sessions) (null components))
                            (and (eq scheme 'history)
                                 (or (equal (car components) "saved")
                                     (and (eq operation 'grep)
@@ -2072,9 +2098,15 @@ errors before any content or handler is reached."
                     physical (niwa-resource--safe-path
                               root (cdr components))
                     data (plist-put data :memory-root memory-root))))))
-       ((eq scheme 'info)
-        (setq logical-p t))
-       ((eq scheme 'notes)
+       ((eq scheme 'sessions)
+        (setq logical-p t)
+        (when (and session (equal components '("current")))
+          (let* ((id (niwa-session-session-id session))
+                 (address (niwa-resource--logical-address scheme (list id))))
+            (setf (plist-get data :components) (list id)
+                  (plist-get data :canonical) address
+                  (plist-get data :address) address))))
+       ((memq scheme '(info workspace notes))
         (setq logical-p t))
        ((eq scheme 'mcp)
         (setq logical-p t))
@@ -2108,6 +2140,9 @@ errors before any content or handler is reached."
         (path (plist-get data :physical-path))
         (unavailable (plist-get data :unavailable-p)))
     (cond
+     ((memq scheme '(workspace sessions))
+      (unless (and session (niwa-session-workspace session))
+        "Workspace discovery requires a session workspace"))
      ((eq scheme 'notes)
       (unless (and session (niwa-session-workspace session))
         "Note resources require a session workspace"))

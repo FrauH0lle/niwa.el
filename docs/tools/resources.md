@@ -15,6 +15,13 @@ the base prompt's tool-orchestration section.
 - `info://` - Read or Glob for installed Info manuals, then for node names
   within a manual. Read or Grep an exact node such as `info://elisp/Lists`
   without moving editor focus. Use `EmacsDescribe` for symbol queries.
+- `workspace://` - Read for project root and target. Read or Grep
+  `workspace://worktrees/` for native paths, HEADs and live session links.
+- `sessions://` - Read the roster, Glob IDs or Grep summaries. Read
+  `sessions://current` for your resolved `sessions://SID` handoff link, or
+  Read another visible root's link for coordination metadata. Use `session:SID`
+  for mail. Closed here means only saved progress is known; activity elsewhere
+  is unknown. An incomplete roster can omit roots. Discovery does not wake them.
 - `work://` - working files; use Read, Glob, Grep, and ApplyPatch.
   `work://plans/` is session-owned. `work://shared/` shares working notes and
   handoffs between the main agent, subagents, and later sessions in the same

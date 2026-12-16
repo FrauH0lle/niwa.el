@@ -80,6 +80,8 @@ remote media conversion, this processes an already transferred copy locally."
                                  :address (file-name-directory address))))
           (plist-put native :resource-address address)
           (plist-put native :resource-search-maps (plist-get descriptor :resource-search-maps))
+          (when-let* ((warning (plist-get descriptor :resource-search-warning)))
+            (plist-put native :resource-search-warning (concat warning "\n")))
           (funcall operation
                    (lambda (result)
                      (unwind-protect (funcall callback result) (funcall cleanup)))
@@ -779,13 +781,20 @@ results rewritten in the authored resource domain."
      (cond
       ((and (listp path) (plist-member path :history-workspace))
        (niwa-history-search-start callback args path))
-      ((and (listp path) (memq (plist-get path :scheme) '(mcp info))
+      ((and (listp path) (memq (plist-get path :scheme) '(mcp info sessions))
             (eq operation #'niwa-tool-fs-search-glob))
-       (let ((pattern (plist-get args :pattern)))
+       (let* ((pattern (plist-get args :pattern))
+              (result (plist-get path :result))
+              (sessions (eq (plist-get path :scheme) 'sessions))
+              (warning (and sessions (plist-get result :warning)))
+              (rows (if sessions (plist-get result :rows) result)))
          (when (eq (plist-get path :scheme) 'info)
            (setq pattern (string-remove-prefix "**/" pattern)))
-         (funcall callback (list :result (niwa-tool-fs-search--glob-names
-                                          pattern (plist-get path :result))))))
+         (funcall callback
+                  (list :result (niwa-tool-fs-search--prepend-partial-warning
+                                 (when warning (concat warning "\n"))
+                                 (niwa-tool-fs-search--glob-names pattern rows)
+                                 niwa-tool-fs-search--glob-max-output-bytes)))))
       ((and (listp path) (plist-member path :resource-search-documents))
        (when (and (memq (plist-get path :scheme) '(mcp info))
                   (or (niwa-tool-string-arg args :glob) (niwa-tool-string-arg args :type)))
@@ -1125,7 +1134,9 @@ optional :path, :glob, :output_mode, :head_limit, :offset, :-i, :-n,
                        (let ((result
                               (niwa-tool-fs-handler-result
                                (niwa-tool-fs-search--prepend-partial-warning
-                                partial-warning (buffer-string)
+                                (if-let* ((warning (plist-get args :resource-search-warning)))
+                                    (concat warning partial-warning) partial-warning)
+                                (buffer-string)
                                 niwa-tool-fs-search--grep-max-output-bytes))))
                          (when range-error-p
                            (setq result (plist-put result :status 'error))

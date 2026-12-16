@@ -255,8 +255,8 @@ Both sources consulted here are already in memory."
   "Text properties that make rendered text act like a link.")
 
 (defconst niwa-view--resource-address-regexp
-  (concat "\\(?:\\(?:work\\|artifact\\|skill\\|memory\\|niwa\\|info\\|agent\\|history\\|shared\\|notes\\)"
-          "://[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]\\|\\(?:niwa\\|info\\)://\\)")
+  (concat "\\(?:\\(?:work\\|artifact\\|skill\\|memory\\|niwa\\|info\\|agent\\|history\\|shared\\|notes\\|workspace\\|sessions\\)"
+          "://[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]\\|\\(?:niwa\\|info\\|workspace\\|sessions\\)://\\)")
   "Regexp matching a resource address the view can open.
 Trailing sentence punctuation is not part of the address.")
 
@@ -333,17 +333,23 @@ Resolution waits for the click, so a redraw does no note lookup."
              'follow-link t
              'help-echo (format "Visit %s" label))))))))
 
+(defvar-local niwa-view--catalog-origin nil
+  "Buffer whose caller context applies to nested discovery links.")
+
 (defun niwa-view--display-catalog (address)
-  "Show installed ADDRESS or a Grep citation without visiting a backing file."
+  "Show discovery ADDRESS or a Grep citation without visiting a backing file."
   (let ((scope (niwa-diagnostic-scope (current-buffer)))
+        (origin (or niwa-view--catalog-origin (current-buffer)))
         (line 1))
-    (when (string-match (concat "\\`\\(niwa://docs/[^:]+\\.md\\|info://[^:/]+/[^:]+\\)"
+    (when (string-match (concat "\\`\\(niwa://docs/[^:]+\\.md\\|info://[^:/]+/[^:]+\\|workspace://worktrees/\\|sessions://[^:]+\\)"
                                 ":\\([1-9][0-9]*\\)\\(?::\\|\\'\\)") address)
       (setq line (string-to-number (match-string 2 address))
             address (match-string 1 address)))
     (condition-case err
         (let ((text (niwa-resource-execute
-                     (niwa-resource-prepare 'read address nil)
+                     (niwa-resource-prepare
+                      'read address (when (buffer-live-p origin)
+                                      (list :session (buffer-local-value 'niwa--session origin))))
                      (lambda (target _address)
                        (if (stringp target)
                            (with-temp-buffer (insert-file-contents target) (buffer-string))
@@ -354,6 +360,7 @@ Resolution waits for the click, so a redraw does no note lookup."
             (goto-char (point-min))
             (forward-line (1- line))
             (special-mode)
+            (setq-local niwa-view--catalog-origin origin)
             (set-buffer-modified-p nil)
             (display-buffer (current-buffer) '(nil (inhibit-same-window . t)))))
       (error (niwa-diagnostic-user-error scope "%s" (error-message-string err))))))
@@ -363,7 +370,8 @@ Resolution waits for the click, so a redraw does no note lookup."
   (when-let* ((url (button-get button 'niwa-view-url)))
     (cond
      ((or (member url '("niwa://" "niwa://docs")) (string-prefix-p "niwa://docs/" url)
-          (string-prefix-p "info://" url))
+          (string-prefix-p "info://" url)
+          (string-prefix-p "workspace://" url) (string-prefix-p "sessions://" url))
       (niwa-view--display-catalog url))
      ((string-match-p (concat "\\`" niwa-view--resource-address-regexp) url)
       (niwa-view--visit-resource url))

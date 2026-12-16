@@ -435,7 +435,7 @@ History candidates include saved workspace, root and retained conversations."
      ((string-prefix-p "info://" token)
       (niwa-resource-capf--result start end (niwa-resource-info-completions token)))
      ((string-match
-       "\\`\\(work\\|artifact\\|skill\\|agent\\|history\\|memory\\|mcp\\|shared\\|niwa\\)://\\(.*\\)\\'"
+       "\\`\\(work\\|artifact\\|skill\\|agent\\|history\\|memory\\|mcp\\|shared\\|niwa\\|workspace\\|sessions\\)://\\(.*\\)\\'"
        token)
       (let* ((scheme (intern (match-string 1 token)))
              (tail (match-string 2 token))
@@ -457,6 +457,13 @@ History candidates include saved workspace, root and retained conversations."
                      'work (cdr (assq 'work (plist-get metadata :roots)))
                      tail metadata))))
                 ('niwa (niwa-resource-capf--niwa token metadata))
+                ('workspace
+                 (when (and session (string-prefix-p token "workspace://worktrees/"))
+                   '(("workspace://worktrees/" . " [Git worktrees]"))))
+                ('sessions
+                 (seq-take (cl-loop for link in (plist-get metadata :session-addresses)
+                                    when (string-prefix-p token link)
+                                    collect (cons link " [session]")) 100))
                 ('artifact
                  (niwa-resource-capf--path-entries
                   scheme (cdr (assq scheme (plist-get metadata :roots)))

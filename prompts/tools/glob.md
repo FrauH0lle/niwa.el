@@ -9,6 +9,7 @@ Use Grep for file contents and Read for a known file.
 - Supported resources: `work://`, `artifact://`, a selected `skill://` package, `memory://journal/`,
   `memory://root` or a memory descendant, `history://saved` or its descendants,
   `notes://` or a returned note address, and `niwa://docs/` or its descendants.
+  Use `sessions://` to match workspace session IDs, not titles.
   At `info://`, `info://MANUAL`, `mcp://` or a selected MCP server,
   match whole names with `*`, `?`
   or bracket classes, ignoring case. Live history and agent addresses do not support Glob.

@@ -15,6 +15,10 @@ are not filesystem paths.
 
 | Family | Read | Glob | Grep | Target |
 |---|---|---|---|---|
+| `workspace://` | Yes | No | No | Current project and execution target |
+| `workspace://worktrees/` | Yes | No | Yes | Git worktrees and visible live roots |
+| `sessions://` | Yes | IDs | Summaries | Workspace roots and mail targets |
+| `sessions://current`, `sessions://SID` | Yes | No | No | Coordination metadata, not transcript access |
 | `work://` | Yes | Yes | Yes | Session working files and workspace shared files |
 | `artifact://` | Yes | Yes | Yes | Persisted tool/execution output |
 | Selected `skill://` package | Yes | Yes | Yes | Discovered skill package |
