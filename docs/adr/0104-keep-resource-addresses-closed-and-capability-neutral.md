@@ -14,6 +14,10 @@ paths. Existing Read, Glob, Grep and ApplyPatch retain operation-specific
 capabilities. The [resource manual](../address-to-resource.md) owns address
 syntax, supported operations, selectors, completion and failure behavior.
 
+The [Resources reminder](../address-to-resource.md#prompt-availability) names
+schemes, not records. Filter only on existing context and capability facts.
+Do not enumerate catalogs, duplicate access rules or require a discovery read.
+
 Freshness and persistence remain resource-specific. Session-owned working files
 and workspace-owned `workspace://work/` files have distinct addresses and
 lifetimes. Shared files survive cleanup of an individual session; separate
@@ -156,7 +160,7 @@ owning resource.
 
 Journal searches use validated document snapshots rather than raw traversal,
 which could expose private or malformed records. Authorized operations validate
-current storage; prompt discovery and completion may use a disposable,
+current storage; the journal map and completion may use a disposable,
 ten-second workspace observation. That observation cannot authorize access or
 decide retention.
 
@@ -182,6 +186,53 @@ boundaries. Empty discovery does not create storage, and an address is never a
 substitute for checking a settled operation's result.
 
 ## Decision history
+
+- **Scheme discovery.** Asking completion for all metadata listed agents and
+  artifacts just to build a prompt. Instead use common roots (A) except where
+  a matching session, workspace or loaded MCP interface gives a cheap signal
+  (C). A configured-server check would query the hub; a loaded but empty hub
+  can therefore still give an empty catalog.
+
+  Offline replay used the Implement Resources text from gptel and mock ACP,
+  each without hub support and with one configured server. For A we added
+  the MCP line back when absent; C used the delivered hints. Each script followed
+  advertised routes for docs, private work, retained output, a responsible
+  session's stored receipt and the server catalog when advertised. Neither
+  missed a reachable target. A made two unavailable catalog reads across four
+  cases; C made none. Both rejected guessed peer files, hidden receipts and
+  patching a visible receipt. Lean and Bash kept their existing routes via
+  Read and live Eval respectively. This tests reachability, not model choices:
+  the full Read contract still names MCP independently of the reminder.
+
+  Emacs 31.1 on Linux x86-64, source loaded, instrumented wall time. Each
+  volume used that many saved one-segment conversations and receipts in one
+  thread. TRAMP ran a local shell against the same stores, not a network.
+  Times in milliseconds are medians of three warm renders or single tool
+  samples. Grep splits at the start of the second snapshot.
+
+  | Operation | Local 1 | Local 100 | TRAMP 1 | TRAMP 100 |
+  |---|---:|---:|---:|---:|
+  | Resources only | 0.071 | 0.069 | 0.397 | 0.383 |
+  | Main prompt | 54.1 | 53.4 | 273.7 | 252.3 |
+  | Saved history listing, first line | 156.0 | 943.1 | 270.1 | 4319.3 |
+  | One transcript, lines 1–3 | 97.8 | 97.7 | 349.6 | 301.3 |
+  | Same transcript, lines 10–12 | 96.6 | 98.1 | 291.5 | 375.4 |
+  | Event listing, first line | 24.7 | 16.0 | 71.7 | 74.8 |
+  | Event listing Grep, initial | 45.3 | 39.9 | 92.0 | 99.4 |
+  | Event listing Grep, delivery recheck | 20.8 | 21.0 | 73.0 | 79.1 |
+
+  Resources made no observed store, agent, artifact or TRAMP calls. The old
+  roster listed both agents and artifacts once per sample. Main still read
+  coordination five times per render (78 TRAMP command waits), without archive
+  or Inbox reads. Neither prompt triggered connector or quota fetches.
+
+  The first scaling limit was listing: one archive batch became four and
+  TRAMP waits rose from 55 to 755. Both exact pages observed the archive
+  twice and projected one segment before pagination (55 waits each). Event
+  listing and **each** Grep phase reread the Inbox once and projected every
+  receipt (25 waits, no connection lookup). Grep on the connection catalog
+  also read settings and looked up one connection per phase (36 waits).
+  Exact event Grep checked one connector view per phase (25 waits).
 
 - **Saved workspace search.** `history://saved` exposed storage segments,
   which could repeat inherited text or name different evidence after rewind.

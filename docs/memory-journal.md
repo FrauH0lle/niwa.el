@@ -19,7 +19,7 @@ Public-entry discovery batches fresh expiry-marker checks and bounded reads in
 groups of 16. Completed-turn coverage uses the same bounded read batching;
 malformed coverage fails closed. These observations are not cached across calls.
 `memory://journal/` supports ordinary Read, Glob, and Grep over validated published
-records, with cached composer completion and request-time roster availability.
+records, with cached composer completion.
 Read lists records newest first. Curated memory searches exclude them.
 The main conversation receives a bounded recent-digest map as retained context.
 Inbox-triggered tasks and their derivatives receive neither the map nor
@@ -48,8 +48,8 @@ cached observation includes reviews, so additions or removals refresh the count
 even when the newest digest filename stays unchanged. Changed maps or coverage
 produce a new complete journal section; unchanged state is not repeated. Empty
 state clears an earlier map, and outgoing-history loss causes redelivery through
-the ordinary context acknowledgement mechanism. The resource roster advertises
-journal retrieval only when validated public entries are available.
+the ordinary context acknowledgement mechanism. The separate Resources reminder
+describes journal evidence without checking for entries or granting access.
 
 Discovery refreshes at most once per ten seconds. On local physical paths, it
 reuses the last validated entries when directory and file attributes for public

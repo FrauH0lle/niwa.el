@@ -464,8 +464,8 @@ changes them with `SharedCreate` and `SharedEdit`. Every role has Read; the
 editing tools are discoverable through ToolSearch and callable from live Eval by implementation
 and worker roles. Their summaries name whiteboards and documents, and
 ToolSearch's `shared` key separates them from artifacts, so a requested
-whiteboard finds `SharedCreate`. The prompt's resource roster lists
-`artifact://` once the project has an item.
+whiteboard finds `SharedCreate`. The Resources reminder lists `artifact://`
+for a session workspace even before its first item.
 
 | Address | Read returns |
 | --- | --- |
@@ -819,7 +819,7 @@ stores the repaired content. New edits still use strict validation.
 Every content path reaches items through one artifact-backend interface
 (`niwa-artifact-backend.el`): the model's tools, `artifact://` Read and Grep,
 browser rooms, version previews and a turn's versions. Listings come from
-its catalog: the model's resource roster and bare `artifact://` listing, Project
+its catalog: the bare `artifact://` listing, Project
 artifacts, the cockpit count and the browser's store listing. Each request goes
 to the adapter serving its artifact id. The local adapter is the workspace
 store with the queue, lease and helper described here; an id registered with

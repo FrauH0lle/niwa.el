@@ -515,7 +515,7 @@
                                 (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))
                   (should (string-search "Documented project command" context))
                   (should (string-search "## Environment" context))
-                  (should (string-search "workspace://work/" context))
+                  (should (string-search "shared handoffs" context))
                   (should-not (string-search "context-journal" context))
                   (if (equal name "worker")
                       (should (string-search "Private remembered fact" context))

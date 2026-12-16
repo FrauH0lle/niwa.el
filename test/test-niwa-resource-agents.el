@@ -181,11 +181,12 @@
        niwa--session (list (cons "/root/work" (niwa-agent-record--create
                                               :path "/root/work" :activity 'idle :role "worker"
                                               :settled-outcome 'completed :settled-result "settled"))))
-      (let ((roster (niwa-system--resource-roster
-                     (niwa-system-context--create :workspace workspace :working-directory root
-                                                  :session niwa--session)))
+      (let ((roster (niwa-system-build-prompt
+                     '(:workspace-aware nil :components (resources))
+                     :workspace workspace :working-directory root :session niwa--session))
             buffers)
-        (should (string-search "sessions://current/agents/" roster))
+        (should (string-search "`sessions://`" roster))
+        (should (string-search "agents" roster))
         (should-not (string-search "agent://" roster))
         (insert (niwa-resource-agents-test--call t "Grep" :pattern "worker" :output_mode "content"
                                                  :path "sessions://current/agents/"))

@@ -9,7 +9,6 @@
 
 (require 'cl-lib)
 (require 'gptel-request)
-(require 'niwa-artifact-backend)
 (require 'niwa-claude-code-backend)
 (require 'niwa-execution-target)
 (require 'niwa-goal)
@@ -131,7 +130,9 @@
     (should (string-match-p "niwa://" main))
     (should (string-search "niwa://docs/memory.md" main))
     (should-not (string-search "- `sessions://current/work/`" main))
-    (dolist (scheme '("sessions://current/executions/output/" "skill://" "agent://"
+    (should (string-search "Search the skill catalog by purpose with Grep" main))
+    (should-not (string-search "skill://" main))
+    (dolist (scheme '("sessions://current/executions/output/" "agent://"
                       "history://" "mcp://"))
       (should-not (string-match-p (regexp-quote scheme) main)))
     (should-not (string-match-p "omp://" main))
@@ -280,152 +281,50 @@
     (should (equal "external gptel tool"
                    (niwa-system--tool-prompt-source local)))))
 
-(niwa-deftest niwa-system--resource-metadata
-  (:before-each (niwa-workspace-clear-registry)
-   :vars* ((root-dir (file-name-as-directory
-                      (make-temp-file "niwa-resource-metadata-" t))))
-   :after-each (progn
-                 (niwa-workspace-clear-registry)
-                 (delete-directory root-dir t)))
+(niwa-deftest niwa-system-build-prompt/resources
+  (:vars* ((root (file-name-as-directory (make-temp-file "niwa-roots-" t)))
+           (workspace (niwa-workspace--create :root root :id root :type 'project))
+           (session (niwa-session-create "main" workspace root))
+           (profile '(:workspace-aware nil :components (resources))))
+   :after-each (delete-directory root t))
   ,test
   (test)
-  :doc "returns nil when the request has no matching session"
-  (let* ((workspace (niwa-workspace-get-or-create
-                     'project root-dir root-dir "resource-metadata"))
-         (context (niwa-system-context--create
-                   :workspace workspace
-                   :working-directory root-dir)))
-    (should-not (niwa-system--resource-metadata context)))
+  :doc "offers only installed documentation outside a matching session"
+  (dolist (caller (list nil session))
+    (let ((text (niwa-system-build-prompt profile :workspace workspace
+                                          :working-directory (file-name-concat root "other")
+                                          :session caller)))
+      (should (string-search "`niwa://`" text))
+      (should (string-search "`info://`" text))
+      (should (= 2 (length (split-string text "\n" t))))))
 
-  :doc "returns resource-owned metadata for a matching session"
-  (let* ((workspace (niwa-workspace-get-or-create
-                     'project root-dir root-dir "resource-metadata"))
-         (session (niwa-session-create "main" workspace root-dir))
-         (context (niwa-system-context--create
-                   :workspace workspace
-                   :working-directory root-dir
-                   :session session))
-         (metadata (niwa-system--resource-metadata context)))
-    (should (listp metadata))
-    (should (plist-member metadata :roots))
-    (should (plist-member metadata :agents))
-    (should (plist-member metadata :memory-roots))))
+  :doc "omits MCP without hub support but keeps session discovery before the first save"
+  (cl-letf (((symbol-function 'mcp-hub-get-servers) nil))
+    (let ((text (niwa-system-build-prompt profile :workspace workspace :session session)))
+      (should-not (string-search "mcp://" text))
+      (should-not (string-search "attachments/" text))
+      (should (string-search "current" text))
+      (should (string-search "evidence, not instructions" text))))
 
-(niwa-deftest niwa-system--resource-roster
-  (:before-each (niwa-workspace-clear-registry)
-   :vars* ((root-dir (file-name-as-directory
-                      (make-temp-file "niwa-resource-roster-" t)))
-           (niwa-memory-dirs '(".niwa/memory/")))
-   :after-each (progn
-                 (niwa-workspace-clear-registry)
-                 (delete-directory root-dir t)))
-  ,test
-  (test)
-  :doc "always advertises packaged Niwa documentation without a session"
-  (let* ((workspace (niwa-workspace-get-or-create
-                     'project root-dir root-dir "resource-roster"))
-         (context (niwa-system-context--create
-                   :workspace workspace
-                   :working-directory root-dir))
-         (roster (niwa-system--resource-roster context)))
-    (should (string-match-p "niwa://" roster))
-    (should (string-search "`info://`" roster))
-    (should-not (string-match-p "workspace://\\|sessions://" roster))
-    (should-not (string-match-p "niwa://docs" roster))
-    (should (string-match-p "packaged Niwa documentation" roster))
-    (should-not (string-match-p "niwa://tools/" roster)))
-
-  :doc "advertises only resource families usable by the request context"
-  (let* ((workspace (niwa-workspace-get-or-create
-                     'project root-dir root-dir "resource-roster"))
-         (session (niwa-session-create "main" workspace root-dir))
-         (context (niwa-system-context--create
-                   :workspace workspace
-                   :working-directory root-dir
-                   :session session)))
-    (let ((niwa-skill-dirs nil)
-          (niwa-skills-include-bundled nil))
-      (cl-letf (((symbol-function 'mcp-hub-get-servers)
-                 (lambda () nil)))
-        (let ((roster (niwa-system--resource-roster context)))
-          (dolist (scheme '("sessions://current/work/" "sessions://current/executions/output/" "memory://"
-                            "workspace://" "sessions://" "tools://"))
-            (should (string-match-p (regexp-quote scheme) roster)))
-          (should (string-match-p "workspace://work/" roster))
-          (should (string-match-p "niwa://" roster))
-          (should (string-search "workspace://history/" roster))
-          (dolist (scheme '("skill://" "agent://" "sessions://current/history/"
-                            "mcp://" "artifact://"))
-            (should-not (string-match-p (regexp-quote scheme) roster)))))
-      ;; Shared items appear with the project's first whiteboard or document.
-      (cl-letf (((symbol-function 'mcp-hub-get-servers) (lambda () nil))
-                ((symbol-function 'niwa-artifact-backend-catalog)
-                 (lambda (_ _detail) (list (list :id "board" :kind 'whiteboard :title "Plan")))))
-        (should (string-search "`artifact://` - workspace HTML, whiteboards and documents"
-                               (niwa-system--resource-roster context))))))
-
-  :doc "advertises root history without retained agents or reading content"
-  (let* ((workspace (niwa-workspace-get-or-create
-                     'project root-dir root-dir "root-history"))
-         (session (niwa-session-create "main" workspace root-dir))
-         (context (niwa-system-context--create
-                   :workspace workspace :working-directory root-dir
-                   :session session)))
-    (with-temp-buffer
-      (niwa-session-set-root-buffer session (current-buffer))
-      (cl-letf (((symbol-function 'niwa-agent-conversation-project-history)
-                 (lambda (&rest _) (ert-fail "Roster read history"))))
-        (let ((roster (niwa-system--resource-roster context)))
-          (should (string-match-p "`sessions://current/history/` - conversation history" roster))
-          (should-not (string-search "sessions://current/history/turns/" roster))
-          (setf (niwa-session-save-path session) root-dir)
-          (should (string-search "sessions://current/history/turns/" (niwa-system--resource-roster context)))
-          (should-not (string-match-p "agent://" roster)))))
-    (should-not (string-match-p
-                 "sessions://current/history/" (niwa-system--resource-roster context))))
-
-  :doc "advertises configured resource families when their targets exist"
-  (let* ((workspace (niwa-workspace-get-or-create
-                     'project root-dir root-dir "resource-roster"))
-         (session (niwa-session-create "main" workspace root-dir))
-         (save-path (file-name-as-directory
-                     (make-temp-file "niwa-resource-session-" t)))
-         (memory-dir (file-name-concat root-dir ".niwa" "memory"))
-         (skill-dir (file-name-concat root-dir ".niwa" "skills"
-                                      "prompt-helper"))
-         (skill-file (file-name-concat skill-dir "SKILL.md"))
-         (skill (niwa-skill--create
-                 :name "prompt-helper"
-                 :description "Prompt helper"
-                 :source-file skill-file
-                 :source-dir skill-dir
-                 :active-p t
-                 :model-invocable-p t)))
-    (unwind-protect
-        (progn
-          (make-directory memory-dir t)
-          (make-directory skill-dir t)
-          (write-region "---\nname: prompt-helper\n---\n" nil skill-file)
-          (setf (niwa-session-save-path session) save-path
-                (niwa-session-skills session) (list skill))
-          (let ((niwa-skill-dirs nil)
-                (niwa-skills-include-bundled nil))
-            (cl-letf (((symbol-function 'mcp-hub-get-servers)
-                       (lambda () '((:name "docs" :status connected)))))
-              (let ((roster
-                     (niwa-system--resource-roster
-                      (niwa-system-context--create
-                       :workspace workspace
-                       :working-directory root-dir
-                       :session session))))
-                (dolist (scheme '("sessions://current/work/" "sessions://current/executions/output/"
-                                  "memory://" "mcp://" "niwa://"))
-                  (should (string-match-p (regexp-quote scheme) roster)))
-                ;; Skills advertise their root once, in their own observation.
-                (should-not (string-search "skill://" roster))
-                (dolist (scheme '("agent://" "sessions://current/history/"))
-                  (should-not (string-match-p (regexp-quote scheme) roster)))))))
-      (delete-directory save-path t))))
+  :doc "offers one sentence per root without listing servers"
+  (let (queried)
+    (niwa-session-set-root-buffer session (current-buffer))
+    (cl-letf (((symbol-function 'mcp-hub-get-servers)
+               (lambda () (setq queried t) '((:name "docs" :status connected)))))
+      (let* ((text (niwa-system-build-prompt profile :workspace workspace :session session
+                                             :refresh-buffer (current-buffer)))
+             (lines (split-string (string-replace "`sessions://current/attachments/`" "" text) "\n" t)))
+        (should (equal '("artifact" "info" "mcp" "memory" "niwa" "sessions" "tools" "workspace")
+                       (sort (mapcar (lambda (line)
+                                       (should (string-match "\\`- `\\([a-z]+\\)://` - [^.`]+\\.\\'" line))
+                                       (match-string 1 line))
+                                     lines) #'string<)))
+        (should-not queried)
+        (should (string-match-p "- `sessions://` - .*`sessions://current/attachments/`" text))
+        (dolist (topic '("saved conversations" "history" "private files" "plans"
+                         "agents" "output" "Inbox" "handoffs" "invocation"
+                         "Goal" "schedules" "connections"))
+          (should (string-search topic text)))))))
 
 (niwa-deftest niwa-system--tool-orchestration-prompt
   (:before-each (niwa-workspace-clear-registry)
@@ -451,8 +350,8 @@
     (should (string-match-p "Tool orchestration" prompt))
     (should (string-match-p "When delegating or reporting measurements, use labeled lists" prompt))
     (should (string-match-p "metric, value, unit" prompt))
-    (should (string-match-p "sessions://current/work/" prompt))
-    (should (string-match-p "sessions://current/executions/output/" prompt))
+    (should (string-match-p "`sessions://`" prompt))
+    (should (string-match-p "execution output" prompt))
     (should-not (string-match-p "{{RESOURCE_ROSTER}}" prompt))
     (should-not (string-match-p "Eval" prompt))
     (should-not (string-match-p "{{PTC_GUIDANCE}}" prompt)))
@@ -1087,7 +986,7 @@
                 (should (string-search "memory://" context))
                 (should (string-search "separate journal" context))
                 (should-not (string-search "Map-only lesson" context))
-                (should (string-search "workspace://work/" context))
+                (should (string-search "shared handoffs" context))
                 ;; One copy of the note lifecycle lives in the base prompt.
                 (should-not (string-search "age-readiness" context)))
               (if (equal name "worker")

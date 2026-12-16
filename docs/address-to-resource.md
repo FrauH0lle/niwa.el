@@ -176,31 +176,18 @@ Inspection does not start sessions, acknowledge notices or change timers.
 
 ## Prompt availability
 
-The main and built-in agent prompts render a compact request-time roster.
-`niwa://` and `info://` are always advertised because installed documentation
-needs no session. A valid request session advertises `tools://` without scanning the
-roster or promising any particular tool. It advertises `sessions://current/work/`,
-`sessions://current/plans/` and `sessions://current/executions/output/` without
-an existing save path. Local state is materialized on its first write, and
-retained output may arise during the request. The remaining families are advertised only when the
-current resource metadata has a usable surface:
+The Resources reminder gives one starting point per scheme, not an inventory.
+It always includes `niwa://` and `info://`. A matching request session adds
+`tools://` and `memory://`, plus `mcp://` when the local hub interface is
+available. A session workspace adds `workspace://`, `sessions://` and
+`artifact://`, even before the first save. The root's `sessions://` line
+includes `sessions://current/attachments/`. When the session has an enabled
+skill with a source file, the separate Skills reminder points to `skill://`.
 
-- `workspace://` and `sessions://` require a session workspace, not a save;
-- `skill://` requires at least one enabled, discoverable skill;
-- `workspace://notes/` requires the session's workspace; discovery advertises it
-  without observing the instruction store or reading note contents;
-- `sessions://current/agents/` is highlighted when agents are retained;
-- live `sessions://current/history/root[/PATH]` requires a live root conversation or a retained
-  agent conversation; `workspace://history/` requires the request's workspace;
-- `memory://` requires a visible configured root or published journal entry;
-  a first permitted file write can create a missing directory. The roster
-  mentions dated evidence only for authorized callers with published entries;
-- `mcp://` requires at least one configured MCP server; and
-- `artifact://` requires a workspace artifact, including a remote attachment.
-
-With no valid request session, the roster still contains `niwa://` and `info://` but no
-session-owned families. The roster reports request-time availability metadata; it does not itself
-replace resolver validation or change the operation matrix or lifecycle rules.
+For example, Read `sessions://current` for your private work and execution
+links, or `workspace://` for saved history and permitted Inbox routes. A
+known address works directly. A hint promises neither records nor access:
+the same caller, record and operation checks apply to guessed links.
 
 Unsupported scheme/operation pairs fail explicitly. Ordinary target-native
 filesystem paths retain their existing operation behavior. A bare address is a
@@ -661,12 +648,12 @@ Snapshots are deleted on completion, failed admission, or helper teardown. No
 private journal directory enters the helper's read scope. An explicit workspace
 supports these operations without constructing a session.
 
-Prompt discovery observes published entries at most once every ten seconds;
+The main journal map observes published entries at most once every ten seconds;
 local digest publication invalidates that observation. External additions and
 removals become visible at the next eligible observation. Completion uses only
 previously observed filenames, with no filesystem access. Both check age on
 every use, so an observation does not extend the ordinary recall period. An initially cold
-composer can still insert `memory://journal/`; request-time discovery populates its
+composer can still insert `memory://journal/`; the journal observation populates its
 descendants. Authorized operations always validate current storage, independently
 of the discovery observation and whether automatic capture is enabled.
 
