@@ -236,7 +236,11 @@ All revisions below refine ADR 0104's closed resolver decision.
   as flat workspace locators. Receipt mail and publication updates already
   bind those IDs, so no stored references need rewriting. Project the
   caller's permitted fields before search: a published chat receipt is not
-  the creator's document. Neither view runs delivery or recovery.
+  the creator's document. Neither view runs delivery or recovery. Keep
+  staging in one `Outbox` tool, not in resource writes or per-forge tools:
+  the connector limits the operations, not the address grammar. Recorded
+  calls and nested results may contain the draft, not just receipt metadata,
+  so their history remains private to the original caller.
 
 - **Workspace handoffs (2026-12-16).** Window focus cannot identify the
   requesting agent's root. Resolve `sessions://current` from the caller and

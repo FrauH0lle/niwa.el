@@ -5,6 +5,7 @@
   "command": ["python3", "-B", "connector/main.py"],
   "settings": "settings.json",
   "provides": ["inbox", "outbox"],
+  "outbox_actions": {"reply": true, "pull_request": "create_and_update"},
   "notice_watch": {
     "label": "Pull request",
     "enabled_setting": "pull_requests",

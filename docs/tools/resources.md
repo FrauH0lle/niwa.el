@@ -86,7 +86,8 @@ the base prompt's tool-orchestration section.
   records stay in the receiving or calling session, not a fork or Save As copy.
   Only the calling session's history shows recorded Read, Glob and Grep calls
   under `workspace://connections/`, `workspace://inbox/` and `workspace://outbox/`,
-  or `Inbox`, `InboxLookup`, `StageReply` and `StagePullRequest` calls. This includes
+  or `Inbox`, `InboxLookup` and `Outbox` calls (including historical `StageReply` and
+  `StagePullRequest` records). This includes
   recorded bridge calls. The shared `history://saved` view omits these rows
   even for the caller; use `sessions://current/history/root` for your own.
   Recorded history lookups can contain that same private text. Read and Grep

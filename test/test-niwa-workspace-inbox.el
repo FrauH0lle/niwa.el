@@ -1316,7 +1316,7 @@ random component, never by event-id alone.")
       (with-current-buffer buffer
         ;; Eagerly active, not merely discoverable: an Inbox-dispatched task
         ;; must not need ToolSearch to find its own reply tool.
-        (should (cl-some (lambda (tool) (equal "StageReply" (gptel-tool-name tool)))
+        (should (cl-some (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
                          gptel-tools))))))
 
 ;;; Source-close rule: unconditional precedence, no turn/launch
@@ -1415,13 +1415,13 @@ unconditional, not merely a property of an already-bound thread.")
            (buffer (cadr (niwa-workspace-inbox-session-status workspace task-id))))
       ;; Simulate a buffer resumed through the ordinary session catalog,
       ;; independently of this plugin, before this event ever arrived: the
-      ;; buffer is genuinely live, but its StageReply grant never ran in
+      ;; buffer is genuinely live, but its Outbox grant never ran in
       ;; this process.
       (with-current-buffer buffer
         (setq-local niwa-preset-extra-tool-specs nil)
-        (setq-local gptel-tools (cl-remove-if (lambda (tool) (equal "StageReply" (gptel-tool-name tool)))
+        (setq-local gptel-tools (cl-remove-if (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
                                                gptel-tools))
-        (should-not (cl-some (lambda (tool) (equal "StageReply" (gptel-tool-name tool)))
+        (should-not (cl-some (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
                              gptel-tools)))
       (niwa-workspace-inbox-submit
        workspace connection
@@ -1429,12 +1429,12 @@ unconditional, not merely a property of an already-bound thread.")
        #'ignore)
       (niwa-inbox-test--await-mail workspace connection "ev-regrant2")
       (with-current-buffer buffer
-        (should (cl-some (lambda (tool) (equal "StageReply" (gptel-tool-name tool)))
+        (should (cl-some (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
                          gptel-tools))))))
 
 (niwa-deftest niwa-workspace-inbox-session-start/regrants-before-any-inbox-event
   (:doc "An owner's own ordinary catalog resume of a responsible root --
-before any Inbox event ever reaches it -- must still carry the StageReply
+before any Inbox event ever reaches it -- must still carry the Outbox
 grant, so a local prompt typed right after resuming can use it.  This is
 the generic `niwa-session-start-hook' listener's own scenario, distinct
 from a follow-up Inbox event's defensive re-grant in
@@ -1454,12 +1454,12 @@ at all before the grant must already be in place.")
         ;; generic session-start machinery an ordinary catalog resume
         ;; triggers -- no Inbox submit, no `--resolve-session' call.
         (setq-local niwa-preset-extra-tool-specs nil)
-        (setq-local gptel-tools (cl-remove-if (lambda (tool) (equal "StageReply" (gptel-tool-name tool)))
+        (setq-local gptel-tools (cl-remove-if (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
                                                gptel-tools))
-        (should-not (cl-some (lambda (tool) (equal "StageReply" (gptel-tool-name tool)))
+        (should-not (cl-some (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
                              gptel-tools))
         (run-hooks 'niwa-session-start-hook)
-        (should (cl-some (lambda (tool) (equal "StageReply" (gptel-tool-name tool)))
+        (should (cl-some (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
                          gptel-tools))
         ;; Drain the resume hook's deferred Inbox reconciliation in its own workspace.
         (let (drained)
@@ -1468,7 +1468,7 @@ at all before the grant must already be in place.")
 
 (niwa-deftest niwa-workspace-inbox-session-start/ignores-released-binding
   (:doc "Negative control: a released thread's former task must never be
-granted StageReply merely because its own session once was responsible --
+granted Outbox merely because its own session once was responsible --
 `niwa-workspace-inbox-release' revokes exactly this.")
   (niwa-inbox-test--with-workspace
     (niwa-workspace-inbox-submit
@@ -1481,10 +1481,10 @@ granted StageReply merely because its own session once was responsible --
       (niwa-workspace-inbox-release workspace connection "th-released-grant")
       (with-current-buffer buffer
         (setq-local niwa-preset-extra-tool-specs nil)
-        (setq-local gptel-tools (cl-remove-if (lambda (tool) (equal "StageReply" (gptel-tool-name tool)))
+        (setq-local gptel-tools (cl-remove-if (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
                                                gptel-tools))
         (run-hooks 'niwa-session-start-hook)
-        (should-not (cl-some (lambda (tool) (equal "StageReply" (gptel-tool-name tool)))
+        (should-not (cl-some (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
                              gptel-tools))))))
 
 ;;; Release
@@ -1762,7 +1762,7 @@ connection ceiling.")
       (should (stringp (plist-get record :payload)))
       (should (string-match-p "alice" (plist-get record :payload)))
       (should (string-match-p "Please check this" (plist-get record :payload)))
-      ;; The model's only way to learn which id to call StageReply with.
+      ;; The model's only way to learn which id to call Outbox with.
       (should (string-match-p "ev-text" (plist-get record :payload))))))
 
 ;;; Settings widening waits for owner acceptance
@@ -2354,15 +2354,15 @@ be claimed (and so later retired as interrupted) before it is ever emitted.")
                      (free (niwa-workspace-outbox-stage workspace connection event "FREE TEXT" task thread)))
           (should (eq 'draft-only (plist-get draft :status)))
           (should (equal "This thread is assigned for review." (plist-get draft :text)))
-          (should-error (niwa-workspace-outbox-approve workspace (plist-get free :id)))
+          (should-error (niwa-workspace-outbox-approve workspace (plist-get free :id) (niwa-workspace-outbox-review-hash free)))
           (niwa-workspace-outbox-replay workspace adapter connection)
           (should-not (niwa-recording-test--posts adapter))
           (let ((changed (copy-tree settings)))
             (setf (plist-get (plist-get changed :outbox) :routing_reply) "A different template.")
             (niwa-workspace-inbox-commit-settings workspace connection changed)
-            (should-error (niwa-workspace-outbox-approve workspace id)))
+            (should-error (niwa-workspace-outbox-approve workspace id (niwa-workspace-outbox-review-hash draft))))
           (niwa-workspace-inbox-commit-settings workspace connection settings)
-          (niwa-workspace-outbox-approve workspace id)
+          (niwa-workspace-outbox-approve workspace id (niwa-workspace-outbox-review-hash draft))
           (niwa-workspace-outbox-deliver workspace id adapter)
           (niwa-test--await 5 "Approved template did not post"
             (eq 'sent (plist-get (niwa-workspace-outbox-find-send workspace id) :status)))

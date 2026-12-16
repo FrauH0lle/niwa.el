@@ -264,7 +264,6 @@ Prompt / presets / agents
   niwa-publication.el       reviewed draft pull-request records, approval, publish rechecks and receipts
   niwa-publication-git.el   host-side commit, diff and bundle capture for publication
   niwa-publication-review.el publication review text and approve/reject commands
-  niwa-tool-stage-pr.el     StagePullRequest tool
   niwa-workspace-writer.el  the claim that lets exactly one live Emacs write the Outbox
   niwa-connector.el         external connector packages, process lifecycle and Inbox/Outbox bridge
   niwa-connector.el         connector packages, JSON Lines transport and Inbox/Outbox bridge
@@ -322,7 +321,7 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-schedule.el    Schedule tool: root-only wake-ups and workspace schedules
   niwa-tool-delegate.el    Delegate tool: root-only start, report and status over workspace coordination
   niwa-tool-inbox.el       Inbox tool: thread binding, hand-back and subscriptions
-  niwa-tool-stage-reply.el StageReply tool for the responsible Inbox session
+  niwa-tool-outbox.el      Outbox replies and draft pull requests for responsible sessions
   niwa-tool-editing.el     SharedCreate/Edit/SaveImage tools, shared:// views
   niwa-tool-skills.el      Skill and ListSkills tool schemas
   niwa-tool-introspect.el  EmacsDescribe/EmacsFind/EmacsManual introspection

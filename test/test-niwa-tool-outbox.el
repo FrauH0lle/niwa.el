@@ -1,7 +1,7 @@
-;;; test-niwa-tool-stage-reply.el --- StageReply tool behavioral tests -*- lexical-binding: t -*-
+;;; test-niwa-tool-outbox.el --- Outbox tool behavioral tests -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; The vertical slice: a real Inbox-dispatched task session calls StageReply
+;; The vertical slice: a real Inbox-dispatched task session calls Outbox
 ;; for the event that started it.  This proves the committed receipt's
 ;; thread-id survives mailbox settlement -- the tool reads back its own
 ;; responsible-session check from durable state, not from a value the test
@@ -9,13 +9,23 @@
 
 ;;; Code:
 
-(require 'niwa-tool-stage-reply)
+(require 'niwa-tool-outbox)
+(require 'niwa-pipeline)
+(require 'niwa-tools)
 (require 'niwa-workspace-inbox-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-workspace-inbox-test-support"))
 (require 'helpers
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "helpers"))
+
+(defmacro niwa-outbox-test--with-package (&rest body)
+  "Run BODY with a locally installed recording connector."
+  (declare (indent 0))
+  `(niwa-inbox-test--with-workspace
+     (niwa-test--with-captured-messages nil (niwa-connector-install niwa-recording-test--root))
+     (niwa-workspace-inbox-commit-settings workspace connection (plist-put settings :source '("recording")))
+     ,@body))
 
 (defun niwa-stage-reply-test--await-claim (workspace connection event-id)
   "Wait until EVENT-ID for CONNECTION in WORKSPACE is claimed."
@@ -31,10 +41,10 @@
     (niwa-workspace-inbox-commit-settings workspace connection settings)))
 
 (defun niwa-stage-reply-test--call (connection event-ref text)
-  "Call StageReply for CONNECTION's EVENT-REF with TEXT and return the parsed result."
+  "Call Outbox for CONNECTION's EVENT-REF with TEXT and return the parsed result."
   (let (result)
-    (niwa-tool-stage-reply--handle (lambda (r) (setq result r))
-                                 (list :connection connection :event_ref event-ref :text text))
+    (niwa-tool-outbox--handle (lambda (r) (setq result r))
+                                 (list :operation "reply" :connection connection :event_ref event-ref :text text))
     (json-parse-string (plist-get result :result) :object-type 'plist)))
 
 ;; Staging after a guidance stop needs a later model response, after the
@@ -58,11 +68,11 @@ The guidance rides the task's first Inbox mail in a realized request."
                                  workspace (niwa-workspace-inbox-route workspace connection ,thread)))
        ,@body)))
 
-(niwa-deftest niwa-tool-stage-reply/cleared-guidance-stops-staging-once
+(niwa-deftest niwa-tool-outbox/cleared-guidance-stops-staging-once
   (:doc "Review blocker #3: after the owner clears accepted guidance, a
 session that was given it must learn the old guidance no longer applies.  Its
-next StageReply stages nothing and says so, without repeating the old text.")
-  (niwa-inbox-test--with-workspace
+next Outbox stages nothing and says so, without repeating the old text.")
+  (niwa-outbox-test--with-package
     (niwa-stage-reply-test--with-delivered-guidance "ev-cleared" "th-cleared"
       (should (eq t (plist-get (niwa-stage-reply-test--call connection "ev-cleared" "First.") :staged)))
       (niwa-stage-reply-test--set-guidance workspace connection nil)
@@ -72,11 +82,11 @@ next StageReply stages nothing and says so, without repeating the old text.")
         (should-not (string-search "GUIDANCE-OLD" (plist-get net :message))))
       (should (= 1 (length (niwa-workspace-outbox-sends workspace)))))))
 
-(niwa-deftest niwa-tool-stage-reply/guidance-precedes-staging
+(niwa-deftest niwa-tool-outbox/guidance-precedes-staging
   (:doc "Configured guidance rides the first Inbox mail, so the responsible
-session's first StageReply stages.  After the owner changes the guidance, the
+session's first Outbox stages.  After the owner changes the guidance, the
 next call stages nothing.")
-  (niwa-inbox-test--with-workspace
+  (niwa-outbox-test--with-package
     (niwa-stage-reply-test--with-delivered-guidance "ev-guide" "th-guide"
       (should (eq t (plist-get (niwa-stage-reply-test--call connection "ev-guide" "First.") :staged)))
       (niwa-stage-reply-test--set-guidance workspace connection "GUIDANCE-TWO: never promise dates.")
@@ -85,10 +95,10 @@ next call stages nothing.")
         (should (string-search "Nothing was staged" (plist-get net :message))))
       (should (= 1 (length (niwa-workspace-outbox-sends workspace)))))))
 
-(niwa-deftest niwa-tool-stage-reply/no-guidance-changes-nothing
-  (:doc "Without guidance, mail announces nothing, and the first StageReply
+(niwa-deftest niwa-tool-outbox/no-guidance-changes-nothing
+  (:doc "Without guidance, mail announces nothing, and the first Outbox
 stops to say no guidance applies.")
-  (niwa-inbox-test--with-workspace
+  (niwa-outbox-test--with-package
     (niwa-workspace-inbox-submit
      workspace connection '(:event-id "ev-plain" :thread-id "th-plain" :facts (:author "alice" :body "Plain"))
      #'ignore)
@@ -108,8 +118,102 @@ stops to say no guidance applies.")
         (should (string-search "No public reply guidance" (plist-get net :message))))
       (should-not (niwa-workspace-outbox-sends workspace)))))
 
-(niwa-deftest niwa-tool-stage-reply/responsible-session-stages-and-delivers ()
+(defun niwa-outbox-test--call (success &rest args)
+  "Run Outbox with ARGS and check expected SUCCESS."
+  (let (outcome)
+    (niwa-pipeline-run-tool-outcome
+     (niwa-tool-ensure "Outbox") (lambda (value) (setq outcome value)) args)
+    (niwa-test--await 5 "Outbox did not settle" outcome)
+    (ert-info ((format "%S: %S" args outcome))
+      (should (eq success (eq 'success (plist-get outcome :status))))
+      (if success (json-parse-string (plist-get outcome :result) :object-type 'plist)
+        (plist-get outcome :result)))))
+
+(niwa-deftest niwa-tool-outbox/installed-reply ()
+  (niwa-outbox-test--with-package
+    (niwa-stage-reply-test--with-delivered-guidance "ev-local" "thread"
+      (should (member "Outbox" (mapcar #'gptel-tool-name gptel-tools)))
+      (dolist (retired '("StageReply" "StagePullRequest"))
+        (should-not (niwa-tool-ensure retired)))
+      (let* ((args (list :operation "reply" :connection connection :event_ref "ev-local" :text "Exact."))
+             (private (apply #'niwa-outbox-test--call t :keep_as_draft t args))
+             (staged (apply #'niwa-outbox-test--call t args)))
+        (should (equal "draft-only" (plist-get private :status)))
+        (should (equal "staged" (plist-get staged :status)))
+        (should-not (niwa-workspace-outbox-adapter workspace connection))
+        (let ((adapter (niwa-recording-test--start workspace connection)))
+          (niwa-test--await 5 "Queued reply not delivered" (niwa-recording-test--posts adapter))
+          (pcase-let ((`(,post) (niwa-recording-test--posts adapter)))
+            (should (equal "Exact." (plist-get post :text)))
+            (should (equal (plist-get staged :send_id) (plist-get post :send_id)))))))))
+
+(niwa-deftest niwa-tool-outbox/interrupted-after-post (:quiet t)
+  (niwa-outbox-test--with-package
+    (niwa-stage-reply-test--with-delivered-guidance "ev-lost" "crash-unconfirmed"
+      (let* ((adapter (niwa-recording-test--start workspace connection))
+             (reply (niwa-outbox-test--call t :operation "reply" :connection connection
+                                            :event_ref "ev-lost" :text "Once"))
+             (id (plist-get reply :send_id)))
+        (niwa-test--await 10 "Missing status check after interruption"
+          (and (seq-find (lambda (row) (equal "status" (plist-get row :type)))
+                         (niwa-recording-test--input adapter))
+               (eq 'unknown (plist-get (niwa-workspace-outbox-find-send workspace id) :status))))
+        (niwa-recording-test--stop adapter)
+        (setq adapter (niwa-recording-test--start workspace connection))
+        (niwa-workspace-outbox-replay workspace adapter connection)
+        (let ((saved (niwa-workspace-outbox-find-send workspace id)))
+          (should (eq 'unknown (plist-get saved :status)))
+          (should-not (plist-get saved :chat-receipt)))
+        (should (equal (list id) (mapcar (lambda (post) (plist-get post :send_id))
+                                         (niwa-recording-test--posts adapter))))
+        (should (= 1 (cl-count "send" (niwa-recording-test--input adapter)
+                               :key (lambda (row) (plist-get row :type)) :test #'equal)))))))
+
+(niwa-deftest niwa-tool-outbox/current-connector-limits (:quiet t)
   (niwa-inbox-test--with-workspace
+    (let* ((package (file-name-concat (niwa-workspace-root workspace) "fixture"))
+           (manifest (file-name-concat package "niwa-connector.json")))
+      (copy-directory niwa-recording-test--root package)
+      (let ((data (with-temp-buffer (insert-file-contents manifest) (json-parse-buffer))))
+        (remhash "outbox_actions" data)
+        (with-temp-file manifest (insert (json-serialize data))))
+      (niwa-connector-install package)
+      (niwa-workspace-inbox-commit-settings workspace connection (plist-put settings :source '("recording")))
+      (niwa-stage-reply-test--with-delivered-guidance "ev-limit" "thread"
+        (let* ((args (list :operation "reply" :connection connection :event_ref "ev-limit" :text "long"))
+               (refusal (apply #'niwa-outbox-test--call nil args)) id)
+          (should (string-search "owner" refusal))
+          (should (string-search "M-x niwa-connector-update" refusal))
+          (should-not (niwa-workspace-outbox-sends workspace))
+          (copy-file (file-name-concat niwa-recording-test--root "niwa-connector.json") manifest t)
+          (niwa-connector-update "recording")
+          (setq id (plist-get (apply #'niwa-outbox-test--call t args) :send_id))
+          (with-temp-file manifest
+            (insert-file-contents manifest)
+            (search-forward "\"reply\": true")
+            (replace-match "\"reply\": 3"))
+          (niwa-connector-update "recording")
+          (should (string-search "at most 3 characters" (apply #'niwa-outbox-test--call nil args)))
+          (let ((guess (niwa-outbox-test--call nil :operation "reply" :connection connection
+                                               :event_ref "guessed" :text "long")))
+            (should (string-search "no inbox event" guess))
+            (should-not (string-search "3 characters" guess)))
+          (niwa-outbox-test--call nil :operation "reply" :connection connection :event_ref "ev-limit"
+                                  :text "ok" :title "not a publication")
+          (let ((adapter (niwa-connector-start workspace connection
+                                               (niwa-connector-read-package
+                                                (file-name-concat niwa-user-dir "connectors" "recording"))
+                                               (make-hash-table :test #'equal))))
+            (niwa-test--await 5 "Sender never started" (niwa-workspace-adapter-available-p adapter))
+            (should (eq 'draft-only-narrowed (plist-get (niwa-workspace-outbox-find-send workspace id) :status)))
+            (should-not (niwa-recording-test--posts adapter))
+            (should (= 1 (length (niwa-workspace-outbox-sends workspace))))
+            (niwa-outbox-test--call t :operation "reply" :connection connection :event_ref "ev-limit" :text "ok")
+            (niwa-test--await 5 "Short reply never arrived" (niwa-recording-test--posts adapter))
+            (should (equal '("ok") (mapcar (lambda (r) (plist-get r :text)) (niwa-recording-test--posts adapter))))))))))
+
+(niwa-deftest niwa-tool-outbox/responsible-session-stages-and-delivers ()
+  (niwa-outbox-test--with-package
     (niwa-stage-reply-test--set-guidance workspace connection "GUIDANCE-DELIVERY: be brief.")
     (niwa-recording-test--offer
      (niwa-recording-test--start workspace connection)
@@ -123,18 +227,18 @@ stops to say no guidance applies.")
            result)
       (should buffer)
       (with-current-buffer buffer
-        (niwa-tool-stage-reply--handle
+        (niwa-tool-outbox--handle
          (lambda (r) (setq result r))
-         (list :connection connection :event_ref "ev-reply" :text "Working on it now.")))
+         (list :operation "reply" :connection connection :event_ref "ev-reply" :text "Working on it now.")))
       (should result)
       (let ((payload (plist-get result :result)))
         (should (string-match-p "\"staged\":true" payload))
         (let ((id (plist-get (json-parse-string payload :object-type 'plist) :send_id)))
-          (niwa-test--await 5 "StageReply did not settle on the connector"
+          (niwa-test--await 5 "Outbox did not settle on the connector"
             (eq 'sent (plist-get (niwa-workspace-outbox-find-send workspace id) :status))))))))
 
-(niwa-deftest niwa-tool-stage-reply/other-session-is-refused ()
-  (niwa-inbox-test--with-workspace
+(niwa-deftest niwa-tool-outbox/other-session-is-refused ()
+  (niwa-outbox-test--with-package
     (niwa-workspace-inbox-submit
      workspace connection
      '(:event-id "ev-other" :thread-id "th-other" :facts (:author "alice"))
@@ -144,23 +248,23 @@ stops to say no guidance applies.")
     ;; the event routed to.
     (with-current-buffer (niwa-coordination-chat workspace)
       (should-error
-       (niwa-tool-stage-reply--handle
-        #'ignore (list :connection connection :event_ref "ev-other" :text "Not mine to answer."))
+       (niwa-tool-outbox--handle
+        #'ignore (list :operation "reply" :connection connection :event_ref "ev-other" :text "Not mine to answer."))
        :type 'user-error))))
 
-(niwa-deftest niwa-tool-stage-reply/ordinary-chat-never-sees-it ()
-  (niwa-inbox-test--with-workspace
+(niwa-deftest niwa-tool-outbox/ordinary-chat-never-sees-it ()
+  (niwa-outbox-test--with-package
     ;; The owner chat is an ordinary niwa-implement session with no Inbox
     ;; dispatch of its own: it must neither actively nor discoverably see
-    ;; StageReply, which would otherwise always fail there anyway.
+    ;; Outbox, which would otherwise always fail there anyway.
     (with-current-buffer (niwa-coordination-chat workspace)
-      (should-not (cl-some (lambda (tool) (equal "StageReply" (gptel-tool-name tool)))
+      (should-not (cl-some (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
                            gptel-tools))
-      (should-not (cl-find '("niwa" "StageReply") (niwa-session-tool-catalog niwa--session)
+      (should-not (cl-find '("niwa" "Outbox") (niwa-session-tool-catalog niwa--session)
                           :key #'car :test #'equal)))))
 
-(niwa-deftest niwa-tool-stage-reply/threadless-input-has-no-destination ()
-  (niwa-inbox-test--with-workspace
+(niwa-deftest niwa-tool-outbox/threadless-input-has-no-destination ()
+  (niwa-outbox-test--with-package
     (let ((adapter (niwa-recording-test--start workspace connection)))
       (niwa-recording-test--offer
        adapter '(:event-id "ev-one-way" :facts (:author "alice" :body "One-way fixture")))
@@ -170,13 +274,13 @@ stops to say no guidance applies.")
                            (plist-get (read (car payloads)) :tools))))
         (should (member "Read" names))
         (should (member "Delegate" names))
-        (should-not (member "StageReply" names)))
+        (should-not (member "Outbox" names)))
       (let* ((receipt (niwa-workspace-inbox-find-receipt workspace connection "ev-one-way"))
              (buffer (cadr (niwa-workspace-inbox-session-status
                             workspace (plist-get receipt :recipient)))))
         (with-current-buffer buffer
-          (let ((refusal (should-error (niwa-tool-stage-reply--handle
-                                        #'ignore (list :connection connection :event_ref "ev-one-way" :text "No target"))
+          (let ((refusal (should-error (niwa-tool-outbox--handle
+                                        #'ignore (list :operation "reply" :connection connection :event_ref "ev-one-way" :text "No target"))
                                        :type 'user-error)))
             (should (string-search "no reply destination" (error-message-string refusal))))))
       (should-not (niwa-workspace-outbox-sends workspace))
@@ -184,14 +288,14 @@ stops to say no guidance applies.")
 
 ;;; Rebind authority: a retained-root reuse never lets a new rule answer an old event
 
-(niwa-deftest niwa-tool-stage-reply/old-event-ref-refused-after-release-and-rematch
+(niwa-deftest niwa-tool-outbox/old-event-ref-refused-after-release-and-rematch
   (:doc "A thread released and rematched back into its own still-live root
 under a fresh epoch must not let the model answer the OLD event
 through that new authority: only the event's own admission epoch,
 not merely being \"the responsible session\" (identical either way, since
 the very same root was reused), decides this.  The new event's own ref
 still reaches the same recording receiver normally.")
-  (niwa-inbox-test--with-workspace
+  (niwa-outbox-test--with-package
     (niwa-recording-test--start workspace connection)
     ;; Configured guidance rides the root's first Inbox mail.
     (niwa-stage-reply-test--set-guidance workspace connection "GUIDANCE-REBIND: be brief.")
@@ -216,46 +320,50 @@ still reaches the same recording receiver normally.")
       (should (equal original (niwa-workspace-inbox-route workspace connection "th-rebind")))
       (with-current-buffer buffer
         (should-error
-         (niwa-tool-stage-reply--handle
-          #'ignore (list :connection connection :event_ref "ev-old" :text "Answering the old one."))
+         (niwa-tool-outbox--handle
+          #'ignore (list :operation "reply" :connection connection :event_ref "ev-old" :text "Answering the old one."))
          :type 'user-error)
         (let (result)
-          (niwa-tool-stage-reply--handle
+          (niwa-tool-outbox--handle
            (lambda (r) (setq result r))
-           (list :connection connection :event_ref "ev-new" :text "Answering the new one."))
+           (list :operation "reply" :connection connection :event_ref "ev-new" :text "Answering the new one."))
           (should result)
           (should (string-match-p "\"staged\":true" (plist-get result :result))))))))
 
-(niwa-deftest niwa-tool-stage-reply/missing-event-epoch-is-refused
+(niwa-deftest niwa-tool-outbox/missing-event-epoch-is-refused
   (:doc "Negative control: an event with no stamped admission epoch at
 all is refused exactly like a mismatched one, never treated as implicitly
 current.")
-  (niwa-inbox-test--with-workspace
-    (niwa-workspace-inbox-submit
-     workspace connection
-     '(:event-id "ev-nogen" :thread-id "th-nogen" :facts (:author "alice"))
-     #'ignore)
-    (niwa-stage-reply-test--await-claim workspace connection "ev-nogen")
-    (let* ((task-id (niwa-workspace-inbox-route workspace connection "th-nogen"))
-           (buffer (cadr (niwa-workspace-inbox-session-status workspace task-id))))
-      (let ((thread (niwa-workspace-inbox-thread-record workspace connection "th-nogen")))
-        (niwa-workspace-inbox--tx
-         workspace connection "th-nogen" (plist-get thread :rev)
-         (lambda (record)
-           (setf (plist-get (car (plist-get record :events)) :epoch) nil)
-           record)))
-      (with-current-buffer buffer
-        (should-error
-         (niwa-tool-stage-reply--handle
-          #'ignore (list :connection connection :event_ref "ev-nogen" :text "Should be refused."))
-         :type 'user-error)))))
+  (niwa-outbox-test--with-package
+    (let ((niwa-coordination-test--answers '("Received.")) acknowledged)
+      (niwa-stage-reply-test--set-guidance workspace connection "Be brief.")
+      (niwa-workspace-inbox-submit
+       workspace connection '(:event-id "ev-nogen" :thread-id "th-nogen" :facts (:author "alice"))
+       (lambda (ok) (setq acknowledged ok)))
+      (niwa-test--await 5 "Inbox did not acknowledge the event" acknowledged)
+      (let* ((task-id (niwa-workspace-inbox-route workspace connection "th-nogen"))
+             (buffer (niwa-coordination--live-buffer task-id)))
+        (niwa-test--await 5 "Inbox turn did not finish" (and payloads (not (niwa-turn-busy-p buffer))))
+        (let* ((thread (niwa-workspace-inbox-thread-record workspace connection "th-nogen"))
+               (event (car (plist-get thread :events))))
+          (should (= (plist-get event :epoch) (niwa-workspace-inbox-binding-epoch workspace connection "th-nogen")))
+          (let ((changed (niwa-workspace-inbox--change-event
+                          workspace thread (plist-put (copy-sequence event) :epoch nil))))
+            (should changed)
+            (unwind-protect
+                (with-current-buffer buffer
+                  (should (string-search "admission has been superseded"
+                                         (niwa-outbox-test--call nil :operation "reply" :connection connection
+                                                                 :event_ref "ev-nogen" :text "Refuse this."))))
+              (should (niwa-workspace-inbox--change-event workspace changed event))))
+          (should-not (niwa-workspace-outbox-sends workspace)))))))
 
-(niwa-deftest niwa-tool-stage-reply/same-event-in-two-connections (:quiet t)
-  (niwa-inbox-test--with-workspace
+(niwa-deftest niwa-tool-outbox/same-event-in-two-connections (:quiet t)
+  (niwa-outbox-test--with-package
     (let ((other "other-forge") (event "provider-local-id"))
       (setq niwa-coordination-test--answers '("First received." "Second received."))
       (niwa-workspace-inbox-write-settings
-       workspace other '(:source ("other-forge") :inbox (:start_rules ((:name "alice" :when (:author "alice"))))))
+       workspace other '(:source ("recording") :inbox (:start_rules ((:name "alice" :when (:author "alice"))))))
       (niwa-stage-reply-test--set-guidance workspace connection "First forge guidance.")
       (niwa-stage-reply-test--set-guidance workspace other "Second forge guidance.")
       (niwa-workspace-inbox-submit
@@ -272,9 +380,9 @@ current.")
         (with-current-buffer buffer
           (dolist (name (list connection other))
             (let (result)
-              (niwa-tool-stage-reply--handle
+              (niwa-tool-outbox--handle
                (lambda (r) (setq result r))
-               (list :connection name :event_ref event :text name :keep_as_draft t))
+               (list :operation "reply" :connection name :event_ref event :text name :keep_as_draft t))
               (should (eq t (plist-get (json-parse-string (plist-get result :result) :object-type 'plist)
                                        :staged))))))
         (let ((destinations (mapcar (lambda (draft) (cons (plist-get draft :connection)
@@ -287,5 +395,5 @@ current.")
           (let ((reference (format "[connection: %s; event_ref: %s]" name event)))
             (should (and (cl-some (lambda (payload) (string-search reference payload)) payloads) t))))))))
 
-(provide 'test-niwa-tool-stage-reply)
-;;; test-niwa-tool-stage-reply.el ends here
+(provide 'test-niwa-tool-outbox)
+;;; test-niwa-tool-outbox.el ends here

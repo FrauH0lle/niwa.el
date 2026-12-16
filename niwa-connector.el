@@ -17,7 +17,7 @@
 
 (cl-defstruct niwa-connector-package
   "Validated connector package manifest."
-  name version root command settings provides notice-watch inbox-actions manifest-hash)
+  name version root command settings provides notice-watch inbox-actions outbox-actions manifest-hash)
 
 (cl-defstruct niwa-connector--instance
   "Running or restarting connector for one workspace connection."
@@ -57,6 +57,19 @@
       (map-pairs actions))
      (t (error "Invalid connector inbox_actions")))))
 
+(defun niwa-connector--outbox-contract (manifest provides)
+  "Validate MANIFEST's operation limits against PROVIDES."
+  (let ((actions (gethash "outbox_actions" manifest :absent)))
+    (cond
+     ((eq actions :absent) nil)
+     ((and (member "outbox" provides) (hash-table-p actions)
+           (cl-loop for key being the hash-keys of actions using (hash-values value)
+                    always (pcase key
+                             ("reply" (or (eq value t) (and (integerp value) (> value 0))))
+                             ("pull_request" (member value '("create" "create_and_update"))))))
+      (map-pairs actions))
+     (t (error "Invalid connector outbox_actions")))))
+
 (defun niwa-connector-read-package (root)
   "Read and validate the connector manifest at ROOT, without executing it."
   (let* ((root (file-name-as-directory (expand-file-name root)))
@@ -89,6 +102,7 @@
     (make-niwa-connector-package :name name :version version :root root :command command
                                  :settings settings :provides provides :notice-watch watch
                                  :inbox-actions (niwa-connector--thread-contract manifest provides)
+                                 :outbox-actions (niwa-connector--outbox-contract manifest provides)
                                  :manifest-hash (secure-hash 'sha256 bytes))))
 
 (defun niwa-connector--installed-root (name)
@@ -263,14 +277,37 @@ With REGISTRATION, instead serialize first reference creation and removal."
               ((equal name (niwa-connector-package-name package))))
     package))
 
-(defun niwa-connector-inbox-actions (workspace connection)
-  "Return local thread limits for WORKSPACE's CONNECTION without starting it."
+(defun niwa-connector--connection-package (workspace connection)
+  "Resolve WORKSPACE's configured CONNECTION package without starting it."
   (when-let* ((settings (niwa-workspace-inbox-connection-settings workspace connection))
               ((not (plist-get settings :removed)))
-              (name (car (plist-get settings :source)))
-              (package (niwa-connector-local-package
-                        name (gethash (niwa-connector--key workspace connection) niwa-connector--instances))))
+              (name (car (plist-get settings :source))))
+    (niwa-connector-local-package name (gethash (niwa-connector--key workspace connection) niwa-connector--instances))))
+
+(defun niwa-connector-inbox-actions (workspace connection)
+  "Return local thread limits for WORKSPACE's CONNECTION without starting it."
+  (when-let* ((package (niwa-connector--connection-package workspace connection)))
     (niwa-connector-package-inbox-actions package)))
+
+(defun niwa-connector-check-outbox (workspace connection operation value)
+  "Check authorized OPERATION and VALUE on WORKSPACE's CONNECTION locally."
+  (let* ((package (niwa-connector--connection-package workspace connection))
+         (reason (niwa-connector--outbox-refusal package operation value)))
+    (when reason (user-error "Outbox: %s" reason))))
+
+(defun niwa-connector--outbox-refusal (package operation value)
+  "Return a reason if PACKAGE disallows OPERATION on text or publication VALUE."
+  (let ((limit (and package (cdr (assoc operation (niwa-connector-package-outbox-actions package))))))
+    (cond
+     ((and limit (equal operation "reply") (stringp value))
+      (when (and (integerp limit) (> (length value) limit))
+        (format "Shorten the reply to at most %d characters" limit)))
+     ((and limit (equal operation "pull_request") (or (not value) (equal limit "create_and_update"))) nil)
+     (t "operation or input unsupported. Ask the owner to check whether the installed connector supports this operation and update it if needed (M-x niwa-connector-update)"))))
+
+(cl-defmethod niwa-workspace-adapter-supports-p ((adapter niwa-connector--instance) operation value)
+  "Recheck OPERATION and VALUE against ADAPTER's running package."
+  (not (niwa-connector--outbox-refusal (niwa-connector--instance-package adapter) operation value)))
 
 (defun niwa-connector--log (instance format-string &rest args)
   "Append FORMAT-STRING with ARGS to INSTANCE's stderr log."

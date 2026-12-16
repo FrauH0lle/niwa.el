@@ -4,5 +4,6 @@
   "protocol": 1,
   "command": ["python3", "main.py"],
   "settings": "settings.json",
-  "provides": ["outbox"]
+  "provides": ["outbox"],
+  "outbox_actions": {"pull_request": "create_and_update"}
 }

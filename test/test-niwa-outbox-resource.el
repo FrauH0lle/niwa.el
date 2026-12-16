@@ -181,7 +181,7 @@
           (should-not (string-search link (niwa-outbox-resource-test--call t "Glob" :pattern "*" :path root)))
           (niwa-outbox-resource-test--call nil "Grep" :pattern "Never-copy" :path link)
           (should-not (string-search link (niwa-outbox-resource-test--call t "Grep" :pattern "Never-copy" :path root))))
-        (niwa-workspace-outbox-approve workspace id)
+        (niwa-workspace-outbox-approve workspace id (niwa-workspace-outbox-review-hash draft))
         (with-current-buffer writer
           (should (string-search "approved" (niwa-outbox-resource-test--read link))))
         (with-current-buffer chat (niwa-outbox-resource-test--call nil "Read" :file_path link))

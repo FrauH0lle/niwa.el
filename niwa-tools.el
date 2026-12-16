@@ -45,8 +45,7 @@
 (require 'niwa-tool-usage)
 (require 'niwa-tool-web-registration)
 
-(require 'niwa-tool-stage-reply)
-(require 'niwa-tool-stage-pr)
+(require 'niwa-tool-outbox)
 (require 'xml)
 
 ;; `cl-extra'
@@ -133,8 +132,7 @@
   (niwa-tool-usage--register)
   (niwa-tool-ensure "Inbox")
   (niwa-tool-ensure "InboxLookup")
-  (niwa-tool-stage-reply--register)
-  (niwa-tool-stage-pr--register))
+  (niwa-tool-outbox--register))
 
 (defun niwa-tools-active-count (&optional buffer)
   "Return the number of active gptel tools in BUFFER."

@@ -6,7 +6,7 @@
 ;;; Code:
 
 (require 'niwa-publication-review)
-(require 'niwa-tool-stage-pr)
+(require 'niwa-tool-outbox)
 (require 'niwa-workspace-inbox-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-workspace-inbox-test-support"))
@@ -101,10 +101,13 @@
                       (should (search-forward "[Reject]" nil t))))
                 (when (get-buffer buffer) (kill-buffer buffer))))))))))
 
-(niwa-deftest niwa-tool-stage-pr/stages-without-publishing
+(niwa-deftest niwa-tool-outbox/stages-without-publishing
   (:quiet t)
   (niwa-inbox-test--with-workspace
     (niwa-pub-test--with-checkout dir
+      (niwa-connector-install (file-name-concat (file-name-directory niwa-recording-test--root)
+                                                "publication-connector"))
+      (niwa-workspace-inbox-commit-settings workspace connection '(:source ("publication")))
       (let ((adapter (make-niwa-pub-test-adapter :workspace workspace :mode 'sent)) result)
         (niwa-workspace-inbox--bind workspace connection "issue:1" "sess-1")
         (niwa-workspace-outbox-register-adapter workspace connection adapter)
@@ -112,9 +115,9 @@
           (setq-local default-directory (file-name-as-directory dir))
           (setq-local niwa--session (niwa-session--create :workspace workspace :session-id "sess-1"
                                                    :working-directory (file-name-as-directory dir)))
-          (niwa-tool-stage-pr--handle
+          (niwa-tool-outbox--handle
            (lambda (r) (setq result r))
-           (list :connection connection :thread_id "issue:1" :branch "niwa/feature"
+           (list :operation "pull_request" :connection connection :thread_id "issue:1" :branch "niwa/feature"
                  :title "Add version" :body "b" :tests "ok")))
         (let ((parsed (json-parse-string (plist-get result :result) :object-type 'plist)))
           (should (eq t (plist-get parsed :staged)))

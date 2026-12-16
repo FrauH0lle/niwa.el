@@ -61,7 +61,8 @@ def main():
             emit("fetch_result", **pending)
         elif kind in ("send", "status"):
             send_id = message["send_id"]
-            if send_id in posts(receiver):
+            prior = posts(receiver).get(send_id)
+            if prior and prior["thread_id"] != "crash-unconfirmed":
                 emit("send_result", send_id=send_id, state="sent", remote_id=send_id)
             elif kind == "status":
                 emit("send_result", send_id=send_id, state="unknown")
@@ -75,7 +76,7 @@ def main():
                          error="Thread is locked" if thread == "refuse" else None)
                     continue
                 record(receiver, message)
-                if thread == "crash-after":
+                if thread in ("crash-after", "crash-unconfirmed"):
                     return
                 emit("send_result", send_id=send_id, state="sent", remote_id=send_id)
 

@@ -284,7 +284,7 @@ session** in **Inbox threads**, or use the `Inbox subscribe` action from
 the session itself with the exact `connection` and `thread_id`. The session
 receives new admitted events as read-only context, not assignments. It can
 send a private finding with `SendMessage` to the responsible `session:` address
-in the mail, but cannot use `StageReply` for that event. `Inbox unsubscribe`
+in the mail, but cannot stage a reply to that event. `Inbox unsubscribe`
 stops delivery to the calling session. Releasing the
 binding ends its subscriptions; a later binding starts with none.
 The Router can also settle an offer with `Inbox subscribe`. It subscribes
@@ -315,9 +315,15 @@ acknowledging a pending copy.
 - The reply ceiling starts at **Draft only**. **Reviewed** requires approval
   of the exact text and thread. **Allow** is a standing grant to send staged
   replies to their bound thread. A tool result or internal report does not
-  authorize a post. StageReply takes the connection and event ID shown in
-  Inbox mail. The forge controls who can see that thread. A task may use
-  StageReply's `keep_as_draft` to keep its text private even under **Allow**.
+  authorize a post. The responsible session calls `Outbox` with `operation:
+  "reply"`, `connection` and `event_ref` from Inbox mail, and the exact `text`.
+  Use `keep_as_draft: true` to keep it private even under **Allow**. The forge
+  controls who can see a posted reply.
+- Niwa checks the reviewed send ID, connection, thread, event and text when
+  recording approval and before sending, including after restart. An approved
+  reply with changed or missing proof returns to draft with the same ID and
+  body. Review it again explicitly. No migration infers approval. This does
+  not reset a send that might already have reached its destination.
 - In the browser, a draft reply appears in the workspace page beside draft
   pull requests. The host owner sees the exact text, the connection and
   thread it goes to, and a warning that it will be public. Approving posts
@@ -343,7 +349,7 @@ acknowledging a pending copy.
   is owner text for every session that stages replies on the connection, such
   as tone, signature, or topics to avoid. It reaches the responsible session
   with its Inbox mail. If the transcript shows that the model has not yet
-  received the current guidance, StageReply stages nothing and supplies the
+  received the current guidance, Outbox stages no reply and supplies the
   current text or a withdrawal notice as context for the next model response.
   Calls from the same model response all remain blocked. The owner's own edit
   in the Emacs form or browser settings applies directly. A chat
@@ -360,8 +366,10 @@ acknowledging a pending copy.
 
 A connection whose connector announces `can_publish`, `publish_repository`
 and `publish_base` can open one kind of outward change: a **draft** pull
-request. The responsible session calls `StagePullRequest` with a `niwa/…`
-branch checked out in its own checkout, a title, a body and its test report.
+request. The responsible session calls `Outbox` with `operation: "pull_request"`,
+`connection`, `thread_id`, the `niwa/…` branch checked out in its own checkout
+(`branch`), `title`, `body` and its test report (`tests`). For an update, pass
+the earlier `publication_id` as `update_of` instead of `branch`.
 Niwa itself reads the checkout (never through a shell): it resolves the base
 and head commits, requires no tracked changes, computes the diff and writes an
 immutable `git bundle`. The destination comes from the connector, never the
@@ -436,6 +444,16 @@ current offer. Unknown actions and invalid limits invalidate the manifest.
 Niwa checks the running package or, when stopped, the locally installed
 package. A missing or invalid package offers no actions. This contract grants
 no authority and adds no wire requests.
+
+An Outbox package declares its supported inputs in `outbox_actions`, for example
+`{"reply": 4000}` or `{"reply": true, "pull_request": "create_and_update"}`.
+`reply` accepts a positive character limit or `true` for no package limit.
+`pull_request` accepts `"create"` or `"create_and_update"`. Omitted actions
+are unavailable. Refresh installed packages with the new manifest before use.
+Niwa checks the running package (installed copy if stopped) at staging and
+the sender again before delivery. This can only narrow policy, never grant it.
+Replace `StageReply` and `StagePullRequest` calls with the respective `Outbox`
+operations above. Saved calls keep their original names and are not replayed.
 
 Run the command in the package directory. Exchange one JSON object per line
 on standard input/output; log diagnostics to stderr. Do not write credential

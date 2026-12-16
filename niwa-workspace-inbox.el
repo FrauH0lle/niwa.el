@@ -21,7 +21,7 @@
 (require 'niwa-coordination)
 (require 'niwa-utilities)
 (require 'niwa-workspace-writer)
-(autoload 'niwa-tool-stage-reply-add-guidance "niwa-tool-stage-reply")
+(autoload 'niwa-tool-outbox-add-guidance "niwa-tool-outbox")
 
 ;; `niwa-pending-inputs'
 (declare-function niwa-pending-inputs-offer-root-event "niwa-pending-inputs"
@@ -1151,8 +1151,7 @@ apart use `niwa-workspace-inbox-session-status' directly."
               ((buffer-live-p buffer)))
     (with-current-buffer buffer
       (niwa-preset-add-session-tool "InboxLookup")
-      (niwa-preset-add-session-tool "StageReply")
-      (niwa-preset-add-session-tool "StagePullRequest"))))
+      (niwa-preset-add-session-tool "Outbox"))))
 
 (defun niwa-workspace-inbox--mail-id (connection event-id epoch &optional revision)
   "Return the mailbox identity of CONNECTION's EVENT-ID at EPOCH and REVISION."
@@ -1326,7 +1325,7 @@ engine sees the payload.  Observer copies retain delivery at least once."
      ((and (eq state 'deliver)
            (niwa-workspace-inbox--change-event workspace thread (plist-put (copy-sequence event) :phase 'claimed)))
       (when (stringp (plist-get thread :thread-id))
-        (niwa-tool-stage-reply-add-guidance message connection settings))
+        (niwa-tool-outbox-add-guidance message connection settings))
       (run-at-time 0 nil #'niwa-workspace-inbox-reconcile workspace connection (plist-get thread :thread-id))
       nil)
      (t
@@ -1396,7 +1395,7 @@ arbitrary event plist.  This rendered text is the only copy of FACTS this
 module keeps in the recipient's mailbox -- never a second event-body store.
 Unrecognized keys in FACTS are not rendered; this produces a prompt, not a
 transport for arbitrary structured data.  Show the connection and provider
-event ID for StageReply, or label it as source context for an OBSERVER."
+event ID for Outbox, or label it as source context for an OBSERVER."
   (let* ((author (or (plist-get facts :author_login) (plist-get facts :author)))
          (body (or (plist-get facts :body) ""))
          (text (format "[%s] %s" (if observer (format "source event: %s" event-id)
@@ -1426,9 +1425,9 @@ THREAD supplies its key; OBSERVER means read-only context."
            :payload (concat (when observer
                               (concat (format "Read-only Inbox context for %s / %s (not an assignment).\n" connection key)
                                       (if-let* ((responsible (plist-get event :recipient)))
-                                          (format "Responsible session: session:%s. Send private findings there with SendMessage; do not StageReply for this event.\n\n"
+                                          (format "Responsible session: session:%s. Send private findings there with SendMessage; do not use Outbox for this event.\n\n"
                                                   responsible)
-                                        "No task is responsible for this thread; do not StageReply for this event.\n\n")))
+                                        "No task is responsible for this thread; do not use Outbox for this event.\n\n")))
                             (niwa-workspace-inbox--render-payload connection id facts observer)))
      (lambda (ok _error)
        (when ok (niwa-workspace-inbox-reconcile workspace connection key))))))

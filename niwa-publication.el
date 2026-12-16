@@ -12,7 +12,7 @@
 ;; (:standing allow), not a person), and publishing rechecks that the setting
 ;; still says `allow'.
 ;;
-;;  stage    The responsible session's `StagePullRequest' call.  Host code
+;;  stage    The responsible session's `Outbox' call.  Host code
 ;;           derives destination, base and head commits, diff and an immutable
 ;;           bundle from the checkout (`niwa-publication-git').  The model
 ;;           supplies only branch, title, body and a test report.
@@ -303,7 +303,8 @@ pending for the owner.  It goes through `niwa-publication-approve' and
     (cond
      ((> (- (float-time) (or (plist-get record :approved-at) 0)) niwa-publication-approval-max-age)
       'expired)
-     ((> (niwa-workspace-inbox-grant-epoch workspace connection) (or (plist-get record :grant-epoch) 0))
+     ((or (not (niwa-workspace-adapter-supports-p adapter "pull_request" (plist-get record :update-of)))
+          (> (niwa-workspace-inbox-grant-epoch workspace connection) (or (plist-get record :grant-epoch) 0)))
       'narrowed)
      ((not (and (equal (plist-get binding :session) (plist-get record :session-id))
                 (eql (plist-get binding :epoch) (plist-get record :thread-epoch))))

@@ -212,7 +212,7 @@ Use THREAD if supplied, else the fixture's default thread."
            (buffer (niwa-coordination--live-buffer (plist-get receipt :recipient)))
            (patch (file-name-concat (niwa-workspace-root workspace) "patched.txt"))
            baseline)
-      ;; Keep the bound session (and its StageReply capability) constant.
+      ;; Keep the bound session (and its Outbox capability) constant.
       (niwa-admission-test--wait-turn buffer "Bind the fixture." #'prompts)
       (let ((room (niwa-admission-test--room buffer)))
         (dolist (origin '(owner teammate inbox))
@@ -708,15 +708,17 @@ Use THREAD if supplied, else the fixture's default thread."
       (let* ((receipt (niwa-admission-test--submit workspace connection "reply-event" "alice" "Reply here." 'claimed))
              (writer (niwa-coordination--live-buffer (plist-get receipt :recipient)))
              (private "EXACT-PUBLIC-TEXT")
-             (id (plist-get (niwa-workspace-outbox-stage
-                             workspace connection "reply-event" private (plist-get receipt :recipient) "thread") :id))
+             (reply (niwa-workspace-outbox-stage
+                     workspace connection "reply-event" private (plist-get receipt :recipient) "thread"))
+             (id (plist-get reply :id))
              (mail-id (concat "outbox-receipt:" id))
              before)
         (niwa-admission-test--wait-turn writer "Reply here." #'prompts)
         (should-not (niwa-recording-test--posts adapter))
         (when chat (should-not (niwa-turn-busy-p chat)))
         (setq before (length (prompts)))
-        (when wait-for-chat (niwa-workspace-outbox-approve workspace id))
+        (when wait-for-chat
+          (niwa-workspace-outbox-approve workspace id (niwa-workspace-outbox-review-hash reply)))
         (if wait-for-chat
             (niwa-workspace-outbox-deliver workspace id adapter)
           (niwa-admission-test--browser-outbox-receipt
@@ -879,14 +881,13 @@ Use THREAD if supplied, else the fixture's default thread."
                              connection 'reviewed '((:name "alice" :when (:author "alice")))))
       (let* ((receipt (niwa-admission-test--submit workspace connection "reply-event" "alice" "Reply here." 'claimed))
              (writer (niwa-coordination--live-buffer (plist-get receipt :recipient)))
-             (id (plist-get (niwa-workspace-outbox-stage
-                             workspace connection "reply-event" "REOPEN-PUBLIC-TEXT"
-                             (plist-get receipt :recipient) "thread")
-                            :id))
+             (reply (niwa-workspace-outbox-stage
+                     workspace connection "reply-event" "REOPEN-PUBLIC-TEXT" (plist-get receipt :recipient) "thread"))
+             (id (plist-get reply :id))
              (mail-id (concat "outbox-receipt:" id))
              chat)
         (niwa-admission-test--wait-turn writer "Reply here." #'prompts)
-        (niwa-workspace-outbox-approve workspace id)
+        (niwa-workspace-outbox-approve workspace id (niwa-workspace-outbox-review-hash reply))
         (niwa-workspace-outbox-deliver workspace id adapter)
         (niwa-test--await 5 "Receipt was not recorded for the sent reply"
           (eq 'pending (plist-get (niwa-workspace-outbox-find-send workspace id) :chat-receipt)))
@@ -1277,12 +1278,12 @@ observer stays subscribed and still reads the lead."
   (niwa-admission-test--inbox-lead-resubscribe 'acp))
 
 (defun niwa-admission-test--retried-stage (results outcome &optional stop)
-  "Check RESULTS hold a guidance stop, then a StageReply OUTCOME.
-The first StageReply stops because the session lacks the current guidance
+  "Check RESULTS hold a guidance stop, then a Outbox OUTCOME.
+The first Outbox stops because the session lacks the current guidance
 state; it says STOP, by default that no guidance is set.  Only the next model
 response, after that context is delivered, stages."
   (let ((outcomes (cl-loop for (name . result) in (reverse results)
-                           when (equal name "StageReply") collect (format "%s" result))))
+                           when (equal name "Outbox") collect (format "%s" result))))
     (should (= 2 (length outcomes)))
     (should (string-search "Nothing was staged" (nth 0 outcomes)))
     (should (string-search (or stop "No public reply guidance") (nth 0 outcomes)))
@@ -1293,10 +1294,10 @@ response, after that context is delivered, stages."
   (niwa-admission-test--with-engine engine
     (let* ((connection "no-reply-setting")
            (adapter (niwa-recording-test--start workspace connection))
-           (stage `("StageReply" :connection ,connection :event_ref "draft-event" :text "EXACT-DRAFT-MARKER"
+           (stage `("Outbox" :operation "reply" :connection ,connection :event_ref "draft-event" :text "EXACT-DRAFT-MARKER"
                     ,@(when explicit-draft '(:keep_as_draft t)))))
       (niwa-workspace-inbox-write-settings
-       workspace connection (append '(:inbox (:start_rules ((:name "alice" :when (:author "alice")))))
+       workspace connection (append '(:source ("recording") :inbox (:start_rules ((:name "alice" :when (:author "alice")))))
                                     (when explicit-draft '(:outbox (:reply_permission allow)))))
       ;; Two model responses: the retry follows the delivered guidance state.
       (setq calls (list (list stage) (list stage)))
@@ -1469,7 +1470,7 @@ Releasing it offers the held wake."
           (subscribe "subscribe")
           (should (member "Inbox" (car rosters)))
           (should-not (member "Delegate" (car rosters)))
-          (should-not (member "StageReply" (car rosters)))
+          (should-not (member "Outbox" (car rosters)))
           (save-window-excursion
             (let ((inbox (niwa-connections--show-inbox workspace connection)))
               (with-current-buffer inbox
@@ -1496,8 +1497,8 @@ Releasing it offers the held wake."
           (should (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection "reference") :phase)))
           (niwa-admission-test--hold primary t)
           ;; Even an existing tool grant for another thread cannot authorize this reply.
-          (with-current-buffer observer (niwa-preset-add-session-tool "StageReply"))
-          (setq calls `(("StageReply" :connection ,connection :event_ref "continuation" :text "Do not post")
+          (with-current-buffer observer (niwa-preset-add-session-tool "Outbox"))
+          (setq calls `(("Outbox" :operation "reply" :connection ,connection :event_ref "continuation" :text "Do not post")
                         ("Eval" :mode "live"
                          :expression ,(format "(niwa-call-tool \"SendMessage\" :target %S :message \"PRIVATE-FINDING\")"
                                                address)))
@@ -1506,8 +1507,8 @@ Releasing it offers the held wake."
           (offer "continuation" "ISSUE-CONTINUATION")
           (niwa-admission-test--wait-turn observer "ISSUE-CONTINUATION" #'prompts)
           (niwa-test--await 5 "Observer continuation turn did not return both tool results"
-            (and (assoc "StageReply" results) (assoc "Eval" results)))
-          (should (string-search "no inbox event" (format "%s" (cdr (assoc "StageReply" results)))))
+            (and (assoc "Outbox" results) (assoc "Eval" results)))
+          (should (string-search "no inbox event" (format "%s" (cdr (assoc "Outbox" results)))))
           (should (string-search address (format "%s" (cdr (assoc "Eval" results)))))
           (should-not (niwa-workspace-outbox-sends workspace))
           (niwa-test--await 5 "Private finding did not reach the primary mailbox"
@@ -1522,15 +1523,15 @@ Releasing it offers the held wake."
           (niwa-test--await 5 "Primary continuation was not published"
             (niwa-agent-control-session-mail-record
              primary-session (niwa-admission-test--mail-id workspace connection "continuation")))
-          (setq calls `((("StageReply" :connection ,connection :event_ref "continuation" :text "Primary draft" :keep_as_draft t))
-                        (("StageReply" :connection ,connection :event_ref "continuation" :text "Primary draft" :keep_as_draft t)))
+          (setq calls `((("Outbox" :operation "reply" :connection ,connection :event_ref "continuation" :text "Primary draft" :keep_as_draft t))
+                        (("Outbox" :operation "reply" :connection ,connection :event_ref "continuation" :text "Primary draft" :keep_as_draft t)))
                 results nil acp-probe-buffer primary
                 gptel-probe (continuation-probe primary)
                 gptel-probe-fsm nil)
           (niwa-admission-test--hold primary nil)
           (niwa-admission-test--wait-turn primary "PRIVATE-FINDING" #'prompts)
-          (niwa-test--await 5 "Primary continuation turn did not return StageReply"
-            (= 2 (cl-count "StageReply" results :key #'car :test #'equal)))
+          (niwa-test--await 5 "Primary continuation turn did not return Outbox"
+            (= 2 (cl-count "Outbox" results :key #'car :test #'equal)))
           (should (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection "continuation") :phase)))
           (niwa-admission-test--retried-stage results "draft-only")
           (setq calls nil gptel-probe nil gptel-probe-fsm nil acp-probe-buffer nil)
@@ -1776,7 +1777,7 @@ Releasing it offers the held wake."
   :doc "ACP replays observer mail attempted before engine uptake"
   (niwa-admission-test--replay-attempted-observer 'acp))
 
-;; Public reply guidance.  The first StageReply of a session that lacks the
+;; Public reply guidance.  The first Outbox of a session that lacks the
 ;; current guidance state stops; only a later model response, after that
 ;; state is delivered as context, can stage.
 
@@ -1791,26 +1792,26 @@ Only trusted injected-reminder records for CONNECTION's guidance key count."
 
 (defun niwa-admission-test--reply-guidance (engine &optional mode)
   "Check ENGINE's responsible session acts on current reply guidance.
-Without MODE, guidance rides the first Inbox mail and the first StageReply
+Without MODE, guidance rides the first Inbox mail and the first Outbox
 stages.  MODE `withdraw': the owner clears delivered guidance; in the next
-Inbox turn the first StageReply stops to say none applies, and the next model
+Inbox turn the first Outbox stops to say none applies, and the next model
 response stages.  MODE `changed': the owner changes delivered guidance; in an owner turn the
-first StageReply stops and the next model response stages.  MODE `restart':
+first Outbox stops and the next model response stages.  MODE `restart':
 the session is saved and resumed while the owner clears the guidance; its
-first StageReply stops to say none applies, and the next response stages.
+first Outbox stops to say none applies, and the next response stages.
 MODE `kept': the session is saved and resumed with guidance unchanged; its
-transcript already proves delivery, so the first StageReply stages.
+transcript already proves delivery, so the first Outbox stages.
 Each stop injects the current guidance state exactly once as a reminder."
   (niwa-admission-test--with-engine engine
     (let* ((connection "guided")
            (adapter (niwa-recording-test--start workspace connection))
            (rules '(:start_rules ((:name "alice" :when (:author "alice")))))
-           (stage `("StageReply" :connection ,connection :event_ref "guided-event" :text "GUIDED-REPLY"))
+           (stage `("Outbox" :operation "reply" :connection ,connection :event_ref "guided-event" :text "GUIDED-REPLY"))
            (later (if (eq mode 'kept) (list stage) (list (list stage) (list stage))))
            (cleared "No public reply guidance is set for guided; any earlier guidance no longer applies.")
            (launch (symbol-function 'niwa-claude-code-launch)))
       (niwa-workspace-inbox-write-settings
-       workspace connection `(:inbox ,rules
+       workspace connection `(:source ("recording") :inbox ,rules
                               :outbox (:reply_permission draft-only :reply_guidance "EXACT-GUIDANCE-MARKER")))
       (setq calls (unless mode (list stage)))
       ;; A live ACP session scripts its next prompt at launch; a resumed one
@@ -1838,20 +1839,20 @@ Each stop injects the current guidance state exactly once as a reminder."
           (pcase mode
             ('withdraw
              (niwa-workspace-inbox-commit-settings
-              workspace connection `(:inbox ,rules :outbox (:reply_permission draft-only)))
+              workspace connection `(:source ("recording") :inbox ,rules :outbox (:reply_permission draft-only)))
              (niwa-admission-test--submit workspace connection "guided-event" "alice" "Answer again." 'claimed)
              (niwa-admission-test--wait-turn buffer "Answer again." #'prompts)
              (niwa-admission-test--retried-stage results "draft-only")
              (should (equal (list cleared) (niwa-admission-test--guidance-reminders buffer connection))))
             ('changed
              (niwa-workspace-inbox-commit-settings
-              workspace connection `(:inbox ,rules
+              workspace connection `(:source ("recording") :inbox ,rules
                                      :outbox (:reply_permission draft-only :reply_guidance "CHANGED-GUIDANCE-MARKER")))
              (niwa-admission-test--owner-send buffer "Reply now.")
              (niwa-admission-test--wait-turn buffer "Reply now." #'prompts)
              (niwa-admission-test--retried-stage results "draft-only" "Nothing was staged")
              (should (equal (list (concat "Public reply guidance from the owner for guided; "
-                                          "follow it in every StageReply text:\nCHANGED-GUIDANCE-MARKER"))
+                                          "follow it in every Outbox text:\nCHANGED-GUIDANCE-MARKER"))
                             (niwa-admission-test--guidance-reminders buffer connection)))
              ;; gptel's next request carries the delivered context; ACP's rides a hook.
              (unless acp-p
@@ -1861,7 +1862,7 @@ Each stop injects the current guidance state exactly once as a reminder."
             ('restart
              (let (kill-buffer-query-functions) (kill-buffer buffer))
              (niwa-workspace-inbox-commit-settings
-              workspace connection `(:inbox ,rules :outbox (:reply_permission draft-only)))
+              workspace connection `(:source ("recording") :inbox ,rules :outbox (:reply_permission draft-only)))
              ;; Resume through production persistence, keeping the saved transcript.
              (setq buffer (niwa-session-root-buffer (niwa-workspace-inbox--resolve-session workspace id)))
              (should (buffer-live-p buffer))
@@ -1876,12 +1877,12 @@ Each stop injects the current guidance state exactly once as a reminder."
              (should (buffer-live-p buffer))
              (niwa-admission-test--owner-send buffer "Reply now.")
              (niwa-admission-test--wait-turn buffer "Reply now." #'prompts)
-             (should (= 1 (cl-count "StageReply" results :key #'car :test #'equal)))
-             (should (string-search "draft-only" (cdr (assoc "StageReply" results))))
+             (should (= 1 (cl-count "Outbox" results :key #'car :test #'equal)))
+             (should (string-search "draft-only" (cdr (assoc "Outbox" results))))
              (should-not (niwa-admission-test--guidance-reminders buffer connection)))
             (_
              ;; The first call staged; the guidance stop did not fire.
-             (should (string-search "draft-only" (cdr (assoc "StageReply" results))))))
+             (should (string-search "draft-only" (cdr (assoc "Outbox" results))))))
           (pcase-let ((`(,record) (niwa-workspace-outbox-sends workspace)))
             (should (equal "GUIDED-REPLY" (plist-get record :text))))
           (should-not (niwa-recording-test--posts adapter)))))))
@@ -1889,9 +1890,9 @@ Each stop injects the current guidance state exactly once as a reminder."
 (niwa-deftest niwa-admission-test/reply-guidance-before-staging (:quiet t)
   ,test
   (test)
-  :doc "gptel receives accepted reply guidance before its first StageReply"
+  :doc "gptel receives accepted reply guidance before its first Outbox"
   (niwa-admission-test--reply-guidance 'gptel)
-  :doc "ACP receives accepted reply guidance before its first StageReply"
+  :doc "ACP receives accepted reply guidance before its first Outbox"
   (niwa-admission-test--reply-guidance 'acp)
   :doc "gptel stages withdrawn guidance only in the response after the stop"
   (niwa-admission-test--reply-guidance 'gptel 'withdraw)
@@ -1913,24 +1914,24 @@ Each stop injects the current guidance state exactly once as a reminder."
 (defun niwa-admission-test--guidance-batches (engine)
   "Check ENGINE stages only in a model response after a guidance stop.
 The session has no recorded guidance state.  Its first response emits two
-StageReply calls in one batch; neither may stage, because the model emitted
+Outbox calls in one batch; neither may stage, because the model emitted
 both before it saw the stop.  Its next response, after the stop, stages."
   (niwa-admission-test--with-engine engine
-    (let ((connection "batched")
-          (adapter (niwa-recording-test--start workspace connection)))
+    (let* ((connection "batched")
+           (adapter (niwa-recording-test--start workspace connection)))
       (niwa-workspace-inbox-write-settings
-       workspace connection '(:inbox (:start_rules ((:name "alice" :when (:author "alice"))))))
-      (setq calls `((("StageReply" :connection ,connection :event_ref "batch-event" :text "SAME-BATCH-ONE")
-                     ("StageReply" :connection ,connection :event_ref "batch-event" :text "SAME-BATCH-TWO"))
-                    (("StageReply" :connection ,connection :event_ref "batch-event" :text "AFTER-GUIDANCE"))))
+       workspace connection '(:source ("recording") :inbox (:start_rules ((:name "alice" :when (:author "alice"))))))
+      (setq calls `((("Outbox" :operation "reply" :connection ,connection :event_ref "batch-event" :text "SAME-BATCH-ONE")
+                     ("Outbox" :operation "reply" :connection ,connection :event_ref "batch-event" :text "SAME-BATCH-TWO"))
+                    (("Outbox" :operation "reply" :connection ,connection :event_ref "batch-event" :text "AFTER-GUIDANCE"))))
       (let* ((receipt (niwa-admission-test--submit workspace connection "batch-event" "alice" "Reply in batches." 'claimed))
              (buffer (niwa-coordination--live-buffer (plist-get receipt :recipient))))
         (niwa-admission-test--wait-turn buffer "Reply in batches." #'prompts)
-        (niwa-test--await 10 "The second model response did not return StageReply"
-          (= 3 (cl-count "StageReply" results :key #'car :test #'equal)))
+        (niwa-test--await 10 "The second model response did not return Outbox"
+          (= 3 (cl-count "Outbox" results :key #'car :test #'equal)))
         ;; RESULTS is newest first; the first batch finishes before the second starts.
         (let ((outcomes (cl-loop for (name . result) in (reverse results)
-                                 when (equal name "StageReply") collect (format "%s" result))))
+                                 when (equal name "Outbox") collect (format "%s" result))))
           (should (string-search "Nothing was staged" (nth 0 outcomes)))
           (should (string-search "Nothing was staged" (nth 1 outcomes)))
           (should (string-search "draft-only" (nth 2 outcomes))))

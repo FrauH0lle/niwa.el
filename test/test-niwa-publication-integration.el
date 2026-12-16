@@ -3,7 +3,7 @@
 ;;; Commentary:
 ;; One path with nothing stubbed but the model, the network and the pending-input
 ;; offer: an Inbox event creates a task in its own worktree and branch, the real
-;; StagePullRequest stages that branch from the session's checkout, the owner
+;; Outbox stages that branch from the session's checkout, the owner
 ;; approves, a fake publisher opens the draft, and a review on the new PR thread
 ;; reaches the same task.
 
@@ -12,7 +12,8 @@
 (require 'niwa-agent-control)
 (require 'niwa-pending-inputs)
 (require 'niwa-publication-review)
-(require 'niwa-tool-stage-pr)
+(require 'niwa-pipeline)
+(require 'niwa-tool-outbox)
 (require 'niwa-tools)
 (require 'niwa-workspace-inbox-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
@@ -62,8 +63,10 @@
                      (niwa-workspace-inbox-route workspace connection thread))))
         (niwa-pub-test--git root "init" "-q" "-b" "main")
         (niwa-pub-test--commit root "hello.py" "VERSION = 0\n" "seed")
+        (niwa-connector-install (file-name-concat (file-name-directory niwa-recording-test--root)
+                                                  "publication-connector"))
         (niwa-workspace-inbox-commit-settings
-         workspace connection '(:source ("recording")
+         workspace connection '(:source ("publication") :outbox (:reply_permission allow)
                                 :inbox (:start_rules ((:name "alice" :when (:author "alice"))))))
         (niwa-workspace-outbox-register-adapter workspace connection adapter)
         (cl-letf (((symbol-function 'niwa-pending-inputs-offer-root-event)
@@ -77,23 +80,52 @@
                  (dir (buffer-local-value 'default-directory buffer))
                  (branch (niwa-pub-test--git dir "branch" "--show-current"))
                  result)
-            ;; The task owns a fresh worktree on a branch StagePullRequest accepts; the
+            ;; The task owns a fresh worktree on a branch Outbox accepts; the
             ;; unrelated issue's task works elsewhere.
             (should (string-prefix-p (concat root ".worktrees/") dir))
             (should (string-prefix-p "niwa/task-" branch))
             (should-not (equal dir (buffer-local-value 'default-directory (task-buffer "issue:9"))))
             (niwa-pub-test--commit dir "hello.py" "VERSION = 1\n" "add version")
             (with-current-buffer buffer
-              (niwa-tool-stage-pr--handle
-               (lambda (r) (setq result r))
-               (list :connection connection :thread_id "issue:7" :branch branch
-                     :title "Add version" :body "Adds VERSION." :tests "ok")))
+              (dolist (input '((:operation "pull_request" :thread_id "issue:7" :branch "niwa/wrong" :update_of "pub:1")
+                               (:operation "reply" :event_ref "start" :text "Not supported")))
+                (let (refusal)
+                  (niwa-pipeline-run-tool-outcome
+                   (niwa-tool-ensure "Outbox") (lambda (r) (setq refusal r))
+                   (append input (list :connection connection)))
+                  (niwa-test--await 5 "Missing Outbox refusal" refusal)
+                  (should (eq 'error (plist-get refusal :status)))
+                  (should (string-search "Outbox:" (plist-get refusal :result)))))
+              (niwa-pipeline-run-tool-outcome
+               (niwa-tool-ensure "Outbox") (lambda (r) (setq result r))
+               (list :operation "pull_request" :connection connection :thread_id "issue:7" :branch branch
+                     :title "Add version" :body "Adds VERSION." :tests "ok"))
+              (niwa-test--await 5 "Missing Outbox response" result)
+              (should (eq 'success (plist-get result :status))))
             (let* ((id (plist-get (json-parse-string (plist-get result :result) :object-type 'plist)
                                   :publication_id))
                    (hash (plist-get (niwa-publication-view workspace id) :hash)))
               (should (null (niwa-pub-test-adapter-calls adapter)))
+              (should-error (niwa-workspace-outbox-approve-reviewed workspace id hash) :type 'user-error)
+              (should-error (niwa-publication-publish workspace id) :type 'user-error)
               (niwa-publication-approve workspace id hash)
               (should (eq 'published (niwa-publication-publish workspace id)))
+              (niwa-pub-test--commit dir "hello.py" "VERSION = 2\n" "update version")
+              (with-current-buffer buffer
+                (setq result nil)
+                (niwa-pipeline-run-tool-outcome
+                 (niwa-tool-ensure "Outbox") (lambda (r) (setq result r))
+                 (list :operation "pull_request" :connection connection :thread_id "pr:2" :update_of id
+                       :title "Review fix" :body "Second revision." :tests "ok"))
+                (niwa-test--await 5 "Missing update response" result)
+                (should (eq 'success (plist-get result :status))))
+              (let* ((next (plist-get (json-parse-string (plist-get result :result) :object-type 'plist)
+                                      :publication_id))
+                     (record (niwa-publication-find workspace next)))
+                (should (equal id (plist-get record :update-of)))
+                (should (equal branch (plist-get record :branch)))
+                (should (eq 'pending (plist-get record :status)))
+                (should-error (niwa-publication-approve workspace next hash) :type 'user-error))
               (should (= 1 (length (niwa-pub-test-adapter-calls adapter)))))
             ;; The new PR thread belongs to the issue's task; its review needs no mention.
             (should (equal task (niwa-workspace-inbox-route workspace connection "pr:2")))

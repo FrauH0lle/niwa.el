@@ -28,7 +28,7 @@ const fixture = `(progn
   (require 'niwa-workspace-inbox)
   (require 'niwa-connector)
   (require 'niwa-tool-editing)
-  (require 'niwa-tool-stage-pr)
+  (require 'niwa-tool-outbox)
   (require 'niwa-publication-test-support)
   (require 'niwa-board-copy)
   (setq niwa-collaboration-host-directory (expand-file-name "~/projects/"))
@@ -55,7 +55,7 @@ const fixture = `(progn
             (niwa-coordination--update-in-store ws store "review-version"
               (lambda (_) (list :id "review-version" :recipient-id id :status 'awaiting)))))
         (niwa-coordination-report session "Awaiting guidance" 'blocked "Which version?")
-        (niwa-workspace-inbox-commit-settings ws connection '(:source ("recording")))
+        (niwa-workspace-inbox-commit-settings ws connection '(:source ("publication")))
         (niwa-workspace-inbox-bind-owner-task ws connection "issue:1" id)
         (make-directory remote t)
         (niwa-pub-test--git remote "init" "-q" "--bare")
@@ -93,8 +93,8 @@ const fixture = `(progn
                                   (unless (zerop (process-file "python3" nil nil nil "-B" "-c"
                                                    "from hello import VERSION; assert VERSION == 2"))
                                     (error "Version test failed"))
-                                  (niwa-tool-stage-pr--handle #'ignore
-                                    (list :connection connection :thread_id "pr:2" :update_of (plist-get record :id)
+                                  (niwa-tool-outbox--handle #'ignore
+                                    (list :operation "pull_request" :connection connection :thread_id "pr:2" :update_of (plist-get record :id)
                                           :title "Review fix" :body (concat "Use board " revision)
                                           :tests "python3: VERSION == 2 passed"))
                                   (niwa-coordination-report session "Review fix staged" 'progress nil)))))))))

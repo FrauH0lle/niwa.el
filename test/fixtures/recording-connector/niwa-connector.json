@@ -4,5 +4,6 @@
   "protocol": 1,
   "command": ["python3", "main.py"],
   "settings": "settings.json",
-  "provides": ["inbox", "outbox"]
+  "provides": ["inbox", "outbox"],
+  "outbox_actions": {"reply": true}
 }

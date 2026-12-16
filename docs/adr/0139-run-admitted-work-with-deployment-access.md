@@ -12,6 +12,11 @@ before dispatch. Once admitted, a turn has the session's tool access regardless
 of sender. The deployment (account, container, or VM) bounds files,
 credentials, and network access. Exact Outbox approval controls what is posted
 under reviewed delivery; internal results do not authorize a post.
+An approved status alone cannot prove which reply was reviewed after a
+restart. Bind approval to the send, connection, thread, source event and
+text. Require fresh review if that proof is absent or mismatched before
+delivery. Never infer that an interrupted send is safe to repeat. A comment
+approval cannot authorize a draft pull request, even through the same tool.
 
 Keep Plan, Note Apply, Rewind, and opt-in `PreToolUse` review as workflow
 controls, not isolation. ApplyPatch and Schedule no longer prompt for per-call

@@ -12,7 +12,7 @@
 (require 'niwa-recording-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-recording-test-support"))
-(require 'niwa-tool-stage-reply)
+(require 'niwa-tool-outbox)
 (require 'button)
 (require 'niwa-session-control-transfer)
 (require 'niwa-session-durability)
@@ -49,7 +49,7 @@ Configured reply guidance rides the task's first Inbox mail."
                    connection 'reviewed '((:name "alice" :when (:author "alice") :reply_permission inherit))
                    '(:author "bob"))))
     (setf (plist-get settings :outbox) '(:reply_permission reviewed :reply_guidance "Reply as the catch-up fixture."))
-    (niwa-workspace-inbox-write-settings workspace connection settings)))
+    (niwa-workspace-inbox-write-settings workspace connection (plist-put settings :source '("recording")))))
 
 (defun niwa-catchup-test--poll (workspace connection source adapter)
   "Replay every event in SOURCE into CONNECTION in WORKSPACE via ADAPTER."
@@ -180,7 +180,7 @@ Record it via ADAPTER only after review."
   (let ((text "Confirmed after restart.\n\n  Build ✓\n")
         (session (niwa-workspace-inbox--resolve-session workspace task)))
     (with-current-buffer (niwa-session-root-buffer session)
-      (niwa-tool-stage-reply--handle #'ignore (list :connection connection :event_ref "c2" :text text)))
+      (niwa-tool-outbox--handle #'ignore (list :operation "reply" :connection connection :event_ref "c2" :text text)))
     (let* ((draft (car (niwa-workspace-outbox-sends workspace)))
            (id (plist-get draft :id)))
       (should (eq 'draft-only (plist-get draft :status)))

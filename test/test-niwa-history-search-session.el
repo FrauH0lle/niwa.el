@@ -511,12 +511,27 @@
              "Inbox" '(:action "hand_back" :connection "forge" :thread_id "issue:42"
                        :generation 1 :text "Private hand-back reason") "Thread handed back")
             (test-niwa-history-session--tool
+             "Eval" '(:expression "(subscribe)") "Nested private subscription"
+             '(:kind eval :calls ((:tool "Inbox" :args (:action "subscribe" :thread_id "issue:42")))))
+            (test-niwa-history-session--tool
+             "ToolCall" '(:expression "(bind)") "Nested private binding"
+             '(:kind ptc :calls ((:tool "Inbox" :args (:action "bind" :thread_id "issue:42")))))
+            (test-niwa-history-session--tool
              "StageReply" '(:connection "forge" :event_ref "note:1" :text "Proposed reply" :keep_as_draft t)
              "Reply receipt")
             (test-niwa-history-session--tool
              "StagePullRequest" '(:connection "forge" :thread_id "issue:1" :branch "niwa/fix"
                                   :title "Fix" :body "Draft description" :tests "Passed")
              "Publication receipt")
+            (test-niwa-history-session--tool
+             "Outbox" '(:operation "reply" :connection "forge" :event_ref "e" :text "New private draft"
+                        :keep_as_draft t) "Private staging response")
+            (test-niwa-history-session--tool
+             "Eval" '(:expression "(stage)") "Nested private response"
+             '(:kind eval :calls ((:tool "Outbox" :args (:operation "reply" :text "Secret")))))
+            (test-niwa-history-session--tool
+             "ToolCall" '(:expression "(propose)") "Nested private publication"
+             '(:kind ptc :calls ((:tool "Outbox" :args (:operation "pull_request" :body "Secret")))))
             (test-niwa-history-session--tool "Read" '(:file_path "workspace://work/outbox/file") "Ordinary evidence")
             (insert (propertize "Done.\n" 'gptel 'response))
             (setf (niwa-session-turn-count session) 1)
@@ -534,7 +549,9 @@
                   (dolist (item '("Stored event" "Unsent draft" "Known connection" "Thread matches" "send%3A1"
                                   "Publication diff" "Lookup facts" "Proposed reply" "Reply receipt"
                                   "issue:42" "Private hand-back reason" "Thread handed back"
-                                  "Draft description" "Publication receipt"))
+                                  "Nested private subscription" "Nested private binding"
+                                  "Draft description" "Publication receipt" "New private draft" "Private staging response"
+                                  "Nested private response" "Nested private publication"))
                     (ert-info ((format "Caller %s, path %s" (niwa-session-session-id caller) link))
                       ;; The shared history://saved projection has no owner.
                       (if (and (eq caller session) (string-prefix-p "sessions://" link))

@@ -1456,7 +1456,7 @@ itself a Git checkout, so the caller keeps the root.  With CHECKOUT, a
 verified checkout directory, it must be a Git top level and an existing
 worktree must be registered to it; otherwise signal.  The worktree is
 `.worktrees/TASK-ID' on a new branch `niwa/task-TASK-ID' (a branch
-StagePullRequest accepts) from the repository's HEAD; uncommitted changes stay
+Outbox accepts) from the repository's HEAD; uncommitted changes stay
 behind.  A repeat finds the existing directory, so a retried launch never
 replaces work."
   (let* ((root (file-name-as-directory (expand-file-name (or checkout (niwa-workspace-root workspace)))))

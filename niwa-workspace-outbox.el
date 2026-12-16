@@ -3,7 +3,7 @@
 ;;; Commentary:
 
 ;; Stage-and-send for plugin replies.  The responsible session's model calls
-;; `niwa-workspace-outbox-stage' (through the StageReply tool); only the
+;; `niwa-workspace-outbox-stage' (through the Outbox tool); only the
 ;; Outbox ever calls the plugin's send.  Staging records a stable send id,
 ;; the exact text, and the current binding (session-id + generation); it
 ;; never derives authority from anything the model supplied.  Delivery
@@ -463,26 +463,28 @@ session and is copied to no chat."
 
 ;;; Review: one exact approval under the `reviewed' policy
 
-(defun niwa-workspace-outbox-approve (workspace send-id)
-  "Approve draft SEND-ID in WORKSPACE for exactly one delivery of its own text.
-Refuse unless the draft is still a draft, the connection's current effective
-permission is `reviewed' or `allow', and a sender is registered for it."
-  (niwa-workspace-writer-require workspace)
-  (let* ((record (or (niwa-workspace-outbox-find-send workspace send-id)
-                     (error "Unknown send: %s" send-id)))
-         (connection (plist-get record :connection)))
-    (unless (eq 'draft-only (plist-get record :status))
-      (error "Only a draft can be approved; send %s is %S" send-id (plist-get record :status)))
-    (unless (niwa-workspace-inbox-permits-p
-             (niwa-workspace-outbox--permission workspace record)
-             'reviewed)
-      (error "Current policy for %s does not allow reviewed replies" connection))
-    (unless (niwa-workspace-outbox-adapter workspace connection)
-      (error "No sender is registered for %s; this draft can only be read" connection))
+(defun niwa-workspace-outbox-approve (workspace send-id hash)
+  "Approve SEND-ID in WORKSPACE once, if HASH matches the current draft.
+Return the sender for the reviewed connection."
+  (let (adapter)
     (niwa-workspace-outbox--update
      workspace send-id
-     (lambda (s) (plist-put (plist-put s :status 'approved)
-                            :epoch (niwa-workspace-inbox-grant-epoch workspace connection))))))
+     (lambda (record)
+       (unless (eq 'draft-only (plist-get record :status))
+         (user-error "This reply is no longer a draft (%s)" (niwa-workspace-outbox--status-label record)))
+       (unless (equal hash (niwa-workspace-outbox-review-hash record))
+         (user-error "Draft %s changed since it was shown" send-id))
+       (unless (niwa-workspace-inbox-permits-p (niwa-workspace-outbox--permission workspace record) 'reviewed)
+         (user-error "Current policy does not allow reviewed replies"))
+       (let ((connection (plist-get record :connection)))
+         (unless (setq adapter (niwa-workspace-outbox-adapter workspace connection))
+           (user-error "No sender is registered for %s; this draft can only be read" connection))
+         (setf (plist-get record :status) 'approved
+               (plist-get record :epoch) (niwa-workspace-inbox-grant-epoch workspace connection)
+               (plist-get record :review-hash) hash)
+         (cl-remf record :reason)
+         record)))
+    (or adapter (user-error "No such Outbox send"))))
 
 (defun niwa-workspace-outbox--status-label (record)
   "Return the Outbox status label for RECORD."
@@ -497,12 +499,16 @@ When RECEIPT-ONLY is non-nil, require a published chat receipt for SEND-ID."
                             (and (eq 'sent (plist-get record :status))
                                  (eq t (plist-get record :chat-receipt)))))
       (user-error "No such Outbox %s" (if receipt-only "receipt" "send")))
-    (format "%s\n\nReply on %s (connection %s), %s%s:\n\n%s"
-            niwa-workspace-inbox-disclosure
-            (plist-get record :thread-id) (plist-get record :connection)
-            (niwa-workspace-outbox--status-label record)
-            (if-let* ((reason (plist-get record :reason))) (format " (%s)" reason) "")
-            (plist-get record :text))))
+    (niwa-workspace-outbox--description record)))
+
+(defun niwa-workspace-outbox--description (record)
+  "Describe the exact reply in RECORD for review."
+  (format "%s\n\nReply on %s (connection %s), %s%s; event %s:\n\n%s"
+          niwa-workspace-inbox-disclosure
+          (plist-get record :thread-id) (plist-get record :connection)
+          (niwa-workspace-outbox--status-label record)
+          (if-let* ((reason (plist-get record :reason))) (format " (%s)" reason) "")
+          (plist-get record :event-ref) (plist-get record :text)))
 
 ;;;###autoload
 (defun niwa-workspace-outbox-review (workspace send-id)
@@ -524,7 +530,7 @@ approve a draft if a sender is registered.  The text cannot be edited here."
       (let ((inhibit-read-only t))
         (erase-buffer)
         (special-mode)
-        (insert (niwa-workspace-outbox-describe workspace send-id) "\n\n")
+        (insert (niwa-workspace-outbox--description record) "\n\n")
         (when (eq 'draft-only (plist-get record :status))
           (if (niwa-workspace-outbox-adapter workspace (plist-get record :connection))
               (let ((hash (niwa-workspace-outbox-review-hash record)))
@@ -538,8 +544,8 @@ approve a draft if a sender is registered.  The text cannot be edited here."
 
 (defun niwa-workspace-outbox-review-hash (record)
   "Return the hash of what a reviewer sees of send RECORD: destination and text."
-  (secure-hash 'sha256 (json-serialize (vector (plist-get record :connection)
-                                               (plist-get record :thread-id)
+  (secure-hash 'sha256 (json-serialize (vector (plist-get record :id) (plist-get record :connection)
+                                               (plist-get record :thread-id) (plist-get record :event-ref)
                                                (plist-get record :text)))))
 
 (defun niwa-workspace-outbox-approve-reviewed (workspace send-id hash)
@@ -548,19 +554,10 @@ HASH is `niwa-workspace-outbox-review-hash' of what the reviewer saw.  Signal a
 `user-error' for anything else, including a draft that is no longer a draft, so
 a repeated approval cannot post twice.  Approval and delivery recheck the
 policy and the binding.  Return the send's status afterwards, or `held'."
-  (let ((record (or (niwa-workspace-outbox-find-send workspace send-id)
-                    (user-error "No such Outbox send"))))
-    (unless (equal hash (niwa-workspace-outbox-review-hash record))
-      (user-error "Draft %s changed since it was shown" send-id))
-    (unless (eq 'draft-only (plist-get record :status))
-      (user-error "This reply is no longer a draft (%s)" (niwa-workspace-outbox--status-label record)))
-    ;; Approval refuses with plain errors; the reviewer needs the reason.
-    (condition-case err (niwa-workspace-outbox-approve workspace send-id)
-      (error (user-error "%s" (error-message-string err))))
-    (let ((outcome (niwa-workspace-outbox-deliver
-                    workspace send-id (niwa-workspace-outbox-adapter workspace (plist-get record :connection)))))
-      (if (eq outcome 'held) 'held
-        (plist-get (niwa-workspace-outbox-find-send workspace send-id) :status)))))
+  (let* ((adapter (niwa-workspace-outbox-approve workspace send-id hash))
+         (outcome (niwa-workspace-outbox-deliver workspace send-id adapter)))
+    (if (eq outcome 'held) 'held
+      (plist-get (niwa-workspace-outbox-find-send workspace send-id) :status))))
 
 (defun niwa-workspace-outbox--review-approve (workspace send-id hash)
   "Ask, then approve and deliver SEND-ID in WORKSPACE if HASH still matches."
@@ -591,17 +588,12 @@ sends, and the send stays `staged'.  Otherwise see
 
 (defun niwa-workspace-outbox--deliver (workspace send-id adapter)
   "Attempt delivery of send SEND-ID via ADAPTER in WORKSPACE.
-Rechecks, immediately before sending, in order: the record is `:staged'; the
-connection's own destination is not already confirmed gone (else `:gone',
-without ever calling ADAPTER again); the
-connection's current permission ceiling AND its original start rule's
-current override both still allow it, re-derived from current settings by
-the rule's name, never a cached value (else
-`:draft-only-narrowed');
-the current route for its thread still names the same session *at the same
-binding generation* captured at staging (else `:revoked').  Only then does it
-mark `:sending' and call the adapter, which MUST write acceptance evidence
-before its callback runs, or gone-evidence before calling back with `gone'."
+Only `staged' and `approved' replies qualify.  Return an approved reply
+without matching proof to draft.  Recheck destination, connector limits,
+grant epoch, current connection and original rule permissions, and the
+session and binding generation captured at staging.  Only then mark the
+reply `sending'.  ADAPTER must write acceptance or gone evidence before
+reporting success or a gone destination."
   (let ((record (or (niwa-workspace-outbox-find-send workspace send-id)
                     (error "Unknown send: %s" send-id))))
     (unless (memq (plist-get record :status) '(staged approved))
@@ -611,10 +603,21 @@ before its callback runs, or gone-evidence before calling back with `gone'."
            (perm (niwa-workspace-outbox--permission workspace record))
            (current-binding (niwa-workspace-inbox-thread-binding workspace connection thread-id)))
       (cond
+       ((and (eq 'approved (plist-get record :status))
+             (not (equal (plist-get record :review-hash) (niwa-workspace-outbox-review-hash record))))
+        (niwa-workspace-outbox--update
+         workspace send-id
+         (lambda (s)
+           (cl-remf s :review-hash)
+           (cl-remf s :epoch)
+           (setf (plist-get s :status) 'draft-only
+                 (plist-get s :reason) "Approval missing or changed; review again before posting")
+           s)))
        ((niwa-workspace-outbox-gone-p workspace connection thread-id)
         (niwa-workspace-outbox--update
          workspace send-id (lambda (s) (plist-put s :status 'gone))))
-       ((or (> (niwa-workspace-inbox-grant-epoch workspace connection)
+       ((or (not (niwa-workspace-adapter-supports-p adapter "reply" (plist-get record :text)))
+            (> (niwa-workspace-inbox-grant-epoch workspace connection)
                (or (plist-get record :epoch) 0))
             (not (niwa-workspace-inbox-permits-p
                   perm (if (eq 'approved (plist-get record :status)) 'reviewed 'allow))))
@@ -727,6 +730,11 @@ Store EVIDENCE for `sent' or `gone' before settling.  Never call the adapter."
 
 (define-error 'niwa-workspace-outbox-refused
   "Adapter refused a send before contacting its receiver")
+
+(cl-defgeneric niwa-workspace-adapter-supports-p (adapter operation value)
+  "Whether ADAPTER imposes no further restriction on OPERATION and VALUE."
+  (ignore adapter operation value)
+  t)
 
 (cl-defgeneric niwa-workspace-adapter-available-p (adapter)
   "Return non-nil if ADAPTER can begin a send now."
