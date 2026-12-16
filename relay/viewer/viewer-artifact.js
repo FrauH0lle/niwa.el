@@ -5,8 +5,9 @@
   const MAX_BASE64 = 24 * 1024 * 1024;
   const TRANSFER_TIMEOUT_MS = 30000;
   // The host drops a guest's artifact fetches closer together than a
-  // second; a reload waits out the rest of that window instead.
+  // second; explicit opens and reloads share this window.
   const FETCH_SPACING_MS = 1100;
+  const REVISION_BURST_MS = 100;
 
   // Panel previews and direct downloads consume the same bounded transfer.
   function receive(transfer, frame) {
@@ -63,6 +64,14 @@
       + `set(${JSON.stringify(theme)});`
       + 'addEventListener("message", e => {if (e.source === parent && e.data '
       + '&& e.data.t === "theme") set(e.data.theme);});'
+      // Only signal that replacement could lose input; never send its value.
+      // A change event on blur can arrive after the click that authorized reload.
+      + 'addEventListener("input", e => {'
+      + 'if (e.isTrusted) parent.postMessage({t:"artifact-dirty"}, "*");}, true);'
+      + 'document.addEventListener("selectionchange", () => parent.postMessage('
+      + '{t:"artifact-selection", active: !getSelection().isCollapsed}, "*"));'
+      + 'for (const type of ["focusin", "focusout"]) addEventListener(type, () => {'
+      + 'parent.postMessage({t:"artifact-focus", active:type === "focusin"}, "*");}, true);'
       + 'let pending = 0;addEventListener("scroll", () => {if (pending) return;'
       + 'pending = requestAnimationFrame(() => {pending = 0;'
       + 'parent.postMessage({t: "artifact-scroll", x: scrollX, y: scrollY}, "*");});'
@@ -106,18 +115,21 @@
     // while none is known; PENDING is a reload's transfer in flight, FRAME
     // the panel's HTML frame and SCROLL the position it last reported.
     const view = {id: null, name: null, filename: null, store: null, kind: 'artifact', record: null, reqId: 0,
-                  staging: null, meta: null, bytes: null, urls: [], frames: [],
+                  staging: null, meta: null, bytes: null, urls: [], reloadButton,
                   marker: undefined, pending: null, frame: null, scroll: null};
+    const surfaces = new Set([view]); // The panel and each open tab, independently.
     let requestSequence = 0;
     let lastFetch = 0;
     // Each store artifact's revision, from the latest listing.
     let storeMarkers = new Map();
+    let agentMarkers = new Map();
     const downloads = new Map();
     let theme = null;
     const discussionKit = window.niwaArtifactDiscussions;
     const side = document.getElementById('artifact-side');
     const discussions = discussionKit && side ? discussionKit.create({
       send, el, toggle: discussToggle, sidebarToggle, side,
+      onInteract: () => { view.manual = false; },
       sideRoot: document.getElementById('artifact-discussion-sidebar'),
       count: document.getElementById('artifact-discussion-count'),
       close: document.getElementById('artifact-side-close'),
@@ -151,16 +163,14 @@
         frame.contentWindow.postMessage({t: 'artifact-html', html: themePrelude(theme, scroll)
           + (discussable && discussions ? discussionKit.script() : '') + html}, '*');
       }, {once: true});
-      view.frames.push(frame);
       return frame;
     }
 
     // The viewer's explicit theme ('light' | 'dark') or null for system.
     function setTheme(next) {
       theme = next === 'light' || next === 'dark' ? next : null;
-      view.frames = view.frames.filter(frame => frame.isConnected !== false);
-      for (const frame of view.frames) {
-        const target = frame.contentWindow;
+      for (const {frame} of surfaces) {
+        const target = frame?.contentWindow;
         if (target && typeof target.postMessage === 'function') {
           target.postMessage({t: 'theme', theme}, '*');
         }
@@ -172,6 +182,7 @@
     }
 
     function close() {
+      clearTimeout(view.timer);
       view.id = null;
       view.name = null;
       view.filename = null;
@@ -181,9 +192,8 @@
       view.meta = null;
       view.bytes = null;
       view.urls.splice(0).forEach(url => URL.revokeObjectURL(url));
-      view.frames = [];
       view.marker = undefined;
-      view.pending = null;
+      stopReload(view);
       view.frame = null;
       view.scroll = null;
       if (discussions) discussions.detach();
@@ -225,6 +235,19 @@
       flash(`${deleted.name} deleted.`);
     }
 
+    function scheduleFetch(transfer, start, delay = 0) {
+      const earliest = Date.now() + delay;
+      function attempt() {
+        const wait = Math.max(earliest, lastFetch + FETCH_SPACING_MS) - Date.now();
+        if (wait > 0) transfer.timer = setTimeout(attempt, wait);
+        else {
+          lastFetch = Date.now();
+          start();
+        }
+      }
+      attempt();
+    }
+
     function fetch(kind, id, name, frame) {
       close();
       view.id = id;
@@ -239,12 +262,16 @@
       note('Loading…');
       panel.hidden = false;
       const reqId = view.reqId;
-      if (frame.t === 'artifact-get') lastFetch = Date.now();
-      send({...frame, reqId}).then(ok => {
+      const start = () => send({...frame, reqId}).then(ok => {
         if (!ok && view.reqId === reqId && metaEl) {
           metaEl.textContent = 'Connection lost';
         }
       });
+      if (frame.t === 'artifact-get') scheduleFetch(view, () => {
+        view.marker = currentMarker(view);
+        start();
+      });
+      else start();
     }
 
     function open(record) {
@@ -261,66 +288,105 @@
         if (record[key] !== undefined) view.record[key] = record[key];
       }
       hydratePublished();
-      view.marker = currentMarker();
       onPage();
     }
 
     // The open artifact's revision as the latest listing or card reports
     // it: a store artifact's from its listing row, a card's from the card.
     // Undefined when nothing reports one, or for a version, which stays.
-    function currentMarker() {
-      if (!view.id || view.kind !== 'artifact' || !view.record) return undefined;
-      if (view.id.startsWith('artifact:')) return storeMarkers.get(view.id.slice(9));
-      const record = published.find(candidate => candidate.id === view.id);
-      return record && record.artifactRevision !== undefined ? record.artifactRevision : undefined;
+    function currentMarker({id, kind}) {
+      if (!id || kind !== 'artifact') return undefined;
+      if (id.startsWith('artifact:')) return storeMarkers.get(id.slice(9));
+      if (agentMarkers.has(id)) return agentMarkers.get(id);
+      return published.find(candidate => candidate.id === id)?.artifactRevision;
     }
 
-    // Offer a reload once a newer revision arrives. The frame stays: it
-    // holds the reader's scroll position, in-frame drafts and anchors.
-    function checkMarker() {
-      const marker = currentMarker();
-      if (marker === undefined) return;
-      if (view.marker === undefined) view.marker = marker;
-      else if (marker !== view.marker && reloadButton && !view.pending) reloadButton.hidden = false;
+    function interacting(surface) {
+      const {frame} = surface;
+      return frame?.dirty || frame?.selected || frame?.focused || (surface === view && discussions?.interacting());
+    }
+
+    function checkMarkers() {
+      for (const surface of surfaces) {
+        const marker = currentMarker(surface);
+        if (marker === undefined) continue;
+        if (surface.marker === undefined) surface.marker = marker;
+        if (marker === surface.marker || surface.pending || !surface.reloadButton?.hidden
+            || (surface === view && !view.bytes)) continue;
+        if (surface.frame && !interacting(surface)) reload(surface);
+        else surface.reloadButton.hidden = false;
+      }
     }
 
     function storeRows(rows) {
       storeMarkers = new Map((Array.isArray(rows) ? rows : [])
         .filter(row => row && typeof row.id === 'string' && row.revision !== undefined)
         .map(row => [row.id, row.revision]));
-      checkMarker();
+      checkMarkers();
     }
 
-    // Fetch the open artifact again and show it in place, where its reader
-    // left it, once it arrives.
-    function reload() {
-      if (!view.id || view.kind !== 'artifact' || !view.bytes || view.pending) return;
-      const id = view.id;
-      const reqId = ++requestSequence;
-      view.pending = {staging: [], collected: 0, reqId, marker: currentMarker(),
-                      restore: {scroll: view.scroll, top: body ? body.scrollTop : 0}};
-      if (reloadButton) reloadButton.hidden = true;
-      const start = () => {
-        if (view.id !== id || view.pending?.reqId !== reqId) return;
-        if (metaEl) metaEl.textContent = 'Loading…';
-        lastFetch = Date.now();
-        send({t: 'artifact-get', reqId, id}).then(ok => {
-          if (!ok) failReload(reqId, 'Connection lost; reload again when it is back.');
-        });
-      };
-      const wait = lastFetch + FETCH_SPACING_MS - Date.now();
-      if (wait > 0) setTimeout(start, wait);
-      else start();
-    }
-
-    function failReload(reqId, message) {
-      if (view.pending?.reqId !== reqId) return;
-      view.pending = null;
-      if (metaEl && view.meta) {
-        metaEl.textContent = `${window.niwaTranscriptRenderer.formatBytes(view.bytes.length)} · ${view.meta.mime}`;
+    // Agent cards have host-namespaced IDs and never join the room's sidebar.
+    function agentRecords(records) {
+      // Switching agents replaces the snapshot, not revisions already seen by open readers.
+      const next = new Map();
+      for (const {id} of surfaces) if (agentMarkers.has(id)) next.set(id, agentMarkers.get(id));
+      for (const row of records) {
+        if (row?.artifact && row.artifactRevision !== undefined) next.set(row.id, row.artifactRevision);
       }
-      if (reloadButton) reloadButton.hidden = false;
-      flash(message);
+      agentMarkers = next;
+      checkMarkers();
+    }
+
+    // Share a transfer across readers of one file, not their scroll or drafts.
+    function reload(surface, manual = false) {
+      const {id} = surface;
+      if (!id || surface.kind !== 'artifact' || surface.pending) return;
+      surface.manual = manual;
+      surface.reloadButton.hidden = true;
+      if (surface === view && !view.bytes) note('Loading…');
+      if (surface !== view) surface.reloadButton.textContent = 'Updated · Reload';
+      const active = [...surfaces].find(other => other.id === id && other.pending?.staging);
+      if (active) {
+        surface.pending = active.pending;
+        return;
+      }
+      const reqId = ++requestSequence;
+      const pending = surface.pending = {staging: [], collected: 0, reqId};
+      scheduleFetch(pending, () => {
+        const reader = [...surfaces].find(other => other.pending === pending);
+        if (!reader) return;
+        pending.marker = currentMarker(reader);
+        watchReload(pending);
+        send({t: 'artifact-get', reqId, id}).then(ok => {
+          if (!ok) failReload(pending, 'Connection lost; reload again when it is back.');
+        }).catch(error => failReload(pending, error.message));
+      }, manual ? 0 : REVISION_BURST_MS);
+    }
+
+    function watchReload(pending) {
+      clearTimeout(pending.timer);
+      pending.timer = setTimeout(() => failReload(pending, 'The host did not finish the reload.'),
+                                 TRANSFER_TIMEOUT_MS);
+    }
+
+    function stopReload(surface) {
+      const {pending} = surface;
+      surface.pending = null;
+      if (pending && ![...surfaces].some(other => other.pending === pending)) clearTimeout(pending.timer);
+    }
+
+    function failReload(pending, message) {
+      for (const surface of surfaces) {
+        if (surface.pending !== pending) continue;
+        stopReload(surface);
+        surface.reloadButton.hidden = false;
+        if (surface !== view) surface.reloadButton.textContent = `${message} · Reload`;
+        else if (view.bytes) flash(message);
+        else {
+          if (metaEl) metaEl.textContent = '';
+          note(message);
+        }
+      }
     }
 
     // A project file, named by its path in the project.
@@ -416,23 +482,35 @@
         } catch (error) { transfer.finish(error); }
         return;
       }
-      if (view.pending && frame.reqId === view.pending.reqId) {
-        const pending = view.pending;
+      const pending = [...surfaces].find(s => s.pending?.reqId === frame.reqId)?.pending;
+      if (pending) {
         let bytes;
         try { bytes = receive(pending, frame); }
         catch (error) {
-          failReload(pending.reqId, error.message);
+          failReload(pending, error.message);
           return;
         }
-        if (bytes) {
-          view.pending = null;
-          view.bytes = bytes;
-          view.meta = pending.meta;
-          if (pending.marker !== undefined) view.marker = pending.marker;
-          renderContent(pending.restore);
-          // A change while it loaded is offered again.
-          checkMarker();
+        if (!bytes) return watchReload(pending);
+        for (const surface of surfaces) {
+          if (surface.pending !== pending) continue;
+          stopReload(surface);
+          if (!surface.manual && interacting(surface)) {
+            surface.reloadButton.hidden = false;
+            continue;
+          }
+          const latest = currentMarker(surface);
+          if (latest !== undefined && latest !== pending.marker) {
+            if (latest !== surface.marker || (surface === view && !view.bytes)) reload(surface, surface.manual);
+            continue;
+          }
+          if (pending.marker !== undefined) surface.marker = pending.marker;
+          if (surface === view) {
+            view.bytes = bytes;
+            view.meta = pending.meta;
+            renderContent({scroll: view.scroll, top: body?.scrollTop});
+          } else renderTab(surface, bytes);
         }
+        checkMarkers();
         return;
       }
       if (!view.id || frame.reqId !== view.reqId) return;
@@ -445,7 +523,6 @@
         return;
       }
       if (bytes) {
-        view.bytes = bytes;
         if (view.record && view.meta.name) {
           view.filename = view.meta.name;
           if (!view.record.title && !view.record.artifact) {
@@ -454,7 +531,14 @@
           }
           view.record.artifact = view.filename;
         }
+        const latest = currentMarker(view);
+        if (view.meta.mime === 'text/html' && latest !== undefined && latest !== view.marker) {
+          reload(view);
+          return;
+        }
+        view.bytes = bytes;
         renderContent();
+        checkMarkers();
       } else if (view.staging && metaEl && view.meta.size > 0) {
         const percent = Math.min(
           99, Math.round((view.collected * 0.75 * 100) / view.meta.size));
@@ -471,10 +555,28 @@
       }
       const doc = opened.document;
       doc.title = view.name;
-      const frame = sandboxedFrame(doc, text());
-      frame.setAttribute('style', 'border:0;width:100vw;height:100vh;display:block');
       doc.body.setAttribute('style', 'margin:0');
-      doc.body.append(frame);
+      const button = doc.createElement('button');
+      button.textContent = 'Updated · Reload';
+      button.hidden = true;
+      button.setAttribute('style', 'position:fixed;top:8px;right:8px;padding:8px;cursor:pointer');
+      const surface = {id: view.id, kind: view.kind, marker: view.marker, doc, reloadButton: button};
+      surfaces.add(surface);
+      opened.addEventListener('pagehide', () => {
+        stopReload(surface);
+        surfaces.delete(surface);
+      }, {once: true});
+      listen(opened, surface);
+      renderTab(surface, view.bytes);
+      checkMarkers();
+    }
+
+    function renderTab(surface, bytes) {
+      const {doc, scroll} = surface;
+      const frame = sandboxedFrame(doc, new TextDecoder().decode(bytes), false, scroll);
+      frame.setAttribute('style', 'border:0;width:100vw;height:100vh;display:block');
+      doc.body.replaceChildren(frame, surface.reloadButton);
+      surface.frame = frame;
     }
 
     function downloadFile() {
@@ -512,7 +614,7 @@
       if (discussions) discussions.records(records);
       const pageChanged = hydratePublished();
       paint();
-      checkMarker();
+      checkMarkers();
       if (pageChanged) onPage();
     }
 
@@ -559,16 +661,23 @@
     }
 
     if (closeButton) closeButton.addEventListener('click', close);
-    if (reloadButton) reloadButton.addEventListener('click', reload);
-    if (typeof window.addEventListener === 'function') {
-      window.addEventListener('message', event => {
+    function listen(shell, surface) {
+      surface.reloadButton?.addEventListener('click', () => reload(surface, true));
+      shell.addEventListener?.('message', event => {
         const data = event.data;
-        if (!view.frame || event.source !== view.frame.contentWindow
-            || !data || data.t !== 'artifact-scroll'
-            || !Number.isFinite(data.x) || !Number.isFinite(data.y)) return;
-        view.scroll = {x: data.x, y: data.y};
+        if (!surface.frame || event.source !== surface.frame.contentWindow || !data) return;
+        if (data.t === 'artifact-scroll' && Number.isFinite(data.x) && Number.isFinite(data.y)) {
+          surface.scroll = {x: data.x, y: data.y};
+        } else if (data.t === 'artifact-dirty') {
+          surface.frame.dirty = true;
+          surface.manual = false; // Reload only discards edits made before the click.
+        } else if (data.t === 'artifact-selection' || data.t === 'artifact-focus') {
+          surface.frame[data.t === 'artifact-selection' ? 'selected' : 'focused'] = data.active === true;
+          if (data.active === true) surface.manual = false;
+        }
       });
     }
+    listen(window, view);
     if (tab) tab.addEventListener('click', openTab);
     if (download) download.addEventListener('click', downloadFile);
     // ASK is {available, run}: whether a file can start a session here,
@@ -606,7 +715,7 @@
     }
 
     return Object.freeze({open, openFile, download: downloadPath, render, attachedRows, storeRows, handle,
-                          handleDelete, close, describe,
+                          agentRecords, handleDelete, close, describe,
                           page: () => (panel && !panel.hidden ? view.store : null),
                           setTheme, queue, handleDiscussion, storedDiscussions, discuss, activity});
   }

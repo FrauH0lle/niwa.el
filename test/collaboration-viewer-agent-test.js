@@ -23,6 +23,7 @@ const document = {
 const sent = [];
 const notices = [];
 const artifacts = [];
+const snapshots = [];
 let connected = true;
 let poll = null;
 const window = {};
@@ -41,6 +42,7 @@ const controller = window.niwaAgentView.create({
   send(frame) { sent.push(frame); return Promise.resolve(connected); },
   el: (tag, className, text) => element(document, tag, className, text),
   openArtifact: record => artifacts.push(record),
+  onArtifacts: records => snapshots.push(records),
   flash: message => notices.push(message),
 });
 
@@ -171,6 +173,7 @@ const childRecord = {id: 'tool-child-secondary', kind: 'tool', artifact: 'child/
   store: 'child', title: 'Secondary file', size: 7};
 controller.open({path: '/root/worker', segment: 3});
 controller.handle({reqId: sent.at(-1).reqId, final: true, records: [childRecord]});
+assert.equal(snapshots.at(-1)?.[0], childRecord);
 const descendants = node => [node, ...node.children.flatMap(descendants)];
 const artifactLink = descendants(nodes['agent-transcript']).find(node => node.className.includes('artifact-open'));
 const destination = JSON.parse(decodeURIComponent(artifactLink.href.split('destination=')[1]));

@@ -32,6 +32,8 @@ async function main() {
       if (sendFailure === 'throw') throw new Error('Sealing failed');
       if (sendFailure === 'reject') return Promise.reject(new Error('Transport failed'));
       if (sendFailure === 'false') return Promise.resolve(false);
+      // Answer the parallel list request so its timeout isn't mistaken for a history poll.
+      if (frame.action === 'list') queueMicrotask(() => controller.handle({reqId: frame.reqId, discussions: []}));
       return delayedSend && frame.action === 'history'
         ? new Promise(resolve => { releaseSend = resolve; }) : Promise.resolve(true);
     },

@@ -60,7 +60,7 @@ const window = {
   },
   open() {
     if (blockPopup) return null;
-    const tab = {document: {
+    const tab = {addEventListener() {}, document: {
       title: '', body: new Element('body'),
       createElement: tag => new Element(tag),
     }};
@@ -68,10 +68,15 @@ const window = {
     return tab;
   },
 };
+let now = 10000;
 const context = {
   window, document, console, URL: TestURL, Blob: TestBlob,
-  TextDecoder, Uint8Array, atob,
-  setTimeout: callback => { timers.set(++timerSequence, callback); return timerSequence; },
+  TextDecoder, Uint8Array, atob, Date: {now: () => now},
+  setTimeout: (callback, ms) => {
+    callback.due = now + ms;
+    timers.set(++timerSequence, callback);
+    return timerSequence;
+  },
   clearTimeout: id => timers.delete(id),
 };
 load('relay/viewer/viewer-artifact.js', context);
@@ -90,6 +95,18 @@ const controller = window.niwaArtifactView.create({
   canDelete: () => true,
   ask: {available: () => askAvailable, run: path => asked.push(path)},
 });
+
+const flush = (ms = 1200) => {
+  now += ms;
+  for (const [id, callback] of [...timers]) {
+    if (callback.due <= now && timers.delete(id)) callback();
+  }
+};
+// Independent preview cases start outside the previous guest fetch window.
+function openAfterWindow(record) {
+  now += 1200;
+  controller.open(record);
+}
 
 controller.render([
   {id: 'old', artifact: 'mockup.html', size: 10},
@@ -165,7 +182,7 @@ nodes['artifact-download'].dispatch('click');
 assert.equal(links.at(-1).download, 'mockup.html');
 assert.equal(links.at(-1).clicked, true);
 
-controller.open({id: 'markdown', artifact: 'notes.md'});
+openAfterWindow({id: 'markdown', artifact: 'notes.md'});
 assert.deepEqual({...sent[1]},
                  {t: 'artifact-get', reqId: 2, id: 'markdown'});
 controller.handle({reqId: 1, mime: 'text/html', size: html.length,
@@ -177,7 +194,7 @@ assert.match(nodes['artifact-body'].children[0].className, /artifact-prose/);
 assert.match(textOf(nodes['artifact-body']), /# Notes/);
 assert.equal(nodes['artifact-tab'].hidden, true);
 
-controller.open({id: 'refused', artifact: 'gone.txt'});
+openAfterWindow({id: 'refused', artifact: 'gone.txt'});
 controller.handle({reqId: 3, error: 'Deleted on the host'});
 assert.match(textOf(nodes['artifact-body']), /Deleted on the host/);
 nodes['artifact-close'].dispatch('click');
@@ -188,7 +205,7 @@ assert.deepEqual(revoked, created);
 
 (async () => {
 // Writable links delete a loaded artifact; the host answers by request id.
-controller.open({id: 'markdown', artifact: 'notes.md'});
+openAfterWindow({id: 'markdown', artifact: 'notes.md'});
 assert.equal(nodes['artifact-delete'].hidden, true, 'nothing to delete while loading');
 controller.handle({reqId: 4, mime: 'text/markdown', size: markdown.length,
                    data: Buffer.from(markdown).toString('base64'), final: true});
@@ -234,7 +251,7 @@ assert.equal(nodes['artifact-body'].children[0].tagName, 'pre');
 assert.equal(nodes['artifact-ask'].hidden, true);
 // An artifact never offers Ask.
 askAvailable = true;
-controller.open({id: 'markdown', artifact: 'notes.md'});
+openAfterWindow({id: 'markdown', artifact: 'notes.md'});
 controller.handle({reqId: 7, mime: 'text/markdown', size: markdown.length,
                    data: Buffer.from(markdown).toString('base64'), final: true});
 assert.equal(nodes['artifact-ask'].hidden, true);
@@ -245,7 +262,7 @@ assert.equal(nodes['artifacts-box'].hidden, true);
 assert.deepEqual(summary, {key: 'artifacts', text: ''});
 
 // A historical snapshot previews normally but cannot comment, delete, or start a chat.
-controller.open({id: 'artifact:page', store: 'page', artifact: 'page/index.html', version: 1});
+openAfterWindow({id: 'artifact:page', store: 'page', artifact: 'page/index.html', version: 1});
 assert.deepEqual({...sent.at(-1)}, {t: 'artifact-get', reqId: 8, id: 'artifact:page', version: 1});
 controller.handle({reqId: 8, mime: 'text/html', size: 3,
                    data: Buffer.from('old').toString('base64'), final: true});
@@ -256,8 +273,9 @@ assert.match(textOf(nodes['artifact-title']), /Version 1/);
 controller.close();
 
 // Rapid version changes have distinct requests, and only the active failure settles.
-controller.open({id: 'artifact:page', artifact: 'page/index.html', version: 1});
+openAfterWindow({id: 'artifact:page', artifact: 'page/index.html', version: 1});
 controller.open({id: 'artifact:page', artifact: 'page/index.html', version: 2});
+flush();
 assert.deepEqual(sent.slice(-2).map(frame => [frame.reqId, frame.version]), [[9, 1], [10, 2]]);
 controller.handle({reqId: 9, error: 'Old request failed'});
 assert.equal(textOf(nodes['artifact-body']), 'Loading…');
@@ -268,30 +286,30 @@ assert.equal(textOf(nodes['artifact-body']), 'Please wait a moment');
 controller.close();
 
 // Two artifacts may share a title; a delayed deletion still names an identity.
-controller.open({id: 'artifact:first', artifact: 'first/index.html', title: 'Review'});
+openAfterWindow({id: 'artifact:first', artifact: 'first/index.html', title: 'Review'});
 controller.handle({reqId: 11, mime: 'text/html', data: encoded, final: true});
 nodes['artifact-delete'].dispatch('click');
 await new Promise(resolve => setImmediate(resolve));
 const deleteId = sent.at(-1).reqId;
-controller.open({id: 'artifact:second', artifact: 'second/index.html', title: 'Review'});
+openAfterWindow({id: 'artifact:second', artifact: 'second/index.html', title: 'Review'});
 controller.handleDelete({reqId: deleteId, ok: true});
 assert.equal(nodes['artifact-panel'].hidden, false);
 assert.equal(controller.describe().artifact.id, 'artifact:second');
 controller.close();
 
 // A tool card and store row are aliases for the same deleted artifact.
-controller.open({id: 'tool-card', store: 'first', artifact: 'first/index.html', title: 'Review'});
+openAfterWindow({id: 'tool-card', store: 'first', artifact: 'first/index.html', title: 'Review'});
 controller.handle({reqId: sent.at(-1).reqId, mime: 'text/html', data: encoded, final: true});
 nodes['artifact-delete'].dispatch('click');
 await new Promise(resolve => setImmediate(resolve));
 const aliasDeleteId = sent.at(-1).reqId;
-controller.open({id: 'artifact:first', store: 'first', artifact: 'first/index.html', title: 'Review'});
+openAfterWindow({id: 'artifact:first', store: 'first', artifact: 'first/index.html', title: 'Review'});
 controller.handleDelete({reqId: aliasDeleteId, ok: true});
 assert.equal(nodes['artifact-panel'].hidden, true);
 
 // Identifier-only new-tab routes hydrate download names from the matching host
 // transfer, without accepting stale/error responses or losing version labels.
-controller.open({id: 'opaque-deep-link', version: 2, agent: {path: '/root/worker', segment: 3}});
+openAfterWindow({id: 'opaque-deep-link', version: 2, agent: {path: '/root/worker', segment: 3}});
 const deepReq = sent.at(-1).reqId;
 controller.handle({reqId: deepReq - 1, name: 'wrong.html', data: encoded, final: true});
 assert.equal(nodes['artifact-title'].textContent, 'artifact · Version 2');
@@ -304,12 +322,12 @@ assert.equal(controller.describe().artifact.version, 2);
 assert.deepEqual({...controller.describe().artifact.agent}, {path: '/root/worker', segment: 3});
 nodes['artifact-download'].dispatch('click');
 assert.equal(links.at(-1).download, 'index.html');
-controller.open({id: 'opaque-deep-link', title: 'Custom review'});
+openAfterWindow({id: 'opaque-deep-link', title: 'Custom review'});
 controller.handle({reqId: sent.at(-1).reqId, name: 'reviews/new.html', mime: 'text/html', data: encoded, final: true});
 assert.equal(nodes['artifact-title'].textContent, 'Custom review');
 nodes['artifact-download'].dispatch('click');
 assert.equal(links.at(-1).download, 'new.html');
-controller.open({id: 'refused-deep-link'});
+openAfterWindow({id: 'refused-deep-link'});
 controller.handle({reqId: sent.at(-1).reqId, name: 'refused.html', error: 'Unavailable'});
 assert.equal(nodes['artifact-title'].textContent, 'artifact');
 assert.equal(controller.describe().artifact.artifact, undefined);
@@ -374,32 +392,34 @@ for (const [id, callback] of timers) { timers.delete(id); callback(); }
 assert.deepEqual([...revoked].sort(), [...created].sort(), 'all object URLs are released');
 sendOk = true;
 
-// A newer revision of the open artifact offers a reload. The panel keeps
-// its frame, with its scroll and drafts, until the user asks.
+// HTML follows revisions automatically, once per burst, without losing position.
 const reload = nodes['artifact-reload'];
 const base64 = text => Buffer.from(text).toString('base64');
-const flush = () => { for (const [id, callback] of timers) { timers.delete(id); callback(); } };
 controller.storeRows([{id: 'live', revision: 'r1'}]);
-controller.open({id: 'artifact:live', store: 'live', artifact: 'live/index.html', title: 'Live'});
+openAfterWindow({id: 'artifact:live', store: 'live', artifact: 'live/index.html', title: 'Live'});
 controller.handle({reqId: sent.at(-1).reqId, mime: 'text/html', data: base64('<p>one'), final: true});
 const firstFrame = nodes['artifact-body'].children[0];
 assert.equal(reload.hidden, true);
 controller.storeRows([{id: 'live', revision: 'r1'}, {id: 'other', revision: 'x'}]);
 assert.equal(reload.hidden, true, 'an unchanged listing offers nothing');
+now += 5000; // Even after the host's fetch window, collapse a burst.
+const beforeBurst = sent.length;
 controller.storeRows([{id: 'live', revision: 'r2'}]);
-assert.equal(reload.hidden, false);
+controller.storeRows([{id: 'live', revision: 'r2b'}]);
+flush();
+assert.equal(sent.length, beforeBurst + 1, 'one automatic fetch for the latest revision');
 assert.equal(nodes['artifact-body'].children[0], firstFrame, 'the frame is not reset');
 // The frame reports its scroll position; the reloaded frame returns to it.
 firstFrame.contentWindow = {postMessage() {}};
 windowListeners.message.forEach(listener => listener(
   {source: firstFrame.contentWindow, data: {t: 'artifact-scroll', x: 0, y: 240}}));
-reload.dispatch('click');
-flush();
 assert.equal(reload.hidden, true);
 const reloadReq = sent.at(-1).reqId;
 assert.deepEqual({...sent.at(-1)}, {t: 'artifact-get', reqId: reloadReq, id: 'artifact:live'});
 assert.equal(nodes['artifact-body'].children[0], firstFrame, 'the old content stays while loading');
 controller.handle({reqId: reloadReq, mime: 'text/html', data: base64('<p>two'), final: true});
+flush();
+assert.equal(sent.length, beforeBurst + 1);
 const secondFrame = nodes['artifact-body'].children[0];
 const restored = loadFrame(secondFrame);
 assert.match(restored, /<p>two/);
@@ -407,35 +427,162 @@ assert.match(restored, /scrollTo\(0,240\)/);
 assert.equal(controller.describe().artifact.id, 'artifact:live');
 // A refused reload keeps the content and the offer.
 controller.storeRows([{id: 'live', revision: 'r3'}]);
-reload.dispatch('click');
 flush();
 controller.handle({reqId: sent.at(-1).reqId, error: 'Please wait a moment, then open the artifact again'});
 assert.equal(nodes['artifact-body'].children[0], secondFrame);
 assert.equal(reload.hidden, false);
 assert.match(flashes.at(-1), /wait a moment/);
+// Even if the connection disappears mid-stream, a retry remains possible.
+reload.dispatch('click');
+flush();
+const lost = sent.at(-1).reqId;
+controller.handle({reqId: lost, mime: 'text/html', data: base64('lost')});
+flush(31000);
+assert.equal(reload.hidden, false, 'a stalled reload offers retry');
+controller.handle({reqId: lost, final: true});
+assert.equal(nodes['artifact-body'].children[0], secondFrame);
 controller.close();
 assert.equal(reload.hidden, true);
 // A card follows its own file's revision; a version never changes.
 controller.render([{id: 'card', artifact: 'live/notes.txt', store: 'live', artifactRevision: 'c1'}]);
-controller.open({id: 'card', artifact: 'live/notes.txt', store: 'live'});
+openAfterWindow({id: 'card', artifact: 'live/notes.txt', store: 'live'});
 controller.handle({reqId: sent.at(-1).reqId, mime: 'text/plain', data: base64('notes'), final: true});
 controller.storeRows([{id: 'live', revision: 'r4'}]);
 assert.equal(reload.hidden, true, 'the primary file changing says nothing of this one');
 controller.render([{id: 'card', artifact: 'live/notes.txt', store: 'live', artifactRevision: 'c2'}]);
 assert.equal(reload.hidden, false);
-controller.open({id: 'artifact:live', store: 'live', artifact: 'live/index.html', version: 1});
+openAfterWindow({id: 'artifact:live', store: 'live', artifact: 'live/index.html', version: 1});
 controller.handle({reqId: sent.at(-1).reqId, mime: 'text/html', data: base64('old'), final: true});
+const versionCount = sent.length;
 controller.storeRows([{id: 'live', revision: 'r5'}]);
+flush();
+assert.equal(sent.length, versionCount);
 assert.equal(reload.hidden, true);
 // A remote artifact without an announced change is null, then changes.
 controller.storeRows([{id: 'remote', revision: null}]);
-controller.open({id: 'artifact:remote', store: 'remote', artifact: 'remote/'});
+openAfterWindow({id: 'artifact:remote', store: 'remote', artifact: 'remote/'});
 controller.handle({reqId: sent.at(-1).reqId, mime: 'text/html', data: base64('r'), final: true});
 controller.storeRows([{id: 'remote', revision: null}]);
 assert.equal(reload.hidden, true);
+const remoteCount = sent.length;
 controller.storeRows([{id: 'remote', revision: 'f1'}]);
+flush();
+assert.equal(sent.length, remoteCount + 1);
+assert.equal(reload.hidden, true);
+// Input after the first chunk still wins over an automatic replacement.
+const liveFrame = nodes['artifact-body'].children[0];
+loadFrame(liveFrame);
+const remoteReq = sent.at(-1).reqId;
+controller.handle({reqId: remoteReq, mime: 'text/html', data: base64('new')});
+windowListeners.message.forEach(listener => listener(
+  {source: liveFrame.contentWindow, data: {t: 'artifact-dirty'}}));
+controller.handle({reqId: remoteReq, data: '', final: true});
+assert.equal(nodes['artifact-body'].children[0], liveFrame, 'do not discard recent input');
 assert.equal(reload.hidden, false);
+reload.dispatch('click');
+flush();
+const retry = sent.at(-1).reqId;
+controller.handle({reqId: retry, mime: 'text/html', data: base64('new')});
+windowListeners.message.forEach(listener => listener(
+  {source: liveFrame.contentWindow, data: {t: 'artifact-dirty'}}));
+controller.handle({reqId: retry, final: true});
+assert.equal(nodes['artifact-body'].children[0], liveFrame, 'reload did not authorize later edits');
+assert.equal(reload.hidden, false);
+reload.dispatch('click');
+flush();
+controller.storeRows([{id: 'remote', revision: 'newer'}]);
+controller.handle({reqId: sent.at(-1).reqId, mime: 'text/html', data: base64('stale'), final: true});
+assert.equal(nodes['artifact-body'].children[0], liveFrame, 'skip superseded manual responses too');
+flush();
+controller.handle({reqId: sent.at(-1).reqId, mime: 'text/html', data: base64('new'), final: true});
+assert.match(loadFrame(nodes['artifact-body'].children[0]), /new$/);
+// Two surfaces on one file share a fetch. A different file must wait for
+// the next guest fetch window, even if both changes arrive in one listing.
+nodes['artifact-tab'].dispatch('click');
+controller.storeRows([{id: 'remote', revision: 'newer'}, {id: 'live', revision: 'r5'}]);
+openAfterWindow({id: 'artifact:live', store: 'live'});
+controller.handle({reqId: sent.at(-1).reqId, mime: 'text/html', data: encoded, final: true});
+nodes['artifact-tab'].dispatch('click');
+const overlap = sent.length;
+controller.storeRows([{id: 'remote', revision: 'f2'}, {id: 'live', revision: 'r6'}]);
+flush();
+assert.equal(sent.length, overlap + 1, 'one fetch per guest window');
+const previous = nodes['artifact-body'].children[0];
+controller.storeRows([{id: 'remote', revision: 'f2'}, {id: 'live', revision: 'r7'}]);
+controller.handle({reqId: sent.at(-1).reqId, mime: 'text/html', data: encoded, final: true});
+assert.equal(nodes['artifact-body'].children[0], previous, 'skip an already superseded response');
+flush();
+assert.deepEqual(sent.slice(overlap).map(f => f.id).sort(), ['artifact:live', 'artifact:remote']);
+controller.handle({reqId: sent.at(-1).reqId, mime: 'text/html', data: encoded, final: true});
+flush();
+assert.equal(sent.at(-1).id, 'artifact:live');
+controller.handle({reqId: sent.at(-1).reqId, mime: 'text/html', data: base64('latest'), final: true});
+assert.match(loadFrame(nodes['artifact-body'].children[0]), /latest$/);
+assert.match(loadFrame(opened.at(-1).document.body.children[0]), /latest$/);
 controller.close();
+const [tabFrame, tabRetry] = opened.at(-1).document.body.children;
+controller.storeRows([{id: 'live', revision: 'r8'}]);
+flush();
+controller.handle({reqId: sent.at(-1).reqId, error: 'Origin unavailable'});
+assert.equal(opened.at(-1).document.body.children[0], tabFrame);
+assert.equal(tabRetry.hidden, false);
+assert.match(tabRetry.textContent, /Origin unavailable.*Reload/);
+
+// Do not run scripts from an initial response already known to be obsolete.
+controller.storeRows([{id: 'first', revision: 'v1'}]);
+openAfterWindow({id: 'artifact:first', store: 'first'});
+const initial = sent.at(-1).reqId;
+controller.storeRows([{id: 'first', revision: 'v2'}]);
+controller.handle({reqId: initial, mime: 'text/html', data: base64('obsolete'), final: true});
+assert.notEqual(nodes['artifact-body'].children[0].tagName, 'iframe');
+flush();
+assert.notEqual(sent.at(-1).reqId, initial);
+controller.handle({reqId: sent.at(-1).reqId, error: 'Origin unavailable'});
+assert.equal(textOf(nodes['artifact-body']), 'Origin unavailable');
+assert.equal(reload.hidden, false);
+reload.dispatch('click');
+assert.equal(textOf(nodes['artifact-body']), 'Loading…');
+flush();
+controller.handle({reqId: sent.at(-1).reqId, mime: 'text/html', data: base64('current'), final: true});
+assert.match(loadFrame(nodes['artifact-body'].children[0]), /current$/);
+
+const card = {id: 'agent-artifact-abc', artifact: 'child/index.html', artifactRevision: 'one'};
+controller.agentRecords([card]);
+openAfterWindow({...card, agent: {path: '/root/worker'}});
+controller.handle({reqId: sent.at(-1).reqId, mime: 'text/html', data: base64('first'), final: true});
+const beforeAgentUpdate = sent.length;
+controller.render([]);
+controller.agentRecords([{...card, artifactRevision: 'two'}]);
+flush();
+assert.equal(sent.length, beforeAgentUpdate + 1);
+assert.equal(sent.at(-1).id, card.id);
+const agentFrame = nodes['artifact-body'].children[0];
+controller.agentRecords([{...card, artifactRevision: 'three'}]);
+controller.agentRecords([{...card, id: 'another-agent'}]);
+controller.handle({reqId: sent.at(-1).reqId, mime: 'text/html', data: base64('second'), final: true});
+assert.equal(nodes['artifact-body'].children[0], agentFrame, 'switching agents cannot revive stale HTML');
+flush();
+controller.handle({reqId: sent.at(-1).reqId, mime: 'text/html', data: base64('third'), final: true});
+assert.match(loadFrame(nodes['artifact-body'].children[0]), /third$/);
+
+// An automatic refresh and a user opening history share the host's fetch limit.
+const afterRefresh = sent.length;
+controller.open({id: 'artifact:other', version: 1});
+controller.open({id: 'artifact:other', version: 2});
+assert.equal(sent.length, afterRefresh, 'do not spend the same fetch window twice');
+flush();
+assert.equal(sent.length, afterRefresh + 1);
+assert.equal(sent.at(-1).version, 2, 'only the current open survives the wait');
+controller.storeRows([{id: 'other', revision: 'v1'}]);
+controller.open({id: 'artifact:other'});
+controller.storeRows([{id: 'other', revision: 'v2'}]);
+flush();
+controller.handle({reqId: sent.at(-1).reqId, mime: 'text/html', data: base64('latest'), final: true});
+assert.equal(nodes['artifact-body'].children[0].tagName, 'iframe', 'use the revision at request time');
+controller.open({id: 'artifact:other', version: 3});
+controller.close();
+flush();
+assert.equal(sent.length, afterRefresh + 2, 'closing cancels an unsent open');
 
 console.log('viewer artifact passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -66,7 +66,9 @@ const window = {
     renderMarkdown: text => element(document, 'article', 'prose', text),
   },
 };
+let now = Date.now();
 const context = {
+  clearTimeout, Date: {now: () => now},
   window, document, console, TextDecoder, TextEncoder, Uint8Array, atob,
   URL, Blob: class {}, crypto: require('node:crypto').webcrypto,
   localStorage: {getItem: () => null, setItem: () => {}},
@@ -255,6 +257,7 @@ assert.deepEqual(JSON.parse(JSON.stringify(sentFrames.at(-1))),
 const canonical = {id: 'tool-exact-secondary', kind: 'tool', artifact: 'page/secondary.html',
   store: 'page', title: 'Secondary design'};
 for (const ordering of ['before-open', 'before-bytes', 'after-bytes']) {
+  now += 2000; // Each deep link starts outside the previous fetch window.
   controller.close();
   controller.render([]);
   const fetchesBefore = sentFrames.filter(frame => frame.t === 'artifact-get').length;
@@ -289,6 +292,7 @@ for (const ordering of ['before-open', 'before-bytes', 'after-bytes']) {
 }
 controller.close();
 controller.render([canonical]);
+now += 2000;
 controller.open({id: canonical.id, version: 2});
 controller.handle({reqId: sentFrames.at(-1).reqId, mime: 'text/html',
   data: Buffer.from(html).toString('base64'), final: true});
@@ -297,6 +301,7 @@ assert.equal(nodes['artifact-title'].textContent, `${canonical.title} · Version
 assert.equal(nodes['artifact-discussion'].hidden, true, 'historical versions remain read-only');
 controller.close();
 const child = {...canonical, store: 'child', artifact: 'child/secondary.html', agent: {path: '/root/worker', segment: 3}};
+now += 2000;
 controller.open(child);
 controller.render([canonical]);
 assert.equal(controller.describe().artifact.store, 'child', 'root records cannot replace exact child metadata');

@@ -4,8 +4,7 @@
  * all on one whiteboard.  The browser joins through the origin's session
  * room; the package through the artifact's edit link.  The package then
  * edits an HTML artifact's files through its own link, checked at the
- * origin; the origin's browser, with the page open, offers a reload that
- * shows the edit.
+ * origin; the browser follows HTML edits unless it would lose user input.
  *
  * The origin is shared-editing/test/room.el: it runs real tools and the
  * real sharing operation on request through files in its directory.
@@ -224,10 +223,12 @@ test(
       // An HTML artifact through its edit link: the primary file reads,
       // an edit lands at the origin, and a write after an origin-side
       // change is refused as stale with the current content.
-      const html = '<!doctype html>\n<h1>Hello</h1>\n';
+      const html = '<!doctype html>\n<h1>Hello</h1>\n<input><button>Next</button><div style="height:2000px"></div>';
       await origin('HtmlFile', { id: 'landing', file: 'index.html', title: 'Landing', content: html });
       const site = await origin('ArtifactSharing', { id: 'landing', operation: 'share' });
       assert.match(site.edit, /^http:\/\/127\.0\.0\.1:\d+\/#/);
+      // Open the panel while the origin connects the new artifact room.
+      await page.goto(`${links.full}?artifact=landing`);
       assert.match(execFileSync(process.execPath, [cli, 'attach', site.edit, '--name', 'site'],
         { env: consumer, encoding: 'utf8' }), /Attached site: Landing \(html, edit link\)/);
       const listed = await mcp.call('list_artifacts', {});
@@ -239,7 +240,6 @@ test(
       assert.equal(files.text, `index.html (${Buffer.byteLength(html)} bytes, primary)`);
       // The origin's browser has the page open in its panel, through the
       // link Project artifacts `o' opens.
-      await page.goto(`${links.full}?artifact=landing`);
       const panelFrame = page.frameLocator('#artifact-body iframe');
       const heading = () => panelFrame.locator('h1').textContent();
       await until(async () => (await heading()) === 'Hello');
@@ -255,13 +255,15 @@ test(
       const popup = page.waitForEvent('popup');
       await page.locator('#artifact-tab').click();
       const tab = await popup;
-      assert.equal(await tab.frameLocator('iframe').locator('h1').innerText({ timeout: 5000 }), 'Hello');
-      await tab.close();
+      const tabFrame = tab.frameLocator('iframe');
+      assert.equal(await tabFrame.locator('h1').innerText({ timeout: 5000 }), 'Hello');
+      await tabFrame.locator('body').evaluate(() => scrollTo(0, 360));
       await page.locator('#artifact-discussion').click();
       await panelFrame.locator('h1').click({ position: { x: 12, y: 16 } });
       const target = page.locator('#artifact-side .ds-thread:not([hidden]) .ds-target');
       assert.match(await target.innerText({ timeout: 5000 }), /Hello/);
-      await page.locator('#artifact-side-close').click();
+      const draft = page.locator('#artifact-side textarea');
+      await draft.fill('Keep this discussion draft');
       await panelFrame.locator('body').evaluate(() => (window.beforeReload = true));
       const reloadButton = page.locator('#artifact-reload');
       assert.equal(await reloadButton.isHidden(), true);
@@ -269,16 +271,63 @@ test(
         old_string: '<h1>Hello</h1>', new_string: '<h1>Hello, world</h1>' });
       assert.equal(fileEdit.isError, false, fileEdit.text);
       assert.match(fileEdit.text, /^Edited index\.html/);
-      const htmlEdited = '<!doctype html>\n<h1>Hello, world</h1>\n';
+      const htmlEdited = html.replace('Hello', 'Hello, world');
       assert.equal((await origin('HtmlFile', { id: 'landing', file: 'index.html' })).text, htmlEdited);
-      // The edit offers a reload without resetting the open page; the
-      // reload shows it.
-      await reloadButton.waitFor({ state: 'visible' });
+      // Selecting a discussion target and drafting on it blocks replacement.
+      await reloadButton.waitFor({ state: 'visible', timeout: 5000 });
+      await tabFrame.getByText('Hello, world').waitFor({ timeout: 5000 });
+      assert.equal(await tabFrame.locator('body').evaluate(() => scrollY), 360);
+      assert.equal(await draft.inputValue(), 'Keep this discussion draft');
+      await draft.evaluate(input => {
+        document.querySelector('#artifact-reload').click();
+        input.value += ' after reload';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await reloadButton.waitFor({ state: 'visible', timeout: 5000 });
+      assert.equal(await draft.inputValue(), 'Keep this discussion draft after reload');
+      await page.locator('#artifact-side-close').click();
       assert.equal(await heading(), 'Hello');
       assert.equal(await panelFrame.locator('body').evaluate(() => window.beforeReload), true);
       await reloadButton.click();
       await until(async () => (await heading()) === 'Hello, world');
       assert.equal(await reloadButton.isHidden(), true);
+      const editHeading = async (before, after) => {
+        const edit = await mcp.call('edit_artifact_file', { name: 'site', file: 'index.html',
+          old_string: `<h1>${before}</h1>`, new_string: `<h1>${after}</h1>` });
+        assert.equal(edit.isError, false, edit.text);
+      };
+      await panelFrame.locator('input').fill('unsaved');
+      await panelFrame.locator('input').blur();
+      await editHeading('Hello, world', 'Second edit');
+      await reloadButton.waitFor({ state: 'visible', timeout: 5000 });
+      assert.equal(await panelFrame.locator('input').inputValue(), 'unsaved');
+      await reloadButton.click();
+      await until(async () => (await heading()) === 'Second edit');
+      const tabReload = tab.getByRole('button', { name: 'Updated · Reload' });
+      await tabFrame.getByText('Second edit').selectText();
+      await panelFrame.locator('input').focus();
+      await editHeading('Second edit', 'Focus protected');
+      await Promise.all([tabReload.waitFor({ timeout: 5000 }),
+        reloadButton.waitFor({ state: 'visible', timeout: 5000 })]);
+      assert.equal(await panelFrame.locator('input').evaluate(e => document.activeElement === e), true);
+      assert.equal(await tabFrame.locator('body').evaluate(() => String(getSelection())), 'Second edit');
+      await tabReload.click();
+      await tabFrame.getByText('Focus protected').waitFor({ timeout: 5000 });
+      await page.locator('#artifact-close').click();
+      await tabFrame.getByRole('button').focus();
+      await editHeading('Focus protected', 'Panel closed');
+      await tabReload.waitFor({ timeout: 5000 });
+      assert.equal(await tabFrame.getByRole('button').evaluate(e => document.activeElement === e), true);
+      await tabReload.click();
+      await tabFrame.getByText('Panel closed').waitFor({ timeout: 5000 });
+      assert.equal(await tabFrame.locator('body').evaluate(() => self.origin), 'null');
+      await tabFrame.locator('input').fill('tab draft');
+      await editHeading('Panel closed', 'Tab edit');
+      await tabReload.waitFor({ timeout: 5000 });
+      assert.equal(await tabFrame.locator('input').inputValue(), 'tab draft');
+      await tabReload.click();
+      await tabFrame.getByText('Tab edit').waitFor({ timeout: 5000 });
+      await tab.close();
       const changed = '<!doctype html>\n<h1>Changed at the origin</h1>\n';
       await origin('HtmlFile', { id: 'landing', file: 'index.html', content: changed });
       const stale = await mcp.call('write_artifact_file', { name: 'site', file: 'index.html',

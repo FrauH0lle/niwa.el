@@ -189,6 +189,26 @@ function withLocalBrowser(exercise) {
   };
 }
 
+localBrowserTest('a managed local HTML patch refreshes the panel and separate tab',
+  async (_, {local, open, origin}) => {
+    await origin('HtmlFile', {id: 'weather', file: 'index.html', title: 'Weather',
+      content: '<!doctype html>\n<h1>Forecast</h1>\n'});
+    const page = await open(`${local}?artifact=weather`);
+    const panel = page.frameLocator('#artifact-body iframe');
+    await panel.getByText('Forecast').waitFor();
+    const popup = page.waitForEvent('popup');
+    await page.locator('#artifact-tab').click();
+    const tab = (await popup).frameLocator('iframe');
+    await tab.getByText('Forecast').waitFor();
+    await origin('ApplyPatch', {patch: ['*** Begin Patch',
+      '*** Update File: .niwa/artifacts/weather/index.html', '@@',
+      '-<h1>Forecast</h1>', '+<h1>Outlook</h1>', '*** End Patch'].join('\n')});
+    assert.equal((await origin('HtmlFile', {id: 'weather', file: 'index.html'})).text,
+      '<!doctype html>\n<h1>Outlook</h1>\n');
+    await panel.getByText('Outlook').waitFor();
+    await tab.getByText('Outlook').waitFor();
+  });
+
 localBrowserTest('editing attached HTML does not join the origin chat',
   async (t, {origin, startRelay}) => {
     await startRelay();

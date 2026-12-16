@@ -304,7 +304,7 @@
       path => agents.open({path}), destinationURL, state.owner ? openReportTask : null, state.owner ? openOutboxSend : null),
   });
   const agents = window.niwaAgentView.create({
-    send, el, scopeChip, openArtifact: artifacts.open,
+    send, el, scopeChip, openArtifact: artifacts.open, onArtifacts: artifacts.agentRecords,
     openExecution: openExecutionResult, flash: flashNotice, href: destinationURL,
   });
   const background = window.niwaBackgroundView.create({state, send, el, href: destinationURL,

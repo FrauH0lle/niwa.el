@@ -4,7 +4,7 @@
 (() => {
   const POLL_MS = 2500;
 
-  function create({send, el, scopeChip, openArtifact, openExecution, flash, href}) {
+  function create({send, el, scopeChip, openArtifact, onArtifacts, openExecution, flash, href}) {
     const panel = document.getElementById('agent-panel');
     const title = document.getElementById('agent-title');
     const metaEl = document.getElementById('agent-meta');
@@ -201,6 +201,7 @@
         ...(Array.isArray(frame.records) ? frame.records : []));
       if (frame.final === true) {
         const records = view.staged.get(frame.reqId);
+        onArtifacts?.(records);
         view.digest = typeof frame.digest === 'string' ? frame.digest : null;
         if (view.artifact) {
           const requested = view.artifact;

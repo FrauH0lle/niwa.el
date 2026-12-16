@@ -887,7 +887,7 @@ function niwaArtifactDiscussionRuntime() {
 // bounded before it is used or sent.
 function createArtifactDiscussionController(options) {
   const {send, el, toggle, sidebarToggle, side, sideRoot, count, close, peek, reveal,
-         canDiscuss} = options;
+         canDiscuss, onInteract = () => {}} = options;
   const busy = typeof options.busy === 'function' ? options.busy : () => false;
   const MAX_MESSAGE_BYTES = 10000;
   // The discussion about the whole artifact: the list's first row, without
@@ -1226,6 +1226,7 @@ function createArtifactDiscussionController(options) {
   });
 
   function showSide(shown) {
+    if (shown) onInteract();
     side.hidden = !shown;
     if (sidebarToggle) sidebarToggle.setAttribute('aria-expanded', shown ? 'true' : 'false');
     sidebar.update();
@@ -1384,6 +1385,7 @@ function createArtifactDiscussionController(options) {
 
   function setMode(on) {
     view.mode = on === true && !!view.frame && canDiscuss();
+    if (view.mode) onInteract();
     post({t: 'discussion-mode', on: view.mode});
     if (!view.mode && !view.draft) post({t: 'discussion-draft', active: false});
     updateToggles();
@@ -1428,6 +1430,8 @@ function createArtifactDiscussionController(options) {
   if (toggle) toggle.addEventListener('click', () => setMode(!view.mode));
   if (sidebarToggle) sidebarToggle.addEventListener('click', () => showSide(side.hidden));
   if (close) close.addEventListener('click', () => showSide(false));
+  side.addEventListener('input', onInteract);
+  side.addEventListener('click', onInteract);
   // Escape drops a new discussion, or else closes the sidebar.
   side.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
@@ -1463,6 +1467,10 @@ function createArtifactDiscussionController(options) {
   }
 
   return Object.freeze({
+    interacting() {
+      return view.mode || !!view.draft || (!side.hidden && sidebar.view().kind === 'thread')
+        || [...drafts.values()].some(draft => draft.text || draft.submission);
+    },
     // A newly rendered HTML frame for record ID named NAME.
     attach(frame, id, name) {
       view.frame = frame;
