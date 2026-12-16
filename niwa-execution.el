@@ -2607,16 +2607,19 @@ All keyword arguments follow `niwa-execution-start-one-shot'."
 
 (cl-defun niwa-execution-start-helper
     (callback name command _read-paths _writable-roots
-              &key timeout session owner teardown-callback ((:settlement _settlement)))
+              &key timeout session owner client-local teardown-callback
+              ((:settlement _settlement)))
   "Start external helper COMMAND and call CALLBACK when it settles.
 Return the helper's idempotent cancellation function.
+CLIENT-LOCAL runs a helper on client-owned inputs here, without detaching
+it from SESSION and OWNER for diagnostics and teardown.
 
 A private scratch directory is the helper's working
 directory and is removed before CALLBACK runs -- except on a busy remote
 transport, where removal waits for the connection rather than nesting
 inside the command already running on it.  Nothing reads the scratch after
 the helper exits."
-  (let* ((target (and session
+  (let* ((target (and session (not client-local)
                       (niwa-session-execution-target session)))
          (remote-root
           (and target

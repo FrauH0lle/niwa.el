@@ -272,17 +272,17 @@ output: a newline for headings, or a colon for counts."
       output
     (if (string-search "\0" output)
         (if path-list-p
-            (mapconcat
-             (lambda (path)
-               (niwa-tool-fs-search--resource-search-rewrite-path
-                address root path))
-             (let ((paths (split-string output "\0" t)))
-               (if (string-prefix-p "niwa://" address)
-                   (cl-remove-if-not
-                    (lambda (path) (string-suffix-p ".md" path))
-                    paths)
-                 paths))
-             "\n")
+            (let ((paths (split-string output "\0" t)))
+              (when (string-prefix-p "niwa://docs/" address)
+                (setq paths (cl-remove-if-not
+                             (lambda (path) (string-suffix-p ".md" path)) paths)))
+              (if (null paths)
+                  "No files found matching pattern"
+                (mapconcat
+                 (lambda (path)
+                   (niwa-tool-fs-search--resource-search-rewrite-path
+                    address root path))
+                 paths "\n")))
           (let ((scan 0)
                 (copy-start 0)
                 pieces)
@@ -655,6 +655,7 @@ downstream callback errors."
            (if address #'finish callback) name command read-paths nil
            ;; A local copy changes the helper target, not the caller's policy.
            :session (unless niwa-tool-fs-search--local-snapshot session)
+           :client-local (and address (string-prefix-p "niwa://docs/" address))
            :owner (niwa-current-origin)
            :teardown-callback niwa-tool-fs-search--teardown
            :timeout niwa-tool-fs-search-timeout)
@@ -671,7 +672,7 @@ READ-PATHS and SESSION retain the native helper's execution scope.
 Package directories first select files using FILE-GLOB and FILE-TYPE, then
 admit only contained Markdown files before any content search."
   (let ((address niwa-tool-fs-search--resource-address))
-    (if (not (and address (string-prefix-p "niwa://" address)
+    (if (not (and address (string-prefix-p "niwa://docs/" address)
                   (cl-every #'file-directory-p paths)))
         (niwa-tool-fs-search--start-helper
          callback "niwa-grep" (cons "rg" (append rg-args paths)) read-paths session)
@@ -698,7 +699,7 @@ admit only contained Markdown files before any content search."
                                 (funcall continuation result))
                             (error (failed err))))))
                      name command read-paths nil
-                     :session session :owner owner :teardown-callback teardown
+                     :session session :owner owner :client-local t :teardown-callback teardown
                      :timeout (max 0.001 (- deadline (float-time))))
                     cancels)
                  (error (failed err))))

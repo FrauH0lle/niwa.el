@@ -110,16 +110,13 @@ path that crosses the handler result boundary is the authored address."
     (niwa-resource-current-attempt address)))
 
 (defun niwa-tool-fs-resource-rg-exclusions (address)
-  "Return resource-specific ripgrep glob arguments for ADDRESS."
-  (when (stringp address)
-    (cond
-     ((string-prefix-p "artifact://" address)
-      ;; Glob uses --iglob for its include pattern.  Ripgrep gives those
-      ;; patterns precedence over --glob, so exclusions must use it too.
-      '("--iglob=!**/.niwa-pending-executions/**"
-        "--iglob=!**/.niwa-spool-*"))
-     ((string-prefix-p "niwa://" address)
-      '("--glob=**/*.md")))))
+  "Return negative ripgrep globs for ADDRESS.
+Positive globs would widen a caller's selection, not restrict it."
+  (when (and (stringp address) (string-prefix-p "artifact://" address))
+    ;; Glob uses --iglob for its include pattern.  Ripgrep gives those
+    ;; patterns precedence over --glob, so exclusions must use it too.
+    '("--iglob=!**/.niwa-pending-executions/**"
+      "--iglob=!**/.niwa-spool-*")))
 
 (defun niwa-tool-fs-resource-child-address
     (address root path &optional address-prefix)

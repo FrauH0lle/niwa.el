@@ -51,9 +51,10 @@ Explicit skill-origin aliases resolve to the current exact full-hash locator
 while preserving the authored alias in model-visible output. There is no
 unqualified name alias. `niwa://` is always advertised for Read discovery.
 `niwa://docs/` exposes installed Markdown through Read, Glob and Grep without
-a session. It does not expose source
-code or a mutation interface. Its owner directory is resolved from an existing
-source sibling of the loaded bytecode, or from the loaded library itself when
+a session. Glob and Grep intersect the caller's file selection with installed
+Markdown on the client, even for remote workspaces. This family exposes neither
+source code nor a mutation interface. Its owner directory is resolved from an
+existing source sibling of the loaded bytecode, or from the library itself when
 no source sibling is available. Resource descendants retain their containment
 checks; package-manager symlinks identify the owner, not exceptions for content.
 
@@ -216,9 +217,15 @@ All revisions below refine ADR 0104's closed resolver decision.
   alias fallback, or permission grant is needed.
 - **Mandatory documentation filtering.** A positive caller glob and a positive
   Markdown glob form a union in ripgrep, exposing non-Markdown content and counts
-  despite a safe file-list projection. Directory Grep now selects filenames using
-  caller filters, admits only contained Markdown files, and searches that set
-  within one cancellation and timeout budget. Ordinary-path search is unchanged.
+  despite a safe file-list projection. The same union returned unrelated manuals
+  for Glob `*.never-here`. Glob now filters the caller's matches to Markdown
+  before pagination. Directory Grep selects filenames using caller filters,
+  admits only contained Markdown files, and searches that set within one
+  cancellation and timeout budget. Ordinary-path search is unchanged.
+- **Package search location.** Inheriting the workspace execution target sent
+  client installation paths to a remote helper. Package search now selects a
+  client-local working directory without dropping the session and origin that
+  own diagnostics and teardown.
 - **Resource search pagination.** Single-root searches applied line limits before
   projecting ripgrep's NUL-delimited filenames, so a two-entry page could return
   every file; content offsets could also discard the only source heading. Logical

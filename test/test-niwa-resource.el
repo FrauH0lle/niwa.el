@@ -654,6 +654,8 @@
          (niwa-resource--source-dir package)
          (workspace (niwa-workspace--create :root default-directory))
          (plan (niwa-session-create "docs" workspace)))
+    (require 'niwa-execution)
+    (require 'niwa-hooks)
     (setf (niwa-session-plan-mode plan) t)
     (unwind-protect
         (with-temp-buffer
@@ -681,9 +683,16 @@
                                      (call t "Read" :file_path "niwa://docs/index.md")))
               (should (string-search "niwa://docs/index.md"
                                      (call t "Glob" :pattern "**/*" :path "niwa://docs/")))
+              (dolist (pattern '("*.never-here" "*.el" "!index.md"))
+                (should (equal "No files found matching pattern"
+                               (call t "Glob" :pattern pattern :path "niwa://docs/"))))
               (should (string-search "niwa://docs/index.md:1:installed needle"
                                      (call t "Grep" :pattern "needle" :path "niwa://docs/"
                                            :output_mode "content")))
+              (dolist (glob '("*.never-here" "*.el" "!index.md"))
+                (should (equal "No matches found"
+                               (call t "Grep" :pattern "needle" :glob glob
+                                     :path "niwa://docs/"))))
               (call nil "Read" :file_path "niwa://docs/internal.el")
               (call nil "Read" :file_path "niwa://docs/index.md/")
               (call nil "Glob" :pattern "*" :path "niwa://")
@@ -692,7 +701,44 @@
                                                   "*** Delete File: niwa://docs/index.md\n"
                                                   "*** End Patch"))
               (should (file-exists-p "docs/index.md")))
-            (should (string-search "ordinary needle" (call t "Read" :file_path "local[1].md")))))
+            (should (string-search "ordinary needle" (call t "Read" :file_path "local[1].md")))
+            (with-temp-file "docs/other.md" (insert "another manual\n"))
+            (let* ((remote (niwa-workspace--create :root "/ssh:docs.invalid:/workspace/"))
+                   (session (niwa-session-create "remote" remote))
+                   (start (symbol-function 'niwa-execution-start-one-shot))
+                   (nearby (symbol-function 'make-nearby-temp-file))
+                   remote-scratch helpers)
+              (setq-local niwa--session session)
+              (should (niwa-execution-target-remote-p (niwa-session-execution-target session)))
+              ;; Isolate workspace hook discovery and trap remote scratch before any I/O.
+              (cl-letf (((symbol-function 'niwa-hooks-effective-rules) #'ignore)
+                        ((symbol-function 'tramp-maybe-open-connection)
+                         (lambda (&rest _) (error "Unexpected remote connection")))
+                        ((symbol-function 'make-nearby-temp-file)
+                         (lambda (prefix &rest args)
+                           (if (file-remote-p prefix)
+                               (progn (push prefix remote-scratch) (make-temp-file "mock-" t))
+                             (apply nearby prefix args))))
+                        ((symbol-function 'niwa-execution-start-one-shot)
+                         (lambda (callback &rest options)
+                           (push options helpers)
+                           (when (file-remote-p (plist-get options :workdir))
+                             (error "Refusing remote helper"))
+                           (apply start callback options))))
+                (should (equal "niwa://docs/index.md"
+                               (call t "Glob" :pattern "INDEX.*" :path "niwa://docs/")))
+                (dolist (address '("niwa://docs/" "niwa://docs/index.md"))
+                  (should (string-search "installed needle"
+                                         (call t "Grep" :pattern "needle" :path address
+                                               :output_mode "content")))))
+              (should-not remote-scratch)
+              (should (equal (mapcar (lambda (args) (plist-get args :name)) (reverse helpers))
+                             '("niwa-glob" "niwa-grep-files" "niwa-grep" "niwa-grep")))
+              (dolist (args helpers)
+                (should (eq session (plist-get args :session)))
+                (should (equal "/root" (plist-get args :owner)))
+                (should-not (file-remote-p (plist-get args :workdir)))
+                (should (string-prefix-p package (car (last (plist-get args :command)))))))))
       (delete-directory package t))))
 
 (niwa-deftest niwa-resource-niwa-provider ()
