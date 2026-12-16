@@ -36,7 +36,7 @@ test('the registry offers whiteboard_libraries, and insert on edit_artifact', ()
 });
 
 test('whiteboard_libraries lists the origin user\'s libraries, for any link', async (t) => {
-  const { origin, env } = await attached(t, { onEditing: libraries }, 'view');
+  const { origin, env } = await attached(t, {}, 'view');
   const result = await callTool('whiteboard_libraries', { name: 'snt-pipeline' }, { env });
   assert.ok(!result.isError, result.content[0].text);
   assert.deepEqual(result.content, [{ type: 'text', text: '1. My library/cube Cube' }]);
