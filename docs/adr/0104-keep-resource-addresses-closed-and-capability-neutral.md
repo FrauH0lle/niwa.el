@@ -42,8 +42,10 @@ store. Note actions, not ApplyPatch, own mutation.
 
 Workspace connection and Inbox resources share the stored lookup audience.
 Search rechecks the caller and visible projection before delayed delivery.
-Capabilities describe the connector, not the caller's authority. Provider
-lookups, routing and reply decisions remain explicit operations.
+Capabilities describe the connector, not the caller's authority. Only an
+explicit view Read requests connector content through the existing fetch
+transport. It rechecks visibility and view applicability before delivery.
+Routing and reply decisions remain separate explicit operations.
 
 MCP discovery uses local hub metadata at two levels: configured servers,
 then one connected server's advertised resources. Glob matches names and
@@ -204,6 +206,12 @@ All revisions below refine ADR 0104's closed resolver decision.
   source identifiers and stored facts instead. Existing bindings store
   connection, event and thread IDs, not resource addresses; no persisted
   locator changes meaning.
+
+- **Connector views (2026-12-16).** Fetch flags alone cannot say which
+  receipts have bodies or which threads support verified reviews. Instead
+  of teaching the resolver forge IDs or requiring InboxLookup arguments,
+  derive links from the running connector's declarations and stored facts.
+  No new IDs, grants or fetched bodies enter the Inbox store.
 
 - **Private assignments (2026-12-16).** Workspace discovery alone could not
   distinguish a coordinator from a participant. Address the existing request

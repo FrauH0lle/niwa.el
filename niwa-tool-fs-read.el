@@ -60,6 +60,10 @@
 ;; `niwa-system'
 (autoload 'niwa-system-workspace-config-files "niwa-system")
 
+;; `niwa-workspace-inbox-resource'
+(declare-function niwa-workspace-inbox-resource-fetch "niwa-workspace-inbox-resource" (session components callback))
+(autoload 'niwa-workspace-inbox-resource-fetch "niwa-workspace-inbox-resource")
+
 (defvar niwa-tool-fs-read--resource-address nil
   "Authored resource address for the current Read operation.")
 
@@ -1544,6 +1548,18 @@ from a private copy the Read releases."
 (defun niwa-tool-fs-read--resource-path (args path address k)
   "Read authorized PATH for ADDRESS with bounded Read ARGS, then call K."
   (cond
+   ((and (listp path) (plist-get path :inbox-view))
+    (niwa-tool-fs-read--virtual-args args)
+    (let ((fail niwa-tool-fs-read--fail))
+      (list :cancel
+            (niwa-workspace-inbox-resource-fetch
+             niwa--session (plist-get path :inbox-view)
+             (niwa-pipeline-handler-resumable
+              (lambda (text failure)
+                (condition-case err
+                    (if failure (error "%s" failure)
+                      (funcall k (niwa-tool-fs-read--virtual-text text args address)))
+                  (error (funcall fail err)))))))))
    ((and (listp path) (plist-member path :quota))
     (niwa-tool-fs-read--virtual-args args)
     (let ((fail niwa-tool-fs-read--fail)

@@ -484,6 +484,38 @@ With REGISTRATION, instead serialize first reference creation and removal."
        (member "inbox" (niwa-connector-package-provides (niwa-connector--instance-package instance)))
        (eq t (gethash "can_read" (niwa-connector--instance-configuration instance)))))
 
+(defun niwa-connector-inbox-view (workspace thread event)
+  "Return the live view name applicable to WORKSPACE's THREAD or EVENT.
+Each wire target selects one fetch operation.  Ambiguous or malformed
+declarations cannot enable an address, even when lookup is supported."
+  (when-let* ((key (niwa-connector--key workspace (plist-get thread :connection)))
+              (instance (gethash key niwa-connector--instances))
+              ((niwa-connector--inbox-reading-p instance))
+              ((process-live-p (niwa-connector--instance-process instance)))
+              (config (niwa-connector--instance-configuration instance))
+              ((eq t (gethash (if event "can_fetch" "can_review") config)))
+              (views (gethash "inbox_views" config))
+              ((vectorp views))
+              (target (if event "event_id" "thread_id"))
+              (matches (seq-filter (lambda (item) (and (hash-table-p item) (equal target (gethash "target" item))))
+                                   views))
+              ((length= matches 1))
+              (view (elt matches 0))
+              (name (gethash "name" view))
+              ((niwa-connector--name-p name))
+              ((seq-every-p (lambda (field) (member field (if event '("name" "target" "kinds" "surfaces")
+                                                            '("name" "target" "thread_prefix"))))
+                            (hash-table-keys view))))
+    (when (if event
+              (cl-loop for (field . fact) in '(("kinds" . :kind) ("surfaces" . :surface))
+                       for options = (gethash field view)
+                       always (or (not options) (and (vectorp options) (seq-every-p #'niwa-connector--text-p options)
+                                                     (seq-contains-p options (plist-get event fact)))))
+            (let ((prefix (gethash "thread_prefix" view)))
+              (or (not prefix) (and (niwa-connector--text-p prefix)
+                                    (string-prefix-p prefix (plist-get thread :thread-id))))))
+      name)))
+
 (defun niwa-connector-fetch (workspace connection target callback)
   "Fetch TARGET on WORKSPACE's CONNECTION, passing status and text to CALLBACK.
 TARGET is an authorized single-key plist with :event_id or :thread_id.

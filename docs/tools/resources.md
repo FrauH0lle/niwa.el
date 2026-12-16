@@ -19,8 +19,9 @@ the base prompt's tool-orchestration section.
   `workspace://worktrees/` for native paths, HEADs and live session links.
   Under `workspace://connections/` and `workspace://inbox/`, Read visible
   records, Glob names or IDs, or Grep stored summaries without file filters.
-  Follow returned event and thread links. Discovery never fetches a provider
-  body or grants permission to reply.
+  Follow returned event and thread links. Only Read of an advertised view
+  fetches current content. Check review revisions and partial diffs. Neither
+  discovery nor retrieval grants permission to reply.
   Read `workspace://requests/` for requests your root made or received. Glob
   matches IDs; Grep searches assignment and report text. Use `Delegate` to act.
   Read `workspace://outbox/` or Glob for recorded IDs. Read or Grep returned

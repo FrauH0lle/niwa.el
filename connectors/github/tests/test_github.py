@@ -1174,6 +1174,9 @@ class ProcessTest(unittest.TestCase):
         configured = self.read(process)
         self.assertTrue(configured["can_fetch"])
         self.assertTrue(configured["can_review"])
+        self.assertEqual(configured["inbox_views"], [
+            dict(name="body", target="event_id", kinds=["opened", "comment"], surfaces=["issue", "pr"]),
+            dict(name="review", target="thread_id", thread_prefix="pr:")])
         for request_id, event_id in (("1", "comment:91"), ("2", "comment:92")):
             self.send(process, type="fetch", request_id=request_id, event_id=event_id)
             frame = self.read(process)

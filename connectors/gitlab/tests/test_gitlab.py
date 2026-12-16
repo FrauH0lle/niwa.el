@@ -1272,6 +1272,9 @@ class ProcessTest(unittest.TestCase):
         _, configured, *frames = self.exchange(False, *messages)
         self.assertTrue(configured["can_fetch"])
         self.assertTrue(configured["can_review"])
+        self.assertEqual(configured["inbox_views"], [
+            dict(name="body", target="event_id", kinds=["opened", "comment"], surfaces=["issue", "mr"]),
+            dict(name="review", target="thread_id", thread_prefix="mr:")])
         actual = [row for row in frames if row["type"] == "fetch_result"]
         self.assertEqual(actual, [dict(messages[0], type="fetch_result", body="🦊" * 4000),
                                   dict(messages[1], type="fetch_result", reason="Event not found or accessible")])

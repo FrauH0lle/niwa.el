@@ -609,6 +609,10 @@ def run(provider_factory):
     else:
         response["can_fetch"] = True
         response["can_review"] = provider.surfaces["pr"]
+        response["inbox_views"] = [dict(name="body", target="event_id", kinds=["opened", "comment"],
+                                        surfaces=[s for s, enabled in provider.surfaces.items() if enabled])]
+        if response["can_review"]:
+            response["inbox_views"].append(dict(name="review", target="thread_id", thread_prefix="pr:"))
     emit(response)
     if probe:
         return

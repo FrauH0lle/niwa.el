@@ -1,7 +1,7 @@
-;;; niwa-workspace-inbox-resource.el --- Stored Inbox discovery -*- lexical-binding: t -*-
+;;; niwa-workspace-inbox-resource.el --- Stored Inbox and on-demand views -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; Read the caller's visible receipt snapshots, never a provider or mailbox.
+;; Discovery reads visible receipt snapshots.  Only exact view Reads fetch.
 
 ;;; Code:
 
@@ -89,16 +89,32 @@
                                            (or (plist-get (plist-get thread :owner) :session) "unbound")
                                            (or (niwa-workspace-inbox-resource--routing thread) "")))))))
 
-(defun niwa-workspace-inbox-resource--exact (operation link name text)
-  "Run OPERATION on the exact LINK with logical NAME and public TEXT."
-  (pcase operation
-    ('glob (list (list link name)))
-    ('grep (list :resource-search-documents (list (cons "inbox/record" text))
-                 :resource-search-maps (list (cons "inbox/record" (niwa-resource-text-document link text)))))
-    ('read text)))
+(defun niwa-workspace-inbox-resource--exact (operation components workspace thread)
+  "Run OPERATION at COMPONENTS within WORKSPACE's visible THREAD."
+  (let* ((kind (nth 2 components)) (id (nth 3 components)) (requested (nth 4 components))
+         (event (and (equal kind "events") (niwa-workspace-inbox--event-in thread id)))
+         (link (niwa-workspace-inbox-resource--link (cadr components) kind id))
+         (view (niwa-connector-inbox-view workspace thread event))
+         (child (and view (concat link "/" (niwa-resource-encode-component view)))))
+    (cond
+     (requested
+      (if (equal requested view)
+          (list :inbox-view components :resource-status 'on-demand
+                :result "Use Read on this address to request current connector content.")
+        :unsupported))
+     ((eq operation 'complete) (when child (list child)))
+     ((eq operation 'glob) (list (list link id)))
+     (t
+      (let ((text (concat (niwa-workspace-inbox-resource--record thread event)
+                          (when child
+                            (concat "\n" child (if event "  event_id: current body" "  thread_id: current review")
+                                    " (Read on demand)")))))
+        (if (eq operation 'read) text
+          (list :resource-search-documents (list (cons "inbox/record" text))
+                :resource-search-maps (list (cons "inbox/record" (niwa-resource-text-document link text))))))))))
 
-(defun niwa-workspace-inbox-resource--inbox (operation components threads)
-  "Run OPERATION on COMPONENTS within visible THREADS."
+(defun niwa-workspace-inbox-resource--inbox (operation components threads workspace)
+  "Run OPERATION on COMPONENTS within visible THREADS of WORKSPACE."
   (let* ((connection (nth 1 components)) (kind (nth 2 components)) (id (nth 3 components))
          (selected (if connection
                        (seq-filter (lambda (thread) (equal (plist-get thread :connection) connection)) threads)
@@ -109,10 +125,7 @@
                  (event-p (equal kind "events"))
                  (thread (if event-p (niwa-workspace-inbox--event-thread store connection id)
                            (niwa-workspace-inbox--thread-in store connection id))))
-            (if (not thread) :missing
-              (niwa-workspace-inbox-resource--exact
-               operation (niwa-workspace-inbox-resource--link connection kind id) id
-               (niwa-workspace-inbox-resource--record thread (and event-p (niwa-workspace-inbox--event-in thread id))))))
+            (if thread (niwa-workspace-inbox-resource--exact operation components workspace thread) :missing))
         (niwa-resource--catalog-result
          operation (concat "workspace://" (niwa-resource--canonical-components components) "/")
          (niwa-workspace-inbox-resource--rows selected connection kind) "No visible stored Inbox records")))))
@@ -214,10 +227,37 @@ Only workspace chat (CHAT-P) can see connections outside visible THREADS."
                                    when (niwa-workspace-inbox-visible-p thread id chat) collect thread)))
             (if (equal (car components) "connections")
                 (niwa-workspace-inbox-resource--connections operation workspace (cadr components) visible (equal id chat))
-              (niwa-workspace-inbox-resource--inbox operation components visible)))
+              (niwa-workspace-inbox-resource--inbox operation components visible workspace)))
         (error (signal 'niwa-resource-unavailable '("Stored Inbox unavailable; check workspace storage"))))
     (:missing (signal 'niwa-resource-unavailable '("Record unavailable; Read workspace://")))
+    (:unsupported (signal 'niwa-resource-unavailable
+                          (list (concat "View unavailable; check the running connector and Read workspace://"
+                                        (niwa-resource--canonical-components (take 4 components))))))
     (result result)))
+
+(defun niwa-workspace-inbox-resource-fetch (session components callback)
+  "Fetch an authorized view for SESSION at COMPONENTS, answering CALLBACK.
+Return a cancellation function.  Recheck the caller and the live view
+before delivering even a provider failure."
+  (let ((workspace (niwa-session-workspace session)) (id (niwa-session-session-id session))
+        (buffer (current-buffer)) (engine niwa-tools--current-engine)
+        (target (list (if (equal (nth 2 components) "events") :event_id :thread_id) (nth 3 components))))
+    (niwa-connector-fetch
+     workspace (nth 1 components) target
+     (lambda (status body)
+       (let ((niwa-tools--current-engine engine))
+         (cond
+          ((not (and (buffer-live-p buffer) (eq workspace (niwa-session-workspace session))
+                     (equal id (niwa-session-session-id session))
+                     (ignore-errors
+                       (with-current-buffer buffer
+                         (niwa-workspace-inbox-resource--snapshot 'read components session)))))
+           (funcall callback nil "Record unavailable; Read workspace://"))
+          ((eq status 'fetched)
+           (funcall callback (concat "On demand " (format-time-string "%FT%T%z") "\n" body) nil))
+          (t (funcall callback nil (format "Connector %s: %s unavailable; retry or Read workspace://%s"
+                                          (cadr components) (nth 4 components)
+                                          (niwa-resource--canonical-components (take 4 components)))))))))))
 
 (defun niwa-workspace-inbox-resource-execute (operation components session)
   "Run OPERATION at COMPONENTS, rechecking SESSION before delayed delivery."
@@ -247,9 +287,13 @@ Only workspace chat (CHAT-P) can see connections outside visible THREADS."
         (when (and (not (file-remote-p (niwa-workspace-root (niwa-session-workspace session))))
                    (string-match-p "\\`workspace://\\(?:inbox\\|connections\\)/" parent))
           (ignore-errors
-            (let ((parsed (niwa-resource-parse-address parent)))
-              (when (plist-get parsed :dynamic-p)
-                (mapcar #'car (niwa-workspace-inbox-resource--snapshot 'glob (plist-get parsed :components) session))))))))))
+            (let* ((parsed (niwa-resource-parse-address (string-remove-suffix "/" parent)))
+                   (parts (plist-get parsed :components)))
+              (cond
+               ((plist-get parsed :dynamic-p)
+                (mapcar #'car (niwa-workspace-inbox-resource--snapshot 'glob parts session)))
+               ((and (equal (car parts) "inbox") (length= parts 4))
+                (niwa-workspace-inbox-resource--snapshot 'complete parts session))))))))))
 
 (provide 'niwa-workspace-inbox-resource)
 ;;; niwa-workspace-inbox-resource.el ends here

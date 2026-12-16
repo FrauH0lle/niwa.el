@@ -244,6 +244,14 @@ are unknown. Read `workspace://inbox/` to find stored receipts, even after a
 connector stops. Follow the connection's `events/` or `threads/` links or
 Grep their summaries. This never acknowledges an event or wakes a session.
 
+Read a stored event or thread to find the running connector's applicable
+view link. Only an explicit Read of that link contacts the provider. Clicking
+the link shows guidance, not the body. The bundled connectors offer `body`
+on opening and comment events and `review` on enabled PR or MR threads.
+Each page fetches again: check the returned revisions and any omissions.
+If the view is unavailable, Read the parent for stored evidence and current
+links. A cancelled request or one that loses access cannot deliver a body.
+
 Use the **InboxLookup** specialist with the connection name and an event or
 thread ID. The workspace chat can read all its receipts. Other sessions can
 read threads they are responsible for or subscribe to. A thread lookup shows
@@ -428,7 +436,7 @@ grant reply authority.
 |---|---|
 | Connector → Niwa | `ready` |
 | Niwa → Connector | `configure {connection, values, state_dir, probe?}` |
-| Connector → Niwa | `configured {ok, account?, can_read?, can_post?, can_fetch?, can_review?, error?, retryable?, retry_in?}` |
+| Connector → Niwa | `configured {ok, account?, can_read?, can_post?, can_fetch?, can_review?, inbox_views?, error?, retryable?, retry_in?}` |
 | Connector → Niwa | `event {event_id, thread_id?, facts}` |
 | Niwa → Connector | `ack {event_id}` |
 | Niwa → Connector | Optional `fetch {request_id, event_id}` or `fetch {request_id, thread_id}` |
@@ -459,6 +467,25 @@ revisions match. Include the verified revisions even if the diff is unavailable;
 pin patches to those revisions and mark omissions or truncation. Limit the entire
 review to 32,000 characters. For task mail, send flat `review_thread` and optional
 `review_location` facts, separate from the author's `body` and mention checks.
+
+To expose named views, include an `inbox_views` array in a successful
+`configured` reply. For example:
+
+```json
+[
+  {"name":"body", "target":"event_id", "kinds":["opened","comment"], "surfaces":["issue","mr"]},
+  {"name":"review", "target":"thread_id", "thread_prefix":"mr:"}
+]
+```
+
+Use one descriptor per supported fetch target. `name` follows connector
+name rules. For `event_id`, optional `kinds` and `surfaces` arrays match
+stored event facts exactly. For `thread_id`, optional `thread_prefix`
+matches the raw thread ID. All supplied conditions must match. Unknown
+fields, malformed conditions or duplicate targets suppress that view.
+The connector must also declare Inbox, `can_read` and the corresponding
+fetch capability. Niwa supplies the receipt or thread ID, not arbitrary
+arguments from the link. Omitting views does not disable InboxLookup.
 
 With `probe: true`, report fresh preflight in `configured` and exit without
 polling or posting. For preflight, set `can_read` to `true` only for verified feed access,

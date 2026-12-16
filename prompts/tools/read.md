@@ -18,6 +18,7 @@ Read does not expand wildcards or read ordinary directories.
   `sessions://SID/agents/root/PATH` returns a result, never a transcript.
   `sessions://current/executions/` lists your live commands; its `output/`
   collection holds retained logs and tool results, even after completion.
+- Read an advertised Inbox view for fresh content. Each page fetches again.
 - Text returns numbered lines starting at 1, by default up to 2000 lines.
   Use `offset` and `limit` for a focused range; files over 512 KB require a
   range. Lines over 2000 characters and output over 50 Ki characters are

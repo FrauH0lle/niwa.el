@@ -30,6 +30,8 @@ def main():
         kind = message["type"]
         if kind == "configure":
             root = Path(message["state_dir"])
+            answers = message["values"].get("answers", {})
+            hold = message["values"].get("hold", False)
             receiver = root / "posts.jsonl"
             if message.get("probe"):
                 emit("configured", ok=True, account="fresh probe", can_read=True, can_post=True)
@@ -41,12 +43,22 @@ def main():
                 emit("configured", ok=False, retryable=True, retry_in=1, error="Temporary refusal")
                 if retry == "exit":
                     return
-            emit("configured", ok=True, account="recording", can_read=True, can_post=True)
+            emit("configured", ok=True, account="recording", can_read=True, can_post=True,
+                 **message["values"].get("capabilities", {}))
             for event in message["values"].get("events", []):
                 emit("event", **event)
         record(root / "input.jsonl", message)
         if kind == "fixture_event":
             emit("event", **message["event"])
+        elif kind == "fetch":
+            key = "event_id" if "event_id" in message else "thread_id"
+            answer = answers.get(message[key])
+            pending = {"request_id": message["request_id"], key: message[key]}
+            pending.update({"body": answer} if answer is not None else {"reason": "PRIVATE failure"})
+            if not hold:
+                emit("fetch_result", **pending)
+        elif kind == "fixture_release":
+            emit("fetch_result", **pending)
         elif kind in ("send", "status"):
             send_id = message["send_id"]
             if send_id in posts(receiver):

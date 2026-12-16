@@ -8,6 +8,9 @@
 (require 'niwa-coordination-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-coordination-test-support"))
+(require 'niwa-recording-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-recording-test-support"))
 (require 'niwa-pipeline)
 (require 'niwa-agent-control)
 (require 'niwa-tools)
@@ -60,6 +63,225 @@
             (should (string-search field thread)))
           (should (string-search event thread))
           (should-not (string-match-p "Wrong source\\|PRIVATE" (concat thread receipt))))))))
+
+(defun niwa-inbox-resource-test--connector (workspace connection views &optional values)
+  "Start an offline CONNECTION declaring VIEWS in WORKSPACE with VALUES."
+  (niwa-recording-test--start
+   workspace connection
+   (json-parse-string
+    (json-serialize (append (list :capabilities (list :can_fetch t :can_review t :inbox_views views)) values)))))
+
+(niwa-deftest niwa-workspace-inbox-resource-views
+  (:doc "Advertise applicable live links from two contracts without fetching" :quiet t)
+  (niwa-coordination-test--with-workspace
+    (niwa-recording-test--with-processes
+      (with-current-buffer (niwa-coordination-chat workspace)
+        (niwa--ensure-chat-preset (current-buffer))
+        (let ((route (niwa-inbox-resource-test--connector
+                      workspace "route" [(:name "message" :target "event_id" :kinds ["comment"] :surfaces ["mr"])
+                                         (:name "diff" :target "thread_id" :thread_prefix "mr:")]))
+              (other (niwa-inbox-resource-test--connector
+                      workspace "other" [(:name "text" :target "event_id" :kinds ["opened"])
+                                         (:name "review" :target "thread_id" :thread_prefix "pr:")])))
+          (dolist (connection '("route" "other"))
+            (niwa-inbox-resource-test--seed workspace connection "mr:2" nil "Alpine"))
+          (pcase-dolist (`(,path ,view ,target ,wrong)
+                         '(("events/note%3A1" "message" "event_id" "text")
+                           ("threads/mr%3A2" "diff" "thread_id" "review")))
+            (let* ((parent (concat "workspace://inbox/route/" path))
+                   (link (concat parent "/" view))
+                   (text (niwa-inbox-resource-test--call t "Read" :file_path parent))
+                   (hidden (niwa-inbox-resource-test--call t "Read" :file_path (concat "workspace://inbox/other/" path))))
+              (should (string-search (concat link "  " target) text))
+              (should-not (string-search (concat path "/") hidden))
+              (should-not (string-search (concat path "/" wrong) text))
+              (should (equal parent (string-trim (niwa-inbox-resource-test--call t "Glob" :pattern "*" :path parent))))
+              (let ((hit (niwa-inbox-resource-test--call t "Grep" :pattern link :path parent :output_mode "content")))
+                (should (string-match (concat (regexp-quote parent) ":\\([0-9]+\\):") hit))
+                (should (string-search link (niwa-inbox-resource-test--call
+                                             t "Read" :file_path parent :offset (string-to-number (match-string 1 hit))
+                                             :limit 1))))))
+          (dolist (instance (list route other))
+            (niwa-recording-test--stop instance)
+            (should (equal '("configure") (mapcar (lambda (item) (plist-get item :type))
+                                                  (niwa-recording-test--input instance)))))
+          (should-not (string-search "/message" (niwa-inbox-resource-test--call
+                                                t "Read" :file_path "workspace://inbox/route/events/note%3A1"))))))))
+
+(niwa-deftest niwa-workspace-inbox-resource-fetch
+  (:doc "Read the advertised target with InboxLookup parity and bounded text pages" :quiet t)
+  (niwa-coordination-test--with-workspace
+    (niwa-recording-test--with-processes
+      (with-current-buffer (niwa-coordination-chat workspace)
+        (niwa--ensure-chat-preset (current-buffer))
+        (let* ((body "Current event content")
+               (diff (concat "repo head abc123; incomplete diff\n+" (make-string 3000 ?x) "TAIL"))
+               (answers (make-hash-table :test #'equal))
+               (views [(:name "message" :target "event_id") (:name "diff" :target "thread_id" :thread_prefix "mr:")]))
+          (puthash "note:1" body answers)
+          (puthash "mr:2/β" diff answers)
+          (niwa-inbox-resource-test--connector workspace "route" views (list :answers answers))
+          (niwa-inbox-resource-test--seed workspace "route" "mr:2/β" nil "Alpine")
+          (pcase-dolist (`(,path ,view ,key ,id ,arg ,field ,expected)
+                         `(("events/note%3A1" "message" :event_id "note:1" :include_body :body ,body)
+                           ("threads/mr%3A2%2F%CE%B2" "diff" :thread_id "mr:2/β" :include_review :review ,diff)))
+            (let* ((parent (concat "workspace://inbox/route/" path))
+                   (record (niwa-inbox-resource-test--call t "Read" :file_path parent))
+                   (link (progn (should (string-match (concat (regexp-quote parent) "/" view) record))
+                                (match-string 0 record)))
+                   (lookup (niwa-inbox-resource-test--call t "InboxLookup" :connection "route" key id arg t))
+                   (read (niwa-inbox-resource-test--call t "Read" :file_path link)))
+              (should (equal expected (plist-get (json-parse-string lookup :object-type 'plist) field)))
+              (should (string-search (car (split-string expected "\n")) read))
+              (should (string-search "On demand" read))
+              (if (eq field :body)
+                  (should (string-search body (niwa-inbox-resource-test--call
+                                               t "Eval" :mode "live" :expression
+                                               (format "(niwa-call-tool \"Read\" :file_path %S)" link))))
+                (should-not (string-search "TAIL" read))
+                (should (string-search "char_offset=2000" read))
+                (should (string-search "TAIL" (niwa-inbox-resource-test--call
+                                               t "Read" :file_path link :offset 3 :limit 1 :char_offset 2000))))
+              (should (equal record (niwa-inbox-resource-test--call t "Read" :file_path parent))))))))))
+
+(niwa-deftest niwa-workspace-inbox-resource-view-completion
+  (:doc "Complete only applicable view names; clicking a link never starts a fetch" :quiet t)
+  (niwa-coordination-test--with-workspace
+    (niwa-recording-test--with-processes
+      (let* ((caller (niwa-coordination-chat workspace))
+             (instance (niwa-inbox-resource-test--connector
+                        workspace "route" [(:name "message" :target "event_id")]))
+             (event "workspace://inbox/route/events/note%3A1")
+             (link (concat event "/message")))
+        (niwa--ensure-chat-preset caller)
+        (niwa-inbox-resource-test--seed workspace "route" "mr:2" nil "Alpine")
+        (save-window-excursion
+          (with-temp-buffer
+            (switch-to-buffer (current-buffer))
+            (setq-local niwa--session (buffer-local-value 'niwa--session caller))
+            (insert event "/me")
+            (should (equal (list link) (all-completions "" (nth 2 (niwa-resource-capf)))))
+            (erase-buffer)
+            (insert link)
+            (niwa-view--decorate-markdown-in-range (point-min) (point-max))
+            (button-activate (button-at (1- (point-max))))
+            (let ((shown (window-buffer (next-window))))
+              (should (buffer-local-value 'niwa-view--catalog-origin shown))
+              (unwind-protect (should (string-search "Use Read" (with-current-buffer shown (buffer-string))))
+                (kill-buffer shown)))))
+        (niwa-recording-test--stop instance)
+        (should (length= (niwa-recording-test--input instance) 1))))))
+
+(niwa-deftest niwa-workspace-inbox-resource-view-revocation
+  (:doc "Cancel a real pending fetch; recheck subscription and applicability before late replies" :quiet t)
+  (niwa-coordination-test--with-workspace
+    (niwa-recording-test--with-processes
+      (with-current-buffer (niwa--chat-buffer "Observer" t workspace)
+        (niwa--ensure-chat-preset (current-buffer))
+        (let* ((sub (niwa-session-session-id niwa--session))
+               (owner (list :session "task" :subscriptions (list (cons sub 2))))
+               (event "workspace://inbox/route/events/note%3A1/message")
+               (thread "workspace://inbox/route/threads/12/review")
+               (answers (make-hash-table :test #'equal))
+               (results nil))
+          (puthash "note:1" "SECRET event" answers)
+          (puthash "12" "SECRET review" answers)
+          (niwa-inbox-resource-test--seed workspace "route" "12" owner "Alpine")
+          (let ((instance (niwa-inbox-resource-test--connector
+                           workspace "route" [(:name "message" :target "event_id" :kinds ["comment"])
+                                              (:name "review" :target "thread_id")]
+                           (list :answers answers :hold t))))
+            (cl-labels ((start (path count)
+                          (let ((cancel (niwa-pipeline-run-tool-outcome
+                                         (niwa-tool-ensure "Read") (lambda (value) (push value results))
+                                         (list :file_path path))))
+                            (niwa-recording-test--wait
+                             (lambda () (= count (cl-count "fetch" (niwa-recording-test--input instance)
+                                                           :key (lambda (row) (plist-get row :type)) :test #'equal))))
+                            (should (length= results (1- count)))
+                            cancel))
+                        (release (count)
+                          (niwa-connector--emit (niwa-connector--instance-process instance) '(:type "fixture_release"))
+                          (niwa-test--await 5 "Read not settled" (length= results count))))
+              (funcall (start thread 1))
+              (release 1)
+              (should (eq 'cancelled (plist-get (car results) :reason)))
+              (start event 2)
+              (niwa-workspace-inbox--tx workspace "route" "12" 1
+                                        (lambda (row)
+                                          (setf (plist-get (car (plist-get row :events)) :kind) "closed") row))
+              (release 2)
+              (should (eq 'error (plist-get (car results) :status)))
+              (start thread 3)
+              (niwa-workspace-inbox--tx workspace "route" "12" 2
+                                        (lambda (row) (plist-put row :owner '(:session "task"))))
+              (release 3)
+              (should (eq 'error (plist-get (car results) :status)))
+              (should-not (string-search "SECRET" (prin1-to-string results)))
+              (dolist (path (list event thread "workspace://inbox/route/threads/missing/review"))
+                (should (string-search "Record unavailable" (niwa-inbox-resource-test--call nil "Read" :file_path path))))
+              (should (length= results 3)))))))))
+
+(niwa-deftest niwa-workspace-inbox-resource-view-errors
+  (:doc "Fail closed for unsupported operations and direct guesses; report safe per-connector recovery" :quiet t)
+  (niwa-coordination-test--with-workspace
+    (niwa-recording-test--with-processes
+      (with-current-buffer (niwa-coordination-chat workspace)
+        (niwa--ensure-chat-preset (current-buffer))
+        (let ((instance (niwa-inbox-resource-test--connector
+                         workspace "other" [(:name "text" :target "event_id" :surfaces ["mr"])
+                                            (:name "review" :target "thread_id" :thread_prefix "pr:")])))
+          (niwa-inbox-resource-test--seed workspace "other" "pr:4" nil "Alpine")
+          (pcase-dolist (`(,path ,view ,wrong)
+                         '(("events/note%3A1" "text" "review") ("threads/pr%3A4" "review" "text")))
+            (let* ((parent (concat "workspace://inbox/other/" path)) (link (concat parent "/" view)))
+              (should (string-search link (niwa-inbox-resource-test--call t "Read" :file_path parent)))
+              (dolist (tool '("Glob" "Grep"))
+                (niwa-inbox-resource-test--call nil tool :path link :pattern "text"))
+              (niwa-inbox-resource-test--call nil "ApplyPatch" :patch
+                                              (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" link))
+              (niwa-inbox-resource-test--call nil "Read" :file_path link :pages "1")
+              (dolist (suffix '("/" "/more" "?extra" "#fragment"))
+                (niwa-inbox-resource-test--call nil "Read" :file_path (concat link suffix)))
+              (let ((error (niwa-inbox-resource-test--call nil "Read" :file_path (concat parent "/" wrong))))
+                (should (string-search (concat "Read " parent) error)))
+              (let ((niwa--current-request (niwa-request--create :session niwa--session :origin "/root"
+                                                                :bridge-tools '("Read"))))
+                (niwa-inbox-resource-test--call nil "Read" :file_path link))
+              (let ((failure (niwa-inbox-resource-test--call nil "Read" :file_path link)))
+                (should (string-search "Connector other" failure))
+                (should (string-search (concat "Read " parent) failure))
+                (should-not (string-search "PRIVATE" failure)))))
+          (niwa-recording-test--stop instance)
+          (should (equal '("configure" "fetch" "fetch") (mapcar (lambda (item) (plist-get item :type))
+                                                              (niwa-recording-test--input instance)))))))))
+
+(niwa-deftest niwa-workspace-inbox-resource-view-contract
+  (:doc "A fetch flag alone, ambiguous declarations or malformed conditions never grant a view" :quiet t)
+  (niwa-coordination-test--with-workspace
+    (niwa-recording-test--with-processes
+      (with-current-buffer (niwa-coordination-chat workspace)
+        (niwa--ensure-chat-preset (current-buffer))
+        (niwa-inbox-resource-test--seed workspace "route" "mr:2" nil "Alpine")
+        (let ((parent "workspace://inbox/route/events/note%3A1"))
+          (dolist (views '([(:name "body" :target "event_id") (:name "text" :target "event_id")]
+                           [(:name "body" :target "event_id" :kinds "comment")]
+                           [(:name "body" :target "event_id" :surfaces ["pr"])]
+                           [(:name "body" :target "event_id" :unknown t)]
+                           [(:name "bad/name" :target "event_id")] nil))
+            (let* ((capabilities (if views (list :can_fetch t :inbox_views views) '(:can_fetch t)))
+                   (instance (niwa-recording-test--start
+                              workspace "route" (json-parse-string (json-serialize (list :capabilities capabilities))))))
+              (should-not (string-search (concat parent "/") (niwa-inbox-resource-test--call t "Read" :file_path parent)))
+              (niwa-inbox-resource-test--call nil "Read" :file_path (concat parent "/body"))
+              (unless views
+                (should (string-search "body_status" (niwa-inbox-resource-test--call
+                                                      t "InboxLookup" :connection "route" :event_id "note:1"
+                                                      :include_body t))))
+              (niwa-recording-test--stop instance)
+              (should (= (if views 0 1)
+                         (cl-count "fetch" (niwa-recording-test--input instance)
+                                   :key (lambda (item) (plist-get item :type)) :test #'equal))))))))))
 
 (niwa-deftest niwa-workspace-inbox-resource-duplicate-event
   (:doc "Never publish two receipts at one connection-scoped event address" :quiet t)

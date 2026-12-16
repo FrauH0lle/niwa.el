@@ -77,7 +77,7 @@ Data model
   niwa-resource-capf.el    resource-address completion
   niwa-resource-info.el    installed Info manual and exact node lookup
   niwa-workspace-resource.el  project, worktree and session discovery
-  niwa-workspace-inbox-resource.el  accepted connections and stored Inbox discovery
+  niwa-workspace-inbox-resource.el  accepted connections, stored Inbox and on-demand views
   niwa-outbox-resource.el   saved outgoing items and receipt-only views
   niwa-schedule-resource.el   read-only wake-ups, workspace jobs and run history
   niwa-tool-media.el       tool media storage, scrubbing, provider payloads

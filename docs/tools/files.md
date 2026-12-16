@@ -20,6 +20,7 @@ are not filesystem paths.
 | `workspace://connections/` and `workspace://connections/NAME` | Yes | Names | Metadata | Accepted connections; capabilities are not grants |
 | `workspace://inbox/` and `workspace://inbox/NAME/` | Yes | Names | Summaries | Visible stored receipts by connection |
 | `workspace://inbox/NAME/events/` or `threads/`, optionally followed by an ID | Yes | IDs | Stored text | No provider fetch or acknowledgement |
+| Event or thread link followed by `/VIEW` | Yes | No | No | Read the advertised link for fresh connector text, not a stored snapshot |
 | `workspace://requests/`, `workspace://requests/ID` | Yes | IDs | Text | Your delegated assignments and latest reports |
 | `workspace://outbox/` | List | IDs | Visible text | Saved outgoing items and receipts |
 | `workspace://outbox/ID` | Yes | No | Visible text | Your item or a metadata-only chat receipt; no file filters |

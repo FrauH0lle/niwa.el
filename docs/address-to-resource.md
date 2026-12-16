@@ -26,7 +26,9 @@ resource URI.
 | Connections | `workspace://connections/`, `workspace://connections/NAME` | yes | names | metadata | no |
 | Stored Inbox | `workspace://inbox/`, `workspace://inbox/NAME/` | yes | names | summaries | no |
 | Events | `workspace://inbox/NAME/events/`, `workspace://inbox/NAME/events/ID` | yes | IDs | stored text | no |
+| Event views | `workspace://inbox/NAME/events/ID/VIEW` | on demand | no | no | no |
 | Threads | `workspace://inbox/NAME/threads/`, `workspace://inbox/NAME/threads/ID` | yes | IDs | stored text | no |
+| Thread views | `workspace://inbox/NAME/threads/ID/VIEW` | on demand | no | no | no |
 | Private delegated requests | `workspace://requests/`, `workspace://requests/ID` | yes | IDs | assignment and report | no |
 | Outbox | `workspace://outbox/` | list | IDs | visible items | no |
 | Outbox item | `workspace://outbox/ID` | yes | no | visible text | no |
@@ -75,7 +77,10 @@ the returned links: IDs are opaque, encoded as one component and scoped to
 their connection. Threadless events supply `event_ref`, not a thread link.
 Glob matches immediate logical names or IDs; Grep cites the same lines as
 Read and rechecks visibility and content before returning results. Neither
-search descends into linked records or contacts a provider. See
+search descends into linked records or contacts a provider. A running
+connector can advertise a named view on a visible record. Only explicit
+Read of that link requests fresh text; each page is a new observation.
+Check revisions and diff omissions before combining pages. See
 [Inbox lookup](workspace-providers.md#look-up-an-inbox-event-or-thread).
 
 `workspace://requests/` lists the calling root's outgoing and incoming
