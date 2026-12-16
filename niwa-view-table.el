@@ -1148,7 +1148,10 @@ Include SOURCE's rendering properties, geometry, resolved fonts and buffer
 remapping, but not transient projection handles.
 Other buffers render a table once and cache nothing."
   (when (and (window-live-p window) (derived-mode-p 'niwa-view-mode))
-    (let ((content (copy-sequence source)))
+    (let ((content (copy-sequence source))
+          ;; Font Lock aliases `face' to `font-lock-face'; read only the
+          ;; properties the key really carries.
+          (char-property-alias-alist nil))
       ;; These projection handles change when another turn is appended, but
       ;; do not affect layout.  Reattach the current handles after insertion.
       (remove-text-properties 0 (length content)
@@ -1175,12 +1178,15 @@ Other buffers render a table once and cache nothing."
           ;; Detach before rendering so neither the key nor the rendered cells
           ;; retain mutable rendering properties owned by SOURCE.
           (when key
+            ;; Without the alias, a key lacking `face' would gain a copy of
+            ;; `font-lock-face' and never match a later lookup.
             (dolist (property '(face font-lock-face composition invisible))
               (let ((position 0))
                 (while (< position (length content))
-                  (let ((next (next-single-property-change
-                               position property content (length content)))
-                        (value (get-text-property position property content)))
+                  (let* ((char-property-alias-alist nil)
+                         (next (next-single-property-change
+                                position property content (length content)))
+                         (value (get-text-property position property content)))
                     (when (or (consp value) (vectorp value))
                       (put-text-property position next property
                                          (copy-tree value t) content))

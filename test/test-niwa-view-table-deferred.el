@@ -143,6 +143,33 @@
             (should (string-search "│ target" (buffer-string))))
         (niwa-view--cancel-realign-timer)))))
 
+(niwa-deftest niwa-view-table-decorate/layout-cache-face-alias ()
+  ,test
+  (test)
+  :doc "a laid-out table hits the cache where font-lock aliases face"
+  ;; Font Lock maps `face' to `font-lock-face' in the view.  Reading `face'
+  ;; through that alias must not store a key no later lookup produces, or
+  ;; every redraw reinserts the table raw and lays it out again.
+  (niwa-test--with-displayed-buffer
+    (niwa-view-mode)
+    (niwa-view-render-initialize)
+    (setq-local char-property-alias-alist '((face font-lock-face)))
+    (let ((inhibit-read-only t)
+          (source "| A | B |\n|---|---|\n| target | value |\n")
+          (faces '(markdown-ts-table-header markdown-ts-table)))
+      (unwind-protect
+          (progn
+            (insert (propertize source 'font-lock-face faces))
+            (niwa-view--decorate-markdown-in-range (point-min) (point-max))
+            (set-window-start (selected-window) (point-min))
+            (niwa-view--realign-markdown)
+            (should (string-search "│ target" (buffer-string)))
+            (erase-buffer)
+            (insert (propertize source 'font-lock-face faces))
+            (niwa-view--decorate-markdown-in-range (point-min) (point-max))
+            (should (string-search "│ target" (buffer-string))))
+        (niwa-view--cancel-realign-timer)))))
+
 (niwa-deftest niwa-view-table-rerender/deferred ()
                  ,test
                  (test)
