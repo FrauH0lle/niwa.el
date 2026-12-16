@@ -771,6 +771,41 @@
 (niwa-deftest niwa-claude-code-context-prompt (:quiet t)
   ,test
   (test)
+  :doc "Only acknowledged native history suppresses unchanged Agent choices"
+  (niwa-engine-test--with-claude-session
+    (setq-local niwa-context-components '(tools)
+                niwa-model-tiers '((quick))
+                gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Agent"))))
+    (niwa-agents-set-specs '(("checker" :description "Validate outputs")))
+    (cl-flet ((send (id)
+                (let ((history (list :id id :state 'ready)))
+                  (setf (niwa-engine-info request)
+                        (list :buffer buffer :position (point-max-marker) :tools gptel-tools
+                              :niwa-claude-history history))
+                  (niwa-claude-code-context-system request "sys" nil id)
+                  (let* ((content (niwa-claude-code-context-prompt
+                                   request (vector '((type . "text") (text . "hi"))) history))
+                         (text (mapconcat (lambda (part) (alist-get 'text part)) content "\n")))
+                    (niwa-claude-code-context-observe
+                     request (niwa-claude-code-context-test--user-receipt content))
+                    text))))
+      (let* ((first (send "native"))
+             (context (list :buffer buffer :engine request :session session))
+             (page (cdar (niwa-tools-resource-entries context "Agent"))))
+        (should (string-search "Validate outputs" first))
+        (should (string-search "quick: Claude Code:sonnet" first))
+        (should (string-search (substring page (should (string-search "Omit role" page))) first)))
+      (should-not (string-search "Agent Choices" (send "native")))
+      (niwa-agents-set-specs '(("checker" :description "Inspect files")))
+      (should (string-search "Inspect files" (send "native")))
+      (niwa-agents-set-specs nil)
+      (should (string-search "Named roles: none" (send "native")))
+      (setq-local niwa-model-tiers nil)
+      (should (string-search "Tiers: none" (send "native")))
+      (should-not (string-search "Agent Choices" (send "native")))
+      (should (string-search "general-purpose" (send "new-conversation")))
+      (should (string-search "Named roles: none" (niwa-claude-code-context-restore request)))))
+
   :doc "a retained child's wake mail follows its prompt and waits for exact ACP receipt"
   (niwa-engine-test--with-claude-session
     (let* ((history '(:id "retained-child" :state ready))

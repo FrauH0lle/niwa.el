@@ -363,7 +363,6 @@ REMOTE-PREFIX, such as \"/ssh:alias:\", replaces the mock method and HOST."
                :external-conversations nil
                :reasoning-effort nil
                :last-observed-date "2026-01-01"
-               :agent-types-snapshot :uninitialized
                :additional-roots nil
                :tasks nil
                :prompt-index nil
@@ -546,8 +545,8 @@ The result is (WORKSPACE TEMPDIR MISSING-DIR REPLACEMENT-DIR SESSION-DIR)."
   (setq niwa--instruction-current-state-key :global))
 
 
-(defun test-niwa-session-persistence--cold-agent-tree-round-trip ()
-  "Exercise one durable agent-tree cold resume and its recovery boundary."
+(defun test-niwa-session-persistence--cold-agent-tree-round-trip (&optional migrate)
+  "Exercise cold resume, optionally calling MIGRATE on workspace and closed directory."
   (niwa-tools-register)
   (cl-destructuring-bind (workspace . tempdir)
       (test-niwa-session-persistence--make-tempdir-workspace)
@@ -634,6 +633,7 @@ The result is (WORKSPACE TEMPDIR MISSING-DIR REPLACEMENT-DIR SESSION-DIR)."
                 (niwa-session-artifacts-save session root)))
             (test-niwa-session-persistence--release-and-kill root session)
             (setq root nil)
+            (when migrate (funcall migrate workspace session-dir))
             (test-niwa-session-persistence--edit-published-sidecar
              workspace session-dir
              (lambda (persisted)
@@ -794,9 +794,18 @@ The result is (WORKSPACE TEMPDIR MISSING-DIR REPLACEMENT-DIR SESSION-DIR)."
                               (point-min) (point-max)))))
               (should-not idle-buffer)
               (with-current-buffer restored
+                (niwa-agents-set-specs nil)
+                (setq-local gptel-model 'changed-model niwa-model-tiers '((changed)))
                 (cl-letf
                     (((symbol-function 'niwa-agent-runtime-dispatch)
                       (lambda (_agent _description _message &rest keys)
+                        (let* ((config (plist-get keys :frozen-configuration))
+                               (agent (niwa-agent-configuration-agent config)))
+                          (should (equal "Frozen persistence instructions" (niwa-agent-system-prompt agent)))
+                          (should (eq 'test-model (alist-get 'gptel-model (niwa-agent-configuration-request-locals config))))
+                          (when migrate
+                            (should (equal '(plan-mode date-change)
+                                           (mapcar #'niwa-reminder-type (niwa-agent-reminders agent))))))
                         (setq captured-buffer
                               (plist-get keys :retained-buffer))
                         (funcall

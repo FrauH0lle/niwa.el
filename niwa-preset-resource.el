@@ -68,12 +68,24 @@
   "Explain launch defaults on callable tool NAME in CONTEXT."
   (pcase name
     ("Agent"
-     (concat "New agent from caller policy; explicit tier and effort override role defaults."
-             " Retained agents keep their setup."
-             (cl-loop for role in (cons "default" (mapcar #'car (niwa-agents-specs)))
-                      concat (format "\n%s: %s" role
-                                     (plist-get (niwa-launch-workload-preview (intern-soft role) 'caller)
-                                                :summary)))))
+     (let ((roles (niwa-agents-specs)))
+       (concat
+        "Omit role for general-purpose delegation. Explicit model and effort override role defaults."
+        " Retained agents keep their setup.\nGeneral-purpose default: "
+        (plist-get (niwa-launch-workload-preview 'default 'caller) :summary)
+        (if roles "\nNamed roles:" "\nNamed roles: none")
+        (cl-loop for (name . spec) in roles
+                 concat (format "\n- %s: %s — %s" name
+                                (plist-get (niwa-launch-workload-preview (intern-soft name) 'caller) :summary)
+                                (string-clean-whitespace (or (plist-get spec :description) ""))))
+        (if niwa-model-tiers "\nTiers:" "\nTiers: none")
+        (cl-loop for (tier . _) in niwa-model-tiers
+                 for policy = (ignore-errors (niwa-model-preview-workload nil (list :tier tier)))
+                 concat (format "\n- %s: %s" tier
+                                (if (plist-get policy :backend)
+                                    (format "%s (%s effort)" (niwa-model--provider-label policy)
+                                            (or (plist-get policy :effort) "default"))
+                                  "unavailable"))))))
     ("Schedule"
      (if (plist-get context :invocation) "Schedule restricted to roots."
        (format (concat "Fresh workspace: %s (unattended default); stores %s unless overridden."

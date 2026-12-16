@@ -93,11 +93,10 @@ specializations. Copying parent dialogue is a separate `context` choice and is
 not required to inherit capabilities.
 
 Each chat buffer has its own role roster: its preset's `:agents`, or the parent's
-roster for a child. When a buffer offers `Agent` as a direct provider tool, its
-schema lists that roster's roles and model tiers in the buffer's own copy of the
-tool. The registered tool is shared and never edited, so sessions with different
-presets do not advertise each other's roles. A discoverable `Agent` is described
-by its ToolSearch contract instead.
+roster for a child. Omitting `:agents` permits all registered roles; an explicit
+empty list permits only general-purpose delegation. Launch checks the current
+roster even if a named role appeared in an earlier reminder. `ListAgents` and
+the direct-child roster describe existing instances, not launch choices.
 
 Tool inheritance includes both native request tools and the delegator's effective
 specialist catalog for ToolSearch and live Eval, including configured and MCP tools.
@@ -943,12 +942,8 @@ precedence. Skill-specific preset entries use `$skill-name` symbols in the
 same workload map. Agent buffers receive a deep-copied snapshot of the maps,
 so nested agents keep the policy in effect when they were launched.
 
-The model sees the resolved tiers on both Agent surfaces: the `model` argument
-description lists each tier's provider and effort with a usage hint for `fast`,
-`balanced` and `strong`, the specialist listing and `ToolSearch` summary name
-the tier models, and the `role` enum lists the buffer's roster. Tools declare
-such buffer-specific text through a `:contextualize` function, resolved in the
-owner's buffer by `niwa-tool-contextual-contract`, so presets and agent
-snapshots show their own tiers. When every tier is the session model the guide
-says so. A tier whose provider is unavailable shows the configured fallback
-model, or `unavailable` when there is none.
+The **Agent Choices** reminder and `Read tools://Agent` show the same caller's
+general-purpose default, named roles with descriptions, and tiers, resolved to
+model and effort. These are passive previews, not provider readiness checks.
+Changing choices updates the reminder, not the gptel or Claude Code tool schema
+or the configuration of an existing child.

@@ -119,7 +119,7 @@ value and intentionally do not migrate older sidecars.")
 	     :recovery-issues :pending-follow-ups :pending-steering :pending-input-next-id
 	     :pending-input-paused :pending-input-failure-paused
     :last-observed-date
-    :agent-types-snapshot :workspace-instruction-hashes
+    :workspace-instruction-hashes
     :additional-roots :tasks
     :prompt-index :chapters :file-snapshots :agent-transcripts :agent-registry
     :agent-turn-capacity :plan-metadata :goal :attached-artifacts :dedicated-artifact :messages
@@ -502,7 +502,6 @@ The resulting plist is round-trippable via
    :external-conversations (copy-tree (niwa-session-external-conversations session))
    :reasoning-effort       (niwa-session-reasoning-effort session)
    :last-observed-date     (niwa-session-last-observed-date session)
-   :agent-types-snapshot   (niwa-session-agent-types-snapshot session)
    :workspace-instruction-hashes
    (copy-tree (niwa-session-workspace-instruction-hashes session) t)
    :additional-roots       additional-roots
@@ -899,8 +898,6 @@ owners is dropped."
                      :reasoning-effort (plist-get plist :reasoning-effort)
                      :turn-count       (plist-get plist :total-turn-count)
                      :last-observed-date (plist-get plist :last-observed-date)
-                     :agent-types-snapshot
-                     (plist-get plist :agent-types-snapshot)
                      :workspace-instruction-hashes
                      (niwa-session-codec--sanitize-workspace-instruction-hashes
                       (plist-get plist :workspace-instruction-hashes))

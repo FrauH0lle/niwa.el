@@ -527,10 +527,10 @@ Resolution starts from the current session backend/model/effort, then applies
 the workload's tier, exact provider and effort, followed by explicit overrides."
   (niwa-model--resolve-workload workload explicit-selector explicit-effort nil))
 
-(defun niwa-model-preview-workload (workload)
-  "Describe WORKLOAD without notices or running model predicates."
+(defun niwa-model-preview-workload (workload &optional explicit-selector)
+  "Describe WORKLOAD and EXPLICIT-SELECTOR without notices or model predicates."
   (let ((niwa--session nil))
-    (niwa-model--resolve-workload workload nil nil t)))
+    (niwa-model--resolve-workload workload explicit-selector nil t)))
 
 (defun niwa-model--resolve-workload (workload explicit-selector explicit-effort passive)
   "Resolve WORKLOAD with EXPLICIT-SELECTOR and EXPLICIT-EFFORT.
@@ -623,13 +623,13 @@ is returned as given."
 
 
 ;;
-;;; Agent tool description
+;;; Model tier guide
 
 (defconst niwa-model--tier-hints
   '((fast . "search, lookup and mechanical edits")
     (balanced . "routine implementation and verification")
     (strong . "hard design, debugging and review"))
-  "Usage hint for each basic tier in the Agent tool's model description.")
+  "Usage hint for each basic tier in the model tier guide.")
 
 (defun niwa-model--policy-label (policy &optional model-only)
   "Return POLICY's BACKEND:MODEL label, or only the model with MODEL-ONLY."
@@ -689,12 +689,6 @@ says so instead of repeating it.  COMPACT returns only tier=model pairs."
                         (if hint (concat ", for " hint) ""))))))
         tiers "; ")
        session-label)))))
-
-(defun niwa-model-agent-tool-description ()
-  "Return the Agent tool model-argument description for the current buffer."
-  (concat
-   "Optional model tier for this agent. "
-   (niwa-model-tier-guide)))
 
 (provide 'niwa-models)
 ;;; niwa-models.el ends here

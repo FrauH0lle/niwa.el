@@ -113,7 +113,7 @@
       (should (string-match-p
                "Agent(task_name=\"parser_fix\",[\n ]+message=" prompt))
       (should (plist-get role-arg :optional))
-      (should (equal [] (plist-get role-arg :enum)))
+      (should-not (plist-member role-arg :enum))
       (should (string-match-p "Omit for general-purpose"
                               (plist-get role-arg :description)))
       (should (string-match-p "Select a named role for its specialization"
@@ -165,11 +165,11 @@
           (setq-local gptel-tools
                       (list (niwa-tool-gptel-tool (niwa-tool-get "Agent"))))
           (niwa-agents--setup-for-request)
-          (should (equal ["probe"] (plist-get (arg "role" (car gptel-tools)) :enum)))
-          (should (equal [] (plist-get (arg "role") :enum))))
+          (should (assoc "probe" (niwa-agents-specs)))
+          (should-not (plist-member (arg "role" (car gptel-tools)) :enum)))
         (niwa-tool-clear-registry)
         (niwa-tool-ui--register)
-        (should (equal [] (plist-get (arg "role") :enum)))
+        (should-not (plist-member (arg "role") :enum))
         (should-not (plist-member (arg "model") :enum))
         (should (equal model-description
                        (plist-get (arg "model") :description))))))
@@ -541,7 +541,7 @@
           (let ((response-start (point)))
             (insert "Second live response.\n")
             (put-text-property response-start (point) 'gptel 'response))
-          (let ((niwa-agents--specs nil))
+          (let ((niwa-agents--specs (list (niwa-agent-to-gptel-spec role))))
             (cl-letf (((symbol-function 'niwa-agent-exec-run)
                        (lambda (callback _role _description invocation
                                          buffer &optional _configure)
@@ -623,6 +623,8 @@
                   (should-not (string-match-p "Second live prompt" text))
                   (should (string-match-p "Task for without_context" text))))
               (insert "Parent text added after spawn.\n")
+              (niwa-agents-set-specs nil)
+              (setq-local niwa-model-tiers '((changed)))
               (setf (alist-get "freeze_test" niwa-agent--registry
                                nil nil #'equal)
                     (niwa-agent--create
@@ -727,7 +729,7 @@
             (setq-local gptel-backend (gptel-get-backend "Parent"))
             (setq-local gptel-model 'parent-model)
             (setq-local gptel-reasoning-effort 'low)
-            (let ((niwa-agents--specs nil)
+            (let ((niwa-agents--specs (list (niwa-agent-to-gptel-spec role)))
                   (niwa-model-tiers
                    '((role-tier :provider "Role:role-model" :effort medium)
                      (explicit-tier :provider "Explicit:explicit-model")))

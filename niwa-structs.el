@@ -163,7 +163,6 @@ workspace."
   turn-count        ; integer: for reminder throttling
   reminders         ; list of active niwa-reminder structs
   last-observed-date ; YYYY-MM-DD string last advertised to the model
-  agent-types-snapshot ; alist or :uninitialized: last advertised agents
   pending-reminders ; transient FIFO of model-visible reminder bodies
   tool-catalog      ; alist: (CATEGORY NAME) -> SHORT-DESCRIPTION
   messages          ; list of inbound-message plists queued for next turn
@@ -518,7 +517,6 @@ DRAFT is a validated private checkout binding; NOTE-CONVERSATION marks a Note."
      :touched-files (make-hash-table :test #'equal)
      :mentions-shown (make-hash-table :test #'equal)
      :last-observed-date (format-time-string "%F")
-     :agent-types-snapshot :uninitialized
      :turn-count 0)))
 
 (defun niwa-session-pending-inputs (session category)

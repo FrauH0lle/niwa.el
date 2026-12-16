@@ -412,9 +412,7 @@ BUFFER defaults to INVOCATION's retained conversation buffer."
           (setq-local niwa--conversation-instruction-root nil)
           (dolist (symbol niwa-agent-request-local-symbols)
             (when-let* ((entry (assq symbol locals)))
-              (set (make-local-variable symbol) (cdr entry))))
-          ;; A direct Agent advertises the roster this child inherited.
-          (niwa-agents-install-agent-schema))))))
+              (set (make-local-variable symbol) (cdr entry)))))))))
 
 
 ;;

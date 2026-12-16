@@ -126,7 +126,13 @@ Return POLICY itself when no conversion is needed."
                            collect (plist-get message :meta))))
 
 (defun niwa-migrate-session--v0.9.0-sidecar (data)
-  "Keep unproved exchanges in DATA uncitable until publication verification."
+  "Retire derived role state and leave unproved exchanges in DATA uncitable."
+  (cl-remf data :agent-types-snapshot)
+  (dolist (entry (plist-get data :agent-registry))
+    (let* ((agent (plist-get (plist-get entry :configuration) :agent))
+           (recipes (plist-get agent :reminders)))
+      (when (and (proper-list-p recipes) (member '(agent-listing-delta) recipes))
+        (setf (plist-get agent :reminders) (remove '(agent-listing-delta) recipes)))))
   ;; A fork point can predate Save As.  Old copies have no grant boundary.
   (when (plist-get data :history-copy-boundary)
     (error "Unexpected history copy boundary in old sidecar"))

@@ -102,7 +102,6 @@
            :turn-count 1
            :reminders (list reminder)
            :last-observed-date "2026-08-13"
-           :agent-types-snapshot '(("worker" . "Worker"))
            :tool-catalog '(((:tool "Read") . "Read"))
            :messages '((:type RESULT :payload "message"))
            :agent-registry (list (cons "/root/worker" record))
@@ -252,7 +251,6 @@
     (should-not (eq (niwa-task-metadata (car (niwa-session-tasks source)))
                     (niwa-task-metadata (car (niwa-session-tasks save-as)))))
     (dolist (getter '(niwa-session-task-status-notes
-                      niwa-session-agent-types-snapshot
                       niwa-session-tool-catalog
                       niwa-session-messages
                       niwa-session-agent-registry

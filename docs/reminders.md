@@ -228,6 +228,13 @@ Specialist tools appear in the retained tool listing with their calling shapes,
 and ToolSearch supplies full contracts by capability or name. The listing is a
 context observation that updates only when it changes, not a per-turn reminder.
 There is no generic ToolSearch or Eval availability reminder.
+
+With the `tools` component, **Agent Choices** is a separate retained observation
+when Agent is callable natively or via live Eval. It matches `tools://Agent`
+on first availability, replaces the whole list on change (including removals),
+and returns after context loss. Losing access clears previously delivered
+choices; an empty role list still allows general-purpose delegation.
+
 Ordinary Read/Grep calls and open editor buffers do not trigger navigation
 workflow advice; a registered tool alone does not establish that its backend
 works for a particular file.
@@ -320,7 +327,6 @@ or restore. If all selected sections are absent, all are delivered again. Explic
   repeats the applied-content-is-authoritative directive on the turn
   after a user-edited ApplyPatch review.
 - **Compaction availability**, **token usage**,
-  **agent listing delta**,
   **path-scoped skill activation**,
   **max-turns warning**, **edited files**: state
   snapshots and deltas, each regenerated from session or invocation

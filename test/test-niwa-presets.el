@@ -52,8 +52,9 @@
 ;;
 ;;; FSM handler chain builder
 
-(defun niwa-presets-test--payload-agent-roles ()
-  "Return the Agent role enum a dry-run request from this buffer would send."
+(defun niwa-presets-test--payload-agent ()
+  "Return both the dry-run and MCP Agent contracts."
+  (require 'niwa-mcp-tools)
   (let* ((data (plist-get (gptel-fsm-info (gptel-request "probe" :dry-run t))
                           :data))
          (agent (cl-find "Agent" (append (plist-get data :tools) nil)
@@ -64,10 +65,16 @@
          (parameters (or (plist-get agent :parameters)
                          (plist-get (plist-get agent :function) :parameters))))
     (should agent)
-    ;; gptel names schema properties with uninterned keywords.
-    (cl-loop for (key value) on (plist-get parameters :properties) by #'cddr
-             when (equal (symbol-name key) ":role")
-             return (plist-get value :enum))))
+    (let ((props (json-parse-string (json-serialize (plist-get parameters :properties))
+                                    :object-type 'plist)))
+      (dolist (key '(:role :model))
+        (should (equal "string" (plist-get (plist-get props key) :type)))
+        (should-not (plist-member (plist-get props key) :enum))))
+    (let ((mcp (cl-find "Agent" (niwa-mcp-tools-schemas gptel-tools)
+                        :key (lambda (entry) (plist-get entry :name)) :test #'equal)))
+      (should (equal (gptel--json-encode (plist-get mcp :inputSchema))
+                     (gptel--json-encode parameters)))
+      (list (gptel--json-encode agent) (gptel--json-encode mcp)))))
 
 (defun niwa-presets-test--guarded-wait-handlers (handlers)
   "Inspect WAIT HANDLERS behind their single preparation gate."
@@ -412,18 +419,10 @@
     (niwa-tools-register)
     (niwa--define-presets)
     (with-temp-buffer
-      ;; A preset that offers Agent directly gets a schema for its roster.
-      (setq-local gptel-tools (list (gptel-get-tool '("niwa" "Agent"))))
       (niwa-agents--setup-for-request 'niwa-implement)
-      (let* ((tool (car gptel-tools))
-             (validation-tool (niwa-tool-get "Agent"))
-             (role-arg
-              (cl-find-if
-               (lambda (arg) (equal (plist-get arg :name) "role"))
-               (gptel-tool-args tool)))
-             (roles (append (plist-get role-arg :enum) nil)))
+      (let ((validation-tool (niwa-tool-get "Agent")))
         (dolist (role '("worker" "explorer" "reviewer" "verifier"))
-          (should (member role roles))
+          (should (assoc role (niwa-agents-specs)))
           (should-not
            (niwa-tool-repair-validate
             validation-tool
@@ -431,7 +430,7 @@
                   :message "Inspect only."
                   :role role)))))))
 
-  :doc "keeps an offered Agent description when installing the roster schema"
+  :doc "keeps an offered Agent description across roster refreshes"
   (let ((niwa-preset--registry nil)
         (gptel--known-presets nil))
     (niwa-tools-register)
@@ -449,8 +448,8 @@
                                 :key (lambda (arg) (plist-get arg :name)) :test #'equal)))
         (should (= 1 (length gptel-tools)))
         (should (equal "Short agent." (gptel-tool-description tool)))
-        ;; The contextual schema is still installed.
-        (should (member "worker" (append (plist-get role-arg :enum) nil))))))
+        (should (assoc "worker" (niwa-agents-specs)))
+        (should-not (plist-member role-arg :enum)))))
 
   :doc "selects the main prompt with no revision preset"
   (let ((niwa-preset--registry nil)
@@ -859,7 +858,6 @@
                (lambda (_) (push 'extras calls))))
       (niwa-preset--post 'test-preset
                             (lambda () (push 'user calls))))
-    ;; The roster comes last so its Agent schema sees the final tools.
     (should (equal '(user settings tools deferred extras agents)
                    (nreverse calls)))))
 
@@ -1126,7 +1124,7 @@
                      (alist-get 'review niwa-model-workloads)))
       (should (eq 'test-child
                   (niwa-session-preset-name niwa--session)))))
-  :doc "each session's direct Agent schema advertises its own roster"
+  :doc "direct Agent schemas stay identical across different rosters and tiers"
   (let ((gptel--known-backends nil)
         (gptel-use-tools t)
         (niwa-agent--registry
@@ -1138,6 +1136,7 @@
         ;; A native Agent extra lands after the preset's own tools.
         (niwa-preset-extra-tool-specs
          '((test-session-a (:tool "Agent") (:tool "Glob"))))
+        schema
         (buffer-a (generate-new-buffer " *preset-agent-a*"))
         (buffer-b (generate-new-buffer " *preset-agent-b*"))
         (agent-count (lambda ()
@@ -1156,14 +1155,16 @@
           (niwa-preset-apply 'test-session-a buffer-a)
           (with-current-buffer buffer-a
             (should (= 1 (funcall agent-count)))
-            (should (equal ["alpha" "beta"]
-                           (niwa-presets-test--payload-agent-roles))))
+            (should (equal '("alpha" "beta") (mapcar #'car (niwa-agents-specs))))
+            (setq schema (niwa-presets-test--payload-agent)))
           (niwa-preset-apply 'test-session-b buffer-b)
           (with-current-buffer buffer-b
-            (should (equal [] (niwa-presets-test--payload-agent-roles))))
+            (should-not (niwa-agents-specs))
+            (setq-local niwa-model-tiers '((different)))
+            (niwa-agents--setup-for-request 'test-session-b)
+            (should (equal schema (niwa-presets-test--payload-agent))))
           (with-current-buffer buffer-a
-            (should (equal ["alpha" "beta"]
-                           (niwa-presets-test--payload-agent-roles)))
+            (should (equal schema (niwa-presets-test--payload-agent)))
             ;; Reapplying the preset and repeating setup leave one Agent,
             ;; extras included, and the other tools as registered.
             (niwa-preset-apply 'test-session-a)
@@ -1173,16 +1174,7 @@
             (dolist (name '("Read" "Glob"))
               (should (memq (niwa-tool-gptel-tool (niwa-tool-get name))
                             gptel-tools)))
-            (should (equal ["alpha" "beta"]
-                           (niwa-presets-test--payload-agent-roles))))
-          (should (equal [] (plist-get
-                             (cl-find "role"
-                                      (gptel-tool-args
-                                       (niwa-tool-gptel-tool
-                                        (niwa-tool-get "Agent")))
-                                      :key (lambda (arg) (plist-get arg :name))
-                                      :test #'equal)
-                             :enum))))
+            (should (equal schema (niwa-presets-test--payload-agent)))))
       (kill-buffer buffer-a)
       (kill-buffer buffer-b))))
 

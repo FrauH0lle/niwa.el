@@ -363,10 +363,8 @@ Important tool metadata:
   `:renderer`
 
 `niwa-define-tool` rejects unrecognized keywords during macro expansion.
-Every registration builds its own provider schema. Per-request updates to a
-registered schema, such as the Agent tool's role and model enums, therefore
-never carry into a later registration, and the authored `:args` stay as
-declared.
+Every registration builds its own provider schema. Changes to a registered
+schema never carry into a later registration or alter the authored `:args`.
 
 `:snapshot-p` is an explicit declaration for file-mutating tools whose
 before-state participates in the final patch. `ApplyPatch` declares it and
@@ -619,7 +617,7 @@ Preset application also resolves its tool specs from the current registry.
 Reloading a native tool therefore updates the next request's schema and
 handler instead of leaving a stale `gptel-tool` captured by an older preset.
 Claude root sends refresh their selected registered preset's tools, extras
-and local Agent schema before freezing the native roster. Request-only presets
+and role choices before freezing the native roster. Request-only presets
 keep their explicitly applied scope, including raw tool specifications; a
 session's broader preset must not replace them.
 
@@ -789,7 +787,9 @@ point in an open question, `C-v`/`M-v`
 page an overflowing sample; otherwise they scroll the window. See
 [ADR 0113](adr/0113-show-ask-samples-inline.md).
 
-Agent's required inputs are `task_name` and `message`. Its optional `role`,
+Agent's required inputs are `task_name` and `message`. `role` and `model` are
+strings without dynamic enums. See `tools://Agent` for current choices or omit
+`role` for general-purpose delegation. Its optional `role`,
 `context`, `model`, and `effort` inputs are validated before reservation:
 context accepts `all`, `none`, `summary`, or positive decimal strings; model
 selectors use the shared tier/provider parser; and effort support is delegated

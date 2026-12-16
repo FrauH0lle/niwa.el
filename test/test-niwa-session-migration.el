@@ -449,6 +449,25 @@ independent of the converter: plain text substitution, no shared helpers."
                          (niwa-goal-implementation-policy restored))))
         (should (eq 'current (plist-get (cdar (niwa-migrate-sessions destination)) :status)))))))
 
+(niwa-deftest niwa-migrate-session-agent-choices
+  (:quiet t :doc "Retire only derived role state before cold reopen and follow-up")
+  (test-niwa-session-persistence--cold-agent-tree-round-trip
+   (lambda (workspace directory)
+     (test-niwa-session-persistence--edit-published-sidecar
+      workspace directory
+      (lambda (data)
+        (setf (plist-get data :version) "v0.9.0"
+              (plist-get data :agent-types-snapshot) '(("checker" . "Check"))
+              (plist-get data :latest-user-message) "Historical agent-listing-delta")
+        (dolist (entry (plist-get data :agent-registry))
+          (let ((agent (plist-get (plist-get entry :configuration) :agent)))
+            (setf (plist-get agent :reminders) '((plan-mode) (agent-listing-delta) (date-change)))))
+        data))
+     (should (eq 'migrated (plist-get (cdar (niwa-migrate-sessions directory)) :status)))
+     (let ((saved (niwa-migrate-session--read (plist-get (niwa-session-publication-read directory) :sidecar))))
+       (should-not (plist-member saved :agent-types-snapshot))
+       (should (equal "Historical agent-listing-delta" (plist-get saved :latest-user-message)))))))
+
 (niwa-deftest niwa-migrate-session-history-copy (:quiet t)
   (niwa-migration-test--with-source "v0.9.0"
     (let* ((manifest-file (file-name-concat source head))

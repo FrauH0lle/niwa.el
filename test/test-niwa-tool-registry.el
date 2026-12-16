@@ -646,9 +646,7 @@
       (should (equal "name" (plist-get (car args) :name)))))
 
   :doc "each evaluation of one declaration owns its provider schema"
-  ;; Per-request updates such as the Agent tool's role and model enums edit
-  ;; the registered provider schema in place.  Re-registering the same
-  ;; expanded declaration must not inherit them.
+  ;; Re-registering the same declaration must not inherit edits to nested arguments.
   (let ((gptel--known-tools nil)
         (declaration
          (macroexpand-all

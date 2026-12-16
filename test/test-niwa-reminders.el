@@ -2208,46 +2208,6 @@ this collapses both shapes to the delivered text."
             (should-not (niwa-reminders--should-fire-p r 0 nil))))
       (kill-buffer chat))))
 
-(niwa-deftest niwa-reminders-make-agent-listing-delta
-  (:after-each (niwa-workspace-clear-registry))
-  ,test
-  (test)
-
-  :doc "initializes silently, then reports added and removed agent types"
-  (let* ((ws (niwa-workspace-get-or-create 'project "/tmp/p/" "/tmp/p/" "p"))
-         (session (niwa-session-create "main" ws))
-         (r (niwa-reminders-make-agent-listing-delta))
-         (buf (generate-new-buffer " *niwa-agent-delta*")))
-    (unwind-protect
-        (let ((niwa-reminders--current-chat-buffer buf))
-          (with-current-buffer buf
-            (setq-local niwa-agents--specs
-                        '(("explorer" . (:description "Explore")))))
-          (should-not (niwa-reminders--should-fire-p r 0 session))
-          (should (equal '(("explorer" . "Explore"))
-                         (niwa-session-agent-types-snapshot session)))
-          (with-current-buffer buf
-            (setq-local niwa-agents--specs
-                        '(("verifier" . (:description "Verify")))))
-          (should (niwa-reminders--should-fire-p r 1 session))
-          (let* ((result (funcall (niwa-reminder-content r) session))
-                 (body (plist-get result :body))
-                 (commit (plist-get result :commit)))
-            (should (string-match-p "Added:" body))
-            (should (string-match-p "verifier" body))
-            (should (string-match-p "Removed:" body))
-            (should (string-match-p "explorer" body))
-            ;; The commit runs outside the transform's buffer binding, so
-            ;; it must store the roster the content captured rather than
-            ;; re-read it and find nothing.
-            (setq body nil)
-            (let ((niwa-reminders--current-chat-buffer nil))
-              (funcall commit))
-            (should (equal '(("verifier" . "Verify"))
-                           (niwa-session-agent-types-snapshot session)))))
-      (kill-buffer buf))))
-
-
 (niwa-deftest niwa-reminders-install-defaults
   (:after-each (niwa-workspace-clear-registry))
   ,test
@@ -2263,7 +2223,7 @@ this collapses both shapes to the delivered text."
       (should-not (memq 'date-change types))
       (should (memq 'compaction-available types))
       (should (memq 'token-usage types))
-      (should (memq 'agent-listing-delta types))
+      (should-not (memq 'agent-listing-delta types))
       (should (memq 'plan-mode types))
       (should-not (memq 'diagnostics types))
       (should (memq 'edited-file types))
@@ -2282,7 +2242,6 @@ this collapses both shapes to the delivered text."
            (date-count (cl-count 'date-change types))
            (compact-count (cl-count 'compaction-available types))
            (token-count (cl-count 'token-usage types))
-           (agent-count (cl-count 'agent-listing-delta types))
            (plan-mode-count (cl-count 'plan-mode types))
            (edit-count (cl-count 'edited-file types))
            (nudge-count (cl-count 'task-nudge types))
@@ -2291,7 +2250,6 @@ this collapses both shapes to the delivered text."
       (should (= 0 date-count))
       (should (= 1 compact-count))
       (should (= 1 token-count))
-      (should (= 1 agent-count))
       (should (= 1 plan-mode-count))
       (should (= 1 edit-count))
       (should (= 1 nudge-count))

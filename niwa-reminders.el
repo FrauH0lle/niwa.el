@@ -56,7 +56,6 @@
                   "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-max-turns "niwa-agents" (agent) t)
 (declare-function niwa-agent-name "niwa-agents" (cl-x) t)
-(declare-function niwa-agents-specs "niwa-agents" (&optional buffer))
 (declare-function niwa-plan-read-only-request-p "niwa-agents" ())
 
 ;; `niwa-compact'
@@ -208,8 +207,6 @@ only when a frozen agent template must survive a cold session resume."
      niwa-reminders-make-compaction-available ratio)
     (token-usage niwa-reminders-make-token-usage token-usage)
     (context-meter niwa-reminders-make-context-meter no-args)
-    (agent-listing-delta
-     niwa-reminders-make-agent-listing-delta no-args)
     (max-turns-warning niwa-reminders-make-max-turns-warning ratio)
     (edited-file niwa-reminders-make-edited-file count)
     (task-nudge niwa-reminders-make-task-nudge interval)
@@ -501,41 +498,6 @@ Return nil without an active collection buffer or for external model history."
               ((fboundp 'niwa--compact-auto-eligible-p)))
     (with-current-buffer buf
       (niwa--compact-auto-eligible-p))))
-
-(defun niwa-reminders--agent-snapshot ()
-  "Return currently visible agent types as an alist.
-The shape is (NAME . DESCRIPTION), sorted by NAME.  Returns nil when
-the current chat buffer has no request-local agent roster yet."
-  (when-let* ((buf (niwa-reminders--current-buffer)))
-    (with-current-buffer buf
-      (when-let* ((specs (niwa-agents-specs)))
-        (sort
-         (mapcar (lambda (entry)
-                   (cons (car entry)
-                         (plist-get (cdr entry) :description)))
-                 specs)
-         (lambda (a b) (string< (car a) (car b))))))))
-
-(defun niwa-reminders--format-agent-delta (added removed)
-  "Format ADDED and REMOVED visible-agent deltas."
-  (concat
-   "Available agent types changed during this session.\n\n"
-   (when added
-     (concat "Added:\n"
-             (mapconcat (lambda (entry)
-                          (format "- %s: %s"
-                                  (car entry)
-                                  (or (cdr entry) "")))
-                        added "\n")
-             "\n"))
-   (when removed
-     (concat "Removed:\n"
-             (mapconcat (lambda (entry)
-                          (format "- %s" (car entry)))
-                        removed "\n")
-             "\n"))
-   "\nUse the Agent tool only with currently available types."))
-
 
 ;;
 ;;; Prompt delivery
@@ -1134,53 +1096,6 @@ Off by default until the harness benchmark shows it helps."
    :content (lambda (_session) (niwa-reminders--context-meter-line))
    :interval nil))
 
-(defun niwa-reminders-make-agent-listing-delta ()
-  "Create the `agent-listing-delta' reminder.
-
-Compares the current request-visible Agent roster with SESSION's last
-snapshot.  The initial snapshot is silent; later added or removed agent
-types are reported once and become the new snapshot."
-  (let (delta)
-    (niwa-reminder-create
-     :type 'agent-listing-delta
-     :recipe '(agent-listing-delta)
-     :trigger (lambda (session)
-                (setq delta nil)
-                (let* ((current (niwa-reminders--agent-snapshot))
-                       (previous (niwa-session-agent-types-snapshot
-                                  session)))
-                  (if (eq previous :uninitialized)
-                      (progn
-                        (setf (niwa-session-agent-types-snapshot session)
-                              current)
-                        nil)
-                    (let ((added (cl-remove-if
-                                  (lambda (entry)
-                                    (assoc (car entry) previous))
-                                  current))
-                          (removed (cl-remove-if
-                                    (lambda (entry)
-                                      (assoc (car entry) current))
-                                    previous)))
-                      (when (or added removed)
-                        (setq delta (list :added added :removed removed))
-                        t)))))
-     :content (lambda (session)
-                ;; Captured here: the roster reader needs the chat buffer
-                ;; this transform binds, which is gone by commit time.
-                (let ((current (niwa-reminders--agent-snapshot))
-                      (reported delta))
-                  (list :body
-                        (niwa-reminders--format-agent-delta
-                         (plist-get reported :added)
-                         (plist-get reported :removed))
-                        :commit
-                        (lambda ()
-                          (setf (niwa-session-agent-types-snapshot session)
-                                current)
-                          (setq delta nil)))))
-     :interval nil)))
-
 (defun niwa-reminders-make-max-turns-warning (&optional threshold)
   "Create the max-turns-warning reminder for an agent invocation.
 
@@ -1538,7 +1453,6 @@ reminder names its own type, so the guard needs no second list."
     (dolist (make (append makes (list #'niwa-reminders-make-pending-events
                         #'niwa-reminders-make-compaction-available
                         #'niwa-reminders-make-token-usage
-                        #'niwa-reminders-make-agent-listing-delta
                         #'niwa-reminders-make-plan-mode
                         #'niwa-reminders-make-edited-file
                         #'niwa-reminders-make-task-nudge

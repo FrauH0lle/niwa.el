@@ -2365,6 +2365,17 @@
                          "Agent Control" :key "test"
                          :models '(test-model))))
           (setq-local gptel-model 'test-model)
+          (niwa-agents-set-specs '(("worker" :description "Work")))
+          (let ((discovered (caar (niwa-agents-specs))))
+            (should (niwa-agent-get discovered))
+            (niwa-agents-set-specs nil)
+            (setq-local niwa-model-tiers '((current)))
+            (dolist (options (list (list :role discovered) '(:model "removed")
+                                   '(:model "current" :effort "unsupported")))
+              (should-error (apply #'niwa-agent-control-spawn session "stale" "Check."
+                                   #'ignore options) :type 'user-error)
+              (should-not (niwa-session-agent-reservations session))
+              (should-not (niwa-session-agent-registry session))))
           (cl-letf (((symbol-function 'niwa-version)
                      (lambda (&rest _) "test"))
                     ((symbol-function 'niwa-agent-exec-run)
@@ -2383,6 +2394,7 @@
                 (file-name-concat (niwa-session-save-path session)
                                   "session.meta.eld")))
               (let ((record (plist-get outcome :record)))
+              (should (equal "default" (niwa-agent-record-role record)))
               (should (equal "/root/worker"
                              (niwa-agent-record-path record)))
               (should (eq 'running (niwa-agent-record-activity record)))
@@ -2394,6 +2406,8 @@
                           'niwa-session-persistence-save-agent-state)
                          (lambda (&rest _) t)))
                 (with-current-buffer (niwa-agent-invocation-buffer parent-invocation)
+                  (niwa-agents-set-specs '(("explorer" :description "Explore")))
+                  (setq-local niwa-model-tiers '((fast)))
                   (niwa-agent-control-spawn
                    session "research" "Investigate first."
                    (lambda (value) (setq outcome value))

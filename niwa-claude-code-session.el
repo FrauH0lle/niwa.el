@@ -193,8 +193,8 @@ TRIGGER names the initiator of an automatic root turn."
                               :external-history t :niwa-native-isolated isolated)))
           ;; UpdateGoal visibility depends on the request's Goal attribution.
           (niwa-goal-capture-request request)
-          ;; Resolve the selected preset's current tools, extras and local
-          ;; Agent schema before freezing the external turn's roster.
+          ;; Resolve the selected preset's current tools, extras and
+          ;; role choices before freezing the external turn's roster.
           ;; A request-only preset has already installed its own scope.
           (unless niwa-preset--temporary-p
             (when-let* ((preset gptel--preset)

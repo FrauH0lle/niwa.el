@@ -445,8 +445,7 @@ still maps the copy to the registered tool.  Copies share the
 registration invalidates it; the returned lists are fresh.  The copies
 are shallow and read-only: they share argument structures with the
 registered provider and with later resolutions, so a consumer that needs
-to change one must copy it and every leaf it changes first, as
-`niwa-agents-install-agent-schema' does."
+to change one must copy it and every leaf it changes first."
   (let ((resolved (niwa-tool-resolve specs))
         descriptions)
     (dolist (spec specs)

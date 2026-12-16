@@ -311,8 +311,7 @@ without a cycle check of its own."
 (defun niwa-preset--setup-scope (name)
   "Install preset NAME's agent roster and tool catalog in the current buffer.
 They live in buffer, session, and tool state that no preset application
-can let-bind.  The roster comes last: its Agent schema replaces the Agent
-in the final `gptel-tools', extras included."
+can let-bind."
   (niwa-preset--setup-catalog name)
   (niwa-preset--setup-extras name)
   (niwa-agents--setup-for-request name))

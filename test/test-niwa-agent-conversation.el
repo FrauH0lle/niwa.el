@@ -207,7 +207,7 @@
       (should (equal directory niwa--conversation-working-directory))
       (should-not niwa--conversation-instruction-root)))
 
-  :doc "a direct Agent advertises the roster the child inherited"
+  :doc "a direct Agent keeps its frozen schema independently of the inherited roster"
   (progn
     (niwa-tool-ui--register)
     (let* ((buffer (generate-new-buffer " *agent-conversation-roster*"))
@@ -231,11 +231,11 @@
             (niwa-agent-conversation-configure invocation buffer)
             (let ((installed (car (buffer-local-value 'gptel-tools buffer))))
               (should (= 1 (length (buffer-local-value 'gptel-tools buffer))))
-              (should-not (eq registered installed))
-              (should (equal ["alpha" "beta"] (funcall roles installed))))
+              (should (eq registered installed))
+              (should (equal (niwa-agents-specs buffer) '(("alpha") ("beta")))))
             ;; The frozen configuration and the shared tool stay as they were.
             (should (eq registered (car frozen-tools)))
-            (should (equal [] (funcall roles registered))))
+            (should-not (funcall roles registered)))
         (kill-buffer buffer)))))
 
 (niwa-deftest niwa-agent-conversation--reject-terminal-tool-call ()

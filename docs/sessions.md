@@ -2785,6 +2785,9 @@ The `v0.10.0` step uses a unique settled fork point as the exchange ID only
 when the published index and verified transcript agree on the prompt and
 completion. Unknown turns remain readable in history without an exchange
 ID. In particular, an old continuation lacks exact copied-tail bounds.
+The same step drops the derived `:agent-types-snapshot` and the obsolete
+`(agent-listing-delta)` reminder recipe from frozen agents. It preserves other
+recipes, frozen launch settings and historical messages.
 
 Migration never infers a `:history-copy-boundary` from lineage. A fork point
 can survive a later Save As. Old copies without that field keep ordinary

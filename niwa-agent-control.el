@@ -2571,8 +2571,7 @@ a success outcome then carries `:lag-wait' seconds."
   (unless (functionp callback)
     (error "Agent spawn callback must be a function"))
   (when (and role (null agent)
-             (niwa-agents-specs)
-             (not (assoc-string role (niwa-agents-specs))))
+             (not (assoc role (niwa-agents-specs))))
     (user-error "Agent role is not available to this session: %s" role))
   (when-let* ((delayed (niwa-agent-control--delay-spawn
                         session callback

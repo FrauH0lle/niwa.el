@@ -371,12 +371,8 @@
       (should (cl-every #'niwa-tool-for-gptel offered))
       (let ((agent (cl-find "Agent" gptel-tools :key #'gptel-tool-name :test #'equal)))
         (should agent)
-        (should-not (eq agent (niwa-tool-gptel-tool (niwa-tool-get "Agent" "niwa"))))
-        (should (equal (vconcat (mapcar #'car (niwa-agents-specs)))
-                       (plist-get (cl-find "role" (gptel-tool-args agent)
-                                           :key (lambda (arg) (plist-get arg :name))
-                                           :test #'equal)
-                                  :enum))))
+        (should (niwa-agents-specs))
+        (should (eq agent (niwa-tool-gptel-tool (niwa-tool-get "Agent" "niwa")))))
       (should (eq 'niwa-implement (niwa-session-preset-name session)))))
 
   :doc "a raw request-only tool spec is not replaced by the session preset"

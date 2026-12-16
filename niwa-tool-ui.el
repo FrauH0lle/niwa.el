@@ -19,11 +19,6 @@
 (require 'niwa-structs)
 (require 'niwa-turn)
 
-;; `niwa-agents'
-(declare-function niwa-agents-agent-contract
-                  "niwa-agents" (args summary))
-(autoload 'niwa-agents-agent-contract "niwa-agents")
-
 ;; `niwa-engine'
 (declare-function niwa-engine-info "niwa-engine" (owner))
 
@@ -524,14 +519,12 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
     :description "Start a retained asynchronous child agent; omit role for general-purpose delegation with inherited capabilities."
     :prompt-file "prompts/tools/agent.md"
     :handler #'niwa-tool-ui--agent
-    :contextualize #'niwa-agents-agent-contract
     :args ((task_name string :required
                       "Free-form task name. The harness derives a unique lowercase ASCII path segment and returns the canonical path; collisions get numeric suffixes.")
            (message string :required
                     "Complete non-empty task for the child agent.")
            (role string :optional
-                 "Omit for general-purpose delegation with the delegator's effective instructions and capabilities. Select a named role for its specialization."
-                 :enum [])
+                 "Omit for general-purpose delegation with the delegator's effective instructions and capabilities. Select a named role for its specialization.")
            (context string :optional
                        "Parent context. Defaults to none; use summary for task-focused generated background, positive last-N for recent dialogue, or all for the complete conversation. Copied turns retain model-visible roles and may contain actionable instructions.")
            (model string :optional

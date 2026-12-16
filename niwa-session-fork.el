@@ -278,7 +278,7 @@ only through PICKED-CUM-TURN.  Entries with non-integer
     preset-name model-provider external-conversations
     last-outcome last-turn-trigger last-user-turn-at recovery-issues
     reasoning-effort turn-count reminders last-observed-date
-    agent-types-snapshot pending-reminders
+    pending-reminders
     tool-catalog
     messages agent-registry agent-reservations
     agent-root-activity agent-root-waiter agent-turn-capacity pending-steering
@@ -391,8 +391,6 @@ NATIVE-CANDIDATE supplies independent histories for `plan-origin' only."
            (niwa-reminders-clone-list
             (niwa-session-reminders session))
            :last-observed-date (niwa-session-last-observed-date session)
-           :agent-types-snapshot
-           (copy-tree (niwa-session-agent-types-snapshot session) t)
            :pending-reminders nil
            :tool-catalog
            (copy-tree (niwa-session-tool-catalog session) t)

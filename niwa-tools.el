@@ -653,6 +653,29 @@ with catalog order preserved within each group."
 
 (autoload 'niwa-preset-resource-contract "niwa-preset-resource")
 
+(defun niwa-tools--resource-routes (engine)
+  "Return callable (NAME . PROVIDER) pairs for ENGINE, nil provider for Eval."
+  (let* ((owner (if engine (niwa-tools--context-for engine) (niwa-tools--buffer-context)))
+         (visible (niwa-tools-visibility engine))
+         (tools (niwa-tools--native-tools owner engine))
+         (native
+          (cl-loop for provider in (if engine tools
+                                     (niwa-tools--native-with-catalog tools nil visible))
+                   for tool = (niwa-tool-for-gptel provider)
+                   when (and tool (funcall visible (niwa-tool-name tool)))
+                   collect (cons (niwa-tool-call-name tool) provider)))
+         (bridge (and (assoc "Eval" native)
+                      (niwa-tools--eval-roster
+                       owner :engine engine
+                       :restriction (niwa-tools--dispatch-restriction owner engine)))))
+    (cl-loop for name in (delete-dups (append (mapcar #'car native) bridge))
+             collect (or (assoc name native) (list name)))))
+
+(defun niwa-tools-agent-choices (engine)
+  "Return current launch choices only when ENGINE can call Agent."
+  (when (assoc "Agent" (niwa-tools--resource-routes engine))
+    (niwa-preset-resource-contract "Agent" nil)))
+
 (defun niwa-tools-resource-entries (context &optional selected)
   "Return callable names and summaries for CONTEXT, or SELECTED's contract.
 Prefer the actual offered native schema to the live Eval route."
@@ -661,23 +684,10 @@ Prefer the actual offered native schema to the live Eval route."
                                                   (plist-get context :session))))))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
-        (let* ((engine (or (plist-get context :engine) (niwa-tools--listing-engine)))
-               (owner (if engine (niwa-tools--context-for engine) (niwa-tools--buffer-context)))
-               (visible (niwa-tools-visibility engine))
-               (tools (niwa-tools--native-tools owner engine))
-               (native
-                (cl-loop for provider in (if engine tools
-                                           (niwa-tools--native-with-catalog tools nil visible))
-                         for tool = (niwa-tool-for-gptel provider)
-                         when (and tool (funcall visible (niwa-tool-name tool)))
-                         collect (cons (niwa-tool-call-name tool) provider)))
-               (bridge (and (assoc "Eval" native)
-                            (niwa-tools--eval-roster
-                             owner :engine engine
-                             :restriction (niwa-tools--dispatch-restriction owner engine)))))
-          (cl-loop for name in (delete-dups (append (mapcar #'car native) bridge))
+        (let ((engine (or (plist-get context :engine) (niwa-tools--listing-engine))))
+          (cl-loop for (name . provider) in (niwa-tools--resource-routes engine)
                    when (or (null selected) (equal name selected))
-                   collect (let ((entry (niwa-tools--resource-entry name (cdr (assoc name native)) selected)))
+                   collect (let ((entry (niwa-tools--resource-entry name provider selected)))
                              (when (member selected '("Agent" "Delegate" "Schedule"))
                                (setcdr entry (concat (cdr entry) "\n"
                                                      (niwa-preset-resource-contract name context))))

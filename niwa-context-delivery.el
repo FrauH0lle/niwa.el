@@ -30,6 +30,7 @@
 
 ;; `niwa-tools'
 (defvar niwa-tools--current-engine)
+(autoload 'niwa-tools-agent-choices "niwa-tools")
 
 ;; `niwa-utilities'
 (defvar niwa--hook-audit-close)
@@ -142,7 +143,7 @@ A nil ID starts without acknowledged observations."
   "Body of an observation that has nothing to report.")
 
 (defconst niwa-context-delivery--skip-first-empty
-  '(context-workspace-config context-goal-policy context-active-goal context-journal)
+  '(context-workspace-config context-goal-policy context-active-goal context-journal context-agent-choices)
   "Observation types not worth delivering while empty and never delivered.")
 
 (defun niwa-context-delivery--format (name body)
@@ -173,15 +174,17 @@ guidance that merely ends with the same sentence is still delivered."
 Each section replaces only its earlier state; omitted sections stay applicable."
   (mapcar
    (lambda (name)
-     (let* ((value (niwa-system--render-component
-                    (alist-get name niwa-system--prompt-components) context))
+     (let* ((value (if (eq name 'agent-choices)
+                       (niwa-tools-agent-choices niwa-tools--current-engine)
+                     (niwa-system--render-component
+                      (alist-get name niwa-system--prompt-components) context)))
             (body (if (and value (not (string-blank-p value)))
                       value niwa-context-delivery--empty-body)))
        (cons (intern (format "context-%s" name))
              (niwa-context-delivery--format name body))))
    (cl-remove-if-not
-    (lambda (name) (memq name names))
-    '(workspace-config goal-policy environment active-goal tools skills memory journal resources))))
+    (lambda (name) (memq (if (eq name 'agent-choices) 'tools name) names))
+    '(workspace-config goal-policy environment active-goal tools agent-choices skills memory journal resources))))
 
 (defun niwa-context-delivery-stage (fsm)
   "Stage changed context sections for FSM as retained messages.
