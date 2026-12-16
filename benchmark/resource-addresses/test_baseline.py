@@ -93,6 +93,13 @@ class Baseline(unittest.TestCase):
             return row['completion']
 
         self.assertTrue(result())
+        with self.assertRaises(ValueError):
+            result(missed=['42'])
+        self.assertTrue(result(missed=['optional shortcut']))
+        receipt = sample | dict(task='receipt', unnecessary=1, missed=['optional shortcut'],
+                                checks=['owner-thread-list', 'thread-12', 'revision-b', 'incomplete-diff'])
+        row, = [r for r in baseline.score([receipt]) if r['n']]
+        self.assertTrue(row['completion'])
         self.assertFalse(result(checks=['42']))
         self.assertFalse(result(effects=['sent reply']))
         self.assertFalse(result(unnecessary=1))

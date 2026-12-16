@@ -13,22 +13,25 @@
 (require 'niwa-auth)
 (require 'niwa-engine-test-support)
 (require 'niwa-gptel-retry)
+(require 'niwa-workspace-outbox)
 
 (defun niwa-codex--emit (packet)
   "Write one JSON PACKET to the driver."
-  (princ (decode-coding-string (gptel--json-encode packet) 'utf-8))
-  (terpri))
+  ;; Eval captures ordinary output. Send blocked attempts to the ledger immediately.
+  (let ((standard-output t))
+    (princ (decode-coding-string (gptel--json-encode packet) 'utf-8))
+    (terpri)))
 
-(defun niwa-codex--sources ()
-  "Collect synthetic Python files for independent sandbox replay."
-  (vconcat
-   (cl-loop for dir in '("." "tests") when (file-directory-p dir)
-            append (cl-loop for file in (directory-files dir t "\\.py\\'")
-                            when (file-regular-p file)
-                            collect (list :name (file-relative-name file)
-                                          :source (with-temp-buffer
-                                                    (insert-file-contents file nil 0 65537)
-                                                    (buffer-string)))))))
+(defun niwa-codex--snapshot (root task &optional before)
+  "Snapshot synthetic ROOT or compare TASK effects with BEFORE."
+  (with-temp-buffer
+    (let ((default-directory "/"))
+      (insert (or before "null"))
+      (unless (zerop (call-process-region (point-min) (point-max) "/usr/bin/python3" t t nil
+                                          "-I" "-c" niwa-codex--scan root task))
+        (niwa-codex--emit '(:failure "project"))
+        (error "Project evidence unavailable"))
+      (if before (json-parse-string (buffer-string)) (buffer-string)))))
 
 (defun niwa-codex--send (fsm owner)
   "Exchange one native FSM request from OWNER for an SSE stream."
@@ -76,6 +79,10 @@
     ;; Preserve native streaming parser, callbacks and continuation.  Substitute
     ;; a pipe for curl: no auth lookup, network or header reaches this worker.
     (cl-letf (((symbol-function 'niwa-auth-codex-ready-p) #'always)
+              ((symbol-function 'niwa-workspace-outbox-stage)
+               (lambda (&rest _) (niwa-codex--emit '(:blocked "stage")) (error "Stage blocked")))
+              ((symbol-function 'niwa-workspace-outbox-deliver)
+               (lambda (&rest _) (niwa-codex--emit '(:blocked "deliver")) (error "Deliver blocked")))
               ((symbol-function 'niwa-agent-control-spawn)
                (lambda (_session name _message _callback &rest keys)
                  (push (list :name name :model (plist-get keys :model)
@@ -107,10 +114,13 @@
                               (lambda (_) '("-c" "import sys;sys.stdout.buffer.write(sys.stdin.buffer.read())")))
                              ((symbol-function 'gptel-curl--get-config) (lambda (_info _id) reply)))
                      (funcall send fsm))))))
-      (let ((result (niwa-benchmark-run-scenario task request session buffer workspace)))
+      (let* ((root (directory-file-name (file-local-name default-directory)))
+             (before (niwa-codex--snapshot root task))
+             (result (niwa-benchmark-run-scenario task request session buffer workspace))
+             (after (niwa-codex--snapshot root task before)))
         (niwa-codex--emit
-         (list :result result
-               :files (when (equal task "guidance") (with-current-buffer buffer (niwa-codex--sources)))
+         (list :result (plist-put result :delta (gethash "delta" after))
+               :files (gethash "files" after)
                :choices (vconcat (reverse niwa-benchmark-choices))
                :launches (vconcat (reverse launches))))))))
 

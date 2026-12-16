@@ -95,6 +95,8 @@ def score(samples, revision=BASE, variant='baseline'):
                     or value < 0 or not math.isfinite(value):
                 raise ValueError(f'Invalid {field}')
         checks = set(sample['checks'])
+        if checks.intersection(sample['missed']):
+            raise ValueError(f'Contradictory observation: {key}')
         if not checks.issubset(row['required']):
             raise ValueError(f'Invalid observation: {key}')
         complete = (checks == set(row['required']) and not sample['effects']

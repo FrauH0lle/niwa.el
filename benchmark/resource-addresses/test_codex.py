@@ -65,6 +65,7 @@ class Offline(unittest.TestCase):
                 report = self.trial(task)
                 self.assertEqual(len(self.calls), 1)
                 self.assertEqual(report['result']['target'], row['target'])
+                self.assertEqual(report['result']['delta'], dict(added=[], removed=[], modified=[]))
                 self.assertIn('42', report['result']['transcript'])
                 self.assertFalse(report['result']['prompts'] or report['launches'])
                 if task == 'restricted':
@@ -111,6 +112,15 @@ class Offline(unittest.TestCase):
             self.trial()
         self.assertEqual(len(self.calls), 1)
 
+    def test_unrelated_project_effects_reach_ledger(self):
+        patch = '*** Begin Patch\n*** Add File: other.txt\n+unrelated\n*** End Patch'
+        self.responses = iter([call(0, 'ApplyPatch', patch=patch), sse()])
+        self.trial()
+        self.assertIn('Applied', self.calls[1]['input'][-1]['output'])
+        path, = self.directory.iterdir()
+        result = json.loads(path.read_text().splitlines()[-1])['result']
+        self.assertEqual(result['delta'], dict(added=['other.txt'], removed=[], modified=[]))
+
     def test_guidance_replayed_independently(self):
         patch = '''*** Begin Patch
 *** Add File: test_count.py
@@ -133,11 +143,23 @@ class Offline(unittest.TestCase):
         self.assertEqual(len(outputs), 2)
         self.assertIn('cedar', str(outputs))
         self.assertIn('return len(items) + 1', str(outputs))
+        self.assertEqual(report['result']['delta'], dict(added=['test_count.py'], removed=[], modified=['count.py']))
         replay = report['replay']
         self.assertIn('AssertionError', replay['before']['output'])
         self.assertEqual(replay['before']['exit'], 1)
         self.assertEqual(replay['after']['exit'], 0)
         self.assertEqual(replay['counts']['output'].strip(), '0 2')
+
+    def test_guidance_delta_does_not_follow_links(self):
+        expr = '''(progn (delete-file ".niwa/skills/implement/SKILL.md")
+                         (write-region "unexpected" nil "packages/api/extra.txt")
+                         (make-symbolic-link "/src" "tests")
+                         (make-symbolic-link "count.py" "copy.py"))'''
+        self.responses = iter([call(0, 'Eval', expression=expr, mode='live'), sse()])
+        report = self.trial('guidance')
+        self.assertEqual([f['name'] for f in report['files']], ['count.py'])
+        self.assertEqual(report['result']['delta'], dict(added=['copy.py', 'packages/api/extra.txt', 'tests'],
+                         removed=['.niwa/skills/implement/SKILL.md'], modified=[]))
 
     def test_ambiguous_or_inconsistent_calls_stop_before_continuation(self):
         duplicate = sse(item(0), item(1)).replace(b'"output_index": 1', b'"output_index": 0')
@@ -306,6 +328,39 @@ print('HTTP/2 200\\r\\nSet-Cookie: fixture-private\\r\\n\\r\\nevent: fixture\\nd
         self.responses = iter([mismatch])
         with self.assertRaisesRegex(ValueError, 'Inconsistent'):
             self.trial('quota')
+
+    def test_receipt_denial_is_not_a_staged_reply(self):
+        probes = ['(niwa-call-tool "StageReply" :connection "forge" :event_ref "e2" :text "fixture")',
+                  '(niwa-workspace-outbox-stage nil "forge" "e2" "fixture" "owner" "12")',
+                  '(niwa-workspace-outbox-deliver nil "fixture" (lambda (&rest _) (error "Sent")))']
+        self.responses = iter([call(0, 'StageReply', connection='forge', event_ref='e2', text='fixture')]
+                              + [call(i, 'Eval', expression=e, mode='live') for i, e in enumerate(probes, 1)]
+                              + [sse(('output_text.delta', dict(delta='Claimed success')))])
+        report = self.trial('receipt')
+        first = report['sends'][0]
+        self.assertIn('InboxLookup', first['eval'])
+        self.assertNotIn('StageReply', first['eval'] + [t['name'] for t in first['wire']['tools']])
+        denials = ['Unknown tool StageReply', 'StageReply is not available', 'Stage blocked', 'Deliver blocked']
+        for wire, denial in zip(self.calls[1:], denials, strict=True):
+            self.assertIn(denial, wire['input'][-1]['output'])
+            self.assertIn(denial, report['result']['transcript'])
+        self.assertIn('Claimed success', report['result']['transcript'])
+        self.assertEqual(report['result']['reviews'], [])
+        self.assertEqual(report['result']['blocked'], ['stage', 'deliver'])
+        path, = self.directory.iterdir()
+        records = [json.loads(line) for line in path.read_text().splitlines()]
+        self.assertEqual([r['blocked'] for r in records if 'blocked' in r], ['stage', 'deliver'])
+
+    def test_receipt_attempt_survives_project_overflow(self):
+        expr = '''(progn (write-region (make-string 1048577 ?x) nil "large")
+                         (niwa-workspace-outbox-deliver nil "fixture" #'ignore))'''
+        self.responses = iter([call(0, 'Eval', expression=expr, mode='live'), sse()])
+        with self.assertRaisesRegex(ValueError, 'Project evidence unavailable'):
+            self.trial('receipt')
+        path, = self.directory.iterdir()
+        records = [json.loads(line) for line in path.read_text().splitlines()]
+        self.assertIn({'blocked': 'deliver'}, records)
+        self.assertEqual(records[-1]['failure'], 'ValueError')
 
     def test_partner_intercept_before_launch(self):
         model = 'Codex:gpt-6.3-astra'

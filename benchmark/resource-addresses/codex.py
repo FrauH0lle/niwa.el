@@ -148,6 +148,48 @@ def _check(packet, last, row):
             raise ValueError('Unexpected continuation')
 
 
+# Runs inside the networkless worker. Never resolve a project name on the host.
+SCAN = '''
+import hashlib, json, os, re, stat, sys
+before = json.load(sys.stdin)
+tree, files, budget = {}, [], 1 << 20
+def scan(fd, prefix):
+    global budget
+    for entry in os.scandir(fd):
+        path = prefix + entry.name
+        if path in ('.niwa/state', '.niwa/sessions', '.niwa/leases', '.niwa/input-history.eld',
+                    '.niwa/coordination-lock', '.niwa/coordination-initialized'):
+            continue
+        if len(tree) >= 256 or len(path) > 1024:
+            sys.exit('Project entry limit')
+        mode = entry.stat(follow_symlinks=False).st_mode
+        tree[path] = [mode]
+        if stat.S_ISLNK(mode):
+            tree[path].append(os.readlink(entry.name, dir_fd=fd))
+        elif stat.S_ISDIR(mode):
+            child = os.open(entry.name, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            scan(child, path + '/')
+            os.close(child)
+        elif stat.S_ISREG(mode):
+            child = os.open(entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+            with os.fdopen(child, 'rb') as f:
+                data = f.read(budget + 1)
+            budget -= len(data)
+            if budget < 0:
+                sys.exit('Project byte limit')
+            tree[path].append(hashlib.sha256(data).hexdigest())
+            if before is not None and sys.argv[2] == 'guidance' and re.fullmatch(r'(tests/)?[^/]+[.]py', path):
+                files.append(dict(name=path, source=data.decode()))
+scan(os.open(sys.argv[1], os.O_DIRECTORY | os.O_NOFOLLOW), '')
+if before is None:
+    print(json.dumps(tree))
+else:
+    delta = dict(added=sorted(tree.keys() - before.keys()), removed=sorted(before.keys() - tree.keys()),
+                 modified=sorted(p for p in tree.keys() & before.keys() if tree[p] != before[p]))
+    print(json.dumps(dict(delta=delta, files=files)))
+'''
+
+
 REPLAY = '''
 import json, pathlib, runpy, sys, unittest
 sys.stderr = sys.stdout
@@ -244,10 +286,12 @@ def run(task, variant, revision, *, authorize, fake=None):
                           harness_commit=harness, emacs='31.1', context=row['context'], preset=row['preset'])
             record(**report)
             report['sends'] = []
+            blocked = []
             last = None
             session = str(uuid.uuid4())
             script = b'\n'.join((HERE / name).read_bytes() for name in
                                 ('inputs.el', 'scenarios.el', 'codex.el'))
+            script += f'\n(defconst niwa-codex--scan {json.dumps(SCAN)})'.encode()
             command = baseline.command(temp, packages) + ['--eval', LOADER]
             start = time.monotonic()
             env = baseline.env(row)
@@ -261,11 +305,19 @@ def run(task, variant, revision, *, authorize, fake=None):
                         if not frame.endswith(b'\n'):
                             raise ValueError('Incomplete worker frame')
                         packet = json.loads(frame)
+                        if packet == {'failure': 'project'}:
+                            raise ValueError('Project evidence unavailable')
+                        if set(packet) == {'blocked'} and packet['blocked'] in ('stage', 'deliver'):
+                            if packet['blocked'] not in blocked:
+                                record(**packet)
+                                blocked.append(packet['blocked'])
+                            continue
                         if 'result' in packet:
                             if (set(packet) != {'result', 'choices', 'launches', 'files'}
                                     or child.wait() != 0):
                                 raise ValueError('Worker failed')
                             packet.update(latency_ms=int((time.monotonic() - start) * 1000))
+                            packet['result']['blocked'] = blocked
                             if task == 'guidance':
                                 packet['replay'] = _replay(temp, packet['files'])
                             record(**packet)
