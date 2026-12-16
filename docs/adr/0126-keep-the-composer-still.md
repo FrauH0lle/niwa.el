@@ -178,6 +178,14 @@ finished expansion keeps its displayed height, not just its logical line count.
   capture cost for writers without a region (21 → 38 ms on a 6000-row
   synthetic view); one shared scan brings it back to 22 ms. The point guard
   still applies if nothing below survives either.
+- **The composer fits before the echo is placed (2026-12-16).** A user
+  sending a 16-line draft from the end of a view saw the text jump up 26
+  lines for an 18-line echo and leave blank space below. Sending drew the
+  echo while the composer still held the draft, so the last page was the
+  shorter transcript's; the composer then shrank on its deferred fit. Sends
+  now clear the draft and fit the composer before drawing the echo, so the
+  echo fills the space the draft leaves and the text above moves only by any
+  excess.
 - **Absent zones skip viewport work (2026-11-07).** A matched graphical probe
   found two anchor transactions per stream update: one for the live turn
   and another for an empty status zone. Skipping the absent zone removed

@@ -1516,10 +1516,16 @@ typed after the submission captured SUBMITTED-DRAFT is a new draft: it
 stays, with the mention bindings and dropped-file grants it carries.  A
 caller that captured no draft clears unconditionally: a drained pending
 input already required an empty composer, and a buffer with no composer
-has no draft to protect."
+has no draft to protect.  The composer fits its shorter draft at once
+instead of after the command, so the caller can place the turn's echo
+in the transcript's final height."
   (when (or (null submitted-draft)
             (equal submitted-draft (niwa-view--visible-draft)))
-    (niwa-view--clear-input)))
+    (niwa-view--clear-input)
+    (when-let* ((composer (niwa-view-composer-buffer))
+                (timer (buffer-local-value 'niwa-composer--fit-timer composer)))
+      (cancel-timer timer)
+      (niwa-composer--fit-displayed composer))))
 
 (defun niwa-view--visible-draft ()
   "Return the composer's visible text, exactly as it stands.
@@ -1751,11 +1757,13 @@ after request admission, which can yield, before either buffer changes."
          (with-current-buffer niwa--data-buffer
            (when (eq request niwa--current-request) (niwa-request-end)))
          (signal (car err) (cdr err)))))
+    ;; Clear and fit the composer first, so a window following the end
+    ;; places the echo in the space the draft leaves.
+    (niwa-view--clear-submitted-input submitted-draft)
     (setq view-turn-start
           (niwa-view--insert-user-message
            display-text nil hook-context nil nil nil
            (buffer-local-value 'niwa-view--pending-guest-attribution niwa--data-buffer)))
-    (niwa-view--clear-submitted-input submitted-draft)
     (with-current-buffer niwa--data-buffer
       (when (and niwa--session (not request))
         (setq request
@@ -2753,14 +2761,16 @@ called instead of refusing when another turn took the session first."
        (when after-insert
          (funcall after-insert))
        ;; Render the user's message in the view after the data source is
-       ;; known, but before the model request starts.
+       ;; known, but before the model request starts.  Clear and fit the
+       ;; composer first, so a window following the end places the echo in
+       ;; the space the draft leaves.
+       (niwa-view--clear-submitted-input submitted-draft)
        (let ((turn-start
               (niwa-view--insert-user-message
                (or display-text input) nil hook-context
                prompt-summary-body prompt-summary-source
                hook-audits-with-source guest-attribution user-source)))
-         (niwa-view-stream-begin-turn turn-start data-turn-start)
-         (niwa-view--clear-submitted-input submitted-draft))
+         (niwa-view-stream-begin-turn turn-start data-turn-start))
        (with-current-buffer niwa--data-buffer
          (niwa-view--activate-dropped-file-grants
           dropped-file-grants session)

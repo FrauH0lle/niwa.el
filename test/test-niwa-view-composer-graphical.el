@@ -1066,6 +1066,42 @@ end stays visible after the turn starts and after each part."
         (should (equal "Keep this unfinished draft"
                        (niwa-view-composer-graphical--draft view-buf)))))))
 
+(ert-deftest niwa-view-composer-graphical/send-keeps-transcript-still ()
+  "Sending a tall draft fits the composer before the echo is placed.
+The space the draft leaves takes the echo, so the text above stays put."
+  :tags '(niwa-docked-composer)
+  (niwa-test--with-captured-diagnostics nil
+    (niwa-view-composer-graphical--with-chat
+      (let* ((niwa-view-user-input-collapse-line-threshold 1)
+             (dock (selected-window))
+             (transcript (niwa-view-transcript-window dock))
+             (reference nil))
+        (niwa-view-test--insert-data
+         data-buf (mapconcat (lambda (n) (format "Earlier line %d." n))
+                             (number-sequence 1 180) "\n")
+         'response)
+        (with-current-buffer view-buf (niwa-view--full-rerender))
+        (niwa-view-transcript-show-end transcript)
+        (niwa-view-composer-graphical--settle)
+        (setq reference (with-current-buffer view-buf
+                          (save-excursion (goto-char (point-max))
+                                          (search-backward "Earlier line 180."))))
+        (cl-letf (((symbol-function 'gptel-send) #'ignore))
+          (niwa-view-composer-graphical--type "A tall draft")
+          (dotimes (n 10)
+            (niwa-view-composer-graphical--keys "RET" 'newline)
+            (niwa-view-composer-graphical--type (format "Draft line %d" n)))
+          (niwa-view-composer-graphical--settle)
+          (should (niwa-view-transcript-end-visible-p transcript))
+          (let ((before (cadr (pos-visible-in-window-p reference transcript t))))
+            (should before)
+            (niwa-view-composer-graphical--keys "C-c RET" 'niwa-view-send)
+            (niwa-view-composer-graphical--settle)
+            (should (equal "" (niwa-view-composer-graphical--draft view-buf)))
+            (should (niwa-view-transcript-end-visible-p transcript))
+            (should (equal before
+                           (cadr (pos-visible-in-window-p reference transcript t))))))))))
+
 (ert-deftest niwa-view-composer-graphical/completion ()
   "Native completion extends mention, skill and slash tokens in the composer."
   :tags '(niwa-docked-composer)
