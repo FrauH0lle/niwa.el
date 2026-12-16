@@ -708,12 +708,27 @@ access. Glob matches IDs. Grep searches the items' text views and authored files
 
 Read `artifact://ID` for HTML metadata and a files link, or a whiteboard or
 document overview with hashed lines. Structured parts include `view.png`,
-`discussions`, `history`, `elements/ELEMENT` and `images/KEY`. A board's
+`history`, `elements/ELEMENT` and `images/KEY`. A board's
 `artifact://ID/library/` selects libraries at its origin, not a global ID.
 See [shared editing](shared-editing.md) for view formats and actions.
 
-Preparation and availability checks are synchronous. The content is
-computed by the session's editing host, which answers asynchronously: the
+For a local artifact, `artifact://ID/versions/` lists retained versions newest
+first. Glob matches numbers and Grep searches the listing. Follow a number for
+the saved primary file or decoded structured state, not the current artifact
+or a copy of every asset. A writer link requires a visible session. The local
+`artifact://ID/discussions/` listing gives status, target and message count;
+Glob matches discussion IDs and Grep searches the threads. Follow a thread for
+posted messages and any current quote. Neither collection is available through
+an artifact link, even when a local item has the same name.
+
+`artifact://ID/history` reads or searches retained whiteboard or document
+contributions at the item's origin. Remote hits use the caller's alias. Actor
+labels are not session links. Inspection never restores a version, replies,
+resolves a thread or reverts a contribution.
+
+Preparation and availability checks are synchronous. Local version indexes,
+primary snapshots and HTML discussions come from the protected store.
+The session's editing host answers structured views asynchronously: the
 resolver returns a descriptor naming the components, and Read and Grep fetch
 the view through `niwa-tool-editing-view` before paging or searching it.
 Text follows the ordinary virtual-text Read bounds. Oversized overview entries

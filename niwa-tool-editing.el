@@ -184,7 +184,8 @@ versions it when the current request settles."
   "Fetch the current workspace's `artifact://' view named by COMPONENTS.
 COMPONENTS are the decoded address components after `artifact://'.  Call
 CALLBACK once with (:text TEXT), (:data BASE64 :mime MIME) or
-\(:error MESSAGE).  SEARCH instead returns mapped search documents derived
+\(:error MESSAGE).  SEARCH `glob' returns names in :rows.  Other non-nil
+SEARCH values return mapped search documents derived
 from the same Read lines, joining output string chunks only for matching.
 A remote HTML artifact's `files' lists its files and `files/PATH' is one
 file's text; searched, they are every text file at or under the path."
@@ -201,8 +202,11 @@ file's text; searched, they are every text file at or under the path."
                (`(,id "library" . ,rest) (niwa-tool-editing--library-args rest id))
                (`(,id) (list :action "view" :id id :part "overview"))
                (`(,id "view.png") (list :action "view" :id id :part "png"))
-               (`(,id ,(and part (or "discussions" "history")))
-                (list :action "view" :id id :part part))
+               (`(,id "versions" ,n)
+                (list :action "view" :id id :part "version" :version (string-to-number n)))
+               (`(,id "history") (list :action "view" :id id :part "history"))
+               (`(,id "discussions" . ,rest)
+                (list :action "view" :id id :part "discussions" :discussionId (car rest)))
                (`(,id "elements" ,element)
                 (list :action "view" :id id :part "element" :element element))
                (`(,id "images" ,image)
@@ -211,15 +215,19 @@ file's text; searched, they are every text file at or under the path."
                (`(,id "files" . ,path)
                 (list :action "file" :id id :file (string-join path "/")))
                (_ (error "Unknown artifact:// address")))))
-        (when search (setq args (plist-put args :search t)))
+        (when (and search (not (eq search 'glob))) (setq args (plist-put args :search t)))
         (niwa-artifact-backend-call
          (niwa-tool-editing--workspace) args
          (lambda (reply)
            (funcall callback
                     (if-let* ((message (plist-get reply :error)))
-                        (list :error message)
+                        (list :error (if (plist-get args :version) "Saved version unavailable" message))
                       (let ((result (plist-get reply :result)))
                         (cond
+                         ((eq search 'glob)
+                          (let ((root (concat "artifact://" (car components) "/discussions/")))
+                            (list :rows (cl-loop for id across (plist-get result :ids)
+                                                collect (list (concat root id) id)))))
                          (search (list :documents (plist-get result :documents)))
                          ((plist-get result :text) (list :text (plist-get result :text)))
                          ((equal (plist-get args :action) "files")

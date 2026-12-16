@@ -89,6 +89,9 @@
                   "niwa-pending-inputs" (data-buffer text &rest keys))
 (defvar niwa-view--turn-guest-attribution)
 
+;; `niwa-session-control-fs'
+(autoload 'niwa-session-control-fs-read-file "niwa-session-control-fs")
+
 ;; `niwa-shared-conversation'
 (declare-function niwa-shared-conversation-archived-question-p
                   "niwa-shared-conversation"
@@ -367,13 +370,43 @@ NAME selects another file in the artifact's protected state."
   "Return the stored discussions of WORKSPACE's artifact ID, oldest first.
 A missing file is an artifact nobody has discussed yet."
   (let ((file (niwa-collaboration-discussions--artifact-file workspace id)))
-    (when (file-exists-p file)
-      (append (plist-get (niwa-shared-editing--parse
-                          (with-temp-buffer
-                            (insert-file-contents file)
-                            (buffer-string)))
-                         :discussions)
-              nil))))
+    (condition-case nil
+        (append (plist-get (niwa-shared-editing--parse (niwa-session-control-fs-read-file file))
+                           :discussions) nil)
+      (niwa-session-control-fs-absent nil))))
+
+(defun niwa-collaboration-discussions-artifact-rows (workspace id thread messages)
+  "Return (ID SUMMARY TEXT) rows for WORKSPACE's HTML artifact ID.
+Limit to THREAD when supplied.  Include posted MESSAGES only on request;
+never project the asking session, captured HTML or surrounding context."
+  (let ((discussions (niwa-collaboration-discussions--artifact-read workspace id))
+        (print-escape-newlines t))
+    (cl-loop for d in discussions
+             for key = (plist-get d :id)
+             for count = (length (plist-get d :messages))
+             when (or (not thread) (equal key thread))
+             collect
+             (let* ((target (plist-get d :target))
+                    (kind (plist-get target :kind))
+                    (label (or (plist-get target :label) ""))
+                    (summary (format "%s · %s · %d message%s"
+                                     (if (eq t (plist-get d :resolved)) "resolved" "open")
+                                     (pcase kind
+                                       ("whole" "whole item")
+                                       ((or "word" "selection" "box" "element")
+                                        (format "HTML %s%s (current quote unavailable)" kind
+                                                (if (string-empty-p label) "" (format " %S" label))))
+                                       (_ "target unavailable"))
+                                     count (if (= count 1) "" "s"))))
+               (unless (niwa-collaboration-discussions--general-p d)
+                 (niwa-collaboration-discussions--identity key "discussion"))
+               (list key summary
+                     (when messages
+                       (concat summary "\n"
+                               (mapconcat (lambda (m)
+                                            (format "%S: %S" (plist-get m :actor)
+                                                    (niwa-collaboration-discussions--message-text m)))
+                                          (plist-get d :messages) "\n"))))))))
 
 (defun niwa-collaboration-discussions--artifact-write (workspace id discussions)
   "Store and publish DISCUSSIONS for WORKSPACE's artifact ID, within bounds.

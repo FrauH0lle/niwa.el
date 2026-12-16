@@ -82,8 +82,17 @@
 ;; `niwa-artifact-store'
 (declare-function niwa-artifact-store-artifact-directory "niwa-artifact-store" (workspace id))
 (declare-function niwa-artifact-store-file-path "niwa-artifact-store" (workspace id file))
+(declare-function niwa-artifact-store-file-text "niwa-artifact-store" (bytes))
+(declare-function niwa-artifact-store-version-path "niwa-artifact-store" (workspace id n))
+(declare-function niwa-artifact-store-versions "niwa-artifact-store" (workspace id))
 (autoload 'niwa-artifact-store-artifact-directory "niwa-artifact-store")
 (autoload 'niwa-artifact-store-file-path "niwa-artifact-store")
+(autoload 'niwa-artifact-store-file-text "niwa-artifact-store")
+(autoload 'niwa-artifact-store-version-path "niwa-artifact-store")
+(autoload 'niwa-artifact-store-versions "niwa-artifact-store")
+
+;; `niwa-collaboration-discussions'
+(autoload 'niwa-collaboration-discussions-artifact-rows "niwa-collaboration-discussions")
 
 ;; `niwa-coordination'
 (declare-function niwa-coordination-external-task-ids "niwa-coordination" (session))
@@ -168,6 +177,9 @@
 (declare-function niwa-skill-source-file "niwa-skills-core" (skill) t)
 (declare-function niwa-skills-skill-enabled-p "niwa-skills-core" (skill))
 (declare-function niwa-skills-source-key "niwa-skills-core" (source-file))
+
+;; `niwa-session-control-fs'
+(autoload 'niwa-session-control-fs-read-file "niwa-session-control-fs")
 
 ;; `niwa-structs'
 (declare-function niwa-agent-path-p "niwa-structs" (path))
@@ -1057,7 +1069,8 @@ Physical resolution is intentionally not performed here."
                                          components))
                               "")))
                  (t "")))
-               ((or (and (eq scheme 'artifact) (equal (cdr components) '("library")))
+               ((or (and (eq scheme 'artifact)
+                         (member (cdr components) '(("library") ("versions") ("discussions"))))
                     (and (eq scheme 'sessions)
                          (member (cdr components) '(("agents") ("tasks") ("history") ("schedules")
                                                     ("history" "turns")
@@ -1284,7 +1297,8 @@ Each element is (RELATIVE . ACCESSES), ACCESSES being (SESSION . TIME) rows."
 
 (defun niwa-resource--shared-shape-p (components)
   "Return non-nil when COMPONENTS name an `artifact://' resource.
-Items are `ID' with `view.png', `discussions', `history', `elements/ID' and
+Items have `versions/N' and `discussions/ID'.  Structured items also have
+`view.png', `history', `elements/ID' and
 `images/KEY' descendants; an HTML artifact has `files', listing its
 files, and `files/PATH', one file.  A board's `ID/library/' selects its
 origin's libraries, sheets and item previews."
@@ -1297,7 +1311,9 @@ origin's libraries, sheets and item previews."
     (pcase components
       ('nil t)
       (`(,id) (id-p id))
-      (`(,id ,(or "view.png" "discussions" "history")) (id-p id))
+      (`(,id ,(or "view.png" "discussions" "history" "versions")) (id-p id))
+      (`(,id "versions" ,n) (and (id-p id) (string-match-p "\\`[1-9][0-9]*\\'" n)))
+      (`(,id "discussions" ,thread) (and (id-p id) (id-p thread)))
       (`(,id "library" . ,rest) (and (id-p id) (library-p rest)))
       (`(,id ,(or "elements" "images") ,name) (and (id-p id) (id-p name)))
       (`(,id "files" . ,path)
@@ -1328,6 +1344,11 @@ FILE is relative to the artifact's directory.  Shape does not prove origin."
         (pcase (cadr components)
           ('nil t)
           ("files" (not (memq kind '(whiteboard document))))
+          ((or "versions" "discussions")
+           (when (niwa-artifact-backend-registered-p workspace (car components))
+             (signal 'niwa-resource-error
+                     '("Unsupported: versions and discussions of a remote artifact stay at its origin")))
+           t)
           ("library" (eq kind 'whiteboard))
           (_ (memq kind '(whiteboard document)))))))
 
@@ -1419,6 +1440,65 @@ Glob matches names.  Grep cites Read lines but returns links for file hits."
                   :resource-search-maps
                   (list (cons "catalog/entries" (plist-put doc :links (vconcat (mapcar #'car rows)))))))
         (if rows text empty-message)))))
+
+(defun niwa-resource--artifact-text (documents)
+  "Search artifact DOCUMENTS, pairs of exact addresses and Read text."
+  (let (entries maps)
+    (cl-loop for (address . text) in documents
+             for name = (concat "artifact/" (file-name-nondirectory address))
+             do (push (cons name text) entries)
+             (push (cons name (niwa-resource-text-document address text)) maps))
+    (list :resource-search-documents (nreverse entries) :resource-search-maps (nreverse maps))))
+
+(defun niwa-resource--html-discussions (workspace components operation address)
+  "Inspect WORKSPACE's HTML discussions at ADDRESS for COMPONENTS and OPERATION."
+  (let* ((thread (caddr components))
+         (rows (condition-case nil
+                   (niwa-collaboration-discussions-artifact-rows
+                    workspace (car components) thread (or thread (eq operation 'grep)))
+                 (error (signal 'niwa-resource-unavailable '("Discussions unavailable"))))))
+    (when (and thread (not rows))
+      (signal 'niwa-resource-unavailable '("Discussion unavailable")))
+    (cond
+     ((eq operation 'grep)
+      (niwa-resource--artifact-text
+       (cl-loop for (key _summary text) in rows
+                collect (cons (if thread address (concat address key)) text))))
+     (thread (caddar rows))
+     (t (niwa-resource--catalog-result
+         operation address (cl-loop for (key summary) in rows collect (list (concat address key) key summary))
+         "No discussions.")))))
+
+(defun niwa-resource--artifact-versions (session components operation address)
+  "Inspect SESSION's saved versions at ADDRESS for COMPONENTS and OPERATION."
+  (let* ((workspace (niwa-session-workspace session))
+         (id (car components))
+         (number (caddr components))
+         (structured (memq (niwa-artifact-backend-kind workspace id) '(whiteboard document))))
+    (cond
+     ((and number structured) (list :shared-view components))
+     (number
+      (let ((text (condition-case nil
+                      (niwa-artifact-store-file-text
+                       (niwa-session-control-fs-read-file
+                        (niwa-artifact-store-version-path workspace id (string-to-number number)) 'no-conversion))
+                    (error (signal 'niwa-resource-unavailable '("Saved version unavailable"))))))
+        (unless text (signal 'niwa-resource-unavailable '("Saved version is not text")))
+        (if (eq operation 'grep) (niwa-resource--artifact-text (list (cons address text))) text)))
+     (t
+      (let* ((versions (reverse (niwa-artifact-store-versions workspace id)))
+             (writers (and (not (eq operation 'glob)) (seq-some (lambda (v) (plist-get v :session)) versions)
+                           (plist-get (niwa-workspace-resource-execute 'glob 'sessions nil session nil) :rows))))
+        (niwa-resource--catalog-result
+         operation address
+         (cl-loop for entry in versions
+                  for n = (number-to-string (plist-get entry :n))
+                  for writer = (plist-get entry :session)
+                  for link = (car (cl-find writer writers :key #'cadr :test #'equal))
+                  collect (list (concat address n) n (if structured "saved structured state" "saved primary file")
+                                (format-time-string "%FT%TZ" (plist-get entry :time) t)
+                                (format "%d bytes" (plist-get entry :bytes)) (or link "")))
+         "No saved versions."))))))
 
 (defun niwa-resource--mcp-list-result (operation address server-info)
   "Return OPERATION on catalog ADDRESS for SERVER-INFO, or servers if nil."
@@ -1898,6 +1978,13 @@ the union index read, which already tolerates missing roots."
                         "No memory roots configured.")))))))
       ('artifact
        (cond
+        ((equal (cadr components) "versions")
+         (niwa-resource--artifact-versions session components operation (plist-get data :address)))
+        ((and (equal (cadr components) "discussions")
+              (not (memq (niwa-artifact-backend-kind (niwa-session-workspace session) (car components))
+                         '(whiteboard document))))
+         (niwa-resource--html-discussions (niwa-session-workspace session) components operation
+                                          (plist-get data :address)))
         ((and (null components) (memq operation '(read glob)))
          (let ((rows (niwa-resource--artifact-rows session)))
            (cond ((eq operation 'glob) rows)
@@ -2140,7 +2227,8 @@ errors before any content or handler is reached."
                   (and (eq scheme 'artifact)
                        (or (eq operation 'grep)
                            (and (eq operation 'glob)
-                                (or (null components) (equal (cadr components) "files")))))
+                                (or (null components) (equal (cadr components) "files")
+                                    (member (cdr components) '(("versions") ("discussions")))))))
                   (and (eq operation 'grep) (eq scheme 'workspace) (equal components '("worktrees")))
                   (and (eq operation 'grep) (eq scheme 'sessions) (equal (cadr components) "history"))
                   (and (memq operation '(glob grep))

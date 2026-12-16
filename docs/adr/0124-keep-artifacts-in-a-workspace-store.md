@@ -63,6 +63,11 @@ versions per artifact (configurable; Claude publishes no such cap). The
 oldest go first; the latest always stays. Version publication compares the
 previous index under the target mutation lock and retries concurrent changes.
 ApplyPatch versions use the committed bytes from that write.
+`artifact://ID/versions/` lists these snapshots in the local workspace,
+linking writers only through the caller's visible sessions. Opening a number
+reads the saved primary file or decoded item, not the live asset tree.
+Artifact rooms grant no version access. A contribution in `history` identifies
+an edit, not a saved version; neither inspection restores or reverts anything.
 
 **Store contents are durable work, not machine state.** Whether the store is
 committed to Git is the project's choice; niwa adds no ignore rule. Item

@@ -472,12 +472,21 @@ whiteboard finds `SharedCreate`. The prompt's resource roster lists
 | `artifact://ID/elements/ELEMENT` | one element or block in full, structurally formatted with lossless long-string chunks |
 | `artifact://ID/view.png` | the board rendered, long edge at most 2048 px |
 | `artifact://ID/images/KEY` | an embedded image: a board file by its `fileId`, a document image by the key its `src` shows |
-| `artifact://ID/discussions` | the item's discussions, the general one first, with their status, target, live quote and messages |
-| `artifact://ID/history` | retained contributions, newest first, with their changed ids |
+| `artifact://ID/versions/` | local version numbers, time, size and visible originating session |
+| `artifact://ID/versions/N` | saved revision, decoded content and discussions; image keys identify saved content, not links to current assets |
+| `artifact://ID/discussions/` | local discussion links, general first, with status, target and message count |
+| `artifact://ID/discussions/DISCUSSION-ID` | authors, posted messages and current quote for a surviving target |
+| `artifact://ID/history` | retained contributions, newest first: ID, revision, actor, time and affected element or block IDs |
 | `artifact://ID/library/`, `artifact://ID/library/NAME` | element library items as `LIBRARY/ITEM-ID` references |
 | `artifact://ID/library[/NAME]/sheet.png` | a numbered sheet of the first 60 of those items |
 | `artifact://ID/library/LIBRARY/ITEM-ID/view.png` | one library item rendered |
 
+
+Glob matches version numbers and discussion IDs, not contribution IDs. Grep
+searches version metadata at the listing and the saved content at a number.
+Search discussions for matching threads. Remote attachments support history
+under the local alias but not versions or discussions. These inspections are
+read-only: restore, reply, resolve and revert are separate actions.
 
 Contribution history labels ordinary root chat edits `Agent: /root`. Edits by
 an active workspace schedule run or a worktree fork's root instead show

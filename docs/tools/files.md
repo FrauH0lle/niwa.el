@@ -47,6 +47,9 @@ are not filesystem paths.
 | `memory://journal/` | Yes | Yes | Yes | Validated published workspace journal records |
 | `workspace://notes/[UUID]` | Yes | Yes | Yes | Read-only marked-code notes in the session's workspace |
 | `artifact://` | Yes | IDs, file names | Text views | Workspace HTML, whiteboards and documents |
+| `artifact://ID/versions/` and `…/versions/N` | Yes | Numbers at root | Listing or saved text | Local saved primary file or structured state, not every asset |
+| `artifact://ID/discussions/` and `…/discussions/DISCUSSION-ID` | Yes | IDs at root | Threads | Local summaries, then authors, messages and current quote when available |
+| `artifact://ID/history` | Yes | No | Yes | Whiteboard or document contributions at the origin, newest first |
 | `niwa://` | Yes | No | No | Niwa catalog discovery |
 | `niwa://docs/` and descendants | Yes | Yes | Yes | Installed Markdown documentation |
 | `niwa://models/` and descendants | Yes | Immediate names | Model summaries | Registered capabilities and observed readiness |

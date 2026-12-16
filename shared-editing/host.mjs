@@ -32,7 +32,7 @@ import { generateNKeysBetween } from 'fractional-indexing';
 import { escape } from './render.mjs';
 import { FONT_FILES } from './text.mjs';
 import { address, discussionsView, contentHash, documentImages, element, GENERAL_DISCUSSION,
-  historyView, line, nodeId, nodesOf, overview, restoreImages, shown } from './view.mjs';
+  historyView, line, nodeId, nodesOf, overview, restoreImages, shown, versionView } from './view.mjs';
 import { searchDocument } from './search.mjs';
 const b64 = (bytes) => Buffer.from(bytes).toString('base64');
 const bytes = (text) => {
@@ -470,6 +470,7 @@ export async function handle(request) {
     }
     if (action === 'view') {
       const { part, search } = request;
+      check(request.id === undefined || state.id === request.id, 'Invalid item identity');
       const nodes = nodesOf(before.kind, before.content);
       const textView = (at, text) => ({result: search ? {documents: [searchDocument(at, text)]} : {text}});
       if (part === 'overview') {
@@ -483,7 +484,24 @@ export async function handle(request) {
         }
         return result;
       }
-      if (part === 'discussions') return textView(address(state.id, part), discussionsView(readDiscussions(doc, state.discussions)));
+      if (part === 'version') {
+        check(Number.isSafeInteger(request.version), 'Invalid saved version');
+        return textView(address(state.id, 'versions', request.version),
+          versionView(state.revision, before, readDiscussions(doc, state.discussions)));
+      }
+      if (part === 'discussions') {
+        const directory = address(state.id, part, '');
+        const threads = readDiscussions(doc, state.discussions);
+        check(threads.every(thread => identifier(thread.id)), 'Invalid discussion identity');
+        if (request.discussionId) {
+          const thread = threads.find(d => d.id === request.discussionId);
+          check(thread, `No such discussion; Read ${directory}`);
+          return textView(directory + thread.id, discussionsView([thread]));
+        }
+        if (search) return {result: {documents: threads.map(thread =>
+          searchDocument(directory + thread.id, discussionsView([thread])))}};
+        return {result: {text: discussionsView(threads, directory), ids: threads.map(d => d.id)}};
+      }
       if (part === 'history') return textView(address(state.id, part), historyView(state));
       if (part === 'element') {
         const node = nodes.find((n) => nodeId(before.kind, n) === request.element);

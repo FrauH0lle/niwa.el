@@ -151,7 +151,10 @@ participant's place while they type; the user chose marks over jumping.
   second time; a new message never reads archives and is unaffected.
 - A retried message is sent only while it is still its discussion's latest;
   otherwise the sender reviews the discussion again, for every kind.
-- `artifact://ID/discussions` replaces the old comments address for models.
+- `artifact://ID/discussions/` lists local summaries. An exact discussion
+  ID opens posted messages with authors and the current quote when available.
+  A browser's captured HTML selection cannot establish a current quote.
+  These views grant no reply, resolution or remote artifact room access.
 - A message to the whole item carries no reviewed capture: the sidebar shows
   no quote of the whole item, so the host captures it when the request is
   read. Only parts of an item, whose quote the sender sees, are checked
@@ -160,6 +163,10 @@ participant's place while they type; the user chose marks over jumping.
   unsupported once and reset; no migration.
 
 ## Decision history
+
+- The single `discussions` view replaced the old comments address. Reading
+  every message just to find a thread made long discussions crowd out later
+  targets, so listings now link to separately readable threads.
 
 - Until the shared sidebar, the editor's Discussions tab held one composer
   with a scope chip (**Whole whiteboard** or **Selected objects**), a

@@ -63,6 +63,12 @@ function ordered(value) {
    addresses. */
 export const shown = (id, kind, node) => ordered(
   kind === 'document' ? mapImages(node, (src) => (src.startsWith('data:') ? address(id, 'images', imageKey(src)) : src)) : node);
+/* A saved image key identifies content, not a link into today's item. */
+export function versionView(revision, inspected, discussions) {
+  const {kind, content} = inspected;
+  const saved = kind === 'document' ? mapImages(content, src => src.startsWith('data:') ? imageKey(src) : src) : content;
+  return readable({revision, ...inspected, content: saved}) + '\n' + discussionsView(discussions);
+}
 /* NODE as the model wrote it, with image addresses restored to their data. */
 export function restoreImages(node, images) {
   return mapImages(node, (src) => {
@@ -154,7 +160,7 @@ export function overview(id, state, inspected, discussions) {
 
 /* Discussions, the one about the whole item first: each with its target's
    live state, then its messages in order. */
-export function discussionsView(discussions) {
+export function discussionsView(discussions, directory) {
   if (!discussions.length) return 'No discussions.\n';
   const ordered = [...discussions].sort((a, b) =>
     (b.id === GENERAL_DISCUSSION) - (a.id === GENERAL_DISCUSSION));
@@ -163,8 +169,12 @@ export function discussionsView(discussions) {
       : d.liveSelection ? `on ${d.liveSelection.join(', ') || 'removed objects'}` : 'passage';
     const area = d.target.region ? ` · area ${d.target.region.join(', ')}` : '';
     const status = d.target.kind === 'whole' ? '' : ` · ${d.anchorStatus}`;
-    const lines = [`discussion ${d.id} · ${d.resolved ? 'resolved' : 'open'}${status} · ${target}${area}`,
-      ...(d.target.kind === 'whole' ? [] : [`  quote: ${JSON.stringify(d.liveQuote ?? d.quote ?? '')}`]),
+    const header = `${d.resolved ? 'resolved' : 'open'}${status} · ${target}${area}`
+      + ` · ${d.messages.length} message${d.messages.length === 1 ? '' : 's'}`;
+    if (directory) return `${directory}${d.id} · ${header}`;
+    const lines = [`discussion ${d.id} · ${header}`,
+      ...(d.target.kind === 'whole' ? [] : [d.anchorStatus === 'deleted' ? '  current quote unavailable'
+        : `  quote: ${JSON.stringify(d.liveQuote)}`]),
       ...d.messages.map((m) => `  ${m.actor}: ${m.alone ? '(sent the selection as the request)' : JSON.stringify(m.text)}`)];
     return lines.map(line => line.length > LINE ? readable(line) : line).join('\n');
   }).join('\n')}\n`;

@@ -363,12 +363,19 @@ HISTORY is a session transcript prefix when completing conversations."
 
 (defun niwa-resource-capf--shared (tail metadata)
   "Return `artifact://' item candidates matching TAIL from METADATA."
-  (unless (string-search "/" tail)
-    (cl-loop for item in (plist-get metadata :shared-items)
-             for id = (plist-get item :id)
-             when (string-prefix-p tail id)
-             collect (cons (concat "artifact://" id)
-                           (format " [%s]" (plist-get item :title))))))
+  (let ((items (plist-get metadata :shared-items)))
+    (if-let* ((slash (string-search "/" tail)))
+        (when-let* ((id (substring tail 0 slash))
+                    (item (cl-find id items :key (lambda (row) (plist-get row :id)) :test #'equal)))
+          (cl-loop for part in (append (unless (plist-get item :remote) '("versions/" "discussions/"))
+                                       (when (memq (plist-get item :kind) '(whiteboard document)) '("history")))
+                   for path = (concat id "/" part)
+                   when (string-prefix-p tail path) collect (cons (concat "artifact://" path) "")))
+      (cl-loop for item in items
+               for id = (plist-get item :id)
+               when (string-prefix-p tail id)
+               collect (cons (concat "artifact://" id)
+                             (format " [%s]" (plist-get item :title)))))))
 
 (defun niwa-resource-capf ()
   "Complete canonical resource addresses at point from bounded metadata."

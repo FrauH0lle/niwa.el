@@ -23,6 +23,7 @@
           "niwa-report-test-support"))
 (require 'gptel-request)
 (require 'niwa-artifact-backend)
+(require 'niwa-resource-capf)
 (require 'niwa-artifact-store)
 (require 'niwa-artifacts-list)
 (require 'niwa-cockpit)
@@ -148,7 +149,7 @@
       ((guard (equal "html" (plist-get origin :kind)))
        (niwa-remote-artifact-test--file-answer origin body))
       ("read" (list :result (list :text (if (plist-get body :history)
-                                            "contribution c1 revision 2 Host"
+                                            "contribution c1 revision 2 Host · title \"See artifact://snt-pipeline\""
                                           niwa-remote-artifact-test--overview))))
       ("view" (list :result (list :png "iVBORw0KGgo=" :mime "image/png")))
       ("library"
@@ -680,6 +681,39 @@ under its origin id."
     (should (string-search "Artifact not found"
                            (text (run "Read" '(:file_path "artifact://other/library") 'error))))))
 
+(niwa-deftest niwa-remote-artifact-inspection
+  (:doc "Reopened history keeps the caller alias, not a local namesake or rewritten prose" :quiet t)
+  (niwa-remote-artifact-test--with-session
+    (niwa-artifact-store-create-meta workspace "snt-pipeline" "index.html")
+    (niwa-artifact-store-record-version workspace "snt-pipeline" nil "local-secret")
+    (attach "private-name")
+    (let* ((niwa-artifact-backend--registry (make-hash-table :test #'equal))
+           (niwa-artifact-backend--restored (make-hash-table :test #'equal))
+           (niwa-remote-artifact--records :unread)
+           (root "artifact://private-name/")
+           (history (concat root "history"))
+           (link (string-trim (text (run "Grep" (list :path history :pattern "c1")))))
+           (sent (length (plist-get origin :requests))))
+      (should (equal link history))
+      (save-excursion
+        (insert " " root)
+        (let ((links (all-completions "" (nth 2 (niwa-resource-capf)))))
+          (should (member history links))
+          (dolist (part '("versions/" "discussions/"))
+            (should-not (member (concat root part) links)))))
+      (should (string-search "See artifact://snt-pipeline" (text (run "Read" (list :file_path link)))))
+      (should (equal '(:action "read" :history t) (plist-get (car (plist-get origin :requests)) :body)))
+      (run "Glob" (list :path history :pattern "*") 'error)
+      (dolist (part '("versions/" "versions/1" "discussions/" "discussions/general"))
+        (let ((path (concat root part)))
+          (dolist (reply (append (list (run "Read" (list :file_path path) 'error)
+                                       (run "Grep" (list :pattern "secret" :path path) 'error))
+                                 (when (string-suffix-p "/" part)
+                                   (list (run "Glob" (list :pattern "*" :path path) 'error)))))
+            (should (string-search "Unsupported" (text reply)))
+            (should-not (string-search "local-secret" (text reply))))))
+      (should (= (1+ sent) (length (plist-get origin :requests)))))))
+
 (niwa-deftest niwa-remote-artifact-registrations
   (:doc "Attached artifacts come back in a fresh Emacs; origin changes are announced"
    :quiet t)
@@ -885,6 +919,18 @@ body of the last request that reached the origin."
                  (file (name) (cdr (assoc name (plist-get origin :files))))
                  (sent () (plist-get (car (plist-get origin :requests)) :body)))
        ,@body)))
+
+(niwa-deftest niwa-remote-artifact-inspection-html
+  (:doc "A registered HTML alias wins over local files even for unsupported inspection" :quiet t)
+  (niwa-remote-artifact-test--with-html
+    (niwa-artifact-store-create-meta workspace "landing" "index.html")
+    (niwa-artifact-store-record-version workspace "landing" nil "local-secret")
+    (let ((sent (length (plist-get origin :requests))))
+      (dolist (part '("versions/" "versions/1" "discussions/" "discussions/general"))
+        (let ((reply (text (run "Read" (list :file_path (concat "artifact://landing/" part)) 'error))))
+          (should (string-search "Unsupported" reply))
+          (should-not (string-search "local-secret" reply))))
+      (should (= sent (length (plist-get origin :requests)))))))
 
 (niwa-deftest niwa-tool-patch-handler/remote-update
   (:doc "ApplyPatch updates a remote HTML file: hunks apply to the fetched content, sent with its hash"

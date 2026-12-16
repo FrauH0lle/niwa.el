@@ -737,7 +737,7 @@ characters so UTF-8 encoding never splits a character between writes."
                            args :state
                            ;; A historical preview exports a saved version
                            ;; without touching the live item.
-                           (if (and (equal action "export") (plist-member args :version))
+                           (if (and (member action '("export" "view")) (plist-member args :version))
                                (progn
                                  (unless (and (integerp (plist-get args :version))
                                               (> (plist-get args :version) 0))

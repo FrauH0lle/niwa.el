@@ -17,6 +17,8 @@ Use Grep for file contents and Read for a known file.
   At `sessions://SID/agents/` match paths such as `root/review/*`.
   Match visible names or IDs under `workspace://connections/` and `workspace://inbox/`.
   Match workspace IDs under `artifact://` or authored paths under `artifact://ID/files`.
+  For local artifacts, match numbers under `artifact://ID/versions/` or discussion
+  IDs under `artifact://ID/discussions/`. Use Grep for contribution history.
   Use `workspace://outbox/` to match outgoing item IDs.
   At `tools://` (callable names), `skill://`, `info://`, `info://MANUAL`,
   `niwa://presets/`, `niwa://models/`, a backend directory, `mcp://` or a selected MCP server,

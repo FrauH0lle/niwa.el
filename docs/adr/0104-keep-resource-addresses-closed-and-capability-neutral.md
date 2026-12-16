@@ -30,6 +30,12 @@ copy boundary bound to the new session identifies its own private rows.
 Apply that audience before clipping an exchange or artifact range, not by
 redacting matching prose. Curated memory and journal retention are independent.
 
+Artifact inspection follows the registered origin, not a local namesake.
+Only the local store offers `versions/` and `discussions/`. Whiteboard and
+document `history` is also available over an artifact link. Search results
+name the caller's alias without changing authored text or treating an origin's
+actor label as a local session reference.
+
 `sessions://SID/history/turns/ID` selects the committed root exchange by its
 [session-scoped identity](0073-identify-fork-points-stably.md). Search and fork
 metadata use that destination only for verified ranges. Standalone messages

@@ -188,6 +188,9 @@ test('document images are addresses in text and survive edits that name them', a
   assert.ok(!text.includes('base64'), 'no image data in text');
   const shown = lineOf(text, 'picture');
   const [, key] = /artifact:\/\/doc\/images\/(img-[0-9a-f]{12})/.exec(shown.node.attrs.src);
+  const saved = (await view(state, 'version', {id: 'doc', version: 1})).text;
+  assert.ok(saved.includes(key), 'saved image identity');
+  assert.doesNotMatch(saved, /base64|artifact:\/\/doc\/images/);
   assert.match(text.split('\n')[1], /Block: artifact:\/\/doc\/elements\/ID · Discussions \(0\)/);
   const fetched = await view(state, 'image', { image: key });
   assert.deepEqual([fetched.mime, fetched.png], ['image/png', data]);
@@ -214,11 +217,27 @@ test('discussions, history and libraries read as text', async () => {
   ({ state } = await handle({ action: 'discussion-post', state, actor: 'Bo', opId: 'whole', messageId: 'whole',
     target: { kind: 'whole' }, text: 'Overall?' }));
   const discussions = (await view(state, 'discussions')).text;
-  assert.equal(discussions, 'discussion general · open · whole item\n  Bo: "Overall?"\n'
-    + 'discussion note · open · current · on a\n  quote: "1 object\\nrectangle"\n  Ann: "Is this the API?"\n');
+  const invalid = {...state, discussions: [{...state.discussions[0], id: 'not/a/thread'}]};
+  await assert.rejects(view(invalid, 'discussions'), /Invalid discussion identity/);
+  for (const part of ['discussions', 'history'])
+    await assert.rejects(view(state, part, {id: 'different', search: true}), /Invalid item identity/);
+  assert.equal(discussions, 'artifact://talk/discussions/general · open · whole item · 1 message\n'
+    + 'artifact://talk/discussions/note · open · current · on a · 1 message\n');
+  assert.equal((await view(state, 'discussions', {discussionId: 'general'})).text,
+    'discussion general · open · whole item · 1 message\n  Bo: "Overall?"\n');
+  assert.equal((await view(state, 'discussions', {discussionId: 'note'})).text,
+    'discussion note · open · current · on a · 1 message\n  quote: "1 object\\nrectangle"\n  Ann: "Is this the API?"\n');
   ({ state } = await handle({ action: 'rename', state, actor: 'Agent: /root', opId: 'title', title: 'Talks' }));
   const history = (await view(state, 'history')).text.split('\n');
   assert.match(history[0], /^title · revision 4 · Agent: \/root · \d{4}-.*Z · title "Talk" → "Talks"$/);
+  const {hash} = lineOf((await view(state, 'overview')).text, 'a');
+  ({state} = await handle({action: 'patch', state, actor: 'Ann', opId: 'remove', changes: [{id: 'a', hash, after: null}]}));
+  const deleted = (await view(state, 'discussions', {discussionId: 'note'})).text;
+  assert.match(deleted, /deleted · on removed objects · 1 message\n  current quote unavailable/);
+  assert.doesNotMatch(deleted, /rectangle/);
+  const latest = (await view(state, 'history')).text.split('\n');
+  assert.match(latest[0], /^remove · revision 5 · Ann · .*Z · a \(deleted\)$/);
+  assert.equal(latest[1], history[0]);
   const library = JSON.stringify({ type: 'excalidrawlib', version: 2, libraryItems: [
     { id: 'cloud', name: 'Cloud', status: 'published', elements: [{ id: 'c', type: 'ellipse', x: 0, y: 0, width: 80, height: 40 }] }] });
   const listing = (await handle({ action: 'library-view', part: 'list', at: 'artifact://board/library',
