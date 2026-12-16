@@ -138,7 +138,7 @@
   (let ((base (make-temp-file "niwa-character-bounds-" t)))
     (unwind-protect
         (with-temp-buffer
-          (let* ((session (niwa-session--create
+          (let* ((session (niwa-session--create :session-id "here"
                            :touched-files (make-hash-table :test #'equal)))
                  (image (file-name-concat base "image.png"))
                  (file (file-name-concat base "many.txt"))
@@ -153,7 +153,7 @@
                                     "Read" (list :file_path image :char_offset 1))))
             (should (string-search "NOT READY"
                                    (test-niwa-read-long-lines--call
-                                    "Read" '(:file_path "agent://root/busy"
+                                    "Read" '(:file_path "sessions://here/agents/root/busy"
                                              :char_offset 2000 :limit 1))))
             (with-temp-file file
               (dotimes (_ 100) (insert (make-string 3000 ?x) "\n")))

@@ -29,7 +29,8 @@ resource URI.
 | Skill catalog | `skill://` | yes | names | descriptions | no |
 | Persisted output | `artifact://`, `artifact://HANDLE` | yes | yes | yes | no |
 | Skill package | `skill://NAME@SOURCE-KEY[/RELATIVE-PATH]` | yes | yes | yes | no |
-| Retained agent | `agent://`, `agent://root/PATH[#POINTER]` | yes | no | no | no |
+| Live agent tree | `sessions://SID/agents/` | yes | paths | activity | no |
+| Retained result | `sessions://SID/agents/root/PATH[#POINTER]` | owner | no | no | no |
 | Conversation history | `history://`, `history://root`, `history://root/PATH` | yes | no | concrete root/path | no |
 | Saved workspace conversations | `history://saved[/SESSION[/SEGMENT]]` | yes | yes | yes | no |
 | Persistent memory | `memory://`, `memory://ROOT-KEY/`, `memory://ROOT-KEY/RELATIVE-PATH` | yes | yes | yes | explicit file descendants |
@@ -82,7 +83,7 @@ current resource metadata has a usable surface:
 - `skill://` requires at least one enabled, discoverable skill;
 - `notes://` requires the session's workspace; discovery advertises the family
   without observing the instruction store or reading note contents;
-- `agent://` requires at least one retained agent record;
+- `sessions://current/agents/` is highlighted when agents are retained;
 - live `history://root[/PATH]` requires a live root conversation or a retained
   agent conversation; `history://saved` requires the request's workspace;
 - `memory://` requires a visible configured root or published journal entry;
@@ -148,10 +149,10 @@ The address forms have these identity rules:
 - `skill://NAME@SOURCE-KEY` uses the full lowercase SHA-256 digest of the
   canonical skill source key. `NAME` labels the source; the digest is the
   authority. Origin labels are metadata, not address aliases.
-- `agent://root/PATH` and `history://root/PATH` name the canonical retained
+- `sessions://SID/agents/root/PATH` and `history://root/PATH` name the canonical retained
   agent path without its leading slash. Caller-relative paths and opaque
   storage IDs are rejected. `history://root` names the owning session's main
-  agent conversation; it is session-relative and does not make `agent://root`
+  agent conversation; it is session-relative and does not make `sessions://SID/agents/root`
   a valid result address.
 - `history://saved[/SESSION[/SEGMENT]]` is workspace-relative. SESSION is a
   returned saved-session directory name and SEGMENT a canonical
@@ -355,16 +356,25 @@ user-only guidance. Glob matches canonical names. Grep searches catalog rows;
 file matches link to packages, while content hits cite the catalog's Read
 lines. No operation on the catalog prepares or invokes a skill.
 
-### `agent://` and `history://`
+### Agent activity, results and `history://`
 
-Bare `agent://` lists retained agent results in path order. Bare `history://`
+Read `sessions://SID/agents/` for the live `/root` tree in canonical path
+order, with roles, activity, delay, quiet seconds and target-native working
+directories. Use Glob `root/review/*` for descendants or Grep `^/root/review(/| )`
+for the entire subtree. Grep matches activity, not payloads. Owner hits link
+to retained results; other hits cite the activity list. A visible workspace
+peer may inspect activity, not results or transcripts. The resolver rechecks
+visibility at use and before delivering pending searches. It never restores
+a closed peer or waits, wakes, consumes a result or acknowledges mail.
+
+Bare `history://`
 lists the live root conversation and available retained agent conversations
 in the same order. Root history is available even when there are no retained
 agents. Listings and completion inspect availability metadata only; they do
 not read transcripts or create sessions.
 When a workspace is available, bare history also links to `history://saved`.
 
-An agent address returns the complete payload and terminal outcome of its
+An owner's exact result address returns the complete payload of its
 latest settled turn. Completed, errored, and interrupted turns expose the same
 visible final or partial payload used by the agent result contract. Active
 agents expose no streaming text or previous result and return a successful,
@@ -728,7 +738,7 @@ address. No attempt outlives the click.
 
 ## Execution target and Plan mode
 
-Session-owned `work://` descendants, `artifact://`, `agent://`, and live `history://root[/PATH]` resources
+Session-owned `work://` descendants, `artifact://`, retained results and live `history://root[/PATH]` resources
 belong to the current session's execution target. Their addresses cannot cross
 sessions or targets. `history://saved` spans saved sessions in the current
 workspace's storage, without changing execution target or selecting another

@@ -16,7 +16,7 @@
 (declare-function cl-find-if "cl-lib" (predicate sequence &rest args))
 
 ;; `niwa-agent-control'
-(declare-function niwa-agent-control-settled-result
+(declare-function niwa-agent-control-result-ready-p
                   "niwa-agent-control" (record))
 
 ;; `niwa-resource'
@@ -199,14 +199,16 @@ consulted; no candidate file is opened."
                      (substring tail (1+ (length locator))) metadata address
                      (string-trim-left annotation))))))
 
-(defun niwa-resource-capf--agents (tail metadata &optional history)
-  "Complete agent resource paths for TAIL and METADATA.
+(defun niwa-resource-capf--agents (token metadata &optional history)
+  "Complete agent resource paths for TOKEN and METADATA.
 
 History candidates include saved workspace, root and retained conversations."
-  (let ((prefix (if history "history://" "agent://"))
+  (let ((prefix (if history "history://" (plist-get metadata :agent-base)))
         entries)
+    (when (and prefix (not history) (string-prefix-p token prefix))
+      (push (cons prefix " [agent activity]") entries))
     (when (and history (plist-get metadata :saved-history-p)
-               (string-prefix-p tail "saved"))
+               (string-prefix-p token "history://saved"))
       (push '("history://saved" . " [history] saved workspace conversations") entries))
     (dolist (entry (plist-get metadata :agents))
       (let* ((item (plist-get entry :item))
@@ -214,14 +216,12 @@ History candidates include saved workspace, root and retained conversations."
              (record (plist-get entry :record))
              (ready (or (and history (equal path "/root")
                              (plist-get entry :history-p))
-                        (and record
-                             (fboundp 'niwa-agent-control-settled-result)
-                             (niwa-agent-control-settled-result record))))
-             (address (and path (concat prefix (substring path 1)))))
+                        (and record (niwa-agent-control-result-ready-p record))))
+             (address (and prefix path (concat prefix (substring path 1)))))
           (when (and address
                      (if history (plist-get entry :history-p)
                        (not (equal path "/root")))
-                     (string-prefix-p tail (substring address (length prefix))))
+                     (string-prefix-p token address))
             (push
              (cons address
                    (format " [%s] %s (%s)"
@@ -353,7 +353,7 @@ History candidates include saved workspace, root and retained conversations."
      ((string-prefix-p "info://" token)
       (niwa-resource-capf--result start end (niwa-resource-info-completions token)))
      ((string-match
-       "\\`\\(work\\|artifact\\|skill\\|agent\\|history\\|memory\\|mcp\\|shared\\|niwa\\|workspace\\|sessions\\)://\\(.*\\)\\'"
+       "\\`\\(work\\|artifact\\|skill\\|history\\|memory\\|mcp\\|shared\\|niwa\\|workspace\\|sessions\\)://\\(.*\\)\\'"
        token)
       (let* ((scheme (intern (match-string 1 token)))
              (tail (match-string 2 token))
@@ -379,16 +379,16 @@ History candidates include saved workspace, root and retained conversations."
                  (when (and session (string-prefix-p token "workspace://worktrees/"))
                    '(("workspace://worktrees/" . " [Git worktrees]"))))
                 ('sessions
-                 (seq-take (cl-loop for link in (plist-get metadata :session-addresses)
-                                    when (string-prefix-p token link)
-                                    collect (cons link " [session]")) 100))
+                 (seq-take (append (cl-loop for link in (plist-get metadata :session-addresses)
+                                            when (string-prefix-p token link)
+                                            collect (cons link " [session]"))
+                                   (niwa-resource-capf--agents token metadata)) 100))
                 ('artifact
                  (niwa-resource-capf--path-entries
                   scheme (cdr (assq scheme (plist-get metadata :roots)))
                   tail metadata))
                 ('skill (niwa-resource-capf--skills tail metadata))
-                ('agent (niwa-resource-capf--agents tail metadata))
-                ('history (niwa-resource-capf--agents tail metadata t))
+                ('history (niwa-resource-capf--agents token metadata t))
                 ('memory (niwa-resource-capf--memory tail metadata))
                 ('mcp (niwa-resource-capf--mcp tail metadata))
                 ('shared (niwa-resource-capf--shared tail metadata)))))

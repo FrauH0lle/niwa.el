@@ -5,7 +5,7 @@ Status: accepted
 ## Current decision
 
 Niwa exposes one closed resolver for `work://`, `artifact://`, `skill://`,
-`agent://`, `history://`, `memory://`, `mcp://`, `shared://`, `notes://`,
+`history://`, `memory://`, `mcp://`, `shared://`, `notes://`,
 `info://`, `workspace://`, `sessions://` and `niwa://`. An address
 serializes a canonical locator; it grants no authority. Preparation validates
 an opaque attempt and logical authority facts before permission. Authorized
@@ -140,6 +140,14 @@ substitute for checking a settled operation's result.
   by purpose does not require opening every package.
 
 All revisions below refine ADR 0104's closed resolver decision.
+
+- **Retained results (2026-12-16).** The former `agent://root/PATH` was
+  caller-relative: a handoff could identify a different worker at the same
+  path. Emit `sessions://SID/agents/root/PATH` and require that owner at use.
+  Peer activity is a separate observation, not a result or transcript grant.
+  The durable registry already stores paths and payloads under the owning
+  session, not resource URLs. Rebuild links there; do not rewrite historical
+  prose or tool arguments or resolve old aliases at runtime.
 
 - **Workspace handoffs (2026-12-16).** Window focus cannot identify the
   requesting agent's root. Resolve `sessions://current` from the caller and

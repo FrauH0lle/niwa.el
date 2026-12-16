@@ -255,14 +255,14 @@ Both sources consulted here are already in memory."
   "Text properties that make rendered text act like a link.")
 
 (defconst niwa-view--resource-address-regexp
-  (concat "\\(?:\\(?:work\\|artifact\\|skill\\|memory\\|niwa\\|info\\|agent\\|history\\|shared\\|notes\\|workspace\\|sessions\\)"
+  (concat "\\(?:\\(?:work\\|artifact\\|skill\\|memory\\|niwa\\|info\\|history\\|shared\\|notes\\|workspace\\|sessions\\)"
           "://[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]\\|\\(?:niwa\\|info\\|workspace\\|sessions\\|memory\\)://\\)")
   "Regexp matching a resource address the view can open.
 Trailing sentence punctuation is not part of the address.")
 
 (defun niwa-view--visit-resource (address)
   "Open resource ADDRESS from the transcript.
-A shared item opens in the local browser, an agent address its transcript, and
+A shared item opens in the local browser, an agent history its transcript, and
 a file-backed address the file.  A note address jumps to the note in its
 source buffer.  Resolution runs here, on click, never during a redraw."
   (setq address
@@ -282,7 +282,7 @@ source buffer.  Resolution runs here, on click, never during a redraw."
       (niwa-browser-open-item
        (bound-and-true-p niwa--data-buffer) id
        (and workspace (eq (niwa-artifact-backend-kind workspace id) 'html) "artifact"))))
-   ((string-match "\\`\\(?:agent\\|history\\)://\\(root/[^#]+\\)" address)
+   ((string-match "\\`history://\\(root/[^#]+\\)" address)
     (niwa-view-open-agent-transcript (concat "/" (match-string 1 address))))
    ((or (string-match-p "\\`memory://\\(?:[^/]+/\\)?\\'" address)
         (string-prefix-p "memory://journal/" address))

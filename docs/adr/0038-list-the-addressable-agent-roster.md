@@ -38,6 +38,11 @@ An exact link rechecks visibility. The live root takes precedence over its
 saved row; a closed row describes saved progress, not liveness elsewhere.
 Discovery never exercises the mail path's ability to wake a recipient.
 
+**December 2026: separate activity from results.** `sessions://SID/agents/`
+uses the `ListAgents` tree so path filters, delay and quiet time describe
+the same agents as messaging and waiting. Peers get live activity links;
+only the owner gets result links. Neither observation grants control.
+
 **December 2026: add a liveness signal.** Turns in a twenty-agent tree stopped
 silently while the roster still read `running`, so stalls surfaced only after
 40–90 minutes. `quiet_seconds` makes a stall visible in minutes without exposing

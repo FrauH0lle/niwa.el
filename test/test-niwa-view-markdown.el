@@ -315,8 +315,7 @@
             (should-not (string-search package text))))
       (delete-directory package t)))
   :doc "resource clicks decode the same identity as tool addresses"
-  (dolist (entry '(("agent://root/%72eview#/result" . "/root/review")
-                   ("history://root/%72eview/" . "/root/review")
+  (dolist (entry '(("history://root/%72eview/" . "/root/review")
                    ("shared://%61b12/view.png" . "ab12")
                    ;; Browser-made items are UUIDs.
                    ("shared://4f6e1c2a-77b0-4c1e-9d61-0a6b5e2f9c11" .
@@ -332,8 +331,8 @@
           (button-activate (button-at (point-min))))
         (should (equal (cdr entry) opened)))))
   :doc "malformed logical resource links fail before opening a destination"
-  (dolist (address '("agent://root/review/../other"
-                     "agent://root/review#/bad~2escape"
+  (dolist (address '("sessions://current/agents/root/review/../other"
+                     "sessions://current/agents/root/review#/bad~2escape"
                      "shared://ab12/../other"))
     (with-temp-buffer
       (insert (format "[Open](%s)" address))
@@ -350,7 +349,8 @@
   (let ((file (make-temp-file "niwa-resource-link-")))
     (unwind-protect
         (with-temp-buffer
-          (insert "See `work://notes.md`, agent://root/review#/result and shared://ab12/view.png.\n"
+          (insert "See `work://notes.md`, history://root/review and shared://ab12/view.png.\n"
+                  "Old agent://root/review#/result\n"
                   "```\nwork://code.md\n```\n")
           (setq-local niwa--data-buffer (current-buffer))
           (niwa-view--decorate-markdown-in-range (point-min) (point-max))
@@ -362,7 +362,10 @@
                        (lambda (path) (setq agent path)))
                       ((symbol-function 'niwa-browser-open-item)
                        (lambda (_ id &optional _route) (setq item id))))
-              (dolist (address '("work://notes.md" "agent://root/review#/result" "shared://ab12/view.png"))
+              (goto-char (point-min))
+              (search-forward "agent://")
+              (should-not (button-at (match-beginning 0)))
+              (dolist (address '("work://notes.md" "history://root/review" "shared://ab12/view.png"))
                 (goto-char (point-min))
                 (search-forward address)
                 (let ((button (button-at (match-beginning 0))))

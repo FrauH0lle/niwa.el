@@ -1086,7 +1086,7 @@ plan state rather than free-form local content. A Fork drops the copied
 accepted at the fork point, after re-verifying its recorded hash. The child
 therefore starts without an inherited current-plan draft.
 
-Session-owned `work://` descendants, `artifact://`, `agent://`, and `history://` addresses
+Session-owned `work://` descendants, `artifact://`, retained results and live `history://` addresses
 belong to the session's execution target. Client-local skill and memory roots
 retain their origin, while MCP addresses use the current configured connection;
 no resource address changes a session's target. See

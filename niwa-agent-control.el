@@ -361,16 +361,19 @@ own authority."
 by Plan limits.  Message it once it is idle to start a read-only turn"
      path)))
 
+(defun niwa-agent-control-result-ready-p (record)
+  "Return non-nil if RECORD has a settled result without copying the payload."
+  (and (niwa-agent-record-p record)
+       (eq (niwa-agent-record-activity record) 'idle)
+       (stringp (niwa-agent-record-settled-result record))
+       (memq (niwa-agent-record-settled-outcome record) '(completed errored interrupted))))
+
 (defun niwa-agent-control-settled-result (record)
   "Return RECORD's settled result plist when it is idle, or nil.
 
 The returned plist contains the terminal `:outcome' and the complete
 unbounded `:payload'.  Active turns deliberately expose no previous result."
-  (when (and (niwa-agent-record-p record)
-             (eq (niwa-agent-record-activity record) 'idle)
-             (stringp (niwa-agent-record-settled-result record))
-             (memq (niwa-agent-record-settled-outcome record)
-                   '(completed errored interrupted)))
+  (when (niwa-agent-control-result-ready-p record)
     (list :outcome (niwa-agent-record-settled-outcome record)
           :payload (copy-sequence
                     (niwa-agent-record-settled-result record)))))

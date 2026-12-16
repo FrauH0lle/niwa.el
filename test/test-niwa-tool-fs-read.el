@@ -631,7 +631,7 @@ An error result is signalled, as a Read that failed before waiting does."
   (test)
   :doc "reads local and artifact resources without exposing backing paths"
   (let* ((save-path (make-temp-file "niwa-fs-resource-" t))
-         (session (niwa-session--create
+         (session (niwa-session--create :session-id "here"
                    :save-path save-path))
          (local-root (file-name-concat save-path "local" "src"))
          (artifact-root (file-name-concat save-path "tool-results" "part one"))
@@ -669,7 +669,7 @@ An error result is signalled, as a Read that failed before waiting does."
                             :activity 'idle
                             :settled-result "alpha\nbeta\ngamma"
                             :settled-outcome 'completed))
-                   (virtual-address "agent://root/reviewer")
+                   (virtual-address "sessions://here/agents/root/reviewer")
                    virtual-attempt)
               (niwa-session--set-agent-registry
                session (list (cons "/root/reviewer" record)))
@@ -877,12 +877,12 @@ An error result is signalled, as a Read that failed before waiting does."
     (let* ((record (niwa-agent-record--create
                     :path "/root/reader" :role "reader" :activity 'idle
                     :settled-outcome 'completed))
-           (session (niwa-session--create))
+           (session (niwa-session--create :session-id "here"))
            (niwa-tool-fs-read--default-limit 2))
       (niwa-session--set-agent-registry session (list (cons "/root/reader" record)))
       (cl-labels ((read-page (args)
                    (let* ((address (plist-get args :file_path))
-                          (attempt (and (string-prefix-p "agent://" address)
+                          (attempt (and (string-prefix-p "sessions://here/agents/" address)
                                         (niwa-resource-prepare
                                          'read address (list :session session))))
                           (niwa-resource-current-attempts
@@ -894,7 +894,7 @@ An error result is signalled, as a Read that failed before waiting does."
                          ("\n\n" 2) ("a\n\nc" 3) ("a" 1)))
           (with-temp-file tmp (insert (car entry)))
           (setf (niwa-agent-record-settled-result record) (car entry))
-          (dolist (address (list tmp "agent://root/reader"))
+          (dolist (address (list tmp "sessions://here/agents/root/reader"))
             (dolist (offset (list (1+ (cadr entry)) 99))
               (dolist (limit '(nil 1 20))
                 (let* ((result (read-page (list :file_path address :offset offset :limit limit)))
@@ -915,7 +915,7 @@ An error result is signalled, as a Read that failed before waiting does."
               (text "aaa\nbbb\nccc\nddd\neee\nfff\n"))
           (with-temp-file tmp (insert text))
           (setf (niwa-agent-record-settled-result record) text)
-          (dolist (address (list tmp "agent://root/reader"))
+          (dolist (address (list tmp "sessions://here/agents/root/reader"))
             (let* ((failure (read-page (list :file_path address :offset 99 :limit 20)))
                    (retry (test-niwa-tool-fs-read--eof-retry-args
                            (plist-get failure :result)))
@@ -929,7 +929,7 @@ An error result is signalled, as a Read that failed before waiting does."
         ;; Empty files and virtual payloads remain successful at any offset.
         (with-temp-file tmp)
         (setf (niwa-agent-record-settled-result record) "")
-        (dolist (address (list tmp "agent://root/reader"))
+        (dolist (address (list tmp "sessions://here/agents/root/reader"))
           (let ((result (read-page (list :file_path address :offset 99 :limit 1))))
             (should-not (eq 'error (plist-get result :status)))
             (if (equal address tmp)

@@ -473,7 +473,9 @@ mailbox publications. Failed or quit follow-up dispatch restores the previous
 result without discarding mail delivered during setup. Active agents expose no
 streaming or stale result and are reported as not ready. A later idle turn replaces the retained result atomically.
 
-`agent://root/PATH` reads that complete settled payload and
+`sessions://SID/agents/` shows the live tree, including each agent's own cwd.
+Visible workspace peers may inspect activity but not results. In the owning
+session, `sessions://SID/agents/root/PATH` reads the settled payload and
 `history://root/PATH` reads the same retained identity's transcript through
 the shared read-only resource-address resolver. Neither address changes the
 conversation, mailbox, transcript, or settlement state. The canonical path,
@@ -486,7 +488,7 @@ history forms support the existing Read pagination and concise tool results;
 neither traverses pre-compaction archives or supports search. Root history
 requires a live root buffer, including one restored by normal session resume;
 the read itself never resumes a session.
-See [`address-to-resource.md`](address-to-resource.md#agent-and-history).
+See [`address-to-resource.md`](address-to-resource.md#agent-activity-results-and-history).
 
 ## Interrupting retained agent turns
 

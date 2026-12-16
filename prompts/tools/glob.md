@@ -11,9 +11,10 @@ Use Grep for file contents and Read for a known file.
   `history://saved` or its descendants,
   `notes://` or a returned note address, and `niwa://docs/` or its descendants.
   Use `sessions://` to match workspace session IDs, not titles.
+  At `sessions://SID/agents/` match paths such as `root/review/*`.
   At `skill://`, `info://`, `info://MANUAL`, `mcp://` or a selected MCP server,
   match whole names with `*`, `?`
-  or bracket classes, ignoring case. Live history and agent addresses do not support Glob.
+  or bracket classes, ignoring case. Live history and agent results do not support Glob.
 - Results are newline-separated paths or resource addresses, with unspecified
   ordering and a default cap of 100 entries. Timeouts (20 seconds by default)
   and output limits label partial results; narrow the path or pattern to continue.

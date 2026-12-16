@@ -172,7 +172,7 @@ schema, send-time binding, and dispatch branches.
 - **@agent:name** — asks main agent to delegate via
   `Agent(task_name="NAME", message=...)` (the name is validated against
   `niwa-agent--registry` before the reminder is created). This delegation
-  mention is not an `agent://` resource address, which is read-only inspection.
+  mention is distinct from read-only inspection at `sessions://SID/agents/`.
 - **@mcp:server:uri** — attaches an MCP resource via mcp.el
   (`mcp-hub-get-servers`, `mcp-server-connections`, `mcp-read-resource`).
   Resource completion binds the selected server-name/URI pair immediately;

@@ -37,7 +37,10 @@ the base prompt's tool-orchestration section.
   sources. Glob matches names and Grep searches the catalog. Use an exact
   `skill://NAME@SOURCE-KEY` result to inspect source or search package files.
   Reading does not prepare or invoke a skill.
-- `agent://` - retained agent results for this session.
+- `sessions://SID/agents/` - Read or Grep live activity; Glob paths like
+  `root/review/*`. Only your own session links to results. Read
+  `sessions://current/agents/root/review` for the latest settled result or
+  NOT READY. This neither waits for the agent nor reads its transcript.
 - `notes://` - read-only marked-code notes in this session's workspace. Use
   Read to list display numbers and UUID addresses; Read, Glob and Grep accept
   returned `notes://UUID.md` addresses. Write a note's address in a reply to

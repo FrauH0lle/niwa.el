@@ -5,6 +5,8 @@
 
 ;;; Code:
 
+(require 'map)
+(require 'niwa-agent-control)
 (require 'niwa-execution-target)
 (require 'niwa-note-draft)
 (require 'niwa-resource)
@@ -148,16 +150,75 @@
              (reason (and target (niwa-workspace-resource--checkout-unavailable session target))))
         (unless row
           (signal 'niwa-resource-unavailable '("Session unavailable; Read sessions:// for visible roots")))
-        (format "%s\nobserved %s\n%scwd: %s\nisolation: %s\npreset: %s\nmodel: %s\neffort: %s%s"
+        (format "%s\nobserved %s\n%scwd: %s\nisolation: %s\npreset: %s\nmodel: %s\neffort: %s%s%s"
                 (niwa-workspace-resource--row row) stamp (if reason "recorded " "")
                 (or (plist-get row :cwd) "unknown")
                 (if reason (format "unknown (%s)" reason)
                   (niwa-workspace-resource--isolation row (niwa-session-workspace session)))
                 (or (plist-get row :preset) "unknown")
                 (or (plist-get row :model) "unknown") (or (plist-get row :effort) "default")
+                (if (equal (plist-get row :state) "closed") ""
+                  (concat "\nAgent activity: " (niwa-workspace-resource--link id) "/agents/"))
                 (if (and parent (seq-some (lambda (r) (equal (plist-get r :address)
                                                              (concat "session:" parent))) rows))
                     (concat "\nForked from: " (niwa-workspace-resource--link parent)) "")))))))
+
+(defun niwa-workspace-resource--agent-owner (caller id)
+  "Return the live owner of ID if CALLER may inspect activity."
+  (or (and (equal id (niwa-session-session-id caller)) caller)
+      (let ((allowed (niwa-coordination-external-task-ids caller)))
+        (when (or (not allowed) (member id allowed))
+          (cl-find id (niwa-tool-ui--workspace-roots (niwa-session-workspace caller))
+                   :key #'niwa-session-session-id :test #'equal)))
+      (signal 'niwa-resource-unavailable '("Live agent activity unavailable; Read sessions://"))))
+
+(defun niwa-workspace-resource--agent-row (owner row record result-base)
+  "Render OWNER's activity ROW for RECORD, linking results only with RESULT-BASE."
+  (let* ((path (plist-get row :path))
+         (turn (and record (niwa-agent-record-invocation record)))
+         ;; A queued move changes the record, not the current turn.
+         (cwd (or (and turn (niwa-agent-invocation-working-directory turn))
+                  (and record (niwa-agent-record-working-directory record))
+                  (niwa-session-working-directory owner))))
+    (format "%s  %s  %s%s%s  cwd=%s%s"
+            path (plist-get row :role) (plist-get row :activity)
+            (if-let* ((delay (plist-get row :delayed_by))) (concat "  delayed_by=" delay) "")
+            (if-let* ((quiet (plist-get row :quiet_seconds))) (format "  quiet_seconds=%d" quiet) "")
+            (replace-regexp-in-string "[[:cntrl:]]" " " (niwa-execution-target-native-path
+                                                          (niwa-session-execution-target owner) cwd))
+            (if (and record result-base)
+                (concat (if (niwa-agent-control-result-ready-p record) "  ready " "  not-ready ")
+                        result-base (substring path 1))
+              ""))))
+
+(defun niwa-workspace-resource--agents (caller id operation)
+  "Run OPERATION on live activity in session ID visible to CALLER."
+  (let* ((owner (niwa-workspace-resource--agent-owner caller id))
+         (base (concat (niwa-workspace-resource--link id) "/agents/"))
+         (result-base (and (eq caller owner) base))
+         (rows (niwa-agent-control-list-agents owner))
+         (hits (unless (eq operation 'read)
+                 (cl-loop for row in rows for line from 2
+                          for path = (plist-get row :path) for name = (substring path 1)
+                          collect (list (if (and result-base (not (equal path "/root")))
+                                            (concat result-base name)
+                                          (format "%s:%d  %s" base line path)) name)))))
+    (if (eq operation 'glob)
+        (list :rows hits)
+      (let* ((records (map-into (niwa-session-agent-registry owner) '(hash-table :test equal)))
+             (text (concat "Live agents observed " (format-time-string "%FT%T%z") "\n"
+                           (mapconcat (lambda (row)
+                                        (niwa-workspace-resource--agent-row
+                                         owner row (gethash (plist-get row :path) records) result-base))
+                                      rows "\n"))))
+        (if (eq operation 'grep)
+            (let ((doc (niwa-resource-text-document base text)))
+              (list :resource-search-documents (list (cons "session/agents" text))
+                    :resource-search-visible-p
+                    (lambda () (eq owner (niwa-workspace-resource--agent-owner caller id)))
+                    :resource-search-maps
+                    (list (cons "session/agents" (plist-put doc :links (vconcat (cons base (mapcar #'car hits))))))))
+          text)))))
 
 (defun niwa-workspace-resource--worktrees (caller operation)
   "List CALLER's Git worktrees and resident roots for OPERATION."
@@ -198,6 +259,8 @@
          (target (niwa-session-execution-target session))
          (root (niwa-execution-target-native-path target (niwa-workspace-root workspace))))
     (cond
+     ((and (eq scheme 'sessions) (equal (cadr components) "agents"))
+      (niwa-workspace-resource--agents session (car components) operation))
      ((eq scheme 'sessions) (niwa-workspace-resource--sessions session (car components) operation))
      (components (niwa-workspace-resource--worktrees session operation))
      (t

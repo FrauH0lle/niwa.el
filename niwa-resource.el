@@ -41,6 +41,7 @@
                   "niwa-agent-control" (session &optional path-prefix))
 (declare-function niwa-agent-control-settled-result
                   "niwa-agent-control" (record))
+(declare-function niwa-agent-control-result-ready-p "niwa-agent-control" (record))
 (declare-function niwa-agent-record-activity
                   "niwa-agent-control" (record) t)
 (declare-function niwa-agent-record-conversation-buffer
@@ -194,7 +195,7 @@
 (autoload 'niwa-workspace-resource-execute "niwa-workspace-resource")
 
 (defconst niwa-resource-supported-schemes
-  '(work artifact skill agent history memory mcp shared niwa notes info workspace sessions)
+  '(work artifact skill history memory mcp shared niwa notes info workspace sessions)
   "Closed set of resource address schemes understood by niwa.")
 
 (defconst niwa-resource--unreserved
@@ -666,7 +667,7 @@ SCHEME is nil, include roster metadata without resolving skill identities."
                            (and (not (file-remote-p source))
                                 (niwa-skills-skill-enabled-p skill))))
                        (niwa-session-skills session))))
-         (agents (and (memq scheme '(nil agent history))
+         (agents (and (memq scheme '(nil sessions history))
                       session
                       (niwa-agent-control-list-agents session)))
          (memory-roots (and (memq scheme '(nil memory))
@@ -704,6 +705,9 @@ SCHEME is nil, include roster metadata without resolving skill identities."
           :decode-component #'niwa-resource--decode-component
           :session-addresses
           (when (eq scheme 'sessions) (niwa-workspace-resource-completions session))
+          :agent-base
+          (when-let* (((eq scheme 'sessions)) (id (and session (niwa-session-session-id session))))
+            (concat "sessions://" (niwa-resource-encode-component id) "/agents/"))
           :saved-history-p
           (and (memq scheme '(nil history))
                (niwa-resource--workspace context session) t)
@@ -869,7 +873,7 @@ Physical resolution is intentionally not performed here."
     (let* ((prefix (concat name "://"))
            (tail (substring address (length prefix)))
            (fragment-data nil)
-           (fragment-p (and (eq scheme 'agent)
+           (fragment-p (and (eq scheme 'sessions)
                             (string-match "#" tail))))
       (when fragment-p
         (setq fragment-data
@@ -879,18 +883,27 @@ Physical resolution is intentionally not performed here."
       ;; nothing beyond the directory itself.
       (when (and (> (length tail) 1) (string-suffix-p "/" tail))
         (setq tail (substring tail 0 -1)))
-      (when (and (not (eq scheme 'agent)) (string-match "#" tail))
+      (when (string-match "#" tail)
         (signal 'niwa-resource-error
                 (list "Fragments are not supported by this resource scheme")))
       (let* ((specific
               (pcase scheme
                 ('sessions
                  (let ((parts (niwa-resource--exact-components tail)))
-                   (when (or (cdr parts) (and parts (string-suffix-p "/" address)))
+                   (cond
+                    ((and (equal (cadr parts) "agents") (cddr parts))
+                     (niwa-resource--parse-agent-history-components (cddr parts))
+                     (list :components parts :agent-path (concat "/" (string-join (cddr parts) "/"))
+                           :locator-class (if (equal (car parts) "current") 'session-relative 'workspace-relative)))
+                    (fragment-p
+                     (signal 'niwa-resource-error '("Agent JSON Pointer requires a canonical agent path")))
+                    ((equal (cdr parts) '("agents"))
+                     (list :components parts :dynamic-p t))
+                    ((or (cdr parts) (and parts (string-suffix-p "/" address)))
                      (signal 'niwa-resource-error '("Unknown session resource; Read sessions://")))
-                   (if (or (null parts) (equal parts '("current")))
-                       (list :components parts :dynamic-p t)
-                     (list :components parts :locator-class 'workspace-relative))))
+                    ((or (null parts) (equal parts '("current")))
+                     (list :components parts :dynamic-p t))
+                    (t (list :components parts :locator-class 'workspace-relative)))))
                 ('workspace
                  (let ((parts (niwa-resource--exact-components tail)))
                    (unless (or (null parts) (equal parts '("worktrees")))
@@ -929,9 +942,6 @@ Physical resolution is intentionally not performed here."
                            :locator-class (unless (= (length parts) 1)
                                             'workspace-relative)))
                     (t (niwa-resource--parse-agent-history-components parts)))))
-                ('agent
-                 (niwa-resource--parse-agent-history-components
-                  (niwa-resource--parse-components tail)))
                 ('memory (niwa-resource--parse-memory-tail tail))
                 ('mcp
                  (let ((parts (niwa-resource--exact-components tail t)))
@@ -968,7 +978,8 @@ Physical resolution is intentionally not performed here."
                                          components))
                               "")))
                  (t "")))
-               ((and (memq scheme '(niwa workspace memory)) components (plist-get specific :dynamic-p))
+               ((or (and (eq scheme 'sessions) (equal (cdr components) '("agents")))
+                    (and (memq scheme '(niwa workspace memory)) components (plist-get specific :dynamic-p)))
                 (concat (niwa-resource--canonical-components components) "/"))
                (t (niwa-resource--canonical-components components))))
              (canonical (concat prefix canonical-tail
@@ -981,15 +992,11 @@ Physical resolution is intentionally not performed here."
                    ((plist-get specific :dynamic-p) 'dynamic)
                    ((and (eq scheme 'work) (niwa-resource--shared-work-p components))
                     'exact)
-                   ((memq scheme '(work artifact agent history shared))
+                   ((memq scheme '(work artifact history shared))
                     'session-relative)
                    (t 'exact)))))
-        (when (and (eq scheme 'agent)
-                   fragment-p
-                   (null components))
-          (signal 'niwa-resource-error
-                  (list "Agent JSON Pointer requires a canonical agent path")))
         (list :scheme scheme
+              :agent-path (plist-get specific :agent-path)
               :components components
               :name (plist-get specific :name)
               :source-key (plist-get specific :source-key)
@@ -1293,43 +1300,25 @@ Glob matches names.  Grep cites Read lines but returns links for file hits."
   (when session
     (cdr (assoc path (niwa-session-agent-registry session)))))
 
-(defun niwa-resource--agent-list-result (session &optional history-p)
-  "Return a sorted agent resource listing for SESSION.
-When HISTORY-P is non-nil, include root and retained conversation histories."
+(defun niwa-resource--history-list-result (session)
+  "List SESSION's root and retained conversation histories in path order."
   (let ((entries
          (cl-loop for entry in
                   (plist-get
                    (niwa-resource-completion-metadata
-                    (list :session session) (if history-p 'history 'agent))
+                    (list :session session) 'history)
                    :agents)
                   for item = (plist-get entry :item)
                   for path = (plist-get item :path)
                   for record = (plist-get entry :record)
-                  when (if history-p
-                           (plist-get entry :history-p)
-                         (not (equal path "/root")))
-                  collect
-                  (let* ((address (format "%s://%s"
-                                          (if history-p "history" "agent")
-                                          (substring path 1)))
-                         (activity (or (plist-get item :activity) "idle"))
-                         (ready (or (and history-p (equal path "/root"))
-                                    (and record
-                                         (not (member activity
-                                                      '("running" "starting"
-                                                        "waiting"
-                                                        "permission-blocked"
-                                                        "interaction-blocked")))
-                                         (niwa-agent-control-settled-result
-                                          record)))))
-                    (format "%s\t%s\t%s"
-                            address
-                            (or (plist-get item :role) "default")
-                            (if ready "ready" "not-ready"))))))
+                  when (plist-get entry :history-p)
+                  collect (format "history://%s\t%s\t%s" (substring path 1)
+                                  (or (plist-get item :role) "default")
+                                  (if (or (equal path "/root") (niwa-agent-control-result-ready-p record))
+                                      "ready" "not-ready")))))
     (if entries
         (string-join (sort entries #'string-lessp) "\n")
-      (if history-p "No conversation histories"
-        "No retained agents"))))
+      "No conversation histories")))
 
 (defconst niwa-resource--json-null
   (make-symbol "niwa-resource-json-null")
@@ -1410,23 +1399,22 @@ When NESTED in an array or object, retain JSON string quoting."
             "}"))
    (t (json-serialize (format "%s" value)))))
 
-(defun niwa-resource--agent-read (record parsed)
-  "Return settled RECORD payload or active-turn status for PARSED address."
+(defun niwa-resource--agent-read (record parsed id)
+  "Return settled RECORD payload or active-turn status for PARSED session ID."
   (let ((settled (and record
                       (niwa-agent-control-settled-result record))))
     (cond
      ((and record
            (niwa-agent-control-active-activity-p
             (niwa-agent-record-activity record)))
-      (let ((path (niwa-resource--canonical-components
-                   (plist-get parsed :components)))
+      (let ((path (substring (plist-get parsed :agent-path) 1))
             (history-p (or (buffer-live-p
                             (niwa-agent-record-conversation-buffer record))
                            (niwa-agent-record-conversation-location record))))
         (list :resource-status 'not-ready
               :result
-              (format "NOT READY: agent://%s has an active turn (%s); wait for completion.\n%s"
-                      path (niwa-agent-record-activity record)
+              (format "NOT READY: sessions://%s/agents/%s has an active turn (%s); wait for completion.\n%s"
+                      (niwa-resource-encode-component id) path (niwa-agent-record-activity record)
                       (if history-p
                           (format "Inspect progress with Read(file_path=\"history://%s\")." path)
                         "Conversation history is not yet available.")))))
@@ -1606,13 +1594,10 @@ the union index read, which already tolerates missing roots."
            (niwa-resource--skill-list-result session operation)
          (signal 'niwa-resource-unavailable
                  (list "Internal resource error: skill file reached discovery execution"))))
-      ('agent
-       (if (null components)
-           (niwa-resource--agent-list-result session)
-         (niwa-resource--agent-read
-          (plist-get data :record) parsed)))
       ((or 'workspace 'sessions)
-       (niwa-workspace-resource-execute operation scheme components session))
+       (if (plist-get parsed :agent-path)
+           (niwa-resource--agent-read (plist-get data :record) parsed (car components))
+         (niwa-workspace-resource-execute operation scheme components session)))
       ('notes (niwa-note-resource-execute operation components session))
       ('history
        (cond
@@ -1624,7 +1609,7 @@ the union index read, which already tolerates missing roots."
            (list :history-workspace workspace :history-components components
                  :history-allowed-ids allowed-ids)))
         ((null components)
-         (concat (niwa-resource--agent-list-result session t)
+         (concat (niwa-resource--history-list-result session)
                  (when (niwa-resource--workspace context session)
                    "\nhistory://saved\tSaved workspace conversations (Read, Glob, Grep)")))
         (t
@@ -1855,7 +1840,13 @@ before an authorized handler receives a backing path or virtual record."
       (unless (and session
                    (buffer-live-p (niwa-session-root-buffer session)))
         (setq data (plist-put data :unavailable-p t))))
-     ((memq scheme '(agent history))
+     ((plist-get (plist-get data :parsed) :agent-path)
+      (let ((record (and session (equal (niwa-session-session-id session) (car components))
+                         (niwa-resource--agent-record
+                          (plist-get (plist-get data :parsed) :agent-path) session))))
+        (setq data (plist-put data :record record))
+        (unless record (setq data (plist-put data :unavailable-p t)))))
+     ((eq scheme 'history)
       (when components
         (let ((record
                (and (equal (car components) "root")
@@ -1932,7 +1923,8 @@ errors before any content or handler is reached."
                   (and (memq operation '(glob grep))
                        (or (memq scheme '(work artifact skill memory niwa notes))
                            (and (eq scheme 'mcp) (null (cdr components)))
-                           (and (eq scheme 'sessions) (null components))
+                           (and (eq scheme 'sessions)
+                                (or (null components) (equal (cdr components) '("agents"))))
                            (and (eq scheme 'history)
                                 (or (equal (car components) "saved")
                                     (and (eq operation 'grep)
@@ -1997,7 +1989,7 @@ errors before any content or handler is reached."
           (setq data (niwa-resource--refresh-data data)
                 root (plist-get data :root)
                 physical (plist-get data :physical-path))))
-       ((memq scheme '(agent history))
+       ((eq scheme 'history)
         (setq logical-p t)
         (cond
          ((and (eq scheme 'history) (equal (car components) "saved"))
@@ -2035,12 +2027,15 @@ errors before any content or handler is reached."
                     data (plist-put data :memory-root memory-root))))))
        ((eq scheme 'sessions)
         (setq logical-p t)
-        (when (and session (equal components '("current")))
+        (when (and session (equal (car components) "current"))
           (let* ((id (niwa-session-session-id session))
-                 (address (niwa-resource--logical-address scheme (list id))))
-            (setf (plist-get data :components) (list id)
+                 (address (concat (niwa-resource--logical-address scheme (list id))
+                                  (substring (plist-get data :canonical) (length "sessions://current")))))
+            (setf (plist-get data :components) (cons id (cdr components))
                   (plist-get data :canonical) address
-                  (plist-get data :address) address))))
+                  (plist-get data :address) address)))
+        (when (plist-get parsed :agent-path)
+          (setq data (niwa-resource--refresh-data data))))
        ((memq scheme '(info workspace notes))
         (setq logical-p t))
        ((eq scheme 'mcp)
@@ -2075,6 +2070,10 @@ errors before any content or handler is reached."
         (path (plist-get data :physical-path))
         (unavailable (plist-get data :unavailable-p)))
     (cond
+     ((plist-get (plist-get data :parsed) :agent-path)
+      (cond ((not (and session (equal (niwa-session-session-id session) (car components))))
+             "Agent results are private to the owning session")
+            (unavailable "Agent not found in this session; Read sessions://current/agents/")))
      ((memq scheme '(workspace sessions))
       (unless (and session (niwa-session-workspace session))
         "Workspace discovery requires a session workspace"))
@@ -2085,7 +2084,7 @@ errors before any content or handler is reached."
       (unless root "Shared working files require a workspace"))
      ((and (eq scheme 'history) (equal (car components) "saved"))
       (when unavailable "Saved history requires a workspace"))
-     ((and (memq scheme '(work artifact agent history shared)) (null session))
+     ((and (memq scheme '(work artifact history shared)) (null session))
       (format "%s resources require a session"
               (if (eq scheme 'work) "Session working file"
                 (capitalize (symbol-name scheme)))))
@@ -2110,9 +2109,8 @@ errors before any content or handler is reached."
        (t "Read requires a skill file; use Glob or Grep for package directories")))
      ((and (eq scheme 'history) (equal components '("root")))
       "Root conversation is not open in this session")
-     ((memq scheme '(agent history))
-      (format "Agent not found in this session; Read %s:// to discover available %s"
-              scheme (if (eq scheme 'agent) "agents" "histories")))
+     ((eq scheme 'history)
+      "Agent not found in this session; Read history:// to discover available histories")
      ((and (eq scheme 'memory) (equal (car components) "journal"))
       "Journal resources require a workspace")
      ((eq scheme 'memory)

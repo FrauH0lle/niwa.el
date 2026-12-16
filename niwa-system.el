@@ -566,7 +566,7 @@ present."
     (when session
       (push "- `artifact://` - persisted tool and execution output." lines))
     (when retained
-      (push "- `agent://` - retained agent results for this session." lines))
+      (push "- `sessions://current/agents/` - live activity and this session's retained results." lines))
     (when (plist-get metadata :notes-p)
       (push "- `notes://` - read-only marked-code notes; Read lists them."
             lines))

@@ -2499,8 +2499,9 @@ Markdown rendering adds small view-only affordances:
 - resource addresses, bare, in inline code, or as a Markdown link target, are
   buttons. A click resolves them; a redraw never does. `shared://ID[/PART]`
   opens the whiteboard or document in the local viewer, like `o` in the
-  artifacts cockpit; `agent://root/PATH` and `history://root/PATH` open that
-  agent's transcript; `work://` and `memory://` files open for editing; and
+  artifacts cockpit; `sessions://SID/agents/root/PATH` previews the owner's
+  result or status; `history://root/PATH` opens that agent's transcript;
+  `work://` and `memory://` files open for editing; and
   `artifact://` and `skill://` files open read-only. `niwa://` discovery,
   `niwa://docs/` directories, packaged Markdown and `info://` listings and
   nodes open in a read-only preview

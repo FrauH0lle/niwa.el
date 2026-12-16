@@ -80,7 +80,7 @@
   :doc "rejects invalid UTF-8 bytes in names and JSON pointer fragments"
   (dolist (bytes '("%FF" "%80" "%C0%AF" "%C3" "%ED%A0%80"
                    "%F4%90%80%80"))
-    (dolist (prefix '("work://" "mcp://server/" "agent://root/review#/"))
+    (dolist (prefix '("work://" "mcp://server/" "sessions://here/agents/root/review#/"))
       (should-error (niwa-resource-parse-address (concat prefix bytes))
                     :type 'niwa-resource-error)))
   :doc "rejects unknown scheme URLs instead of treating them as paths"
@@ -128,7 +128,7 @@
   ,test
   (test)
   :doc "recognizes supported schemes and ordinary native paths"
-  (dolist (scheme '(work artifact skill agent history memory mcp niwa))
+  (dolist (scheme '(work artifact skill sessions history memory mcp niwa))
     (should (niwa-resource-supported-scheme-p scheme)))
   (should-not (niwa-resource-address-p "ordinary/path:with-colon"))
   (should (niwa-resource-address-p "artifact://result.txt")))
@@ -148,15 +148,15 @@
     (should (equal "memory://local-niwa/"
                    (plist-get (niwa-resource-parse-address "memory://local-niwa") :canonical)))
     (should
-     (equal "agent://root/reviewer#/findings/0/path"
+     (equal "sessions://here/agents/root/reviewer#/findings/0/path"
             (plist-get
              (niwa-resource-parse-address
-              "agent://root/reviewer#/findings/0/path")
+              "sessions://here/agents/root/reviewer#/findings/0/path")
              :canonical)))
     (should (equal '("findings" "0" "path")
                    (plist-get
                     (niwa-resource-parse-address
-                     "agent://root/reviewer#/findings/0/path")
+                     "sessions://here/agents/root/reviewer#/findings/0/path")
                     :pointer)))
     (dolist (address
              (list "memory://root"
@@ -164,27 +164,27 @@
                    "memory://local-niwa/topic.md?query"
                    "memory://local-niwa/%2E%2E/personal.md"
                    "memory://root/topic.md"
-                   "agent://reviewer"
-                   "agent://root"
+                   "sessions://here/agents/reviewer"
+                   "sessions://here/agents/root"
                    "history://reviewer"
                    "history://root#"
                    "history://root/../other"
-                   "agent://root/Reviewer"
+                   "sessions://here/agents/root/Reviewer"
                    "history://root/reviewer.name"
                    "skill://name@ABC"
                    (concat "skill://name@" (upcase digest))
                    "mcp://server/uri/extra"
-                   "agent://root/reviewer?query=1"
+                   "sessions://here/agents/root/reviewer?query=1"
                    "work://notes?query=1"
-                   "agent://root/reviewer#not-a-pointer"
-                   "agent://root/reviewer#/%7E0"
-                   "agent://root/reviewer#/bad~2escape"))
+                   "sessions://here/agents/root/reviewer#not-a-pointer"
+                   "sessions://here/agents/root/reviewer#/%7E0"
+                   "sessions://here/agents/root/reviewer#/bad~2escape"))
       (should-error (niwa-resource-parse-address address)))
     (dolist (fragment '("" "/" "/a~1b/~0/%C3%A4%25"))
-      (let* ((address (concat "agent://root/reviewer#" fragment))
+      (let* ((address (concat "sessions://here/agents/root/reviewer#" fragment))
              (parsed (niwa-resource-parse-address address)))
         (should (equal address (plist-get parsed :canonical)))
-        (should (= (length "root/reviewer") (plist-get parsed :fragment-p))))))
+        (should (= (length "here/agents/root/reviewer") (plist-get parsed :fragment-p))))))
   :doc "accepts the root history as a session-relative read-only address"
   (let ((parsed (niwa-resource-parse-address "history://root")))
     (should (equal '("root") (plist-get parsed :components)))
@@ -201,8 +201,8 @@
     (should (equal "mcp://server/a%2Fb%3Fx"
                    (plist-get parsed :canonical))))
   :doc "keeps empty agent JSON pointer distinct from no fragment"
-  (let ((without (niwa-resource-parse-address "agent://root/reviewer"))
-        (empty (niwa-resource-parse-address "agent://root/reviewer#")))
+  (let ((without (niwa-resource-parse-address "sessions://here/agents/root/reviewer"))
+        (empty (niwa-resource-parse-address "sessions://here/agents/root/reviewer#")))
     (should-not (plist-get without :fragment-p))
     (should (plist-get empty :fragment-p))
     (should (equal "" (plist-get empty :fragment)))
@@ -225,7 +225,7 @@
                    :workspace workspace))
          (resource-root-function
           (symbol-function 'niwa-resource--root)))
-    (dolist (scheme '(work artifact skill agent history memory mcp niwa))
+    (dolist (scheme '(work artifact skill sessions history memory mcp niwa))
       (cl-letf (((symbol-function 'niwa-resource--root)
                  (lambda (root-scheme owner)
                    (unless (eq root-scheme scheme)
@@ -236,7 +236,7 @@
                    (error "Skill discovery ran during completion")))
                 ((symbol-function 'niwa-agent-control-list-agents)
                  (lambda (&rest _)
-                   (unless (memq scheme '(agent history))
+                   (unless (memq scheme '(sessions history))
                      (error "Unrelated agent provider ran"))))
                 ((symbol-function 'niwa-resource--memory-roots)
                  (lambda (&rest _)
@@ -354,7 +354,7 @@
           (should (equal (file-name-concat local "notes.md")
                          (niwa-resource-visit-path "work://notes.md" (list :session session))))
           (should-not (niwa-resource-visit-path "work://" (list :session session)))
-          (should-not (niwa-resource-visit-path "agent://" (list :session session)))
+          (should-not (niwa-resource-visit-path "sessions://here/agents/" (list :session session)))
           (should (= before (hash-table-count niwa-resource--attempt-table))))
       (delete-directory save-path t))))
 
@@ -924,22 +924,22 @@
          (record (niwa-agent-record--create
                   :path "/root/reviewer" :role "reviewer" :activity 'idle
                   :settled-result payload :settled-outcome 'completed))
-         (session (niwa-session--create)))
+         (session (niwa-session--create :session-id "here")))
     (niwa-session--set-agent-registry
      session (list (cons "/root/reviewer" record)))
     (let* ((exact
             (niwa-resource-execute
              (niwa-resource-prepare
-              'read "agent://root/reviewer" (list :session session))))
+              'read "sessions://here/agents/root/reviewer" (list :session session))))
            (selected
             (niwa-resource-execute
              (niwa-resource-prepare
-              'read "agent://root/reviewer#/findings/0/path"
+              'read "sessions://here/agents/root/reviewer#/findings/0/path"
               (list :session session))))
            (null-value
             (niwa-resource-execute
              (niwa-resource-prepare
-              'read "agent://root/reviewer#/findings/0/ok"
+              'read "sessions://here/agents/root/reviewer#/findings/0/ok"
               (list :session session)))))
       (should (equal payload (plist-get exact :result)))
       (should (equal "a/b" (plist-get selected :result)))
@@ -947,13 +947,13 @@
     (should-error
      (niwa-resource-execute
       (niwa-resource-prepare
-       'read "agent://root/reviewer#/findings/1/path"
+       'read "sessions://here/agents/root/reviewer#/findings/1/path"
        (list :session session)))))
   :doc "renders structured JSON selections without losing keys or string quoting"
   (let* ((record (niwa-agent-record--create
                   :path "/root/reviewer" :role "reviewer" :activity 'idle
                   :settled-outcome 'completed))
-         (session (niwa-session--create)))
+         (session (niwa-session--create :session-id "here")))
     (niwa-session--set-agent-registry
      session (list (cons "/root/reviewer" record)))
     (dolist (entry '(("{\"z\":2,\"a\":\"hello\"}" "" "{\"a\":\"hello\",\"z\":2}")
@@ -971,7 +971,7 @@
                        (plist-get
                         (niwa-resource-execute
                          (niwa-resource-prepare
-                          'read (concat "agent://root/reviewer#" (nth 1 entry))
+                          'read (concat "sessions://here/agents/root/reviewer#" (nth 1 entry))
                           (list :session session)))
                         :result))))))
   :doc "keeps selected scalars readable and null distinct from missing"
@@ -979,7 +979,7 @@
                   :path "/root/reviewer" :role "reviewer" :activity 'idle
                   :settled-result "[\"hello\\nworld\",\"\",null,false,true,0,3.5,{},[]]"
                   :settled-outcome 'completed))
-         (session (niwa-session--create)))
+         (session (niwa-session--create :session-id "here")))
     (niwa-session--set-agent-registry
      session (list (cons "/root/reviewer" record)))
     (cl-loop for expected in '("hello\nworld" "" "null" "false" "true" "0" "3.5" "{}" "[]")
@@ -988,34 +988,35 @@
                             (plist-get
                              (niwa-resource-execute
                               (niwa-resource-prepare
-                               'read (format "agent://root/reviewer#/%d" index)
+                               'read (format "sessions://here/agents/root/reviewer#/%d" index)
                                (list :session session)))
                              :result))))
     (should-error
      (niwa-resource-execute
       (niwa-resource-prepare
-       'read "agent://root/reviewer#/9" (list :session session)))
+       'read "sessions://here/agents/root/reviewer#/9" (list :session session)))
      :type 'niwa-resource-unavailable))
   :doc "lists retained agent paths with readiness"
   (let* ((record (niwa-agent-record--create
                   :path "/root/reviewer" :role "reviewer" :activity 'idle
                   :settled-result "done" :settled-outcome 'completed))
-         (session (niwa-session--create)))
+         (session (niwa-session--create :session-id "here" :working-directory default-directory
+                                        :workspace (niwa-workspace--create :root default-directory))))
     (niwa-session--set-agent-registry
      session (list (cons "/root/reviewer" record)))
     (let ((result
            (niwa-resource-execute
             (niwa-resource-prepare
-             'read "agent://" (list :session session)))))
-      (should (string-match-p "agent://root/reviewer"
+             'read "sessions://here/agents/" (list :session session)))))
+      (should (string-match-p "sessions://here/agents/root/reviewer"
                               (plist-get result :result)))
-      (should-not (string-match-p "\\`agent://root\t"
+      (should-not (string-match-p "\\`sessions://here/agents/root\t"
                                   (plist-get result :result)))
       (should (string-match-p "ready" (plist-get result :result)))))
   :doc "refreshes an unavailable agent when its record appears before execution"
-  (let* ((session (niwa-session--create))
+  (let* ((session (niwa-session--create :session-id "here"))
          (attempt (niwa-resource-prepare
-                   'read "agent://root/reviewer" (list :session session)))
+                   'read "sessions://here/agents/root/reviewer" (list :session session)))
          (record (niwa-agent-record--create
                   :path "/root/reviewer" :role "reviewer" :activity 'idle
                   :settled-result "now available" :settled-outcome 'completed)))
@@ -1034,13 +1035,13 @@
                     :path "/root/reviewer" :role "reviewer" :activity 'running
                     :conversation-buffer (current-buffer)
                     :settled-result "stale secret result" :settled-outcome 'completed))
-           (session (niwa-session--create)))
+           (session (niwa-session--create :session-id "here")))
       (setq-local niwa--session session)
       (niwa-session--set-agent-registry session (list (cons "/root/reviewer" record)))
       (niwa-tool-fs--register)
       (dolist (activity '(starting running waiting permission-blocked interaction-blocked))
         (setf (niwa-agent-record-activity record) activity)
-        (dolist (address '("agent://root/reviewer" "agent://root/reviewer#/findings/0/path"))
+        (dolist (address '("sessions://here/agents/root/reviewer" "sessions://here/agents/root/reviewer#/findings/0/path"))
           (let (result)
             (niwa-pipeline-run-tool
              (niwa-tool-get "Read") (lambda (value) (setq result value))
@@ -1057,7 +1058,7 @@
   (with-temp-buffer
     (org-mode)
     (let* ((record (niwa-agent-record--create :path "/root/reviewer" :activity 'starting))
-           (session (niwa-session--create)))
+           (session (niwa-session--create :session-id "here")))
       (setq-local niwa--session session)
       (niwa-session--set-agent-registry session (list (cons "/root/reviewer" record)))
       (niwa-tool-fs--register)
@@ -1065,7 +1066,7 @@
                     (let (result)
                       (niwa-pipeline-run-tool
                        (niwa-tool-get "Read") (lambda (value) (setq result value))
-                       (append (list :file_path "agent://root/reviewer") options))
+                       (append (list :file_path "sessions://here/agents/root/reviewer") options))
                       result)))
         (let ((status (read-agent nil)))
           (should (string-search "NOT READY" status))
@@ -1085,7 +1086,7 @@
         ;; the status captured when the permission attempt was prepared.
         (setf (niwa-agent-record-activity record) 'running)
         (let ((attempt (niwa-resource-prepare
-                        'read "agent://root/reviewer#/answer" (list :session session))))
+                        'read "sessions://here/agents/root/reviewer#/answer" (list :session session))))
           (setf (niwa-agent-record-activity record) 'idle
                 (niwa-agent-record-settled-result record) "{\"answer\":\"settled now\"}")
           (should (equal "settled now" (plist-get (niwa-resource-execute attempt) :result))))

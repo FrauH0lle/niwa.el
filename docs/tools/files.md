@@ -23,7 +23,8 @@ are not filesystem paths.
 | `artifact://` | Yes | Yes | Yes | Persisted tool/execution output |
 | `skill://` | Yes | Names | Catalog | Enabled skill descriptions |
 | Selected `skill://` package | Yes | Yes | Yes | Discovered skill package |
-| `agent://` | Yes | No | No | Latest settled retained-agent results or active-turn status |
+| `sessions://SID/agents/` | Yes | Paths | Activity | Live `/root` tree, including visible peers |
+| `sessions://SID/agents/root/PATH` | Owner only | No | No | Latest settled result or active-turn status |
 | Bare `history://` | Yes | No | No | Conversation discovery |
 | `history://root[/PATH]` | Yes | No | Yes | Root and retained-agent conversations, including unsaved content |
 | `history://saved[/SESSION[/SEGMENT]]` | Yes | Yes | Yes | Filtered saved workspace conversations, including archives |
@@ -45,7 +46,7 @@ Read a bare family address to list current entries. For memory, follow a
 source `memory://ROOT-KEY/` or the returned topic address
 `memory://ROOT-KEY/RELATIVE-PATH`; root keys may be readable names or hashes.
 `history://root` reads the main conversation; it does not imply a corresponding
-`agent://root` result. Availability is checked at use time, and missing sources
+`sessions://SID/agents/root` result. Availability is checked at use time, and missing sources
 fail rather than being silently replaced.
 
 Use `history://saved` to search across saved workspace sessions. Read or Glob
@@ -121,7 +122,7 @@ still applies. Wait for completion before treating the agent's work as settled.
 Missing agents and idle records without a valid settled result remain errors.
 
 If the complete settled payload is JSON, append a URI-fragment JSON Pointer:
-`agent://root/reviewer#/findings/0/path`. The fragment is URI-decoded once,
+`sessions://current/agents/root/reviewer#/findings/0/path`. The fragment is URI-decoded once,
 then uses RFC 6901 escapes (`~1` for slash, `~0` for tilde). No fragment returns
 ordinary result text; an empty fragment selects the complete parsed JSON value.
 Missing pointers differ from JSON null. Fenced Markdown is not a JSON payload.

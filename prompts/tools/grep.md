@@ -9,8 +9,9 @@ Use Glob for filenames and Read for a known contiguous range.
   `shared://` text views, `notes://` or a returned note address, and `niwa://docs/` or its descendants.
   Search exact Info nodes at `info://MANUAL/NODE` without file filters.
   Search visible lists at `sessions://` or `workspace://worktrees/`.
+  Search live activity at `sessions://SID/agents/`, not result payloads.
   At `skill://`, `mcp://` or a selected MCP server, search catalog rows, not bodies;
-  omit file filters. Bare `history://` and agent addresses do not support Grep.
+  omit file filters. Bare `history://` and agent results do not support Grep.
 - Patterns use ripgrep syntax. For literal parentheses or braces, character
   classes such as `[(]` and `[{]` avoid escaping ambiguity. `multiline=true`
   permits matches across lines; ordinary patterns match within one line.

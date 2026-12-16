@@ -101,7 +101,8 @@
         (if (equal name "Glob")
             (progn
               (should (string-search "match whole names" prompt))
-              (should (string-search "Live history and agent addresses do not support Glob" prompt)))
+              (should (string-search "sessions://SID/agents/" prompt))
+              (should (string-search "Live history and agent results do not support Glob" prompt)))
           (should (string-search "search catalog rows, not bodies" prompt))
           (should (string-search "`history://root`" prompt))
           (should (string-search "`shared://`" prompt))

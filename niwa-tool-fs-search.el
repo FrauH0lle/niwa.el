@@ -50,9 +50,13 @@
   "Search validated virtual documents from DESCRIPTOR with OPERATION.
 Reuse ordinary search options in ARGS and send the normal result to CALLBACK.
 Only the authorized document snapshots enter the helper's read scope.  Like
-remote media conversion, this processes an already transferred copy locally."
+remote media conversion, this processes an already transferred copy locally.
+An optional `:resource-search-visible-p' closure rechecks the original
+caller's access before delivery.  A failed check withholds the snapshot."
   (let* ((documents (plist-get descriptor :resource-search-documents))
          (address (plist-get descriptor :address))
+         (visible (plist-get descriptor :resource-search-visible-p))
+         settled cancel
          (directory (make-temp-file "niwa-resource-search-" t))
          (cleanup (lambda () (ignore-errors (delete-directory directory t)))))
     (condition-case err
@@ -82,10 +86,26 @@ remote media conversion, this processes an already transferred copy locally."
           (plist-put native :resource-search-maps (plist-get descriptor :resource-search-maps))
           (when-let* ((warning (plist-get descriptor :resource-search-warning)))
             (plist-put native :resource-search-warning (concat warning "\n")))
-          (funcall operation
-                   (lambda (result)
-                     (unwind-protect (funcall callback result) (funcall cleanup)))
-                   native))
+          (setq cancel
+                (funcall operation
+                         (lambda (result)
+                           (unwind-protect
+                               (progn
+                                 (when (and visible (not settled) (not (ignore-errors (funcall visible))))
+                                   (setq result (list :status 'error
+                                                      :result (format "Error: Cannot verify access to %s; retry discovery"
+                                                                      address))))
+                                 (unless settled
+                                   (setq settled t)
+                                   (funcall callback result)))
+                             (funcall cleanup)))
+                         native))
+          (if (not (and visible (functionp cancel))) cancel
+            (lambda ()
+              (unless settled
+                (setq settled t)
+                ;; Settlement or owner teardown releases the helper's input.
+                (funcall cancel)))))
       (error
        (funcall cleanup)
        (error "Could not search resource %s: %s" address

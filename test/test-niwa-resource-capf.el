@@ -38,6 +38,7 @@
   "Return a throwaway session rooted at SAVE-PATH."
   (niwa-session--create
    :name "resource-capf"
+   :session-id "here"
    :save-path save-path
    :agent-registry nil
    :skills nil))
@@ -52,7 +53,7 @@
     (let ((niwa--session nil))
       (let ((result (niwa-resource-capf)))
         (should (equal
-                 '("agent://" "artifact://" "history://" "info://"
+                 '("artifact://" "history://" "info://"
                    "mcp://" "memory://" "niwa://" "notes://" "sessions://"
                    "shared://" "skill://" "work://" "workspace://")
                  (sort (niwa-resource-capf-test--candidates result)
@@ -276,12 +277,12 @@
           (list (cons "/root/reviewer" record)))
     (with-temp-buffer
       (setq niwa--session session)
-      (insert "agent://")
+      (insert "sessions://here/agents/")
       (let ((candidates
              (niwa-resource-capf-test--candidates
               (niwa-resource-capf))))
-        (should-not (member "agent://root" candidates))
-        (should (member "agent://root/reviewer" candidates))))
+        (should-not (member "sessions://here/agents/root" candidates))
+        (should (member "sessions://here/agents/root/reviewer" candidates))))
     (with-temp-buffer
       (setq niwa--session session)
       (insert "history://")
@@ -312,8 +313,8 @@
                            (niwa-resource-capf-test--candidates
                             (niwa-resource-capf)))))
           (erase-buffer)
-          (insert "agent://")
-          (should-not (member "agent://root"
+          (insert "sessions://here/agents/")
+          (should-not (member "sessions://here/agents/root"
                               (niwa-resource-capf-test--candidates
                                (niwa-resource-capf)))))))
     (with-temp-buffer

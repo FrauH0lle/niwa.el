@@ -126,10 +126,10 @@
               (should-not (string-search root (error-message-string failure))))))
       (delete-directory root t)))
   :doc "missing owners and selected agent records are not described as empty storage"
-  (let ((session (niwa-session--create)))
+  (let ((session (niwa-session--create :session-id "here")))
     (dolist (entry '(("work://shared" "workspace")
                      ("history://root" "conversation")
-                     ("agent://root/missing" "Agent not found")
+                     ("sessions://here/agents/root/missing" "Agent not found")
                      ("memory://global-agents/missing.md" "Memory root")))
       (let ((niwa-memory-dirs nil))
         (let ((failure (should-error
@@ -181,11 +181,11 @@
       (delete-directory root t)))
   :doc "JSON and readiness failures always identify the requested agent address"
   (let* ((record (niwa-agent-record--create :path "/root/reviewer" :role "reviewer" :activity 'idle))
-         (session (niwa-session--create)))
+         (session (niwa-session--create :session-id "here")))
     (niwa-session--set-agent-registry session (list (cons "/root/reviewer" record)))
-    (dolist (entry '((nil "agent://root/reviewer" "no settled result")
-                     ("plain text" "agent://root/reviewer#/item" "not valid JSON")
-                     ("{}" "agent://root/reviewer#/item" "component is missing")))
+    (dolist (entry '((nil "sessions://here/agents/root/reviewer" "no settled result")
+                     ("plain text" "sessions://here/agents/root/reviewer#/item" "not valid JSON")
+                     ("{}" "sessions://here/agents/root/reviewer#/item" "component is missing")))
       (setf (niwa-agent-record-settled-result record) (car entry)
             (niwa-agent-record-settled-outcome record) (and (car entry) 'completed))
       (let ((failure (should-error
@@ -196,7 +196,7 @@
   :doc "pipeline delivers one error prefix with a specific owner failure and no nested label"
   (let* ((root (make-temp-file "niwa-resource-diagnostics-" t))
          (workspace (niwa-workspace--create :root root))
-         (session (niwa-session--create :workspace workspace)))
+         (session (niwa-session--create :session-id "here" :workspace workspace)))
     (unwind-protect
         (with-temp-buffer
           (setq-local niwa--session session niwa--workspace workspace
@@ -204,15 +204,15 @@
           (let (result)
             (niwa-pipeline--step-handler
              (list :tool (niwa-tool--create :name "Read" :handler #'niwa-tool-fs-read :async-p t)
-                   :args '(:file_path "agent://root/missing")
+                   :args '(:file_path "sessions://here/agents/root/missing")
                    :resource-attempts
-                   (list (cons "agent://root/missing"
+                   (list (cons "sessions://here/agents/root/missing"
                                (niwa-resource-prepare
-                                'read "agent://root/missing" (list :session session)))))
+                                'read "sessions://here/agents/root/missing" (list :session session)))))
              (lambda (context) (setq result (plist-get context :result)))
              (lambda (&rest failure) (ert-fail failure)))
             (should (string-prefix-p "Error: Agent not found" result))
-            (should (string-search "agent://root/missing" result))
+            (should (string-search "sessions://here/agents/root/missing" result))
             (should-not (string-search "Resource unavailable:" result))))
       (delete-directory root t))))
 
