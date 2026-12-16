@@ -31,7 +31,8 @@ def item(number, name='Read', **args):
 
 
 def call(*args, **kwargs):
-    return sse(item(*args, **kwargs))
+    name, body = item(*args, **kwargs)
+    return sse((name, dict(body, output_index=0)))
 
 
 class Offline(unittest.TestCase):
@@ -99,7 +100,13 @@ class Offline(unittest.TestCase):
         self.assertEqual(report['sends'][0]['usage']['input_tokens'], 12)
         path, = self.directory.iterdir()
         self.assertFalse(path.stat().st_mode & 0o077)
-        self.assertEqual(json.loads(path.read_text().splitlines()[-1])['result'], report['result'])
+        records = [json.loads(line) for line in path.read_text().splitlines()]
+        harness = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=Path(__file__).parent,
+                                          text=True).strip()
+        self.assertEqual(records[0]['harness_commit'], harness)
+        self.assertEqual(records[0]['revision'], baseline.BASE)
+        self.assertEqual(report['harness_commit'], harness)
+        self.assertEqual(records[-1]['result'], report['result'])
         with self.assertRaises(FileExistsError):
             self.trial()
         self.assertEqual(len(self.calls), 1)
@@ -115,10 +122,13 @@ class Offline(unittest.TestCase):
 -    return len(items) + 1
 +    return len(items)
 *** End Patch'''
-        self.responses = iter([sse(item(0), item(1, file_path='.niwa/skills/implement/SKILL.md')),
+        frames = sse(item(0), item(1, file_path='.niwa/skills/implement/SKILL.md')).split(b'\n\n')
+        frames[0], frames[1] = frames[1], frames[0]
+        self.responses = iter([b'\n\n'.join(frames),
                                call(2, 'ApplyPatch', patch=patch),
                                sse(('output_text.delta', dict(delta='cedar')))])
         report = self.trial('guidance')
+        self.assertEqual([c['call_id'] for c in report['sends'][0]['calls']], ['call_0', 'call_1'])
         outputs = [i['output'] for i in self.calls[1]['input'] if i.get('type') == 'function_call_output']
         self.assertEqual(len(outputs), 2)
         self.assertIn('cedar', str(outputs))
@@ -128,6 +138,32 @@ class Offline(unittest.TestCase):
         self.assertEqual(replay['before']['exit'], 1)
         self.assertEqual(replay['after']['exit'], 0)
         self.assertEqual(replay['counts']['output'].strip(), '0 2')
+
+    def test_ambiguous_or_inconsistent_calls_stop_before_continuation(self):
+        duplicate = sse(item(0), item(1)).replace(b'"output_index": 1', b'"output_index": 0')
+        for task, stream in [('direct', duplicate),
+                             ('roles', call(0).replace(b'call_0', b'call_1', 1)),
+                             ('quota', call(0).replace(b'Read', b'Other', 1)),
+                             ('specialist', call(0).replace(b'count.py', b'other.py', 1))]:
+            with self.subTest(task=task):
+                self.calls.clear()
+                self.responses = iter([stream, sse()])
+                with self.assertRaisesRegex(ValueError, 'Inconsistent'):
+                    self.trial(task)
+                self.assertEqual(len(self.calls), 1)
+
+    def test_reasoning_is_replayed_but_not_retained(self):
+        marker = 'opaque-replay-only'
+        reasoning = dict(type='reasoning', encrypted_content=marker, summary=[])
+        self.responses = iter([sse(('output_item.done', dict(output_index=0, item=reasoning)),
+                                   item(1)), call(2), sse(('output_text.delta', dict(delta='42')))])
+        report = self.trial()
+        self.assertEqual(len(self.calls), 3)
+        for wire in self.calls[1:]:
+            self.assertIn(reasoning, wire['input'])
+        path, = self.directory.iterdir()
+        self.assertFalse(marker.encode() in path.read_bytes(), 'ledger retains encrypted reasoning')
+        self.assertFalse(marker in json.dumps(report), 'report retains encrypted reasoning')
 
     def test_six_is_a_pre_send_cap(self):
         self.responses = iter([call(i) for i in range(6)])

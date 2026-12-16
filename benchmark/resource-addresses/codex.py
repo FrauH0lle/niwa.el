@@ -70,10 +70,14 @@ def _provider(temp, wire, session):
         return data
 
 
+def _call(item):
+    return {k: item[k] for k in ('call_id', 'name', 'arguments')}
+
+
 def _response(raw):
     # Keep actual tool calls, text and usage, not provider headers or opaque
     # response metadata. Never return transport failures to a retry controller.
-    calls, text, completed = [], [], None
+    items, text, completed = {}, [], None
     lines = iter(raw.splitlines())
     for line in lines:
         if not line or line.startswith(b':'):
@@ -84,23 +88,31 @@ def _response(raw):
                                                       b'event: response.incomplete')):
             raise ValueError('Invalid provider stream')
         event = json.loads(data[5:])
-        if line == b'event: response.output_item.done' and event['item']['type'] == 'function_call':
-            calls.append({k: event['item'][k] for k in ('call_id', 'name', 'arguments')})
+        if line == b'event: response.output_item.done':
+            index = event.get('output_index')
+            if type(index) is not int or index < 0 or index in items:
+                raise ValueError('Inconsistent output index')
+            items[index] = event['item']
         elif line == b'event: response.output_text.delta':
             text.append(event['delta'])
         elif line == b'event: response.completed':
             completed = event['response']
     if not completed or completed.get('status') != 'completed' or completed.get('error'):
         raise ValueError('Incomplete provider stream')
-    final = [p['text'] for item in completed.get('output', []) if item['type'] == 'message'
+    # gptel replays calls in output order, not stream arrival order.
+    output = completed.get('output', [])
+    calls = {i: _call(item) for i, item in enumerate(output) if item['type'] == 'function_call'}
+    if calls != {i: _call(item) for i, item in items.items() if item['type'] == 'function_call'}:
+        raise ValueError('Inconsistent provider calls')
+    final = [p['text'] for item in output if item['type'] == 'message'
              for p in item['content'] if p['type'] == 'output_text']
     if final and ''.join(final) != ''.join(text):
         raise ValueError('Inconsistent provider stream')
-    return dict(calls=calls, text=''.join(text), usage=completed.get('usage'),
+    return dict(calls=list(calls.values()), text=''.join(text), usage=completed.get('usage'),
                 resolved_model=completed.get('model'))
 
 
-def _check(packet, sends, row):
+def _check(packet, last, row):
     wire = packet['wire']
     if (set(packet) != {'wire', 'eval', 'backend'} or packet['backend'] != 'gptel-openai-oauth'
             or set(wire) != {'model', 'input', 'store', 'stream', 'reasoning', 'tools',
@@ -125,12 +137,10 @@ def _check(packet, sends, row):
         if not isinstance(content, str) and not (isinstance(content, list) and all(
                 part['type'] in ('input_text', 'output_text') for part in content)):
             raise ValueError('Only text fixtures are approved')
-    if sends:
-        last = sends[-1]
+    if last:
         previous = last['wire']['input']
         added = wire['input'][len(previous):]
-        calls = [{k: i[k] for k in ('call_id', 'name', 'arguments')} for i in added
-                 if i.get('type') == 'function_call']
+        calls = [_call(i) for i in added if i.get('type') == 'function_call']
         outputs = [i['call_id'] for i in added if i.get('type') == 'function_call_output']
         if (not outputs or calls != last['calls'] or wire['input'][:len(previous)] != previous
                 or sorted(outputs) != sorted(c['call_id'] for c in calls)
@@ -208,6 +218,8 @@ def run(task, variant, revision, *, authorize, fake=None):
             or authorize != f'gptel:{variant}:{task}:{revision}'):
         raise ValueError('Refusing unmatched or unauthorized trial')
     directory = _ledger() if fake is None else fake.directory
+    harness = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=baseline.ROOT,
+                                      text=True).strip()
     path = directory / f'gptel-{variant}-{task}'
     # Even an empty reservation consumes this cell, across candidate revisions.
     with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'w') as log:
@@ -222,15 +234,17 @@ def run(task, variant, revision, *, authorize, fake=None):
             log.flush()
             os.fsync(log.fileno())
 
-        record(task=task, variant=variant, revision=revision, simulated=fake is not None)
+        record(task=task, variant=variant, revision=revision, harness_commit=harness,
+               simulated=fake is not None)
         with tempfile.TemporaryDirectory() as tmp, _deadline(15 if task == 'unattended' else 120):
             temp = Path(tmp)
             packages, report = baseline.snapshot(temp, revision)
             row = next(r for r in baseline.score([]) if r['engine'] == 'gptel' and r['task'] == task)
             report.update(task=task, engine='gptel', variant=variant, simulated=fake is not None,
-                          emacs='31.1', context=row['context'], preset=row['preset'])
+                          harness_commit=harness, emacs='31.1', context=row['context'], preset=row['preset'])
             record(**report)
             report['sends'] = []
+            last = None
             session = str(uuid.uuid4())
             script = b'\n'.join((HERE / name).read_bytes() for name in
                                 ('inputs.el', 'scenarios.el', 'codex.el'))
@@ -258,14 +272,18 @@ def run(task, variant, revision, *, authorize, fake=None):
                             return report | packet
                         if len(report['sends']) >= 6:
                             raise ValueError('Provider cap reached')
-                        _check(packet, report['sends'], row)
-                        record(request=packet)
+                        _check(packet, last, row)
                         wire = packet['wire']
+                        # Keep encrypted reasoning only for native replay and prefix validation.
+                        inputs = [dict(type='reasoning') if i.get('type') == 'reasoning' else i
+                                  for i in wire['input']]
+                        evidence = dict(packet, wire=dict(wire, input=inputs))
+                        record(request=evidence)
                         raw = _provider(temp, wire, session) if fake is None else fake.send(wire, session)
                         response = _response(raw)
-                        packet.update(response)
+                        last = dict(wire=wire, calls=response['calls'])
                         record(response=response)
-                        report['sends'].append(packet)
+                        report['sends'].append(evidence | response)
                         child.stdin.write(base64.b64encode(raw) + b'\n')
                 except Exception as error:
                     record(failure=type(error).__name__, latency_ms=int((time.monotonic() - start) * 1000))

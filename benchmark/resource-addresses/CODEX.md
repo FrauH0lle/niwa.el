@@ -18,8 +18,9 @@ string `gptel:<variant>:<task>:<full-commit>` checks for a mix-up; it is not
 permission. Use one primary checkout and its linked worktrees. Never delete,
 replace or retry a reservation, even if empty or stopped before dispatch.
 The private `.scratch/resource-addresses/trials/gptel-<variant>-<task>` file
-in the primary checkout is both reservation and JSON-lines evidence. Preserve
-the harness commit separately. Do not publish raw records.
+in the primary checkout is both reservation and JSON-lines evidence. Run from
+a clean checkout: `harness_commit` records its HEAD separately from the runtime
+`revision`. Do not publish raw records.
 
 ```text
 Networkless worker       Host driver                Provider-only batch Emacs
@@ -32,7 +33,9 @@ no user init, Niwa, model tools, login, refresh, redirect or retry. It uses
 the pinned subscription backend's stock header plus one new random session
 UUID per trial, matching the configured wrapper's structure. No credential,
 user identifier or provider header crosses into the worker or evidence.
-The driver buffers each response before native stream parsing. Latency
+The driver buffers each response and matches calls by output index against
+the completed output before native parsing. It retains only the type of each
+reasoning item in request evidence, not its encrypted replay data. Latency
 includes isolated startup and transport overhead, not guidance replay.
 
 The sandbox limits authority, not the truth of worker observations. Eval
