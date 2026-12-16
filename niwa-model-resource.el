@@ -13,8 +13,7 @@
 
 (declare-function niwa-auth-observation "niwa-auth" (backend))
 (declare-function niwa-readiness-observation "niwa-readiness" (session backend model))
-(declare-function niwa-tools-resource-entries "niwa-tools" (context &optional selected))
-(declare-function niwa-tools--owner-buffer "niwa-tools" (owner))
+(declare-function niwa-tools-resource-scope "niwa-tools" (context))
 (declare-function niwa-coordination-delegate-denial "niwa-coordination" (session))
 (declare-function niwa-launch-allowed-providers "niwa-launch-policy" ())
 (defvar niwa-launch-menu)
@@ -32,9 +31,8 @@
               (context (plist-get data :context))
               (owner (or (plist-get context :invocation) session))
               ((require 'niwa-tools))
-              (buffer (or (plist-get context :buffer) (niwa-tools--owner-buffer owner)))
-              ((buffer-live-p buffer)))
-    (let ((tools (mapcar #'car (niwa-tools-resource-entries context))))
+              (scope (niwa-tools-resource-scope context)))
+    (let ((tools (cdr scope)))
       (list tools
             (when (and (eq owner session) (member "Delegate" tools)
                        (not (niwa-coordination-delegate-denial session)))

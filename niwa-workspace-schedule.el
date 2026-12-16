@@ -87,6 +87,10 @@ unchanged; Delegate launches use `niwa-launch-default-preset' instead."
   :type '(choice (const :tag "niwa-implement" nil) symbol)
   :group 'niwa)
 
+(defun niwa-workspace-schedule-default-preset ()
+  "Return the base preset for new workspace jobs without a selection."
+  (or niwa-unattended-default-preset 'niwa-implement))
+
 (defconst niwa-workspace-schedule-max 50
   "Most active or paused workspace schedules one workspace may hold.")
 
@@ -581,8 +585,7 @@ default expiry."
          (expires-at (if expires
                          (niwa-schedule-parse-expiry expires now)
                        (plist-get previous :expires-at)))
-         (preset (or (funcall field :preset) niwa-unattended-default-preset
-                     'niwa-implement))
+         (preset (or (funcall field :preset) (niwa-workspace-schedule-default-preset)))
          (policy (funcall field :policy))
          (mode (or (funcall field :mode) 'fresh))
          (session-id (funcall field :session-id))

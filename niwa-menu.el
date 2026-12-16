@@ -13,6 +13,7 @@
 (require 'transient)
 (require 'niwa-cockpit)
 (require 'niwa-models)
+(autoload 'niwa-launch-preview "niwa-launch-policy")
 
 ;; `gptel'
 (declare-function gptel--model-name "ext:gptel" (model))
@@ -1072,7 +1073,8 @@ Each element is (KIND NAME LABEL ERROR), where ERROR is the resolution
 failure message or nil.  KIND is `tier' or `workload'."
   (let ((context (niwa-menu--context)))
     (with-current-buffer (niwa-cockpit-context-data-buffer context)
-      (let ((resolve
+      (let ((niwa--session nil)
+            (resolve
              (lambda (kind name resolver)
                (condition-case err
                    (let ((policy (funcall resolver name)))
@@ -1092,7 +1094,7 @@ failure message or nil.  KIND is `tier' or `workload'."
                  (delete-dups (mapcar #'car niwa-model-tiers)))
          (mapcar (lambda (workload)
                    (funcall resolve 'workload workload
-                            #'niwa-model-resolve-workload))
+                            #'niwa-model-preview-workload))
                  (delete-dups (mapcar #'car niwa-model-workloads))))))))
 
 (defun niwa-menu--preset-description ()
@@ -1126,19 +1128,26 @@ The resolved policy table lives in the preset info panel."
          (session (niwa-cockpit-context-session context))
          (policies (niwa-menu--preset-policies)))
     (list :title "Preset"
-          :subtitle (format "%s" (or (and session (niwa-session-preset-name session)) "none"))
+          :subtitle (with-current-buffer (niwa-cockpit-context-data-buffer context)
+                      (format "Current session: %s · %s · %s effort"
+                              (or (and session (niwa-session-preset-name session)) "none")
+                              (niwa-model-current-provider-label)
+                              (or (bound-and-true-p gptel-reasoning-effort) "default")))
           :identity session :refresh #'niwa-menu--preset-report
           :sections
-          (mapcar
-           (lambda (kind)
-             (list :id kind :title (if (eq kind 'tier) "Tiers" "Workloads")
-                   :body (mapconcat
-                          (lambda (policy)
-                            (niwa-report-fields
-                             (list (nth 1 policy)
-                                   (or (nth 2 policy) (propertize (format "ERROR: %s" (nth 3 policy)) 'face 'error)))))
-                          (seq-filter (lambda (policy) (eq (car policy) kind)) policies) "")))
-           '(tier workload)))))
+          (cons (list :id 'prospective :title "New launches (subject to availability)"
+                      :body (mapconcat (lambda (role) (plist-get (niwa-launch-preview role) :summary))
+                                       '(chat router task worker) "\n"))
+                (mapcar
+                 (lambda (kind)
+                   (list :id kind :title (if (eq kind 'tier) "Tiers" "Workloads")
+                         :body (mapconcat
+                                (lambda (policy)
+                                  (niwa-report-fields
+                                   (list (nth 1 policy)
+                                         (or (nth 2 policy) (propertize (format "ERROR: %s" (nth 3 policy)) 'face 'error)))))
+                                (seq-filter (lambda (policy) (eq (car policy) kind)) policies) "")))
+                 '(tier workload))))))
 
 (defun niwa-menu--plan-description ()
   "Return the Plan mode row description."

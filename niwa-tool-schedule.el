@@ -208,7 +208,7 @@ PREVIOUS is the existing schedule when changing one."
           (name string :optional
                 "For a workspace schedule: a short name; runs are named after it.")
           (preset string :optional
-                  "For a workspace schedule: the base preset of its runs. Default niwa-implement.")
+                  "Base preset for new workspace runs. Omit for the configured unattended default.")
           (model string :optional
                  "For create or change: run on this model: a tier (fast, balanced, strong) or BACKEND:MODEL. Omit for the session's.")
           (effort string :optional

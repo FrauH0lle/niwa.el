@@ -18,7 +18,7 @@ Use Grep for file contents and Read for a known file.
   Match visible names or IDs under `workspace://connections/` and `workspace://inbox/`.
   Use `workspace://outbox/` to match outgoing item IDs.
   At `tools://` (callable names), `skill://`, `info://`, `info://MANUAL`,
-  `niwa://models/`, a backend directory, `mcp://` or a selected MCP server,
+  `niwa://presets/`, `niwa://models/`, a backend directory, `mcp://` or a selected MCP server,
   match whole names (not their percent encoding) with `*`, `?`
   or bracket classes, ignoring case. Live history and agent results do not support Glob.
 - Results are newline-separated paths or resource addresses, with unspecified

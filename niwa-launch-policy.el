@@ -104,27 +104,30 @@ Return the configured source, or nil."
         (niwa-launch--unavailable selector))))
   (when explicit (niwa-launch--unavailable explicit)))
 
+(defun niwa-launch-destination (request)
+  "Return the configured (PRESET . PROVIDERS) for REQUEST, or reject it."
+  (let* ((implicit (and (null niwa-launch-menu) (niwa-launch--implicit-menu)))
+         (preset (or (plist-get request :preset) niwa-launch-default-preset
+                     (car implicit))))
+    (unless (and (or niwa-launch-menu implicit) preset)
+      (niwa-launch--reject
+       'not-configured
+       "Choose a default provider or set `niwa-launch-menu' and `niwa-launch-default-preset' to allow delegated launches"))
+    (or (assq preset (or niwa-launch-menu (list implicit)))
+        (niwa-launch--reject 'unlisted-preset
+                             "Preset %s is not on the launch menu" preset))))
+
 (defun niwa-launch-resolve (request)
   "Return the approved launch for REQUEST, or signal `niwa-launch-rejected'.
 REQUEST is nil or a plist of :preset, :workload (symbol), :model
 \"BACKEND:MODEL\" and :effort (string).  The result is (:preset NAME :reason
 REASON :provider \"BACKEND:MODEL\" :effort EFFORT) where REASON is `override',
 `workload', `role', `preset' or `default'."
-  (let* ((implicit (and (null niwa-launch-menu) (niwa-launch--implicit-menu)))
-         (preset (or (plist-get request :preset) niwa-launch-default-preset
-                     (car implicit)))
-         (workload (plist-get request :workload))
+  (let* ((workload (plist-get request :workload))
          (explicit (plist-get request :model))
          (effort (niwa-model-parse-effort (plist-get request :effort)))
-         (allowed (progn
-                    (unless (and (or niwa-launch-menu implicit) preset)
-                      (niwa-launch--reject
-                       'not-configured
-                       "Choose a default provider or set `niwa-launch-menu' and `niwa-launch-default-preset' to allow delegated launches"))
-                    (or (assq preset (or niwa-launch-menu (list implicit)))
-                        (niwa-launch--reject 'unlisted-preset
-                                             "Preset %s is not on the launch menu"
-                                             preset))))
+         (allowed (niwa-launch-destination request))
+         (preset (car allowed))
          policy source)
     ;; A fresh buffer holds the host defaults, not the requester's choices;
     ;; the real preset application then sets the destination's own.
@@ -159,6 +162,167 @@ REASON :provider \"BACKEND:MODEL\" :effort EFFORT) where REASON is `override',
                           ((plist-get request :preset) 'preset) (t 'default))
             :provider label
             :effort (plist-get policy :effort)))))
+
+(defun niwa-launch--projection (preset)
+  "Project PRESET over fresh defaults, or return nil for dynamic settings."
+  ;; Even a collecting setter in gptel runs parent hooks and value forms.
+  (let ((policy (list :backend (default-value 'gptel-backend)
+                      :model (default-value 'gptel-model) :source 'host :effort-source 'host
+                      :tiers (default-value 'niwa-model-tiers)
+                      :workloads (default-value 'niwa-model-workloads)
+                      :reasoning-effort (and (default-boundp 'gptel-reasoning-effort)
+                                             (default-value 'gptel-reasoning-effort)))))
+    (catch 'dynamic
+      (cl-labels ((visit (name)
+                    (let ((meta (alist-get name niwa-preset--registry))
+                          (spec (gptel-get-preset name)))
+                      (unless (and (plist-get meta :static-post)
+                                   (eq (plist-get meta :static-post) (plist-get spec :post))
+                                   (not (plist-get spec :pre))
+                                   (equal (plist-get spec :parents) (plist-get meta :parents)))
+                        (throw 'dynamic nil))
+                      (mapc #'visit (niwa-preset--parent-list meta))
+                      (pcase-dolist (`(,key . ,value) (plist-get meta :team))
+                        (if (eq key :model-tiers)
+                            (setf (plist-get policy :tiers)
+                                  (niwa-model-merge-tiers value (plist-get policy :tiers)))
+                          (setf (plist-get policy :workloads)
+                                (niwa-model-merge-workloads value (plist-get policy :workloads)))))
+                      (pcase-dolist (`(,key . ,value) (plist-get meta :settings))
+                        (unless (memq key '(niwa-model-workloads niwa-model-tiers))
+                          (when (or (memq key '(niwa-model-defaults niwa-model-fallback-provider))
+                                    (and (keywordp (car-safe value))
+                                         (or (plist-member value :eval) (plist-member value :function))))
+                            (throw 'dynamic nil))))
+                      (cl-loop for (key value) on spec by #'cddr do
+                               (when (and (keywordp (car-safe value))
+                                          (or (plist-member value :eval) (plist-member value :function)))
+                                 (throw 'dynamic nil))
+                               (when (memq key '(:model :backend :reasoning-effort))
+                                 (when (consp value) (throw 'dynamic nil))
+                                 (setq policy (plist-put policy key value))
+                                 (setf (plist-get policy (if (eq key :reasoning-effort)
+                                                             :effort-source :source)) 'preset))))))
+        (visit preset))
+      (when (stringp (plist-get policy :backend))
+        (setf (plist-get policy :backend) (gptel-get-backend (plist-get policy :backend))))
+      (when (and (gptel-backend-p (plist-get policy :backend))
+                 (or (symbolp (plist-get policy :model)) (stringp (plist-get policy :model)))
+                 (symbolp (plist-get policy :reasoning-effort)))
+        policy))))
+
+(defun niwa-launch--choice (policy effort source effort-source)
+  "Describe POLICY and EFFORT with SOURCE and EFFORT-SOURCE, not readiness."
+  (concat (format "%s (%s effort; %s)" (niwa-model--provider-label policy) (or effort "default") source)
+          (unless (equal source effort-source) (format "; effort from %s" effort-source))))
+
+(defun niwa-launch-chat-preview (role)
+  "Describe a prospective chat for ROLE without applying a preset."
+  ;; New chats select the action, role and fallback in their own buffer.
+  (with-temp-buffer (niwa-launch--fresh-chat-preview role)))
+
+(defun niwa-launch--fresh-chat-preview (role)
+  "Describe ROLE in a fresh destination buffer."
+  (let* ((action (bound-and-true-p niwa-default-chat-preset))
+         (preset (niwa-preset-chat-default)))
+    (format "%s: %s (%s) - %s"
+            (if (eq role 'router) "New workspace chat" "New chat") preset
+            (if (alist-get action niwa-action-preset-alist) action 'fallback)
+            (or (ignore-errors
+                  (when-let* ((policy (niwa-launch--projection preset)))
+                    (if-let* ((cfg (niwa-model-defaults-role role))
+                              (selector (plist-get cfg :provider)))
+                        (let* ((resolved (niwa-model-recover-provider selector))
+                               (model (plist-get resolved :model))
+                               (requested (plist-get cfg :effort))
+                               (effort (if (niwa-model-effort-opaque-p model requested) 'unknown
+                                         (ignore-errors (niwa-model-validate-effort model requested)))))
+                          (niwa-launch--choice resolved effort
+                                               (if (equal selector (niwa-model--provider-label resolved))
+                                                   (plist-get cfg :source) 'fallback)
+                                               (if (or effort (not requested))
+                                                   (plist-get cfg :source) 'unsupported-fallback)))
+                      (niwa-launch--choice policy (plist-get policy :reasoning-effort)
+                                           (plist-get policy :source) (plist-get policy :effort-source)))))
+                "unknown (dynamic or unavailable preset)"))))
+
+(defun niwa-launch-workload-preview (name source &optional menu baseline-effort-source)
+  "Resolve NAME with SOURCE and BASELINE-EFFORT-SOURCE, subject to MENU.
+Return display fields only.  Do not record fallback notices in a session."
+  (condition-case nil
+      (let* ((spec (alist-get name niwa-model-workloads))
+             (tier (niwa-model-normalize-tier (plist-get spec :tier)))
+             (entry (alist-get tier niwa-model-tiers))
+             (selector (or (plist-get spec :provider) (plist-get entry :provider)))
+             (origin (cond ((and selector (not (niwa-model-resolve-provider selector t))) 'fallback)
+                           ((plist-get spec :provider) 'workload)
+                           ((plist-get entry :provider) (format "tier %s" tier))
+                           (t source)))
+             (configured (or (plist-member spec :effort) (plist-member entry :effort)))
+             (_ (when menu (niwa-launch--precheck name nil)))
+             (policy (niwa-model-preview-workload name))
+             (label (niwa-model--provider-label policy))
+             (effort (plist-get policy :effort))
+             (effort-source
+              (cond ((and (not effort) (if configured (cadr configured) (bound-and-true-p gptel-reasoning-effort)))
+                     'unsupported-fallback)
+                    ((plist-member spec :effort) 'workload)
+                    (configured (format "tier %s" tier))
+                    (t (or baseline-effort-source source))))
+             (excluded (and menu (not (member label (cdr menu))))))
+        (list :provider (unless excluded label) :effort effort
+              :summary (concat (niwa-launch--choice policy effort origin effort-source)
+                               (when excluded " - excluded by destination menu"))))
+    (error (list :summary "unavailable (check provider, tier and effort)"))))
+
+(defun niwa-launch--destination-preview (role menu)
+  "Describe prospective ROLE settings for a destination MENU entry."
+  (let* ((preset (car menu))
+         (policy (and preset (ignore-errors (niwa-launch--projection preset))))
+         (prefix (format "%s (%s menu)" (or preset "No default destination")
+                         (if niwa-launch-menu "explicit" "implicit"))))
+    (cond
+     ((not menu) (list :summary (concat prefix " - no default launch")))
+     ((not policy) (list :summary (concat prefix " - unknown (dynamic or unavailable preset)")))
+     (t
+      (with-temp-buffer
+        (setq-local niwa-model-tiers (plist-get policy :tiers)
+                    niwa-model-workloads (plist-get policy :workloads)
+                    gptel-model (plist-get policy :model)
+                    gptel-backend (plist-get policy :backend)
+                    gptel-reasoning-effort (plist-get policy :reasoning-effort))
+        (condition-case nil
+            (let* ((baseline (niwa-launch--baseline role))
+                   (source (or baseline (plist-get policy :source)))
+                   (effort-source (or baseline (plist-get policy :effort-source))))
+              (if (eq role 'task)
+                  (let ((result (niwa-launch-workload-preview nil source menu effort-source)))
+                    (setf (plist-get result :summary)
+                          (concat prefix " Task: " (plist-get result :summary)))
+                    result)
+                (list :summary
+                      (concat prefix " Workers by workload: "
+                              (mapconcat
+                               (lambda (entry)
+                                 (format "%s: %s" (car entry)
+                                         (plist-get (niwa-launch-workload-preview
+                                                     (car entry) source menu effort-source) :summary)))
+                               niwa-model-workloads "; ")))))
+          (niwa-launch-rejected (list :summary (format "%s - %s default unavailable" prefix role)))))))))
+
+(defun niwa-launch-preview (role)
+  "Describe prospective ROLE settings, not a running session."
+  (if (memq role '(chat router))
+      (list :summary (niwa-launch-chat-preview role))
+    (let* ((default (ignore-errors (niwa-launch-destination nil)))
+           (result (niwa-launch--destination-preview role default)))
+      (setf (plist-get result :summary)
+            (concat "Default: " (plist-get result :summary)
+                    (cl-loop for entry in niwa-launch-menu
+                             when (and (not (eq entry default)) (eq entry (assq (car entry) niwa-launch-menu)))
+                             concat (concat "\nIf selected: "
+                                            (plist-get (niwa-launch--destination-preview role entry) :summary)))))
+      result)))
 
 (provide 'niwa-launch-policy)
 ;;; niwa-launch-policy.el ends here

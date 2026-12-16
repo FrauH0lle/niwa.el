@@ -40,30 +40,29 @@
   "Return SYMBOL's name, or nil."
   (and symbol (symbol-name symbol)))
 
-(defun niwa-model-defaults-host--launch (workload)
-  "Return what a launch naming WORKLOAD would use now, as frame fields."
-  (condition-case err
-      (let ((launch (niwa-launch-resolve (and workload (list :workload workload)))))
-        (niwa-model-defaults-host--plist
-         :provider (plist-get launch :provider)
-         :effort (niwa-model-defaults-host--name (plist-get launch :effort))
-         :reason (symbol-name (plist-get launch :reason))))
-    (niwa-launch-rejected (list :blocked (cadr (cdr err))))
-    (error (list :blocked "This launch cannot be checked"))))
+(defun niwa-model-defaults-host--launch (role)
+  "Return passive launch information for ROLE as frame fields."
+  (let ((launch (niwa-launch-preview role)))
+    (niwa-model-defaults-host--plist
+     :provider (plist-get launch :provider)
+     :effort (niwa-model-defaults-host--name (plist-get launch :effort))
+     :summary (plist-get launch :summary))))
 
 (defun niwa-model-defaults-host--role (status)
   "Return the frame row for role STATUS."
   (let* ((role (plist-get status :role))
          (provider (plist-get status :provider))
          (effort (niwa-model-defaults-host--name (plist-get status :effort)))
+         (unknown (eq 'unknown (plist-get status :available)))
          (source (plist-get status :source)))
     (niwa-model-defaults-host--plist
      :role (symbol-name role)
      :provider provider :effort effort
      :source (niwa-model-defaults-host--name source)
-     :available (if (plist-get status :available) t :json-false)
+     :available (unless unknown (if (plist-get status :available) t :json-false))
      :reason (plist-get status :reason)
-     :effective (and provider (format "%s (%s)" provider (or effort "default effort")))
+     :effective (and provider (format "%s (%s%s)" provider (or effort "default effort")
+                                      (if unknown "; effort support unknown" "")))
      :explain (pcase source
                 ('host "Host default: nothing chosen yet")
                 ('default (and (not (eq role 'default)) "Follows the default"))
@@ -77,9 +76,7 @@
                           (plist-get (cdr entry) :effort))))
               (plist-get status :remembered)))
      ;; What a new launch resolves to, not what a running session uses.
-     :launch (pcase role
-               ('task (niwa-model-defaults-host--launch nil))
-               ('worker (niwa-model-defaults-host--launch 'verifier))))))
+     :launch (unless (eq role 'default) (niwa-model-defaults-host--launch role)))))
 
 (defun niwa-model-defaults-host--provider (name backend)
   "Return the frame row for registered provider NAME and BACKEND."
@@ -101,7 +98,7 @@
   (list :t "model-defaults"
         :hosted (if niwa-model-defaults-hosted t :json-false)
         :roles (vconcat (mapcar #'niwa-model-defaults-host--role
-                                (niwa-model-defaults-status)))
+                                (niwa-model-defaults-status t)))
         :providers (vconcat (cl-loop for (name . backend) in gptel--known-backends
                                      collect (niwa-model-defaults-host--provider
                                               name backend)))

@@ -251,7 +251,7 @@
                         (with-temp-buffer
                           (insert token)
                           (niwa-resource-capf-test--candidates (niwa-resource-capf)))))
-            (should (equal '("niwa://docs/" "niwa://models/") (complete "niwa://")))
+            (should (equal '("niwa://docs/" "niwa://models/" "niwa://presets/") (complete "niwa://")))
             (let ((gptel--known-backends nil))
               (gptel-make-openai "Lab /A" :models '(a/b))
               (should (equal '("niwa://models/Lab%20%2FA/") (complete "niwa://models/L")))

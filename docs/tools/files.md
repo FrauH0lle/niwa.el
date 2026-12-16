@@ -50,6 +50,7 @@ are not filesystem paths.
 | `niwa://` | Yes | No | No | Niwa catalog discovery |
 | `niwa://docs/` and descendants | Yes | Yes | Yes | Installed Markdown documentation |
 | `niwa://models/` and descendants | Yes | Immediate names | Model summaries | Registered capabilities and observed readiness |
+| `niwa://presets/` or `niwa://presets/NAME` | Yes | Names at root | Catalog at root | Preset declarations and new chat defaults, not launch permission |
 | `niwa://quotas/` or `niwa://quotas/BACKEND` | Yes | No | No | Fetch fresh subscription quotas for all supported backends or one encoded name |
 | `mcp://` and selected server | Yes | Names | Catalog | Known status, then advertised resources; exact resources are Read-only |
 | `info://` and `info://MANUAL` | Yes | Names | No | Installed local manuals and node listings |

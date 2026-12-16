@@ -78,7 +78,6 @@
 
 ;; `niwa'
 (defvar niwa--load-provenance)
-(defvar niwa-default-chat-preset)
 
 ;; `niwa-agents'
 (declare-function niwa-agent-invocation-parent-data-buffer
@@ -207,6 +206,7 @@
 
 ;; `niwa-view'
 (declare-function niwa-view--ensure "niwa-view" (data-buf))
+(declare-function niwa-view-pair-display-action "niwa-view-pair" ())
 (declare-function niwa-view-composer-display "niwa-view-pair" (view-window))
 
 ;; `niwa-view-composer'
@@ -824,9 +824,7 @@ Completion labels include identity, because display names need not be unique."
 A fresh chat starts on ROLE's configured provider, `chat' by default."
   (with-current-buffer chat-buffer
     (unless (niwa-session-preset-name niwa--session)
-      (niwa-preset-apply
-       (or (alist-get niwa-default-chat-preset niwa-action-preset-alist)
-           'niwa-implement))
+      (niwa-preset-apply (niwa-preset-chat-default))
       (require 'niwa-model-defaults)
       (niwa-model-defaults-apply-chat niwa--session (or role 'chat) chat-buffer))))
 

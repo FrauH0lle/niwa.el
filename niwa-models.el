@@ -514,12 +514,27 @@ happens here only when the caller has established request ownership."
                     effort (gptel--model-name model)))))
   effort)
 
+(defun niwa-model-effort-opaque-p (model effort)
+  "Whether validating EFFORT for MODEL may run a user-defined type test."
+  (let ((type (and effort (symbolp model) (get model :reasoning-effort))))
+    (and type (not (eq (car-safe type) 'member)))))
+
 (defun niwa-model-resolve-workload
     (workload &optional explicit-selector explicit-effort)
   "Resolve WORKLOAD with optional explicit model and effort overrides.
 
 Resolution starts from the current session backend/model/effort, then applies
 the workload's tier, exact provider and effort, followed by explicit overrides."
+  (niwa-model--resolve-workload workload explicit-selector explicit-effort nil))
+
+(defun niwa-model-preview-workload (workload)
+  "Describe WORKLOAD without notices or running model predicates."
+  (let ((niwa--session nil))
+    (niwa-model--resolve-workload workload nil nil t)))
+
+(defun niwa-model--resolve-workload (workload explicit-selector explicit-effort passive)
+  "Resolve WORKLOAD with EXPLICIT-SELECTOR and EXPLICIT-EFFORT.
+Only PASSIVE display callers may receive an unknown effort."
   (let* ((name (and workload
                     (if (symbolp workload) workload (intern workload))))
          (spec (and name (alist-get name niwa-model-workloads)))
@@ -553,8 +568,10 @@ the workload's tier, exact provider and effort, followed by explicit overrides."
       (when explicit-effort
         (setq policy (plist-put policy :effort explicit-effort)))
       (condition-case err
-          (niwa-model-validate-effort
-           (plist-get policy :model) (plist-get policy :effort))
+          (let ((model (plist-get policy :model)) (effort (plist-get policy :effort)))
+            (if (and passive (niwa-model-effort-opaque-p model effort))
+                (setf (plist-get policy :effort) 'unknown)
+              (niwa-model-validate-effort model effort)))
         (user-error
          (if explicit-effort
              (signal (car err) (cdr err))

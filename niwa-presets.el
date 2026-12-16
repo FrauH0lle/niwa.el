@@ -148,6 +148,13 @@
   :group 'niwa
   :type '(alist :key-type symbol))
 
+(defvar niwa-default-chat-preset)
+
+(defun niwa-preset-chat-default ()
+  "Return the base preset for new interactive and workspace chats."
+  (or (alist-get (bound-and-true-p niwa-default-chat-preset) niwa-action-preset-alist)
+      'niwa-implement))
+
 (defcustom niwa-preset-extra-tool-specs nil
   "Alist mapping preset names to extra tool specs.
 
@@ -380,19 +387,22 @@ read at teardown, so one selected during the request wins."
                'global '(niwa presets)
                (format "niwa preset %s: setting for %s not found, ignoring"
                        name key)))))))))
-    (let ((metadata (list :parents (plist-get raw-keys :parents)
-                          :settings (nreverse settings))))
+    (let* ((post (apply-partially #'niwa-preset--post name user-post))
+           (metadata (list :parents (plist-get raw-keys :parents)
+                           :static-post (unless user-post post)
+                           ;; Keep the data behind our two merge functions inspectable.
+                           :team (cl-loop for (key value) on raw-keys by #'cddr
+                                          when (memq key '(:model-tiers :model-workloads))
+                                          collect (cons key value))
+                           :settings (nreverse settings))))
       (when (plist-member raw-keys :agents)
         (setq metadata
               (plist-put metadata :agents (plist-get raw-keys :agents))))
       (when (plist-member raw-keys :tools)
         (setq metadata
               (plist-put metadata :tool-specs (plist-get raw-keys :tools))))
-      (setf (alist-get name niwa-preset--registry) metadata))
-    (apply #'gptel-make-preset name
-           (append gptel-keys
-                   (list :post (apply-partially
-                                #'niwa-preset--post name user-post))))))
+      (setf (alist-get name niwa-preset--registry) metadata)
+      (apply #'gptel-make-preset name (append gptel-keys (list :post post))))))
 
 (defun niwa-preset-apply (name &optional buffer)
   "Apply niwa preset NAME buffer-locally to BUFFER and its session."

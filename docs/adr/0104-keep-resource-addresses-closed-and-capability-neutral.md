@@ -84,6 +84,11 @@ delivery and retention; a link does not grant access or acknowledge mail.
 The catalog reports declared capabilities, scoped observations and caller
 restrictions, never a provider probe or launch decision.
 
+`niwa://presets/` projects registered configuration without applying it:
+even a temporary application can run user code. New chat defaults belong
+with presets; action-specific choices belong with callable contracts so a
+registration cannot stand in for caller authority or a destination menu.
+
 `niwa://quotas/` is a separate, caller-restricted catalog. Only Read of the
 collection or an exact backend starts fresh provider requests. A directory
 listing of `niwa://`, completion and link rendering use no provider transport.

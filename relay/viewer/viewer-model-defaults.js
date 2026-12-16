@@ -87,6 +87,7 @@
     function launchLine(row) {
       const launch = row.launch;
       if (!launch) return null;
+      if (typeof launch.summary === 'string') return el('p', 'sheet-note', launch.summary);
       const effort = launch.effort ? ` (${launch.effort})` : '';
       return el('p', 'sheet-note', launch.blocked
         ? `New launches are blocked: ${hostSetup(launch.blocked)}`
@@ -148,13 +149,13 @@
       if (byRole.has('default')) container.append(renderRow(byRole.get('default')));
       if (state.launchProviders?.length) {
         container.append(el('p', 'sheet-note',
-          `Delegated tasks and workers may use: ${state.launchProviders.join(', ')}.`));
+          `Delegate menu (default or first destination): ${state.launchProviders.join(', ')}.`));
       }
       const details = el('details', 'model-defaults-advanced');
       details.open = advancedOpen;
       details.addEventListener('toggle', () => { advancedOpen = details.open; });
       details.append(el('summary', '', 'Advanced: a different model per role'));
-      details.append(el('p', 'sheet-note', 'Changes apply to new chats and launches; running sessions keep their model.'));
+      details.append(el('p', 'sheet-note', 'Role settings are baselines. Previews are for new launches, subject to availability. Running sessions keep their settings.'));
       for (const role of ADVANCED) if (byRole.has(role)) details.append(renderRow(byRole.get(role)));
       container.append(details);
     }

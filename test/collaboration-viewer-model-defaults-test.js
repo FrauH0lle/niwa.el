@@ -23,6 +23,7 @@ const frame = {
   roles: [
     {role: 'default', provider: 'Claude Code:opus', effort: 'high', source: 'default', available: true,
      effective: 'Claude Code:opus (high)', explain: 'Set for this role', remembered: []},
+    {role: 'chat', launch: {summary: 'New chat: review (custom) - Codex:x (low effort; chat)'}},
     {role: 'task', provider: 'Claude Code:opus', source: 'default', available: true,
      effective: 'Claude Code:opus (default effort)', explain: 'Follows the default',
      remembered: [{backend: 'Codex', model: 'gpt-6.2-sol', effort: 'high'}],
@@ -53,9 +54,10 @@ const frame = {
   view.frame(frame);
   const text = textOf(container);
   assert.match(text, /Claude Code:opus \(high\)/);
+  assert.match(text, /New chat: review \(custom\) - Codex:x \(low effort; chat\)/);
   assert.match(text, /A new launch would use Claude Code:opus/);
   assert.match(text, /New launches are blocked: Provider Codex:x is not allowed/);
-  assert.match(text, /may use: Claude Code:opus/);
+  assert.match(text, /Delegate menu \(default or first destination\): Claude Code:opus/);
   assert.match(text, /Codex \(Not signed in\)/, 'a signed-out provider is shown');
   assert.match(text, /ACP \(needs setup on the host\)/, 'Emacs-only instructions stay off the browser');
   assert.equal(text.includes('M-x'), false);

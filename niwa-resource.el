@@ -122,6 +122,7 @@
 (autoload 'niwa-resource-info-result "niwa-resource-info")
 
 (autoload 'niwa-model-resource-execute "niwa-model-resource")
+(autoload 'niwa-preset-resource-execute "niwa-preset-resource")
 
 ;; `niwa-pipeline'
 (declare-function niwa-pipeline-handler-resumable "niwa-pipeline" (function))
@@ -996,12 +997,15 @@ Physical resolution is intentionally not performed here."
                       (list :components parts :locator-class 'workspace-relative))
                      (_ (signal 'niwa-resource-error '("Unknown workspace resource; Read workspace://"))))))
                 ('niwa
-                 (let ((parts (niwa-resource--exact-components tail '("models" "quotas"))))
+                 (let ((parts (niwa-resource--exact-components tail '("models" "quotas" "presets"))))
                    (pcase (car parts)
                      ((or 'nil "docs"))
-                     ("quotas"
+                     ((or "presets" "quotas")
                       (when (or (cddr parts) (and (cdr parts) (string-suffix-p "/" address)))
-                        (signal 'niwa-resource-error '("Expected niwa://quotas/ or niwa://quotas/BACKEND"))))
+                        (signal 'niwa-resource-error
+                                (if (equal (car parts) "quotas")
+                                    '("Expected niwa://quotas/ or niwa://quotas/BACKEND")
+                                  '("Expected niwa://presets/ or niwa://presets/NAME")))))
                      ("models"
                       (when (or (cdddr parts) (and (cddr parts) (string-suffix-p "/" address)))
                         (signal 'niwa-resource-error '("Expected a backend or model"))))
@@ -1787,8 +1791,10 @@ the union index read, which already tolerates missing roots."
          ("docs" (niwa-resource--docs-listing (plist-get data :physical-path)
                                               (plist-get data :address)))
          ("models" (niwa-model-resource-execute data options))
+         ("presets" (niwa-preset-resource-execute data options))
          (_ (concat "niwa://docs/ - Installed Markdown documentation and packaged manuals, not live tool contracts."
                     "\nniwa://models/ - Configured models, capabilities and observed readiness."
+                    "\nniwa://presets/ - Registered presets and prospective chat defaults."
                     (when (and session (niwa-tool-usage-available-p))
                       "\nniwa://quotas/ - Fetch fresh account-wide subscription quotas for all supported backends; append an encoded backend name for one.")))))
       ('skill
@@ -2198,10 +2204,12 @@ errors before any content or handler is reached."
                   '("Bare niwa:// supports Read only; search a catalog")))
         (when (and (equal (car components) "models") (caddr components) (eq operation 'glob))
           (signal 'niwa-resource-error '("Glob needs a backend or the model catalog")))
+        (when (and (equal (car components) "presets") (cdr components) (not (eq operation 'read)))
+          (signal 'niwa-resource-error '("Search preset names and descriptions at niwa://presets/")))
         (setq data (niwa-resource--refresh-data data)
               root (plist-get data :root)
               physical (plist-get data :physical-path)
-              logical-p (or (member (car components) '("models" "quotas"))
+              logical-p (or (member (car components) '("models" "quotas" "presets"))
                             (and (eq operation 'read) (plist-get data :dynamic-p)))))
        ((eq scheme 'skill)
         (if (plist-get parsed :dynamic-p)

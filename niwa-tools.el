@@ -644,6 +644,15 @@ with catalog order preserved within each group."
               (list niwa--agent-invocation (niwa-engine-owner niwa--current-request)
                     niwa-tools--current-engine)))
 
+(defun niwa-tools-resource-scope (context)
+  "Return (BUFFER . CALLABLE-NAMES) for CONTEXT, or nil if unknown."
+  (when-let* ((owner (or (plist-get context :invocation) (plist-get context :session)))
+              (buffer (or (plist-get context :buffer) (niwa-tools--owner-buffer owner)))
+              ((buffer-live-p buffer)))
+    (cons buffer (mapcar #'car (niwa-tools-resource-entries context)))))
+
+(autoload 'niwa-preset-resource-contract "niwa-preset-resource")
+
 (defun niwa-tools-resource-entries (context &optional selected)
   "Return callable names and summaries for CONTEXT, or SELECTED's contract.
 Prefer the actual offered native schema to the live Eval route."
@@ -668,7 +677,11 @@ Prefer the actual offered native schema to the live Eval route."
                              :restriction (niwa-tools--dispatch-restriction owner engine)))))
           (cl-loop for name in (delete-dups (append (mapcar #'car native) bridge))
                    when (or (null selected) (equal name selected))
-                   collect (niwa-tools--resource-entry name (cdr (assoc name native)) selected)))))))
+                   collect (let ((entry (niwa-tools--resource-entry name (cdr (assoc name native)) selected)))
+                             (when (member selected '("Agent" "Delegate" "Schedule"))
+                               (setcdr entry (concat (cdr entry) "\n"
+                                                     (niwa-preset-resource-contract name context))))
+                             entry)))))))
 
 (defun niwa-tools--tool-search-report (matches catalog)
   "Return complete contracts or a bounded summary catalog for MATCHES.

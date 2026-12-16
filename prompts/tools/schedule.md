@@ -44,7 +44,7 @@ schedules.
 ### Workspace schedules
 
 - `create` with `target: "workspace"` needs `name`, `when` and `note`.
-  Optional: `preset` (default `niwa-implement`), `model` and `effort`
+  Optional: `preset` (Read `tools://Schedule` for the unattended default), `model` and `effort`
   (default this session's selection for a new session), and
   `expires` (no default; `never` on `change` removes it).
 - Default `mode: "fresh"` starts each run in a new session; write `note`

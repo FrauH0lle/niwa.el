@@ -12,6 +12,10 @@ the base prompt's tool-orchestration section.
   Read `niwa://models/` for backends, then follow a backend and a concrete
   model. Glob matches decoded names; Grep searches summaries. Observed
   readiness is neither quota nor permission to launch. No provider is queried.
+  Read `niwa://presets/` for new chat defaults and follow an encoded name
+  for declarations. Glob matches names and Grep searches catalog rows.
+  See callable `tools://Agent`, `tools://Delegate` and `tools://Schedule`
+  contracts for launch defaults. Dynamic presets can make these unknown.
   When authorized, Read `niwa://quotas/BACKEND` for fresh account-wide quotas
   (encode the name as one component). Read `niwa://quotas/` only to query all
   supported backends. A failure on one does not hide the rest.

@@ -167,14 +167,16 @@ from the environment."
             ((niwa-model-defaults--key-absent-p backend) "No API key"))
     (niwa-engine-text-unavailable backend)))
 
-(defun niwa-model-defaults-problem (label effort)
-  "Return why provider LABEL with EFFORT cannot serve now, or nil."
+(defun niwa-model-defaults-problem (label effort &optional passive)
+  "Return why provider LABEL with EFFORT cannot serve now, or nil.
+For PASSIVE display return `unknown' instead of running a type predicate."
   (let ((provider (niwa-model-resolve-provider label t)))
     (cond
      ((null provider) (format "%s is not registered" label))
      ((niwa-model-defaults-backend-problem (plist-get provider :backend))
       (format "%s: %s" label
               (niwa-model-defaults-backend-problem (plist-get provider :backend))))
+     ((and passive (niwa-model-effort-opaque-p (plist-get provider :model) effort)) 'unknown)
      (effort
       (condition-case err
           (progn (niwa-model-validate-effort (plist-get provider :model) effort)
@@ -236,8 +238,9 @@ SOURCE is ROLE, `default' or `host', the host's own default."
         (list :provider label
               :effort (niwa-model-defaults--host-effort) :source 'host))))
 
-(defun niwa-model-defaults-status ()
+(defun niwa-model-defaults-status (&optional passive)
   "Return each role's effective provider and whether it can serve.
+For PASSIVE display, availability can be `unknown' for opaque effort types.
 Each element is (:role R :provider LABEL :effort E :source SOURCE :available
 BOOL :reason TEXT :remembered ((BACKEND :model M :effort E)...)).  SOURCE is
 the role, `default' or `host'."
@@ -246,11 +249,12 @@ the role, `default' or `host'."
      (let* ((cfg (niwa-model-defaults-effective role))
             (provider (plist-get cfg :provider))
             (reason (if provider
-                        (niwa-model-defaults-problem provider (plist-get cfg :effort))
+                        (niwa-model-defaults-problem provider (plist-get cfg :effort) passive)
                       "No provider is configured")))
        (list :role role :provider provider :effort (plist-get cfg :effort)
              :source (plist-get cfg :source)
-             :available (not reason) :reason reason
+             :available (if (eq reason 'unknown) 'unknown (not reason))
+             :reason (and (stringp reason) reason)
              :remembered (cl-loop for (key . plist) in niwa-model-provider-memory
                                   when (eq (car key) role)
                                   collect (cons (cdr key) plist)))))

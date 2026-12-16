@@ -58,6 +58,7 @@ resource URI.
 | Callable tools | `tools://`, `tools://ENCODED-NAME` | yes | names at root | summaries at root | no |
 | Packaged documentation | `niwa://docs/`, `niwa://docs/RELATIVE-PATH` | yes | yes | yes | no |
 | Configured models | `niwa://models/`, `niwa://models/BACKEND/`, `niwa://models/BACKEND/MODEL` | yes | names in a collection | summaries | no |
+| Registered presets | `niwa://presets/`, `niwa://presets/NAME` | yes | names at root | catalog at root | no |
 | Subscription quotas | `niwa://quotas/`, `niwa://quotas/BACKEND` | yes | no | no | no |
 | Installed Info manuals | `info://`, `info://MANUAL[/NODE]` | yes | manual and node names | selected node | no |
 
@@ -851,6 +852,26 @@ unknown. A failed startup in one session says nothing about other sessions.
 The caller's launch tools and delegated menu can narrow the choices; the
 destination preset and launch checks still apply. Inspection never probes,
 signs in, retries, fetches quota or grants launch permission.
+
+Read `niwa://presets/` for new chat and workspace chat defaults. Glob matches
+decoded names; Grep searches the catalog rows, not launch previews or preset
+bodies. Follow `niwa://presets/NAME` for declarations, including the preset's
+native tools and roles visible to this caller. A missing caller scope is
+unknown, not an empty roster. Registration never grants a tool or launch.
+
+The Emacs Preset report and host owner's browser Models panel share those
+prospective choices. Changing defaults does not rewrite a running session.
+Only declarative settings can be projected: even applying a gptel preset
+with a collecting setter would run callbacks. Dynamic dependencies are
+unknown. Provider availability and permissions are checked at launch.
+
+Read the relevant **callable** contract to see what the action would use:
+
+| Contract | Starting policy | What can change it |
+| --- | --- | --- |
+| `tools://Agent` | Caller policy | Role workload, explicit tier and effort. Retained agents keep their setup. |
+| `tools://Delegate` | Destination preset and task or worker baseline | Destination workload and menu. An explicit model skips the baseline; explicit effort wins. Follow-ups keep the task's setup. |
+| `tools://Schedule` | New workspace jobs store the caller selection and default to the unattended preset | Explicit choices at creation, stored settings on change. Bound targets keep their setup. Session wakes follow the conversation unless eligible wakes agree on an override. |
 
 ## Mentions and addresses
 

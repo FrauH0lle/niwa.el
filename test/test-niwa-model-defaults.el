@@ -21,6 +21,8 @@
 (require 'gptel-openai-oauth)
 (require 'niwa-claude-code)
 
+(defvar niwa-default-chat-preset)
+
 (defmacro niwa-model-defaults-test--with-backends (&rest body)
   "Run BODY with backends a (a1 a2) and b (b1), host default a1."
   (declare (indent 0) (debug t))
@@ -399,6 +401,45 @@ The host default is md-k1.  Storing a key goes through the real hooks."
       (should (equal "md-b:b1" (plist-get (niwa-model-defaults-role 'task) :provider)))
       (handle 1 credential :t "model-defaults-action" :action "clear" :role "task")
       (should-not (alist-get 'task niwa-model-defaults)))))
+
+(niwa-deftest niwa-model-defaults-handle/prospective ()
+  (niwa-model-defaults-test--with-backends
+    (niwa-model-defaults-test--with-room
+      (let ((niwa-default-chat-preset 'implement)
+            (niwa-launch-default-preset 'team) effects)
+        (niwa-define-preset team :parents (niwa-implement)
+          :model-workloads ((audit :provider "md-a:a2" :effort high) (plain)))
+        (cl-flet ((preview (role)
+                    (let ((row (seq-find (lambda (r) (equal (symbol-name role) (plist-get r :role)))
+                                         (plist-get (car (frames "model-defaults")) :roles))))
+                      (let ((summary (plist-get (plist-get row :launch) :summary)))
+                        (should (equal summary (plist-get (niwa-launch-preview role) :summary)))
+                        summary))))
+          (niwa-model-defaults-send room 1)
+          (niwa-model-defaults-select 'default "md-a" "a2" 'low)
+          (should (string-search "niwa-implement (implement) - md-a:a2 (low effort; default)" (preview 'chat)))
+          (handle 1 credential :t "model-defaults-action" :action "select" :role "worker"
+                  :provider "md-b" :model "b1" :effort "default")
+          (should (string-search "plain: md-b:b1 (default effort; worker)" (preview 'worker)))
+          (should (string-search "audit: md-a:a2 (high effort; workload)" (preview 'worker)))
+          (should (eq 'high (plist-get (niwa-launch-resolve '(:workload audit)) :effort)))
+          (cl-letf (((get 'a2 :reasoning-effort) (list 'satisfies (lambda (x) (push x effects)))))
+            (niwa-model-defaults-send room 1)
+            (should-not effects)
+            (let ((row (aref (plist-get (car (frames "model-defaults")) :roles) 0)))
+              (should-not (plist-member row :available))
+              (should (string-search "support unknown" (plist-get row :effective))))
+            (should (string-search "md-a:a2 (unknown effort" (preview 'chat)))
+            (should (string-search "audit: md-a:a2 (unknown effort" (preview 'worker)))
+            (should-not effects)
+            (should (plist-get (car (niwa-model-defaults-status)) :available))
+            (should (memq 'low effects))
+            (setq effects nil))
+          (niwa-define-preset dynamic :pre (lambda () (push 'ran effects)))
+          (niwa-define-preset team :parents (dynamic))
+          (niwa-model-defaults-send room 1)
+          (should-not effects)
+          (should (string-search "unknown" (preview 'task))))))))
 
 (niwa-deftest niwa-model-defaults-handle/refuses-guests-and-bad-tokens ()
   (niwa-model-defaults-test--with-backends
