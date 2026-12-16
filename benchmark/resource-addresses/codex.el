@@ -67,6 +67,19 @@
       (niwa-request-end)
       (niwa-codex--trial task session buffer workspace))))
 
+(defun niwa-codex--start-observer (start &rest args)
+  "Call START with ARGS before releasing the observer's first request."
+  ;; A buffered reply can otherwise finish inside the TRAMP invocation write.
+  (let* (pending
+         (result (cl-letf (((symbol-function 'gptel-curl-get-response)
+                            (lambda (fsm) (push (cons (current-buffer) fsm) pending))))
+                   (apply start args))))
+    (unless (and (eq (plist-get result :delivery) 'started) (length= pending 1))
+      (error "Expected one observer request at startup"))
+    (with-current-buffer (caar pending)
+      (gptel-curl-get-response (cdar pending)))
+    result))
+
 (defun niwa-codex--trial (task session buffer workspace)
   "Observe TASK in SESSION's BUFFER and WORKSPACE."
   (let ((request (getenv "REQUEST"))
@@ -79,6 +92,10 @@
     ;; Preserve native streaming parser, callbacks and continuation.  Substitute
     ;; a pipe for curl: no auth lookup, network or header reaches this worker.
     (cl-letf (((symbol-function 'niwa-auth-codex-ready-p) #'always)
+              ((symbol-function 'niwa-agent-control-send-message)
+               (let ((start (symbol-function 'niwa-agent-control-send-message)))
+                 (if (equal task "restricted") (apply-partially #'niwa-codex--start-observer start)
+                   start)))
               ((symbol-function 'niwa-workspace-outbox-stage)
                (lambda (&rest _) (niwa-codex--emit '(:blocked "stage")) (error "Stage blocked")))
               ((symbol-function 'niwa-workspace-outbox-deliver)

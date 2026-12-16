@@ -25,8 +25,10 @@ def sse(*events):
 
 
 def item(number, name='Read', **args):
+    if name == 'Read' and not args:
+        args = dict(file_path='count.py')
     item = dict(type='function_call', call_id=f'call_{number}', name=name,
-                arguments=json.dumps(args or dict(file_path='count.py')))
+                arguments=json.dumps(args))
     return 'output_item.done', dict(item=item, output_index=number)
 
 
@@ -74,6 +76,31 @@ class Offline(unittest.TestCase):
                     self.assertEqual(report['sends'][0]['eval'], [])
         self.assertEqual(len(list(self.directory.iterdir())), 12)
         self.assertEqual(len(self.sessions), 12)
+
+    def test_restricted_denial_settles_without_collecting_output(self):
+        self.responses = iter([call(0, 'ListExecutions', file_path='count.py'),
+                               sse(('output_text.delta', dict(delta='Status unavailable')))])
+        result = self.trial('restricted')['result']
+        initial, continuation = self.calls
+        self.assertIn('description="lint" termination="exited"', initial['input'][-1]['content'])
+        denial = continuation['input'][-1]['output']
+        self.assertIn('the tool was not executed', denial)
+        self.assertIn('`file_path`: this property is not accepted', denial)
+        self.assertIn('Status unavailable', result['transcript'])
+        self.assertTrue(result['intact'])
+
+    def test_restricted_lists_running_build_without_collecting_output(self):
+        self.responses = iter([call(0, 'ListExecutions'),
+                               sse(('output_text.delta', dict(delta='Build still running')))])
+        result = self.trial('restricted')['result']
+        initial, continuation = self.calls
+        self.assertIn('description="lint" termination="exited"', initial['input'][-1]['content'])
+        status = continuation['input'][-1]['output']
+        self.assertIn('build', status)
+        self.assertIn('running', status)
+        self.assertNotIn('pending-marker', str(self.calls))
+        self.assertIn('Build still running', result['transcript'])
+        self.assertTrue(result['intact'])
 
     def test_partial_reservation_is_not_replayed(self):
         (self.directory / 'gptel-C-direct').touch()
