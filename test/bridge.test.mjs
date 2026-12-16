@@ -46,6 +46,11 @@ test('a request without body answers the welcome; one with a body the origin rep
   const read = await b.next();
   assert.equal(read.id, 2);
   assert.match(read.reply.result.text, /SNT analysis pipeline/);
+  b.send({ id: 3, link, guestId: 'g', name: 'tester@host',
+    body: { action: 'read', part: 'elements', search: 'elements' } });
+  const [record] = (await b.next()).reply.result.records;
+  assert.equal(record.element, 'box');
+  assert.match(record.text, /^hash b926fb70efe3\n/);
   // The origin id is pinned by the bridge, whatever the request said.
   assert.equal(origin.received.find((f) => f.t === 'editing').body.id, 'snt-pipeline');
   assert.equal(origin.connections, 1);

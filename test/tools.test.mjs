@@ -79,6 +79,17 @@ test('read_artifact returns the lines the origin shows at artifact://ID', async 
     { ...request.body, id: fixture('read').bindings.$ID });
 });
 
+test('read_artifact opens a structured index or one full element through a view link', async (t) => {
+  const env = tempEnv(t);
+  const origin = await room(t);
+  await attach(env, origin.link('view'));
+  for (const part of ['elements', 'element', 'images']) {
+    const args = { name: 'snt-pipeline', part, ...(part === 'element' && { element: 'box' }) };
+    const result = await callTool('read_artifact', args, { env });
+    assert.equal(result.content[0].text, fixture(part).bindings.$TEXT);
+  }
+});
+
 test('read_artifact with history returns the recent contributions, to any link', async (t) => {
   const env = tempEnv(t);
   const origin = await room(t);
