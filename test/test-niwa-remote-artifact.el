@@ -922,6 +922,36 @@ body of the last request that reached the origin."
                            (text (run "Read" '(:file_path "shared://landing/files/missing.css")
                                       'error))))))
 
+(niwa-deftest niwa-resource-legacy-remote
+  (:doc "a workspace peer reopens the alias against the current origin" :quiet t)
+  (niwa-remote-artifact-test--with-html
+    (let* ((address "shared://landing/files/index.html")
+           (args (list :file_path address))
+           (listing (text (run "Read" '(:file_path "shared://landing/files"))))
+           (original (text (run "Read" args))))
+      (should (string-search address listing))
+      (should (equal "1\t<!doctype html>\n2\t<h1>Hello</h1>\n" original))
+      (setcdr (assoc "index.html" (plist-get origin :files)) "<p>New revision</p>\n")
+      (let ((niwa-artifact-backend--registry (make-hash-table :test #'equal))
+            (niwa-artifact-backend--restored (make-hash-table :test #'equal))
+            (niwa-remote-artifact--records :unread))
+        (with-temp-buffer
+          (setq-local niwa--session (niwa-session--create :workspace workspace
+                                                         :working-directory directory))
+          (niwa-session-set-root-buffer niwa--session (current-buffer))
+          (should-not (niwa-session-attached-artifacts niwa--session))
+          (should (equal "1\t<p>New revision</p>\n" (text (run "Read" args))))
+          (plist-put origin :reachable nil)
+          (should (string-search "Origin unavailable" (text (run "Read" args 'error))))
+          (plist-put origin :reachable t)
+          (let ((other (file-name-concat directory "other")))
+            (make-directory other)
+            (setq-local niwa--session (niwa-session--create
+                                       :workspace (niwa-workspace--create :root other)
+                                       :working-directory other))
+            (niwa-session-set-root-buffer niwa--session (current-buffer))
+            (should (string-search "Shared item not found" (text (run "Read" args 'error))))))))))
+
 (niwa-deftest niwa-tool-fs-search--shared/remote-files
   (:doc "Grep searches a remote HTML artifact's files, one or all of them, by their read lines"
    :quiet t)
