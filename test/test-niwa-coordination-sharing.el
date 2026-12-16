@@ -104,24 +104,36 @@ TOKEN is the room's write token; return the guest it admits."
                    :name name :guestId (format "g-%s" peer)
                    :writeToken (niwa-collaboration--base64url token))))
 
+(defun niwa-coordination-sharing-test--settle (task report &optional chat)
+  "Settle TASK with REPORT.  With CHAT, end its guest turn and drain the wake."
+  (let* ((session (buffer-local-value 'niwa--session task))
+         (workspace (niwa-session-workspace session))
+         (id (plist-get (niwa-coordination-report session report) :id)))
+    (niwa-coordination-test--finish-turn task)
+    (niwa-test--await 5 "The task or its report did not settle"
+      (and (not (buffer-local-value 'niwa--current-request task))
+           (eq 'delivered (plist-get (niwa-coordination--get workspace id) :status)))))
+  (when chat
+    (niwa-coordination-test--finish-turn chat)
+    (niwa-test--await 5 "The report never woke the chat"
+      (string-search report (car niwa-coordination-test--payloads)))
+    (niwa-coordination-test--finish-turn chat)
+    (niwa-test--await 5 "The report turn did not settle"
+      (not (buffer-local-value 'niwa--current-request chat)))
+    (dolist (buffer (list chat task))
+      (let ((session (buffer-local-value 'niwa--session buffer)))
+        (should-not (niwa-session-pending-follow-ups session))
+        (should-not (niwa-agent-control-context-mailbox session))))))
+
 (niwa-deftest niwa-coordination-sharing/a-collaborator-queues-disconnects-and-launches-with-persisted-origin ()
   (niwa-coordination-sharing-test--with-room
-    (let* ((token (make-string 16 ?w))
-           (session (buffer-local-value 'niwa--session chat))
-           (transport (symbol-function 'niwa-coordination-test--transport))
-           held)
+    (let ((token (make-string 16 ?w))
+          (session (buffer-local-value 'niwa--session chat)))
       (setq room (plist-put room :write-token token))
       ;; The owner's turn is running: the transport holds its answer back.
-      (cl-letf (((symbol-function 'niwa-coordination-test--transport)
-                 (lambda (fsm)
-                   (if held
-                       (funcall transport fsm)
-                     (setq held fsm)
-                     (push (format "%S" (plist-get (gptel-fsm-info fsm) :data))
-                           niwa-coordination-test--payloads)
-                     nil))))
       (niwa-collaboration--handle-prompt room 3 (list :t "prompt" :text "Owner is busy."))
       (niwa-test--await 8 "The owner's turn never started" (= 1 (length payloads)))
+      (should (string-search "Owner is busy." (car payloads)))
       ;; A full-link holder admitted by the real matcher queues behind it ...
       (let ((guest (niwa-coordination-sharing-test--hello room 7 "Reviewer" token)))
         (should (plist-get guest :writable))
@@ -135,11 +147,10 @@ TOKEN is the room's write token; return the guest it admits."
       (niwa-collaboration--on-control chat 'peer-left 7)
       (should-not (gethash 7 (plist-get room :guests)))
       ;; The owner's turn settles; the queued prompt then runs as the collaborator.
-      (push "Owner done." niwa-coordination-test--answers)
-      (funcall transport held)
+      (niwa-coordination-test--finish-turn chat)
       (niwa-test--await 8 "The queued prompt never ran"
-        (cl-some (lambda (p) (string-match-p "Test this revision and report back" p))
-                 payloads))
+        (= 2 (length payloads)))
+      (should (string-search "Test this revision and report back." (car payloads)))
       (niwa-test--await 5 "The queued turn never became current"
         (eq 'guest-prompt
             (plist-get (niwa-coordination-sharing-test--turn-attribution chat) :type)))
@@ -147,31 +158,49 @@ TOKEN is the room's write token; return the guest it admits."
       (let* ((started (niwa-coordination-sharing-test--tool
                        chat '(:action "start" :assignment "Test revision abc123."
                               :model "co-test:co-other")))
+             (task (niwa-coordination--live-buffer (plist-get started :task_session)))
              (request (niwa-coordination--get workspace (plist-get started :request_id))))
+        (niwa-test--await 5 "The collaborator's task never started" (= 3 (length payloads)))
+        (should (string-search "Test revision abc123." (car payloads)))
+        (should (string-search ":model \"co-other\"" (car payloads)))
         (should (eq 'collaborator (plist-get (plist-get request :origin) :kind)))
         (should (equal "Reviewer" (plist-get (plist-get request :origin) :name)))
         (should (equal "room-A" (plist-get (plist-get request :origin) :room)))
-        ;; Persisted: the record on disk, read fresh, still names the collaborator.
-        (setq niwa-coordination--ids-memo nil)
-        (should (equal "Reviewer"
-                       (plist-get (plist-get (car (niwa-coordination-requests workspace))
-                                             :origin)
-                                  :name)))
-        (should (equal "co-test:co-other" (plist-get started :provider))))))))
+        (should (equal "co-test:co-other" (plist-get started :provider)))
+        (niwa-coordination-sharing-test--settle task "Checked revision abc123." chat)
+        ;; Read the same record from disk after the report was delivered.
+        (should (equal (plist-get request :origin)
+                       (plist-get (niwa-coordination--get workspace (plist-get started :request_id))
+                                  :origin)))))))
 
-(niwa-deftest niwa-coordination-sharing/a-collaborator-cannot-steer-an-existing-task ()
+(niwa-deftest niwa-coordination-sharing/a-collaborator-can-follow-up-only-after-report-delivery ()
   (niwa-coordination-sharing-test--with-room
     (let* ((session (buffer-local-value 'niwa--session chat))
            (earlier (niwa-coordination-test--delegate session "Owner's task."))
-           (task-id (plist-get earlier :recipient-id)))
-      (niwa-coordination-report
-       (buffer-local-value 'niwa--session (niwa-coordination--live-buffer task-id))
-       "Done.")
-      (niwa-coordination-sharing-test--guest-turn room chat 3)
-      (should-error (niwa-coordination-sharing-test--tool
-                     chat `(:action "start" :assignment "More." :task_session ,task-id))
-                    :type 'user-error)
-      (should (= 1 (length (niwa-coordination-requests workspace)))))))
+           (task-id (plist-get earlier :recipient-id))
+           (task (niwa-coordination--live-buffer task-id)))
+      (niwa-test--await 5 "The owner's task never started" (= 1 (length payloads)))
+      (should (string-search "Owner's task." (car payloads)))
+      (niwa-coordination-sharing-test--guest-turn room chat)
+      (should (eq 'collaborator (niwa-coordination-turn-kind session)))
+      (let* ((args `(:action "start" :assignment "Check revision def456." :task_session ,task-id))
+             (err (should-error (niwa-coordination-sharing-test--tool chat args) :type 'user-error)))
+        (should (equal (format "Task %s still has an outstanding request" task-id)
+                       (error-message-string err)))
+        (should (= 1 (length (niwa-coordination-requests workspace))))
+        ;; Keep the same guest turn: only the outstanding request changes.
+        (niwa-coordination-sharing-test--settle task "Owner's task done.")
+        (should (= 2 (length payloads)))
+        (let* ((started (niwa-coordination-sharing-test--tool chat args))
+               (request (niwa-coordination--get workspace (plist-get started :request_id))))
+          (should (equal task-id (plist-get started :task_session)))
+          (should-not (equal (plist-get earlier :id) (plist-get started :request_id)))
+          (should (eq 'collaborator (plist-get (plist-get request :origin) :kind))))
+        (niwa-test--await 5 "The follow-up never reached the worker"
+          (= 3 (length payloads)))
+        (should (string-search "Check revision def456." (car payloads)))
+        (niwa-coordination-sharing-test--settle task "Checked revision def456." chat)
+        (should (string-search "Owner's task done." (car payloads)))))))
 
 (niwa-deftest niwa-coordination-sharing/a-view-guest-cannot-prompt-and-the-owner-link-is-owner ()
   (niwa-coordination-sharing-test--with-room

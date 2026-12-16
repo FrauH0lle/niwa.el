@@ -505,6 +505,21 @@ writer that bound neither.")
     (should (equal '("reviewed") (mapcar (lambda (r) (plist-get r :text))
                                         (niwa-recording-test--posts adapter))))))
 
+(defun niwa-outbox-test--regrant-reviewed (workspace connection thread-id)
+  "Accept reviewed replies for CONNECTION in WORKSPACE and verify THREAD-ID."
+  (let (diagnostic)
+    (niwa-test--with-captured-diagnostics diagnostic
+      (niwa-workspace-inbox-write-settings
+       workspace connection (niwa-recording-test--settings connection 'reviewed)))
+    (should (equal diagnostic
+                   (niwa-diagnostic-format
+                    (niwa-diagnostic-scope workspace)
+                    "Connection %s: permissions would widen. %s To accept, run M-x niwa-workspace-inbox-accept-pending-settings\n"
+                    connection niwa-workspace-inbox-disclosure))))
+  (should (eq 'draft-only (niwa-workspace-inbox-effective-permission workspace connection thread-id)))
+  (niwa-workspace-inbox-accept-pending-settings workspace connection)
+  (should (eq 'reviewed (niwa-workspace-inbox-effective-permission workspace connection thread-id))))
+
 (niwa-deftest niwa-workspace-outbox-approve/needs-explicit-policy-and-a-sender ()
   (niwa-outbox-test--with-workspace
     (niwa-outbox-test--setup-bound-thread workspace connection "th-np" "sess-np")
@@ -512,16 +527,23 @@ writer that bound neither.")
     (niwa-workspace-outbox-register-adapter workspace connection adapter)
     (niwa-workspace-inbox-write-settings
      workspace connection (niwa-recording-test--settings connection 'draft-only))
-    (let ((draft (niwa-outbox-test--stage workspace connection "ev-np" "t" "sess-np" "th-np")))
-      (should-error (niwa-workspace-outbox-approve workspace (plist-get draft :id) (niwa-workspace-outbox-review-hash draft)))
+    (let* ((draft (niwa-outbox-test--stage workspace connection "ev-np" "t" "sess-np" "th-np"))
+           (id (plist-get draft :id)) (hash (niwa-workspace-outbox-review-hash draft)))
+      (should (eq 'draft-only (niwa-workspace-inbox-effective-permission workspace connection "th-np")))
+      (should (equal "Current policy does not allow reviewed replies"
+                     (error-message-string
+                      (should-error (niwa-workspace-outbox-approve workspace id hash) :type 'user-error))))
+      (should (eq 'draft-only (niwa-outbox-test--status workspace draft)))
       ;; Reviewed policy but no sender for this connection (a mail-like one).
-      (clrhash niwa-workspace-outbox--adapter-registry)
-      (niwa-outbox-test--reviewed workspace connection adapter)
-      (should-error (niwa-workspace-outbox-approve workspace (plist-get draft :id) (niwa-workspace-outbox-review-hash draft)))
+      (niwa-workspace-outbox-unregister-adapter workspace connection adapter)
+      (niwa-outbox-test--regrant-reviewed workspace connection "th-np")
+      (should (equal (format "No sender is registered for %s; this draft can only be read" connection)
+                     (error-message-string
+                      (should-error (niwa-workspace-outbox-approve workspace id hash) :type 'user-error))))
       (should (eq 'draft-only (niwa-outbox-test--status workspace draft)))
       (should-not (niwa-recording-test--posts adapter)))))
 
-(niwa-deftest niwa-workspace-outbox-approve/narrowing-blocks-and-regrant-does-not-revive (:quiet t)
+(niwa-deftest niwa-workspace-outbox-approve/narrowing-blocks-and-regrant-does-not-revive ()
   (niwa-outbox-test--with-workspace
     (niwa-outbox-test--reviewed workspace connection adapter t)
     (niwa-outbox-test--setup-bound-thread workspace connection "th-nr" "sess-nr")
@@ -529,9 +551,7 @@ writer that bound neither.")
       (niwa-workspace-outbox-approve workspace (plist-get draft :id) (niwa-workspace-outbox-review-hash draft))
       (niwa-workspace-inbox-write-settings
        workspace connection (niwa-recording-test--settings connection 'draft-only))
-      (niwa-workspace-inbox-write-settings
-       workspace connection (niwa-recording-test--settings connection 'reviewed))
-      (niwa-workspace-inbox-accept-pending-settings workspace connection)
+      (niwa-outbox-test--regrant-reviewed workspace connection "th-nr")
       (niwa-workspace-outbox-replay workspace adapter connection)
       (should (eq 'draft-only-narrowed (niwa-outbox-test--status workspace draft)))
       (should-not (niwa-recording-test--posts adapter)))))

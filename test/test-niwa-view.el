@@ -22,6 +22,9 @@
 (require 'niwa-agents)
 (require 'niwa-claude-code-backend)
 (require 'niwa-compact)
+(require 'niwa-coordination-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-coordination-test-support"))
 (require 'niwa-execution)
 (require 'niwa-execution-target)
 (require 'niwa-background-list)
@@ -109,16 +112,32 @@
     (save-window-excursion
       (let* ((workspace (test-niwa-session-persistence--make-file-workspace
                          niwa-user-dir))
+             (niwa-execution--sessions (make-hash-table :test #'eq :weakness 'key))
+             (niwa-session-persistence--checkpoint-timer nil)
              (session (niwa-session-create "main" workspace))
              (now 1795176000)
              (niwa-schedule-clock (lambda () now))
+             (gptel--known-backends nil)
+             (niwa-coordination-test--payloads nil)
+             (niwa-coordination-test--answers '("Wake complete."))
              (draft "> unfinished\nsecond line")
+             (note "Private wake-up note")
              (notice "Wake-up delivered 2h 00m late"))
         (unwind-protect
-            (progn
+            (cl-letf (((symbol-function 'gptel-curl-get-response)
+                       #'niwa-coordination-test--transport)
+                      ((symbol-function 'gptel--url-get-response)
+                       #'niwa-coordination-test--transport))
               (setf (niwa-session-root-buffer session) data-buf)
               (with-current-buffer data-buf
-                (setq-local niwa--session session niwa--workspace workspace)
+                (setq-local niwa--session session niwa--workspace workspace
+                            gptel-backend (gptel-make-openai "Wake" :key "test" :models '(wake))
+                            gptel-model 'wake
+                            gptel-stream nil
+                            gptel-send--handlers
+                            (niwa-preset--build-handlers
+                             (copy-tree (default-value 'gptel-send--handlers))))
+                (niwa-chat-install-request-hooks)
                 (insert "*** Earlier question\n")
                 (niwa-session-artifacts-save session data-buf))
               (switch-to-buffer view-buf)
@@ -129,22 +148,34 @@
               (search-forward "Earlier question")
               (let ((position (point)) (start (window-start))
                     (window (selected-window)) (windows (window-list)))
-                (niwa-schedule-create session data-buf "20m" "Private wake-up note")
+                (niwa-schedule-create session data-buf "20m" note)
                 (should-not (string-search notice (buffer-string)))
                 (setq now (+ now 1200 7200))
                 (niwa-schedule-run-due)
                 (niwa-test--await 5 "No late delivery in session view"
                   (string-search notice (buffer-string)))
-                ;; The unsent draft does not hold the woken turn, which reads
-                ;; the mail once.
-                (niwa-test--await 5 "No background-event turn started"
-                  (with-current-buffer data-buf
-                    (string-search "Background work has reported" (buffer-string))))
+                (niwa-test--await 5 "No background-event payload"
+                  niwa-coordination-test--payloads)
+                (let ((payload (car niwa-coordination-test--payloads)))
+                  (should (string-search "Background work has reported" payload))
+                  (should (= 1 (niwa-view-test--count-substring note payload)))
+                  (should-not (string-search draft payload)))
+                (niwa-test--await 5 "Wake did not settle"
+                  (and (niwa-session-last-outcome session) (not (niwa-turn-busy-p data-buf))))
+                ;; Let settlement's zero-delay follow-ups run before counting sends.
+                (accept-process-output nil 0.01)
+                (should (eq 'success (niwa-session-last-outcome session)))
+                (should (eq 'scheduled-wake (niwa-session-last-turn-trigger session)))
+                (should (= 1 (length niwa-coordination-test--payloads)))
                 (should-not (niwa-agent-control-wake-pending-p session))
-                (let ((first (string-search notice (buffer-string))))
-                  (should-not (string-search notice (buffer-string) (1+ first))))
+                (should (= 1 (niwa-view-test--count-substring notice (buffer-string))))
                 (should-not (niwa-schedule-pending session))
-                (should-not (string-search "Private wake-up note" (buffer-string)))
+                ;; Only the collapsed transcript mail may contain the note.
+                (save-excursion
+                  (goto-char (point-min))
+                  (while (search-forward note nil t)
+                    (should (<= (point) niwa-view--status-marker))
+                    (should (invisible-p (match-beginning 0)))))
                 (should (equal draft (niwa-view-composer-draft-text)))
                 (should (= 4 (niwa-view-test--composer-point-offset)))
                 (should (eq window (selected-window)))
@@ -152,6 +183,8 @@
                 (should (eq view-buf (window-buffer window)))
                 (should (= position (point)))
                 (should (= start (window-start)))))
+          (niwa-session-persistence-stop-checkpoints)
+          (niwa-execution-teardown-session session)
           (test-niwa-session-persistence--release-and-kill data-buf session)
           (niwa-workspace-clear-registry))))))
 

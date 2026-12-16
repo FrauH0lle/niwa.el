@@ -600,6 +600,8 @@ Use THREAD if supplied, else the fixture's default thread."
            (command `(("Bash" :command ,(concat "touch " (shell-quote-argument blocked))
                        :description "Run fixture build")))
            (blocker "Missing fixture build approval")
+           (prefix (format "niwa [%s]: PreToolUse hook " (niwa-workspace-root workspace)))
+           (expected (concat prefix "blocked: " blocker "\n" prefix "stopped the turn: " blocker "\n"))
            (stops 0)
            (niwa-pre-tool-use-functions
             (list (lambda (event)
@@ -608,12 +610,14 @@ Use THREAD if supplied, else the fixture's default thread."
                       (setq calls nil)
                       (list :continue nil :stop-reason blocker))))))
       (setq calls command)
-      (let* ((request (niwa-coordination-test--delegate session "Run the fixture build."))
-             (id (plist-get request :id))
-             (task-id (plist-get request :recipient-id))
-             (task (niwa-coordination--live-buffer task-id))
-             (report-id (format "report:%s" id)))
-        (niwa-admission-test--wait-turn task "Run the fixture build." #'prompts)
+      (let (request id task-id task diagnostic)
+        (niwa-test--with-captured-messages diagnostic
+          (setq request (niwa-coordination-test--delegate session "Run the fixture build.")
+                id (plist-get request :id)
+                task-id (plist-get request :recipient-id)
+                task (niwa-coordination--live-buffer task-id))
+          (niwa-admission-test--wait-turn task "Run the fixture build." #'prompts))
+        (should (equal diagnostic expected))
         (ert-info ((format "Tool results: %S" results)) (should (= 1 stops)))
         (should-not (file-exists-p blocked))
         (niwa-admission-test--wait-turn chat blocker #'prompts)
@@ -621,12 +625,14 @@ Use THREAD if supplied, else the fixture's default thread."
         (let (kill-buffer-query-functions) (kill-buffer task))
         (setq task (niwa-coordination--session-buffer workspace task-id)
               calls command)
-        (niwa-admission-test--owner-send task "Retry the blocked build.")
-        (niwa-admission-test--wait-turn task "Retry the blocked build." #'prompts)
+        (niwa-test--with-captured-messages diagnostic
+          (niwa-admission-test--owner-send task "Retry the blocked build.")
+          (niwa-admission-test--wait-turn task "Retry the blocked build." #'prompts))
+        (should (equal diagnostic (concat (unless acp-p "Querying co-test...\n") expected)))
         (should (= 2 stops))
         (niwa-coordination-replay session)
         (with-current-buffer chat
-          (should (= 1 (cl-count report-id (niwa-transcript-audit-buffer-spans 'mailbox-receipt)
+          (should (= 1 (cl-count (format "report:%s" id) (niwa-transcript-audit-buffer-spans 'mailbox-receipt)
                                  :key (lambda (span) (plist-get (plist-get span :record) :id))
                                  :test #'equal))))
         (should (= 1 (niwa-session-turn-count session)))
@@ -653,7 +659,7 @@ Use THREAD if supplied, else the fixture's default thread."
                           :writeToken (niwa-collaboration--base64url (plist-get room :write-token))
                           :ownerToken (niwa-collaboration--base64url (plist-get room :owner-token))))
              (frame (list :t "outbox-receipt" :id id))
-             receipt)
+             receipt stopped)
         (unwind-protect
             (progn
               (niwa-collaboration--dispatch-frame room 3 hello)
@@ -694,7 +700,10 @@ Use THREAD if supplied, else the fixture's default thread."
               (should (equal '(3) (mapcar #'car sent)))
               (should (equal id (plist-get (cdar sent) :id)))
               (should (string-search private (plist-get (cdar sent) :text))))
-          (niwa-collaboration-stop-session chat))))))
+          (niwa-test--with-captured-messages stopped
+            (niwa-collaboration-stop-session chat)))
+        (should (equal stopped (format "niwa: collaboration stopped for %s\n" (plist-get room :session-label))))
+        (should-not (niwa-collaboration-room-summary chat))))))
 
 (defun niwa-admission-test--outbox-receipt (engine &optional wait-for-chat)
   "Check ENGINE's receipt link, creating the chat late if WAIT-FOR-CHAT."
@@ -732,6 +741,8 @@ Use THREAD if supplied, else the fixture's default thread."
         (niwa-test--await 5 "The chat did not display the Outbox receipt"
           (with-current-buffer (buffer-local-value 'niwa--view-buffer chat)
             (string-search "Public reply sent · Outbox" (buffer-string))))
+        (niwa-test--await 5 "The chat receipt did not settle"
+          (eq t (plist-get (niwa-workspace-outbox-find-send workspace id) :chat-receipt)))
         (niwa-workspace-outbox-replay workspace adapter connection)
         (should (= before (length (prompts))))
         (should-not (niwa-turn-busy-p chat))
@@ -839,7 +850,7 @@ Use THREAD if supplied, else the fixture's default thread."
            (receipt (niwa-admission-test--submit workspace connection "reply-event" "alice" "Reply here." 'claimed))
            (writer-id (plist-get receipt :recipient))
            (enqueue (symbol-function 'niwa-agent-control-enqueue-session-mail))
-           (fail t))
+           (fail t) diagnostic)
       (niwa-admission-test--wait-turn (niwa-coordination--live-buffer writer-id) "Reply here." #'prompts)
       (dolist (observer (list broken-id healthy-id))
         (niwa-workspace-inbox-set-observer workspace connection "thread" observer t))
@@ -851,9 +862,13 @@ Use THREAD if supplied, else the fixture's default thread."
                      (when (and fail (equal broken-id (niwa-session-session-id session)))
                        (error "Injected mailbox commit failure"))
                      (apply enqueue session record args))))
-          (niwa-workspace-outbox-deliver workspace id adapter)
-          (niwa-test--await 10 "Healthy observer got no copy"
-            (niwa-admission-test--outbox-copied-p healthy mail-id))
+          (niwa-test--with-captured-diagnostics diagnostic
+            (niwa-workspace-outbox-deliver workspace id adapter)
+            (niwa-test--await 10 "Healthy observer got no copy"
+              (niwa-admission-test--outbox-copied-p healthy mail-id)))
+          (should (equal diagnostic
+                         (format "niwa [%s]: Outbox context for %s is pending: Injected mailbox commit failure\n"
+                                 (niwa-workspace-root workspace) broken-id)))
           (should-not (niwa-admission-test--outbox-copied-p broken mail-id))
           (should (equal (list broken-id)
                          (mapcar #'car (plist-get (niwa-workspace-outbox-find-send workspace id) :pending-observers))))
@@ -862,6 +877,13 @@ Use THREAD if supplied, else the fixture's default thread."
         (niwa-test--await 10 "Replay did not deliver the failed copy"
           (niwa-admission-test--outbox-copied-p broken mail-id))
         (should-not (plist-get (niwa-workspace-outbox-find-send workspace id) :pending-observers))
+        (dolist (observer (list healthy broken))
+          (with-current-buffer observer
+            (niwa-test--await 10 "Observer did not finish its turn"
+              (and (> (niwa-session-turn-count niwa--session) 0) (not (niwa-turn-busy-p observer))))
+            (should (= 1 (cl-count mail-id (niwa-transcript-audit-buffer-spans 'mailbox-receipt)
+                                   :key (lambda (span) (plist-get (plist-get span :record) :id)) :test #'equal)))))
+        (should (= 2 (cl-count-if (lambda (prompt) (string-search text prompt)) (prompts))))
         (should (= 1 (length (niwa-recording-test--posts adapter))))))))
 
 (niwa-deftest niwa-workspace-outbox/observer-fanout-failure ()
@@ -915,6 +937,14 @@ Use THREAD if supplied, else the fixture's default thread."
   :doc "ACP publishes a pending receipt when the existing chat resolves again"
   (niwa-admission-test--outbox-receipt-reopen 'acp))
 
+(defun niwa-admission-test--observer-next-turn (observer engine prompts)
+  "Send OBSERVER's next turn on ENGINE and await it in PROMPTS."
+  (let (progress)
+    (niwa-test--with-captured-messages progress
+      (niwa-admission-test--owner-send observer "OBSERVER-NEXT-TURN"))
+    (should (equal progress (if (eq engine 'gptel) "Querying co-test...\n" "")))
+    (niwa-admission-test--wait-turn observer "OBSERVER-NEXT-TURN" prompts)))
+
 (defun niwa-admission-test--outbox-observer-fence (engine change &optional resume)
   "Check an unread sent-reply copy on ENGINE after CHANGE; nil keeps it.
 With RESUME, read it from the saved mailbox instead of the live queue.
@@ -965,8 +995,7 @@ After `resubscribe', a copy sent under the new subscription still arrives."
             (setq observer (niwa-coordination--session-buffer workspace observer-id)
                   session (buffer-local-value 'niwa--session observer))
             (should (niwa-agent-control-session-mail-record session mail-id)))
-          (niwa-admission-test--owner-send observer "OBSERVER-NEXT-TURN")
-          (niwa-admission-test--wait-turn observer "OBSERVER-NEXT-TURN" #'prompts)
+          (niwa-admission-test--observer-next-turn observer engine #'prompts)
           (should (eq (and (memq change '(nil repeat)) t) (prompted-p text)))
           (when fresh-id
             (should (prompted-p fresh))
@@ -1141,20 +1170,25 @@ readable and a confirmed unsubscribe retires the copy instead."
                 (should-not (plist-get record :wake))
                 (should (eq record (niwa-agent-control-session-mail-record session mail-id)))
                 (should (niwa-workspace-inbox-claim-dispatch session record)))
-            (let ((mode (file-modes state)))
+            (let ((mode (file-modes state)) probe prune claim)
               (set-file-modes state #o600)
               (unwind-protect
                   (progn
-                    (should (eq 'file-missing
-                                (car (should-error (with-temp-buffer (insert-file-contents remote))))))
-                    (niwa-workspace-inbox-prune-wakes session)
-                    (should (niwa-workspace-inbox-claim-dispatch session record))
+                    (niwa-test--with-captured-messages probe
+                      (should (eq 'file-missing
+                                  (car (should-error (with-temp-buffer (insert-file-contents remote)))))))
+                    (niwa-test--with-captured-messages prune
+                      (niwa-workspace-inbox-prune-wakes session))
+                    (niwa-test--with-captured-messages claim
+                      (should (niwa-workspace-inbox-claim-dispatch session record)))
                     (should (eq record (niwa-agent-control-session-mail-record session mail-id)))
                     (should (plist-get record :wake)))
-                (set-file-modes state mode))))
+                (set-file-modes state mode))
+              (dolist (diagnostics (list probe prune claim))
+                (should (equal (delete-dups (string-lines diagnostics))
+                               (list (concat "File is missing: " remote)))))))
           (should (eq (and lapse t) (null (niwa-agent-control-session-mail-record session mail-id))))
-          (niwa-admission-test--owner-send observer "OBSERVER-NEXT-TURN")
-          (niwa-admission-test--wait-turn observer "OBSERVER-NEXT-TURN" #'prompts))
+          (niwa-admission-test--observer-next-turn observer engine #'prompts))
         (should-not (niwa-agent-control-session-mail-record session mail-id))
         (with-current-buffer observer
           (should (= (if lapse 0 1)
@@ -1259,8 +1293,7 @@ observer stays subscribed and still reads the lead."
       (should (equal (list id) (plist-get (niwa-workspace-inbox-thread-binding workspace connection "thread") :observers)))
       (niwa-admission-test--hold observer nil)
       (niwa-test--await 10 "Observer did not settle" (not (niwa-turn-busy-p observer)))
-      (niwa-admission-test--owner-send observer "OBSERVER-NEXT-TURN")
-      (niwa-admission-test--wait-turn observer "OBSERVER-NEXT-TURN" #'prompts)
+      (niwa-admission-test--observer-next-turn observer engine #'prompts)
       ;; The bound primary reads the same lead, so only the observer's own transcript counts.
       (should (= (if keep 1 0) (niwa-admission-test--mail-count observer connection "old-lead")))
       (should-not (niwa-agent-control-session-mail-record session mail-id)))))

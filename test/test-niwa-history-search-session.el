@@ -612,6 +612,25 @@
       (niwa-workspace-clear-registry)
       (delete-directory root t))))
 
+(defun test-niwa-history-session--save-copy ()
+  "Save the current session under a new name and verify its confirmation."
+  (let (notice)
+    (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Synthetic copy")))
+      (prog1 (niwa-test--with-captured-messages notice (niwa-save-session t))
+        (should (equal "Session saved as Synthetic copy\n" notice))))))
+
+(defun test-niwa-history-session--finish-unreported (workspace request)
+  "Settle the current task without dispatching a report for WORKSPACE's REQUEST."
+  (let ((id (plist-get request :id)) (task-id (niwa-session-session-id niwa--session)) notice)
+    (niwa-test--with-captured-messages notice
+      (niwa-coordination-test--finish-turn (current-buffer))
+      (niwa-test--await 10 "Task did not settle" (null niwa--current-request)))
+    (should (equal notice (format "Task %s ended without reporting on request %s; see M-x niwa-coordination-status\n"
+                                  task-id id)))
+    (let ((outcome (seq-find (lambda (r) (equal (plist-get r :id) id)) (niwa-coordination-requests workspace))))
+      (should (eq 'lost (plist-get outcome :status)))
+      (should-not (plist-get outcome :report)))))
+
 (niwa-deftest niwa-history-session-copied-lookup
   (:doc "Save As cannot republish a private root lookup from a retained child or the root")
   (niwa-coordination-test--with-workspace
@@ -637,13 +656,14 @@
         (setq turn (concat "sessions://current/history/turns/" (niwa-request-exchange-id niwa--current-request)))
         (goto-char (point-max))
         (insert (propertize "\nFinished.\n" 'gptel 'response))
-        (niwa-coordination-test--finish-turn task)
-        (niwa-test--await 10 "Task did not settle" (null niwa--current-request)))
+        (test-niwa-history-session--finish-unreported workspace request))
       (niwa-session--set-agent-registry session (list (cons "/root/check" record)))
       (with-current-buffer child
         (niwa--transcript-org-mode)
         (setq-local buffer-file-name (expand-file-name relative (niwa-session-save-path session)))
-        (gptel-mode 1)
+        (let (activation)
+          (niwa-test--with-captured-diagnostics activation (niwa-transcript-enable-gptel-mode))
+          (should (equal "" activation)))
         (setq-local niwa--session session niwa--agent-invocation inv)
         (should (funcall (niwa-tools-visibility inv) "Read"))
         (insert "Ordinary child history.\n\n")
@@ -663,8 +683,7 @@
                       "Private assignment." (test-niwa-history-session--call t "Read" :file_path child-link))))
         (should (= 2 (test-niwa-history-session--count
                       "Private assignment." (test-niwa-history-session--call t "Read" :file_path root-link))))
-        (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Synthetic copy")))
-          (setq path (niwa-save-session t)))
+        (setq path (test-niwa-history-session--save-copy))
         (setq sid (niwa-session-session-id session))
         (should-not (equal sid original))
         (should (string-search "Private assignment." (niwa-session-artifacts-read-artifact session relative t))))
@@ -674,6 +693,9 @@
           (when (buffer-live-p child) (kill-buffer child))
           (setq task (niwa-session-persistence-restore path nil nil workspace)))
         (with-current-buffer task
+          (should (local-variable-p 'gptel-backend))
+          (should (eq backend gptel-backend))
+          (should (equal "co-test:co-main" (niwa-model-current-provider-label task)))
           (should (equal sid (niwa-session-session-id niwa--session)))
           (dolist (link (list child-link root-link))
             (dolist (text (list (test-niwa-history-session--call t "Read" :file_path link)
@@ -767,14 +789,16 @@
 (niwa-deftest niwa-history-session-save-as
   (:doc "Save As from a real fork does not transfer private evidence to the next identity")
   (let* ((root (make-temp-file "niwa-history-save-as-" t))
+         (gptel--known-backends nil)
+         (backend (gptel-make-openai "copy-test" :host "copy.invalid" :models '(copy-main)))
          (workspace (test-niwa-session-persistence--make-workspace root))
          (source (test-niwa-history-search--source workspace "source" ""))
          (session (car source)) (buffer (cdr source))
          (link "sessions://current/history/root") child path fork-sid sid)
     (unwind-protect
-        (cl-letf (((symbol-function 'niwa--run-session-start-hooks) #'ignore)
-                  ((symbol-function 'niwa-model-apply-session-policy) #'ignore))
+        (cl-letf (((symbol-function 'niwa--run-session-start-hooks) #'ignore))
           (with-current-buffer buffer
+            (niwa-model-set-session-provider session (list :backend backend :model 'copy-main))
             (goto-char (point-max))
             (niwa-request-begin session)
             (insert "Public question.\n\n" (propertize "Done.\n" 'gptel 'response))
@@ -789,11 +813,10 @@
                   '((:id "report:r-123" :type REPORT :sender "session:task" :recipient "/root"
                          :meta (:request-id "r-123") :payload "Private report.")))
             (niwa-tools--handle-message-inject
-             (gptel-make-fsm :info (list :buffer child :backend nil :data (list :messages []))))
+             (gptel-make-fsm :info (list :buffer child :backend backend :data (list :messages []))))
             (niwa-session-artifacts-save niwa--session child)
             (should (string-search "Private report." (test-niwa-history-session--call t "Read" :file_path link)))
-            (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Synthetic copy")))
-              (setq path (niwa-save-session t)))
+            (setq path (test-niwa-history-session--save-copy))
             (setq sid (niwa-session-session-id niwa--session))
             (should (length= (delete-dups (list sid fork-sid (niwa-session-session-id session))) 3))
             (should (equal fork-sid (niwa-session-forked-from-session-id niwa--session)))
@@ -808,6 +831,7 @@
               (setq child (niwa-session-persistence-restore path nil nil workspace)))
             (with-current-buffer child
               (should (equal sid (niwa-session-session-id niwa--session)))
+              (should (equal "copy-test:copy-main" (niwa-model-current-provider-label child)))
               (let* ((data (niwa-session-codec-serialize niwa--session))
                      (proof (caddr (plist-get data :history-copy-boundary))))
                 (dolist (boundary (list nil (list fork-sid 1 proof) (list sid 1 (concat "0 " (make-string 64 ?a)))))
@@ -1013,8 +1037,7 @@
         (test-niwa-history-session--tool "Bash" '(:command "check") "Public result."
                                          (list :execution-id "check" :output-path output :detail "Hidden facts"))
         (insert (propertize "Public answer.\n" 'gptel 'response))
-        (niwa-coordination-test--finish-turn task)
-        (niwa-test--await 10 "Task did not settle" (null niwa--current-request))
+        (test-niwa-history-session--finish-unreported workspace request)
         (should (= (niwa-session-turn-count session) 1)))
       (dolist (buffer (list task sibling task))
         (with-current-buffer buffer
@@ -1055,7 +1078,10 @@
       (with-current-buffer task
         (let ((text (test-niwa-history-session--call t "Read" :file_path link)))
           (should (string-search "Full output unavailable" text))
-          (should-not (string-search output text)))))))
+          (should-not (string-search output text))))
+      (should-not (niwa-agent-control-context-mailbox owner))
+      (should-not (niwa-turn-busy-p (niwa-session-root-buffer owner)))
+      (should (= 2 (length payloads))))))
 
 (niwa-deftest niwa-history-session-turns
   (:doc "A root citation crosses two rotations without losing genuine repetitions")
