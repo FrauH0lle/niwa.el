@@ -179,6 +179,9 @@
 (declare-function niwa-working-note-files-listing "niwa-working-note-files" (directory address))
 (autoload 'niwa-working-note-files-listing "niwa-working-note-files")
 
+;; `niwa-tool-usage'
+(autoload 'niwa-tool-usage-available-p "niwa-tool-usage")
+
 (defconst niwa-resource-supported-schemes
   '(work artifact skill agent history memory mcp shared niwa notes)
   "Closed set of resource address schemes understood by niwa.")
@@ -326,8 +329,7 @@ Characters outside the unreserved set may appear literally or escaped;
 the caller derives the canonical spelling from the decoded value.
 
 When ALLOW-SEPARATOR is non-nil, a decoded slash is data within the
-component.  This is used only for the encoded native URI component of an
-MCP address."
+component, as in opaque backend names and native MCP URIs."
   (let ((index 0)
         (bytes nil))
     (while (< index (length raw))
@@ -377,12 +379,21 @@ MCP address."
                 (list "Empty resource path component")))
       (mapcar #'niwa-resource--decode-component raw-components))))
 
-(defun niwa-resource--exact-components (tail)
-  "Parse TAIL as exact names, rejecting wildcards before percent decoding."
+(defun niwa-resource--exact-components (tail &optional opaque-catalogs)
+  "Parse TAIL as exact names, rejecting wildcards before percent decoding.
+Names under OPAQUE-CATALOGS may contain encoded slashes, not dot segments."
   (when (string-match-p "[][{}*]" tail)
     (signal 'niwa-resource-error
             '("Use Glob for patterns; percent-encode literal wildcard characters")))
-  (niwa-resource--parse-components tail))
+  (unless (string-empty-p tail)
+    (let* ((raw (split-string tail "/" nil))
+           (head (niwa-resource--decode-component (car raw)))
+           (opaque (member head opaque-catalogs)))
+      (cons head (cl-loop for part in (cdr raw)
+                          for name = (niwa-resource--decode-component part opaque)
+                          when (member name '("." ".."))
+                          do (signal 'niwa-resource-error '("Unsafe resource path component"))
+                          collect name)))))
 
 (defun niwa-resource--canonical-components (components)
   "Return canonical slash-separated encoding for COMPONENTS."
@@ -948,9 +959,13 @@ Physical resolution is intentionally not performed here."
       (let* ((specific
               (pcase scheme
                 ('niwa
-                 (let ((parts (niwa-resource--exact-components tail)))
-                   (when (and parts (not (equal (car parts) "docs")))
-                     (signal 'niwa-resource-error '("Unknown catalog; Read niwa://")))
+                 (let ((parts (niwa-resource--exact-components tail '("quotas"))))
+                   (pcase (car parts)
+                     ((or 'nil "docs"))
+                     ("quotas"
+                      (when (or (cddr parts) (and (cdr parts) (string-suffix-p "/" address)))
+                        (signal 'niwa-resource-error '("Expected niwa://quotas/ or niwa://quotas/BACKEND"))))
+                     (_ (signal 'niwa-resource-error '("Unknown catalog; Read niwa://"))))
                    (list :components parts
                          :dynamic-p (or (null (cdr parts))
                                         (string-suffix-p "/" address)))))
@@ -1606,10 +1621,13 @@ the union index read, which already tolerates missing roots."
          (signal 'niwa-resource-unavailable
                  (list "Internal resource error: artifact file reached discovery execution"))))
       ('niwa
-       (if components
-           (niwa-resource--docs-listing (plist-get data :physical-path)
-                                        (plist-get data :address))
-         "niwa://docs/ - Installed Markdown documentation and packaged manuals, not live tool contracts."))
+       (pcase (car components)
+         ("quotas" (list :quota (cadr components)))
+         ("docs" (niwa-resource--docs-listing (plist-get data :physical-path)
+                                              (plist-get data :address)))
+         (_ (concat "niwa://docs/ - Installed Markdown documentation and packaged manuals, not live tool contracts."
+                    (when (and session (niwa-tool-usage-available-p))
+                      "\nniwa://quotas/ - Fetch fresh account-wide subscription quotas for all supported backends; append an encoded backend name for one.")))))
       ('skill
        (if (null (plist-get data :source-file))
            (niwa-resource--skill-list-result session context)
@@ -1801,7 +1819,7 @@ before an authorized handler receives a backing path or virtual record."
                      (string-suffix-p ".log.gz" (car (last components)))))
         (setq data (plist-put data :unavailable-p t))))
      ((eq scheme 'niwa)
-      (when components
+      (when (equal (car components) "docs")
         (setq root (niwa-resource--root scheme nil)
               physical (niwa-resource--safe-path root (cdr components)))
         (let ((directory (file-directory-p physical)))
@@ -1973,13 +1991,16 @@ errors before any content or handler is reached."
                        (string-suffix-p ".log.gz" (car (last components)))))
           (setq data (plist-put data :unavailable-p t))))
        ((eq scheme 'niwa)
+        (when (and (equal (car components) "quotas") (not (eq operation 'read)))
+          (signal 'niwa-resource-error '("Subscription quotas support Read only")))
         (when (and (null components) (not (eq operation 'read)))
           (signal 'niwa-resource-error
                   '("Bare niwa:// supports Read only; search niwa://docs/")))
         (setq data (niwa-resource--refresh-data data)
               root (plist-get data :root)
               physical (plist-get data :physical-path)
-              logical-p (and (eq operation 'read) (plist-get data :dynamic-p))))
+              logical-p (and (eq operation 'read)
+                             (or (equal (car components) "quotas") (plist-get data :dynamic-p)))))
        ((eq scheme 'skill)
         (if (plist-get parsed :dynamic-p)
             (setq logical-p t)
@@ -2232,7 +2253,8 @@ executor."
                     (when (and (listp result) (plist-member result :resource-search-documents))
                       (setq descriptor (append descriptor result)))
                     (when (and (listp result)
-                               (or (plist-member result :history-workspace)
+                               (or (plist-member result :quota)
+                                   (plist-member result :history-workspace)
                                    (plist-member result :shared-view)))
                       (setq descriptor (append descriptor result)))
                     (if executor

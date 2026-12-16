@@ -28,6 +28,7 @@ are not filesystem paths.
 | `shared://` | Yes | No | Text views | Shared whiteboards and documents; a remote HTML artifact's files |
 | `niwa://` | Yes | No | No | Niwa catalog discovery |
 | `niwa://docs/` and descendants | Yes | Yes | Yes | Installed Markdown documentation |
+| `niwa://quotas/` or `niwa://quotas/BACKEND` | Yes | No | No | Fetch fresh subscription quotas for all supported backends or one encoded name |
 | `mcp://` | Yes | No | No | Connected servers' advertised resources |
 
 Read `niwa://docs/` for the index and immediate entries, or Glob `**/*.md`

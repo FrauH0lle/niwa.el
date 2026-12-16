@@ -27,6 +27,10 @@
 (declare-function niwa-skill-name "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-source-dir "niwa-skills-core" (skill) t)
 
+;; `niwa-tool-usage'
+(autoload 'niwa-tool-usage-available-p "niwa-tool-usage")
+(autoload 'niwa-tool-usage-links "niwa-tool-usage")
+
 (defvar niwa--data-buffer)
 (defvar niwa--session)
 
@@ -139,8 +143,20 @@ consulted; no candidate file is opened."
 (defun niwa-resource-capf--niwa (token metadata)
   "Complete catalog TOKEN from local METADATA without opening a manual."
   (cond
-   ((and (string-prefix-p token "niwa://docs/") (not (equal token "niwa://docs/")))
-    '(("niwa://docs/" . " [installed documentation]")))
+   ((not (string-prefix-p "niwa://docs/" token))
+    (append
+     (when (string-prefix-p token "niwa://docs/")
+       '(("niwa://docs/" . " [installed documentation]")))
+     (when (niwa-resource-capf--session)
+       (with-current-buffer (if (buffer-live-p (bound-and-true-p niwa--data-buffer))
+                                niwa--data-buffer (current-buffer))
+         (cond
+          ((string-prefix-p "niwa://quotas/" token)
+           (cl-loop for link in (niwa-tool-usage-links)
+                    when (string-prefix-p token link)
+                    collect (cons link " [subscription quota]")))
+          ((and (string-prefix-p token "niwa://quotas/") (niwa-tool-usage-available-p))
+           '(("niwa://quotas/" . " [fetch account-wide quotas]"))))))))
    ((string-prefix-p "niwa://docs/" token)
     (condition-case nil
         (let* ((parent (substring token 0 (1+ (cl-position ?/ token :from-end t))))

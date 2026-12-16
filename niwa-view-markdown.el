@@ -270,6 +270,9 @@ source buffer.  Resolution runs here, on click, never during a redraw."
             (plist-get (niwa-resource-parse-address address) :canonical)
           (error (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "%s" (error-message-string err)))))
   (cond
+   ((string-prefix-p "niwa://quotas/" address)
+    (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer))
+                                "Use Read %s to fetch account-wide subscription quotas" address))
    ;; Browser-made item ids are UUIDs; `shared://library' is no item.
    ((and (string-match "\\`shared://\\([a-zA-Z0-9_-]+\\)\\(?:/\\|\\'\\)" address)
          (not (equal (match-string 1 address) "library")))

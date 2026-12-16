@@ -50,6 +50,13 @@
 (declare-function niwa-tool-editing-view "niwa-tool-editing" (components callback &optional search))
 (autoload 'niwa-tool-editing-view "niwa-tool-editing")
 
+;; `niwa-tool-usage'
+(autoload 'niwa-tool-usage-available-p "niwa-tool-usage")
+(autoload 'niwa-tool-usage-read "niwa-tool-usage")
+
+;; `niwa-tools'
+(defvar niwa-tools--current-engine)
+
 ;; `niwa-system'
 (autoload 'niwa-system-workspace-config-files "niwa-system")
 
@@ -1456,14 +1463,19 @@ content, not a read failure.\n</system-reminder>"
                 (format "No files found under %s" address)
               result))))
 
-(defun niwa-tool-fs-read--virtual-text (text args address)
-  "Read virtual TEXT with the normal bounded text Read behavior."
-  (let* ((args (niwa-tool-fs-read--normalize-read-args args))
-         (offset (plist-get args :offset))
-         (limit (plist-get args :limit)))
+(defun niwa-tool-fs-read--virtual-args (args)
+  "Validate text Read ARGS before fetching virtual content."
+  (let ((args (niwa-tool-fs-read--normalize-read-args args)))
     (when (or (plist-get args :pages)
               (niwa-tool-fs-read--media-transform-requested-p args))
       (error "Virtual resources only support text Read options"))
+    args))
+
+(defun niwa-tool-fs-read--virtual-text (text args address)
+  "Read virtual TEXT with the normal bounded text Read behavior."
+  (let* ((args (niwa-tool-fs-read--virtual-args args))
+         (offset (plist-get args :offset))
+         (limit (plist-get args :limit)))
     (unless (stringp text)
       (error "Internal resource error: %s did not return text" address))
     (if (string-empty-p text)
@@ -1532,6 +1544,21 @@ from a private copy the Read releases."
 (defun niwa-tool-fs-read--resource-path (args path address k)
   "Read authorized PATH for ADDRESS with bounded Read ARGS, then call K."
   (cond
+   ((and (listp path) (plist-member path :quota))
+    (niwa-tool-fs-read--virtual-args args)
+    (let ((fail niwa-tool-fs-read--fail)
+          (buffer (current-buffer))
+          (engine niwa-tools--current-engine))
+      (niwa-tool-usage-read
+       (plist-get path :quota)
+       (niwa-pipeline-handler-resumable
+        (lambda (text)
+          (condition-case err
+              (let ((niwa-tools--current-engine engine))
+                (unless (and (buffer-live-p buffer) (niwa-tool-usage-available-p))
+                  (error "Subscription quota access denied for this caller"))
+                (funcall k (niwa-tool-fs-read--virtual-text text args address)))
+            (error (funcall fail err))))))))
    ((and (listp path) (plist-member path :shared-view))
     (niwa-tool-fs-read--shared args path address k))
    ((and (listp path) (plist-get path :virtual))

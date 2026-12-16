@@ -118,6 +118,7 @@ account is never included."
   (let (readings)
     (pcase-dolist (`(,name . ,limit)
                    (niwa-subscription-usage-provider--codex-buckets payload))
+      (unless (stringp name) (error "Invalid quota label"))
       (dolist (key '(primary_window secondary_window))
         (when-let* ((window (alist-get key limit)))
           (pcase-let ((`(,used ,seconds ,reset)
@@ -215,7 +216,15 @@ Preserve native Markdown formatting.  Session totals and behavior are omitted."
      (lambda (response info)
        (unless (eq response 'abort)
          (if (not (stringp response))
-             (funcall callback nil (or (plist-get info :error) "Claude usage inspection failed"))
+             ;; Native diagnostics can contain host paths and account details.
+             (let ((reason (plist-get info :error)))
+               (funcall callback nil
+                        (if (or (eq parse #'niwa-subscription-usage-provider--claude-text)
+                                (member reason '("ACP startup timed out"
+                                                 "ACP inspection response timed out"
+                                                 "Claude usage response timed out")))
+                            (or reason "Claude usage inspection failed")
+                          "Claude usage inspection failed; check the CLI login and adapter.")))
            (let (text failure)
              (condition-case err
                  (setq text (funcall parse response))
@@ -231,7 +240,11 @@ Preserve native Markdown formatting.  Session totals and behavior are omitted."
              (niwa-subscription-usage-provider--claude claude callback))
             (t (funcall callback nil "Subscription usage is available for Codex OAuth and Claude Code backends. Select one in the session and refresh.")
                #'ignore))
-    (error (funcall callback nil (error-message-string err)) #'ignore)))
+    (error (funcall callback nil
+                    (if (eq codex #'niwa-subscription-usage-provider--codex-text)
+                        (error-message-string err)
+                      "Subscription inspection failed; check the provider setup."))
+           #'ignore)))
 
 (defun niwa-subscription-usage-provider-fetch (backend callback)
   "Retrieve BACKEND subscription information and return a canceller.

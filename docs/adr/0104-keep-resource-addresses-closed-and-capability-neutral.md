@@ -52,6 +52,10 @@ source sibling of the loaded bytecode, or from the loaded library itself when
 no source sibling is available. Resource descendants retain their containment
 checks; package-manager symlinks identify the owner, not exceptions for content.
 
+`niwa://quotas/` is a separate, caller-restricted catalog. Only Read of the
+collection or an exact backend starts fresh provider requests. A directory
+listing of `niwa://`, completion and link rendering use no provider transport.
+
 Search exclusions follow the logical resource family even after descendant
 dispatch resolves a backing directory. Artifact discovery omits unpublished
 execution spools, and installed-document discovery remains Markdown-only.
@@ -125,6 +129,12 @@ substitute for checking a settled operation's result.
 ## Decision history
 
 All revisions below refine ADR 0104's closed resolver decision.
+
+- **Explicit subscription quotas (2026-12-16).** Account usage requires network
+  or adapter activity, unlike installed documentation. Reuse the authority,
+  cancellable retrieval and plain quota projection of `SubscriptionUsage`
+  rather than probing on discovery or exposing `/usage` display data. The
+  new locators introduce no stored binding or format change.
 
 - **Sessionless catalog navigation (2026-12-16).** The original bare Read
   recursively listed every installed document. Moving documentation under

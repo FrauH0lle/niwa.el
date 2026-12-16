@@ -13,6 +13,8 @@ Read account-wide subscription quotas as plain data.
 ### How to use `SubscriptionUsage`
 
 - Takes no arguments and waits for each provider (up to about 30 seconds).
+- For just one backend, use Read on `niwa://quotas/BACKEND` instead. Encode
+  the backend name as one component, including `%2F` for `/`.
 - Returns a JSON array with one object per configured Codex OAuth or Claude
   Code backend: `backend` (its name), `current` (true for this session's
   backend), and either `error` (an actionable message) or `readings`.

@@ -319,7 +319,7 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-editing.el     SharedCreate/Edit/SaveImage tools, shared:// views
   niwa-tool-skills.el      Skill and ListSkills tool schemas
   niwa-tool-introspect.el  EmacsDescribe/EmacsFind/EmacsManual introspection
-  niwa-tool-usage.el       SubscriptionUsage: plain quota readings across subscription backends
+  niwa-tool-usage.el       SubscriptionUsage and explicit quota Read: access and parallel retrieval
   niwa-buddy.el            edit recording, diff assembly, briefs, review requests
   niwa-buddy-feed.el       /buddy: feed a session's plan, Goal, or exchange to Buddy
   niwa-buddy-note.el       Buddy-authored workspace notes and review-local tools

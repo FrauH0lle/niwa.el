@@ -609,6 +609,12 @@ error. The handler returns `(:cancel FUNCTION)`; cancelling the call cancels
 every pending HTTP request and isolated Claude ACP inspection and suppresses
 late delivery.
 
+`Read` of `niwa://quotas/` shares that parallel retrieval and cancellation.
+`niwa://quotas/BACKEND` selects just one backend by its encoded name. The
+bounded text result adds an observation time and exact links to the same
+per-backend JSON objects. Both dispatch and asynchronous delivery require the
+caller's effective `SubscriptionUsage` access. Neither path updates `/usage`.
+
 Preset application also resolves its tool specs from the current registry.
 Reloading a native tool therefore updates the next request's schema and
 handler instead of leaving a stale `gptel-tool` captured by an older preset.

@@ -34,6 +34,7 @@ resource URI.
 | Shared item | `shared://`, `shared://ID[/PART]`, `shared://library[/NAME][/sheet.png]` | yes | no | text views | attached remote HTML files only |
 | Niwa catalogs | `niwa://` | yes | no | no | no |
 | Packaged documentation | `niwa://docs/`, `niwa://docs/RELATIVE-PATH` | yes | yes | yes | no |
+| Subscription quotas | `niwa://quotas/`, `niwa://quotas/BACKEND` | yes | no | no | no |
 
 ## Prompt availability
 
@@ -589,6 +590,15 @@ children, not a recursive inventory. Read uses the usual line limits and offsets
 Use Glob with `**/*.md` for recursive discovery and Grep for matching lines.
 Pass the returned address and line number to Read as `file_path` and `offset`.
 Search starts at `niwa://docs/` or a descendant, not the catalog directory.
+
+Callers with `SubscriptionUsage` access also see `niwa://quotas/`. Only an
+explicit Read fetches fresh account-wide usage. Read `niwa://quotas/BACKEND`
+for one configured backend (encode its name as one component, including `%2F`
+for `/`), or `niwa://quotas/` for all supported backends in parallel. Each
+Read, including pagination, is a new observation. The timestamped result pairs
+backend links with [quota readings or per-backend errors](tools.md), not model
+readiness, launch permission, session costs or Goal usage. Completion and
+transcript navigation never initiate retrieval.
 
 Each operation observes the installed files at execution time. A prepared
 directory cannot become a document or vice versa. The manuals under
