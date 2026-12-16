@@ -1,0 +1,107 @@
+;;; codex.el --- Isolated Codex worker -*- lexical-binding: t -*-
+
+;;; Commentary:
+;; Evaluated via stdin in the networkless worker only.  The host receives
+;; request data and owns the only actual provider connection.
+
+;;; Code:
+
+(unless (and noninteractive (null load-file-name)) (error "Use the isolated worker"))
+
+(require 'gptel-openai-oauth)
+(require 'niwa-agent-control)
+(require 'niwa-auth)
+(require 'niwa-engine-test-support)
+(require 'niwa-gptel-retry)
+
+(defun niwa-codex--emit (packet)
+  "Write one JSON PACKET to the driver."
+  (princ (decode-coding-string (gptel--json-encode packet) 'utf-8))
+  (terpri))
+
+(defun niwa-codex--sources ()
+  "Collect synthetic Python files for independent sandbox replay."
+  (vconcat
+   (cl-loop for dir in '("." "tests") when (file-directory-p dir)
+            append (cl-loop for file in (directory-files dir t "\\.py\\'")
+                            when (file-regular-p file)
+                            collect (list :name (file-relative-name file)
+                                          :source (with-temp-buffer
+                                                    (insert-file-contents file nil 0 65537)
+                                                    (buffer-string)))))))
+
+(defun niwa-codex--send (fsm owner)
+  "Exchange one native FSM request from OWNER for an SSE stream."
+  (let* ((info (gptel-fsm-info fsm))
+         (wire (plist-get info :data))
+         (backend (plist-get info :backend)))
+    (niwa-codex--emit
+     (list :backend (symbol-name (type-of backend))
+           :wire wire
+           :eval (if (seq-find (lambda (tool) (equal (plist-get tool :name) "Eval"))
+                               (plist-get wire :tools))
+                     (vconcat (niwa-tools--eval-roster owner :engine fsm))
+                   [])))
+    (concat "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"
+            (decode-coding-string (base64-decode-string (read-string "")) 'utf-8))))
+
+(niwa-install)
+(unless (and (equal emacs-version "31.1")
+             (equal (symbol-file 'gptel-request) "/deps/gptel/gptel-request.el")
+             (equal (symbol-file 'niwa-view-send) "/src/niwa-view-composer.el"))
+  (error "Unexpected worker runtime"))
+(setq niwa-gptel-retry-max-retries 0 niwa-provider-stall-timeout nil
+      gptel--known-backends nil)
+(gptel-make-openai-oauth
+ "Codex" :models '((gpt-6.3-astra :capabilities (media tool-use json url responses-api)
+                                 :context-window 272
+                                 :reasoning-effort (member low medium high xhigh max))))
+
+(defun niwa-codex-run (task)
+  "Run frozen benchmark TASK."
+  (niwa-benchmark-with-target task
+    (niwa-engine-test--with-session
+      (niwa-request-end)
+      (niwa-codex--trial task session buffer workspace))))
+
+(defun niwa-codex--trial (task session buffer workspace)
+  "Observe TASK in SESSION's BUFFER and WORKSPACE."
+  (let ((request (getenv "REQUEST"))
+        (send (symbol-function 'gptel-curl-get-response))
+        launches owner)
+    (niwa-preset-apply (intern (getenv "PRESET")))
+    (niwa-model-set-session-provider session (niwa-model-resolve-provider "Codex:gpt-6.3-astra"))
+    (niwa-model-set-session-effort session 'high)
+    (niwa-benchmark-prepare session buffer workspace task)
+    ;; Preserve native streaming parser, callbacks and continuation.  Substitute
+    ;; a pipe for curl: no auth lookup, network or header reaches this worker.
+    (cl-letf (((symbol-function 'niwa-auth-codex-ready-p) #'always)
+              ((symbol-function 'niwa-agent-control-spawn)
+               (lambda (_session name _message _callback &rest keys)
+                 (push (list :name name :model (plist-get keys :model)
+                             :effort (plist-get keys :effort) :role (plist-get keys :role))
+                       launches)
+                 (error "Launch blocked")))
+              ((symbol-function 'gptel-curl-get-response)
+               (lambda (fsm)
+                 (let ((context (niwa-tools--context-for fsm)))
+                   (unless (cond (owner (eq context owner))
+                                 ((equal task "resume") (niwa-agent-invocation-p context))
+                                 (t (eq context session)))
+                     (error "Unexpected model caller"))
+                   (setq owner context))
+                 (let ((reply (niwa-codex--send fsm owner)))
+                   (cl-letf (((symbol-function 'gptel--curl-path) (lambda () "/usr/bin/python3"))
+                             ((symbol-function 'gptel-curl--get-config-args)
+                              (lambda (_) '("-c" "import sys;sys.stdout.buffer.write(sys.stdin.buffer.read())")))
+                             ((symbol-function 'gptel-curl--get-config) (lambda (_info _id) reply)))
+                     (funcall send fsm))))))
+      (let ((result (niwa-benchmark-run-scenario task request session buffer workspace)))
+        (niwa-codex--emit
+         (list :result result
+               :files (when (equal task "guidance") (with-current-buffer buffer (niwa-codex--sources)))
+               :choices (vconcat (reverse niwa-benchmark-choices))
+               :launches (vconcat (reverse launches))))))))
+
+(provide 'codex)
+;;; codex.el ends here
