@@ -397,7 +397,8 @@ every frame was written."
 
 (defun niwa-collaboration--guest-actor (guest)
   "Return how edits by GUEST are attributed."
-  (concat "Guest: " (plist-get guest :name)))
+  (if (plist-get guest :local) "Host"
+    (concat "Guest: " (plist-get guest :name))))
 
 (defun niwa-collaboration--handle-artifact-delete (room peer frame)
   "Delete the published artifact FRAME names for writable guest PEER in ROOM.

@@ -244,7 +244,8 @@
     summaryParts[key] = text || '';
     summaryWarnings[key] = warning === true;
     const bits = Object.values(summaryParts).filter(Boolean);
-    sessionBox.hidden = bits.length === 0;
+    // Before welcome, opening the phone sheet would select a placeholder section.
+    sessionBox.hidden = state.local === null || bits.length === 0;
     if (roomButton) roomButton.hidden = sessionBox.hidden;
     sessionSummary.textContent = bits.join(' · ');
     sessionSummary.dataset.warning =
@@ -374,16 +375,23 @@
       if (id) selectFilter(`item:${id}`);
       document.getElementById('composer-input')?.focus();
     }});
-  // The host learns a new name at once; a hello carries the current one.
-  const names = window.niwaGuestName.create({
-    initials: window.niwaPresence.initials,
-    onChange: name => {
-      state.guestName = name;
-      send({t: 'set-name', name});
-      editing.setName(name);
-    },
-  });
-  names.ready.then(name => { state.guestName = name; });
+  // Creating a guest name already touches storage and contacts other tabs.
+  let names;
+  async function roomHello({local}) {
+    if (local !== true) {
+      names ??= window.niwaGuestName.create({
+        initials: window.niwaPresence.initials,
+        onChange: name => {
+          state.guestName = name;
+          send({t: 'set-name', name});
+          editing.setName(name);
+        },
+      });
+      await names.ready;
+      state.guestName = names.current();
+    }
+    return helloFrame(credentials, {name: names?.current(), guestId: guestId(), ...presence.hello()});
+  }
   const sessions = window.niwaSessionView.create(
     {state, send, el, encode: base64urlEncode, decode: base64urlDecode,
      notice: flashNotice, manageInvitations: () => hostView.openInvitations(),
@@ -1583,8 +1591,11 @@
   }
 
   function setArmedInvocation(entries) {
-    state.armed = entries || [];
-    renderComposerScope();
+    // Roster updates change hints, not the selection or its focused Remove button.
+    if (entries !== state.armed) {
+      state.armed = entries || [];
+      renderComposerScope();
+    }
     if (composerInput) {
       const entry = state.armed[0];
       composerInput.placeholder = state.armed.length > 1
@@ -1632,15 +1643,28 @@
     });
   }
 
-  function showSkillChips(entries) {
+  function showSkillChips(entries, refresh = false) {
+    const armed = refresh ? state.armed : [];
+    const focused = refresh && skillChips
+      ? state.roster[Array.from(skillChips.children).indexOf(document.activeElement)]
+      : null;
     state.roster = (Array.isArray(entries) ? entries : [])
       .filter(entry => entry && typeof entry.name === 'string' && entry.name)
-      .map(entry => ({
-        name: entry.name,
-        kind: entry.kind === 'skill' ? 'skill' : 'command',
-        hint: typeof entry.hint === 'string' ? entry.hint : null,
-      }));
-    setArmedInvocation([]);
+      .map(entry => {
+        const kind = entry.kind === 'skill' ? 'skill' : 'command';
+        const existing = armed.find(item => item.name === entry.name && item.kind === kind);
+        return Object.assign(existing || {}, {
+          name: entry.name, kind, hint: typeof entry.hint === 'string' ? entry.hint : null,
+        });
+      });
+    // Keep an unavailable selection explicit until it returns or is removed.
+    setArmedInvocation(armed);
+    if (focused) {
+      const index = state.roster.findIndex(item => item.name === focused.name && item.kind === focused.kind);
+      const chip = skillChips.children[index];
+      (chip && !chip.hidden ? chip : state.roster.length ? skillSearch : composerInput)
+        .focus({preventScroll: true});
+    }
     summarizeSession('commands',
       state.roster.length ? plural(state.roster.length, 'command') : '');
   }
@@ -2000,6 +2024,8 @@
     } else if (frame.t === 'composer-context' && state.owner && !state.readOnly) {
       state.issueContext = Array.isArray(frame.issues) ? frame.issues.filter(issue => typeof issue === 'string') : [];
       renderComposerScope();
+    } else if (frame.t === 'commands' && state.connected && !state.readOnly && Array.isArray(frame.commands)) {
+      showSkillChips(frame.commands, true);
     } else if (frame.t === 'queued') {
       flashNotice(typeof frame.position === 'number'
                   ? `Queued — #${frame.position} in line.`
@@ -2232,9 +2258,13 @@
       const text = composerInput.value;
       const armed = state.armed;
       const filter = state.filter;
-      const name = names.current();
+      const name = names?.current();
       try {
         await tray.settled();
+        if (armed.some(entry => !state.roster.includes(entry))) {
+          flashNotice('A selected command or skill is no longer available. Remove it to send.');
+          return;
+        }
         const submittedFiles = tray.items();
         // An armed invocation may legitimately carry no arguments.
         if (!text.trim() && !submittedFiles.length && !armed.length) return;
@@ -2301,8 +2331,8 @@
         {label: 'Attach files', run: () => attachButton.click()},
         !skillsButton.hidden && {label: 'Skills and commands', detail: String(state.roster.length),
                                  run: () => skillsButton.click()},
-        {label: `Posting as ${names.current()}`, detail: 'Change',
-         run: () => document.getElementById('composer-identity').click()},
+        names && {label: `Posting as ${names.current()}`, detail: 'Change',
+                  run: () => document.getElementById('composer-identity').click()},
         {label: 'Expand editor', run: () => {
           window.niwaComposer.setExpanded(composerInput, true);
           composerInput.focus({preventScroll: true});
@@ -2424,13 +2454,13 @@
     nav.enter(credentials.roomId, rawFragment);
     if (linkFragment.includes('?')) nav.note({panel: null, tab: null, view: null, ...routeState(linkFragment)});
     nav.render();
-    Promise.all([importKey(credentials.keyBytes), names.ready]).then(([key]) => {
+    importKey(credentials.keyBytes).then(key => {
       transport = transportApi.create({
         roomId: credentials.roomId,
         key,
         giveUpMs: GIVE_UP_MS,
         joinGraceMs: JOIN_GRACE_MS,
-        hello: () => helloFrame(credentials, {name: names.current(), guestId: guestId(), ...presence.hello()}),
+        hello: roomHello,
         onConnection: setConnection,
         onFrame: handleFrame,
         onGiveUp: () => {

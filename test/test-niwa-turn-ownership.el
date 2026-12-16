@@ -522,7 +522,8 @@
                (user-error "The session became busy before dispatch"))))
           (funcall decide nil))
         (should (eq 'cancelled (niwa-prompt-submission-state accepted)))
-        (should (member "The session became busy before dispatch" messages))))))
+        (should (member (format "niwa [%s]: The session became busy before dispatch" root)
+                        messages))))))
 
 (niwa-deftest niwa-view--dispatch-prepared-outcome/ownership (:quiet t)
   ,test

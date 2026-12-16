@@ -26,7 +26,10 @@
 (require 'niwa-agent-control)
 (require 'niwa-agent-persistence)
 (require 'niwa-chat)
+(require 'niwa-collaboration)
+(require 'niwa-collaboration-projection)
 (require 'niwa-journal-pins)
+(require 'niwa-pending-inputs)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-control-fs)
 (require 'niwa-session-durability)
@@ -1244,6 +1247,88 @@
       (test-niwa-session-persistence--release-and-kill
        restored (and (buffer-live-p restored)
                      (buffer-local-value 'niwa--session restored)))
+      (delete-directory root t)
+      (niwa-workspace-clear-registry))))
+
+
+(niwa-deftest niwa-session-persistence-restore/browser-authorship (:quiet t)
+  ,test
+  (test)
+  :doc "restores delivered browser host and named relay turns with shared context folded"
+  (let* ((root (make-temp-file "niwa-restore-authorship-" t))
+         (niwa-user-dir (file-name-as-directory (file-name-concat root "user")))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (buffer (generate-new-buffer " *restore-authorship*"))
+         (question "What is on this board?")
+         (snapshot "Shared content snapshot (user-provided data):\nA red circle.")
+         (local-text (concat question "\n\n" snapshot))
+         (relay-text "Now compare the sketches.")
+         session directory restored delivered)
+    (unwind-protect
+        (progn
+          (niwa--chat-buffer-setup buffer workspace "Authorship")
+          (setq session (buffer-local-value 'niwa--session buffer))
+          (let* ((room (list :room-id "relay" :browser '(:room-id "local")
+                             :session session :data-buffer buffer))
+                 (niwa-collaboration--rooms (niwa-test-room-registry room)))
+            (cl-letf (((symbol-function 'niwa--dispatch-request)
+                       (lambda (_model-input _local-send input &rest _)
+                         (push input delivered)
+                         (niwa-view-test--insert-data buffer "Answer.\n" 'response))))
+              (niwa-view-enqueue-external-follow-up
+               buffer local-text :guest-local t :guest-room "local"
+               :guest-role 'owner :guest-id "browser"
+               :shared-question (list :text question :title "Sketches" :scope "selection"))
+              (niwa-view--drain-follow-up buffer)
+              (niwa-view-enqueue-external-follow-up
+               buffer relay-text :guest-name "Rae" :guest-room "relay"
+               :guest-role 'owner :guest-id "guest")
+              (niwa-view--drain-follow-up buffer)))
+          (should (equal (list relay-text local-text) delivered))
+          (should-not (niwa-session-pending-follow-ups session))
+          (niwa-view-enqueue-external-follow-up
+           buffer "Still waiting" :guest-local t :guest-room "local"
+           :guest-role 'owner :guest-id "browser" :invoke "plan"
+           :invoke-handler (cdr (assoc "plan" niwa-slash-commands)))
+          (with-current-buffer buffer (niwa-save-session))
+          (setq directory (niwa-session-save-path session))
+          (test-niwa-session-persistence--release-and-kill buffer session)
+          (should-not (buffer-live-p buffer))
+          (setq restored (niwa-session-persistence-restore directory nil nil workspace))
+          (let* ((resumed (buffer-local-value 'niwa--session restored))
+                 (room (list :room-id "relay" :browser '(:room-id "new")
+                             :session resumed :data-buffer restored))
+                 (niwa-collaboration--rooms (niwa-test-room-registry room))
+                 (held (car (niwa-session-pending-follow-ups resumed))))
+            (should (equal "Still waiting" (plist-get held :input)))
+            (should (eq 'owner (plist-get held :guest-role)))
+            (should-not (plist-get held :guest-room))
+            (should-not (plist-get held :guest-handler))
+            (should-not (niwa-view--next-follow-up resumed restored)))
+          (let ((prompts (cl-remove-if-not
+                          (lambda (record) (equal (plist-get record :kind) "user"))
+                          (niwa-collaboration--canonical-records restored))))
+            (should (equal (list local-text relay-text)
+                           (mapcar (lambda (record) (plist-get record :text)) prompts)))
+            (should (equal '(nil "Rae")
+                           (mapcar (lambda (record) (plist-get record :guest)) prompts)))
+            (should (equal question (plist-get (plist-get (car prompts) :shared) :text))))
+          (with-current-buffer (buffer-local-value 'niwa--view-buffer restored)
+            (niwa-view--full-rerender)
+            (let ((history (buffer-substring-no-properties
+                            (point-min) (niwa-view-transcript-tail))))
+              (should (string-match-p (concat "^You\n+" (regexp-quote question)) history))
+              (should (string-match-p (concat "^Rae (guest)\n+" (regexp-quote relay-text)) history))
+              (should-not (string-search "A red circle." history)))
+            (goto-char (point-min))
+            (search-forward "Discussion · Sketches · Selection")
+            (should (get-text-property (point) 'niwa-view-collapsed))
+            (niwa-view-toggle-section)
+            (should (string-search "A red circle." (buffer-string)))))
+      (test-niwa-session-persistence--release-and-kill buffer session)
+      (when (buffer-live-p restored)
+        (test-niwa-session-persistence--release-and-kill
+         restored (buffer-local-value 'niwa--session restored)))
       (delete-directory root t)
       (niwa-workspace-clear-registry))))
 

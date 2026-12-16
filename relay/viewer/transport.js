@@ -162,9 +162,9 @@
       nextSocket.binaryType = 'arraybuffer';
       socket = nextSocket;
       // The hello waits for the host's challenge, which binds this socket.
-      async function join(challenge) {
+      async function join(challenge, hello) {
         binding = {socket: nextSocket, challenge, seq: 0, nonce};
-        if (!await send(options.hello())) return;
+        if (!await send(hello)) return;
         if (ended || socket !== nextSocket
             || nextSocket.readyState !== WebSocket.OPEN) return;
         await options.onOpen();
@@ -191,7 +191,11 @@
             backoffMs = 1000;
             if (frame.t === 'challenge') {
               // Only the first: a socket's binding never changes.
-              if (!binding && typeof frame.challenge === 'string') join(frame.challenge);
+              if (!binding && typeof frame.challenge === 'string') {
+                // Keep other sends unbound until the hello is ready to go first.
+                const hello = await options.hello(frame);
+                if (!ended && socket === nextSocket) join(frame.challenge, hello);
+              }
             } else if (!('nonce' in frame) || frame.nonce === nonce) {
               // Another nonce marks a frame the host sent another
               // connection, replayed by the relay; broadcasts carry none.

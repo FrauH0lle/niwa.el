@@ -19,6 +19,7 @@
 (require 'niwa-artifact-store)
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-guest)
+(require 'niwa-collaboration-projection)
 (require 'niwa-collaboration-transport)
 (require 'niwa-collaboration-artifact)
 (require 'niwa-collaboration-discussions)
@@ -521,6 +522,26 @@ artifacts schema, notes and gone, and SENT collects outgoing frames."
                                            :shared)
                                 :questionId)))
       (should-not (niwa-collaboration-discussions--question-known-p data-buf item "other"))))
+  :doc "local questions replay as host turns without losing retry and selection context"
+  (niwa-test--with-discussion-room
+    (let ((local (list :local t :owner t :writable t :name "Host" :guest-id "browser"))
+          (question (niwa-test--discussion-post :item "artifact:schema")))
+      (plist-put room :browser '(:room-id "local"))
+      (niwa-test--discussion-act room local question)
+      (niwa-session-set-pending-input-paused session nil)
+      (cl-letf (((symbol-function 'gptel-send) #'ignore))
+        (niwa-view--drain-follow-up data-buf))
+      (should-not (niwa-session-pending-follow-ups session))
+      (let ((user (cl-find "user" (niwa-collaboration--canonical-records data-buf)
+                           :key (lambda (record) (plist-get record :kind)) :test #'equal)))
+        (should (equal "Make this bigger" (plist-get (plist-get user :shared) :text)))
+        (should-not (plist-get user :guest)))
+      (with-current-buffer view-buf
+        (niwa-view--full-rerender)
+        (should (string-match-p "Make this bigger" (buffer-string)))
+        (should-not (string-match-p "(guest)" (buffer-string))))
+      (niwa-test--discussion-act room local question)
+      (should-not (niwa-session-pending-follow-ups session))))
   :doc "finds a request accepted before compaction; an unreadable archive leaves others unknown"
   (niwa-test--raw-segments
     (let* ((directory (make-temp-file "discussion-retry-" t))
@@ -745,9 +766,28 @@ answers in DATA-BUF."
   "Return the discussions the host stores for WORKSPACE's item ID."
   (append (plist-get (niwa-shared-editing--read workspace id) :discussions) nil))
 
-(niwa-deftest niwa-collaboration-discussions-perform ()
+(niwa-deftest niwa-collaboration-discussions-perform/both-stores ()
   ,test
   (test)
+  :doc "Local notes show Host to other readers without asking the assistant on either store"
+  (cl-flet ((check (room reader item)
+              (let* ((local (list :local t :owner t :writable t :name "Host"))
+                     (post (niwa-test--discussion-post
+                            :item item :target '(:kind "whole") :actor "forged"
+                            :toAssistant :json-false))
+                     (reply (niwa-test--shared-act room local post))
+                     (listed (niwa-test--shared-act room reader (list :action "list" :item item)))
+                     (discussion (elt (plist-get listed :discussions) 0))
+                     (message (elt (plist-get discussion :messages) 0)))
+                (should (equal (plist-get reply :discussionId) "general"))
+                (should (equal (plist-get message :actor) "Host"))
+                (should (equal (plist-get message :text) "Make this bigger"))
+                (should-not (niwa-session-pending-follow-ups (plist-get room :session))))))
+    (niwa-test--with-discussion-room
+      (check room guest "tool-1"))
+    (niwa-test--with-shared-discussion-room
+      (check room guest (concat "artifact:" board))))
+
   :doc "refuses blank whole-item posts and replies on both stores, even when asking"
   (cl-flet ((check (room guest item)
               (dolist (action '("post" "reply"))

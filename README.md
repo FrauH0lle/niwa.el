@@ -701,8 +701,8 @@ per workspace as `.niwa/input-history.eld`.
 - **Artifacts.** `M-x niwa-artifacts` opens the project artifact cockpit. See
   [`docs/view.md`](docs/view.md).
 - **Open locally.** `/browser` (or `b` in the session menu) opens the current
-  session in your browser with owner access, without sharing it through a
-  relay. `/browser stop` revokes local access to that session. Save pending
+  session as you, without a guest name or relay share. Keep the link private:
+  it grants owner access. `/browser stop` revokes local access. Save pending
   edits first; see [local browser access](docs/collaboration.md#open-locally).
 - **Share with others.** `/collab` shares the current session with browser guests
   through a relay and `/collab stop` ends only that share. `/collab lobby` shares

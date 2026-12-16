@@ -1646,6 +1646,7 @@ async function main() {
   first.dispatch('open');
   await tick();
   assert.equal(first.sent.length, 0, 'no hello before the challenge');
+  assert.equal(nodes['session-box'].hidden, true, 'do not open a partial room menu before welcome');
   await deliver({t: 'challenge', challenge: 'challenge-one'});
   await waitFor(() => first.sent.length === 1, 'sealed hello');
   const hello = await unsealRaw(key, first.sent[0]);
@@ -2303,6 +2304,25 @@ async function main() {
   assert.match(textOf(nodes['composer-scope']), /Runs \/plan/);
   // Sending carries the name as its own field, never a parsed sigil.
   nodes['composer-input'].value = 'add a retry cap';
+  const commandEntries = [
+    {name: 'plan', kind: 'command', hint: '[prompt]'},
+    {name: 'review', kind: 'skill'}, {name: 'design', kind: 'skill'},
+  ];
+  const removePlan = nodes['composer-scope'].children[0].children[0];
+  removePlan.focus();
+  await deliver({t: 'commands', commands: commandEntries.slice(1)});
+  assert.ok(nodes['composer-scope'].children[0].children[0] === removePlan,
+            'menu updates must not replace the focused Remove button');
+  assert.doesNotMatch(textOf(nodes['skill-chips']), /\/plan/);
+  assert.equal(nodes['composer-input'].value, 'add a retry cap');
+  assert.match(textOf(nodes['composer-scope']), /Runs \/plan/);
+  nodes.composer.dispatch('submit');
+  await tick();
+  assert.match(textOf(nodes.notice), /no longer available/i);
+  assert.equal(first.sent.length, skillBefore);
+  assert.equal(nodes['composer-input'].value, 'add a retry cap');
+  await deliver({t: 'commands', commands: commandEntries});
+  assert.match(textOf(nodes['skill-chips']), /\/plan/);
   nodes.composer.dispatch('submit');
   await waitFor(() => first.sent.length === skillBefore + 1, 'invocation');
   assert.deepEqual(await unseal(key, first.sent[skillBefore]),

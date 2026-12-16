@@ -82,6 +82,8 @@
                   "niwa-collaboration-guest" (overlay))
 (declare-function niwa-collaboration--on-state
                   "niwa-collaboration-guest" (data-buffer state))
+(declare-function niwa-collaboration--publish-commands
+                  "niwa-collaboration-guest" (room))
 (declare-function niwa-collaboration--push-audience
                   "niwa-collaboration-guest" (session room audience))
 (autoload 'niwa-collaboration--push-audience "niwa-collaboration-guest")
@@ -296,17 +298,17 @@ This does not close the share or override the system inhibitor setting."
   "Commands and skills a writable guest may invoke, by link tier.
 
 An alist keyed by the symbols `full\=' and `owner\='.  Each value follows
-the shape of `global-minor-mode\=' mode lists: t admits every local slash
+the shape of `global-minor-mode\=' mode lists: t admits every relay-eligible
 command and user-invocable skill, nil admits none, and a list is read
 left to right until an element decides -- a bare name admits that name,
 `(not NAME...)\=' refuses those names, t admits, nil refuses, and an
 implicit nil ends the list.  For instance
 
   ((full \"plan\" \"goal\" \"review\" \"verify\")
-   (owner (not \"learn\" \"remember\") t))
+   (owner (not \"learn\") t))
 
-offers a full-link guest four buttons and an owner-link guest everything
-but the two memory-writing skills.  An owner link with no entry of its
+offers a full-link guest four commands and an owner-link guest everything
+eligible except `learn\='.  An owner link with no entry of its
 own uses the `full\=' entry.  Write bare names without a sigil: niwa
 resolves whether a name is a local slash command or a skill and uses the
 right one, commands first.
@@ -314,8 +316,8 @@ right one, commands first.
 The admitted names are offered to the guest as tappable chips in the
 welcome, validated against this same value when an invocation arrives,
 and again when the queued entry is delivered, so a change takes effect
-immediately.  Names in `niwa-collaboration-unsafe-guest-commands\='
-are refused even when admitted here.  Guest free text is never parsed
+immediately.  Local browser owners bypass this policy, not the browser
+command classification.  Guest free text is never parsed
 for slash commands; the typed frame is the only invocation surface a
 guest has."
   :type '(alist :key-type (choice (const full) (const owner))
@@ -329,18 +331,19 @@ guest has."
                                                           (repeat string))))))
   :group 'niwa)
 
-(defconst niwa-collaboration-unsafe-guest-commands
-  '("model" "clear" "tools" "plugin" "skills" "prompt"
-    "browser" "collab" "help" "btw" "tokens" "ps" "worktree" "buddy")
-  "Local slash commands a guest may never invoke, whatever the allowlist.
-
-These either mutate durable session state (`clear\='), manage local or
-relay access (`browser\=', `collab\='), enable a host-wide feature like
-`buddy\=' which watches every buffer, or only report to the host\='s
-display -- an echo area message, a cockpit, a transient -- that no guest
-can see or dismiss.  Keeping the refusal here rather than in the
-host\='s judgement means a mistaken allowlist entry cannot become an
-escalation or a dead button.")
+(defconst niwa-collaboration-browser-commands
+  '(("browser" . emacs) ("btw" . emacs) ("buddy" . emacs)
+    ("clear" . emacs) ("collab" . emacs) ("help" . emacs)
+    ("init" . emacs) ("model" . emacs) ("plugin" . emacs)
+    ("prompt" . emacs) ("ps" . emacs) ("remember" . emacs)
+    ("skills" . emacs) ("tokens" . emacs) ("tools" . emacs)
+    ("usage" . emacs) ("worktree" . emacs)
+    ("compact" . relay) ("goal" . relay) ("plan" . relay)
+    ("review" . relay) ("stop" . relay) ("verify" . relay))
+  "Browser reach of each registered slash command, including optional ones.
+Only `local' and `relay' allow local owners.  Only `relay' also allows
+relay guests, subject to `niwa-collaboration-guest-skills'.  Host controls
+and commands requiring an Emacs display belong to `emacs'.")
 
 (defcustom niwa-collaboration-remote-interactions t
   "Whether full-link guests may answer pending interactions.
@@ -458,14 +461,17 @@ entry that is already gone."
   "This needs a decision in Emacs on the host first"
   "What a guest is told when its action would have asked in Emacs.")
 
-(defun niwa-collaboration-notify-guest (session guest-id message)
+(defun niwa-collaboration-notify-guest (session guest-id message &optional entry)
   "Show MESSAGE to SESSION's guests whose stable identity is GUEST-ID.
+For a queued ENTRY, notify only peers on its original grant.
 A notice is informational: the guest stays connected."
   (when-let* ((room (niwa-collaboration--room-for-session session))
               ((stringp guest-id)))
     (condition-case nil
         (maphash (lambda (peer guest)
-                   (when (equal guest-id (plist-get guest :guest-id))
+                   (when (and (equal guest-id (plist-get guest :guest-id))
+                              (or (not entry)
+                                  (niwa-collaboration--guest-queue-entry-p room guest entry)))
                      (niwa-collaboration--transport-send
                       (plist-get room :transport) peer
                       (list :t "notice" :message message))))
@@ -686,9 +692,10 @@ does not withdraw it.  A stopped or replaced share cannot vouch for it."
         (id (plist-get entry :guest-room))
         (room (niwa-collaboration--room-for-buffer data-buffer)))
     (and (memq role '(full owner)) (stringp id)
-         (or (equal id (plist-get room :room-id))
+         (if (plist-get entry :guest-local)
              (and (eq role 'owner) (not invitation)
-                  (equal id (plist-get (plist-get room :browser) :room-id))))
+                  (equal id (plist-get (plist-get room :browser) :room-id)))
+           (equal id (plist-get room :room-id)))
          (or (not invitation)
              (when-let* ((workspace (niwa-session-workspace session))
                          ((fboundp 'niwa-collaboration-invitation-valid-p)))
@@ -1043,7 +1050,7 @@ COMPLETED-TRIGGER names the finished root turn's initiator."
 (defun niwa-collaboration--on-session-event (data-buffer event)
   "Publish what DATA-BUFFER's session EVENT changes for its room.
 A rename, manual or automatic, changes the name the room is headed by
-and the title of its current chat; a history save may change its Goal."
+and the title of its current chat.  Plan and Goal state affect commands."
   (pcase event
     ('rename
      (niwa-collaboration-notify-request-changed data-buffer)
@@ -1052,7 +1059,12 @@ and the title of its current chat; a history save may change its Goal."
      (niwa-collaboration-notify-history-changed data-buffer))
     ('save-history
      (when-let* ((room (niwa-collaboration--room-for-buffer data-buffer)))
-       (niwa-collaboration--publish-goal room)))))
+       (niwa-collaboration--publish-goal room)))
+    ('plan-mode
+     (niwa-collaboration-notify-request-changed data-buffer)))
+  (when (memq event '(plan-mode save-history replace-history))
+    (when-let* ((room (niwa-collaboration--room-for-buffer data-buffer)))
+      (niwa-collaboration--publish-commands room))))
 
 (defun niwa-collaboration-notify-history-changed (data-buffer)
   "Refresh DATA-BUFFER's browser history after a segment transition commits."

@@ -146,7 +146,7 @@
 (declare-function niwa-view--start-fork-skill-turn
                   "niwa-view-composer"
                   (input display-text &optional hook-context
-                         submitted-draft dispatch))
+                         submitted-draft dispatch before-insert))
 (declare-function niwa-view--visible-draft "niwa-view-composer" ())
 (autoload 'niwa-view--assert-live-tip "niwa-view-composer")
 (autoload 'niwa-view--forward-input "niwa-view-composer")
@@ -1235,13 +1235,16 @@ outcome.  WORKLOAD overrides the verifier's model policy when non-nil."
          (gptel--update-status " Ready" 'success))))))
 
 (defun niwa-review--send-from-view
-    (display prompt hint view-buffer data-buffer &optional command cwd target)
+    (display prompt hint view-buffer data-buffer &optional command cwd target delivery)
   "Run COMMAND task for DISPLAY, PROMPT, and HINT from VIEW-BUFFER.
-DATA-BUFFER receives the task transcript."
+DATA-BUFFER receives the task transcript.  DELIVERY holds the queued
+invocation callbacks of `niwa-view-run-invocation'."
   (with-current-buffer view-buffer
     ;; Captured before the hook runs: it may be asynchronous, and the
     ;; composer must keep whatever the user types meanwhile.
-    (let ((submitted-draft (niwa-view--visible-draft)))
+    (let ((submitted-draft (niwa-view--visible-draft))
+          (before-send (plist-get delivery :before-send))
+          (on-sent (plist-get delivery :on-sent)))
       (niwa-view--run-prompt-submit-hook
        display display
        (lambda (submission)
@@ -1259,11 +1262,13 @@ DATA-BUFFER receives the task transcript."
                     :display-text hook-input
                     :before-send
                     (lambda ()
+                      (when before-send (funcall before-send))
                       (niwa-view-history-add hook-input))
+                    :after-insert on-sent
                     :prompt-checked t
                     :submission submission
                     :submitted-draft submitted-draft))
-               (niwa-view-history-add display)
+               (unless before-send (niwa-view-history-add display))
                (niwa-view--start-fork-skill-turn
                 (if hook-context
                     (concat display "\n\n" hook-context)
@@ -1271,6 +1276,7 @@ DATA-BUFFER receives the task transcript."
                 display hook-context submitted-draft
                 (lambda (request)
                   (niwa-prompt-submission-commit submission)
+                  (when on-sent (funcall on-sent))
                   (niwa-request-call-owned
                    request data-buffer
                    (lambda ()
@@ -1283,10 +1289,16 @@ DATA-BUFFER receives the task transcript."
                       (lambda (invocation)
 			(niwa-review--insert-progress-handle
                          invocation hint command))
-                      command cwd target)))))))))))))
+                      command cwd target))))
+                (when before-send
+                  (lambda ()
+                    (funcall before-send)
+                    (niwa-view-history-add display))))))))
+       (plist-get delivery :on-block)))))
 
-(defun niwa-review--dispatch (prompt hint &optional cwd command target)
-  "Dispatch COMMAND with PROMPT, HINT, CWD, and optional package TARGET."
+(defun niwa-review--dispatch (prompt hint &optional cwd command target delivery)
+  "Dispatch COMMAND with PROMPT, HINT, CWD, and optional package TARGET.
+Pass queued DELIVERY callbacks through to the view."
   (let ((command (or command 'review)))
     (niwa-review--ensure-dispatch-deps command)
     (let* ((data-buffer (or (niwa-review--current-data-buffer)
@@ -1306,10 +1318,12 @@ DATA-BUFFER receives the task transcript."
         (user-error "No niwa chat buffer available for %s output"
                     command-name))
       (niwa-review--ensure-dispatch-allowed data-buffer)
+      (when (and delivery (not view-buffer))
+        (user-error "The queued command needs a live chat view"))
       (if view-buffer
           (progn
             (niwa-review--send-from-view
-             display prompt hint view-buffer data-buffer command cwd target)
+             display prompt hint view-buffer data-buffer command cwd target delivery)
             'niwa-view-sent)
         (message "niwa: running %s for %s" command-name hint)
         (niwa-review--record-direct-turn
@@ -1333,15 +1347,16 @@ DATA-BUFFER receives the task transcript."
           (list :type 'custom :instructions instructions))
     (niwa-review--read-target cwd command)))
 
-(defun niwa-review--run-command (&optional instructions command)
-  "Run validation COMMAND using optional target INSTRUCTIONS."
+(defun niwa-review--run-command (&optional instructions command delivery)
+  "Run validation COMMAND using optional target INSTRUCTIONS.
+Pass queued DELIVERY callbacks through to dispatch."
   (let* ((command (or command 'review))
          (cwd (niwa-review--cwd))
          (target (niwa-review--target-from-instructions
                   instructions cwd command))
          (prompt+hint (niwa-review--prompt-and-hint command target cwd)))
     (niwa-review--dispatch
-     (car prompt+hint) (cdr prompt+hint) cwd command target)))
+     (car prompt+hint) (cdr prompt+hint) cwd command target delivery)))
 
 ;;;###autoload
 (defun niwa-review (&optional instructions)

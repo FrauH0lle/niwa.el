@@ -168,7 +168,8 @@ can name local paths or providers; other readers see their category instead."
     :guest-skills :guest-role :shared-question :inert-skills
     :dropped-file-grants :queued-at-time :queued-at-turn :queued-at-goal-id
     :state :request-id)
-  "Durable input fields; prepared submissions and callbacks are never serialized.")
+  "Durable input fields, excluding live grants, preparations and callbacks.
+The role alone keeps restored browser input held without a room grant.")
 
 (defun niwa-recovery-persist-inputs (session &optional steering)
   "Return SESSION's unsubmitted inputs without live preparation state.

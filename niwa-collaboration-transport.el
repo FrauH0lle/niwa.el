@@ -556,7 +556,8 @@ sequence number at or below the last accepted was repeated or reordered."
      (lambda ()
        (when challenge
          (niwa-collaboration--transport-send
-          transport peer (list :t "challenge" :challenge challenge)))
+          transport peer (append (list :t "challenge" :challenge challenge)
+                                 (when (plist-get transport :local-id) '(:local t)))))
        (when (and callback (not (memq (plist-get transport :state) '(down stopped))))
          (funcall callback event peer))))))
 

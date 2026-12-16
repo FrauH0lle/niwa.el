@@ -61,8 +61,10 @@ flowchart TD
 
 Browser skill selections use the same planner with explicit skill names and
 literal message arguments. Only the selected prefix is resolved; a `$skill`
-inside the message does not acquire invocation authority. The collaboration
-host checks each selected name at receipt and queued delivery. See
+inside the message does not acquire invocation authority. Local owners can
+select user-invocable skills independently of relay policy. A registered
+command takes precedence over a same-named skill, even if the command is
+unavailable in browsers. The host rechecks selections at queued delivery. See
 [browser collaboration](collaboration.md#commands-skills-and-tool-display).
 
 ## Discovery

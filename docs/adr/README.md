@@ -230,4 +230,5 @@ to the decision bearing that ID.
 
 - [ADR 0141: Open the browser without sharing](0141-open-the-browser-without-sharing.md)
   amends ADRs 0099 and 0114: local access and relay sharing use one session
-  projection but independent credentials and lifetimes.
+  projection but independent credentials and lifetimes. Only the local owner
+  speaks as the host.

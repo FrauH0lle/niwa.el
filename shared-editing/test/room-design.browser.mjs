@@ -16,14 +16,15 @@ async function openAppearance(page) {
 // The real encrypted relay and host are covered by room.browser.mjs.
 test('room appearance, navigation and decisions preserve work', async t => {
   const {browser,url}=await editorFixture(t),context=await browser.newContext();
-  await context.route('**/transport.js',async route => {
+  const relayTransport = async route => {
     const source=await readFile(new URL('../../relay/viewer/transport.js',import.meta.url),'utf8');
     await route.fulfill({contentType:'text/javascript',body:source+`
       window.niwaViewerTransport={...window.niwaViewerTransport,create(options){
         window.receiveTest=options.onFrame;window.connectionTest=options.onConnection;window.giveUpTest=options.onGiveUp;window.sentTest=[];
-        return {connect(){
+        return {async connect(){
           if(window.closedRoomTest){options.onGiveUp();return;}
           window.reconnectTest=()=>this.connect();
+          await options.hello({t:'challenge',challenge:'design'});
           options.onConnection('Connected','connected');
           options.onFrame({t:'welcome',readOnly:false,commands:[{kind:'skill',name:'review'},{kind:'skill',name:'research'},{kind:'command',name:'plan'}]});
           options.onFrame({t:'snapshot-chunk',final:true,records:[
@@ -55,7 +56,8 @@ test('room appearance, navigation and decisions preserve work', async t => {
           return true;
         }};
       }};`});
-  });
+  };
+  await context.route('**/transport.js',relayTransport);
   const page=await context.newPage();page.setDefaultTimeout(7000);
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto(`${url}/room#designroom000001.${Buffer.alloc(64).toString('base64url')}`);
@@ -76,14 +78,14 @@ test('room appearance, navigation and decisions preserve work', async t => {
   await second.locator('#you-label').getByText(generatedName,{exact:true}).waitFor();
   // A browser with none of its tabs open is someone new.
   const elsewhere=await browser.newContext();
-  await elsewhere.route('**/transport.js',route=>route.fulfill({contentType:'text/javascript',body:'window.niwaViewerTransport={parseFragment(){return null;}};'}));
+  await elsewhere.route('**/transport.js',relayTransport);
   await elsewhere.addInitScript(first=>{
     // Pick the family after the open tab's, so the names cannot match.
     const family='BCDEFGHJKLMPQRSW'.indexOf(first);
     crypto.getRandomValues=array=>{array[0]=family+1;array[1]=0;array[2]=0;return array;};
   },generatedName[0]);
   const stranger=await elsewhere.newPage();
-  await stranger.goto(`${url}/room`);
+  await stranger.goto(`${url}/room#designroom000001.${Buffer.alloc(64).toString('base64url')}`);
   await stranger.locator('#you-label').waitFor({state:'attached'});
   await stranger.waitForFunction(name=>document.getElementById('you-label').textContent&&document.getElementById('you-label').textContent!==name,generatedName);
   await elsewhere.close();
@@ -181,7 +183,7 @@ test('room appearance, navigation and decisions preserve work', async t => {
     await page.evaluate(()=>window.connectionTest('Reconnecting','disconnected'));
     assert.equal(await page.locator(indicator).isVisible(),false);
     // Welcome clears the old decisions; the host sends the pending one again.
-    await page.evaluate(frame=>{window.reconnectTest();window.receiveTest(frame);},request);
+    await page.evaluate(async frame=>{await window.reconnectTest();window.receiveTest(frame);},request);
   }
   const other=await context.newPage();await other.goto(`${url}/room`);
   await openAppearance(page);await page.locator('#palette').selectOption('cool');

@@ -69,10 +69,14 @@
       const label = document.getElementById('you-label');
       if (initial) initial.textContent = initials(name);
       if (label) label.textContent = name;
-      if (menu) menu.title = `You: ${name}`;
+      if (menu) {
+        menu.title = `You: ${name}`;
+        menu.hidden = false;
+      }
       if (identity) {
         identity.textContent = `as ${name}`;
         identity.title = 'Change the name others see';
+        identity.hidden = false;
       }
     }
     function changed() {

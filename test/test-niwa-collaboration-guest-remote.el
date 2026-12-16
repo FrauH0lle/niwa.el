@@ -20,6 +20,7 @@
 (require 'niwa-collaboration)
 (require 'niwa-collaboration-guest)
 (require 'niwa-pending-inputs)
+(require 'niwa-plan-mode)
 
 (require 'niwa-prompt-submission)
 (require 'niwa-session-persistence)
@@ -134,6 +135,36 @@
             (setq sent nil)
             (niwa-collaboration--on-prompt-created overlay)
             (should-not sent)))))))
+
+(niwa-deftest niwa-collaboration--handle-ui-response/host-feedback
+  (:doc "a local answer queues Plan feedback as host but still needs the original grant")
+  (niwa-view-test--with-buffers
+    (let* ((session (niwa-session--create :name "proposal"))
+           (overlay (make-overlay 1 1 view-buf))
+           (room (list :browser (list :room-id "local") :room-id "relay"
+                       :data-buffer data-buf :session session
+                       :guests (make-hash-table :test #'eql)
+                       :ui-requests (make-hash-table :test #'eql)))
+           (niwa-collaboration--rooms (niwa-test-room-registry room))
+           (niwa-collaboration-remote-interactions t))
+      (with-current-buffer data-buf (setq-local niwa--session session))
+      (with-current-buffer view-buf (setq-local niwa--session session))
+      (niwa-session-set-pending-input-paused session t)
+      (overlay-put overlay 'niwa--remote
+                   (list :feedback (lambda (text) (niwa-plan-mode--remote-feedback data-buf text))))
+      (puthash 1 '(:name "Host" :writable t :owner t :local t :ready t :guest-id "browser")
+               (plist-get room :guests))
+      (puthash 41 overlay (plist-get room :ui-requests))
+      (let (messages)
+        (niwa-test--with-captured-messages messages
+          (niwa-collaboration--handle-ui-response room 1 '(:reqId 41 :feedback "Revise it")))
+        (should (string-match-p "niwa: interaction answered in your browser" messages)))
+      (let ((entry (niwa-view--next-follow-up session data-buf)))
+        (should (string-match-p "Revise it" (plist-get entry :input)))
+        (should-not (plist-get entry :guest-name))
+        (plist-put room :browser nil)
+        (should-not (niwa-view--next-follow-up session data-buf))
+        (should (equal (list entry) (niwa-session-pending-follow-ups session)))))))
 
 (niwa-deftest niwa-collaboration--handle-ui-response
   ()

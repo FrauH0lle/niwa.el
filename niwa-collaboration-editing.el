@@ -17,6 +17,8 @@
 (declare-function niwa-collaboration--room-for-session "niwa-collaboration" (session))
 
 ;; `niwa-collaboration-artifact'
+(declare-function niwa-collaboration--guest-actor
+                  "niwa-collaboration-artifact" (guest))
 (declare-function niwa-collaboration--workspace-rooms
                   "niwa-collaboration-artifact" (workspace))
 
@@ -175,8 +177,10 @@ deleted it; a guest viewing it is no longer in it."
                                                             (plist-get preview :shapes)))))
                          :trail (and trail (vconcat (mapcar #'vconcat trail))))))
         (when (equal (plist-get args :mode) "clear")
+          ;; Yjs accepts a clear at the current clock.  Advancing it would
+          ;; suppress the next selection when the user returns to this tab.
           (setq frame (append frame (list :clientId (plist-get guest :editing-client)
-                                          :clock (1+ (or (plist-get guest :editing-clock) 0))))))
+                                          :clock (or (plist-get guest :editing-clock) 0)))))
         (when (equal (plist-get args :mode) "selection")
           (let ((client (plist-get args :clientId)) (cursor (plist-get args :cursor))
                 (clock (plist-get args :clock)))
@@ -195,8 +199,21 @@ deleted it; a guest viewing it is no longer in it."
             (plist-put guest :editing-client client)
             (plist-put guest :editing-clock clock)
             (setq frame (append frame (list :clientId client :clock clock :cursor cursor)))))
+        ;; A tab switch moves the host pointer, not the editing connection.
+        (when (and (plist-get guest :local)
+                   (or (plist-get frame :cursor)
+                       (and point (member (plist-get frame :mode) '("cursor" "laser")))))
+          (maphash (lambda (other tab)
+                     (when (and (not (equal peer other)) (plist-get tab :local)
+                                (plist-get tab :editing-pointing)
+                                (equal (plist-get tab :editing-item) (plist-get args :id)))
+                       (niwa-collaboration-editing--presence
+                        room other tab (list :id (plist-get args :id) :mode "clear"))))
+                   (plist-get room :guests)))
         (maphash (lambda (other recipient)
                    (when (and (not (equal other peer))
+                              (not (and (plist-get guest :local)
+                                        (plist-get recipient :local)))
                               (equal (plist-get recipient :editing-item)
                                      (plist-get args :id)))
                      (niwa-collaboration--transport-send
@@ -291,7 +308,7 @@ properties appended to a successful read reply."
     ;; Closed keys prevent guests providing host state or attribution.
     (let ((request (list :action action
                          :sync (if (equal action "read") t :json-false)
-                         :actor (concat "Guest: " (plist-get guest :name)))))
+                         :actor (niwa-collaboration--guest-actor guest))))
       (dolist (key '(:id :kind :title :data :format :update :opId :transaction :range))
         (when (plist-member args key)
           (setq request (plist-put request key (plist-get args key)))))

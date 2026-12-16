@@ -15,6 +15,7 @@
 (require 'niwa-collaboration-guest)
 (require 'niwa-collaboration-artifact)
 (require 'niwa-collaboration-editing)
+(require 'niwa-collaboration-transport)
 
 (niwa-deftest niwa-collaboration-editing--browser-value
   (:doc "Browser projection keeps editable state and attribution without repeated image snapshots")
@@ -62,6 +63,8 @@
 
 (niwa-deftest niwa-collaboration-editing-handle
 		 (:doc "Incomplete transfers clean up and authority is checked after assembly and before commit")
+		 ,test
+		 (test)
 		 (let* ((directory (make-temp-file "niwa-editing-transfer-" t))
 			(workspace (niwa-workspace--create :type 'file :id "w" :root directory :name "w"))
 			(session (niwa-session--create :save-path directory :authority-mode 'portable
@@ -125,7 +128,56 @@
 		     (niwa-shared-editing-stop)
 		     (niwa-artifact-lease-release-all)
 		     (when (buffer-live-p buffer) (kill-buffer buffer))
-		     (delete-directory directory t))))
+		     (delete-directory directory t)))
+
+  :doc "Host pointers reach relay viewers, not another local tab, and keep their peer ids"
+  (let* ((guests (make-hash-table :test #'eql))
+         (room (list :guests guests :transport 'test))
+         frames)
+    (dolist (peer '(1 2))
+      (puthash peer (list :name "Host" :local t :writable t :editing-item "board") guests))
+    (puthash 3 (list :name "Alice" :writable t :editing-item "board") guests)
+    (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
+               (lambda (_ peer frame)
+                 (push (list peer (plist-get frame :peer) (plist-get frame :name)
+                             (plist-get frame :mode)) frames))))
+      (cl-flet ((point (peer mode)
+                  (niwa-collaboration-editing-handle
+                   room peer (list :t "editing-presence" :id "board" :mode mode
+                                   :name "forged" :point '(20 30)))))
+        (point 1 "cursor")
+        (point 2 "laser")
+        (should (equal frames '((3 2 "Host" "laser") (3 1 "Host" "clear")
+                                (3 1 "Host" "cursor"))))
+        (setq frames nil)
+        (point 3 "cursor")
+        (should (equal (sort frames :key #'car)
+                       '((1 3 "Alice" "cursor") (2 3 "Alice" "cursor")))))))
+
+  :doc "Switching local document tabs leaves the next selection clock usable"
+  (let* ((guests (make-hash-table :test #'eql))
+         (room (list :guests guests :transport 'test))
+         (now 100.0) frames)
+    (dolist (peer '(1 2))
+      (puthash peer (list :name "Host" :local t :writable t :editing-item "doc") guests))
+    (puthash 3 (list :name "Alice" :editing-item "doc") guests)
+    (cl-letf (((symbol-function 'float-time) (lambda (&rest _) now))
+              ((symbol-function 'niwa-collaboration--transport-send)
+               (lambda (_ peer frame)
+                 (push (list peer (plist-get frame :mode) (plist-get frame :clientId)
+                             (plist-get frame :clock)) frames))))
+      (cl-flet ((select (peer client clock)
+                  (niwa-collaboration-editing-handle
+                   room peer (list :t "editing-presence" :id "doc" :mode "selection"
+                                   :clientId client :clock clock :cursor '(:anchor 1)))))
+        (select 1 101 7)
+        (select 2 202 4)
+        (setq now 100.1)
+        (select 1 101 8)
+        (should (equal (nreverse frames)
+                       '((3 "selection" 101 7) (3 "clear" 101 7)
+                         (3 "selection" 202 4) (3 "clear" 202 4)
+                         (3 "selection" 101 8))))))))
 
 (niwa-deftest niwa-collaboration-editing--presence
   (:doc "Terminal clears bypass sample throttling once, with item and writer authority intact")
@@ -339,10 +391,10 @@
             (should-not (directory-files directory nil "excalidrawlib"))))
       (delete-directory directory t))))
 
-(require 'niwa-collaboration-transport)
-
 (niwa-deftest niwa-collaboration-editing-dispatch
   (:doc "Without a session, edits use the given workspace, attach function and authority")
+  ,test
+  (test)
   (let* ((directory (make-temp-file "niwa-editing-sessionless-" t))
          (workspace (niwa-workspace--create :type 'file :id "w" :root directory :name "w"))
          (bystander (niwa-session--create :workspace workspace))
@@ -401,6 +453,43 @@
             (should (equal attached '("board")))
             (plist-put guest :writable nil)
             (should-error (dispatch 3 '(:action "delete" :id "board") #'always))))
+      (niwa-shared-editing-stop)
+      (niwa-artifact-lease-release-all)
+      (delete-directory directory t)))
+
+  :doc "Saved contributions distinguish the local host from a relay owner named Host"
+  (let* ((directory (make-temp-file "niwa-editing-authors-" t))
+         (workspace (niwa-workspace--create :type 'file :id "w" :root directory :name "w"))
+         (niwa-shared-editing--runtimes (make-hash-table :test #'equal))
+         (niwa-artifact-lease--held (make-hash-table :test #'equal))
+         (guests (make-hash-table :test #'eql))
+         (room (list :session (niwa-session--create :workspace workspace) :guests guests))
+         reply)
+    (puthash 1 (list :name "Host" :local t :owner t :writable t) guests)
+    (puthash 2 (list :name "Host" :owner t :writable t) guests)
+    (unwind-protect
+        (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
+                   (lambda (_transport _peer frame)
+                     (when (plist-get frame :reqId)
+                       (setq reply (niwa-shared-editing--parse
+                                    (base64-decode-string (plist-get frame :data))))))))
+          (cl-flet ((edit (peer req-id args)
+                      (setq reply nil)
+                      (niwa-collaboration-editing-dispatch
+                       room peer (gethash peer guests) req-id args workspace #'always #'ignore)
+                      (niwa-test--await 10 "editing reply" reply)
+                      (should-not (plist-get reply :error))
+                      (plist-get reply :result)))
+            (dolist (kind '("whiteboard" "document"))
+              (edit 1 1 (list :action "create" :kind kind :id kind :opId "new" :title "First"))
+              (edit 1 2 (list :action "rename" :id kind :opId "local" :title "Second"
+                              :actor "Guest: forged"))
+              (edit 2 3 (list :action "rename" :id kind :opId "relay" :title "Third"
+                              :local t :actor "Host"))
+              (let ((result (edit 2 4 (list :action "read" :id kind))))
+                (should (equal (mapcar (lambda (tx) (list (plist-get tx :id) (plist-get tx :actor)))
+                                       (plist-get result :transactions))
+                               '(("relay" "Guest: Host") ("local" "Host"))))))))
       (niwa-shared-editing-stop)
       (niwa-artifact-lease-release-all)
       (delete-directory directory t))))

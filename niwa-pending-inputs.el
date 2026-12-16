@@ -66,13 +66,14 @@
 (declare-function niwa-collaboration--guest-grant-valid-p
                   "niwa-collaboration" (entry session data-buffer))
 (declare-function niwa-collaboration-notify-guest
-                  "niwa-collaboration" (session guest-id message))
-(defvar niwa-collaboration-guest-skills)
+                  "niwa-collaboration" (session guest-id message &optional entry))
 (defvar niwa-collaboration-needs-host-message)
 
 ;; `niwa-collaboration-guest'
+(declare-function niwa-collaboration--admitted-invocation-kind
+                  "niwa-collaboration-guest" (name role &optional session local args))
 (declare-function niwa-collaboration--guest-skills-admitted-p
-                  "niwa-collaboration-guest" (names role session))
+                  "niwa-collaboration-guest" (names role session &optional local))
 
 ;; `niwa-coordination'
 (declare-function niwa-coordination-reserved-p
@@ -123,6 +124,7 @@
 ;; `niwa-skills-ui'
 (declare-function niwa-skills-parse-slash-line
                   "niwa-skills-ui" (text))
+(defvar niwa-slash-commands)
 
 ;; `niwa-transport'
 (autoload 'niwa-transport-run-when-idle "niwa-transport")
@@ -227,6 +229,9 @@
     (plist-put niwa-view--pending-resume-entry :delivering nil)
     (setq niwa-view--pending-resume-entry nil)))
 
+(defvar niwa-pending-inputs-invocation-keys nil
+  "Sender and grant to retain on follow-ups queued by a browser command.")
+
 (defvar-local niwa-view--pending-guest-attribution nil
   "Guest attribution audit record for the follow-up being submitted, or nil.
 
@@ -283,10 +288,11 @@ Persist and notify guests once, and only when a queue changed."
       (niwa-gptel-retry-refresh-availability (niwa-session-root-buffer session))))))
 
 (define-error 'niwa-pending-input-room-unverified "The queued message's room grant no longer holds")
+(define-error 'niwa-pending-input-invocation-refused "Queued command or skill no longer available" 'user-error)
 
 (defun niwa-pending-inputs--room-admitted-p (entry session data-buffer)
   "Return non-nil if ENTRY of SESSION may reach DATA-BUFFER."
-  (if (or (plist-get entry :guest-role) (plist-get entry :guest-room)
+  (if (or (plist-get entry :guest-local) (plist-get entry :guest-role) (plist-get entry :guest-room)
           (plist-get entry :guest-invitation))
       (and (fboundp 'niwa-collaboration--guest-grant-valid-p)
            (niwa-collaboration--guest-grant-valid-p entry session data-buffer))
@@ -530,25 +536,25 @@ because the detail body already shows it."
                :keymap niwa-view--pending-inputs-map))))))
 
 (cl-defun niwa-view-enqueue-external-follow-up
-    (data-buffer text &key guest-name guest-id paths invoke
+    (data-buffer text &key guest-name guest-id guest-local paths invoke invoke-handler
                  guest-role guest-room guest-invitation shared-question skills)
   "Queue TEXT as a follow-up that originated outside this Emacs.
 
 DATA-BUFFER owns the session.  GUEST-NAME attributes the entry to a
 collaboration guest; GUEST-ID is that guest's stable identity, which
 the retract seam checks so only the sender can take the entry back.
+GUEST-LOCAL identifies the host's browser, not a named relay guest.
 GUEST-ROOM and any GUEST-INVITATION must still admit the sender at delivery.
 PATHS are files to mention as @file tokens with read grants, like an
 Emacs-side drop; the entry remembers them so a retraction can delete
 them.
 
 Skill tokens in TEXT stay literal at submission: external free text
-carries prompting authority only, never skill invocation.  The one
-exception is INVOKE, a command or skill name the caller has already
-validated against its own allowlist for the guest's link tier
-GUEST-ROLE: TEXT is then that invocation's arguments, dispatched
-through `niwa-view-run-invocation' at delivery and rechecked
-against the same allowlist and tier first.  Return the queued entry,
+carries prompting authority only, never skill invocation.  INVOKE is
+an admitted slash command with TEXT as its arguments.  Delivery rechecks
+its registered INVOKE-HANDLER and arguments under the original path and
+tier GUEST-ROLE.  The handler is never persisted or invoked from the queue.
+Return the queued entry,
 or nil without a live session view.  SHARED-QUESTION is host-validated
 shared-item attribution retained with the delivered prompt.  SKILLS names
 explicitly selected skills applied together, with the same admission recheck."
@@ -569,9 +575,11 @@ explicitly selected skills applied together, with the same admission recheck."
                       session 'follow-up
                       (list :input input
                             :guest-name guest-name
+                            :guest-local guest-local
                             :guest-id guest-id
                             :guest-paths paths
                             :guest-invoke invoke
+                            :guest-handler invoke-handler
                             :guest-skills skills
                             :guest-role guest-role
                             :guest-room guest-room
@@ -1032,34 +1040,50 @@ An unaccepted dispatch retains the combined entry for retry or retraction."
 ;;
 ;;; Automatic delivery
 
-(defun niwa-view--drop-disallowed-guest-skills (session)
-  "Drop SESSION's queued guest invocations the allowlist no longer admits.
-A guest invocation is validated when its frame arrives and again here
-at delivery, against the link tier the entry was queued under, so
-shrinking `niwa-collaboration-guest-skills' or adding a name to the
-unsafe list takes effect for entries already waiting.  Return the
-remaining queue."
+(defun niwa-view--guest-invocation-admitted-p (entry session)
+  "Return non-nil if ENTRY still names the admitted action in SESSION."
+  (let ((name (plist-get entry :guest-invoke))
+        (skills (plist-get entry :guest-skills))
+        (role (plist-get entry :guest-role))
+        (local (plist-get entry :guest-local)))
+    (cond
+     (name (and (not skills) (fboundp 'niwa-collaboration--admitted-invocation-kind)
+                (plist-get entry :guest-handler)
+                (eq (plist-get entry :guest-handler) (cdr (assoc name niwa-slash-commands)))
+                (eq 'command (niwa-collaboration--admitted-invocation-kind
+                              name role session local (niwa-view--pending-input-text entry)))))
+     (skills (and (fboundp 'niwa-collaboration--guest-skills-admitted-p)
+                  (niwa-collaboration--guest-skills-admitted-p skills role session local)))
+     (t t))))
+
+(defun niwa-pending-inputs--discard-attachments (entry)
+  "Remove the attachment files of discarded browser ENTRY."
+  (dolist (path (plist-get entry :guest-paths))
+    (when (file-exists-p path)
+      (ignore-errors (delete-file path)))))
+
+(defun niwa-view--drop-disallowed-guest-skills (session data-buffer)
+  "Drop disallowed invocations in SESSION.
+Keep entries with revoked grants held in DATA-BUFFER."
   (let ((entries (niwa-session-pending-follow-ups session))
         dropped)
     (dolist (entry entries)
-      (let ((name (plist-get entry :guest-invoke))
-            (skills (plist-get entry :guest-skills))
-            (role (plist-get entry :guest-role)))
-        (when (or (and name
-                       (not (and (fboundp 'niwa-collaboration--guest-invocable-p)
-                                 (niwa-collaboration--guest-invocable-p name role))))
-                  (and skills
-                       (not (and (fboundp 'niwa-collaboration--guest-skills-admitted-p)
-                                 (niwa-collaboration--guest-skills-admitted-p
-                                  skills role session)))))
-          (push entry dropped))))
+      (when (and (or (plist-get entry :guest-invoke) (plist-get entry :guest-skills))
+                 (niwa-pending-inputs--room-admitted-p entry session data-buffer)
+                 (not (niwa-view--guest-invocation-admitted-p entry session)))
+        (push entry dropped)))
     (when dropped
       (niwa-pending-inputs--set-queues
        session 'follow-up
        (cl-remove-if (lambda (entry) (memq entry dropped)) entries))
+      (dolist (entry dropped)
+        (niwa-pending-inputs--discard-attachments entry)
+        (niwa-collaboration-notify-guest
+         session (plist-get entry :guest-id)
+         "Queued command or skill no longer available. Check the browser menu and retry." entry))
       (niwa-view--interaction-rebuild)
       (niwa-diagnostic-message (niwa-diagnostic-scope session)
-       "Dropped %d queued guest invocation%s no longer allowed"
+       "Dropped %d queued browser invocation%s no longer allowed"
        (length dropped) (if (= 1 (length dropped)) "" "s")))
     (niwa-session-pending-follow-ups session)))
 
@@ -1079,13 +1103,13 @@ DATA-BUFFER owns the root transcript.  BEFORE-SEND, AFTER-INSERT, and RELEASE
 implement the drain's shared delivery transaction."
   (pcase kind
     ('invocation
-     ;; A guest invocation is a command or skill name, not a prompt: it has
-     ;; to reach the same dispatch typing the line in the composer would.
-     (funcall before-send)
-     (niwa-view-run-invocation
-      (plist-get entry :guest-invoke) input
-      :on-quiet after-insert
-      :on-sent after-insert))
+     (let ((niwa-pending-inputs-invocation-keys
+            (cl-loop for key in '(:guest-name :guest-id :guest-local :guest-role
+                                  :guest-room :guest-invitation :inert-skills)
+                     append (list key (plist-get entry key)))))
+       (niwa-view-run-invocation (plist-get entry :guest-invoke) input
+                                 :before-send before-send :on-block release
+                                 :on-quiet after-insert :on-sent after-insert)))
     ('skills
      (niwa-view--submit-planned-input
       input before-send release nil after-insert nil
@@ -1128,7 +1152,7 @@ removed only when the resulting prompt reaches its transcript commit boundary."
                       (string-empty-p (niwa-view--input-text)))
              (niwa-session-artifacts-assert-new-mutation-authority
               session)
-             (niwa-view--drop-disallowed-guest-skills session)
+             (niwa-view--drop-disallowed-guest-skills session data-buffer)
              (when-let* ((entry (niwa-view--next-follow-up session data-buffer))
                          (kind (niwa-view--pending-follow-up-kind entry))
                          (input (niwa-view--pending-input-text entry)))
@@ -1143,14 +1167,21 @@ removed only when the resulting prompt reaches its transcript commit boundary."
                          (lambda ()
                            (unless (niwa-pending-inputs--room-admitted-p entry session data-buffer)
                              (signal 'niwa-pending-input-room-unverified nil))
+                           (with-current-buffer view-buffer
+                             (unless (niwa-view--guest-invocation-admitted-p entry session)
+                               ;; An async hook has already left the drain's error handler.
+                               (niwa-view--drop-disallowed-guest-skills session data-buffer)
+                               (signal 'niwa-pending-input-invocation-refused nil)))
                            (niwa-view--activate-dropped-file-grants
                             dropped-file-grants session)
                            (with-current-buffer data-buffer
                              (setq niwa-view--pending-guest-attribution
-                                   (when-let* ((name (plist-get entry :guest-name)))
-                                     (append (list :type 'guest-prompt :name name
+                                   (when (or (plist-get entry :guest-local) (plist-get entry :guest-name))
+                                     (append (list :type 'guest-prompt
                                                    :role (plist-get entry :guest-role)
                                                    :room (plist-get entry :guest-room))
+                                             (if (plist-get entry :guest-local) '(:local t)
+                                               (list :name (plist-get entry :guest-name)))
                                              (when-let* ((shared (plist-get entry :shared-question)))
                                                (list :shared shared))))))))
                         ;; The entry needs its grant active to expand its own
@@ -1177,7 +1208,11 @@ removed only when the resulting prompt reaches its transcript commit boundary."
                            (when (buffer-live-p data-buffer)
                              (with-current-buffer data-buffer
                                (setq niwa-view--pending-guest-attribution nil))
-                             (unless (niwa-pending-inputs--room-admitted-p entry session data-buffer)
+                             ;; A revoked grant holds this entry; a policy refusal
+                             ;; removes it.  Neither should strand later work.
+                             (unless (or delivered
+                                         (and (memq entry (niwa-session-pending-follow-ups session))
+                                              (niwa-pending-inputs--room-admitted-p entry session data-buffer)))
                                (niwa-pending-inputs-offer-idle-work data-buffer)))
                            (niwa-view--interaction-rebuild)))
                         (after-insert
@@ -1202,6 +1237,9 @@ removed only when the resulting prompt reaches its transcript commit boundary."
                                  (niwa-goal-id
                                   (niwa-session-goal session))))
                            (setq delivered t)
+                           ;; Quiet commands complete without inserting a prompt.
+                           (with-current-buffer data-buffer
+                             (setq niwa-view--pending-guest-attribution nil))
                            ;; The turn's own checkpoints persist the removal;
                            ;; until then a restart reloads the durable
                            ;; `dispatching' mark as input requiring review.
@@ -1232,7 +1270,8 @@ removed only when the resulting prompt reaches its transcript commit boundary."
                          (niwa-view--dispatch-follow-up-entry
                           kind entry input data-buffer
                           before-send after-insert release))
-                     (niwa-pending-input-room-unverified (funcall release))
+                     ((niwa-pending-input-room-unverified niwa-pending-input-invocation-refused)
+                      (funcall release))
                      (inhibited-interaction
                       (funcall release)
                       (niwa-view--refuse-guest-follow-up entry session err))
@@ -1271,14 +1310,13 @@ hosts and paths, so only the host sees the question or the error."
     (unless (or review blocker)
       (niwa-pending-inputs--set-queues
        session 'follow-up (remq entry (niwa-view--pending-follow-ups session)))
-      (dolist (path (plist-get entry :guest-paths))
-        (when (file-exists-p path)
-          (ignore-errors (delete-file path)))))
+      (niwa-pending-inputs--discard-attachments entry))
     (niwa-view--interaction-rebuild)
     (niwa-diagnostic-warning (niwa-diagnostic-scope session)
      'niwa
      (format "A message from %s was %s: %s"
-             (or (plist-get entry :guest-name) "a guest")
+             (if (plist-get entry :guest-local) "your browser"
+               (or (plist-get entry :guest-name) "a guest"))
              (cond (review "interrupted and needs review")
                    (blocker "held")
                    (t "not sent"))
@@ -1295,7 +1333,8 @@ hosts and paths, so only the host sees the question or the error."
                          "; your message will be sent once that is resolved"))
         (inhibited (concat niwa-collaboration-needs-host-message
                            "; your message was not sent"))
-        (t "The host could not run your message; it was not sent"))))))
+        (t "The host could not run your message; it was not sent"))
+       entry))))
 
 (defun niwa-view--run-follow-up-drain (data-buffer)
   "Drain one pending follow-up for DATA-BUFFER if it is live.

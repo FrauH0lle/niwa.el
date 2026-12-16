@@ -109,6 +109,26 @@ the room a lobby of WORKSPACE."
       (should-not (plist-member (funcall frame 'r1 1) :sessions))
       (should-not (string-search "browser" (format "%S" sent)))))
 
+  :doc "local tabs show one active Host only to others on this room's page"
+  (niwa-collaboration-presence-test--with-rooms
+    (let ((guests (plist-get r1 :guests)))
+      ;; One local tab shares a browser id with a relay participant.
+      (puthash 4 (list :local t :name "Host" :guest-id "ann-browser-1"
+                       :viewing "board" :active nil) guests)
+      (puthash 5 (list :local t :name "Host" :guest-id "another-browser"
+                       :viewing "board" :active t) guests)
+      (niwa-collaboration-presence-publish r1)
+      (cl-flet ((names (room peer)
+                  (niwa-collaboration-presence-test--names
+                   (niwa-collaboration-presence-test--frame sent room peer))))
+        (should (equal (names 'r1 3) '(("Cleo" . :json-false) ("Host" . t))))
+        (dolist (peer '(4 5))
+          (should (equal (names 'r1 peer) '(("Ann" . t) ("Cleo" . :json-false)))))
+        (should (equal (names 'r2 1) '(("Ann" . t)))))
+      (let ((frame (niwa-collaboration-presence-test--frame sent 'lobby 1)))
+        (should (equal (plist-get frame :sessions) [(:id "s1" :n 2) (:id "s2" :n 1)]))
+        (should (equal (plist-get frame :artifacts) [(:id "board" :n 2)])))))
+
   :doc "sends a guest nothing when its frame has not changed"
   (niwa-collaboration-presence-test--with-rooms
     (niwa-collaboration-presence-publish r1)

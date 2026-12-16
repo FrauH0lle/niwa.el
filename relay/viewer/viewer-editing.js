@@ -490,7 +490,7 @@ window.niwaEditingView = {
             docked,
             appearance,
             boardView: boardView(),
-            name: state.guestName || 'Participant',
+            name: state.local ? 'Host' : state.guestName || 'Participant',
           },
           '*',
           [channel.port2],

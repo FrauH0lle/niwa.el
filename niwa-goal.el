@@ -57,6 +57,7 @@
                   "niwa-pending-inputs" (session))
 (declare-function niwa-view--run-follow-up-drain
                   "niwa-pending-inputs" (data-buffer))
+(defvar niwa-pending-inputs-invocation-keys)
 (autoload 'niwa-pending-inputs--run-event-wake "niwa-pending-inputs")
 (autoload 'niwa-pending-inputs-follow-up-changed
   "niwa-pending-inputs")
@@ -469,17 +470,19 @@ DELAY is the number of seconds to wait first; nil means none."
       (run-at-time (or delay 0) nil #'niwa-goal--scheduled-continuation
                    session buffer prompt-submission))))
 
-(defun niwa-goal--start-blocker (session)
-  "Return why a new Goal cannot start in SESSION now, or nil.
-Reads the current buffer's request for request-scoped Plan mode."
-  (let ((current (niwa-session-goal session))
-        (metadata (niwa-session-plan-metadata session)))
+(defun niwa-goal-unfinished-p (goal)
+  "Return non-nil if GOAL exists and has not completed."
+  (and goal (not (eq (niwa-goal-status goal) 'complete))))
+
+(defun niwa-goal-start-blocker (session &optional request)
+  "Return why a Goal cannot start in SESSION, or nil.
+Check request-scoped Plan mode only when REQUEST is supplied."
+  (let ((metadata (niwa-session-plan-metadata session)))
     (cond
      ((or (niwa-session-plan-mode session)
-          (and niwa--current-request
-               (niwa-request-plan-read-only niwa--current-request)))
+          (and request (niwa-request-plan-read-only request)))
       "Leave Plan mode before starting a Goal")
-     ((and current (not (eq (niwa-goal-status current) 'complete)))
+     ((niwa-goal-unfinished-p (niwa-session-goal session))
       "Finish or clear the current Goal first")
      ((plist-get metadata :implementation-retry)
       "Finish or cancel the accepted Plan implementation first"))))
@@ -489,7 +492,7 @@ Reads the current buffer's request for request-scoped Plan mode."
   (setq objective (niwa-goal--validate-objective objective))
   (unless (bound-and-true-p niwa--session)
     (user-error "No niwa session in this buffer"))
-  (when-let* ((blocker (niwa-goal--start-blocker niwa--session)))
+  (when-let* ((blocker (niwa-goal-start-blocker niwa--session niwa--current-request)))
     (user-error "%s" blocker))
   ;; Validate before settling a replaced Goal below.
   (niwa-goal--assert-token-budget)
@@ -584,7 +587,8 @@ Running tools finish and the turn settles; it is not aborted."
     (when (and (stringp steering) (not (string-blank-p steering)))
       (niwa-session-enqueue-pending-input
        niwa--session 'follow-up
-       (list :input (string-trim steering)))
+       (append (list :input (string-trim steering))
+               (bound-and-true-p niwa-pending-inputs-invocation-keys)))
       (niwa-pending-inputs-follow-up-changed niwa--session))
     (niwa-goal--persist niwa--session (current-buffer))
     (niwa-goal-schedule-continuation niwa--session (current-buffer))

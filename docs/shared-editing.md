@@ -63,6 +63,12 @@ shared, local and relay editors see the same host saves. Outside a session,
 the cockpit opens the item's dedicated conversation locally. The lobby's
 **Artifacts** tab opens that conversation through the relay.
 
+Local edits, versions, cursors, laser pointers and discussion messages use
+**Host**, even if you start sharing later. Relay owners keep their guest
+names. Other participants on the same page in this session see one host;
+each local editor still has its own operations and undo history. At a remote
+artifact's origin, edits still identify the remote consumer, not a chat guest.
+
 `n` in the artifacts cockpit or the session menu, or
 `M-x niwa-artifacts-new-shared-item`, creates one: it asks for Document
 or Whiteboard and a title, then opens the new item the same way. Cancelling
@@ -763,8 +769,8 @@ trusted item attribution skip item-related transcript classification.
 Accepted questions include item identity, title, committed revision, exact selected
 text or elements, the selected board area, bounded surrounding document blocks,
 labels, connector endpoints or touched neighbours, and a matching board PNG as a normal
-attachment. Questions use the ordinary queue
-with guest attribution; correlation metadata is persisted as model-invisible
+attachment. Questions use the ordinary queue with the original browser grant
+and author; correlation metadata is persisted as model-invisible
 transcript audit data. Provider failures appear in the conversation. If the host edits a queued question,
 the panel explicitly marks it **Edited on host** and shows the revised input; it
 no longer claims that the original attachment is what the model received.

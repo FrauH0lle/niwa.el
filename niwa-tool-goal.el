@@ -69,7 +69,7 @@ Other tool names are unaffected.  Apply this to native and discovered tools."
                  (pcase name
                    ("GetGoal" t)
                    ("CreateGoal"
-                    (not (niwa-goal--start-blocker session)))
+                    (not (niwa-goal-start-blocker session niwa--current-request)))
                    ("UpdateGoal"
                     (and goal (eq (niwa-goal-status goal) 'active)
                          (equal (plist-get info :niwa-goal-id)

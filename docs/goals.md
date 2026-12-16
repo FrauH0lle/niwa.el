@@ -28,8 +28,9 @@ Browser collaborators of every link tier can inspect the durable Goal from its
 own status-strip chip. The read-only sheet shows the objective, status/reason,
 budget and durable token/time/turn accounting, with incomplete usage marked as a
 lower bound. Unlike `GetGoal`, this projection does not add the current request's
-unaccounted usage; already-accounted child charges are included. Goal
-changes remain in Emacs; opening the sheet never resumes work. Diagnostic reasons
+unaccounted usage; already-accounted child charges are included. Opening the
+sheet never resumes work. Writable links can separately offer the supported
+[`/goal` commands](collaboration.md#commands-skills-and-tool-display). Diagnostic reasons
 from request, runtime, hook, or integrity failures are shown only as a safe public
 category to every browser tier. Public model blockers, user pauses and budget
 explanations retain their text; native inspection retains concrete diagnostics.

@@ -151,6 +151,8 @@
 (autoload 'niwa-resource-capf "niwa-resource-capf")
 
 ;; `niwa-review'
+(declare-function niwa-review--run-command "niwa-review"
+                  (&optional instructions command delivery))
 (declare-function niwa-review-command-skill-p "niwa-review"
 		  (skill))
 (declare-function niwa-review-mark-command-outcome
@@ -1218,6 +1220,9 @@ nonempty final line needs no extra display characters that could wrap."
 This covers the interval before the prompt has been accepted and before
 `niwa--current-request' exists in the data buffer.")
 
+(defvar-local niwa-view--prompt-hook-on-block nil
+  "Release callback for `niwa-view--prompt-hook-pending' on abort.")
+
 (defvar-local niwa-view--pending-skill-submission nil
   "Cancellation token for skill-plan preparation before request dispatch.")
 
@@ -1225,8 +1230,10 @@ This covers the interval before the prompt has been accepted and before
   "Cancel this view's pending hook or skill preparation, if any."
   (niwa-pending-inputs-cancel-resume)
   (when niwa-view--prompt-hook-pending
-    (niwa-prompt-submission-cancel niwa-view--prompt-hook-pending)
-    (setq niwa-view--prompt-hook-pending nil))
+    (let ((release niwa-view--prompt-hook-on-block))
+      (niwa-prompt-submission-cancel niwa-view--prompt-hook-pending)
+      (setq niwa-view--prompt-hook-pending nil niwa-view--prompt-hook-on-block nil)
+      (when release (funcall release))))
   (when niwa-view--pending-skill-submission
     (setf (plist-get niwa-view--pending-skill-submission :cancelled) t)
     (setq niwa-view--pending-skill-submission nil)))
@@ -1690,8 +1697,16 @@ and command argument completion for commands with finite choices."
        niwa--data-buffer session niwa-slash-commands
        (niwa-view-composer-draft-start)))))
 
+(defun niwa-view--record-turn-attribution ()
+  "Consume and record the pending browser attribution before the response marker."
+  (when niwa-view--pending-guest-attribution
+    (insert (niwa--format-hook-audit-record niwa-view--pending-guest-attribution)))
+  (setq niwa-view--turn-guest-attribution
+        (prog1 niwa-view--pending-guest-attribution
+          (setq niwa-view--pending-guest-attribution nil))))
+
 (defun niwa-view--start-fork-skill-turn
-    (input display-text &optional hook-context submitted-draft dispatch)
+    (input display-text &optional hook-context submitted-draft dispatch before-insert)
   "Render and record a fork skill INPUT without calling `gptel-send'.
 
 DISPLAY-TEXT is shown in the view for the user turn.  INPUT is written
@@ -1700,20 +1715,33 @@ marker is anchored after that prompt so the eventual fork result can be
 rendered by the normal post-response hook.  HOOK-CONTEXT is summarized
 in the view when present.  SUBMITTED-DRAFT is the composer text captured
 when the submission started.  DISPATCH receives the admitted request and
-starts the fork after insertion."
+starts the fork after insertion.  BEFORE-INSERT validates a queued command
+after request admission, which can yield, before either buffer changes."
   (when (niwa-turn-busy-p niwa--data-buffer)
     (niwa-diagnostic-user-error (niwa-diagnostic-scope niwa--data-buffer) "Turn settlement is still pending"))
-  (let ((view-turn-start
-         (niwa-view--insert-user-message display-text nil hook-context))
-        request)
+  (let (request view-turn-start)
+    (when before-insert
+      (with-current-buffer niwa--data-buffer
+        (setq request (niwa-request-begin niwa--session)))
+      (condition-case err
+          (funcall before-insert)
+        ((error quit)
+         (with-current-buffer niwa--data-buffer
+           (when (eq request niwa--current-request) (niwa-request-end)))
+         (signal (car err) (cdr err)))))
+    (setq view-turn-start
+          (niwa-view--insert-user-message
+           display-text nil hook-context nil nil nil
+           (buffer-local-value 'niwa-view--pending-guest-attribution niwa--data-buffer)))
     (niwa-view--clear-submitted-input submitted-draft)
     (with-current-buffer niwa--data-buffer
-      (when niwa--session
+      (when (and niwa--session (not request))
         (setq request
               (niwa-request-begin
                niwa--session)))
       (goto-char (point-max))
       (niwa--insert-user-turn input)
+      (niwa-view--record-turn-attribution)
       (let ((data-turn-start (copy-marker (point) nil)))
         (with-current-buffer niwa--view-buffer
           (niwa-view-stream-begin-turn
@@ -2315,14 +2343,15 @@ anything dispatching a bare name has to ask which one it is."
                :key #'niwa-skill-name :test #'equal))
     'skill)))
 
-(cl-defun niwa-view-run-invocation (name args &key display on-quiet on-sent)
+(cl-defun niwa-view-run-invocation (name args &key display on-quiet on-sent before-send on-block)
   "Dispatch invocation NAME with ARGS from the current view buffer.
 
 NAME is a local slash command or a user-invocable skill; ARGS is the
 argument string after it.  DISPLAY is the original input line, used
 where a command needs the text the user actually wrote.  ON-QUIET runs
 when a local command completed without starting a turn, ON-SENT when
-one was started.
+one was started.  For a queued command, BEFORE-SEND checks authority after
+preparation and before side effects; ON-BLOCK releases a blocked attempt.
 
 This is the one place that decides between the two invocation
 namespaces.  Composer input and queued external invocations both route
@@ -2347,8 +2376,7 @@ the same line in the composer would."
            (not (string-blank-p args))
            (not (member (car (split-string args "[ \t\n]+" t))
                         '("edit" "pause" "resume" "clear"))))
-      (niwa-view--send-local-goal display args)
-      (when on-sent (funcall on-sent)))
+      (niwa-view--send-local-goal display args before-send on-block on-sent))
      ;; `/plan ARGS\=' is Plan mode plus a turn: the arguments are the
      ;; prompt, and the command itself takes none.
      ((and local
@@ -2359,10 +2387,18 @@ the same line in the composer would."
         (niwa-view--submit-planned-input
          args
          (lambda ()
+           (when before-send (funcall before-send))
            (with-current-buffer data-buffer
-             (niwa-plan-mode-enter))
-           (when on-sent (funcall on-sent))))))
+             (niwa-plan-mode-enter)))
+         on-block nil on-sent (and before-send t))))
+     ((and before-send (memq (cdr local) '(niwa-cmd--review niwa-cmd--verify)))
+      ;; The command returns before its submit hook accepts the turn.
+      (with-current-buffer niwa--data-buffer
+        (niwa-review--run-command
+         args (if (eq (cdr local) 'niwa-cmd--review) 'review 'verify)
+         (list :before-send before-send :on-block on-block :on-sent on-sent))))
      (local
+      (when before-send (funcall before-send))
       (let ((result (with-current-buffer niwa--data-buffer
                       (funcall (cdr local) args))))
         ;; Most local slash commands don't send a turn.  A command may
@@ -2384,9 +2420,10 @@ the same line in the composer would."
       (niwa-diagnostic-message (niwa-diagnostic-scope (current-buffer)) "Unknown slash command: /%s" name)
       (when on-quiet (funcall on-quiet))))))
 
-(defun niwa-view--send-local-goal (input args)
+(defun niwa-view--send-local-goal (input args &optional before-send on-block on-sent)
   "Run pre-send check and start local `/goal' with ARGS.
-INPUT is the original composer text, including the slash command."
+INPUT includes the slash command.  BEFORE-SEND, ON-BLOCK and ON-SENT
+are the delivery callbacks of `niwa-view-run-invocation'."
   (let* ((view-buffer (current-buffer))
          (data-buffer niwa--data-buffer)
          (objective args)
@@ -2398,12 +2435,12 @@ INPUT is the original composer text, including the slash command."
      (lambda (submission)
        (when (and (buffer-live-p view-buffer)
                   (buffer-live-p data-buffer))
-         (with-current-buffer view-buffer
-           (niwa-view-history-add input)
-           (niwa-view--clear-submitted-input submitted-draft))
+         (when before-send (funcall before-send))
          (with-current-buffer data-buffer
-           (niwa-goal-start
-            (niwa-prompt-submission-input submission) submission)))))))
+           (niwa-goal-start (niwa-prompt-submission-input submission) submission))
+         (unless before-send (niwa-view--clear-submitted-input submitted-draft))
+         (when on-sent (funcall on-sent))))
+     on-block)))
 
 (defun niwa-view--join-hook-contexts (&rest contexts)
   "Return CONTEXTS joined as separate hook context blocks."
@@ -2418,7 +2455,9 @@ DISPLAY-TEXT is the user-facing prompt text.  CALLBACK receives
 one `niwa-prompt-submission'.  PRIOR-CONTEXT, when non-nil, is placed
 after pending session context and before submit-hook context.  The consumer
 commits the submission immediately after it durably records the accepted
-input."
+input.  BLOCKED-CALLBACK releases a blocked or aborted submission, or
+one whose asynchronous callback fails before commit.  Synchronous errors
+propagate to the caller for cleanup."
   (niwa-view--ensure-interactive-chat-view)
   (when niwa-view--prompt-hook-pending
     (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "A prompt hook is still running -- wait or abort first"))
@@ -2434,7 +2473,8 @@ input."
     (setq submission
           (niwa-prompt-submission-create
            :input input :display-text display-text :session session)
-          niwa-view--prompt-hook-pending submission)
+          niwa-view--prompt-hook-pending submission
+          niwa-view--prompt-hook-on-block blocked-callback)
     (condition-case err
         (with-current-buffer data-buffer
           (niwa-hooks-run-event
@@ -2447,7 +2487,7 @@ input."
              (when (buffer-live-p view-buffer)
                (with-current-buffer view-buffer
                  (when (eq niwa-view--prompt-hook-pending submission)
-                   (setq niwa-view--prompt-hook-pending nil)
+                   (setq niwa-view--prompt-hook-pending nil niwa-view--prompt-hook-on-block nil)
                    (when (buffer-live-p data-buffer)
                      (setq decision
                            (niwa-hooks-sanitize-final-decision
@@ -2494,14 +2534,21 @@ input."
                            ;; a refusal; report it and keep the draft.
                            (condition-case err
                                (funcall callback submission)
-                             (user-error
-                              (niwa-prompt-submission-cancel submission)
-                              (message "%s" (error-message-string err))))))))))))
+                             (error
+                              ;; The synchronous caller can no longer release
+                              ;; the entry.  Never release a committed turn.
+                              (when (and (niwa-prompt-submission-cancel submission)
+                                         blocked-callback)
+                                (funcall blocked-callback))
+                              (cond ((eq (car err) 'niwa-pending-input-room-unverified))
+                                    ((memq 'user-error (get (car err) 'error-conditions))
+                                     (niwa-diagnostic-message scope "%s" (error-message-string err)))
+                                    (t (signal (car err) (cdr err))))))))))))))
            session workspace nil nil)
           (setq returned t))
       (error
        (when (eq niwa-view--prompt-hook-pending submission)
-         (setq niwa-view--prompt-hook-pending nil))
+         (setq niwa-view--prompt-hook-pending nil niwa-view--prompt-hook-on-block nil))
        (niwa-prompt-submission-cancel submission)
        (signal (car err) (cdr err))))))
 
@@ -2670,12 +2717,7 @@ called instead of refusing when another turn took the session first."
          ;; hook audits, before the response marker below exists: any
          ;; later insertion at the turn boundary is claimed by the
          ;; response span and would reach model context.
-         (when niwa-view--pending-guest-attribution
-           (setq guest-attribution niwa-view--pending-guest-attribution)
-           (insert (niwa--format-hook-audit-record
-                    niwa-view--pending-guest-attribution))
-           (setq niwa-view--pending-guest-attribution nil))
-         (setq niwa-view--turn-guest-attribution guest-attribution)
+         (setq guest-attribution (niwa-view--record-turn-attribution))
          ;; Anchor the data-side marker after the forwarded prompt so
          ;; incremental renders extract only the in-flight assistant
          ;; segments from here forward.  Pushed onto the view buffer's

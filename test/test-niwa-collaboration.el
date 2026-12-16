@@ -25,6 +25,9 @@
 (require 'niwa-collaboration-guest)
 (require 'niwa-collaboration-lobby)
 (require 'niwa-pending-inputs)
+(require 'niwa-hooks)
+(require 'niwa-goal)
+(require 'niwa-plan-mode)
 
 (require 'niwa-prompt-submission)
 (require 'niwa-artifact-store)
@@ -45,6 +48,7 @@
 (require 'niwa-workspace)
 (require 'niwa-skills-invoke)
 (require 'niwa-skills-ui)
+(require 'niwa-review)
 
 
 ;;
@@ -1171,10 +1175,10 @@
         (setq-local niwa--session session))
       (with-current-buffer view-buf
         (setq-local niwa--session session))
-      (niwa-session-enqueue-pending-input
-       session 'follow-up (list :input "" :guest-invoke "plan"
-                               :guest-role 'full :guest-room (plist-get room :room-id)
-                               :guest-id "g1" :inert-skills t))
+      (niwa-view-enqueue-external-follow-up data-buf "" :invoke "plan"
+                                            :invoke-handler (cdr (assoc "plan" niwa-slash-commands))
+                                            :guest-role 'full :guest-room "invoke-room"
+                                            :guest-name "Rae" :guest-id "g1")
       (cl-letf (((symbol-function 'niwa-plan-mode-enter)
                  (lambda (&rest _) (setq ran t)))
                 ((symbol-function
@@ -1184,7 +1188,225 @@
       ;; The command ran, and the entry it came from is gone: a local
       ;; command inserts no turn, so nothing else would ever clear it.
       (should ran)
+      (should-not (buffer-local-value 'niwa-view--pending-guest-attribution data-buf))
       (should-not (niwa-session-pending-follow-ups session)))))
+
+(niwa-deftest niwa-view--drain-guest-resume
+  (:doc "Goal resume text stays literal and held after the browser grant ends or Emacs restarts"
+   :quiet t)
+  (niwa-view-test--with-buffers
+    (let* ((goal (niwa-goal--create :id "g" :status 'paused))
+           (session (niwa-session--create :name "resume" :goal goal))
+           (room (list :room-id "relay" :session session :data-buffer data-buf
+                       :browser '(:room-id "local") :guests (make-hash-table :test #'eql)))
+           (niwa-collaboration--rooms (niwa-test-room-registry room)))
+      (with-current-buffer data-buf (setq-local niwa--session session))
+      (with-current-buffer view-buf (setq-local niwa--session session))
+      (niwa-view-enqueue-external-follow-up data-buf "resume $literal" :invoke "goal"
+                                            :invoke-handler (cdr (assoc "goal" niwa-slash-commands))
+                                            :guest-role 'owner :guest-room "local"
+                                            :guest-local t :guest-id "browser")
+      (cl-letf (((symbol-function 'niwa-session-artifacts-assert-new-mutation-authority) #'ignore)
+                ((symbol-function 'niwa-session-artifacts-assert-mutation-authority) #'ignore)
+                ((symbol-function 'niwa-session-artifacts-save) #'ignore)
+                ((symbol-function 'niwa-goal-schedule-continuation) #'ignore))
+        (niwa-view--drain-follow-up data-buf))
+      (should (eq 'active (niwa-goal-status goal)))
+      (let ((entry (niwa-view--next-follow-up session data-buf)))
+        (should (equal "$literal" (plist-get entry :input)))
+        (should (plist-get entry :inert-skills))
+        (should-not (plist-get entry :guest-name))
+        (plist-put room :browser '(:room-id "another"))
+        (should-not (niwa-view--next-follow-up session data-buf))
+        (niwa-session-set-pending-inputs session 'follow-up (niwa-recovery-persist-inputs session))
+        (should (length= (niwa-session-pending-follow-ups session) 1))
+        (should-not (niwa-view--next-follow-up session data-buf))))))
+
+(niwa-deftest niwa-view--drain-browser-review (:quiet t)
+  (niwa-view-test--with-buffers
+    (let* ((session (niwa-session--create :name "validation"))
+           (case ,scenario)
+           (local (and (memq case '(grant capture verify offline)) t))
+           (command (if (or local (eq case 'registration)) "verify" "review"))
+           (guests (make-hash-table :test #'eql))
+           (room (list :room-id "relay" :session session :data-buffer data-buf
+                       :browser '(:room-id "local") :guests guests))
+           (niwa-collaboration--rooms (niwa-test-room-registry room))
+           (niwa-collaboration-guest-skills '((owner . t)))
+           (niwa-slash-commands (copy-tree niwa-slash-commands))
+           finish started sent queued)
+      (with-current-buffer data-buf (setq-local niwa--session session))
+      (with-current-buffer view-buf (setq-local niwa--session session))
+      (puthash 1 (list :guest-id "browser" :owner t :writable t :ready t
+                       :local local :name "Phone") guests)
+      (cl-letf (((symbol-function 'niwa-session-artifacts-assert-new-mutation-authority) #'ignore)
+                ((symbol-function 'niwa-collaboration--transport-send) #'ignore)
+                ((symbol-function 'niwa-hooks-run-event)
+                 (lambda (_event _payload callback &rest _) (setq finish callback)))
+                ((symbol-function 'niwa-review--run-task)
+                 (lambda (&rest args) (push (nth 5 args) started)))
+                ((symbol-function 'niwa-request-workspace-capture)
+                 (lambda (_session)
+                   (when (eq case 'capture) (plist-put room :browser nil))
+                   (cons nil nil)))
+                ((symbol-function 'gptel-send) (lambda (&rest _) (setq sent t))))
+        (niwa-collaboration--handle-prompt room 1 (list :invoke command))
+        (niwa-view--drain-follow-up data-buf)
+        (should finish)
+        (setq queued (niwa-session-pending-follow-ups session))
+        (pcase case
+          ('grant (plist-put room :browser nil))
+          ('abort (niwa-collaboration--handle-abort room 1))
+          ('policy (setq niwa-collaboration-guest-skills nil))
+          ('registration (setcdr (assoc command niwa-slash-commands) #'ignore)))
+        (if (eq case 'offline)
+            (cl-letf (((symbol-function 'niwa-request-assert-target-ready)
+                       (lambda (_) (user-error "Execution target is not ready"))))
+              (funcall finish nil))
+          (funcall finish (pcase case
+                            ('blocked '(:continue nil :stop-reason "no"))
+                            ((or 'policy 'rewrite) '(:updated-input "rewritten")))))
+        (when (memq case '(offline abort))
+          (should (equal queued (niwa-session-pending-follow-ups session)))
+          (niwa-collaboration--handle-retract room 1 (list :id (plist-get (car queued) :id)))))
+      (should (equal started (and (memq case '(review verify)) (list case))))
+      (should (eq sent (eq case 'rewrite)))
+      (should queued)
+      (if (memq case '(grant capture blocked))
+          (let ((held (car (niwa-session-pending-follow-ups session))))
+            (should held)
+            (should-not (buffer-local-value 'niwa--current-request data-buf))
+            (should-not (plist-get held :state))
+            (should-not (plist-get held :delivering)))
+        (should-not (niwa-session-pending-follow-ups session)))
+      (with-current-buffer data-buf
+        (let ((record (cdar (niwa-transcript-audit-guest-prompts))))
+          (cond ((eq case 'verify) (should (plist-get record :local)))
+                ((or started sent) (should (equal "Phone" (plist-get record :name))))
+                (t (should-not record)))))))
+  (scenario)
+  :doc "holds verify after local grant loss" 'grant
+  :doc "holds verify when workspace capture loses the local grant" 'capture
+  :doc "rejects a rewritten review after policy withdrawal" 'policy
+  :doc "rejects a replaced verify registration" 'registration
+  :doc "releases a hook-blocked review" 'blocked
+  :doc "allows retracting verify when the target goes offline during the hook" 'offline
+  :doc "allows retracting an aborted review despite a late hook completion" 'abort
+  :doc "attributes a relay review to its sender" 'review
+  :doc "attributes a local verify to the host" 'verify
+  :doc "attributes an accepted review rewrite" 'rewrite)
+
+(niwa-deftest niwa-view-run-invocation/late-failure (:quiet t)
+  (niwa-view-test--with-buffers
+    (let ((session (niwa-session--create :name "dispatch")) finish events)
+      (with-current-buffer data-buf (setq-local niwa--session session))
+      (with-current-buffer view-buf
+        (setq-local niwa--session session)
+        (cl-letf (((symbol-function 'niwa-hooks-run-event)
+                   (lambda (_event _payload callback &rest _) (setq finish callback)))
+                  ((symbol-function 'niwa-plan-mode-enter) #'ignore)
+                  ((symbol-function 'gptel-send) #'ignore)
+                  ((symbol-function 'niwa-goal-start) (lambda (&rest _) (user-error "Blocked"))))
+          (niwa-view-run-invocation
+           ,command "draft" :before-send #'ignore
+           :on-block (lambda () (push 'released events))
+           :on-sent (lambda () (push 'delivered events) (user-error "After insertion")))
+          (funcall finish nil)
+          (should (equal ,expected events))))))
+  (command expected)
+  :doc "a refused Goal releases only once" "goal" '(released)
+  :doc "a failure after Plan prompt insertion does not release it" "plan" '(delivered))
+
+(niwa-deftest niwa-view--drain-guest-plan (:quiet t)
+  (niwa-view-test--with-buffers
+    (let* ((session (niwa-session--create :name "plan" :workspace (niwa-workspace--create :root "/plan/")))
+           (guests (make-hash-table :test #'eql))
+           (room (list :room-id "relay" :session session :data-buffer data-buf :guests guests))
+           (niwa-collaboration--rooms (niwa-test-room-registry room))
+           (niwa-collaboration-guest-skills '((full "plan")))
+           finish notices entered sent wake diagnostics)
+      (with-current-buffer data-buf (setq-local niwa--session session))
+      (with-current-buffer view-buf (setq-local niwa--session session))
+      (puthash 1 (list :writable t :ready t :guest-id "browser") guests)
+      (cl-letf (((symbol-function 'niwa-session-artifacts-assert-new-mutation-authority) #'ignore)
+                ((symbol-function 'niwa-collaboration--transport-send)
+                 (lambda (_ _peer frame)
+                   (when (equal "notice" (plist-get frame :t))
+                     (push (plist-get frame :message) notices))))
+                ((symbol-function 'run-at-time)
+                 (lambda (_delay _repeat fn &rest args)
+                   (when (eq fn #'niwa-pending-inputs--offer-idle-work-now)
+                     (setq wake (lambda () (apply fn args))))))
+                ((symbol-function 'niwa-hooks-run-event)
+                 (lambda (_event _payload callback &rest _) (setq finish callback)))
+                ((symbol-function 'niwa-plan-mode-enter) (lambda () (setq entered t)))
+                ((symbol-function 'gptel-send) (lambda (&rest _) (setq sent t))))
+        (niwa-collaboration--handle-prompt room 1 '(:invoke "plan" :text "draft"))
+        (funcall (prog1 wake (setq wake nil)))
+        (should finish)
+        ,withdraw
+        (cl-letf (((symbol-function 'message)
+                   (lambda (fmt &rest args) (when fmt (push (apply #'format fmt args) diagnostics)))))
+          (funcall finish nil))
+        (should-not entered)
+        (should-not sent)
+        ,check)))
+  (withdraw check)
+  :doc "a browser plan prompt cannot enter Plan after losing its grant during preparation"
+  (plist-put room :room-id "after")
+  (let ((held (car (niwa-session-pending-follow-ups session))))
+    (should (equal "draft" (plist-get held :input)))
+    (should-not (plist-get held :delivering))
+    (should-not (plist-get held :state)))
+  :doc "a delayed Plan prompt is refused, not held, when the relay policy changes"
+  (setq niwa-collaboration-guest-skills nil)
+  (progn
+    (should-not (niwa-session-pending-follow-ups session))
+    (should (= 1 (length notices)))
+    (should (member "niwa [/plan/]: Queued command or skill no longer available" diagnostics))
+    (should (string-search "no longer available" (car notices))))
+  :doc "refusing delayed Plan wakes the prompt queued while the hook ran"
+  (progn
+    (niwa-collaboration--handle-prompt room 1 '(:text "next"))
+    (funcall (prog1 wake (setq wake nil)))
+    (should (length= (niwa-session-pending-follow-ups session) 2))
+    (setq niwa-collaboration-guest-skills nil))
+  (progn
+    (should (equal "next" (plist-get (car (niwa-session-pending-follow-ups session)) :input)))
+    (should wake)
+    (funcall wake)
+    (funcall finish nil)
+    (should sent)
+    (should-not (niwa-session-pending-follow-ups session))))
+
+(niwa-deftest niwa-view--drain-guest-goal
+  (:doc "a delayed Goal checks the original grant, even if another local link opens"
+   :quiet t)
+  (niwa-view-test--with-buffers
+    (let* ((session (niwa-session--create :name "goals"))
+           (room (list :room-id "relay" :session session :data-buffer data-buf
+                       :browser '(:room-id "first") :guests (make-hash-table :test #'eql)))
+           (niwa-collaboration--rooms (niwa-test-room-registry room))
+           finish started)
+      (with-current-buffer data-buf (setq-local niwa--session session))
+      (with-current-buffer view-buf (setq-local niwa--session session))
+      (cl-letf (((symbol-function 'niwa-session-artifacts-assert-new-mutation-authority) #'ignore)
+                ((symbol-function 'niwa-hooks-run-event)
+                 (lambda (_event _payload callback &rest _) (setq finish callback)))
+                ((symbol-function 'niwa-goal-start)
+                 (lambda (objective &rest _) (push objective started))))
+        (dolist (id '("first" "second"))
+          (niwa-view-enqueue-external-follow-up data-buf id :invoke "goal" :guest-role 'owner
+                                                :invoke-handler (cdr (assoc "goal" niwa-slash-commands))
+                                                :guest-room id :guest-id "browser" :guest-local t)
+          (setq finish nil)
+          (niwa-view--drain-follow-up data-buf)
+          (should finish)
+          (plist-put room :browser '(:room-id "second"))
+          (funcall finish nil))
+        (should (equal '("second") started))
+        (should (equal '("first") (mapcar (lambda (entry) (plist-get entry :input))
+                                          (niwa-session-pending-follow-ups session))))))))
 
 (niwa-deftest niwa-view--refuse-guest-follow-up (:quiet t)
   ,test
@@ -1209,7 +1431,7 @@
                  (lambda (&rest _)
                    (signal 'inhibited-interaction (list "Take over the lease? (y or n)"))))
                 ((symbol-function 'niwa-collaboration-notify-guest)
-                 (lambda (_session guest-id message)
+                 (lambda (_session guest-id message _entry)
                    (setq notified (list guest-id message))))
                 ((symbol-function 'display-warning)
                  (lambda (_type message &rest _) (setq warned message))))
@@ -1241,7 +1463,7 @@
                  (lambda (_kind _entry input &rest _)
                    (user-error "Manual compaction is unavailable for %s" input)))
                 ((symbol-function 'niwa-collaboration-notify-guest)
-                 (lambda (_session guest-id message)
+                 (lambda (_session guest-id message _entry)
                    (setq notified (list guest-id message))))
                 ((symbol-function 'display-warning)
                  (lambda (_type message &rest _) (setq warned message))))
@@ -1283,7 +1505,7 @@
                       ((symbol-function 'niwa-recovery-save) #'ignore)
                       ((symbol-function 'niwa-recovery-save-now) #'ignore)
                       ((symbol-function 'niwa-collaboration-notify-guest)
-                       (lambda (_session guest-id message)
+                       (lambda (_session guest-id message _entry)
                          (setq notified (list guest-id message))))
                       ((symbol-function 'display-warning)
                        (lambda (_type message &rest _) (setq warned message))))
@@ -1318,7 +1540,7 @@
                    (with-current-buffer data-buf (insert "Hello"))
                    (error "Publication failed")))
                 ((symbol-function 'niwa-collaboration-notify-guest)
-                 (lambda (_session guest-id message)
+                 (lambda (_session guest-id message _entry)
                    (setq notified (list guest-id message))))
                 ((symbol-function 'display-warning) #'ignore))
         (niwa-view--drain-follow-up data-buf))
@@ -1417,32 +1639,103 @@
       (kill-buffer data-buffer)
       (niwa-workspace-clear-registry))))
 
+(niwa-deftest niwa-view--drain-changed-invocations
+  (:doc "a queued action cannot switch kind or handler, or outlive its eligibility"
+   :quiet t)
+  (niwa-view-test--with-buffers
+    (let* ((session (niwa-session--create
+                     :name "kinds" :skills (mapcar (lambda (name)
+                                                     (niwa-skill--create :name name :active-p t
+                                                                         :user-invocable-p t))
+                                                   '("stop" "review" "alpha"))))
+           (guests (make-hash-table :test #'eql))
+           (room (list :room-id "relay" :browser '(:room-id "local") :session session
+                       :data-buffer data-buf :guests guests))
+           (niwa-collaboration--rooms (niwa-test-room-registry room))
+           (niwa-collaboration-guest-skills '((full . t)))
+           (niwa-slash-commands (cl-remove "review" (copy-tree niwa-slash-commands)
+                                           :key #'car :test #'equal))
+           notices entered changed)
+      (with-current-buffer data-buf (setq-local niwa--session session))
+      (with-current-buffer view-buf (setq-local niwa--session session))
+      (puthash 1 (list :owner t :writable t :ready t :guest-id "relay") guests)
+      ;; The same browser ID on a different grant is not the sender.
+      (puthash 2 (list :owner t :writable t :ready t :guest-id "relay" :local t) guests)
+      (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
+                 (lambda (_ peer frame)
+                   (when (equal "notice" (plist-get frame :t)) (push peer notices))))
+                ((symbol-function 'niwa-session-artifacts-assert-new-mutation-authority) #'ignore)
+                ((symbol-function 'niwa-plan-mode-enter) (lambda () (setq entered t))))
+        (niwa-collaboration--handle-prompt room 1 '(:invoke "review"))
+        (niwa-collaboration--handle-prompt room 1 '(:invoke "stop"))
+        (niwa-collaboration--handle-prompt room 1 '(:invoke "plan"))
+        (setq niwa-collaboration-guest-skills '((owner "stop" "review")))
+        (niwa-collaboration--handle-prompt room 2 '(:invoke "verify"))
+        (niwa-collaboration--handle-prompt room 2 '(:skills ("alpha") :text "work"))
+        (niwa-collaboration--handle-prompt room 2 '(:invoke "plan"))
+        (should (= 6 (length (niwa-session-pending-follow-ups session))))
+        (setf (alist-get "verify" niwa-slash-commands nil nil #'equal) (lambda (_) (setq changed t))
+              (niwa-skill-user-invocable-p (car (last (niwa-session-skills session)))) nil)
+        (setq niwa-slash-commands (cl-remove "stop" niwa-slash-commands :key #'car :test #'equal))
+        (push (cons "review" (lambda (_) (setq changed t))) niwa-slash-commands)
+        (niwa-view--drain-follow-up data-buf)
+        (should-not changed)
+        (should (equal '(1 1 1 2 2) (sort notices #'<)))
+        (should entered)
+        (should-not (niwa-session-pending-follow-ups session))))))
+
 (niwa-deftest niwa-view--drop-disallowed-guest-skills
   (:doc "drops queued guest invocations the allowlist no longer admits"
    :quiet t)
-  (let ((session (niwa-session--create :name "s"))
-        (niwa-collaboration-guest-skills '((full "plan") (owner . t))))
+  (let* ((session (niwa-session--create :name "s"))
+         (room (list :room-id "r" :session session :data-buffer (current-buffer)))
+         (niwa-collaboration--rooms (niwa-test-room-registry room))
+         (niwa-collaboration-guest-skills '((full "plan") (owner . t))))
     (niwa-session-enqueue-pending-input
-     session 'follow-up '(:input "" :guest-invoke "plan" :guest-role full))
+     session 'follow-up `(:input "" :guest-invoke "plan" :guest-role full :guest-room "r"
+                          :guest-handler ,(cdr (assoc "plan" niwa-slash-commands))))
     (niwa-session-enqueue-pending-input
-     session 'follow-up '(:input "" :guest-invoke "review" :guest-role full))
+     session 'follow-up `(:input "target" :guest-invoke "review" :guest-role full :guest-room "r"
+                          :guest-handler ,(cdr (assoc "review" niwa-slash-commands))))
     ;; The same name queued under the owner tier stays.
     (niwa-session-enqueue-pending-input
-     session 'follow-up '(:input "owner" :guest-invoke "review"
-                          :guest-role owner))
+     session 'follow-up `(:input "owner" :guest-invoke "review"
+                          :guest-handler ,(cdr (assoc "review" niwa-slash-commands))
+                          :guest-role owner :guest-room "r"))
     (niwa-session-enqueue-pending-input
      session 'follow-up '(:input "plain question"))
     (should (equal '("" "owner" "plain question")
                    (mapcar (lambda (entry) (plist-get entry :input))
                            (niwa-view--drop-disallowed-guest-skills
-                            session))))
+                            session (current-buffer)))))
     ;; Losing admission for any selected skill drops the entire message.
     (niwa-session-enqueue-pending-input
      session 'follow-up '(:input "combined" :guest-skills ("missing")
-                          :guest-role full))
+                          :guest-role full :guest-room "r"))
     ;; Nothing to drop leaves the queue untouched and quiet.
     (should (= 3 (length (niwa-view--drop-disallowed-guest-skills
-                          session))))))
+                          session (current-buffer)))))))
+
+(niwa-deftest niwa-view--drop-disallowed-guest-skills/attachments
+  (:doc "only refused work loses its attachments, not held work" :quiet t)
+  (let* ((session (niwa-session--create :name "s"))
+         (room (list :room-id "r" :session session :data-buffer (current-buffer)))
+         (niwa-collaboration--rooms (niwa-test-room-registry room))
+         (niwa-collaboration-guest-skills nil)
+         (refused (make-temp-file "niwa-refused"))
+         (held (make-temp-file "niwa-held")))
+    (unwind-protect
+        (progn
+          (dolist (pair `(("r" ,refused) ("revoked" ,held)))
+            (niwa-session-enqueue-pending-input
+             session 'follow-up `(:input "outline" :guest-invoke "plan" :guest-role full
+                                  :guest-room ,(car pair) :guest-paths ,(cdr pair)
+                                  :guest-handler ,(cdr (assoc "plan" niwa-slash-commands)))))
+          (should (= 1 (length (niwa-view--drop-disallowed-guest-skills session (current-buffer)))))
+          (should (file-exists-p held))
+          (should-not (file-exists-p refused)))
+      (dolist (file (list refused held))
+        (when (file-exists-p file) (delete-file file))))))
 
 
 ;;

@@ -23,6 +23,11 @@ opens an owner link. New sessions, forks and handoffs stay on the originating
 path; local access grants no lobby, invitations, sharing controls or Web Push.
 Queued input cannot switch grants when one ends.
 
+Only an owner admitted on the local grant speaks as the host. A relay owner
+is a named guest, even on the same machine. The local browser shares Emacs
+authorship, not Emacs execution authority: the host still checks browser
+actions and keeps separate connection, editing and request identities.
+
 `niwa-browser-server.el` serves only packaged viewer assets and accepts
 `websocket.el` connections on one ephemeral `127.0.0.1` listener. It checks
 Host and WebSocket Origin against that listener. This needs no Node server,
@@ -36,3 +41,10 @@ The last local session closes the listener. Restarting changes the browser
 origin and room identity: pending browser-only drafts cannot be recovered
 there. The host's committed edits survive. [Browser collaboration](../collaboration.md#open-locally)
 describes the commands and recovery boundary.
+
+## Decision history
+
+Reusing guest naming locally made one person appear as two authors when
+switching interfaces or sharing later. The host now derives authorship from
+the admitted grant, not a supplied name. This leaves past guest work intact
+and avoids treating a guest called “Host” as the local user.

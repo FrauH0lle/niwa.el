@@ -511,7 +511,7 @@
                (room (niwa-collaboration--start niwa--session data))
                (editor (list :editing-item "board" :editing-client 12))
                (remote (list :guest-role 'owner :guest-room (plist-get room :room-id)))
-               (local (list :guest-role 'owner :guest-room
+               (local (list :guest-local t :guest-role 'owner :guest-room
                             (niwa-collaboration--guest-grant room '(:local t))))
                (admit (lambda (entry)
                         (niwa-pending-inputs--room-admitted-p entry niwa--session data))))

@@ -768,7 +768,8 @@ the turn always begins before its own attribution block."
         (when owner
           (if (eq (plist-get (cdr attribution) :type) 'background-event)
               (push owner background)
-            (plist-put owner :guest (plist-get (cdr attribution) :name))
+            (when-let* ((name (plist-get (cdr attribution) :name)))
+              (plist-put owner :guest name))
             (when-let* ((shared (plist-get (cdr attribution) :shared)))
               (plist-put owner :shared shared))))))
     background))

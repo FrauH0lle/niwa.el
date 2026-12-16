@@ -24,6 +24,11 @@
 ;; `niwa-execution-target'
 (declare-function niwa-execution-target-workspace-root "niwa-execution-target" (target))
 
+;; `niwa-goal'
+(declare-function niwa-goal-unfinished-p "niwa-goal" (goal))
+(defvar niwa-goal-token-budget)
+(autoload 'niwa-goal-unfinished-p "niwa-goal")
+
 ;; `niwa-interaction-prompt'
 (declare-function niwa--prompt-announce "niwa-interaction-prompt"
                   (overlay))
@@ -95,6 +100,10 @@
 (autoload 'niwa-session-artifacts-assert-new-mutation-authority
   "niwa-session-artifacts")
 
+;; `niwa-session-control-transfer'
+(declare-function niwa-session-control-transfer-notify
+                  "niwa-session-control-transfer" (session event &rest args))
+
 ;; `niwa-skills-core'
 (declare-function niwa-skill-name "niwa-skills-core" (cl-x) t)
 (declare-function niwa-skill-source-file "niwa-skills-core" (cl-x) t)
@@ -112,9 +121,6 @@
 (declare-function niwa-skills-user-visible-skills
                   "niwa-skills-ui" (session &optional inline-only))
 (autoload 'niwa-skills-user-visible-skills "niwa-skills-ui")
-
-;; `niwa-structs'
-(defvar niwa-goal-token-budget)
 
 ;; `niwa-transcript'
 (declare-function niwa-transcript-segments "niwa-transcript"
@@ -245,7 +251,7 @@ If DIRECTORY is supplied, require it to be inside that root."
                                     "No niwa session for Plan mode"))
     (niwa-session-artifacts-assert-new-mutation-authority session)
     (when-let* ((goal (niwa-session-goal session)))
-      (unless (eq (niwa-goal-status goal) 'complete)
+      (when (niwa-goal-unfinished-p goal)
         (niwa-diagnostic-user-error (niwa-diagnostic-scope session)
                                       "Finish or clear the current Goal before entering Plan")))
     (unless (niwa-session-plan-mode session)
@@ -253,8 +259,10 @@ If DIRECTORY is supplied, require it to be inside that root."
       (let ((metadata (copy-sequence
                        (or (niwa-session-plan-metadata session) nil))))
         (cl-remf metadata :selection)
-        (setf (niwa-session-plan-metadata session) metadata)))
-    (setf (niwa-session-plan-mode session) t)
+        (setf (niwa-session-plan-metadata session) metadata))
+      (setf (niwa-session-plan-mode session) t)
+      (when (fboundp 'niwa-session-control-transfer-notify)
+        (niwa-session-control-transfer-notify session 'plan-mode)))
     (niwa-view-refresh-associated-input-prompt)
     (force-mode-line-update t)
     t))
@@ -278,6 +286,8 @@ If DIRECTORY is supplied, require it to be inside that root."
 (defun niwa-plan-mode--deactivate (session)
   "Leave Plan in SESSION without changing proposal metadata."
   (setf (niwa-session-plan-mode session) nil)
+  (when (fboundp 'niwa-session-control-transfer-notify)
+    (niwa-session-control-transfer-notify session 'plan-mode))
   (niwa-view-refresh-associated-input-prompt)
   (force-mode-line-update t))
 
@@ -413,15 +423,14 @@ text."
 The remote counterpart of the Emacs feedback draft: the same request
 template, submitted immediately as a queued follow-up instead of
 opening an editable draft."
-  (niwa-view-enqueue-external-follow-up
+  (apply #'niwa-view-enqueue-external-follow-up
    chat-buffer
    (format
     "Plan feedback:\n\n%s\n\nRevise the proposal to address this feedback. Emit one complete replacement <proposed_plan> block; the current draft is reference-only.\n\nCurrent plan artifact: %s"
     text
     (with-current-buffer chat-buffer
       (niwa-plan-resource-address niwa-plan--relative-current-path)))
-   :guest-name (and (boundp 'niwa-collaboration-remote-guest)
-                    niwa-collaboration-remote-guest)))
+   (bound-and-true-p niwa-collaboration-answer-keys)))
 
 (defun niwa-plan-mode--approval-callback
     (plan-markdown chat-buffer session outcome)

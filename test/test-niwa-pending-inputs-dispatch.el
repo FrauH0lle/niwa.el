@@ -39,7 +39,7 @@
   ,test
   (test)
   :doc "routes each explicit kind through its focused delivery function"
-  (let ((entry '(:guest-invoke "plan" :guest-skills ("alpha" "beta") :submission prepared
+  (let ((entry '(:guest-invoke "stop" :guest-skills ("alpha" "beta") :submission prepared
                  :inert-skills t))
         (before #'ignore)
         (after #'ignore)
@@ -60,7 +60,8 @@
         (prepared prepared data-buffer
                   :before-send ,before :after-insert ,after :on-block ,release)
         (prompt "input" ,before ,release nil ,after nil ("alpha" "beta"))
-        (invocation "plan" "input" :on-quiet ,after :on-sent ,after))
+        (invocation "stop" "input" :before-send ,before :on-block ,release
+                    :on-quiet ,after :on-sent ,after))
       calls))))
 
 (provide 'test-niwa-pending-inputs-dispatch)

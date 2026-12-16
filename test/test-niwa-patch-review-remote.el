@@ -26,8 +26,8 @@
 (require 'niwa-plan-mode)
 (require 'niwa-view)
 
-;; `niwa-collaboration'
-(defvar niwa-collaboration-remote-guest)
+;; `niwa-collaboration-guest'
+(defvar niwa-collaboration-answer-keys)
 
 (defconst niwa-test--remote-patch
   "*** Begin Patch\n*** Update File: lib/parser.el\n@@\n-old line\n+new line\n*** End Patch\n"
@@ -178,7 +178,7 @@
   (:doc "demotes the proposal and queues the templated revision request with attribution")
   (with-temp-buffer
     (let ((chat-buffer (current-buffer))
-          (niwa-collaboration-remote-guest "Herr Boing")
+          (niwa-collaboration-answer-keys '(:guest-name "Herr Boing" :guest-role full))
           demoted queued)
       (setq-local niwa-plan--relative-current-path "plans/current.md")
       (cl-letf (((symbol-function 'niwa-plan-mode--demote-proposal)

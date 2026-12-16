@@ -238,7 +238,7 @@ async function open(browser, {agentDelay = 0, lobbyRunning = true, records = [],
     page.dropConnection = () => socket.close({code: 1001});
     // Bind the connection as the host does; unbound frames are dropped.
     let last = 0;
-    reply({t: 'challenge', challenge: 'c'});
+    reply({t: 'challenge', challenge: 'c', local});
     socket.onMessage(message => {
       if (typeof message === 'string') return;
       inbound = inbound.then(async () => {
@@ -721,6 +721,29 @@ test('ordinary local owner drafts survive reload in their own room only', async 
     await page.goto(forkRoom.link);
     await page.waitForFunction(() => document.getElementById('session-label').textContent === 'Implement plan');
     assert.equal(await input.inputValue(), '');
+  } finally { await browser.close(); }
+});
+
+test('local joins, reconnects and prompts ignore a stored guest name', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await open(browser, {local: true, lobbyRunning: false});
+    await page.addInitScript(() => localStorage.setItem('niwa-chosen-name', 'Old name'));
+    await page.goto(sessionRoom.link);
+    await page.locator('#composer-input').waitFor();
+    const hello = page.received.find(({frame}) => frame.t === 'hello').frame;
+    assert.equal('name' in hello, false);
+    assert.ok(hello.guestId);
+    const rejoin = page.waitForEvent('host-frame', {predicate: frame => frame.t === 'hello'});
+    page.dropConnection();
+    const next = await rejoin;
+    assert.equal('name' in next, false);
+    assert.equal(next.guestId, hello.guestId);
+    await page.locator('#connection.connected').waitFor({state: 'attached'});
+    const sent = page.waitForEvent('host-frame', {predicate: frame => frame.t === 'prompt'});
+    await page.locator('#composer-input').fill('From local owner');
+    await page.locator('#send-button').click();
+    assert.equal('name' in await sent, false);
   } finally { await browser.close(); }
 });
 

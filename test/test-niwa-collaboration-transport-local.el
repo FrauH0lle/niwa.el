@@ -80,6 +80,7 @@
             (setq second (connect (lambda (frame) (push frame two))))
             (should (niwa-relay-test--pump (lambda () two)))
             (should (equal controls `((peer-joined . ,b) (peer-joined . ,a))))
+            (should (eq t (plist-get (car one) :local)))
             (let* ((ca (plist-get (pop one) :challenge))
                    (cb (plist-get (pop two) :challenge))
                    (message (hello ca "first")))

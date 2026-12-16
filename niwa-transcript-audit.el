@@ -245,6 +245,8 @@ background work rather than for a person."
                                             '(guest-prompt background-event))
                                       any)))))
                           ((or (eq (plist-get record :type) 'background-event)
+                               (and (eq (plist-get record :local) t)
+                                    (eq (plist-get record :role) 'owner))
                                (stringp (plist-get record :name)))))
                 (push (cons start record) result)))))
         (nreverse result)))))

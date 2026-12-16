@@ -34,7 +34,7 @@
       <a id="room-back" class="back" hidden>‹</a>
       <div class="room-heading"><span class="project-name"><span id="room-crumbs" class="crumbs"></span></span><h1 id="session-label">Live session</h1></div>
       <div class="header-actions">
-        <details id="you-menu" class="you-menu keep">
+        <details id="you-menu" class="you-menu keep" hidden>
           <summary aria-label="Your name"><span id="you-initials" class="you-initials" aria-hidden="true"></span><span id="you-label" class="you-label"></span></summary>
           <form id="you-form" class="you-body" autocomplete="off">
             <label for="you-name">Your name</label>
@@ -319,7 +319,7 @@
         </div>
         <div id="attachments" class="attachments"></div>
         <div class="composer-row">
-          <button id="composer-identity" class="composer-identity" type="button"></button>
+          <button id="composer-identity" class="composer-identity" type="button" hidden></button>
           <input id="image-input" type="file" multiple hidden
                  accept="image/jpeg,image/png,image/webp,application/pdf,text/plain,text/markdown,text/csv,application/json,.log,.patch,.diff,.md,.csv,.json,.txt">
           <button id="attach-button" class="btn quiet" type="button"

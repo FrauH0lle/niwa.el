@@ -37,7 +37,11 @@ Link tiers grant progressively more typed actions:
   ([ADR 0124](0124-keep-artifacts-in-a-workspace-store.md)).
 
 The host validates credentials, action, audience, byte limits, and current
-admission at receipt and, for queued invocations, delivery. Free text never runs
+admission at receipt and, for queued invocations, delivery. The same rules
+shape the menu. Each built-in explicitly allows Emacs only, local browser
+access too, or both browser paths. Unclassified commands stay in Emacs.
+Only relay guests are subject to the additional tier policy for commands
+and user-invocable skills. Free text never runs
 a slash or skill parser. Browsers can combine up to six explicitly selected
 skills in one prompt; the typed names are checked independently of literal
 message arguments, and cannot accompany a slash command. Directive-scoped
@@ -212,6 +216,9 @@ with each new latched fact.
 
 ## Decision history
 
+- **Browser commands:** a refusal list let new commands through an allow-all
+  policy by omission, even when their only output was on the Emacs display.
+  Explicit classification separates browser support from relay permission.
 - **Local viewing, 2026-12-14:** requiring a relay even to edit one's own
   whiteboard coupled opening to sharing. [ADR 0141](0141-open-the-browser-without-sharing.md)
   restores a loopback path without bringing back the separate read-only viewer.

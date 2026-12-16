@@ -21,6 +21,7 @@
 
 (require 'json)
 (require 'niwa-collaboration-wake-ups)
+(require 'niwa-engine)
 (require 'niwa-utilities)
 
 ;; `niwa-collaboration'
@@ -64,10 +65,10 @@
 (defvar niwa-collaboration--max-attachment-bytes)
 (defvar niwa-collaboration--max-prompt-attachments)
 (defvar niwa-collaboration--max-prompt-bytes)
+(defvar niwa-collaboration-browser-commands)
 (defvar niwa-collaboration-guest-skills)
 (defvar niwa-collaboration-needs-host-message)
 (defvar niwa-collaboration-remote-interactions)
-(defvar niwa-collaboration-unsafe-guest-commands)
 
 ;; `niwa-collaboration-background'
 (declare-function niwa-collaboration--background-frame
@@ -156,6 +157,14 @@
 (autoload 'niwa-coordination-navigation "niwa-coordination")
 (declare-function niwa-coordination-navigation-kind "niwa-coordination" (navigation id))
 (autoload 'niwa-coordination-navigation-kind "niwa-coordination")
+
+;; `niwa-goal'
+(declare-function niwa-goal--budget-exhausted-p "niwa-goal" (goal))
+(declare-function niwa-goal-start-blocker "niwa-goal" (session &optional request))
+(declare-function niwa-goal-unfinished-p "niwa-goal" (goal))
+(autoload 'niwa-goal--budget-exhausted-p "niwa-goal")
+(autoload 'niwa-goal-start-blocker "niwa-goal")
+(autoload 'niwa-goal-unfinished-p "niwa-goal")
 
 ;; `niwa-side-conversation'
 (declare-function niwa-side-conversation-mutation-warning-pending-p
@@ -297,7 +306,6 @@ No records still make one empty chunk: a receiver waits for a final one."
 
 (defconst niwa-collaboration--command-hints
   '(("plan" . "[prompt]")
-    ("goal" . "[objective]")
     ("compact" . "[instructions] for local history only; on Claude Code, keep chatting for automatic compaction")
     ("stop" . "[execution]")
     ("review" . "uncommitted | HEAD | branch:NAME | commit:REV | instructions")
@@ -321,7 +329,8 @@ minibuffer, which a guest can neither see nor answer.")
 (defun niwa-collaboration--guest-follow-up-keys (room guest &optional role)
   "Return queue attribution and grant fields for GUEST in ROOM.
 Use ROLE when the prompt was already checked against that tier."
-  (list :guest-name (plist-get guest :name)
+  (list :guest-name (unless (plist-get guest :local) (plist-get guest :name))
+        :guest-local (plist-get guest :local)
         :guest-id (plist-get guest :guest-id)
         :guest-role (or role (niwa-collaboration--guest-role guest))
         :guest-invitation (plist-get guest :invitation)
@@ -352,21 +361,66 @@ nil at the end."
           (`(not . ,names)
            (when (member name names) (throw 'decided nil)))))))))
 
-(defun niwa-collaboration--guest-invocable-p (name role)
-  "Return non-nil when a guest holding ROLE may invoke NAME at all."
-  (and (stringp name)
-       (not (member name niwa-collaboration-unsafe-guest-commands))
-       (niwa-collaboration--policy-admits-p
-        (niwa-collaboration--role-policy role) name)))
+(defun niwa-collaboration--goal-actions (goal)
+  "Return the lifecycle actions that the browser can run on GOAL."
+  (when goal
+    (let ((status (niwa-goal-status goal)))
+      (delq nil (list "edit"
+                      (when (eq status 'active) "pause")
+                      (unless (or (memq status '(complete budget-limited))
+                                  (niwa-goal--budget-exhausted-p goal)) "resume")
+                      "clear")))))
 
-(defun niwa-collaboration--guest-skills-admitted-p (names role session)
-  "Return non-nil when ROLE may apply selected skill NAMES in SESSION."
+(defun niwa-collaboration--compact-admitted-p (session data-buffer)
+  "Return non-nil if SESSION and DATA-BUFFER use local history."
+  (not (or (niwa-engine-external-history-p session t)
+           (and (buffer-live-p data-buffer)
+                (niwa-engine-external-p (buffer-local-value 'gptel-backend data-buffer))))))
+
+(defun niwa-collaboration--admitted-invocation-kind (name role &optional session local args)
+  "Return the admitted kind of NAME for ROLE in SESSION on the LOCAL or relay path.
+Check ARGS when supplied; nil requests the roster decision."
+  (when (and (stringp name) (memq role '(owner full))
+             (if local (eq role 'owner)
+               (niwa-collaboration--policy-admits-p
+                (niwa-collaboration--role-policy role) name)))
+    (pcase (niwa-view-invocation-kind name session)
+      ('skill 'skill)
+      ('command
+       (let ((class (cdr (assoc name niwa-collaboration-browser-commands))))
+         (when (and (or (eq class 'relay) (and local (eq class 'local)))
+                    (pcase name
+                      ("compact"
+                       (niwa-collaboration--compact-admitted-p session niwa--data-buffer))
+                      ("plan"
+                       (not (when-let* ((goal (and session (niwa-session-goal session))))
+                              (niwa-goal-unfinished-p goal))))
+                      ("goal"
+                       (if args
+                           (pcase-let ((`(,action . ,rest) (split-string args "[ \t\n]+" t)))
+                             (cond
+                              ((or (string-blank-p args) (equal action "budget")) nil)
+                              ((member action '("edit" "pause" "resume" "clear"))
+                               (and session (member action (niwa-collaboration--goal-actions
+                                                           (niwa-session-goal session)))
+                                    (pcase action
+                                      ("edit" (not (string-blank-p (string-join rest " "))))
+                                      ("resume" t)
+                                      (_ (null rest)))))
+                              (t (not (and session (niwa-goal-start-blocker session))))))
+                         (or (not session) (niwa-session-goal session)
+                             (not (niwa-goal-start-blocker session)))))
+                      ((or "review" "verify") (or (not args) (not (string-blank-p args))))
+                      (_ t)))
+           'command))))))
+
+(defun niwa-collaboration--guest-skills-admitted-p (names role session &optional local)
+  "May ROLE apply skill NAMES in SESSION on the LOCAL or relay path?"
   (and (proper-list-p names) names (<= (length names) 6)
        (= (length names) (length (delete-dups (copy-sequence names))))
        (cl-every
         (lambda (name)
-          (and (niwa-collaboration--guest-invocable-p name role)
-               (eq (niwa-view-invocation-kind name session) 'skill)))
+          (eq (niwa-collaboration--admitted-invocation-kind name role session local) 'skill))
         names)))
 
 (defun niwa-collaboration--guest-roster (room guest)
@@ -391,15 +445,15 @@ than offered as a button that cannot work."
                         (mapcar #'car niwa-slash-commands)
                         (mapcar #'niwa-skill-name
                                 (niwa-skills-user-visible-skills session)))))
-          (when (niwa-collaboration--guest-invocable-p name role)
-            (when-let* ((kind (niwa-view-invocation-kind name session)))
-              (push (append
-                     (list (cons "name" name)
-                           (cons "kind" (symbol-name kind)))
-                     (when-let* ((hint (niwa-collaboration--invocation-hint
-                                        name kind session)))
-                       (list (cons "hint" hint))))
-                    roster))))
+          (when-let* ((kind (niwa-collaboration--admitted-invocation-kind
+                             name role session (plist-get guest :local))))
+            (push (append
+                   (list (cons "name" name)
+                         (cons "kind" (symbol-name kind)))
+                   (when-let* ((hint (niwa-collaboration--invocation-hint
+                                      name kind session)))
+                     (list (cons "hint" hint))))
+                  roster)))
         (nreverse roster)))))
 
 (defun niwa-collaboration--invocation-hint (name kind session)
@@ -411,7 +465,45 @@ than offered as a button that cannot work."
                                  :key #'niwa-skill-name :test #'equal)))
        (niwa-skill-argument-hint skill)))
     ('command
-     (cdr (assoc name niwa-collaboration--command-hints)))))
+     (if (equal name "goal")
+         (string-join
+          (append (unless (and session (niwa-goal-start-blocker session)) '("objective"))
+                  (mapcar (lambda (action)
+                            (pcase action ("edit" "edit OBJECTIVE")
+                                   ("resume" "resume [steering]") (_ action)))
+                          (niwa-collaboration--goal-actions (and session (niwa-session-goal session)))))
+          " | ")
+       (cdr (assoc name niwa-collaboration--command-hints))))))
+
+(defun niwa-collaboration--command-eligibility (session data-buffer)
+  "Return the facts that change SESSION's command roster in DATA-BUFFER."
+  (let ((goal (niwa-session-goal session)))
+    (list (and goal (niwa-goal-unfinished-p goal))
+          (niwa-goal-start-blocker session)
+          (niwa-collaboration--goal-actions goal)
+          (niwa-collaboration--compact-admitted-p session data-buffer))))
+
+(defun niwa-collaboration--publish-commands (room)
+  "Refresh ready writable peers' command rosters after a change in ROOM."
+  (when-let* (((plist-member room :command-eligibility))
+              (session (plist-get room :session))
+              (eligibility (niwa-collaboration--command-eligibility
+                            session (niwa-collaboration--room-data-buffer room)))
+              ((not (equal eligibility (plist-get room :command-eligibility)))))
+    (plist-put room :command-eligibility eligibility)
+    (maphash (lambda (peer guest)
+               (when (and (plist-get guest :ready) (plist-get guest :writable))
+                 (niwa-collaboration--send-guarded
+                  room peer (list :t "commands" :commands
+                                  (vconcat (niwa-collaboration--guest-roster room guest))))))
+             (plist-get room :guests))))
+
+(defun niwa-collaboration-notify-model-changed (data-buffer)
+  "Refresh command eligibility after DATA-BUFFER selects a model."
+  (when-let* ((room (niwa-collaboration--room-for-buffer data-buffer)))
+    (condition-case err
+        (niwa-collaboration--publish-commands room)
+      (error (niwa-collaboration--observer-failure room err)))))
 
 (defun niwa-collaboration--model-labels ()
   "Return the models a guest may pick for a new session, as labels."
@@ -548,6 +640,12 @@ Do not open or share a room just to compute a back link."
                    (let ((chunks (niwa-collaboration--snapshot-chunks records)))
                      (plist-put room :snapshot-chunks (cons records chunks))
                      chunks))))
+    (when-let* (((plist-get guest :writable))
+                (session (plist-get room :session))
+                ((not (plist-member room :command-eligibility))))
+      (plist-put room :command-eligibility
+                 (niwa-collaboration--command-eligibility
+                  session (niwa-collaboration--room-data-buffer room))))
     (niwa-collaboration--transport-send
      transport peer
      (append
@@ -589,11 +687,9 @@ Do not open or share a room just to compute a back link."
 (defvar niwa-collaboration--ui-request-counter 0
   "Monotonic id source for ui-request frames within this Emacs process.")
 
-(defvar niwa-collaboration-remote-guest nil
-  "Display name of the guest whose answer is being applied, or nil.
-Bound around a ui-response handler so downstream effects -- such as a
-plan revision request queued by remote feedback -- can attribute their
-output to the answering guest.")
+(defvar niwa-collaboration-answer-keys nil
+  "Original sender and grant for follow-ups queued by a browser answer.
+Bound while applying a ui-response, including Plan feedback.")
 
 (defun niwa-collaboration--writable-peers (room)
   "Return the peer ids of ROOM's writable guests."
@@ -898,11 +994,12 @@ answer can execute the same path the host key binding would."
           (cond
            ((null outcome))
            (t
-            (message "niwa: interaction answered by guest %s"
-                     (plist-get guest :name))
+            (if (plist-get guest :local)
+                (message "niwa: interaction answered in your browser")
+              (message "niwa: interaction answered by guest %s" (plist-get guest :name)))
             (with-current-buffer (overlay-buffer overlay)
-              (let ((niwa-collaboration-remote-guest
-                     (plist-get guest :name)))
+              (let ((niwa-collaboration-answer-keys
+                     (niwa-collaboration--guest-follow-up-keys room guest)))
                 ;; The frame boundary reports failures to the answering peer,
                 ;; with owner-only diagnostics, like every other guest action.
                 (if (functionp outcome)
@@ -938,8 +1035,8 @@ Authority comes only from the tokens FRAME proves it holds."
      (t
       (pcase-let* ((`(,write-token ,owner-token ,invitation ,tier ,local)
                     (niwa-collaboration--peer-credentials room peer))
-             (name (niwa-collaboration--sanitize-guest-name
-                    (plist-get frame :name)))
+             (name (if local "Host"
+                     (niwa-collaboration--sanitize-guest-name (plist-get frame :name))))
              (claimed (niwa-collaboration--base64url-decode
                        (plist-get frame :writeToken)))
              ;; An invitation's tier caps what its tokens can claim.
@@ -1194,21 +1291,32 @@ with literal text, mutually exclusive with `:invoke'."
          (role (niwa-collaboration--guest-role guest))
          (invoke (plist-get frame :invoke))
          (skills (plist-get frame :skills))
-         (text (plist-get frame :text)))
-    (when (and invoke
-               (not (niwa-collaboration--guest-invocable-p invoke role)))
-      (cl-return-from niwa-collaboration--handle-prompt))
-    (when (or (and invoke skills)
-              (and (plist-member frame :skills)
-                   (not (niwa-collaboration--guest-skills-admitted-p
-                         skills role (plist-get room :session)))))
-      (cl-return-from niwa-collaboration--handle-prompt))
-    ;; A bare invocation of a command that would otherwise prompt on the
-    ;; host gets the argument the host would have picked first.
-    (when (and invoke (or (null text) (string-blank-p text)))
-      (setq text (or (cdr (assoc invoke
-                                 niwa-collaboration--invocation-defaults))
-                     text)))
+         (text (plist-get frame :text))
+         (session (plist-get room :session))
+         (local (plist-get guest :local))
+         kind handler)
+    (when (and guest (or (plist-member frame :invoke) (plist-member frame :skills)))
+      (unless (when-let* ((data (niwa-collaboration--room-data-buffer room))
+                          (view (buffer-local-value 'niwa--view-buffer data))
+                          ((buffer-live-p view))
+                          ((or (null text) (stringp text))))
+                (with-current-buffer view
+                  (if (plist-member frame :invoke)
+                      (unless (plist-member frame :skills)
+                        (setq handler (cdr (assoc invoke niwa-slash-commands)))
+                        (when (and handler (string-blank-p (or text "")))
+                          (setq text (or (cdr (assoc invoke niwa-collaboration--invocation-defaults)) text)))
+                        (setq kind (niwa-collaboration--admitted-invocation-kind
+                                    invoke role session local (or text ""))))
+                    (niwa-collaboration--guest-skills-admitted-p skills role session local))))
+        (niwa-collaboration--transport-send
+         (plist-get room :transport) peer
+         (list :t "notice" :message "Command, arguments or skills unavailable. Check the browser menu."))
+        (cl-return-from niwa-collaboration--handle-prompt)))
+    ;; Preserve the resolved namespace through delivery.  A bare skill is
+    ;; one explicit selection, not another chance to parse its arguments.
+    (when (eq kind 'skill)
+      (setq skills (list invoke) invoke nil))
     (when (and guest
                (plist-get guest :writable)
                ;; An invocation may carry no arguments at all; a plain
@@ -1217,7 +1325,7 @@ with literal text, mutually exclusive with `:invoke'."
                    (niwa-collaboration--guest-text text)))
       ;; The prompt frame may carry a fresher display name than the hello
       ;; did; the badge should show what the guest typed.
-      (when (stringp (plist-get frame :name))
+      (when (and (not (plist-get guest :local)) (stringp (plist-get frame :name)))
         (plist-put guest :name (niwa-collaboration--sanitize-guest-name
                                 (plist-get frame :name))))
       ;; Drop a byte-identical repeat inside the duplicate window: a
@@ -1274,7 +1382,7 @@ with literal text, mutually exclusive with `:invoke'."
                     (setq queued
                           (apply #'niwa-view-enqueue-external-follow-up
                                  data-buffer (or text "")
-                                 :paths paths :invoke invoke :skills skills
+                                 :paths paths :invoke invoke :invoke-handler handler :skills skills
                                  (niwa-collaboration--guest-follow-up-keys
                                   room guest role)))
                     (when queued
@@ -1566,6 +1674,7 @@ returns; for the room's own types the value is unspecified."
     ("hello" (niwa-collaboration--handle-hello room peer frame))
     ("set-name"
      (when-let* ((guest (niwa-collaboration--guest room peer))
+                 ((not (plist-get guest :local)))
                  ((stringp (plist-get frame :name))))
        (plist-put guest :name
                   (niwa-collaboration--sanitize-guest-name

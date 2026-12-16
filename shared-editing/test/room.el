@@ -1,4 +1,11 @@
 ;;; room.el --- Isolated real-host browser acceptance fixture -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; Run an isolated Emacs session controlled by the browser tests through files.
+
+;;; Code:
+
 (require 'gptel-openai)
 (require 'helpers)
 (require 'niwa)
@@ -13,6 +20,10 @@
 (require 'niwa-pending-inputs)
 (require 'niwa-pipeline)
 (require 'tramp-sh)
+
+;; `niwa-coordination-test-support'
+(declare-function niwa-coordination-test--transport "niwa-coordination-test-support" (fsm))
+(defvar niwa-coordination-test--answers)
 
 ;; Package setup registers the tools and defines the presets a new session,
 ;; such as an artifact's own conversation, starts with.
@@ -76,6 +87,42 @@
       (editing-test-start-relay-share)))
    nil (file-name-concat editing-test-root "links.json") nil 'silent))
 
+(defun editing-test-lose-discussion-reply (_transport _peer frame)
+  "Drop only the first accepted question's acknowledgment FRAME."
+  (when (and (equal (plist-get frame :t) "discussion") (plist-get frame :queued))
+    (advice-remove 'niwa-collaboration--transport-send #'editing-test-lose-discussion-reply)
+    t))
+
+(defun editing-test-echo (fsm)
+  "Echo the last user prompt in FSM's OpenAI payload, not a trailing reminder."
+  (let* ((data (plist-get (gptel-fsm-info fsm) :data))
+         (prompt (cl-find-if (lambda (message)
+                               (and (equal (plist-get message :role) "user")
+                                    (not (string-prefix-p "<system-reminder>" (plist-get message :content)))))
+                             (plist-get data :messages) :from-end t))
+         (text (plist-get prompt :content))
+         (niwa-coordination-test--answers (list (concat "Received: " text))))
+    (niwa-coordination-test--transport fsm)))
+
+(defun editing-test-emacs-prompt (text)
+  "Start offline turn delivery and send TEXT through the native composer."
+  (when (niwa-session-pending-input-paused editing-test-session)
+    (require 'niwa-coordination-test-support)
+    (gptel-make-openai "Browser" :key "fixture" :models '(reply)
+                       :protocol "http" :host "127.0.0.1:1")
+    (niwa-model-set-session-provider
+     editing-test-session (niwa-model-resolve-provider "Browser:reply") editing-test-buffer)
+    (setq-local gptel-system-prompt "Browser fixture" gptel-tools nil
+                gptel-use-curl nil gptel-stream nil
+                gptel-prompt-transform-functions '(niwa-skills--transform-apply-request-model-policy)
+                gptel-send--handlers (niwa-preset--build-handlers (copy-tree gptel-send--handlers)))
+    (niwa-chat-install-request-hooks)
+    (advice-add 'gptel--url-get-response :override #'editing-test-echo)
+    (advice-add 'gptel-curl-get-response :override #'editing-test-echo)
+    (niwa-session-set-pending-input-paused editing-test-session nil))
+  (niwa-view-composer-replace text niwa--view-buffer)
+  (with-current-buffer (niwa-view-composer-buffer niwa--view-buffer) (niwa-view-send)))
+
 (defvar editing-test-foreign-admission nil)
 (defun editing-test-observe-foreign-hello (lobby peer frame _root)
   "Record whether LOBBY admitted PEER after handling a mismatched FRAME."
@@ -131,6 +178,12 @@
         (with-current-buffer editing-test-buffer
           (condition-case err
               (pcase (plist-get command :tool)
+                ((and "LoseDiscussionReply" (guard editing-test-local-browser))
+                 (advice-add 'niwa-collaboration--transport-send :before-until #'editing-test-lose-discussion-reply)
+                 (write-region "{}" nil (file-name-concat editing-test-root "reply.json") nil 'silent))
+                ((and "EmacsPrompt" (guard editing-test-local-browser))
+                 (editing-test-emacs-prompt (plist-get (plist-get command :args) :text))
+                 (write-region "{}" nil (file-name-concat editing-test-root "reply.json") nil 'silent))
                 ((and "StartRelayShare" (guard editing-test-local-browser))
                  (setq niwa-collaboration-relay-url
                        (format "ws://127.0.0.1:%d" (plist-get (plist-get command :args) :port)))
@@ -163,6 +216,14 @@
                  (niwa-collaboration--stop-internal
                   (niwa-collaboration--room-for-session editing-test-session) 'test)
                  (write-region "{}" nil (file-name-concat editing-test-root "reply.json") nil 'silent))
+                ("AttachRemote"
+                 (require 'niwa-remote-artifact)
+                 (let* ((args (plist-get command :args))
+                        (id (niwa-remote-artifact-attach
+                             (niwa-session-workspace editing-test-session)
+                             (plist-get args :link) (plist-get args :name))))
+                   (niwa-artifact-store-attach editing-test-session id editing-test-buffer)
+                   (write-region "{}" nil (file-name-concat editing-test-root "reply.json") nil 'silent)))
                 ;; The host operation behind sharing an artifact through a
                 ;; link: `share', `revoke' or `rotate' one of the session's items.
                 ("ArtifactSharing"

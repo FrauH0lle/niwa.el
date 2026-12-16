@@ -34,6 +34,12 @@ lobby or sign-in is needed. Emacs uses `websocket.el` and an ephemeral port
 on `127.0.0.1` to serve the same viewer as the relay. Keep the URL private:
 it grants owner access, not just a preview.
 
+This is your second interface, not a guest account. There is no posting
+name to choose, store or change. Your prompts look as they do in Emacs,
+including after reload or resume. Where a label is needed, such as a
+discussion, edit or interaction answer, you are **Host**. Sharing later
+does not relabel past messages. A relay owner remains a named guest.
+
 | Access to this session | Open | Revoke |
 | --- | --- | --- |
 | Your local browser | `/browser` | `/browser stop` or `M-x niwa-browser-stop` |
@@ -464,6 +470,11 @@ Skills combine on one message (up to six); a slash command is a single action
 and replaces the skill selection. Selecting a skill replaces a slash command.
 Selected chips stay highlighted and appear above the composer, each with a
 remove button. Removing a selection preserves the message draft.
+The host sends the menu on connection and updates it when Plan, Goal or
+model history changes which commands are available. If a selection becomes unavailable,
+the draft stays put until you remove it or the action becomes available again.
+Reconnect to pick up changes to the host's guest policy. The host checks
+availability on receipt and before delivery, even for a still-visible command.
 
 At viewport widths of 1100px and above, the navigation occupies an independently
 scrolling right column at the window's right edge, 304px wide and 360px from
@@ -491,7 +502,7 @@ bounded width. The message and name fields have visible labels;
 keyboard users can skip the header directly to the transcript.
 
 On a phone the room's dock keeps one height whatever runs. The composer rests
-as one row: a **+** menu (Attach files, Skills and commands, the posting name,
+as one row: a **+** menu (Attach files, Skills and commands, a relay guest's posting name,
 Expand editor), the field, Interrupt while the assistant works, and Send. It
 is the full two-row form while the field has focus with the keyboard up or a
 draft of several lines, and while the editor is expanded. One status line
@@ -567,7 +578,7 @@ Plan/decision feedback and Ask custom answers accept multiple lines: **Enter**
 adds a newline. **Ctrl+Enter** or **⌘+Enter** submits feedback, or advances to
 Ask's next unanswered question and submits the answers when all are answered.
 
-A guest's own chip leads the header's actions on every page. It opens a form
+A relay guest's own chip leads the header's actions on every page. It opens a form
 for the name others see; the composer's **as …** beside Attach opens the same
 form. A guest is called by the name they chose, kept in that browser's storage
 per relay origin, or else by a random alliterative adjective and animal, such
@@ -597,7 +608,11 @@ once per page however many of its tabs are there, and is faded while all of
 them are hidden. Lobby session rows show how many people are in each live
 session, and artifact rows how many have the artifact open. Only browsers
 count, and the consumers of an [artifact room](#artifact-rooms) while
-connected, marked `NAME (remote)`; the host at Emacs does not appear.
+connected, marked `NAME (remote)`; Emacs itself does not appear.
+
+Local tabs are the exception to workspace-wide presence. They show up as
+one **Host** only to others on the same page in the same session, never in
+the lobby or another room. You see collaborators, not your other local tabs.
 
 Each hello carries the tab's page and visibility, and a sealed `viewing`
 frame reports every later change. `niwa-collaboration-presence` recomputes
@@ -1735,8 +1750,8 @@ the sent snapshot and attachment links. Its summary identifies the item, scope,
 and revision. Host-edited or mismatched prompts stay fully visible; attribution
 alone does not hide arbitrary text.
 
-The browser is an observer of the canonical data buffer plus, for full
-links, a remote input source. It receives visible user and assistant text
+The browser observes the canonical data buffer and, with a writable link,
+can submit input. It receives visible user and assistant text
 and tool records whose start and settlement state are explicitly published,
 never raw hidden audit or internal render data or arbitrary mutation commands.
 Each projection builds one tool-boundary index, avoiding repeated searches
@@ -1766,11 +1781,12 @@ child event. Projection refreshes dirty trees before returning records, includin
 direct projection reads before the timer fires. Top-level tool starts and
 settlements publish immediately. Canonical result insertion replaces the
 transient tree.
-A tool record keeps
-one stable identity from running through its settled canonical result. A
-guest prompt enters the ordinary pending-input queue as a queued follow-up;
-a hidden `guest-prompt` transcript audit record attributes the inserted
-prompt durably, renders as a badge, and never enters model-visible context.
+A tool record keeps one stable identity from running through settlement.
+
+Browser prompts enter Pending Inputs as follow-ups under the original grant.
+The hidden `guest-prompt` transcript audit record preserves local authorship
+or the relay guest's name without adding either to the model's prompt. Only
+relay prompts get a guest badge.
 Every string a guest sends -- a prompt, a questionnaire answer, interaction
 feedback -- crosses the same per-string byte budget, because each of them
 reaches model-visible context and the transcript the same way. Outbound, every
@@ -1903,8 +1919,8 @@ message. The native Goal retains the full diagnostic, which never enters the
 shared Goal frame. Model-reported blockers, user pauses and budget explanations
 remain public session content and retain their text. Objective and public reason
 text are each capped at 4 KiB with an explicit truncation notice, keeping the frame
-below 64 KiB even with JSON escaping. Goal changes stay in Emacs:
-the browser adds no Goal editing, pause, resume, or completion authority.
+below 64 KiB even with JSON escaping. The sheet is read-only regardless of
+whether the link also offers [`/goal`](#commands-skills-and-tool-display).
 
 The panel's **Open transcript** action opens that agent's live transcript as a full-screen
 sheet. The viewer polls with `fetch-agent` frames while the sheet is
@@ -2034,29 +2050,41 @@ refresh the same pending card. Explicit truncation marks oversized review text.
 
 ## Commands, skills, and tool display
 
-A writable guest's welcome also publishes the invocation roster its link
-tier is admitted to. `niwa-collaboration-guest-skills` is an alist keyed
-by `full` and `owner` whose values follow the `global-minor-mode` mode-list
-shape: `t`, `nil`, or a list of names, `(not NAME...)`, `t`, and `nil` read
-left to right until one decides, with an implicit `nil` at the end. An owner
-link without its own entry inherits the `full` entry; the default admits an
-owner link to everything and a full link to nothing. The candidate universe
-is every local slash command plus every user-invocable skill, a bare name
-resolving to the command first, and
-`niwa-collaboration-unsafe-guest-commands` wins over any admission: it
-holds the commands that mutate durable state, manage access (`browser`, `collab`), or
-only report to the host's display (`tokens`, `ps`, `tools`, `worktree`
-included), none of which can do anything useful for a guest, and `buddy`, which
-would switch on Buddy across the host's Emacs. The guest may
-queue a command through the typed `invoke` field or combine selected skills
-through the `skills` name array on one prompt frame. These fields are mutually
-exclusive. Free text remains skill-inert; only selected names are planned.
-The host revalidates every selection against the original link tier on receipt
-and again at delivery. A removed or disallowed skill drops the whole queued
-selection. Selected skills use the existing ordered skill planner, including
-its command/instruction and fork semantics. `/review` and `/verify` sent without an argument are queued as
-`uncommitted`, because their argument-less form is a minibuffer picker on
-the host, and their chip hint lists the accepted target forms.
+Use **Skills +** to select a command or up to six user-invocable skills.
+Typing `/plan` or `$skill` as ordinary message text sends it literally.
+Local owners get all browser-compatible choices for the session, even when
+relay policy disables every guest invocation. View links get none.
+
+| Built-in available locally and by relay policy | Browser arguments |
+| --- | --- |
+| `/compact` | Optional guidance. Only for sessions with local model history, not externally managed history. |
+| `/goal` | An objective, `edit OBJECTIVE`, `pause`, `resume [steering]` or `clear`. No blank argument or `budget`. |
+| `/plan` | Enter Plan mode alone or supply a prompt. |
+| `/review`, `/verify` | Supply a target or instructions. Blank means `uncommitted` instead of opening the Emacs picker. |
+| `/stop` | An execution ID, or **all live executions** if omitted. |
+
+**Emacs only:** `/browser`, `/btw`, `/buddy`, `/clear`, `/collab`, `/help`,
+`/init`, `/model`, `/plugin`, `/prompt`, `/ps`, `/remember`, `/skills`,
+`/tokens`, `/tools`, `/usage`, `/worktree`. No built-in is local-browser
+only. `niwa-collaboration-browser-commands` classifies each registration,
+including optional commands. Unclassified commands stay unavailable in
+both browsers even under an allow-all policy.
+
+`niwa-collaboration-guest-skills` restricts both commands and skills for
+relay guests. Its `full` and `owner` entries accept `t` (all eligible),
+`nil` (none), or a list read left to right. A matching bare name admits,
+`(not NAME...)` rejects matching names, and `t` or `nil` decides the rest
+(implicitly `nil`). By default owners get all eligible choices and full
+links none. Omitting `owner` makes it inherit `full`.
+
+The host resolves a bare `invoke` name as a command first. A refused command
+never falls back to a skill. The `skills` array accepts only distinct skill
+names, not command names, and cannot accompany `invoke`. Only selected
+skills enter the [skill planner](skills.md#skill-flow); arguments are literal.
+The host applies the menu rules at receipt and queued delivery, checking
+the original grant, tier and invitation, current policy, session eligibility,
+invocation kind and arguments. Losing one skill rejects the whole selection.
+
 Browser tool rows use the host's bounded semantic presentation tree. Eval rows
 show nested tool calls and returned output. Skill bodies render as safe
 Markdown, with delivered dependencies in separate collapsed foldouts. Missing
@@ -2503,7 +2531,7 @@ Starting a room confirms that visible text, paths, and tool results may
 contain credentials or secrets and that the links are bearer credentials.
 
 Shared-item requests retain item and discussion correlation in the canonical
-transcript's guest attribution. The editor panel reuses those records and the
+transcript even without a guest name. The editor panel reuses those records and the
 existing pending-input queue. Each item has separate model context, selected
 from the live transcript and archived segments without a second transcript store.
 In a Claude session each item question starts an isolated native conversation

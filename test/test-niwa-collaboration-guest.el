@@ -29,6 +29,7 @@
 (require 'cl-lib)
 (require 'gptel)
 (require 'niwa-agent-control)
+(require 'niwa-claude-code-backend)
 (require 'niwa-collaboration-agent)
 (require 'niwa-collaboration-background)
 (require 'niwa-collaboration-artifact)
@@ -46,9 +47,11 @@
 (require 'niwa-collaboration-owner)
 (require 'niwa-pending-inputs)
 
+(require 'niwa-plan-mode)
 (require 'niwa-prompt-submission)
 (require 'niwa-schedule)
 (require 'niwa-session-artifacts)
+(require 'niwa-session-control-transfer)
 (require 'niwa-session-persistence)
 (require 'niwa-sleep)
 (require 'niwa-structs)
@@ -63,6 +66,7 @@
 (require 'niwa-workspace)
 (require 'niwa-skills-invoke)
 (require 'niwa-skills-ui)
+(require 'niwa-review)
 
 
 ;;
@@ -402,6 +406,26 @@
 
 ;;
 ;;; Inbound guest frames
+
+(niwa-deftest niwa-collaboration--admit-hello/local-host
+  (:doc "only the local grant fixes authorship across hello, rename and prompt")
+  (let* ((peer (1+ (ash 1 32)))
+         (tokens (list :write-token (make-string 16 ?w) :owner-token (make-string 16 ?o)))
+         (mux (list :mux t :subs (list (append '(1 :local t) tokens))))
+         (room (append (list :transport mux :guests (make-hash-table :test #'eql)
+                             :room-id "relay" :browser '(:room-id "local")) tokens))
+         (hello (list :proto niwa-collaboration--protocol-version :name "Alias" :local t
+                      :writeToken (niwa-collaboration--base64url (plist-get tokens :write-token))
+                      :ownerToken (niwa-collaboration--base64url (plist-get tokens :owner-token))))
+         (host (niwa-collaboration--admit-hello room peer hello))
+         (relay (niwa-collaboration--admit-hello room 1 hello)))
+    (should (equal "Alias" (plist-get relay :name)))
+    (should-not (plist-get relay :local))
+    (should (equal "Host" (plist-get host :name)))
+    (niwa-collaboration--dispatch-frame room peer '(:t "set-name" :name "Nickname"))
+    (should (equal "Host" (plist-get host :name)))
+    (niwa-collaboration--dispatch-frame room peer '(:t "prompt" :text "Hello" :name "Alias"))
+    (should (equal "Host" (plist-get host :name)))))
 
 (niwa-deftest niwa-collaboration--admit-hello
   (:doc "registers a guest at the tier its tokens prove, or refuses it")
@@ -1176,29 +1200,29 @@
   (should-not (niwa-collaboration--policy-admits-p '(nil "plan") "plan"))
   (should (niwa-collaboration--policy-admits-p '(t) "anything"))))
 
-(niwa-deftest niwa-collaboration--guest-invocable-p
+(niwa-deftest niwa-collaboration--admitted-invocation-kind
   (:doc "admits by link tier and refuses unsafe names outright")
   (progn
   (let ((niwa-collaboration-guest-skills
          '((full "plan" "review" "clear") (owner . t))))
-    (should (niwa-collaboration--guest-invocable-p "plan" 'full))
-    (should (niwa-collaboration--guest-invocable-p "review" 'full))
+    (should (niwa-collaboration--admitted-invocation-kind "plan" 'full))
+    (should (niwa-collaboration--admitted-invocation-kind "review" 'full))
     ;; A mistaken allowlist entry cannot authorize clearing the session.
-    (should-not (niwa-collaboration--guest-invocable-p "clear" 'full))
-    (should-not (niwa-collaboration--guest-invocable-p "clear" 'owner))
-    (should-not (niwa-collaboration--guest-invocable-p "browser" 'owner))
-    (should-not (niwa-collaboration--guest-invocable-p "compact" 'full))
-    (should (niwa-collaboration--guest-invocable-p "compact" 'owner))
+    (should-not (niwa-collaboration--admitted-invocation-kind "clear" 'full))
+    (should-not (niwa-collaboration--admitted-invocation-kind "clear" 'owner))
+    (should-not (niwa-collaboration--admitted-invocation-kind "browser" 'owner))
+    (should-not (niwa-collaboration--admitted-invocation-kind "compact" 'full))
+    (should (niwa-collaboration--admitted-invocation-kind "compact" 'owner))
     ;; A viewer has no tier and is admitted to nothing.
-    (should-not (niwa-collaboration--guest-invocable-p "plan" nil))
-    (should-not (niwa-collaboration--guest-invocable-p nil 'owner)))
+    (should-not (niwa-collaboration--admitted-invocation-kind "plan" nil))
+    (should-not (niwa-collaboration--admitted-invocation-kind nil 'owner)))
   ;; An owner without an entry inherits the full-link policy.
   (let ((niwa-collaboration-guest-skills '((full "plan"))))
-    (should (niwa-collaboration--guest-invocable-p "plan" 'owner))
-    (should-not (niwa-collaboration--guest-invocable-p "goal" 'owner)))
+    (should (niwa-collaboration--admitted-invocation-kind "plan" 'owner))
+    (should-not (niwa-collaboration--admitted-invocation-kind "goal" 'owner)))
   ;; Nothing configured at all admits nobody.
   (let ((niwa-collaboration-guest-skills nil))
-    (should-not (niwa-collaboration--guest-invocable-p "plan" 'owner)))))
+    (should-not (niwa-collaboration--admitted-invocation-kind "plan" 'owner)))))
 
 (niwa-deftest niwa-collaboration--guest-follow-up-keys
   (:doc "only an uninvited owner can queue under the local browser grant")
@@ -1207,6 +1231,9 @@
           (session (niwa-session--create :name "local"))
           (room '(:room-id "relay" :browser (:room-id "local"))))
       (puthash (current-buffer) room niwa-collaboration--rooms)
+      (dolist (mismatch '((:guest-local t :guest-room "relay" :guest-role owner)
+                          (:guest-local nil :guest-room "local" :guest-role owner)))
+        (should-not (niwa-pending-inputs--room-admitted-p mismatch session (current-buffer))))
       (dolist (case '(((:local t :owner t) t)
                       ((:local t :writable t) nil)
                       ((:local t :owner t :invitation "invite") nil)))
@@ -1222,7 +1249,7 @@
   (with-temp-buffer
     (let* ((guests (make-hash-table :test #'eql))
            (room (list :data-buffer (current-buffer) :guests guests
-                       :transport 'transport :session 'session))
+                       :transport 'transport :session (niwa-session--create :name "invoke")))
            (niwa-collaboration-guest-skills
             '((full "plan" "clear") (owner "plan" "review" "compact" "browser")))
            enqueued sent)
@@ -1295,6 +1322,179 @@
          room 1 (list :invoke "plan" :text ""))
         (should-not enqueued)))))
 
+(niwa-deftest niwa-collaboration--handle-prompt--browser-forms
+  (:doc "both paths refuse unsupported forms and admit only runnable commands")
+  (niwa-view-test--with-buffers
+    (let* ((session (niwa-session--create :name "forms"
+                                          :external-conversations '(("root" :id "remote"))))
+           (guests (make-hash-table :test #'eql))
+           (room (list :room-id "relay" :browser '(:room-id "local") :guests guests
+                       :data-buffer data-buf :session session))
+           (niwa-slash-commands (cons '("unknown" . ignore) niwa-slash-commands))
+           (niwa-collaboration-guest-skills '((owner . t)))
+           sent)
+      (with-current-buffer data-buf (setq-local niwa--session session))
+      (with-current-buffer view-buf (setq-local niwa--session session))
+      (puthash 1 (list :owner t :writable t :ready t :guest-id "one") guests)
+      (puthash 2 (list :owner t :writable t :ready t :local t :guest-id "two") guests)
+      (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
+                 (lambda (_ peer frame) (push (cons peer frame) sent))))
+        (dolist (peer '(1 2))
+          (dolist (frame '((:invoke "goal" :text " \t\r") (:invoke "goal" :text "budget 5")
+                           (:invoke "usage") (:invoke "unknown") (:invoke "missing")
+                           (:invoke "compact") (:invoke "review" :text 5)))
+            (setq sent nil)
+            (niwa-collaboration--handle-prompt room peer frame)
+            (should-not (niwa-session-pending-follow-ups session))
+            (should (equal "notice" (plist-get (cdr (assq peer sent)) :t)))))
+        (let ((niwa-collaboration-guest-skills nil))
+          (niwa-collaboration--handle-prompt room 1 '(:invoke "goal" :text "relay"))
+          (niwa-collaboration--handle-prompt room 2 '(:invoke "goal" :text "local"))
+          (niwa-collaboration--handle-prompt room 2 '(:invoke "verify" :text "  "))
+          (niwa-collaboration--handle-prompt room 2 '(:text "/usage $alpha"))
+          (should (equal '("local" "uncommitted" "/usage $alpha")
+                         (mapcar (lambda (item) (plist-get item :input))
+                                 (niwa-session-pending-follow-ups session)))))))))
+
+(niwa-deftest niwa-collaboration--browser-plan-goal-eligibility
+  (:doc "rechecks session eligibility in the menu, on receipt and at delivery" :quiet t)
+  (niwa-view-test--with-buffers
+    (let* ((session (niwa-session--create :name "eligibility"))
+           (guests (make-hash-table :test #'eql))
+           (room (list :browser '(:room-id "local") :guests guests
+                       :data-buffer data-buf :session session))
+           (guest (list :owner t :writable t :ready t :local t :guest-id "browser"))
+           (niwa-collaboration--rooms (make-hash-table :test #'eq))
+           (frame (list :invoke ,command :text "Propose a fix"))
+           sent)
+      (puthash 1 guest guests)
+      (puthash data-buf room niwa-collaboration--rooms)
+      (with-current-buffer data-buf
+        (setq-local niwa--session session
+                    niwa--current-request (niwa-request--create :plan-read-only t)))
+      (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
+                 (lambda (_ peer message) (push (cons peer message) sent))))
+        (cl-labels ((offered (name)
+                      (cl-find name (niwa-collaboration--guest-roster room guest)
+                               :test #'equal :key (lambda (item) (cdr (assoc "name" item)))))
+                    (submit () (niwa-collaboration--handle-prompt room 1 frame))
+                    (notice () (equal "notice" (plist-get (cdr (assq 1 sent)) :t))))
+          (should (offered ,command))
+          (submit)
+          (should (= 1 (length (niwa-session-pending-follow-ups session))))
+          (with-current-buffer data-buf (setq niwa--current-request nil))
+          (if (equal ,command "plan")
+              (setf (niwa-session-goal session) (niwa-goal--create :status 'paused))
+            (setf (niwa-session-plan-mode session) t))
+          (should-not (offered ,command))
+          (setq sent nil)
+          (niwa-view--drain-follow-up data-buf)
+          (should-not (niwa-session-pending-follow-ups session))
+          (should (notice))
+          (setq sent nil)
+          (submit)
+          (should (notice))
+          (should-not (niwa-session-pending-follow-ups session))
+          (setf (niwa-session-goal session) (niwa-goal--create :status 'complete))
+          (should (offered ,command))
+          (when (equal ,command "goal")
+            (should-not (string-prefix-p "objective"
+                                         (cdr (assoc "hint" (offered "goal")))))
+            (niwa-collaboration--handle-prompt room 1 '(:invoke "goal" :text "clear"))
+            (should (= 1 (length (niwa-session-pending-follow-ups session)))))))))
+  (command)
+  "plan"
+  "goal")
+
+(niwa-deftest niwa-collaboration--browser-goal-lifecycle
+  (:doc "refuses invalid Goal actions and refreshes peers after Goal and Plan changes" :quiet t)
+  (niwa-view-test--with-buffers
+    (let* ((session (niwa-session--create :name "lifecycle"
+                                         :goal (niwa-goal--create :status 'paused)))
+           (guests (make-hash-table :test #'eql))
+           (room (list :browser '(:room-id "local") :guests guests
+                       :data-buffer data-buf :session session))
+           (niwa-collaboration-guest-skills '((full "review")))
+           (niwa-collaboration--rooms (make-hash-table :test #'eq))
+           frames)
+      (puthash data-buf room niwa-collaboration--rooms)
+      (puthash 1 (list :owner t :writable t :ready t :local t :guest-id "browser") guests)
+      (puthash 2 '(:ready t) guests)
+      (puthash 3 '(:ready t :writable t) guests)
+      (with-current-buffer data-buf (setq-local niwa--session session))
+      (niwa-session-control-transfer-register-observer
+       session (apply-partially #'niwa-collaboration--on-session-event data-buf))
+      (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
+                 (lambda (_ peer message) (push (cons peer message) frames)))
+                ((symbol-function 'niwa-session-artifacts-save)
+                 (lambda (saved _buffer) (niwa-session-control-transfer-notify saved 'save-history))))
+        (niwa-collaboration--send-snapshot room 1)
+        (let ((welcome (cl-find-if (lambda (entry) (equal (plist-get (cdr entry) :t) "welcome")) frames)))
+          (should-not (cl-find-if (lambda (item) (equal "plan" (cdr (assoc "name" item))))
+                                  (plist-get (cdr welcome) :commands))))
+        (dolist (text '("edit" "pause" "clear this Goal"))
+          (niwa-collaboration--handle-prompt room 1 (list :invoke "goal" :text text))
+          (should (equal "notice" (plist-get (cdar frames) :t)))
+          (should-not (niwa-session-pending-follow-ups session)))
+        (niwa-collaboration--handle-prompt room 1 '(:invoke "goal" :text "clear"))
+        (should (= 1 (length (niwa-session-pending-follow-ups session))))
+        (niwa-view--drain-follow-up data-buf)
+        (should-not (niwa-session-goal session))
+        (cl-labels ((commands (peer)
+                      (mapcar (lambda (item) (cdr (assoc "name" item)))
+                              (plist-get (alist-get peer frames nil nil #'eql) :commands)))
+                    (updates () (cl-remove-if-not
+                                 (lambda (item) (equal (plist-get (cdr item) :t) "commands")) frames)))
+          (setq frames (updates))
+          (should (member "plan" (commands 1)))
+          (should-not (assq 2 frames))
+          (should (equal '("review") (commands 3)))
+          (setq frames nil)
+          (niwa-session-control-transfer-notify session 'save-history)
+          (should-not (updates))
+          (with-current-buffer data-buf (niwa-plan-mode-enter session))
+          (setq frames (updates))
+          (should (member "plan" (commands 1)))
+          (should-not (member "goal" (commands 1)))
+          (with-current-buffer data-buf (niwa-plan-mode-exit session))
+          (setq frames (updates))
+          (should (member "goal" (commands 1))))))))
+
+(niwa-deftest niwa-collaboration--browser-compact-model-change
+  (:doc "updates the live compact roster on a native model switch or external history save" :quiet t)
+  (niwa-view-test--with-buffers
+    (let* ((gptel--known-backends nil)
+           (local (gptel-make-openai "Local" :key "test" :models '(local-model)))
+           (claude (niwa-claude-code-register))
+           (session (niwa-session--create :name "model switch"))
+           (guests (make-hash-table :test #'eql))
+           (room (list :guests guests :data-buffer data-buf :session session))
+           (niwa-collaboration-guest-skills '((owner . t)))
+           (niwa-collaboration--rooms (make-hash-table :test #'eq))
+           updates)
+      (puthash data-buf room niwa-collaboration--rooms)
+      (puthash 1 '(:owner t :writable t :ready t) guests)
+      (with-current-buffer data-buf
+        (setq-local niwa--session session gptel-backend local))
+      (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
+                 (lambda (_ peer frame)
+                   (when (and (= peer 1) (member (plist-get frame :t) '("welcome" "commands")))
+                     (push (plist-get frame :commands) updates)))))
+        (cl-labels ((compact-p () (cl-find-if (lambda (item) (equal "compact" (cdr (assoc "name" item))))
+                                             (car updates))))
+          (niwa-collaboration--send-snapshot room 1)
+          (should (compact-p))
+          (with-current-buffer data-buf (niwa-cmd--model "Claude Code:sonnet"))
+          (should (eq claude (buffer-local-value 'gptel-backend data-buf)))
+          (should (= 2 (length updates)))
+          (should-not (compact-p))
+          (with-current-buffer data-buf (niwa-cmd--model "Local:local-model"))
+          (should (compact-p))
+          (setf (niwa-session-external-conversations session) '(("root" :id "external")))
+          (niwa-collaboration--on-session-event data-buf 'save-history)
+          (should (= 4 (length updates)))
+          (should-not (compact-p)))))))
+
 (niwa-deftest niwa-collaboration--guest-skills-admitted-p
   (:doc "admits only a bounded unique set of currently visible skills")
   (let* ((root (make-temp-file "guest-skills-" t))
@@ -1332,7 +1532,7 @@
       (puthash 2 (list :writable nil) guests)
       (setq-local niwa--view-buffer (current-buffer))
       (cl-letf (((symbol-function 'niwa-collaboration--guest-skills-admitted-p)
-                 (lambda (names _role _session) (equal names '("alpha" "beta"))))
+                 (lambda (names _role _session _local) (equal names '("alpha" "beta"))))
                 ((symbol-function 'niwa-view-enqueue-external-follow-up)
                  (lambda (_data text &rest keys)
                    (push (cons text keys) queued) (list :id 10)))
@@ -1352,6 +1552,42 @@
         (should (equal "$unselected stays literal" (caar queued)))
         (should (equal '("alpha" "beta") (plist-get (cdar queued) :skills)))
         (should (eq 'full (plist-get (cdar queued) :guest-role)))))))
+
+(niwa-deftest niwa-collaboration-browser-commands
+  (:doc "every installed command needs one decision; unknowns stay off both rosters")
+  (niwa-view-test--with-buffers
+    (let* ((niwa-slash-commands (copy-tree niwa-slash-commands))
+           (room (list :data-buffer data-buf :session (niwa-session--create :name "s")))
+           (owner '(:owner t :writable t))
+           (local (cons :local (cons t owner)))
+           (niwa-collaboration-guest-skills '((full . t))))
+      (require 'niwa-init)
+      (require 'niwa-worktree)
+      (niwa-init-install-slash-command)
+      (niwa-review-install-slash-command)
+      (niwa-worktree-install-slash-command)
+      (with-current-buffer data-buf (setq-local niwa--view-buffer view-buf))
+      (cl-labels ((names (guest)
+                    (mapcar (lambda (item) (cdr (assoc "name" item)))
+                            (niwa-collaboration--guest-roster room guest)))
+                  (undecided ()
+                    (cl-loop for (name) in niwa-slash-commands
+                             unless (and (= 1 (cl-count name niwa-collaboration-browser-commands
+                                                        :key #'car :test #'equal))
+                                         (memq (cdr (assoc name niwa-collaboration-browser-commands))
+                                               '(emacs local relay)))
+                             collect name)))
+        (push '("unknown" . ignore) niwa-slash-commands)
+        (dolist (guest (list owner local '(:writable t)))
+          (let ((offered (names guest)))
+            (should (member "plan" offered))
+            (should-not (member "unknown" offered))
+            (should-not (member "usage" offered))
+            (should-not (member "remember" offered))))
+        (should (equal '("unknown") (undecided)))
+        (let ((niwa-collaboration-guest-skills nil))
+          (should-not (names owner))
+          (should (member "plan" (names local))))))))
 
 (niwa-deftest niwa-collaboration--guest-roster
   (:doc "describes each admitted name with its namespace and hint")

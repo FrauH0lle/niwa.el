@@ -29,6 +29,10 @@
 (defvar gptel-model)
 (defvar gptel-reasoning-effort)
 
+;; `niwa-collaboration-guest'
+(declare-function niwa-collaboration-notify-model-changed
+                  "niwa-collaboration-guest" (data-buffer))
+
 
 ;;
 ;;; Customization
@@ -297,6 +301,8 @@ model failures; other recovery holds remain."
       (when (and (equal "model" (plist-get issue :category))
                  (member (plist-get issue :id) '("model" "request" "authentication")))
         (niwa-recovery-clear session (plist-get issue :id))))
+    (when (fboundp 'niwa-collaboration-notify-model-changed)
+      (niwa-collaboration-notify-model-changed buffer))
     provider))
 
 (defun niwa-model-set-session-effort (session effort &optional buffer)

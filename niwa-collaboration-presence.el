@@ -65,14 +65,15 @@ An artifact room's consumer is marked as remote."
 
 (defun niwa-collaboration-presence--people (rooms)
   "Return (ROOM PEER GUEST IDENTITY) for every admitted guest of ROOMS.
-IDENTITY is the browser's guest id, or one naming the peer alone when
-the browser sent none."
+IDENTITY is the symbol `host' for local tabs, otherwise the browser's
+guest id or one naming the peer alone when the browser sent none."
   (let (people)
     (dolist (room rooms (nreverse people))
       (when (hash-table-p (plist-get room :guests))
         (maphash (lambda (peer guest)
                    (push (list room peer guest
-                               (or (plist-get guest :guest-id)
+                               (or (and (plist-get guest :local) 'host)
+                                   (plist-get guest :guest-id)
                                    (format "peer:%d:%s" (sxhash-eq room) peer)))
                          people))
                  (plist-get room :guests))))))

@@ -20,6 +20,11 @@ per connection: no challenge gets `error` with code `protocol-mismatch` and
 the host's `proto`; a stale challenge or non-increasing `seq` gets a `notice`;
 an unannounced peer gets a `notice` that the connection is not bound yet.
 
+On the local path the sealed challenge also carries `"local":true`. This
+optional hint lets the viewer skip guest naming before `hello`; it grants
+no authority. The host checks both tokens against the connection's local
+grant. Relay owners still join as named guests, even on loopback.
+
 Hosts reject a mismatched `hello` with the same `protocol-mismatch` error.
 Version 5 separates the broadcast `editing-event` type from peer-bound
 `editing` request and reply frames. Broadcast events omit `reqId`.
@@ -29,6 +34,11 @@ guests drop frames bearing another nonce. The host refuses a frame without
 a nonce of 1 to 64 base64url characters and, once it has one, any frame bearing another. Broadcasts carry none and are limited to
 `niwa-collaboration--broadcast-types`; sending another type to peer 0
 is an error.
+
+The host sends each writable peer its own `welcome.commands`. A sealed
+`commands` frame with the same `commands` array replaces that peer's menu
+when Plan, Goal or backend state changes eligibility. An empty array clears the menu.
+Neither snapshot grants execution rights.
 
 Viewer destination links keep content selectors after the bearer fragment,
 for example `#ROOM.SECRET?artifact=STORE-ID&version=2`. The viewer imports the

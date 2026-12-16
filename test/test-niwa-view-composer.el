@@ -5970,7 +5970,7 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
       (with-current-buffer data-buf
         (setq-local niwa--session session))
       (cl-letf (((symbol-function 'niwa-view--run-prompt-submit-hook)
-                 (lambda (_args _input callback)
+                 (lambda (_args _input callback &optional _on-block)
                    (funcall
                     callback
                     (niwa-prompt-submission-create
@@ -5995,7 +5995,7 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
       (with-current-buffer data-buf
         (setq-local niwa--session session))
       (cl-letf (((symbol-function 'niwa-view--run-prompt-submit-hook)
-                (lambda (objective _input callback)
+                 (lambda (objective _input callback &optional _on-block)
                    (should (equal "auto ship it" objective))
                    (funcall
                     callback
@@ -6325,6 +6325,8 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
                   (accept-process-output nil 0.05))
                 (should-not niwa-view--prompt-hook-pending)
                 (should (= 1 started))
+                (should (equal "/goal ship the campaign"
+                               (car (niwa-view-history--entries))))
                 (should (equal "> quoted\nsecond line"
                                (niwa-view-composer-draft-text nil t)))))))
       (delete-directory root t)))
