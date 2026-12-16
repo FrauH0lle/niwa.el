@@ -10,7 +10,8 @@ Use Grep for file contents and Read for a known file.
   curated `memory://` or its descendants, separate `memory://journal/` evidence,
   `history://saved` or its descendants,
   `workspace://notes/` or a returned note UUID address, and `niwa://docs/` or its descendants.
-  Use `sessions://` to match workspace session IDs, not titles.
+  Use `sessions://` to match workspace session IDs, not titles, and
+  `workspace://requests/` for your private request IDs.
   At `sessions://SID/agents/` match paths such as `root/review/*`.
   Match visible names or IDs under `workspace://connections/` and `workspace://inbox/`.
   At `skill://`, `info://`, `info://MANUAL`, `mcp://` or a selected MCP server,

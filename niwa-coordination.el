@@ -792,7 +792,7 @@ separate from the per-request dispatch snapshot and ordinary chat recovery."
     (let ((target (niwa-session-audit-target session)))
       (when-let* ((id (niwa-session-session-id target))
                   (workspace (niwa-session-workspace target))
-                  (ids (plist-get (niwa-coordination--read workspace) :external-tasks)))
+                  (ids (plist-get (niwa-coordination-snapshot workspace) :external-tasks)))
         (when (member id ids) ids)))))
 
 (defun niwa-coordination-externally-triggered-p (session)
@@ -1076,6 +1076,61 @@ mail can have a transcript receipt.  Tentative mailbox rows never count."
     (and (not (niwa-agent-control-session-mail-record
                (buffer-local-value 'niwa--session buffer) mail-id))
          (niwa-coordination-mail-seen-p buffer mail-id))))
+
+(defun niwa-coordination-visible-requests (session &optional id)
+  "Return requests made or received by SESSION, optionally just ID.
+Read only the route record, without reconciling mail."
+  (car (niwa-coordination-request-view session id)))
+
+(defun niwa-coordination--request-store-p (store)
+  "Check STORE's route identities and displayed fields before presenting any row."
+  (let ((seen (make-hash-table :test #'equal)))
+    (cl-labels ((identifier (value) (and (stringp value) (not (string-empty-p value))))
+                (text (value) (or (null value) (stringp value)))
+                (record (value)
+                  (and (plistp value)
+                       (cl-loop with keys for (key _) on value by #'cddr
+                                always (and (keywordp key) (not (memq key keys)) (push key keys))))))
+      (and (cl-every #'identifier (plist-get store :external-tasks))
+           (cl-loop for row in (plist-get store :requests)
+                    always (and (record row)
+                                (identifier (plist-get row :requester-id))
+                                (identifier (plist-get row :recipient-id))
+                                (memq (plist-get row :status)
+                                      '(launching awaiting failed aborted lost reported delivering
+                                                  delivered unknown undeliverable))
+                                (or (null (plist-get row :state))
+                                    (memq (plist-get row :state) niwa-coordination-report-states))
+                                (memq (plist-get row :report-destination) '(nil gone revoked inaccessible))
+                                (record (plist-get row :launch))
+                                (text (plist-get (plist-get row :launch) :provider))
+                                (text (plist-get row :summary))
+                                (text (plist-get row :question))
+                                (text (plist-get row :report))
+                                (let ((id (plist-get row :id)))
+                                  (and (identifier id) (not (gethash id seen)) (puthash id t seen)))))))))
+
+(defun niwa-coordination-request-view (session &optional id)
+  "Return SESSION's (ROWS . ALLOWED) for ID from one coordination snapshot.
+ALLOWED is a table of Inbox-visible evidence holders, nil if unrestricted."
+  (let* ((sid (niwa-session-session-id session))
+         (store (condition-case nil
+                    (niwa-coordination-snapshot (niwa-session-workspace session))
+                  (error (user-error "Private request store unavailable"))))
+         (target (niwa-session-audit-target session))
+         (ids (plist-get store :external-tasks)))
+    (unless (and (equal (niwa-session-workspace target) (niwa-session-workspace session))
+                 (niwa-coordination--request-store-p store))
+      (user-error "Private request store unavailable"))
+    (cons (when (and (stringp sid) (not (string-empty-p sid)))
+            (cl-loop for row in (plist-get store :requests)
+                     when (and (or (not id) (equal id (plist-get row :id)))
+                               (or (equal sid (plist-get row :requester-id))
+                                   (equal sid (plist-get row :recipient-id))))
+                     collect row))
+          (when (member (niwa-session-session-id target) ids)
+            (let ((table (make-hash-table :test #'equal)))
+              (dolist (key ids table) (puthash key t table)))))))
 
 (defun niwa-coordination--task-gone-p (workspace task-id)
   "Return non-nil on proof that TASK-ID in WORKSPACE is gone.

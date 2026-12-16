@@ -15,6 +15,8 @@
 
 (require 'niwa-launch-policy)
 
+(autoload 'niwa-resource-request-address "niwa-resource")
+
 (declare-function niwa-current-origin "niwa-tools" ())
 (declare-function niwa-plan-read-only-p "niwa-agents" ())
 (declare-function niwa-workspace-inbox-known-thread-p "niwa-workspace-inbox"
@@ -49,6 +51,7 @@
 (defun niwa-tool-delegate--request-json (request)
   "Return REQUEST's model-facing route and status."
   (append (list :request_id (plist-get request :id)
+                :address (niwa-resource-request-address (plist-get request :id))
                 :task_session (plist-get request :recipient-id)
                 :requester_session (plist-get request :requester-id)
                 :status (symbol-name (plist-get request :status))
@@ -179,13 +182,7 @@ SESSION) without binding a task; otherwise change SESSION's own."
              (list :requests
                    (vconcat
                     (mapcar #'niwa-tool-delegate--request-json
-                            (cl-remove-if-not
-                             (lambda (r)
-                               (member (niwa-session-session-id session)
-                                       (list (plist-get r :requester-id)
-                                             (plist-get r :recipient-id))))
-                             (niwa-coordination-requests
-                              (niwa-session-workspace session)))))))
+                            (niwa-coordination-visible-requests session)))))
             (action (user-error "Unknown Delegate action: %S" action)))))
     (unless (eq result :async)
       (funcall callback (list :result (json-serialize result :null-object nil))))

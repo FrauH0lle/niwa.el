@@ -61,6 +61,11 @@ existing source sibling of the loaded bytecode, or from the library itself when
 no source sibling is available. Resource descendants retain their containment
 checks; package-manager symlinks identify the owner, not exceptions for content.
 
+`workspace://requests/` filters by requester or recipient root, not roster
+visibility. Listing, exact inspection and search share this audience. The
+[report contract](0140-report-delegate-work-as-structured-state.md) owns
+delivery and retention; a link does not grant access or acknowledge mail.
+
 `niwa://quotas/` is a separate, caller-restricted catalog. Only Read of the
 collection or an exact backend starts fresh provider requests. A directory
 listing of `niwa://`, completion and link rendering use no provider transport.
@@ -168,6 +173,11 @@ All revisions below refine ADR 0104's closed resolver decision.
   source identifiers and stored facts instead. Existing bindings store
   connection, event and thread IDs, not resource addresses; no persisted
   locator changes meaning.
+
+- **Private assignments (2026-12-16).** Workspace discovery alone could not
+  distinguish a coordinator from a participant. Address the existing request
+  ID directly, not the task (which can receive follow-ups). Router and mail
+  records already use that ID, so no stored address needs rewriting.
 
 - **Workspace handoffs (2026-12-16).** Window focus cannot identify the
   requesting agent's root. Resolve `sessions://current` from the caller and

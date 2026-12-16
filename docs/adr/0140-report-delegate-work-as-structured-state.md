@@ -41,7 +41,10 @@ per request. Keeping the single final report keeps that replay unchanged.
 ## Consequences
 
 - The record gains `:state`, `:summary` and `:question`. A final report keeps
-  only `:state`; its body stays in the requester's mailbox.
+  only `:state`; its body stays in the requester's mailbox. Only requester and
+  recipient roots can inspect the record via `workspace://requests/ID`. After
+  acknowledgement the resource uses the retained typed delivery and matching
+  receipt, never nearby prose. Missing evidence is unavailable.
 - The question stays open until the task clears or replaces it or reports
   finally; resuming the task does not clear it by itself.
 - Records saved before this decision hold a free-text `:report` without a
@@ -49,3 +52,11 @@ per request. Keeping the single final report keeps that replay unchanged.
   refused assignment); the runtime reads only the new shape.
 - A requester learns of a blocked task through `status`, not a wake. Waking it
   on `blocked` is a later, separate choice.
+
+## Decision history
+
+- **Private inspection (2026-12-16).** Status alone could not show settled
+  report text. Reuse participant mail evidence rather than extending body
+  retention in the workspace route file. Ordinary file access to that file
+  can already reveal progress while open; the resource changes neither file
+  permissions nor the owner's task views.

@@ -27,6 +27,7 @@ resource URI.
 | Stored Inbox | `workspace://inbox/`, `workspace://inbox/NAME/` | yes | names | summaries | no |
 | Events | `workspace://inbox/NAME/events/`, `workspace://inbox/NAME/events/ID` | yes | IDs | stored text | no |
 | Threads | `workspace://inbox/NAME/threads/`, `workspace://inbox/NAME/threads/ID` | yes | IDs | stored text | no |
+| Private delegated requests | `workspace://requests/`, `workspace://requests/ID` | yes | IDs | assignment and report | no |
 | Session roster | `sessions://` | yes | IDs | summaries | no |
 | Session metadata | `sessions://current`, `sessions://SID` | yes | no | no | no |
 | Working files | `workspace://work/[PATH]`, `sessions://SID/work/[PATH]`, `sessions://SID/plans/[PATH]` | yes | yes | yes | yes |
@@ -68,6 +69,23 @@ Glob matches immediate logical names or IDs; Grep cites the same lines as
 Read and rechecks visibility and content before returning results. Neither
 search descends into linked records or contacts a provider. See
 [Inbox lookup](workspace-providers.md#look-up-an-inbox-event-or-thread).
+
+`workspace://requests/` lists the calling root's outgoing and incoming
+assignments. `Delegate` returns the same exact address to both roots. Glob
+matches request IDs; Grep cites lines of the exact Read, including the latest
+report and any open question. The recipient cannot read the assignment text
+before consuming its request mail. Inspection never wakes a session, marks
+mail read or changes the launch selection. A parent or workspace coordinator
+outside the pair gets no record, even from a known ID. This is not filesystem
+isolation: existing file permissions can expose the raw route and open progress.
+
+Collection Grep searches the newest 20 visible requests; use an exact ID for
+older work. Body lookup checks committed mail and the holder's last four
+transcript segments (up to 2 MiB each), subject to the caller's Inbox scope.
+Missing, ambiguous, invalid or oversized evidence shows as unavailable and
+Grep labels the search partial. Before delivering matches, Grep rechecks the
+original participants and Inbox access. An unreadable or malformed request
+store is not an empty listing. No extra body is retained after acknowledgement.
 
 `sessions://` shares the [workspace mail roster](agents.md) and applies the
 caller's Inbox restrictions, including on exact reads. Glob matches session

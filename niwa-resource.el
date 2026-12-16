@@ -549,6 +549,10 @@ Return a plist containing decoded `:fragment', canonical `:raw', and pointer
   (or (plist-get context :session)
       (and (boundp 'niwa--session) niwa--session)))
 
+(defun niwa-resource-request-address (id)
+  "Return the private workspace request address for ID."
+  (concat "workspace://requests/" (niwa-resource-encode-component id)))
+
 (defun niwa-resource--workspace (context session)
   "Return the workspace represented by CONTEXT and SESSION."
   (or (plist-get context :workspace)
@@ -929,15 +933,15 @@ Physical resolution is intentionally not performed here."
                    (pcase parts
                      (`("work" . ,_)
                       (list :components parts :working 'shared :dynamic-p (null (cdr parts))))
-                     ((or 'nil '("worktrees") '("notes") '("connections") '("inbox") `("inbox" ,_)
-                          `("inbox" ,_ ,(or "events" "threads")))
+                     ((or 'nil '("worktrees") '("notes") '("requests") '("connections") '("inbox")
+                          `("inbox" ,_) `("inbox" ,_ ,(or "events" "threads")))
                       (list :components parts :dynamic-p t))
                      (`("notes" . ,_)
                       (unless (and (null (cddr parts)) (not (string-suffix-p "/" address))
                                    (niwa-resource-note-uuid-p (cadr parts)))
                         (signal 'niwa-resource-error '("Use a UUID from workspace://notes/")))
                       (list :components parts :locator-class 'workspace-relative))
-                     ((or `("connections" ,_) `("inbox" ,_ ,(or "events" "threads") ,_))
+                     ((or `("requests" ,_) `("connections" ,_) `("inbox" ,_ ,(or "events" "threads") ,_))
                       (when (string-suffix-p "/" address)
                         (signal 'niwa-resource-error '("Workspace records have no trailing slash")))
                       (list :components parts :locator-class 'workspace-relative))
@@ -2040,7 +2044,8 @@ errors before any content or handler is reached."
                   (and (eq operation 'grep) (eq scheme 'workspace) (equal components '("worktrees")))
                   (and (memq operation '(glob grep))
                        (or working (memq scheme '(artifact skill memory niwa))
-                           (and (eq scheme 'workspace) (member (car components) '("notes" "connections" "inbox")))
+                           (and (eq scheme 'workspace)
+                                (member (car components) '("notes" "requests" "connections" "inbox")))
                            (and (eq scheme 'mcp) (null (cdr components)))
                            (and (eq scheme 'sessions)
                                 (or (null components) (equal (cdr components) '("agents"))))
@@ -2068,6 +2073,10 @@ errors before any content or handler is reached."
                  (or (and (eq scheme 'memory) (< (length components) 2))
                      (and working (plist-get parsed :dynamic-p))))
         (signal 'niwa-resource-error '("Patch targets must name a file descendant")))
+      (when (and (eq scheme 'workspace) (equal (car components) "requests")
+                 (or (plist-get context :invocation)
+                     (not (member (plist-get context :origin) '(nil "/root")))))
+        (signal 'niwa-resource-error '("Private requests are available only to /root")))
       (cond
        (working
         (pcase-let ((`(,owner . ,relative) (niwa-resource--work-location data)))

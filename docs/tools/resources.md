@@ -21,6 +21,8 @@ the base prompt's tool-orchestration section.
   records, Glob names or IDs, or Grep stored summaries without file filters.
   Follow returned event and thread links. Discovery never fetches a provider
   body or grants permission to reply.
+  Read `workspace://requests/` for requests your root made or received. Glob
+  matches IDs; Grep searches assignment and report text. Use `Delegate` to act.
 - `sessions://` - Read the roster, Glob IDs or Grep summaries. Read
   `sessions://current` for your resolved `sessions://SID` handoff link, or
   Read another visible root's link for coordination metadata. Use `session:SID`

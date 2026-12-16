@@ -38,6 +38,9 @@
 (declare-function niwa-workspace-inbox-resource-completions "niwa-workspace-inbox-resource" (session token))
 (autoload 'niwa-workspace-inbox-resource-completions "niwa-workspace-inbox-resource")
 
+;; `niwa-workspace-resource'
+(autoload 'niwa-workspace-resource-request-completions "niwa-workspace-resource")
+
 (defvar niwa--data-buffer)
 (defvar niwa--session)
 
@@ -374,10 +377,13 @@ History candidates include saved workspace, root and retained conversations."
                     scheme (plist-get metadata :shared-root)
                     (string-remove-prefix niwa-resource-shared-work-address token)
                     metadata niwa-resource-shared-work-address))
+                  ((and session (string-prefix-p "workspace://requests/" token))
+                   (niwa-workspace-resource-request-completions session token))
                   (session
                    (seq-take
                     (seq-filter (lambda (entry) (string-prefix-p token (car entry)))
                                 (append '(("workspace://worktrees/" . " [Git worktrees]")
+                                          ("workspace://requests/" . " [private requests]")
                                           ("workspace://work/" . " [workspace working files]"))
                                         (when (niwa-session-workspace session)
                                           '(("workspace://notes/" . " [marked-code notes]")))

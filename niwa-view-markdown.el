@@ -350,7 +350,8 @@ Resolution waits for the click, so a redraw does no note lookup."
         (origin (or niwa-view--catalog-origin (current-buffer)))
         (line 1))
     (when (string-match (concat "\\`\\(niwa://docs/[^:]+\\.md\\|info://[^:/]+/[^:]+"
-                                "\\|workspace://\\(?:worktrees/\\|notes/[^:]+\\|inbox/[^:]*\\|connections/[^:]*\\)"
+                                "\\|workspace://\\(?:worktrees/\\|notes/[^:]+\\|requests/[^:]+"
+                                "\\|inbox/[^:]*\\|connections/[^:]*\\)"
                                 "\\|sessions://[^:]+\\)"
                                 ":\\([1-9][0-9]*\\)\\(?::\\|\\'\\)") address)
       (setq line (string-to-number (match-string 2 address))

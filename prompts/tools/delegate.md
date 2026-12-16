@@ -41,7 +41,8 @@ its one report, or report on work another session assigned to you.
   keep it, pass an empty string to clear it.
 - In a Router turn Ask is unavailable and nobody waits for an answer: route,
   make no call, or use `Notify` when a person must decide.
-- `status`: see the state of requests you made or received.
+- `status`: see the state of requests you made or received. Read the returned
+  `address` for the assignment and latest report, or search `workspace://requests/`.
 - `subscribe` / `unsubscribe`: start or stop receiving read-only context in
   this session for an exact `connection` and `thread_id` with a responsible
   task. This assigns no work and grants no `StageReply` authority. When Inbox
