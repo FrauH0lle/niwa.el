@@ -2245,6 +2245,8 @@ errors before any content or handler is reached."
                        (or (eq operation 'grep)
                            (and (eq operation 'glob)
                                 (or (null components) (equal (cadr components) "files")
+                                    (and (equal (cadr components) "library")
+                                         (not (cdddr components)) (not (equal (caddr components) "sheet.png")))
                                     (member (cdr components) '(("elements") ("images") ("versions") ("discussions")))))))
                   (and (eq operation 'grep) (eq scheme 'workspace) (equal components '("worktrees")))
                   (and (eq operation 'grep) (eq scheme 'sessions) (equal (cadr components) "history"))

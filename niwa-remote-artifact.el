@@ -455,7 +455,7 @@ The origin still checks the id and resolves the key against the live document."
   "Return how local editing ARGS for the remote artifact ALIAS are served.
 ENTRY identifies the actual origin artifact.
 The result is (:body BODY :shape SHAPE): BODY is the origin request and
-SHAPE (`text', `search', `image', `library', `library-search', `edit' or
+SHAPE (`text', `search', `image', `edit' or
 `file') how its reply maps back.  Signal what a remote artifact cannot
 do."
   (let ((action (plist-get args :action)))
@@ -478,12 +478,14 @@ do."
            ("discussions"
             (error "Discussions of a remote artifact stay at its origin"))
            (_ (error "Read artifact://%s for the elements of a remote artifact" alias)))))
-      ;; The origin's own libraries, as artifact://ALIAS/library shows them.
+      ;; The origin's own libraries, as artifact://ALIAS/library/ shows them.
       ("library-view"
        (list :body (append (list :action "library" :part (plist-get args :part))
                            (when-let* ((name (plist-get args :library))) (list :library name))
                            (when-let* ((item (plist-get args :item))) (list :item item)))
-             :shape (if (plist-get args :search) 'library-search 'library)))
+             :shape (cond ((plist-get args :search) 'search)
+                          ((equal (plist-get args :part) "list") 'text)
+                          (t 'image))))
       ("delete"
        (error "A remote artifact is deleted at its origin; detach it here instead"))
       ((and (pred stringp) (let file-action (assoc action niwa-remote-artifact--file-actions))
@@ -548,6 +550,10 @@ joining a split string's chunks so one match can span them."
         (to (concat "artifact://" alias "/"))
         (case-fold-search nil))
     (pcase part
+      ("list"
+       (replace-regexp-in-string
+        (concat "^\\(?:Sheet\\|Library\\|  Preview\\): \\(" (regexp-quote from) "\\)library/")
+        to text t t 1))
       ((or "elements" "images") (string-replace from to text))
       ("history" text)
       (_
@@ -588,6 +594,9 @@ ENTRY identifies the origin; ARGS select the exact view at this attachment."
     (if (not (plist-get args :search))
         (list :text text :keys (plist-get result :keys))
       (let ((path (pcase part
+                    ("list" (concat base "/library/"
+                                    (when-let* ((name (plist-get args :library)))
+                                      (niwa-resource-encode-component name))))
                     ("history" (concat base "/history"))
                     ("element" (concat elements (plist-get args :element)))
                     ("elements" elements)
@@ -622,25 +631,25 @@ the model knows the artifact by its alias here."
 ALIAS, ENTRY and the local ARGS name the request; SHAPE is from
 `niwa-remote-artifact--translate'.  The origin names its libraries
 artifact://ID/library/, which here are ALIAS's."
-  (let* ((result (plist-get reply :result))
-         (library (concat "artifact://" alias "/library"))
-         (library-text (lambda ()
-                         ;; Only the generated first line carries library links.
-                         (let* ((text (or (plist-get result :text) ""))
-                                (end (string-search "\n" text)))
-                           (if (not (string-match-p "\\`[0-9]+ library items?; " text)) text
-                             (concat (string-replace (concat "artifact://" (plist-get entry :id) "/library/")
-                                                     (concat library "/") (substring text 0 end))
-                                     (and end (substring text end))))))))
+  (let ((result (plist-get reply :result)))
     (cond
      ((plist-get reply :error)
       (cond
        ((not (equal (plist-get reply :code) "stale"))
         (let ((message (plist-get reply :error)))
-          (list :error (if (member (plist-get args :part) '("element" "png"))
-                           (string-replace (concat "; Read artifact://" (plist-get entry :id))
-                                           (concat "; Read artifact://" alias) message)
-                         message))))
+          (list :error
+                (cond
+                 ((equal (plist-get args :action) "insert")
+                  ;; The item ID itself may contain the same recovery text.
+                  (let* ((tail "/library/ for current refs")
+                         (suffix (concat "; Read artifact://" (plist-get entry :id) tail)))
+                    (if (string-suffix-p suffix message)
+                        (concat (string-remove-suffix suffix message) "; Read artifact://" alias tail)
+                      message)))
+                 ((member (plist-get args :part) '("element" "png"))
+                  (string-replace (concat "; Read artifact://" (plist-get entry :id))
+                                  (concat "; Read artifact://" alias) message))
+                 (t message)))))
        ;; A file's refusal carries its current hash, and content when small.
        ((eq shape 'file)
         (append (list :error (plist-get reply :error) :code "stale")
@@ -655,19 +664,9 @@ artifact://ID/library/, which here are ALIAS's."
             (list :error (plist-get reply :error) :code "stale"
                   :targets targets :revision (plist-get reply :revision))))))
      ((eq shape 'file) (list :result result))
-     ((and (eq shape 'library) (plist-get result :text))
-      (list :result (list :text (funcall library-text))))
-     ((eq shape 'library-search)
-      (list :result
-            (list :documents
-                  (vector (niwa-remote-artifact--search-document
-                           (if-let* ((name (plist-get args :library)))
-                               (concat library "/" (niwa-resource-encode-component name))
-                             (concat library "/"))
-                           (funcall library-text))))))
      ((memq shape '(text search))
       (list :result (niwa-remote-artifact--view-result alias entry args result)))
-     ((memq shape '(image library))
+     ((eq shape 'image)
       (list :result (list :png (plist-get result :png)
                           :mime (or (plist-get result :mime) "image/png"))))
      (t

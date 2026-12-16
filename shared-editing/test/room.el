@@ -168,6 +168,10 @@
 
 ;; The test process supplies deterministic model calls through real tools.
 ;; This file is not packaged or loaded by the product.
+(with-current-buffer editing-test-buffer
+  (setq-local gptel-model 'editing-test-model)
+  (put gptel-model :capabilities '(media))
+  (put gptel-model :mime-types '("image/png")))
 (while (not (file-exists-p (file-name-concat editing-test-root "stop")))
   (accept-process-output nil 0.03)
   (let ((input (file-name-concat editing-test-root "request.json")))
@@ -224,6 +228,12 @@
                              (plist-get args :link) (plist-get args :name))))
                    (niwa-artifact-store-attach editing-test-session id editing-test-buffer)
                    (write-region "{}" nil (file-name-concat editing-test-root "reply.json") nil 'silent)))
+                ("AttachArtifact"
+                 (require 'niwa-remote-artifact)
+                 (let ((args (plist-get command :args)))
+                   (niwa-remote-artifact-attach (niwa-session-workspace editing-test-session)
+                                                (plist-get args :link) (plist-get args :alias)))
+                 (write-region "{}" nil (file-name-concat editing-test-root "reply.json") nil 'silent))
                 ;; The host operation behind sharing an artifact through a
                 ;; link: `share', `revoke' or `rotate' one of the session's items.
                 ("ArtifactSharing"
@@ -342,7 +352,8 @@
                   (lambda (reply)
                     (write-region (niwa-shared-editing--json
                                    (list :status (symbol-name (plist-get reply :status))
-                                         :result (plist-get reply :result))) nil
+                                         :result (plist-get reply :result)
+                                         :image (plist-get (car (plist-get reply :media)) :data))) nil
 					 (file-name-concat editing-test-root "reply.json") nil 'silent))
                   (let ((args (plist-get command :args)))
                     ;; gptel's empty top-level argument object is a nil plist.

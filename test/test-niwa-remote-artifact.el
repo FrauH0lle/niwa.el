@@ -157,10 +157,11 @@
        (if (member (plist-get body :part) '("sheet" "item"))
            (list :result (list :png "iVBORw0KGgo=" :mime "image/png"))
          (list :result
-               (list :text (concat "1 library item; insert one with SharedEdit insert and its ref. "
-                                   "The sheet artifact://snt-pipeline/library/sheet.png numbers items 1-1; "
-                                   "artifact://snt-pipeline/library/REF/view.png shows one.\n"
-                                   "1. Origin kit/cube · \"artifact://snt-pipeline/library/cube\" · Origin kit · 1 element · 50×40\n")))))
+               (list :text (concat "1 library item; insert one with SharedEdit insert and its ref.\n"
+                                   "Sheet: artifact://snt-pipeline/library/sheet.png (items 1-1)\n"
+                                   "Library: artifact://snt-pipeline/library/Origin%20kit\n"
+                                   "1. Origin kit/cube · \"artifact://snt-pipeline/library/cube\" · 1 element · 50×40\n"
+                                   "  Preview: artifact://snt-pipeline/library/Origin%20kit/cube/view.png\n")))))
       ((or "patch" "rename" "background" "image" "insert" "revert")
        (cond
         ((not (plist-get origin :writable)) (list :error "This artifact link is view-only"))
@@ -707,7 +708,8 @@ under its origin id."
         (let ((listing (text (run "Read" '(:file_path "artifact://pipeline/library/")))))
           (should (string-search "Origin kit/cube" listing))
           (should (string-search "artifact://pipeline/library/sheet.png" listing))
-          (should (string-search "artifact://pipeline/library/REF/view.png" listing))
+          (should (string-search "Library: artifact://pipeline/library/Origin%20kit\n" listing))
+          (should (string-search "artifact://pipeline/library/Origin%20kit/cube/view.png" listing))
           (should (string-search "artifact://snt-pipeline/library/cube" listing))
           (should-not (string-search "artifact://library" listing)))
         (should (equal '(:action "library" :part "list") (sent)))
@@ -733,6 +735,25 @@ under its origin id."
     (should (string-search "Artifact not found"
                            (text (run "Read" '(:file_path "artifact://other/library") 'error))))))
 
+(niwa-deftest niwa-remote-artifact-library-cancel
+  (:quiet t :doc "Cancellation discards pending library listings and pictures")
+  (niwa-remote-artifact-test--with-session
+    (attach "guest")
+    (dolist (call '(("Glob" :path "artifact://guest/library/" :pattern "*")
+                    ("Grep" :path "artifact://guest/library/Origin" :pattern "cube")
+                    ("Read" :file_path "artifact://guest/library/Origin/cube/view.png")
+                    ("Read" :file_path "artifact://guest/library/sheet.png")
+                    ("Read" :file_path "artifact://guest/view.png")))
+      (let* (pending replies
+             (niwa-remote-artifact--transport (lambda (_request callback) (setq pending callback)))
+             (cancel (niwa-pipeline-run-tool-outcome
+                      (niwa-tool-get (car call)) (lambda (reply) (push reply replies)) (cdr call))))
+        (niwa-test--await 5 "Request reached origin" pending)
+        (funcall cancel)
+        (funcall pending '(:reply (:result (:text "cube" :keys ["cube"] :png "YWJj"))))
+        (should (equal '(cancelled) (mapcar (lambda (r) (plist-get r :reason)) replies)))
+        (should-not (plist-get (car replies) :media))))))
+
 (niwa-deftest niwa-remote-artifact-inspection
   (:doc "Reopened history keeps the caller alias, not a local namesake or rewritten prose" :quiet t)
   (niwa-remote-artifact-test--with-session
@@ -751,7 +772,7 @@ under its origin id."
         (insert " " root)
         (let ((links (all-completions "" (nth 2 (niwa-resource-capf)))))
           (should (member history links))
-          (dolist (part '("elements/" "images/"))
+          (dolist (part '("elements/" "images/" "view.png" "library/"))
             (should (member (concat root part) links)))
           (dolist (part '("versions/" "discussions/"))
             (should-not (member (concat root part) links)))))

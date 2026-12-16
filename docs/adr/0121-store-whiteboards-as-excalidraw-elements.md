@@ -74,7 +74,9 @@ board was not a pain point; only the data layer and its drawing changed.
   opaque JSON in Emacs; inserting one validates it like any other edit.
 - **The model inserts library items by reference.** Reading
   `artifact://ID/library/` lists items as `LIBRARY/ITEM-ID`, its `sheet.png` shows
-  them numbered, and `SharedEdit` `insert`
+  them numbered, and each preview link names the viewing board alias. The
+  board selects the origin's libraries, never a caller fallback: the same
+  reference can name different artwork on two hosts. `SharedEdit` `insert`
   places one with fresh identities in the helper. Copying an item's elements
   into a patch would make the model handle ids, groups and bindings that the
   editor's insertion already remaps.

@@ -122,7 +122,11 @@ the base prompt's tool-orchestration section.
 - `artifact://` - workspace HTML, whiteboards and documents, including remote
   aliases. Glob matches IDs. Read `artifact://ID` for a summary or hashed lines,
   `artifact://ID/files` for HTML files and `artifact://ID/library/` for a
-  board's libraries. Read `artifact://ID/elements/` for ordered hashes and
+  board's origin libraries. Glob matches library names there and item IDs
+  within a named library. Read `artifact://ID/view.png` for the whole board,
+  or follow a catalog's Sheet or Preview link for library images. Use the
+  `LIBRARY/ITEM-ID` ref for `SharedEdit` insert, not the image address.
+  Read `artifact://ID/elements/` for ordered hashes and
   full record links. Grep searches text, including abbreviated records.
   Reuse a link from `artifact://ID/images/` as a `SharedEdit` image source.
   Glob matches element IDs and image keys in their respective indexes.

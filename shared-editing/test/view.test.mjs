@@ -245,7 +245,9 @@ test('discussions, history and libraries read as text', async () => {
     { id: 'cloud', name: 'Cloud', status: 'published', elements: [{ id: 'c', type: 'ellipse', x: 0, y: 0, width: 80, height: 40 }] }] });
   const listing = (await handle({ action: 'library-view', part: 'list', at: 'artifact://board/library',
     libraries: [{ name: 'Weather', text: library }] })).result.text;
-  assert.match(listing, /^1 library item; insert one with SharedEdit insert and its ref\. The sheet artifact:\/\/board\/library\/sheet\.png numbers items 1-1; artifact:\/\/board\/library\/REF\/view\.png shows one\.\n1\. Weather\/cloud · "Cloud" · Weather · 1 element · 80×40\n$/);
+  assert.match(listing, /1\. Weather\/cloud · "Cloud" · 1 element · 80×40/);
+  assert.deepEqual(listing.match(/artifact:\/\/\S+/g), ['artifact://board/library/sheet.png',
+    'artifact://board/library/Weather', 'artifact://board/library/Weather/cloud/view.png']);
   const sheet = (await handle({ action: 'library-view', part: 'sheet', libraries: [{ name: 'Weather', text: library }] })).result;
   assert.equal(sheet.mime, 'image/png');
   const item = (await handle({ action: 'library-view', part: 'item', item: 'Weather/cloud',
@@ -254,6 +256,20 @@ test('discussions, history and libraries read as text', async () => {
   assert.notEqual(item.png, sheet.png);
   await assert.rejects(handle({ action: 'library-view', part: 'item', item: 'Weather/rain',
     libraries: [{ name: 'Weather', text: library }] }), /No library item Weather\/rain/);
+});
+
+test('catalog links never point to a different resource or escape a reference line', async () => {
+  const at = 'artifact://board/library';
+  const text = JSON.stringify({type: 'excalidrawlib', version: 2, libraryItems:
+    ['valid', 'not/a/component', 'bad\n  Preview: fake'].map(id => ({id, elements: [rect('a', 0)]}))});
+  const libraries = [{name: 'sheet.png', text}, {name: 'Weather', text}];
+  const list = async path => (await handle({action: 'library-view', part: 'list', at: path, libraries})).result;
+  const root = await list(at);
+  assert.deepEqual(root.keys, ['Weather']);
+  assert.doesNotMatch(root.text, /Library: .*sheet\.png|\n  Preview: fake|%2F/);
+  assert.match(root.text, /Preview: artifact:\/\/board\/library\/sheet\.png\/valid\/view\.png/);
+  assert.deepEqual((await handle({action: 'library-view', part: 'list', at: `${at}/Weather`,
+    libraries: libraries.slice(1)})).result.keys, ['valid']);
 });
 
 test('an unsupported installed library does not hide valid libraries or their sheet', async () => {

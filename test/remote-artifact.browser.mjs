@@ -1,7 +1,7 @@
 /* End-to-end acceptance for artifact links: a real relay built from
  * relay/ (so it embeds the current viewer), an isolated origin Emacs, the
  * remote-artifact package's own CLI and stdio MCP server, and Chromium,
- * all on one whiteboard.  The browser joins through the origin's session
+ * and a second Emacs with conflicting local artwork. The browser joins through the origin's session
  * room; the package through the artifact's edit link.  The package then
  * edits an HTML artifact's files through its own link, checked at the
  * origin; the browser follows HTML edits unless it would lose user input.
@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
-import { mkdtemp, readdir, readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -96,7 +96,8 @@ test(
       port = await freePort();
     const logs = [],
       errors = [];
-    let relay, host, browser, mcp;
+    const callerDir = await mkdtemp(join(tmpdir(), 'niwa-library-caller-'));
+    let relay, host, caller, browser, mcp;
     try {
       execFileSync('go', ['build', '-o', join(directory, 'relay'), '.'], {
         cwd: join(root, 'relay'),
@@ -129,18 +130,23 @@ test(
         XDG_DATA_HOME: join(directory, 'data'),
         XDG_STATE_HOME: join(directory, 'state'),
       };
-      host = spawn('emacs', [
-        '-Q', '--batch', '-L', root, '-L', join(root, 'test'), ...deps,
-        '-l', join(root, 'shared-editing/test/room.el'),
-      ], { env: { ...isolated, NIWA_EDITING_TEST_ROOT: directory,
-        NIWA_EDITING_RELAY: `ws://127.0.0.1:${port}` } });
-      host.stdout.on('data', (d) => logs.push(String(d)));
-      host.stderr.on('data', (d) => logs.push(String(d)));
+      function startHost(home) {
+        const child = spawn('emacs', [
+          '-Q', '--batch', '-L', root, '-L', join(root, 'test'), ...deps,
+          '-l', join(root, 'shared-editing/test/room.el'),
+        ], { env: { ...isolated, HOME: home, NIWA_EDITING_TEST_ROOT: home,
+          NIWA_EDITING_RELAY: `ws://127.0.0.1:${port}` } });
+        child.stdout.on('data', (d) => logs.push(String(d)));
+        child.stderr.on('data', (d) => logs.push(String(d)));
+        return child;
+      }
+      host = startHost(directory);
+      caller = startHost(callerDir);
       const links = await until(async () => {
         if (host.exitCode !== null) throw new Error(logs.join(''));
         return JSON.parse(await readFile(join(directory, 'links.json'), 'utf8'));
       });
-      async function origin(tool, args = {}) {
+      async function request(directory, tool, args = {}) {
         await writeFile(join(directory, 'request.tmp'), JSON.stringify({ tool, args }));
         await rename(join(directory, 'request.tmp'), join(directory, 'request.json'));
         const reply = await until(async () =>
@@ -149,6 +155,7 @@ test(
         assert.equal(reply.error, undefined, JSON.stringify(reply));
         return reply;
       }
+      const origin = request.bind(null, directory), client = request.bind(null, callerDir);
       const created = await origin('SharedCreate', { kind: 'whiteboard', title: 'Acceptance board' });
       assert.equal(created.status, 'success', JSON.stringify(created));
       const boardId = JSON.parse((await origin('ReadShared')).result)
@@ -208,10 +215,10 @@ test(
         const content = await elements();
         return content.length === 2 && content.find((e) => e.id !== box.id);
       });
-      const read = await mcp.call('read_artifact', { name: 'board' });
-      assert.equal(read.isError, false, read.text);
-      assert.ok(read.text.includes(`"id":"${drawn.id}"`), read.text);
-      assert.ok(read.text.includes('"id":"mcp_box"'), read.text);
+      const mcpRead = await mcp.call('read_artifact', { name: 'board' });
+      assert.equal(mcpRead.isError, false, mcpRead.text);
+      assert.ok(mcpRead.text.includes(`"id":"${drawn.id}"`), mcpRead.text);
+      assert.ok(mcpRead.text.includes('"id":"mcp_box"'), mcpRead.text);
 
       // The origin id is a real local board here. A misdirected link would
       // still open, even after revocation, but bypass the attachment.
@@ -274,8 +281,124 @@ test(
         }
       }
 
+      // The same ref has different artwork on the two machines.
+      const kit = async (home, name, backgroundColor) => {
+        const dir = join(home, '.niwa', 'whiteboard-libraries');
+        await mkdir(dir, {recursive: true});
+        const path = join(dir, 'My library.excalidrawlib');
+        await writeFile(path, JSON.stringify({type: 'excalidrawlib', version: 2, libraryItems: [
+          {id: 'cube', name, elements: [{...box, id: 'template', backgroundColor, fillStyle: 'solid'}]},
+        ]}));
+        return path;
+      };
+      const file = await kit(directory, 'Origin cube', '#00ff00');
+      const original = await readFile(file, 'utf8');
+      await kit(callerDir, 'Caller cube', '#ff0000');
+      const second = JSON.parse(await tool('SharedCreate', {kind: 'whiteboard', title: 'Second'})).id;
+      const other = await origin('ArtifactSharing', {id: second, operation: 'share'});
+      await client('AttachArtifact', {link: shared.view, alias: 'library'});
+      await client('AttachArtifact', {link: other.edit, alias: 'private'});
+      assert.equal((await client('HtmlFile', {id: boardId, file: 'index.html', content: 'local namesake'})).text,
+        'local namesake');
+      const local = JSON.parse((await client('SharedCreate', {kind: 'whiteboard', title: 'Local'})).result).id;
+      const read = async file_path => {
+        const reply = await client('Read', {file_path});
+        assert.equal(reply.status, 'success', reply.result);
+        return reply.result;
+      };
+      assert.match(await read(`artifact://${local}/library/`), /Caller cube/);
+      const link = (text, label) => text.match(new RegExp(`${label}: (artifact://[^\\s]+)`))[1];
+      const png = async (file_path, alias, id) => {
+        const reply = await client('Read', {file_path});
+        assert.equal(reply.status, 'success', reply.result);
+        assert.ok(reply.image, reply.result);
+        const direct = await origin('Read', {file_path: file_path.replace(`://${alias}/`, `://${id}/`)});
+        assert.ok(reply.image === direct.image, `wrong picture for ${file_path}`);
+        return page.evaluate(async data => {
+          const bitmap = await createImageBitmap(new Blob([Uint8Array.fromBase64(data)], {type: 'image/png'}));
+          const {width, height} = bitmap;
+          const ctx = new OffscreenCanvas(width, height).getContext('2d');
+          ctx.drawImage(bitmap, 0, 0);
+          const pixels = ctx.getImageData(0, 0, width, height).data;
+          let green = 0;
+          for (let i = 0; i < pixels.length; i += 4)
+            if (pixels[i] === 0 && pixels[i + 1] === 255 && pixels[i + 2] === 0) green++;
+          return {width, height, green};
+        }, reply.image);
+      };
+      for (const [alias, id] of [['library', boardId], ['private', second]]) {
+        const base = `artifact://${alias}`, before = await open(`artifact://${id}`);
+        const overview = await read(base), catalog = link(overview, 'Library');
+        assert.equal(catalog, base + '/library/');
+        assert.equal(link(overview, 'Rendering'), base + '/view.png');
+        const board = await png(link(overview, 'Rendering'), alias, id);
+        assert.ok(board.width <= 2048 && board.height <= 2048 && !board.green);
+        const listing = await read(catalog), name = link(listing, 'Library');
+        assert.match(listing, /Origin cube/);
+        assert.doesNotMatch(listing, /Caller cube/);
+        assert.equal(name, catalog + 'My%20library');
+        const named = await read(name), item = link(named, 'Preview');
+        assert.equal(item, name + '/cube/view.png');
+        assert.equal((await client('Glob', {path: catalog, pattern: 'My*'})).result.trim(), name);
+        assert.equal((await client('Glob', {path: name, pattern: 'cub*'})).result.trim(), item);
+        assert.equal((await client('Grep', {path: name, pattern: 'Origin cube'})).result.trim(), name);
+        const combined = await png(link(listing, 'Sheet'), alias, id);
+        const sheet = await png(link(named, 'Sheet'), alias, id);
+        const single = await png(item, alias, id);
+        assert.ok(combined.width > sheet.width && sheet.width === 200 && sheet.height === 170);
+        assert.ok(single.width <= 400 && single.height <= 400 && single.width !== sheet.width);
+        assert.ok([combined, sheet, single].every(({green}) => green > 100));
+        if (id === second) {
+          await page.locator('#editing-close').click();
+          await page.locator(`#editing-items [data-item-id="${id}"]`).click();
+        }
+        await frame.locator('#library-toggle').click();
+        await frame.getByRole('button', {name: 'Insert Origin cube'}).waitFor();
+        assert.equal(await frame.getByRole('button', {name: 'Insert Caller cube'}).count(), 0);
+        assert.equal(await open(`artifact://${id}`), before);
+      }
+      const insert = (id, item = 'My library/cube') => client('SharedEdit', {id, action: 'insert', item, x: 0, y: 0});
+      const beforeInsert = await open(`artifact://${second}`);
+      const absent = `gone; Read artifact://${second}/library/ for current refs`;
+      const noItem = await insert('private', `My library/${absent}`);
+      assert.equal(noItem.status, 'error');
+      assert.ok(noItem.result.includes(`No library item ${absent}; Read `), noItem.result);
+      const recovery = noItem.result.match(/; Read (artifact:\/\/\S+) for current refs$/)[1];
+      assert.equal(recovery, 'artifact://private/library/');
+      assert.match(await read(recovery), /Origin cube/);
+      assert.equal(await open(`artifact://${second}`), beforeInsert);
+      assert.equal(await readFile(file, 'utf8'), original);
+      assert.equal((await insert('library')).status, 'error');
+      assert.equal((await insert('private')).status, 'success');
+      const [copy] = JSON.parse((await origin('ReadShared', {id: second})).result).content;
+      assert.notEqual(copy.id, 'template');
+      assert.equal(copy.backgroundColor, '#00ff00');
+      await frame.locator(`[data-shape="${copy.id}"]`).waitFor();
+      assert.ok((await png('artifact://private/view.png', 'private', second)).green > 100);
+      assert.equal(await readFile(file, 'utf8'), original);
+      await rm(file);
+      assert.doesNotMatch(await read('artifact://private/library/'), /Caller cube|Origin cube/);
+      for (const suffix of ['', '/sheet.png', '/cube/view.png']) {
+        const missing = await client('Read', {file_path: 'artifact://private/library/My%20library' + suffix});
+        assert.equal(missing.status, 'error');
+        assert.match(missing.result, /No element library/);
+      }
+      const noLibrary = await insert('private');
+      assert.equal(noLibrary.status, 'error');
+      assert.match(noLibrary.result, /No element library My library/);
+      assert.ok(!noLibrary.result.includes(second));
+      assert.deepEqual(JSON.parse((await origin('ReadShared', {id: second})).result).content, [copy]);
+      assert.ok((await png('artifact://private/view.png', 'private', second)).green > 100);
+      await writeFile(file, original);
+
       // Revoking at the origin cuts the package off, saying why.
       await origin('ArtifactSharing', { id: boardId, operation: 'revoke' });
+      for (const part of ['view.png', 'library/', 'library/sheet.png', 'library/My%20library/cube/view.png']) {
+        const denied = await client('Read', {file_path: `artifact://library/${part}`});
+        assert.equal(denied.status, 'error');
+        assert.match(denied.result, /revoked|unavailable/i);
+        assert.ok(!denied.image);
+      }
       assert.equal((await origin('Read', {file_path: `artifact://guest/elements/${box.id}`})).status, 'error');
       const after = await mcp.call('read_artifact', { name: 'board' });
       assert.equal(after.isError, true, after.text);
@@ -496,6 +619,12 @@ test(
       }
       assert.equal((await origin('HtmlFile', { id: 'landing', file: 'index.html' })).text, changed);
       assert.deepEqual(errors, []);
+      await writeFile(join(directory, 'stop'), '');
+      await until(() => host.exitCode !== null);
+      const offline = await client('Read', {file_path: 'artifact://private/library/My%20library/cube/view.png'});
+      assert.equal(offline.status, 'error');
+      assert.match(offline.result, /unavailable|offline/i);
+      assert.ok(!offline.image);
     } catch (error) {
       throw new Error(`${error.stack}\n${errors.join('\n')}\n${logs.join('\n').slice(-10000)}`
         .replace(/https?:\/\/127\.0\.0\.1:\d+\/#[^\s]+/g, '[private link]'));
@@ -503,11 +632,13 @@ test(
       mcp?.child.stdin.end();
       mcp?.child.kill();
       await browser?.close();
-      if (host && host.exitCode === null) {
-        await writeFile(join(directory, 'stop'), '');
-        await until(() => host.exitCode !== null, 10000).catch(() => host.kill());
+      for (const [child, home] of [[caller, callerDir], [host, directory]]) {
+        if (!child || child.exitCode !== null) continue;
+        await writeFile(join(home, 'stop'), '');
+        await until(() => child.exitCode !== null, 10000).catch(() => child.kill());
       }
       relay?.kill();
+      await rm(callerDir, { recursive: true, force: true });
       await rm(directory, { recursive: true, force: true });
     }
   },

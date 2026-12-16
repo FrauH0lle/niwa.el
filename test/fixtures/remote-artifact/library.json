@@ -1,0 +1,9 @@
+{
+  "description": "The origin returns library names alongside the combined listing.",
+  "tier": "view",
+  "bindings": {"$ID":"snt-pipeline", "$TEXT":"1. My library/cube Cube"},
+  "frames": [
+    {"from":"consumer", "frame":{"t":"editing", "reqId":1, "body":{"action":"library", "id":"$ID"}}},
+    {"from":"origin", "frame":{"t":"editing", "reqId":1, "body":{"result":{"text":"$TEXT", "keys":["My library","Built-in"]}}}}
+  ]
+}

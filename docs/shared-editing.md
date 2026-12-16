@@ -410,7 +410,9 @@ library file into the directory installs it as well. The libraries belong to
 the host's Emacs, not to a session or board: every writable participant in
 every room, and the assistant, sees the same libraries. Inserted items are
 ordinary elements, so a board carries them without its libraries, as an
-Excalidraw scene does. View links have no library.
+Excalidraw scene does. The browser hides the library panel from viewers.
+An [artifact room](collaboration.md#artifact-rooms) serves read-only library
+listings and previews at either link tier. Insertion requires edit access.
 An invalid or unsupported installed file reports its own error in the browser
 and at `artifact://ID/library/`; other libraries remain available, with the same
 item numbering in the model's listing and preview sheet.
@@ -481,8 +483,14 @@ whiteboard finds `SharedCreate`. The prompt's resource roster lists
 | `artifact://ID/history` | retained contributions, newest first: ID, revision, actor, time and affected element or block IDs |
 | `artifact://ID/library/`, `artifact://ID/library/NAME` | element library items as `LIBRARY/ITEM-ID` references |
 | `artifact://ID/library[/NAME]/sheet.png` | a numbered sheet of the first 60 of those items |
-| `artifact://ID/library/LIBRARY/ITEM-ID/view.png` | one library item rendered |
+| `artifact://ID/library/LIBRARY/ITEM-ID/view.png` | one library item rendered, long edge at most 400 px |
 
+Glob matches library names in `library/` and item IDs in a named library.
+Grep searches the same listing Read shows. Follow its encoded links for
+previews; use the plain `LIBRARY/ITEM-ID` for insertion. A library named
+`sheet.png` appears in the combined listing only, since that address shows
+the combined sheet. An imported ID that cannot form one address component
+has no preview link. Reading these views never inserts anything.
 
 Glob matches version numbers and discussion IDs, not contribution IDs. Grep
 searches version metadata at the listing and the saved content at a number.
@@ -557,7 +565,7 @@ top-left corner at `x`, `y` as new elements.
 
 The `image` action takes one `source`: a file path or a resource address the
 model can read (`workspace://work/`, `sessions://current/work/`, `sessions://current/plans/`, `sessions://current/executions/output/`, or a `artifact://ID/images/KEY` or
-`artifact://ID/view.png` of any item). Reading the source uses the same path and
+`artifact://ID/view.png` of a board). Reading the source uses the same path and
 resource checks as Read. The tool sends the bytes to the host, which decides
 the format from the bytes, not the name:
 PNG, JPEG and WebP are stored as they are, and an SVG is rasterized to a PNG at

@@ -369,7 +369,9 @@ HISTORY is a session transcript prefix when completing conversations."
                     (item (cl-find id items :key (lambda (row) (plist-get row :id)) :test #'equal)))
           (cl-loop for part in (append (unless (plist-get item :remote) '("versions/" "discussions/"))
                                        (when (memq (plist-get item :kind) '(whiteboard document))
-                                         '("history" "elements/" "images/")))
+                                         '("history" "elements/" "images/"))
+                                       (when (eq (plist-get item :kind) 'whiteboard)
+                                         '("view.png" "library/")))
                    for path = (concat id "/" part)
                    when (string-prefix-p tail path) collect (cons (concat "artifact://" path) "")))
       (cl-loop for item in items

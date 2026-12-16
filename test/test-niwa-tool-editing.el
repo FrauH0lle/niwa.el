@@ -313,6 +313,45 @@
         (should (string-search (concat " · Agent: " (nth 2 case) " · ")
                                (car (split-string (text (run "Read" history)) "\n"))))))))
 
+(niwa-deftest niwa-tool-editing-library-navigation
+  (:doc "Library Glob matches decoded names and IDs; Grep uses exact Read lines" :quiet t)
+  (niwa-tool-editing-test--with-session
+    (make-directory niwa-shared-library-directory)
+    (with-temp-file (file-name-concat niwa-shared-library-directory "Brücke #1.excalidrawlib")
+      (insert "{\"type\":\"excalidrawlib\",\"version\":2,\"libraryItems\":[{\"id\":\"100% !\",\"name\":\"Truss\","
+              "\"elements\":[{\"id\":\"r\",\"type\":\"rectangle\",\"x\":0,\"y\":0,\"width\":80,\"height\":40}]}]}"))
+    (let* ((board (parse (run "SharedCreate" '(:kind "whiteboard" :title "Bridge"))))
+           (root (concat (plist-get board :address) "/library/"))
+           (name (string-trim (text (run "Glob" (list :path root :pattern "Brücke*")))))
+           (item (string-trim (text (run "Glob" (list :path name :pattern "100%*"))))))
+      (should (equal name (concat root "Br%C3%BCcke%20%231")))
+      (should (equal item (concat name "/100%25%20%21/view.png")))
+      (should (plist-get (run "Read" (list :file_path item)) :media))
+      (dolist (path (list root name))
+        (let ((page (text (run "Read" (list :file_path path))))
+              (hit (text (run "Grep" (list :path path :pattern "Truss" :output_mode "content")))))
+          (should (string-search item page))
+          (should (string-match "\\([0-9]+\\)\t1\\. .*Truss" page))
+          (should (string-search (concat path ":" (match-string 1 page) ":1. ") hit))))
+      (dolist (path (list item (concat root "sheet.png") (concat name "/sheet.png")
+                          (concat (plist-get board :address) "/view.png")))
+        (dolist (tool '("Glob" "Grep"))
+          (run tool (list :path path :pattern "text") 'error)))
+      (copy-file (file-name-concat niwa-shared-library-directory "Brücke #1.excalidrawlib")
+                 (file-name-concat niwa-shared-library-directory "view.png.excalidrawlib"))
+      (let ((catalog (concat root "view.png")))
+        (should (equal catalog (string-trim (text (run "Grep" (list :path catalog :pattern "Truss")))))))
+      (dolist (path (list root name item (concat root "sheet.png") (concat name "/sheet.png")
+                          (concat (plist-get board :address) "/view.png")))
+        (run "ApplyPatch" (list :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" path)) 'error)
+        (let* ((other (file-name-concat directory "unrelated"))
+               (niwa--session (niwa-session--create :session-id "other" :working-directory other
+                                                   :workspace (niwa-workspace--create :root other))))
+          (make-directory other t)
+          (let ((denied (run "Read" (list :file_path path) 'error)))
+            (should-not (plist-get denied :media))
+            (should (string-search "Artifact not found" (text denied)))))))))
+
 (niwa-deftest niwa-tool-editing--edit
   (:doc "The model lists library items through artifact://ID/library/ and inserts one into a board" :quiet t)
   (niwa-tool-editing-test--with-session

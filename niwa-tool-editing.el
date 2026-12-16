@@ -226,9 +226,12 @@ file's text; searched, they are every text file at or under the path."
                       (let ((result (plist-get reply :result)))
                         (cond
                          ((eq search 'glob)
-                          (let ((base (concat "artifact://" (car components) "/" (cadr components) "/")))
+                          (let* ((name (caddr components))
+                                 (base (concat "artifact://" (car components) "/" (cadr components) "/"
+                                               (when name (concat (niwa-resource-encode-component name) "/")))))
                             (list :rows (cl-loop for key across (plist-get result :keys)
-                                                 collect (list (concat base key) key)))))
+                                                 collect (list (concat base (niwa-resource-encode-component key)
+                                                                       (when name "/view.png")) key)))))
                          (search (list :documents (plist-get result :documents)))
                          ((plist-get result :text) (list :text (plist-get result :text)))
                          ((equal (plist-get args :action) "files")

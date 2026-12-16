@@ -167,12 +167,26 @@ async function libraryView(libraries, part, at, ref) {
       mime: 'image/png' };
   }
   if (part === 'list') {
-    if (!items.length) return { text: 'No library items.\n' + warnings };
     const root = at.split('/').slice(0, 4).join('/');
-    return { text: `${items.length} library item${items.length === 1 ? '' : 's'}; insert one with SharedEdit insert and its ref. ` +
-      `The sheet ${at}/sheet.png numbers items 1-${Math.min(SHEET_ITEMS, items.length)}; ${root}/REF/view.png shows one.\n` +
-      items.map(({ ref, name, library, elements, size }, i) =>
-        `${i + 1}. ${ref} · ${JSON.stringify(name)} · ${library} · ${elements} element${elements === 1 ? '' : 's'} · ${size[0]}×${size[1]}`).join('\n') + '\n' + warnings };
+    // Imported refs need not be address components. Keep them usable for insert.
+    const component = value => value.isWellFormed() && !['', '.', '..'].includes(value) && !/[\x00-\x1f\x7f/]/.test(value);
+    const encode = value => encodeURIComponent(value).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+    const keys = [];
+    const lines = items.length ? [`${items.length} library item${items.length === 1 ? '' : 's'}; insert one with SharedEdit insert and its ref.`,
+      `Sheet: ${at}/sheet.png (items 1-${Math.min(SHEET_ITEMS, items.length)})`] : ['No library items.'];
+    if (at === root) for (const {name} of libraries) {
+      if (name === 'sheet.png' || !component(name)) continue;
+      keys.push(name);
+      lines.push(`Library: ${root}/${encode(name)}`);
+    }
+    items.forEach(({ref, name, library, elements, size, item}, i) => {
+      const linkable = component(library) && component(item.id);
+      lines.push(`${i + 1}. ${linkable ? ref : JSON.stringify(ref)} · ${JSON.stringify(name)} · ${elements} element${elements === 1 ? '' : 's'} · ${size[0]}×${size[1]}`);
+      if (!linkable) return;
+      if (at !== root) keys.push(item.id);
+      lines.push(`  Preview: ${root}/${encode(library)}/${encode(item.id)}/view.png`);
+    });
+    return { text: lines.join('\n') + '\n' + warnings, keys };
   }
   const sheet = items.slice(0, SHEET_ITEMS), cell = [200, 170], columns = 6;
   const cells = sheet.map(({ item, name }, i) => {
@@ -353,7 +367,7 @@ export async function handle(request) {
   if (action === 'library-view') {
     const result = await libraryView(request.libraries, request.part, request.at, request.item);
     return { result: request.search && result.text
-      ? {documents: [searchDocument(request.at, result.text)]} : result };
+      ? {documents: [searchDocument(request.at.split('/').length === 4 ? request.at + '/' : request.at, result.text)]} : result };
   }
   check(
     ['create', 'import', 'read', 'view', 'update', 'patch', 'insert', 'image', 'rename', 'background', 'revert', 'restore', 'export', 'discussion-post', 'discussion-reply', 'discussion-resolve', 'discussion-answered'].includes(action),

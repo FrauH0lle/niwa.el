@@ -603,7 +603,7 @@ They are shown as `artifact://ID/library/' shows them.  ARGS may name one
 `:library'; with `:part' \"sheet\" the reply is the picture of the
 library (or of all of them) as `:png' and `:mime', with \"item\" the
 picture of the one `:item' LIBRARY/ITEM-ID names, else the listing as
-`:text'.  Only reading is offered: the libraries are never changed.
+`:text' with library names or item IDs in `:keys'.  Libraries never change.
 AUTHORIZE and REPLY are as in
 `niwa-collaboration-artifact-room--actions'."
   (let* ((part (plist-get args :part))
@@ -641,7 +641,7 @@ AUTHORIZE and REPLY are as in
                   (let ((result (plist-get value :result)))
                     (list :result
                           (if (plist-get result :text)
-                              (list :text (plist-get result :text))
+                              (list :text (plist-get result :text) :keys (plist-get result :keys))
                             (list :png (plist-get result :png)
                                   :mime (or (plist-get result :mime) "image/png"))))))))
      authorize)))

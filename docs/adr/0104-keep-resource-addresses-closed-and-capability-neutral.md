@@ -34,7 +34,9 @@ Artifact inspection follows the registered origin, not a local namesake.
 Only the local store offers `versions/` and `discussions/`. Whiteboard and
 document `history` is also available over an artifact link. Search results
 name the caller's alias without changing authored text or treating an origin's
-actor label as a local session reference.
+actor label as a local session reference. A board's `view.png` and library
+previews are read-only renderings, not authored files. `library/` is scoped
+to the board so `library` remains a valid artifact ID.
 
 `sessions://SID/history/turns/ID` selects the committed root exchange by its
 [session-scoped identity](0073-identify-fork-points-stably.md). Search and fork
@@ -198,7 +200,9 @@ substitute for checking a settled operation's result.
   content but not all authored files. Once output moved to session addresses,
   `artifact://` could identify deliverables regardless of sharing. Old prose
   remains inert; standalone migration must refuse an actionable alias-only
-  card rather than guessing its origin.
+  card rather than guessing its origin. The former library listing offered
+  a `REF` placeholder. Generated links now encode the exact library and item
+  separately so a preview opens through the attachment that listed it.
 
 - **Session conversation links.** `history://root` was relative to the
   reader and omitted pre-compaction decisions. Returned links now identify

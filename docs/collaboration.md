@@ -1239,8 +1239,9 @@ line. A view link asking for an edit gets `This artifact link is view-only`.
 A whiteboard room (never a document room) also serves the origin user's
 element libraries -- their own, installed ones and the built-in one -- to any
 link tier. `library` takes an optional `library` name and `part`: `list` (the
-default) answers `{result: {text}}`, the listing `artifact://ID/library/` shows with
-each item as `LIBRARY/ITEM-ID`; `sheet` answers `{result: {png, mime}}`, the
+default) answers `{result: {text, keys}}`, the listing `artifact://ID/library/`
+shows with each item as `LIBRARY/ITEM-ID`. Keys are addressable library names
+or, for one library, item IDs. `sheet` answers `{result: {png, mime}}`, the
 library's (or every library's) picture; `item` with `item` as `LIBRARY/ITEM-ID`
 answers `{result: {png, mime}}`, that one item's picture. An edit link's
 `insert` (`item` as

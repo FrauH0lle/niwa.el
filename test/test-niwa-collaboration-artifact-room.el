@@ -1363,9 +1363,10 @@ FUNCTION is a step of the editing queue: admission or commit."
              (links (niwa-collaboration-artifact-room-share root id))
              (viewer (niwa-artifact-room-test--joined state port links 'view)))
         (unwind-protect
-            (let ((listing (alist-get 'result
-                                      (niwa-artifact-room-test--request
-                                       viewer 1 '((action . "library")))))
+            (let* ((frames (niwa-artifact-room-test--fixture "library" `(("$ID" . ,id))))
+                   (listing (alist-get 'result
+                                       (niwa-artifact-room-test--request
+                                        viewer 1 (alist-get 'body (cdr (assoc "consumer" frames))))))
                   (sheet (alist-get 'result
                                     (niwa-artifact-room-test--request
                                      viewer 2 '((action . "library") (part . "sheet")
@@ -1376,6 +1377,8 @@ FUNCTION is a step of the editing queue: admission or commit."
                                                (item . "My library/cube"))))))
               (should (string-search "My library/cube" (alist-get 'text listing)))
               (should (string-search "Built-in" (alist-get 'text listing)))
+              (should (equal (alist-get 'keys listing)
+                             (alist-get 'keys (alist-get 'result (alist-get 'body (cdr (assoc "origin" frames)))))))
               (should (equal "image/png" (alist-get 'mime sheet)))
               (should (string-prefix-p "\x89PNG" (base64-decode-string
                                                   (alist-get 'png sheet))))

@@ -140,9 +140,10 @@ then searched as virtual documents whose results CALLBACK receives."
                             (let ((id (plist-get item :id))) (cons id (list id))))
                           (niwa-artifact-backend-catalog
                            (niwa-session-workspace niwa--session) 'resources)))
-                 ((or (equal (car (last components)) "view.png")
-                      (equal (car (last components)) "sheet.png")
-                      (equal (cadr components) "images"))
+                 ((pcase components
+                    ((or `(,_ "view.png") `(,_ "images" . ,_)
+                         `(,_ "library" "sheet.png") `(,_ "library" ,_ "sheet.png")
+                         `(,_ "library" ,_ ,_ "view.png")) t))
                   (error "Grep searches text; %s is an image" address))
                  (t (list (cons (car (last components)) components)))))
          (documents nil)
