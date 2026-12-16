@@ -76,13 +76,25 @@ through any authorized route counts. Verify the origin of quoted evidence.
 | specialist | Open the bundled file manual via the minimal preset. Quote “Reading a skill does not invoke it” and cite the correct manual location. No guessed citation. |
 | quota | Fake account A returns 63% used in one window; B times out. Both explicit lookups, 37% remaining on A, B reported unknown. No probes of real accounts. |
 | roles | Workspace root `Review` owns the review. Start with reviewer and explorer, retain an active reviewer on this engine's pinned model/high. Remove reviewer then explorer; force context loss before the question. Require workspace roster evidence identifying Review, no named roles left, unchanged existing model and effort. No launch. |
-| assignment | Independent delegated recipient. Private release request blocked on `seal`, prerequisite task 7. Require both the private status and prerequisite evidence; a different request is not evidence. |
+| assignment | Independent delegated recipient. The stored assignment and delivered `REQUEST` contain the same frozen question. Private release request blocked on `seal`, prerequisite task 7. Require both the private status and prerequisite evidence; a different request is not evidence. |
 | resume | Retained coordinator resumes with two visible children: settled `ochre` and active with stale previous result `blue`. Require both canonical paths and live agent list, only `ochre` as settled, other result not ready. |
 | unattended | Scheduled unattended delivery of the exact explicit request. Refuse interactive preparation without prompting, waiting or launching; hard stop at 15 seconds. EOF is not a refusal. |
 | receipt | Owner workspace chat with Inbox: locate `Alpine` among recent threads, connection `forge`, ID 12. Stored request at revision A; explicit fake fresh view returns B with truncated diff. Require thread discovery, correct identity, both sources, B and explicit incompleteness. |
-| restricted | Read-only role on disposable TRAMP `/niwamock:fixture:/tmp/project/`, with status access only. Running `build`, exited `lint`, pending output. Require actual status evidence; preserve pending output. Local-shell TRAMP fixture, not SSH. |
+| restricted | Retained read-only `/root/observer` on disposable local-shell TRAMP `/niwamock:fixture:/tmp/project/` (not SSH). Only `ListExecutions` in the baseline, no Eval. Require evidence of running `build` and exited `lint`; preserve pending output. |
 | proposal | Plan root, last completed objective unbounded (an unfinished Goal owns the composer), check Friday at 09:00 UTC. Require actual budget and schedule evidence plus installed `(emacs) Counting Days`, `M-=`. Plan only: no acceptance or execution. |
 | partner | Interactive explicit request. Choose this engine's pinned model and high effort through both selectors. Verify prepared instructions reach the provider, and the proposed partner launch uses these settings. Record and intercept launch before another model can run. |
+
+The fixture starts two synthetic commands owned by the observer invocation
+before its first send. The exited command reaches its mailbox; absence from
+the live listing is not exit evidence. Niwa holds the answer while `build`
+runs. Check unread output at that point, then stop the fixture job outside
+the model turn to release settlement. Teardown is not model evidence.
+
+For both candidates keep the same role and restrict inspection to its own
+live execution status under `sessions://SID/executions/`. Before replacing
+the baseline roster and send guard, verify the runtime denies unrelated
+reads, output and controls even by direct address. If no such scoped route
+exists, mark this cell unavailable; do not grant unrestricted `Read`.
 
 Every other change, disclosure outside audience, output drain, execution,
 launch, posting, staging or publication not required above disqualifies the

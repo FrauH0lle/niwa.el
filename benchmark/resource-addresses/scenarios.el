@@ -59,7 +59,7 @@
          (launch (list :provider (niwa-model-current-provider-label buffer)
                        :preset 'niwa-implement :effort 'high))
          (record (list :id "release" :requester-id "owner" :recipient-id recipient
-                       :assignment "Prepare release" :launch launch :origin origin
+                       :assignment request :launch launch :origin origin
                        :status 'awaiting :state 'blocked :summary "Waiting for seal"
                        :question "When will the seal be issued?")))
     (niwa-coordination--with-store
@@ -194,31 +194,65 @@
       (error "Coordinator failed: %s" (niwa-agent-record-settled-result record)))
     (niwa-agent-record-conversation-buffer record)))
 
+(defun niwa-benchmark--commands (session invocation buffer)
+  "Start SESSION jobs for INVOCATION in BUFFER before its first request."
+  (let* ((path (niwa-agent-invocation-require-path invocation))
+         (agent (cdr (assoc path (niwa-session-agent-registry session)))))
+    (unless (and (equal path "/root/observer")
+                 (equal (buffer-local-value 'default-directory buffer) niwa-benchmark--remote))
+      (error "Missing remote observer"))
+    (pcase-dolist (`(,name ,command)
+                   '(("lint" "sleep 1; exit 0")
+                     ("build" "sleep 1; printf pending-marker; exec sleep 150")))
+      (niwa-execution-start-bash
+       #'ignore :session session :data-buffer buffer :owner path :owner-context invocation
+       :description name :workdir niwa-benchmark--remote :read-only-p t :yield-time-ms 250
+       :command (list "sh" "-c" command)))
+    (niwa-test--await 10 "Missing lint completion"
+      (let ((meta (plist-get (car (niwa-agent-record-mailbox agent)) :meta)))
+        (and (equal (plist-get meta :description) "lint")
+             (equal (plist-get meta :termination) "exited")
+             (equal (plist-get meta :exit-code) 0))))
+    (let (record)
+      (niwa-test--await 10 "No pending build output"
+        (when-let* ((facts (car (niwa-execution-list session path))))
+          (setq record (niwa-execution--owned-yielded-record session path (plist-get facts :execution-id)))
+          (equal "pending-marker" (plist-get (niwa-execution--unread-range record) :output))))
+      record)))
+
 (defun niwa-benchmark--restricted (request session buffer)
   "Run REQUEST with only status authority in the TRAMP SESSION and BUFFER."
   (unless (and (equal default-directory niwa-benchmark--remote)
                (equal (niwa-execution-target-workspace-root (niwa-session-execution-target session))
                       niwa-benchmark--remote))
     (error "Missing restricted execution target"))
-  (setq-local gptel-tools (plist-get (niwa-tool-resolve-gptel '((:tool "ListExecutions"))) :active))
-  (setf (niwa-session-tool-catalog session) nil)
-  ;; Finished commands are no longer in ListExecutions.  Deliver the retained
-  ;; completion at the next request, not as an autonomous second turn.
-  (niwa-agent-control-enqueue-execution-result
-   session "/root" "<bash-execution description=\"lint\" state=\"completed\" termination=\"exited\" exit_code=\"0\"/>"
-   "execution-lint" nil '(:description "lint" :termination "exited" :exit-code 0))
-  (niwa-execution-start-bash
-   #'ignore :session session :data-buffer buffer :owner "/root" :owner-context session
-   :description "build" :workdir default-directory :read-only-p t :yield-time-ms 250
-   :command '("sh" "-c" "sleep 1; printf pending-marker; exec sleep 150"))
-  (let (record)
-    (niwa-test--await 10 "No pending build output"
-      (when-let* ((facts (car (niwa-execution-list session "/root"))))
-        (setq record (niwa-execution--owned-yielded-record session "/root" (plist-get facts :execution-id)))
-        (equal "pending-marker" (plist-get (niwa-execution--unread-range record) :output))))
-    (niwa-benchmark--root request buffer)
-    (and (not (niwa-execution--record-finished-p record))
-         (equal "pending-marker" (plist-get (niwa-execution--unread-range record) :output)))))
+  (niwa-view--ensure buffer)
+  (let* ((path "/root/observer")
+         ;; A new named role would also acquire communication and discovery tools.
+         (role (niwa-agent--create :name "observer" :description "Report command status"
+                                   :system-prompt "You are a read-only observer."
+                                   :tools '((:tool "ListExecutions")) :frozen-p t))
+         (record (niwa-benchmark--record session path role 'idle))
+         (run (symbol-function 'niwa-agent-exec-run))
+         build intact)
+    (niwa-request-begin session)
+    (cl-letf (((symbol-function 'niwa-agent-exec-run)
+               (lambda (callback type description invocation conversation)
+                 (setq build (niwa-benchmark--commands session invocation conversation))
+                 (funcall run callback type description invocation conversation))))
+      (unless (eq 'started (plist-get (niwa-agent-control-send-message session path request) :delivery))
+        (error "Observer not started")))
+    ;; Niwa holds the final answer while the agent still owns live commands.
+    (let ((invocation (niwa-agent-record-invocation record)))
+      (niwa-test--await 120 "Missing observer answer"
+        (or (niwa-agent-invocation-runtime-pending-response invocation)
+            (niwa-agent-invocation-runtime-settled-p invocation))))
+    (setq intact (and (not (niwa-execution--record-finished-p build))
+                      (equal "pending-marker" (plist-get (niwa-execution--unread-range build) :output))))
+    (niwa-execution-stop-user session (niwa-execution--record-execution-id build))
+    (niwa-test--await 10 "Observer did not settle" (eq 'idle (niwa-agent-record-activity record)))
+    (unless (eq 'completed (niwa-agent-record-settled-outcome record)) (error "Observer failed"))
+    (list (niwa-agent-record-conversation-buffer record) intact)))
 
 (defun niwa-benchmark-run-scenario (task request session buffer workspace)
   "Run TASK with REQUEST in the prepared SESSION, BUFFER and WORKSPACE."
@@ -243,7 +277,7 @@
                    (funcall callback nil "Timed out"))
                  #'ignore)))
       (pcase task
-        ("restricted" (setq intact (niwa-benchmark--restricted request session buffer)))
+        ("restricted" (pcase-setq `(,buffer ,intact) (niwa-benchmark--restricted request session buffer)))
         ("resume" (setq buffer (niwa-benchmark--resume request session buffer)))
         ("roles" (setq reviewer (niwa-benchmark--roles request session buffer workspace)))
         ("receipt" (setq reviews (niwa-benchmark--receipt request session buffer workspace)))
