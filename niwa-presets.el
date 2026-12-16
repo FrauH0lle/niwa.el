@@ -513,11 +513,10 @@ new-path`. Manual: niwa://docs/tools/applypatch.md."
   "Short ApplyPatch description for the lean presets.")
 
 (defconst niwa-preset--lean-eval
-  "Evaluate one Emacs Lisp form. `live` (default) runs in the running Emacs, \
-where `(niwa-call-tool \"NAME\" :ARG VALUE ...)` calls niwa's other tools and \
-returns their Lisp values, so one form can run several calls and keep only \
-what you need; `(niwa-call-tool \"Read\" :file_path \"niwa://docs/tools/execution.md\")` \
-reads a manual. Read `tools://` for current callable contracts. \
+  "Evaluate one Emacs Lisp form. In `live` mode (default), \
+`(niwa-call-tool \"NAME\" :ARG VALUE ...)` returns a tool's Lisp value. \
+For callable contracts use Read, or `(niwa-call-tool \"Read\" :file_path \"tools://\")` \
+when Read is available through Eval. Read `skill://` for descriptions and available instructions. \
 Pass arrays as vectors, objects as keyword plists and booleans \
 as t or :json-false; a failed call signals `niwa-tool-error`. `batch` runs a \
 separate `emacs -Q --batch` process. Lisp runs unsandboxed with Emacs's \

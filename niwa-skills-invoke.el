@@ -169,6 +169,8 @@ The stash plist keys map onto request/session state:
                        attached to this request, and all records are appended
                        to `niwa-session-invoked-skills'"
   (when-let* ((ctx niwa-skills--pending-request-context))
+    ;; A failed admission must not pass its skill context to the next turn.
+    (setq-local niwa-skills--pending-request-context nil)
     (when-let* ((hooks (plist-get ctx :hook-rules)))
       (setf (niwa-request-hook-rules request) hooks))
     (when (plist-member ctx :bridge-tools)
@@ -183,8 +185,7 @@ The stash plist keys map onto request/session state:
                     (eq (niwa-skill-invocation-record-origin record)
                         'user)))
              skills))
-      (niwa-skills-commit-invoked-records session skills))
-    (setq-local niwa-skills--pending-request-context nil)))
+      (niwa-skills-commit-invoked-records session skills))))
 
 (defun niwa-skills-request-model-policy ()
   "Resolve the model policy the current buffer's pending request will use.

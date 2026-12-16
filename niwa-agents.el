@@ -264,7 +264,7 @@ Freezing these explicit specs preserves membership on later invocations."
              ;; A later follow-up can leave Plan.  Freeze capability membership,
              ;; not this turn's transient visibility; dispatch filters each turn.
              (roster (and catalog (niwa-tools--eval-roster
-                                   owner :include-hidden t :restriction
+                                   owner :include-hidden t :inspection t :restriction
                                    (niwa-tools--restriction niwa--current-request)))))
         (append
          base

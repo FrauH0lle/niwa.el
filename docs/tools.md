@@ -617,7 +617,8 @@ Preset application also resolves its tool specs from the current registry.
 Reloading a native tool therefore updates the next request's schema and
 handler instead of leaving a stale `gptel-tool` captured by an older preset.
 Claude root sends refresh their selected registered preset's tools, extras
-and role choices before freezing the native roster. Request-only presets
+and role choices, then apply pending skill restrictions before freezing the
+native roster. A retry cannot inherit a failed skill context. Request-only presets
 keep their explicitly applied scope, including raw tool specifications; a
 session's broader preset must not replace them.
 
@@ -655,9 +656,10 @@ freshness, and lifecycle contracts.
 ## Discovery and stable native tools
 
 Tools carry `:groups`. `(:discoverable GROUP)` in a preset or agent tool list
-adds that group to its ToolSearch catalog. The implementation native
-list is Read, Bash, WriteStdin, Monitor, Glob, Grep, ApplyPatch, ToolSearch and
-Eval. Other roles use the permitted core subset; named roles with Bash also
+adds that group to its catalog. The implementation preset offers Read, Bash,
+WriteStdin, Monitor, Glob, Grep, ApplyPatch, ToolSearch, Eval and native Skill,
+plus Notify, Schedule, Delegate and Inbox where permitted.
+Other roles use the permitted core subset; named roles with Bash also
 get native WriteStdin. Every named role gets native SendMessage, and a default
 agent gets it natively when its inherited catalog permits it, so reporting to a
 parent needs no lookup. Other capabilities, including ListAgents and configured
@@ -669,14 +671,18 @@ tool with TEXT as its description, leaving the registered tool and its
 permissions unchanged; the lean presets (`niwa-lean`, `niwa-bash`) use it for
 short descriptions that point to the `niwa://docs/tools/` manuals.
 
-Each conversation whose preset offers native Eval and ToolSearch receives a
+Conversations offering native Eval with specialist context enabled receive a
 retained **specialist tool listing**; the lean presets (`niwa-lean`,
 `niwa-bash`) omit both the listing and ToolSearch and keep manual access through
-Read. The listing names every catalog tool its current role and request may call through live Eval,
+Read. Bash-only callers can use live Eval with
+`(niwa-call-tool "Read" :file_path "tools://")` when permitted; Bash itself
+does not interpret addresses. Neither lean preset adds Skill. An explicit
+`$skill` in the composer uses user preparation independently of model tools;
+reading `skill://` never invokes it. The listing names catalog tools the
+current role and request may call through live Eval,
 excluding native tools, with a pointer to the
-[Eval manual](tools/eval.md) and ToolSearch. Signatures and summaries are not
-repeated there; ToolSearch supplies them and full contracts when argument
-meaning or usage rules matter, and recovers after a failed call. `Skill` is
+[Eval manual](tools/eval.md) and `tools://` when Read is reachable. Signatures
+and summaries are not repeated there. `Skill` is
 native because it prepares prompt content for the next turn. Interactive tools
 such as `Ask` can wait inside live Eval. `niwa-tools-listing-section` renders
 it from the receiving conversation's catalog, so an agent sees its own
@@ -685,7 +691,7 @@ actual native tool set, including current root Goal attribution; an unrelated
 callback's engine cannot replace the recipient's context.
 It is delivered like the skill catalog pointer: only when it changes, under
 a budget of `niwa-tools-listing-budget` (default 2%) of the model's context
-window. Tools beyond the budget are counted and left to ToolSearch.
+window. Tools beyond the budget are counted, not revoked.
 
 Every registered tool has a summary. An omitted `:summary` defaults to the first
 sentence of the tool's description, at most 160 characters. Built-in summaries
@@ -718,6 +724,22 @@ hidden native tools cannot reappear through the catalog. Native membership
 requires the registered implementation, not merely its name. An admitted
 request's empty or omitted tool list never falls back to the buffer's wider
 native tools; only pre-admission discovery uses the buffer configuration.
+
+When a caller would receive specialist schemas instead of Eval, those
+promotions still depend on the catalog and current bridge restrictions.
+Independent native grants do not. The offline roster comparison omits listing
+handlers and schemas only after resolving this policy. Resource inspection
+keeps its existing eligibility checks; general Read is not a substitute grant.
+The comparison retains the noncallable ToolSearch declaration as the existing
+promotion signal; dropping that declaration would strand specialists, while
+promoting every catalog would widen Plan access in the lean presets.
+Where ordinary Read is unreachable, the comparison offers a turn-local Read
+for the caller's own live execution status (native or via the existing Eval
+bridge) or exact Inbox events and threads (native only). Stored records link
+to applicable live `inbox_views`; only an explicit child Read fetches content.
+This grants no files, execution output or Inbox listing. Without a matching
+view, `can_fetch` or `can_review` alone still works only via the production
+`InboxLookup` route, so parity remains open.
 
 Read `tools://` for both native and live Eval routes, including in presets
 without ToolSearch. Glob matches callable names; Grep searches the visible

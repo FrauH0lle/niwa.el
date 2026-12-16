@@ -52,7 +52,7 @@
   :doc "plain guidance does not bypass explicit preparation"
   (let ((policy (niwa-system-render-prompt-file "prompts/system/skill-policy.md")))
     (dolist (text '("$SkillName" "Quoted, escaped, or Markdown-code" "native Skill"
-                    "optional" "ListSkills" "Reading does not invoke"))
+                    "optional" "Search the skill catalog by purpose with Grep" "Reading does not invoke"))
       (should (string-search text policy)))))
 
 (niwa-deftest niwa-skills--post-tool-activate ()

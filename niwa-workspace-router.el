@@ -122,7 +122,7 @@ Return `unknown' when its authority cannot be read."
                                              :author (plist-get bounded :author_login)
                                              :excerpt (when-let* ((body (plist-get facts :body)) ((stringp body)))
                                                         (substring body 0 (min (length body) 600))))
-                                       (when-let* ((review (niwa-workspace-inbox-review-context facts)))
+                                       (when-let* ((review (niwa-workspace-inbox-review-context workspace thread facts)))
                                          (list :review review))
                                        (unless (stringp thread-id) (list :event_ref id)))
                                :null-object nil)))

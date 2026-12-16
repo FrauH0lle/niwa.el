@@ -10,15 +10,15 @@ A skill supplies task-specific instructions or a configured agent workflow.
 
 ### When NOT to use `Skill`
 
-- You need to discover a name or purpose; use `ListSkills(query)`.
+- To discover names and purposes, Read `skill://`.
 - The relevant prepared guidance is already in context and unchanged; reuse it.
 
 ### How to use `Skill`
 
 - `Read` inspects a skill's source through its registered `skill://` address
-  from the catalog or ListSkills; `Skill` runs its preparation and configured
+  from the catalog; `Skill` runs its preparation and configured
   workflow. Reading the source does not invoke the skill.
-- Use the exact canonical name from the user, catalog, or ListSkills result,
+- Use the exact canonical name from the user or catalog,
   including a namespace when present. Queried dormant skills can be invoked;
   user-only or disabled skills cannot be invoked by this tool.
 - `arguments` is a string interpreted by the skill. Preparation applies

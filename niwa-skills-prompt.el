@@ -60,7 +60,7 @@ notice throttle, not skill activation, invocation, or authority state.")
 (defun niwa-skills--activation-reminder (path skill)
   "Return an optional discovery notice for SKILL matching PATH."
   (format
-   "Optional skill `%s` matches the path `%s` from your tool call: %s\nCall Skill with name \"...\" if its guidance helps; `(niwa-call-tool \"ListSkills\" :query \"...\")` in live Eval gives details. This notice does not invoke the skill."
+   "Optional skill `%s` matches the path `%s` from your tool call: %s\nRead `skill://` for details or call native Skill if offered. This notice does not invoke the skill."
    (niwa-skill-name skill) path
    (niwa-skills--entry-description skill)))
 

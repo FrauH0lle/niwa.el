@@ -13,7 +13,10 @@ by tool hooks. Historical ToolCall rows remain readable but cannot execute.
 `tools://` describes the receiving caller's native and live Eval routes from
 the existing rosters, without loading schemas. This keeps contracts reachable
 through Read even in presets without ToolSearch. A contract is not a grant:
-each bridge child must still be callable at dispatch.
+each bridge child must still be callable at dispatch. When Eval is hidden,
+specialists offered natively on the strength of the catalog remain subject to
+that same catalog and current restriction. Independently native tools, including
+Skill where offered, are not bridge promotions.
 
 The closed interpreter and its checkpoints were useful when Niwa treated
 code composition as a separate confinement boundary. Now that admitted work
@@ -29,3 +32,9 @@ The bridge originally checked membership against the roster captured when
 Eval began. A previous child could withdraw a tool and a later child could
 still call it. Retain the admission check and recheck current membership on
 the main thread before passing each child to the ordinary pipeline.
+
+Claude root turns formerly froze promotions before applying an explicit
+skill's restriction. In Plan this exposed specialists absent from gptel's
+offer. Apply preparation before freezing and recheck promotions at dispatch:
+otherwise removing a discovery tool can either strand authorized inspection
+or leave a stale promotion usable after narrowing.

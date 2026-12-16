@@ -31,7 +31,7 @@
 (declare-function niwa-view-rerender "niwa-view" (&optional buffer))
 
 ;; `niwa-tools'
-(declare-function niwa-tools-offered-providers "niwa-tools" (tools))
+(declare-function niwa-tools-offered-providers "niwa-tools" (tools &optional engine))
 (autoload 'niwa-tools-offered-providers "niwa-tools")
 
 ;; `niwa-transport'
@@ -214,7 +214,7 @@ for it; duplicate or late continuations cannot start a cancelled turn."
          (root-p (niwa-request-p request))
          ;; Schemas show what the preset offers; calls still use TOOLS.
          (providers (if (buffer-live-p buffer)
-                        (with-current-buffer buffer (niwa-tools-offered-providers tools))
+                        (with-current-buffer buffer (niwa-tools-offered-providers tools request))
                       (mapcar #'niwa-tool-gptel-tool tools)))
          (admission (if root-p request (plist-get info :niwa-request)))
          (dispatch-key (list 'acp-prompt (if root-p (niwa-request-id request)

@@ -67,6 +67,7 @@
 (autoload 'niwa-tools--active-tool-names "niwa-tools")
 (autoload 'niwa-tools--current-context "niwa-tools")
 (autoload 'niwa-tools--dispatch-restriction "niwa-tools")
+(autoload 'niwa-tools-inspection-allowed-p "niwa-tools")
 (defvar niwa-tools--current-engine)
 (declare-function niwa-tools--eval-roster "niwa-tools" (owner &rest keys))
 (autoload 'niwa-tools--eval-roster "niwa-tools")
@@ -78,7 +79,7 @@
 ;; `niwa-workspace-inbox-resource'
 (declare-function niwa-workspace-inbox-resource-available-p "niwa-workspace-inbox-resource" (session))
 (autoload 'niwa-workspace-inbox-resource-available-p "niwa-workspace-inbox-resource")
-(declare-function niwa-workspace-inbox-resource-execute "niwa-workspace-inbox-resource" (operation components session))
+(declare-function niwa-workspace-inbox-resource-execute "niwa-workspace-inbox-resource" (operation components session limited))
 (autoload 'niwa-workspace-inbox-resource-execute "niwa-workspace-inbox-resource")
 
 ;; `niwa-worktree'
@@ -256,13 +257,12 @@ Use t for PROGRESS-ID to check all local completion links."
          (request (plist-get context :request))
          (engine (or (plist-get context :engine) (and request (niwa-engine-owner request)))))
     (or (not (or inv request engine)) ; Editor navigation outside a model request.
-        (and (or (not inv) (and (equal family "tasks")
+        (and engine
+             (or (not inv) (and (equal family "tasks")
                                 (eq session (niwa-agent-invocation-parent-session inv))))
              (not (and request (niwa-request-cancelled-p request)))
-             (member (if (equal family "tasks") "TaskList" "GetGoal")
-                     (niwa-tools--eval-roster (or inv session) :engine engine
-                                              :restriction (if request (niwa-request-bridge-tools request)
-                                                             :unrestricted)))))))
+             (niwa-tools-inspection-allowed-p
+              (or inv session) engine (if (equal family "tasks") "TaskList" "GetGoal"))))))
 
 (defun niwa-workspace-resource--progress-source (session sid &optional include-data)
   "Find SID's visible source for SESSION, with saved progress if INCLUDE-DATA."
@@ -381,8 +381,8 @@ Use t for PROGRESS-ID to check all local completion links."
                    :key #'niwa-session-session-id :test #'equal)))
       (signal 'niwa-resource-unavailable '("Live activity unavailable; Read sessions://"))))
 
-(defun niwa-workspace-resource--executions (caller components operation)
-  "Inspect live executions for CALLER at COMPONENTS using OPERATION."
+(defun niwa-workspace-resource--executions (caller components operation limited)
+  "Inspect CALLER's COMPONENTS for OPERATION, omitting links when LIMITED."
   (let* ((sid (car components))
          (id (nth 2 components))
          (base (concat (niwa-workspace-resource--link sid) "/executions/"))
@@ -391,6 +391,7 @@ Use t for PROGRESS-ID to check all local completion links."
          (facts (niwa-execution-list source (if own (niwa-current-origin) "/root")))
          (rows (cl-loop for item in facts
                         for key = (plist-get item :execution-id)
+                        when limited do (setq item (plist-put (copy-sequence item) :output-path nil))
                         when (or (not id) (equal key id))
                         collect (list (concat base (niwa-resource-encode-component key)) key
                                       (if own (niwa-tool-exec--execution-facts-xml item)
@@ -399,8 +400,9 @@ Use t for PROGRESS-ID to check all local completion links."
       (signal 'niwa-resource-unavailable '("Live execution unavailable here")))
     (if (eq operation 'glob) (list :rows rows)
       (let ((text (format "Live here %s\n%s%s" (format-time-string "%FT%T%z")
-                          (if own (concat "Retained: " base "output/\n") "")
-                          (if rows (mapconcat (lambda (row) (concat (car row) " " (nth 2 row))) rows "\n")
+                          (if (and own (not limited)) (concat "Retained: " base "output/\n") "")
+                          (if rows (mapconcat (lambda (row) (concat (unless limited (concat (car row) " "))
+                                                                    (nth 2 row))) rows "\n")
                             "No yielded executions."))))
         (if (eq operation 'grep)
             (list :resource-search-visible-p
@@ -670,14 +672,16 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
      ((and (eq scheme 'sessions) (equal (cadr components) "agents"))
       (niwa-workspace-resource--agents session (car components) operation))
      ((and (eq scheme 'sessions) (equal (cadr components) "executions"))
-      (niwa-workspace-resource--executions session components operation))
+      (when (and (plist-get context :limited-read) (not (equal (plist-get context :origin) (niwa-current-origin))))
+        (signal 'niwa-resource-unavailable '("Outside this inspection")))
+      (niwa-workspace-resource--executions session components operation (plist-get context :limited-read)))
      ((and (eq scheme 'sessions) (member (cadr components) '("tasks" "goal")))
       (niwa-workspace-resource--progress session components operation context))
      ((equal (if (eq scheme 'sessions) (cadr components) (car components)) "schedules")
       (niwa-schedule-resource-execute operation scheme components session))
      ((eq scheme 'sessions) (niwa-workspace-resource--sessions session (car components) operation context))
      ((member (car components) '("connections" "inbox"))
-      (niwa-workspace-inbox-resource-execute operation components session))
+      (niwa-workspace-inbox-resource-execute operation components session (plist-get context :limited-read)))
      ((equal (car components) "requests") (niwa-workspace-resource--requests session (cadr components) operation))
      ((equal (car components) "outbox") (niwa-outbox-resource-execute operation session (cadr components)))
      (components (niwa-workspace-resource--worktrees session operation))

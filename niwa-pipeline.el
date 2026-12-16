@@ -22,6 +22,9 @@
 
 (require 'niwa-engine)
 
+(autoload 'niwa-tools-promotion-valid-p "niwa-tools")
+(autoload 'niwa-tools-limited-read "niwa-tools")
+
 (require 'cl-lib)
 
 (require 'niwa-structs)
@@ -789,6 +792,12 @@ target path signals for the pipeline runner to handle."
                       (niwa-session-execution-target session)))
          (directory (plist-get context :default-directory))
          updated symlink-spellings)
+    (when-let* (((equal "Read" (niwa-tool-name tool)))
+                (engine (plist-get context :engine))
+                (limit (niwa-tools-limited-read engine (plist-get context :call-source))))
+      (unless (niwa-resource-address-like-p (plist-get args :file_path))
+        (error "Outside this inspection"))
+      (setq context (plist-put context :limited-read limit)))
     (when draft
       (niwa-note-draft-assert-path draft (file-truename directory)))
     (when (listp args)
@@ -1287,6 +1296,11 @@ buffer."
                    (plist-get context :patch-proposal))
                   (niwa-pipeline--canonical-path-map
                    (plist-get context :canonical-path-map)))
+              (when (and niwa-tools--current-engine
+                         (plist-get (niwa-engine-info niwa-tools--current-engine) :niwa-promoted-tools)
+                         (not (niwa-tools-promotion-valid-p niwa-tools--current-engine (niwa-tool-name tool))))
+                (signal 'niwa-permission-denied
+                        (list (format "%s is no longer available" (niwa-tool-name tool)))))
               (niwa-tool-repair-mark-executed repair-entry)
               (condition-case err
                   (if (niwa-tool-async-p tool)

@@ -206,9 +206,8 @@
         (should-not (string-search "used_percent" (plist-get outcome :result)))))))
 
 (niwa-deftest niwa-resource-quota-eval
-    (:doc "Eval reads the same bounded result under Plan and respects a reduced request roster")
+    (:doc "Live Eval reads the same bounded result and respects a reduced request roster")
   (niwa-quota-test--with-chat
-    (setf (niwa-session-plan-mode niwa--session) t)
     (setq-local niwa--current-request
                 (niwa-request--create :origin "/root" :session niwa--session
                                       :context (list :buffer (current-buffer) :tools gptel-tools)))
@@ -223,6 +222,21 @@
       (setf (niwa-request-bridge-tools niwa--current-request) '("Read"))
       (should (string-search "denied" (niwa-quota-test--call nil "Eval" :mode "live" :expression expr)))
       (should (equal '(http) calls)))))
+
+(niwa-deftest niwa-resource-quota-plan
+    (:doc "Plan needs an admitted quota grant when Eval is hidden")
+  (niwa-quota-test--with-chat
+    (setf (niwa-session-plan-mode niwa--session) t)
+    (let* ((fsm (gptel-make-fsm :info (list :buffer (current-buffer))))
+           (niwa-tools--current-engine fsm))
+      (dolist (grant '(nil t))
+        (when grant (push (niwa-tool-gptel-tool (niwa-tool-get "ToolSearch")) gptel-tools))
+        (let ((roster (niwa-tools-native-roster fsm)))
+          (should (equal (mapcar #'niwa-tool-name roster)
+                         (if grant '("ToolSearch" "Read" "SubscriptionUsage") '("Read"))))
+          (setf (plist-get (gptel-fsm-info fsm) :tools) (niwa-tools-offered-providers roster)))
+        (niwa-quota-test--call grant "Read" :file_path link)
+        (should (equal calls (and grant '(http))))))))
 
 (niwa-deftest niwa-resource-quota-malformed
     (:doc "A malformed quota label cannot smuggle an account object into readings")

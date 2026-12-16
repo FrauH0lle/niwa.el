@@ -1,12 +1,12 @@
 Evaluate one Emacs Lisp form. Use `progn` for multiple forms.
 
 - `live` (default) runs inside the editor. Read live buffers and state, or call
-  a Niwa tool with `(niwa-call-tool "Read" :file_path "README.md")`. ToolSearch
-  shows specialist signatures. Call tools directly when their native schemas
+  a Niwa tool with `(niwa-call-tool "Read" :file_path "README.md")`.
+  Read `tools://` for callable contracts. Call tools directly when their native schemas
   are offered; call Skill directly to load instructions.
 - `batch` starts a separate unconfined `emacs -Q --batch` process for each
   invocation, with the current load path. It has no running editor state or
-  tool bridge. Use WriteStdin, ListExecutions or StopExecution for a yielded
+  tool bridge. Use WriteStdin or StopExecution for a yielded
   execution. Remote targets do not support batch Eval.
 
 ```elisp

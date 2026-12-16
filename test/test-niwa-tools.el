@@ -866,27 +866,26 @@ function returning the states entered by test handlers."
   ,test
   (test)
 
-  :doc "unknown deferred tool returns ToolSearch guidance and transitions"
+  :doc "unknown deferred tool gives a live Read route without ToolSearch and transitions"
   (let* ((session (niwa-tools-test--make-session))
          (tool-use (list (list :name "Imenu"
                                :args '(:file_path "niwa-tools.el")
                                :id "call_1")))
          (fixture (niwa-tools-test--make-tool-use-fsm
-                   tool-use nil session))
+                   tool-use (list (niwa-tool-gptel-tool (niwa-tool-ensure "Eval"))) session))
          (buf (plist-get fixture :buffer))
          (fsm (plist-get fixture :fsm))
          (transitions (plist-get fixture :transitions)))
     (unwind-protect
         (let ((inhibit-message t)
               (gptel-confirm-tool-calls nil))
+          (niwa-tool-ensure "Read")
           (setf (niwa-session-tool-catalog session)
-                '((("niwa" "Imenu") . "File outline")))
+                '((("niwa" "Read") . "Read files") (("niwa" "Imenu") . "File outline")))
           (gptel--handle-tool-use fsm)
           (let ((result (niwa-tools-test--tool-use-result fsm "Imenu")))
-            (should (string-match-p "Specialist is available through Eval: Imenu" result))
-            (should (string-match-p
-                     "ToolSearch(query=\\\"Imenu\\\")"
-                     result))
+            (should (string-search "(niwa-call-tool \"Read\" :file_path \"tools://\")" result))
+            (should-not (string-search "ToolSearch" result))
             (should (equal result
                            (niwa-tools-test--tool-result-string
                             fsm "Imenu"))))
@@ -912,11 +911,8 @@ function returning the states entered by test handlers."
              (setq orig-result
                    (niwa-tools-test--tool-use-result fsm "Imenu")))
            fsm)
-          (should (string-match-p "Specialist is available through Eval: Imenu"
-                                  orig-result))
-          (should (string-match-p
-                   "ToolSearch(query=\\\"Imenu\\\")"
-                   orig-result)))
+          (should (string-search "Unknown tool Imenu" orig-result))
+          (should-not (string-match-p "ToolSearch\\|Read\\|Eval" orig-result)))
       (kill-buffer buf)))
 
   :doc "truly unknown tool returns generic guidance and transitions"
@@ -934,7 +930,7 @@ function returning the states entered by test handlers."
           (let ((result (niwa-tools-test--tool-use-result
                          fsm "NoSuchTool")))
             (should (string-match-p "Unknown tool NoSuchTool" result))
-            (should (string-match-p "ToolSearch" result))
+            (should-not (string-match-p "ToolSearch\\|Read\\|Eval" result))
             (should (equal result
                            (niwa-tools-test--tool-result-string
                             fsm "NoSuchTool"))))
@@ -2084,7 +2080,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
       (should-not (string-search "Ghost" section))
       (should-not (string-search "more tools are omitted" section))))
 
-  :doc "points to the Eval manual instead of listing signatures"
+  :doc "does not advertise a Read or ToolSearch route absent from the offer"
   (with-temp-buffer
     (setq-local niwa--session
                 (niwa-session--create
@@ -2092,8 +2088,10 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
     (setq-local gptel-tools
                 (list (niwa-tool-gptel-tool (niwa-tool-get "Eval"))))
     (let ((section (niwa-tools-listing-section)))
-      (should (string-search "niwa://docs/tools/eval.md" section))
-      (should (string-search "ToolSearch" section))
+      (should-not (string-match-p "niwa://\\|ToolSearch\\|tools://" section))
+      (push (niwa-tool-gptel-tool (niwa-tool-ensure "Read")) gptel-tools)
+      (should (string-search "niwa://docs/tools/eval.md" (niwa-tools-listing-section)))
+      (should (string-search "tools://" (niwa-tools-listing-section)))
       (should (< (length section) 400))))
 
   :doc "follows the current request's Eval restriction"
@@ -2139,7 +2137,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
            (section (niwa-tools-listing-section)))
       (should (string-search "OtherProbe" section))
       (should-not (string-search "ListedProbe" section))
-      (should (string-search "1 more tools are omitted; find them with ToolSearch."
+      (should (string-search "1 more tools are omitted."
                              section))))
 
   :doc "offers no listing without native Eval or callable specialists"

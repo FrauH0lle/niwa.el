@@ -959,6 +959,12 @@ Return its exit status; a connector refusal exits with 73."
            (session (buffer-local-value 'niwa--session chat))
            (connection "route") (thread (if (eq action 'start) "mr:2" "issue:2")) acknowledgements result wakes)
       (niwa-connector-install niwa-recording-test--root)
+      (when (eq action 'start)
+        (niwa-recording-test--start
+         workspace connection
+         (json-parse-string
+          (json-serialize '(:capabilities (:can_review t :inbox_views [(:name "diff" :target "thread_id")])
+                            :answers (:mr:2 "Current review evidence"))))))
       (niwa-workspace-inbox-commit-settings
        workspace connection '(:source ("recording")
                               :inbox (:on_new_thread ask-router
@@ -1053,8 +1059,17 @@ Return its exit status; a connector refusal exits with 73."
                                    (let ((text (plist-get mail :payload)))
                                      (and (string-search "Investigate search." text)
                                           (string-search "search.el new 19 +wrong" text)
-                                          (string-search "thread_id=mr:2, include_review=true" text))))
-                                 (niwa-agent-control-context-mailbox worker))))
+                                          (string-search "workspace://inbox/route/threads/mr%3A2/diff" text)
+                                          (not (string-search "InboxLookup" text)))))
+                                 (niwa-agent-control-context-mailbox worker)))
+                (with-current-buffer (niwa-session-root-buffer worker)
+                  (niwa--ensure-chat-preset (current-buffer))
+                  (setq result nil)
+                  (niwa-pipeline-run-tool-outcome
+                   (niwa-tool-ensure "Read") (lambda (reply) (setq result reply))
+                   '(:file_path "workspace://inbox/route/threads/mr%3A2/diff"))
+                  (niwa-test--await 5 "Missing review result" result)
+                  (should (string-search "Current review evidence" (plist-get result :result)))))
               (setq result nil)
               (with-current-buffer (niwa-session-root-buffer worker)
                 (niwa-pipeline-run-tool-outcome (niwa-tool-ensure "Inbox")
@@ -1077,11 +1092,11 @@ Return its exit status; a connector refusal exits with 73."
   ,test
   (test)
   :doc "gptel Router starts a task, coalesces, and declines after hand-back"
-  (niwa-connector-test--router 'gptel 'start)
+  (niwa-recording-test--with-processes (niwa-connector-test--router 'gptel 'start))
   :doc "gptel Router binds an existing task"
   (niwa-connector-test--router 'gptel 'bind)
   :doc "ACP Router starts a task, coalesces, and declines after hand-back"
-  (niwa-connector-test--router 'acp 'start)
+  (niwa-recording-test--with-processes (niwa-connector-test--router 'acp 'start))
   :doc "ACP Router binds an existing task"
   (niwa-connector-test--router 'acp 'bind))
 

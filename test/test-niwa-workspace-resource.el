@@ -611,6 +611,19 @@
             (niwa-resource-workspace-test--call nil "Read" :file_path tasks)
             (niwa-resource-workspace-test--call nil "Read" :file_path (concat tasks "1"))))))))
 
+(niwa-deftest niwa-resource-session-progress-unadmitted
+  (:doc "A child without an admitted roster cannot use the buffer or catalog to inspect progress" :quiet t)
+  (niwa-coordination-test--with-workspace
+    (with-current-buffer (niwa--chat-buffer "Caller" t workspace)
+      (niwa--ensure-chat-preset (current-buffer))
+      (let ((niwa--agent-invocation
+             (niwa-agent-invocation--create :parent-session niwa--session :buffer (current-buffer)
+                                            :path "/root/explorer" :plan-read-only t
+                                            :tool-catalog '((("niwa" "TaskList") . "Inspect tasks"))))
+            (gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "TaskList")))))
+        (dolist (niwa-tools--current-engine (list nil (gptel-make-fsm :info (list :buffer (current-buffer) :tools nil))))
+          (niwa-resource-workspace-test--call nil "Read" :file_path "sessions://current/tasks/"))))))
+
 (niwa-deftest niwa-resource-session-progress-audience
   (:doc "Roster membership alone does not grant progress to restricted roles or Inbox callers" :quiet t)
   (niwa-coordination-test--with-workspace
@@ -628,14 +641,23 @@
                         (niwa-resource-workspace-test--call nil "Read" :file_path address))
                       (dolist (tool '("Glob" "Grep"))
                         (niwa-resource-workspace-test--call nil tool :path tasks :pattern "1"))))
-          (let ((niwa--agent-invocation inv))
+          (let* ((niwa--agent-invocation inv)
+                 (fsm (gptel-make-fsm :info (list :buffer (current-buffer))))
+                 (niwa-tools--current-engine fsm)
+                 (gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
+                                      '("Read" "Glob" "Grep" "ToolSearch"))))
+            (setf (plist-get (gptel-fsm-info fsm) :tools) gptel-tools)
             (should-not (string-match-p "/tasks/\\|/goal" (metadata)))
             (denied)
             (setf (niwa-agent-invocation-tool-catalog inv) '((("niwa" "TaskList") . "Inspect tasks")))
+            (setf (plist-get (gptel-fsm-info fsm) :tools)
+                  (niwa-tools-offered-providers (niwa-tools-native-roster fsm)))
             (should (string-search tasks (metadata)))
             (should-not (string-search goal (metadata)))
             (should (string-search "Peer work" (niwa-resource-workspace-test--call t "Read" :file_path tasks)))
-            (niwa-resource-workspace-test--call nil "Read" :file_path goal))
+            (niwa-resource-workspace-test--call nil "Read" :file_path goal)
+            (setf (niwa-agent-invocation-tool-catalog inv) nil)
+            (denied))
           (niwa-coordination-set-external-origin niwa--session t)
           (denied))))))
 
@@ -648,6 +670,8 @@
              (niwa-tools--current-engine fsm)
              (niwa--current-request (niwa-request--create :session niwa--session :fsm fsm :plan-read-only t))
              (tasks "sessions://current/tasks/") (goal "sessions://current/goal"))
+        (setf (plist-get (gptel-fsm-info fsm) :tools)
+              (niwa-tools-offered-providers (niwa-tools-native-roster fsm)))
         (niwa-resource-workspace-test--call t "Read" :file_path tasks)
         (niwa-resource-workspace-test--call t "Read" :file_path goal)
         (niwa-resource-workspace-test--call nil "CreateGoal" :objective "Not authorized")

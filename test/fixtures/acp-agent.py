@@ -175,6 +175,7 @@ for line in sys.stdin:
                 response_message_id = params.get("_meta", {}).get("responseMessageId")
                 echo_all_text = params.get("_meta", {}).get("echoAllText", False)
                 tool_batches = params.get("_meta", {}).get("toolBatches", [])
+                roster_log = params.get("_meta", {}).get("rosterLog")
                 sdk_before_batches = params.get("_meta", {}).get("sdkBeforeBatches", [])
                 sdk_after_batches = params.get("_meta", {}).get("sdkAfterBatches", [])
                 continuation_prompts = params.get("_meta", {}).get("continuationPrompts", [])
@@ -455,6 +456,9 @@ for line in sys.stdin:
                     call({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
                     bridge.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
                     next_id = 2
+                    if roster_log:
+                        schemas = call({"jsonrpc": "2.0", "id": 0, "method": "tools/list"})
+                        receipts = []
                     stopped = False
                     for batch_index, batch in enumerate(tool_batches):
                         sdk_messages(sdk_before_batches, batch_index)
@@ -466,6 +470,8 @@ for line in sys.stdin:
                             output = subprocess.run(hook_command, shell=True, check=True,
                                                     input=json.dumps({"hook_event_name": "SessionStart", "source": "compact"}),
                                                     capture_output=True, text=True, timeout=5)
+                            if roster_log:
+                                receipts.append({"compactContext": output.stdout})
                             if compact_acknowledgement:
                                 receipt = {"jsonrpc": "2.0", "method": "_claude/sdkMessage", "params": {
                                     "sessionId": session_id, "message": {
@@ -519,12 +525,17 @@ for line in sys.stdin:
                                 json.loads(bridge.stdout.readline())
                             else:
                                 announce(tool["id"])
-                                call(request)
+                                tool_reply = call(request)
+                                if roster_log:
+                                    receipts.append(tool_reply)
                             next_id += 1
                             if crash_after_tool:
                                 sys.exit(7)
                         if stopped:
                             break
+                        if roster_log:
+                            with open(roster_log, "w", encoding="utf-8") as log:
+                                json.dump([schemas["result"]["tools"], params["prompt"], receipts], log)
                         sdk_messages(sdk_after_batches, batch_index)
                         if hook_command and batch:
                             if hook_timeout or reply_barrier:

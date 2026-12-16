@@ -74,6 +74,7 @@ created as a side effect of registration and handles serialization."
   args              ; arg spec list in niwa format
   category          ; string: "niwa" (default)
   ;; Behavioral declarations
+  inspection-only-p ; declaration authorizes resource inspection, not tool dispatch
   read-only-p       ; t if tool never modifies state
   snapshot-p        ; t if the touched file participates in the final patch
   destructive-p     ; t or function: needs extra confirmation

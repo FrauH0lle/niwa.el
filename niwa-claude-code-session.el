@@ -32,6 +32,7 @@
 (autoload 'niwa-note-conversation-record-input "niwa-note-conversation")
 
 ;; `niwa-skills-invoke'
+(defvar niwa-skills--pending-request-context)
 (declare-function niwa-skills-request-model-policy "niwa-skills-invoke" ())
 (autoload 'niwa-skills-request-model-policy "niwa-skills-invoke")
 
@@ -172,6 +173,7 @@ TRIGGER names the initiator of an automatic root turn."
                    (or model-input
                        (buffer-substring
                         (niwa-transcript-prompt-transform-start) (point-max))))))
+         (pending (bound-and-true-p niwa-skills--pending-request-context))
          (request (or niwa--current-request
                       (niwa-request-begin session)))
          (system-prompt gptel-system-prompt)
@@ -201,6 +203,8 @@ TRIGGER names the initiator of an automatic root turn."
                         ((assq preset niwa-preset--registry)))
               (niwa-preset--refresh-tools preset)
               (niwa-preset--setup-scope preset)))
+          ;; Pending skills can restrict which specialists may become native.
+          (niwa-preset-prepare-request request)
           (setq tools (niwa-tools-native-roster request))
           ;; Preparation can settle before the agent returns an identity.  Record
           ;; that startup state without inventing a resumable native history.
@@ -212,6 +216,9 @@ TRIGGER names the initiator of an automatic root turn."
        ;; ACP has not installed its terminal owner yet.  Admission still owns
        ;; the failed turn, including its reservation and busy/sleep state.
        (when (eq request niwa--current-request)
+         ;; A reentrant submission may already own the next skill context.
+         (when (and pending (eq pending niwa-skills--pending-request-context))
+           (setq-local niwa-skills--pending-request-context nil))
          (setf (niwa-engine-info request)
                (plist-put (niwa-engine-info request) :error
                           (error-message-string err)))
@@ -278,7 +285,6 @@ TRIGGER names the initiator of an automatic root turn."
        (niwa-claude-code-history-settle request history record outcome))
      nil
      (lambda (done)
-       (niwa-preset-prepare-request request)
        (when (functionp system-prompt)
          (setq system-prompt (funcall system-prompt)))
        (niwa-claude-code-context-selected

@@ -27,9 +27,7 @@
 
 ;; `niwa-tools'
 (autoload 'niwa-tools--current-context "niwa-tools")
-(autoload 'niwa-tools--dispatch-restriction "niwa-tools")
-(autoload 'niwa-tools--eval-roster "niwa-tools")
-(autoload 'niwa-tools--native-tools "niwa-tools")
+(autoload 'niwa-tools-inspection-allowed-p "niwa-tools")
 (defvar niwa-tools--current-engine)
 
 (defun niwa-tool-usage-available-p ()
@@ -37,13 +35,7 @@
   (let* ((owner (niwa-tools--current-context))
          (engine niwa-tools--current-engine))
     (and owner
-         (member "SubscriptionUsage"
-                 (niwa-tools--eval-roster
-                  owner :engine engine :restriction (niwa-tools--dispatch-restriction owner engine)))
-         (cl-some (lambda (provider)
-                    (when-let* ((tool (niwa-tool-for-gptel provider)))
-                      (member (niwa-tool-call-name tool) '("Eval" "SubscriptionUsage"))))
-                  (niwa-tools--native-tools owner engine)))))
+         (niwa-tools-inspection-allowed-p owner engine "SubscriptionUsage"))))
 
 (defun niwa-tool-usage--entry (backend current readings error)
   "Return the JSON object for BACKEND, CURRENT, its READINGS or ERROR."

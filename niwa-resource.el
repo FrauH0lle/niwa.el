@@ -203,6 +203,7 @@
 
 ;; `niwa-tools'
 (autoload 'niwa-tools-resource-entries "niwa-tools")
+(autoload 'niwa-tools-inspection-allowed-p "niwa-tools")
 
 ;; `niwa-utilities'
 (declare-function niwa--transcript-org-mode "niwa-utilities" ())
@@ -2194,6 +2195,26 @@ before an authorized handler receives a backing path or virtual record."
     (setq data (plist-put data :root root))
     (plist-put data :physical-path physical)))
 
+(defun niwa-resource--check-inspection (data)
+  "Check the resolved address and live inspection rights in DATA."
+  (when-let* ((context (plist-get data :context))
+              (limit (plist-get context :limited-read)))
+    (let* ((session (plist-get data :session)) (owner (plist-get limit :owner))
+           (bridge (eq (plist-get context :call-source) 'eval))
+           (parts (plist-get data :components))
+           (name (pcase (plist-get data :scheme)
+                   ('sessions (and (plist-get limit (if bridge :bridge :jobs)) session
+                                   (equal parts (list (niwa-session-session-id session) "executions"))
+                                   "ListExecutions"))
+                   ('workspace (and (not bridge) (plist-get limit :inbox) (equal (car parts) "inbox")
+                                    (memq (length parts) '(4 5)) (member (nth 2 parts) '("events" "threads"))
+                                    "InboxLookup")))))
+      (unless (and name session (eq session (plist-get limit :session))
+                   (eq owner (or (plist-get context :invocation) session))
+                   (eq 'read (plist-get data :operation))
+                   (niwa-tools-inspection-allowed-p owner (plist-get context :engine) name))
+        (signal 'niwa-resource-error '("Outside this inspection"))))))
+
 (defun niwa-resource-prepare (operation address context)
   "Prepare ADDRESS for OPERATION in CONTEXT without reading its content.
 
@@ -2238,6 +2259,7 @@ errors before any content or handler is reached."
           (setf (plist-get data :components) parts
                 (plist-get data :canonical) link
                 (plist-get data :address) link)))
+      (niwa-resource--check-inspection data)
       (unless (or (eq operation 'read)
                   (and (eq scheme 'info)
                        (eq operation (if (cdr components) 'grep 'glob)))
@@ -2521,6 +2543,7 @@ executor."
               (unless (plist-get data :resource-p)
                 (signal 'niwa-resource-error
                         (list "Internal resource error: invalid execution attempt")))
+              (niwa-resource--check-inspection data)
               (setq data (niwa-resource--refresh-data data))
               (when-let* ((reason (niwa-resource--unavailable-reason data)))
                 (signal 'niwa-resource-unavailable
