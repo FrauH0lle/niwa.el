@@ -96,8 +96,10 @@ accepted connections and stored receipts. Workspace chat sees all; other roots s
 own or subscribe to, their events and the associated connections. Follow
 the returned links: IDs are opaque, encoded as one component and scoped to
 their connection. Threadless events supply `event_ref`, not a thread link.
-An exact thread Read can append [Inbox actions](tools.md#inbox) for this
-caller. These hints aren't search content or permission to act.
+A complete, unpaged ordinary thread Read can append applicable
+[Inbox actions](tools.md#inbox) after the numbered lines. The hint names
+live Eval when that's the only route. It isn't search content or permission
+to act. Limited inspections and event reads never include it.
 Glob matches immediate logical names or IDs; Grep cites the same lines as
 Read and rechecks visibility and content before returning results. Neither
 search descends into linked records or contacts a provider. A running
@@ -175,8 +177,11 @@ model edits, subject to their own permissions.
 
 ### Schedules
 
-A root with [Schedule](tools.md#schedule) can inspect pending and expired
-wake-ups at `sessions://current/schedules/`. A bound job, including Watchdog,
+A root that can call [Schedule](tools.md#schedule) directly or through live
+Eval can inspect pending and expired wake-ups at `sessions://current/schedules/`.
+Skill bridge restrictions can remove the Eval route or prevent promotion,
+but don't revoke an independent native offer. Inspection still requires an
+ordinary reader. A bound job, including Watchdog,
 belongs to `workspace://schedules/`, not to the session it wakes. Completion
 offers these directories without opening the store. Read a job and follow its
 `runs/` link for the newest runs first. The run ID is the scheduled time in

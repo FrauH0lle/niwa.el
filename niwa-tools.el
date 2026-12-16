@@ -588,10 +588,11 @@ tests or tool dispatch paths already inside an agent buffer)."
   (if request (niwa-request-bridge-tools request) :unrestricted))
 
 (cl-defun niwa-tools--eval-roster
-    (owner &key include-hidden engine
+    (owner &key include-hidden engine selected
            (restriction (if engine (niwa-tools--dispatch-restriction owner engine)
                           :unrestricted)))
   "Return OWNER's callable names for ENGINE under RESTRICTION.
+When SELECTED is non-nil, check visibility only for that name.
 INCLUDE-HIDDEN retains tools hidden by transient turn visibility, for role
 inheritance.  Membership and skill restrictions still apply."
   (let ((available (delete-dups
@@ -610,7 +611,8 @@ inheritance.  Membership and skill restrictions still apply."
         (push "Read" available)
         (unless (eq restriction :unrestricted) (push "Read" restriction))))
     (seq-filter (lambda (name)
-                  (and (or include-hidden (and visible (funcall visible name)))
+                  (and (or (null selected) (equal name selected))
+                       (or include-hidden (and visible (funcall visible name)))
                        (or (eq restriction :unrestricted)
                            (member name restriction))))
                 available)))
@@ -765,8 +767,9 @@ with catalog order preserved within each group."
 
 (autoload 'niwa-preset-resource-contract "niwa-preset-resource")
 
-(defun niwa-tools--resource-routes (engine)
-  "Return callable (NAME . PROVIDER) pairs for ENGINE, nil provider for Eval."
+(defun niwa-tools--resource-routes (engine &optional selected)
+  "Return callable (NAME . PROVIDER) pairs for ENGINE, nil provider for Eval.
+For SELECTED, avoid querying visibility of unrelated tools."
   (let* ((owner (if engine (niwa-tools--context-for engine) (niwa-tools--buffer-context)))
          (visible (niwa-tools-visibility engine))
          (tools (niwa-tools--native-tools owner engine))
@@ -774,14 +777,22 @@ with catalog order preserved within each group."
           (cl-loop for provider in (if engine tools
                                      (niwa-tools--native-with-catalog tools nil visible))
                    for tool = (niwa-tool-for-gptel provider)
-                   when (and tool (funcall visible (niwa-tool-name tool)))
-                   collect (cons (niwa-tool-call-name tool) provider)))
-         (bridge (and (assoc "Eval" native)
+                   for name = (and tool (niwa-tool-call-name tool))
+                   when (and name (or (null selected) (equal selected name) (equal "Eval" name))
+                             (funcall visible (niwa-tool-name tool)))
+                   collect (cons name provider)))
+         (bridge (and (not (assoc selected native)) (assoc "Eval" native)
                       (niwa-tools--eval-roster
-                       owner :engine engine
+                       owner :engine engine :selected selected
                        :restriction (niwa-tools--dispatch-restriction owner engine)))))
     (cl-loop for name in (delete-dups (append (mapcar #'car native) bridge))
              collect (or (assoc name native) (list name)))))
+
+(defun niwa-tools-resource-route (name)
+  "Return `native', `eval' or nil for NAME in the receiving conversation."
+  (let ((engine (or niwa-tools--current-engine (niwa-tools--listing-engine))))
+    (when-let* ((route (assoc name (niwa-tools--resource-routes engine name))))
+      (if (cdr route) 'native 'eval))))
 
 (defun niwa-tools-agent-choices (engine)
   "Return current launch choices only when ENGINE can call Agent."

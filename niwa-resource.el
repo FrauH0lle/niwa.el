@@ -2609,6 +2609,9 @@ executor."
                                            :address (plist-get data :address)
                                            :scheme (plist-get data :scheme)
                                            :operation (plist-get data :operation))))
+                    (when (and (listp result) (plist-member result :read-hint))
+                      (setf (plist-get descriptor :result) (plist-get result :result)
+                            (plist-get descriptor :read-hint) (plist-get result :read-hint)))
                     (when (and (listp result) (plist-member result :resource-status))
                       (setq descriptor
                             (plist-put descriptor :result (plist-get result :result)))

@@ -110,21 +110,15 @@ LIMITED renders the lookup summary instead of the ordinary record."
                           (when child
                             (concat "\n" child (if event "  event_id: current body" "  thread_id: current review")
                                     " (Read on demand)")))))
-        ;; Keep stored lines and the view link at their search offsets.
         (if (eq operation 'read)
-            (concat text (unless (or event limited) (niwa-workspace-inbox-resource--actions session snapshot thread)))
+            (if (or event limited) text
+              (list :result text :read-hint (lambda () (niwa-workspace-inbox-resource--actions session snapshot thread))))
           (list :resource-search-documents (list (cons "inbox/record" text))
                 :resource-search-maps (list (cons "inbox/record" (niwa-resource-text-document link text))))))))))
 
 (defun niwa-workspace-inbox-resource--actions (session snapshot thread)
   "Describe SESSION's choices on THREAD using coordination SNAPSHOT, not grants."
-  (when-let* ((native (niwa-tools--active-tool-names session niwa-tools--current-engine))
-              (visible (niwa-tools-visibility niwa-tools--current-engine))
-              ((funcall visible "Inbox"))
-              ((or (member "Inbox" native)
-                   (and (member "Eval" native) (funcall visible "Eval")
-                        (member "Inbox" (niwa-tools--eval-roster session :engine niwa-tools--current-engine
-                                                                :include-hidden t)))))
+  (when-let* ((route (niwa-tools-resource-route "Inbox"))
               (connection (plist-get thread :connection))
               (actions (niwa-connector-inbox-actions (niwa-session-workspace session) connection)))
     (let* ((id (niwa-session-session-id session))
@@ -150,7 +144,8 @@ LIMITED renders the lookup summary instead of the ordinary record."
                  (if offer router (or owner (niwa-workspace-inbox--observed-p thread))))
         (push (if (and router (equal subscribe "router")) "subscribe([task_session])" "subscribe") choices))
       (when (and observing (assoc "unsubscribe" actions)) (push "unsubscribe" choices))
-      (when choices (concat "\nInbox actions: " (string-join (nreverse choices) "; "))))))
+      (when choices (concat "Inbox actions: " (string-join (nreverse choices) "; ")
+                            (when (eq route 'eval) " via live Eval"))))))
 
 (defun niwa-workspace-inbox-resource--inbox (operation components threads session snapshot limited)
   "Run OPERATION on COMPONENTS within visible THREADS for SESSION and SNAPSHOT.

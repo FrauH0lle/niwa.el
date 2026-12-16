@@ -64,13 +64,9 @@
 (autoload 'niwa-tool-ui-workspace-roster "niwa-tool-ui")
 
 ;; `niwa-tools'
-(declare-function niwa-tools--eval-roster "niwa-tools" (owner &rest keys))
-(defvar niwa-tools--current-engine)
-(autoload 'niwa-tools--active-tool-names "niwa-tools")
 (autoload 'niwa-tools--current-context "niwa-tools")
-(autoload 'niwa-tools--dispatch-restriction "niwa-tools")
-(autoload 'niwa-tools--eval-roster "niwa-tools")
 (autoload 'niwa-tools-inspection-allowed-p "niwa-tools")
+(autoload 'niwa-tools-resource-route "niwa-tools")
 
 ;; `niwa-transcript'
 (declare-function niwa-transcript--mailbox-block-at-point "niwa-transcript" (kind limit))
@@ -314,10 +310,7 @@ During COMPLETION offer eligible live routes without projecting progress."
   "Return non-nil if SESSION is the calling root and can call Schedule."
   (and session (eq session (niwa-tools--current-context))
        (equal (niwa-current-origin) "/root")
-       (let ((engine niwa-tools--current-engine))
-         (and (seq-intersection '("Eval" "Schedule") (niwa-tools--active-tool-names session engine))
-              (member "Schedule" (niwa-tools--eval-roster
-                                  session :engine engine :restriction (niwa-tools--dispatch-restriction session engine)))))))
+       (niwa-tools-resource-route "Schedule")))
 
 (defun niwa-workspace-resource--sessions (session id operation context)
   "Run OPERATION on SESSION's visible roots or metadata for ID in CONTEXT."

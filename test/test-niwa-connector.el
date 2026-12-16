@@ -969,6 +969,7 @@ Return its exit status; a connector refusal exits with 73."
        workspace connection '(:source ("recording")
                               :inbox (:on_new_thread ask-router
                                       :start_rules ((:name "mention" :when (:mentions_agent t))))))
+      (niwa--ensure-chat-preset chat)
       (cl-labels ((offer (id)
                     (niwa-workspace-inbox-submit
                      workspace connection `(:event-id ,id :thread-id ,thread
@@ -981,7 +982,6 @@ Return its exit status; a connector refusal exits with 73."
                       (or (plist-get event :outcome) (plist-get event :role))))
                   (choices ()
                     (with-current-buffer chat
-                      (niwa--ensure-chat-preset chat)
                       (let (outcome)
                         (niwa-pipeline-run-tool-outcome
                          (niwa-tool-ensure "Read") (lambda (reply) (setq outcome reply))
@@ -995,7 +995,7 @@ Return its exit status; a connector refusal exits with 73."
                                                 (niwa-agent-control-context-mailbox session))))
         (cl-letf (((symbol-function 'niwa-pending-inputs--run-event-wake)
                    (lambda (buffer) (push buffer wakes))))
-          (let* ((info (list :buffer chat))
+          (let* ((info (list :buffer chat :tools (buffer-local-value 'gptel-tools chat)))
                  (fsm (and (eq engine 'gptel) (gptel-make-fsm :info info)))
                  (busy (niwa-request--create :session session :fsm fsm :id "busy")))
             (unless fsm (setf (niwa-engine-info busy) info))
@@ -1030,6 +1030,9 @@ Return its exit status; a connector refusal exits with 73."
             (with-current-buffer chat
               (should-not (niwa-coordination-owner-chat-turn-p session))
               (should-not (niwa-workspace-router-authorized-p session '("route" . "issue:other")))
+              ;; Receiving Router mail alone doesn't supply the turn's native tools.
+              (should-not (choices))
+              (setf (plist-get (niwa-engine-info owner) :tools) gptel-tools)
               (should (equal "bind(task_session); subscribe([task_session])" (choices)))
               (niwa-pipeline-run-tool-outcome
                (niwa-tool-ensure (if existing "Inbox" "Delegate"))

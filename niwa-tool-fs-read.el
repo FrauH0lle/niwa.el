@@ -933,7 +933,8 @@ Write temporary PNGs to DIRECTORY when the caller owns their lifetime."
   "Add line numbers starting at START-LINE and truncate long lines.
 Operates on current buffer.  PATH names the visible source for continuation
 calls.  Skip CHAR-OFFSET characters of the first selected line.  Each line
-returns at most 2000 characters, followed by an exact retry when truncated."
+returns at most 2000 characters, followed by an exact retry when truncated.
+Return non-nil if any line was truncated."
   (goto-char (point-min))
   (when (and char-offset (> char-offset 0))
     (let ((length (- (line-end-position) (point))))
@@ -944,11 +945,12 @@ returns at most 2000 characters, followed by an exact retry when truncated."
       (delete-region (point) (+ (point) char-offset))))
   (let ((line-num start-line)
         (max-line (+ start-line (count-lines (point-min) (point-max))))
-        (width))
+        width truncated)
     (setq width (length (number-to-string max-line)))
     (while (not (eobp))
       (let ((line-end (line-end-position)))
         (when (> (- line-end (point)) 2000)
+          (setq truncated t)
           (save-excursion
             (forward-char 2000)
             (delete-region (point) line-end)
@@ -960,7 +962,8 @@ returns at most 2000 characters, followed by an exact retry when truncated."
                                             (or char-offset 0) 0)))))))))
       (insert (format (format "%%%dd\t" width) line-num))
       (forward-line 1)
-      (setq line-num (1+ line-num)))))
+      (setq line-num (1+ line-num)))
+    truncated))
 
 (defun niwa-tool-fs-read--truncate-buffer-to-lines (max-lines)
   "Truncate current buffer to MAX-LINES and return non-nil if truncated."
@@ -1000,15 +1003,16 @@ The suggested last page is capped at the normal default line limit."
             offset visible last-line visible start (1+ (- last-line start)))))
 
 (defun niwa-tool-fs-read--finalize-read-buffer (path start-line line-truncated-next
-                                                    &optional char-offset)
+                                                    &optional char-offset hint)
   "Line-number and bound current text Read buffer.
 PATH is used in continuation guidance.  START-LINE is the first line
 number.  LINE-TRUNCATED-NEXT is the next line when an upstream line cap
 already truncated the buffer, or nil.  CHAR-OFFSET selects the first line's
-character page.  Return the model-visible string."
-  (niwa-tool-fs-read--add-line-numbers
-   start-line (if (eq path :submission) path (niwa-tool-fs-read--visible-path path)) char-offset)
-  (let (char-truncated-next)
+character page.  Append optional HINT only after complete numbered text.
+Return the model-visible string."
+  (let ((shortened (niwa-tool-fs-read--add-line-numbers
+                    start-line (if (eq path :submission) path (niwa-tool-fs-read--visible-path path)) char-offset))
+        char-truncated-next)
     (when (> (buffer-size) niwa-tool-fs-read--max-output-chars)
       (goto-char (+ (point-min) niwa-tool-fs-read--max-output-chars))
       (beginning-of-line)
@@ -1018,10 +1022,12 @@ character page.  Return the model-visible string."
       (setq char-truncated-next (niwa-tool-fs-read--next-line-number)))
     (let ((next (or char-truncated-next line-truncated-next))
           (content (buffer-substring-no-properties (point-min) (point-max))))
-      (if next
-          (concat content (if (eq path :submission) "\n\n[Submission truncated.]"
-                            (niwa-tool-fs-read--continuation-hint path next)))
-        content))))
+      (cond
+       (next (concat content (if (eq path :submission) "\n\n[Submission truncated.]"
+                               (niwa-tool-fs-read--continuation-hint path next))))
+       ((and hint (not shortened) (<= (+ (length content) 1 (length hint)) niwa-tool-fs-read--max-output-chars))
+        (concat content "\n" hint))
+       (t content)))))
 
 (defun niwa-tool-fs-read--list-directory-command (path)
   "Return the `rg' command listing directory PATH, after checking PATH."
@@ -1486,11 +1492,13 @@ content, not a read failure.\n</system-reminder>"
       (error "Virtual resources only support text Read options"))
     args))
 
-(defun niwa-tool-fs-read--virtual-text (text args address)
-  "Read virtual TEXT with the normal bounded text Read behavior."
+(defun niwa-tool-fs-read--virtual-text (text args address &optional read-hint)
+  "Read virtual TEXT at ADDRESS with bounded ARGS.
+Only ordinary unpaged reads consult the owner's READ-HINT function."
   (let* ((args (niwa-tool-fs-read--virtual-args args))
          (offset (plist-get args :offset))
-         (limit (plist-get args :limit)))
+         (limit (plist-get args :limit))
+         (hint (and read-hint (not offset) (not limit) (funcall read-hint))))
     (unless (stringp text)
       (error "Internal resource error: %s did not return text" address))
     (if (string-empty-p text)
@@ -1516,7 +1524,7 @@ content, not a read failure.\n</system-reminder>"
             (niwa-tool-fs-read--finalize-read-buffer
              address start-line
              (and line-truncated-p (+ start-line num-lines))
-             (plist-get args :char_offset))))))))
+             (plist-get args :char_offset) hint)))))))
 
 (defun niwa-tool-fs-read-attachment (snapshot args address deliver)
   "Read verified media SNAPSHOT with ordinary ARGS at ADDRESS and DELIVER it."
@@ -1615,7 +1623,7 @@ from a private copy the Read releases."
         (plist-put read-args :char_offset 0)
         (plist-put read-args :limit niwa-tool-fs-read--default-limit))
       (funcall k (niwa-tool-fs-read--virtual-text
-                  (plist-get path :result) read-args address))))
+                  (plist-get path :result) read-args address (plist-get path :read-hint)))))
    (t
     ;; Remote portable artifacts need no fixed cache: --file resolves their
     ;; verified publication before checking ordinary filesystem existence.

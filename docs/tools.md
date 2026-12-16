@@ -1796,9 +1796,10 @@ failures and issues one failure notice until a run succeeds.
 ## Inbox
 
 `Inbox` changes routing, not assignments or reply permission. Use the exact
-`connection` and `thread_id` from a stored thread or Router offer. An exact
-thread Read shows applicable actions and input limits; Niwa checks them
-again at execution. The tool is unavailable to child agents and in Plan.
+`connection` and `thread_id` from a stored thread or Router offer. A complete
+ordinary thread Read can suggest applicable actions and input limits for a
+native or live Eval call. Reading is optional; Niwa checks access and thread
+state at execution. The tool is unavailable to child agents and in Plan.
 
 - `bind`: the owner's workspace chat or current Router can attach an existing
   `task_session` to an unbound thread. Use `Delegate start` for a new task.

@@ -11,10 +11,14 @@
 (require 'niwa-recording-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-recording-test-support"))
+(require 'niwa-roster-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-roster-test-support"))
 (require 'niwa-pipeline)
 (require 'niwa-presets)
 (require 'niwa-agent-control)
 (require 'niwa-tools)
+(require 'niwa-tool-fs-read)
 (require 'niwa-workspace-inbox)
 (require 'niwa-connector)
 (require 'niwa-coordination)
@@ -103,7 +107,7 @@
               (should (string-search (concat link "  " target) text))
               (if (equal target "thread_id")
                   (should (string-match-p (concat (regexp-quote link) "  thread_id: current review (Read on demand)\n"
-                                                  "[0-9]+\tInbox actions: bind(task_session)$") text))
+                                                  "Inbox actions: bind(task_session)$") text))
                 (should-not (string-search "Inbox actions:" text)))
               (should-not (string-search (concat path "/") hidden))
               (should-not (string-search (concat path "/" wrong) text))
@@ -449,6 +453,130 @@
             (act t "full" "hand_back" :generation 1 :text "Long reason")
             (act t "brief" "hand_back" :generation 1 :text "Short"))
           (should-not (niwa-workspace-outbox-sends workspace)))))))
+
+(defun niwa-inbox-resource-test--observer (workspace session)
+  "Subscribe SESSION to a fixture thread in WORKSPACE."
+  (niwa-inbox-resource-test--stopped-connector workspace "full")
+  (niwa-inbox-resource-test--seed
+   workspace "full" "12" (list :session "task" :subscriptions (list (cons (niwa-session-session-id session) 2)))
+   "Alpine"))
+
+(niwa-deftest niwa-workspace-inbox-resource-deferred
+  (:doc "An observer can discover and use deferred Inbox on both engines" :quiet t)
+  (niwa-roster-test--with-engines
+    (setq-local niwa-preset-extra-tool-specs
+                '((niwa-lean (:inspect tools) (:inspect inbox) (:discoverable (:tool "Inbox")))))
+    (niwa-preset-apply 'niwa-lean)
+    (niwa-inbox-resource-test--observer workspace session)
+    (pcase-let ((`(,names ,_ ,_ ,_ (,contract ,thread ,reply))
+                 (niwa-roster-test--turn
+                  "Inspect and unsubscribe."
+                  '(("Read" :file_path "tools://Inbox") ("Read" :file_path "workspace://inbox/full/threads/12")
+                    ("Eval" :mode "live" :expression
+                     "(niwa-call-tool \"Inbox\" :action \"unsubscribe\" :connection \"full\" :thread_id \"12\")")))))
+      (should (member "Read" names))
+      (should (member "Eval" names))
+      (should-not (member "Inbox" names))
+      (should (string-search "niwa-call-tool" contract))
+      (should (string-search "Inbox" contract))
+      (should (string-search "Stored Inbox" thread))
+      (should (string-search "Alpine" thread))
+      (should (string-search "subscribed" reply))
+      (should (string-search "false" reply))
+      (should (string-search "Inbox actions: unsubscribe via live Eval" thread)))))
+
+(niwa-deftest niwa-workspace-inbox-resource-restrict
+  (:doc "Narrowing a skill bridge withdraws actions, not independent inspection or native grants" :quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-define-tool
+     :name "Narrow" :description "Activate a second skill restriction."
+     :args ((label string :required "Label")) :read-only-p t
+     :handler (lambda (_args)
+                (niwa-skills-activate-context 'internal :bridge-tools '("Read"))
+                (list :result "Read only")))
+    (setq-local niwa-preset-extra-tool-specs
+                '((niwa-lean (:inspect inbox) (:tool "Narrow") (:discoverable (:tool "Inbox")))))
+    (niwa-preset-apply 'niwa-lean)
+    (niwa-inbox-resource-test--observer workspace session)
+    (niwa-skills-test--write-skill
+     (file-name-concat root ".niwa/skills") "observe"
+     "name: observe\ndescription: Check receipts\nbridge-tools: [Inbox, Read]" "Check subscriptions")
+    (niwa-skills-install session buffer)
+    (let ((read '("Read" :file_path "workspace://inbox/full/threads/12"))
+          (action '("Inbox" :action "unsubscribe" :connection "full" :thread_id "12")))
+      (pcase-let ((`(,names ,input ,_ ,_ (,before ,narrow ,after ,denied))
+                   (niwa-roster-test--turn
+                    "$observe" `(,read ("Narrow" :label "restrict") ,read
+                                 ("Eval" :expression ,(prin1-to-string (cons 'niwa-call-tool action)))))))
+        (should (string-search "Check subscriptions" input))
+        (should-not (member "Inbox" names))
+        (should (string-search "unsubscribe via live Eval" before))
+        (should-not (string-search "tools://" before))
+        (should (string-search "Read only" narrow))
+        (should (string-search "Alpine" after))
+        (should-not (string-search "Inbox actions:" after))
+        (should (string-search "Inbox is not available" denied)))
+      (niwa-preset-add-session-tool '(:tool "Inbox"))
+      (pcase-let ((`(,names ,_ ,_ ,_ (,_ ,thread ,reply))
+                   (niwa-roster-test--turn "Use native Inbox." `(("Narrow" :label "restrict") ,read ,action))))
+        (should (member "Inbox" names))
+        (should (string-search "Inbox actions: unsubscribe" thread))
+        (should-not (string-search "via live Eval" thread))
+        (should-not (string-search "tools://" thread))
+        (should (string-search "\"subscribed\":false" reply))))))
+
+(niwa-deftest niwa-workspace-inbox-resource-inspect
+  (:doc "Inspection alone, Plan and limited Read never suggest actions" :quiet t)
+  (niwa-roster-test--with-engines
+    (setq-local niwa-preset-extra-tool-specs
+                '((niwa-lean (:inspect inbox)) (niwa-bash (:inspect inbox) (:tool "Inbox") (:tool "Schedule"))))
+    (niwa-inbox-resource-test--observer workspace session)
+    (let ((read '("Read" :file_path "workspace://inbox/full/threads/12")))
+      (niwa-preset-apply 'niwa-bash)
+      (pcase-let ((`(,names ,_ ,_ ,_ (,summary ,denied))
+                   (niwa-roster-test--turn "Check receipt." `(,read ("Read" :file_path "workspace://schedules/")))))
+        (should (member "Inbox" names))
+        (should (member "Schedule" names))
+        (should (string-search "Alpine" summary))
+        (should-not (string-match-p "Stored Inbox\\|Inbox actions:" summary))
+        (should (string-search "Outside this inspection" denied)))
+      (niwa-preset-apply 'niwa-lean)
+      (dolist (plan '(nil t))
+        (when plan (niwa-preset-add-session-tool '(:tool "Inbox")) (niwa-plan-mode-enter session))
+        (pcase-let ((`(,names ,_ ,_ ,_ (,thread)) (niwa-roster-test--turn "Check thread." (list read))))
+          (should-not (member "Inbox" names))
+          (should (string-search "Stored Inbox" thread))
+          (should-not (string-search "Inbox actions:" thread)))))))
+
+(niwa-deftest niwa-workspace-inbox-resource-pages
+  (:doc "Only complete ordinary thread reads add unnumbered advice without displacing evidence" :quiet t)
+  (niwa-coordination-test--with-workspace
+    (with-current-buffer (niwa-coordination-chat workspace)
+      (niwa--ensure-chat-preset (current-buffer))
+      (niwa-inbox-resource-test--stopped-connector workspace "full")
+      (niwa-inbox-resource-test--seed workspace "full" "12" nil "Alpine")
+      (let ((dir "workspace://inbox/full/threads/") (hint "Inbox actions:"))
+        (cl-labels ((read-item (&rest args)
+                      (apply #'niwa-inbox-resource-test--call t "Read" :file_path (concat dir "12") args)))
+          (let ((record (read-item :limit 20)))
+            (should-not (string-search hint record))
+            (should (equal (read-item) (concat record "\nInbox actions: bind(task_session)")))
+            (let ((niwa-tool-fs-read--max-output-chars (length record)))
+              (should (equal record (read-item)))))
+          (dolist (text (list (read-item :offset 2) (read-item :limit 1) (read-item :offset 2 :char_offset 1)
+                              (niwa-inbox-resource-test--call t "Read" :file_path dir)
+                              (niwa-inbox-resource-test--call t "Read" :file_path "workspace://inbox/full/events/note%3A1")))
+            (should-not (string-search hint text)))
+          (should (string-search "No matches" (niwa-inbox-resource-test--call
+                                               t "Grep" :pattern hint :path (concat dir "12"))))
+          (niwa-workspace-inbox--tx
+           workspace "full" "12" 1
+           (lambda (thread)
+             (setf (plist-get (car (plist-get thread :events)) :title) (make-string 2100 ?x))
+             thread))
+          (let ((partial (read-item)))
+            (should (string-search "char_offset=2000" partial))
+            (should-not (string-search hint partial))))))))
 
 (niwa-deftest niwa-tool-inbox-choices (:quiet t)
   (niwa-coordination-test--with-workspace

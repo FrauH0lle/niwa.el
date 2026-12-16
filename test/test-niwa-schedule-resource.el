@@ -8,6 +8,9 @@
 (require 'niwa-coordination-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-coordination-test-support"))
+(require 'niwa-roster-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-roster-test-support"))
 (require 'niwa-chat)
 (require 'niwa-execution)
 (require 'niwa-pipeline)
@@ -182,6 +185,79 @@
                     (should-not (string-search "observed" page))))))
           (setf (niwa-session-schedules niwa--session) nil))))))
 
+(defun niwa-schedule-resource-test--defer ()
+  "Offer search and ordinary Read, with Schedule only through live Eval."
+  (setq-local niwa-preset-extra-tool-specs
+              '((niwa-lean (:inspect tools) (:discoverable (:tool "Schedule")) (:tool "Glob") (:tool "Grep"))))
+  (niwa-preset-apply 'niwa-lean)
+  (should-not (member "Schedule" (mapcar #'gptel-tool-name gptel-tools))))
+
+(niwa-deftest niwa-schedule-resource-deferred
+  (:doc "A root with ordinary Read and deferred Schedule can inspect jobs on both engines" :quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-schedule-resource-test--defer)
+    (niwa-schedule-resource-test--job workspace)
+    (pcase-let ((`(,names ,_ ,_ ,_ (,contract ,root ,listing ,job ,glob ,grep ,reply))
+                 (niwa-roster-test--turn
+                  "Inspect jobs."
+                  '(("Read" :file_path "tools://Schedule") ("Read" :file_path "workspace://")
+                    ("Read" :file_path "workspace://schedules/")
+                    ("Read" :file_path "workspace://schedules/s-b12345")
+                    ("Glob" :pattern "*" :path "workspace://schedules/")
+                    ("Grep" :pattern "Sweep" :path "workspace://schedules/" :output_mode "content")
+                    ("Eval" :expression "(niwa-call-tool \"Schedule\" :action \"cancel\" :id \"s-b12345\")")))))
+      (should (member "Read" names))
+      (should (member "Eval" names))
+      (should-not (member "Schedule" names))
+      (should (string-search "niwa-call-tool" contract))
+      (should (string-search "Schedule" contract))
+      (should (string-search "workspace://" root))
+      (should (string-search "workspace://schedules/" root))
+      (dolist (result (list listing job glob grep))
+        (should (string-search "workspace://schedules/s-b12345" result)))
+      (should (string-search "Sweep" job))
+      (should (string-search "s-b12345:1:" grep))
+      (should (string-search "cancelled" reply)))))
+
+(niwa-deftest niwa-schedule-resource-promotion
+  (:doc "Plan promotes Schedule without Eval only while its bridge grant survives" :quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-schedule-resource-test--defer)
+    (niwa-skills-test--write-skill
+     (file-name-concat root ".niwa/skills") "closed"
+     "name: closed\ndescription: No bridge\nbridge-tools: []" "Inspect $ARGUMENTS here")
+    (niwa-skills-install session buffer)
+    (niwa-schedule-resource-test--job workspace)
+    (let ((calls '(("Read" :file_path "workspace://schedules/s-b12345"))))
+      (dolist (plan '(nil t))
+        (when plan (niwa-plan-mode-enter session))
+        (pcase-let ((`(,names ,input ,_ ,_ (,denied)) (niwa-roster-test--turn "$closed jobs" calls)))
+          (should (string-search "Inspect jobs here" input))
+          (should-not (member "Schedule" names))
+          (should (string-search "Only the owning root" denied))))
+      (pcase-let ((`(,names ,_ ,_ ,_ (,job)) (niwa-roster-test--turn "Inspect jobs." calls)))
+        (should-not (member "Eval" names))
+        (should (member "Schedule" names))
+        (should (string-search "Sweep" job))))))
+
+(niwa-deftest niwa-schedule-resource-native
+  (:doc "An empty skill bridge leaves an independently native Schedule intact" :quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply 'niwa-implement)
+    (niwa-skills-test--write-skill
+     (file-name-concat root ".niwa/skills") "closed"
+     "name: closed\ndescription: No bridge\nbridge-tools: []" "Inspect $ARGUMENTS here")
+    (niwa-skills-install session buffer)
+    (niwa-schedule-resource-test--job workspace)
+    (pcase-let ((`(,names ,input ,_ ,_ (,contract ,job))
+                 (niwa-roster-test--turn
+                  "$closed jobs"
+                  '(("Read" :file_path "tools://Schedule") ("Read" :file_path "workspace://schedules/s-b12345")))))
+      (should (string-search "Inspect jobs here" input))
+      (should (member "Schedule" names))
+      (should (string-search "Native: call Schedule" contract))
+      (should (string-search "Sweep" job)))))
+
 (niwa-deftest niwa-schedule-resource-authority
   (:doc "Roster membership, child origins and Read-only skill grants do not confer Schedule" :quiet t)
   (niwa-coordination-test--with-workspace
@@ -192,7 +268,7 @@
            (run (concat job "/runs/1700000900")))
       (niwa-schedule-resource-test--job workspace)
       (with-current-buffer caller
-        (niwa--ensure-chat-preset caller)
+        (niwa-schedule-resource-test--defer)
         (niwa-schedule-resource-test--run workspace (niwa-session-session-id niwa--session))
         (cl-labels ((deny (path)
                       (niwa-schedule-resource-test--call nil "Read" :file_path path)
@@ -228,8 +304,8 @@
       (niwa-schedule-resource-test--job workspace)
       (niwa-schedule-resource-test--run workspace sid)
       (with-current-buffer caller
-        (niwa--ensure-chat-preset caller)
-        (dolist (action '(deliver cancel restrict replace hide))
+        (niwa-schedule-resource-test--defer)
+        (dolist (action '(deliver cancel restrict empty child replace hide))
           (setq-local niwa--current-request (niwa-request--create :session niwa--session :origin "/root"
                                                                  :bridge-tools :unrestricted))
           (let ((niwa-tools--current-engine
@@ -247,6 +323,8 @@
                   ('cancel (funcall cancel))
                   ('hide (niwa-coordination-set-external-origin niwa--session t))
                   ('restrict (setf (niwa-request-bridge-tools niwa--current-request) '("Grep")))
+                  ('empty (setf (plist-get (niwa-engine-info niwa-tools--current-engine) :tools) nil))
+                  ('child (setf (niwa-request-origin niwa--current-request) "/root/worker"))
                   ('replace (setq-local niwa--current-request
                                         (niwa-request--create :session niwa--session :origin "/root"
                                                               :bridge-tools '("Grep")))))
@@ -450,7 +528,7 @@
   (:doc "Complete schedule directories only for the admitted owner" :quiet t)
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa--chat-buffer "Owner" t workspace)
-      (niwa--ensure-chat-preset (current-buffer))
+      (niwa-schedule-resource-test--defer)
       (let ((owner (current-buffer))
             (dir (concat "sessions://" (niwa-session-session-id niwa--session) "/schedules/")))
         (cl-labels ((complete (token)
