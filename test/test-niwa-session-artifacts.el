@@ -397,6 +397,28 @@
             (should (verify-visited-file-modtime buffer))
             (should-not (buffer-modified-p))))
       (when (buffer-live-p buffer) (kill-buffer buffer))
+      (when (file-directory-p directory) (delete-directory directory t))))
+
+  :doc "keeps so-long inhibited across segment rollover"
+  (let* ((directory (make-temp-file "niwa-segment-so-long-" t))
+         (path (file-name-concat directory "segment-0002.chat.org"))
+         (enabled global-so-long-mode)
+         (buffer (generate-new-buffer " *test-segment-so-long*")))
+    (unwind-protect
+        (progn
+          (global-so-long-mode 1)
+          (with-current-buffer buffer
+            (insert ":PROPERTIES:\n:GPTEL_BOUNDS: " (make-string 20000 ?x) "\n")
+            (niwa-session-artifacts-inhibit-so-long)
+            (niwa--transcript-org-mode)
+            (niwa-session-artifacts--set-visited-segment-file path)
+            (should (derived-mode-p 'org-mode))
+            (should so-long--inhibited)
+            (should-not (memq #'so-long window-configuration-change-hook))))
+      (unless enabled (global-so-long-mode -1))
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer))
       (when (file-directory-p directory) (delete-directory directory t)))))
 
 

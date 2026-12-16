@@ -860,6 +860,13 @@ every byte and error.  Other files are read normally."
         (should (= (buffer-modified-tick)
                    (niwa-transcript-source-tick proof))))))
 
+  :doc "transcript storage never enables long-line narrowing when displayed"
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (should (local-variable-p 'long-line-threshold))
+    (should-not long-line-threshold)
+    (should (default-value 'long-line-threshold)))
+
   :doc "transcript startup skips persistent Org cache without changing user settings"
   (progn
     (require 'org)

@@ -871,6 +871,9 @@ prefixes, and every tool call and result stays in the buffer."
      (font-lock-mode -1)
      (jit-lock-mode nil)))
   (setq-local org-element-cache-persistent nil
+              ;; Displaying storage must not enable labeled long-line
+              ;; narrowing: a leaked one hides new transcript text from `widen'.
+              long-line-threshold nil
               ;; Only our own handler, without the user's global TAB hooks.
               org-cycle-tab-first-hook (list #'niwa--transcript-cycle-skip)
               gptel-prompt-prefix-alist nil

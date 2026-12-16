@@ -2684,7 +2684,10 @@ client resumes from, where neither means anything."
   "Make the current buffer visit segment FILE without changing its name.
 When FROZEN-TICK is supplied, keep edits since that frozen snapshot dirty."
   (let ((name (buffer-name)))
-    (set-visited-file-name file t)
+    ;; No `set-auto-mode': `so-long' advice there clears its inhibition, and
+    ;; the unchanged mode never reruns our hook that would restore it.
+    (let ((change-major-mode-with-file-name nil))
+      (set-visited-file-name file t))
     (rename-buffer name t))
   (setq buffer-file-truename (file-truename file))
   (niwa-session-artifacts-disown-save-machinery)
