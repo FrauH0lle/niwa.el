@@ -1689,8 +1689,7 @@ this collapses both shapes to the delivered text."
     (should (funcall (niwa-reminder-trigger r) session))
     (let ((content (substring-no-properties
                     (funcall (niwa-reminder-content r) session))))
-      ;; The nudge sends the model the shape TaskList returns, not the
-      ;; panel rendering, so display decisions cannot alter it.
+      ;; The nudge uses task summary lines, not the panel rendering.
       (should (string-match-p "#1 \\[in_progress\\] main work" content))
       (should (string-match-p
                "#2 \\[pending\\] agent work owner=worker" content))

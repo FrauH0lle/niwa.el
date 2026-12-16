@@ -1,15 +1,12 @@
-;;; niwa-tool-usage.el --- Subscription quota tool -*- lexical-binding: t -*-
+;;; niwa-tool-usage.el --- Subscription quota reads -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; SubscriptionUsage gives the model plain quota readings for the session's
-;; backend and every other configured Codex OAuth or Claude Code backend.
-;; Explicit quota Read shares the parallel collector and can select one
-;; backend.  Only the provider's plain readings reach either route.
+;; Explicit quota Read selects one backend or collects plain readings
+;; from all configured Codex OAuth and Claude Code backends in parallel.
 
 ;;; Code:
 
 (require 'cl-lib)
-(require 'niwa-tool-registry)
 (require 'gptel-request)
 (require 'json)
 
@@ -35,7 +32,7 @@
   (let* ((owner (niwa-tools--current-context))
          (engine niwa-tools--current-engine))
     (and owner
-         (niwa-tools-inspection-allowed-p owner engine "SubscriptionUsage"))))
+         (niwa-tools-inspection-allowed-p owner engine 'quotas))))
 
 (defun niwa-tool-usage--entry (backend current readings error)
   "Return the JSON object for BACKEND, CURRENT, its READINGS or ERROR."
@@ -123,30 +120,6 @@ Return (:cancel FN); FN cancels every pending provider retrieval."
                                      "\n"
                                      (decode-coding-string (json-serialize entry) 'utf-8)))
                            entries "\n"))))))))
-
-(defun niwa-tool-usage--handle (callback _args)
-  "Deliver plain subscription quota readings as JSON to CALLBACK."
-  (require 'niwa-subscription-usage-provider)
-  (niwa-tool-usage--collect
-   (niwa-subscription-usage-provider-backends)
-   (lambda (entries)
-     (funcall callback (list :result (if entries (json-serialize entries)
-                                       "No Codex OAuth or Claude Code backend is configured."))))))
-
-;;;###autoload
-(defun niwa-tool-usage--register ()
-  "Register the SubscriptionUsage tool."
-  (niwa-define-tool
-   :name "SubscriptionUsage"
-   :description "Read account-wide subscription quota windows (used percentage and reset time) for the session's backend and other configured Codex OAuth or Claude Code backends."
-   :summary "Read subscription quota percentages and reset times as plain data."
-   :prompt-file "prompts/tools/subscriptionusage.md"
-   :handler #'niwa-tool-usage--handle
-   :args ()
-   :async-p t
-   :groups (util)
-   :read-only-p t
-   :max-result-size 10000))
 
 (provide 'niwa-tool-usage)
 ;;; niwa-tool-usage.el ends here

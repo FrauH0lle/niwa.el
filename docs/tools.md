@@ -41,7 +41,7 @@ no source checkout or session-specific address. Missing guidance is an ordinary
 Read failure; use only the known contract or report the missing manual. A
 manual read adds later result context without rewriting the tool description.
 Update manuals with the implementation, and retrieve needed detail again after
-context loss or a manual change. `tools://` and ToolSearch deliver current contracts.
+context loss or a manual change. Read `tools://` for current contracts.
 
 ## Notify
 
@@ -504,15 +504,15 @@ uses Emacs source, documentation and Info APIs, with Orderless symbol matching.
 Source lookup for C primitives and variables requires a configured
 `find-function-C-source-directory`; missing configuration returns a tool error
 instead of opening an interactive directory prompt.
-There are three tools. `EmacsDescribe` reads one function's, variable's or
+There are two tools. `EmacsDescribe` reads one function's, variable's or
 library's documentation, source, location, Info manual section or global value;
 an omitted `kind` is inferred as a defined function, else a variable, else a
 library for source or location, and an unknown name returns a not-defined
 message without interning it. A library's location is its first file in local
 load-path directories, preferring source, plus whether its feature is loaded.
 `EmacsFind` only searches names: functions, commands, variables, or libraries in
-local load-path directories, matching an Orderless pattern. `EmacsManual` lists
-Info manuals, a manual's nodes, or one node's contents. Node reads use a
+local load-path directories, matching an Orderless pattern. For installed
+Info manuals, Read `info://`, then follow manual and node links. Node reads use a
 temporary, undisplayed Info buffer, leaving the user's Info buffer and window
 layout alone even when a live chat redraws during navigation. Library source
 must resolve inside a local load-path directory.
@@ -589,14 +589,13 @@ Malformed responses, network errors and timeouts return explicit tool failures.
 A caption failure retains any retrieved video description alongside the transcript
 error.
 
-`SubscriptionUsage` gives the model the account-wide quotas the `/usage` report
-shows, as plain data. It takes no arguments and is a read-only, asynchronous
-`util` specialist. It reads the session's backend and every other backend in
+Read `niwa://quotas/` for the account-wide quotas in `/usage`. This
+asynchronous operation queries the session's backend and every other backend in
 `gptel--known-backends` that is a Codex OAuth or Claude Code backend, in
 parallel, through `niwa-subscription-usage-provider-readings`. That verb
 shares the report's transport, timeouts and validation and returns windows
-instead of display text. The result is a JSON array with one object per
-backend: `backend`, `current`, and either `error` or `readings`. Each reading
+instead of display text. Each backend's JSON object includes `backend`,
+`current`, and either `error` or `readings`. Each reading
 has exactly `quota`, `window`, `used_percent` and `resets`. Codex resets are
 ISO 8601 times. Claude resets keep the adapter's text. Unknown values are
 `null`. The tool serializes only these fields, so accounts, plan, credits,
@@ -607,11 +606,10 @@ error. The handler returns `(:cancel FUNCTION)`; cancelling the call cancels
 every pending HTTP request and isolated Claude ACP inspection and suppresses
 late delivery.
 
-`Read` of `niwa://quotas/` shares that parallel retrieval and cancellation.
 `niwa://quotas/BACKEND` selects just one backend by its encoded name. The
-bounded text result adds an observation time and exact links to the same
-per-backend JSON objects. Both dispatch and asynchronous delivery require the
-caller's effective `SubscriptionUsage` access. Neither path updates `/usage`.
+bounded text result adds an observation time and exact links. Dispatch and
+asynchronous delivery require effective `(:inspect quotas)` access. Neither
+path updates `/usage`.
 
 Preset application also resolves its tool specs from the current registry.
 Reloading a native tool therefore updates the next request's schema and
@@ -625,7 +623,7 @@ session's broader preset must not replace them.
 ## Resource addresses in filesystem-shaped tools
 
 The closed resource resolver accepts the documented `scheme://` families
-without adding a model-facing tool. `Read` accepts every family. Other
+without adding a model-facing tool. `Read` supports every family subject to access. Other
 operations outside the [operation matrix](address-to-resource.md#supported-families)
 fail explicitly. Bare addresses list only when the family defines discovery.
 Read `niwa://` without a session to find `niwa://docs/`, `niwa://models/` and `niwa://presets/`.
@@ -656,13 +654,18 @@ freshness, and lifecycle contracts.
 ## Discovery and stable native tools
 
 Tools carry `:groups`. `(:discoverable GROUP)` in a preset or agent tool list
-adds that group to its catalog. The implementation preset offers Read, Bash,
-WriteStdin, Monitor, Glob, Grep, ApplyPatch, ToolSearch, Eval and native Skill,
-plus Notify, Schedule, Delegate and Inbox where permitted.
-Other roles use the permitted core subset; named roles with Bash also
-get native WriteStdin. Every named role gets native SendMessage, and a default
-agent gets it natively when its inherited catalog permits it, so reporting to a
-parent needs no lookup. Other capabilities, including ListAgents and configured
+adds that group to its catalog. Before extras and request restrictions:
+
+| Preset | Native tools | Deferred tools via live Eval |
+| --- | --- | --- |
+| `niwa-implement` | Read, Bash, WriteStdin, Monitor, Glob, Grep, ApplyPatch, Eval, Skill, Notify, Schedule, Delegate, Inbox | Permitted specialists, including StopExecution and Agent |
+| `niwa-lean` | Read, Bash, ApplyPatch, Eval | WriteStdin and StopExecution |
+| `niwa-bash` | Bash, Eval | Read, WriteStdin and StopExecution |
+
+Both lean presets include deferred execution inspection. Named roles with Bash
+also get native WriteStdin. Every named role gets native SendMessage, and a
+default agent gets it natively when its inherited catalog permits it, so
+reporting to a parent needs no lookup. Other capabilities, including configured
 wrapped tools, remain discoverable.
 User extras use `niwa-preset-extra-tool-specs` and
 `niwa-agent-extra-tool-specs`; an explicitly native extra remains native.
@@ -673,8 +676,8 @@ short descriptions that point to the `niwa://docs/tools/` manuals.
 
 Conversations offering native Eval with specialist context enabled receive a
 retained **specialist tool listing**; the lean presets (`niwa-lean`,
-`niwa-bash`) omit both the listing and ToolSearch and keep manual access through
-Read. Bash-only callers can use live Eval with
+`niwa-bash`) omit the listing and keep manual access through Read.
+Bash-only callers can use live Eval with
 `(niwa-call-tool "Read" :file_path "tools://")` when permitted; Bash itself
 does not interpret addresses. Neither lean preset adds Skill. An explicit
 `$skill` in the composer uses user preparation independently of model tools;
@@ -697,22 +700,8 @@ Every registered tool has a summary. An omitted `:summary` defaults to the first
 sentence of the tool's description, at most 160 characters. Built-in summaries
 describe useful outcomes in ordinary vocabulary; for example, introspection
 summaries identify Emacs, and task summaries expose plan/checklist tracking,
-ownership, and dependencies. Summaries serve search matching and broad results;
-the listing shows names only, and full prompts are not search indexes.
-
-ToolSearch performs case-insensitive OR matching over names, summaries,
-categories and groups. One to three matches return all contracts, arguments,
-signatures and manual references. Broader queries return at most 20 calling
-shapes with summaries, total/truncation information, and a request to narrow to
-one or two exact names for full contracts. A group keyword therefore yields
-callable shapes in one search. An exact name selects only that name for its term. Responses deduplicate identities; repeated
-searches return contracts again, including after compaction.
-Queries with no matches suggest at most 20 sorted categories/groups from the
-current callable catalog. An empty catalog produces no suggestions. This
-recovery guidance appears only in the failed search result.
-
-Search does not load native schemas. Each session or retained invocation keeps
-only a `tool-catalog`, not pending/loaded/injected lists or a TTL. Search results
+ownership, and dependencies. Grep searches visible catalog rows; the retained
+listing shows names only. Discovery does not load native schemas. Search results
 are ordinary later transcript content. The retained listing is the only
 availability roster; no per-turn availability reminder is prepended to task
 history. Calls use the current owner's catalog and request
@@ -725,25 +714,45 @@ requires the registered implementation, not merely its name. An admitted
 request's empty or omitted tool list never falls back to the buffer's wider
 native tools; only pre-admission discovery uses the buffer configuration.
 
-When a caller would receive specialist schemas instead of Eval, those
-promotions still depend on the catalog and current bridge restrictions.
-Independent native grants do not. The offline roster comparison omits listing
-handlers and schemas only after resolving this policy. Resource inspection
-keeps its existing eligibility checks; general Read is not a substitute grant.
-The comparison retains the noncallable ToolSearch declaration as the existing
-promotion signal; dropping that declaration would strand specialists, while
-promoting every catalog would widen Plan access in the lean presets.
-Where ordinary Read is unreachable, the comparison offers a turn-local Read
-for the caller's own live execution status (native or via the existing Eval
-bridge) or exact Inbox events and threads (native only). Stored records link
-to applicable live `inbox_views`; only an explicit child Read fetches content.
-This grants no files, execution output or Inbox listing. Without a matching
-view, `can_fetch` or `can_review` alone still works only via the production
-`InboxLookup` route, so parity remains open.
+### Inspection grants
 
-Read `tools://` for both native and live Eval routes, including in presets
-without ToolSearch. Glob matches callable names; Grep searches the visible
-summaries. Read a returned link to see the actual offered native description
+Use `(:inspect FAMILY)` in a preset or agent tool list for native inspection,
+or `(:discoverable (:inspect FAMILY))` for deferred inspection. Groups include
+the following grants with the group's own native or deferred status. The last
+column is the **limit** when ordinary Read is absent, not a grant to follow
+every link. Session paths here refer only to the caller's session.
+
+| Group | Family | Inspection-only Read |
+| --- | --- | --- |
+| `util` | `skills` | `skill://` catalog, not package files |
+| `util` | `tools` | `tools://` and callable contracts |
+| `util` | `goal` | `sessions://current/goal` |
+| `util` | `quotas` | `niwa://quotas/` or one backend |
+| `util` | `inbox` | Exact `workspace://inbox/CONNECTION/events/ID` or `threads/ID` records and advertised views, not listings |
+| `tasks` | `tasks` | `sessions://current/tasks/` and individual tasks |
+| `agents` | `agents` | `sessions://` and `sessions://current/agents/`, not transcripts or results |
+| `eval` | `executions` | `sessions://current/executions/` for own live jobs, not logs or individual job links |
+| `elisp` | `info` | `info://`, manuals and nodes |
+
+Native grants survive an empty skill bridge list. Deferred grants need live
+Eval or, when Eval is unavailable, native `(:inspect tools)` for promotion.
+That spec permits promotion of eligible catalog entries, not the whole registry.
+[Bridge restrictions](skills.md#eval-bridge-tools) still apply to deferred
+entries, including promoted ones. For instance, `inspect:executions` can keep
+status available without `Read`; `Read` does not stand for `inspect:quotas`.
+
+When necessary Niwa offers a turn-local Read on the granted route (native or
+through live Eval). It grants no ordinary files, Glob, Grep, edits or controls.
+Losing promoted Read does not turn a remaining inspection into general Read.
+Ordinary Read follows the [resource rules](address-to-resource.md), including
+separate checks for tasks, Goal, Inbox and quotas. Owner, audience and current
+request restrictions still apply. For saved roles see [migration](sessions.md#explicit-session-migration).
+
+### Callable contracts
+
+Read `tools://` for both native and live Eval routes. Glob matches callable
+names; Grep searches the visible summaries. Read a returned link to see
+the actual offered native description
 and argument schema, or a live Eval contract and expression template when the
 tool is available only through the bridge. Neither operation changes provider
 schemas. Live Eval checks its initial roster and the current roster before
@@ -752,7 +761,7 @@ assuming an earlier contract still applies.
 
 Native schema additions can invalidate a cached prefix containing much more
 than the changed tool. Role/configuration changes can still alter schemas;
-ToolSearch and Eval do not. Provider cache hit guarantees remain separate
+Discovery and Eval do not. Provider cache hit guarantees remain separate
 from payload stability.
 
 Plan filtering retains the shared payload writer and the cache boundary chosen
@@ -762,7 +771,7 @@ their backend-specific meaning. Discovery no longer invokes this writer.
 ### Interaction tool ownership
 
 `niwa-tool-ui.el` assembles the user-interaction tool surface and owns the
-Agent, InterruptAgent, ListAgents, ToolSearch, SendMessage, and
+Agent, InterruptAgent, SendMessage, and
 WaitAgent adapters. Ask's questionnaire lives in `niwa-tool-ask-ui.el`; its
 handler, renderer, and schema live in `niwa-tool-ask.el`.
 
@@ -1181,7 +1190,7 @@ to 5000ms and use 5000-300000ms; input writes default to 250ms and use
 250-30000ms. These mode-dependent bounds remain handler policy because they
 depend on `chars`. `WriteStdin` sends ordinary input only to
 PTYs. Ctrl-C is written through a PTY or signals the pipe-mode process group.
-Every observation returns only the newly unread output. `ListExecutions`
+Every observation returns only the newly unread output. `sessions://current/executions/`
 exposes only the caller's yielded handles, and `StopExecution` terminates only
 a handle owned by that caller. Input and stop inherit that execution authority
 from the same owner. Successful empty-input `WriteStdin` polls remain model-visible but do
@@ -1322,7 +1331,7 @@ mode and output bytes. Details include the bounded live tail
 and current spool path. The user may send a PTY line, signal Ctrl-C, stop the
 process group, or open the spool. `/stop EXECUTION_ID` stops directly; bare
 `/stop` stops every live execution in the session. These user controls do not
-widen model tool authority: `WriteStdin`, `ListExecutions`, and
+widen model tool authority: `WriteStdin`, live status, and
 `StopExecution` remain scoped to the calling owner and yielded handles.
 Progress and completion refresh the table in place, and terminal rows
 disappear instead of becoming tombstones.
@@ -1521,7 +1530,7 @@ stop through `StopExecution` or the user controls folds pending lines into a
 non-waking terminal notice. Teardown discards pending publication instead of
 reviving a closed owner.
 
-`ListExecutions` includes live root-owned yielded monitors. `WriteStdin` with
+`sessions://current/executions/` includes live root-owned yielded monitors. `WriteStdin` with
 empty `chars` polls their combined stdout/stderr spool, not just event lines;
 ordinary input is rejected. Ctrl-C can signal the process, but does not promise
 termination or a non-waking completion. Use `StopExecution` to stop the watcher
@@ -1552,7 +1561,7 @@ hidden from retained agents, and rejected by
 the handler for any owner other than `/root`; a child agent asks the root to
 schedule.
 
-`action` is `create`, `list`, `change` or `cancel`. `create` requires `when` and a
+`action` is `create`, `change` or `cancel`. `create` requires `when` and a
 non-blank `note` of at most 4,000 characters. `when` is a duration (`20m`,
 `1h30m`; units `d`, `h`, `m`, `s`, optionally prefixed by `in`) or a local time
 `YYYY-MM-DD HH:MM[:SS]` for one wake-up; an ISO 8601 offset or `Z` selects
@@ -1574,11 +1583,11 @@ expired. `change` takes a pending wake-up's `id` and only the fields to
 change (`when`, `note`, `expires`, `model`, `effort`), checked as at creation;
 a new `when` is timed from now, while the 30-day cap still counts from the
 wake-up's creation, so changes cannot extend it.
-Every result is JSON carrying the affected entry or the list, each
+Every result is JSON carrying the affected entry
 with `id`, `time` (the next run), `repeat` (`every 20m 00s`, the cron
 expression, or null), `note`, `expires` and `status`, plus the current local
-time as `now`. `list` shows wake-ups (`target` `session`) followed by the
-workspace's schedules (`target` `workspace`).
+time as `now`. Read `sessions://current/schedules/` for wake-ups and
+`workspace://schedules/` for workspace jobs.
 
 The same root can [inspect schedules](address-to-resource.md#schedules)
 with Read, Glob and Grep. Follow a workspace job's `runs/` link to see
@@ -1593,10 +1602,10 @@ absolute seconds, so a later zone change does not move a computed run.
 A polling wake-up can run cheaper: `create` also takes an optional `model` (a
 tier or `BACKEND:MODEL`, as for `Agent`) and `effort`. Both are
 checked at creation against the model that would run, so an unavailable model
-or an unsupported effort is a tool error, never a silent fallback. The entry
-keeps them, `list` shows the resolved `BACKEND:MODEL` and effort where they
-differ from the session's (a tier such as `fast` is not shown as written), and the
-woken turn runs on them as a request-local override: the session's saved
+or an unsupported effort is a tool error, never a silent fallback. The result
+shows the resolved `BACKEND:MODEL` and effort where they differ from the
+session's (a tier such as `fast` is not shown as written). The woken turn
+runs on them as a request-local override: the session's saved
 selection and preset are untouched, and the next turn
 uses the session's model again. A turn answers its unread mail as one request,
 so the override applies only when every unread root record is a wake-up asking
@@ -1826,8 +1835,8 @@ work is admitted, the sender does not change the tools available to the turn.
 
 **Who has it.** Assignments and reports are limited to the workspace chat
 and its delegated tasks, and fail closed if the coordination record is
-unreadable. The tool is unavailable to child agents. `threads` lists recent
-threads for the owner. Use [Inbox](#inbox) for routing and subscriptions.
+unreadable. The tool is unavailable to child agents. Find stored threads at
+`workspace://inbox/`. Use [Inbox](#inbox) for routing and subscriptions.
 
 **start** resolves the launch through `niwa-launch-resolve`
 (`niwa-launch-policy.el`).  `niwa-launch-menu` lists, per preset, the
@@ -1838,7 +1847,8 @@ influences the result.  Rejection creates no session and sends nothing.  With
 `task_session`, the assignment goes to a task this chat launched earlier, which
 keeps its own setup and must owe no report.  **report** goes only to the
 requester recorded on the calling task's open request; the arguments carry no
-route.  **status** lists the caller's own requests.
+route. Read `workspace://requests/` for assignments and reports shared by
+the requester and recipient. Inspection sends no report.
 
 **Storage and delivery.**  Requests and reports are mail records
 (`request:ID`, `report:ID`) in the recipient's durable root mailbox, so they

@@ -12,6 +12,7 @@
 (require 'niwa-session-persistence)
 (require 'tramp)
 (require 'niwa-tool-delegate)
+(require 'niwa-pipeline)
 (require 'niwa-launch-policy)
 (require 'niwa-collaboration-lobby)
 (require 'niwa-collaboration-guest)
@@ -385,7 +386,7 @@
                        (niwa-workspace-root workspace))
            collect buffer))
 
-(niwa-deftest niwa-tool-delegate/start-status-report-and-rejection ()
+(niwa-deftest niwa-tool-delegate/start-inspect-report-and-rejection ()
   (niwa-coordination-test--with-workspace
     (let ((chat (niwa-coordination-chat workspace)))
       ;; A launch off the owner's menu creates and sends nothing.
@@ -407,12 +408,17 @@
         (should (equal "co-test:co-other" (plist-get started :provider)))
         (niwa-test--await 5 "The task never received its request"
           (eq 'awaiting (plist-get (niwa-coordination--get workspace id) :status)))
-        (should (equal "awaiting"
-                       (plist-get (aref (plist-get (niwa-coordination-test--tool
-                                                    chat '(:action "status"))
-                                                   :requests)
-                                        0)
-                                  :status)))
+        (dolist (action '("status" "threads"))
+          (should-error (niwa-coordination-test--tool chat (list :action action)) :type 'user-error))
+        (with-current-buffer chat
+          (let (outcome)
+            (niwa-pipeline-run-tool-outcome
+             (niwa-tool-ensure "Read") (lambda (value) (setq outcome value))
+             (list :file_path (plist-get started :address)))
+            (niwa-test--await 5 "Missing private request" outcome)
+            (should (eq 'success (plist-get outcome :status)))
+            (should (string-search "awaiting" (plist-get outcome :result)))
+            (should (string-search "Investigate #42." (plist-get outcome :result)))))
         ;; Only the designated task can report.
         (should-error (niwa-coordination-test--tool
                        chat '(:action "report" :summary "Forged."))

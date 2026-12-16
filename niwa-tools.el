@@ -4,9 +4,9 @@
 
 ;; Tool aggregator.  Loads the complete registration catalog and exposes
 ;; `niwa-tools-register' as the single initializer for the complete
-;; built-in tool surface, including Skill and ListSkills.
+;; built-in tool surface.
 ;;
-;; Also owns specialist discovery (ToolSearch), tool-call context and unknown
+;; Also owns specialist discovery, tool-call context and unknown
 ;; tool recovery, and request-boundary delivery of steering, mail and rosters.
 
 ;;; Code:
@@ -43,7 +43,6 @@
 (require 'niwa-tool-notify)
 (require 'niwa-tool-editing)
 (require 'niwa-tool-ui)
-(require 'niwa-tool-usage)
 (require 'niwa-tool-web-registration)
 
 (require 'niwa-tool-outbox)
@@ -58,9 +57,11 @@
 (defvar gptel-tools)
 
 ;; `gptel-request'
+(declare-function gptel--copy-tool "ext:gptel-request" (tool) t)
 (declare-function gptel--handle-tool-use "ext:gptel-request" (fsm))
 (declare-function gptel--inject-prompt "ext:gptel-request"
                   (backend data new-prompt &optional position))
+(declare-function gptel--make-tool "ext:gptel-request" (&rest spec))
 (declare-function gptel--parse-list "ext:gptel-request"
                   (backend prompt-list))
 (declare-function gptel--parse-tools "ext:gptel-request" (backend tools))
@@ -68,8 +69,6 @@
                   "ext:gptel-request" (fsm tool-spec tool-call result))
 (declare-function gptel--trim-prefixes "ext:gptel-request" (string))
 (declare-function gptel-fsm-info "ext:gptel-request" (cl-x) t)
-(declare-function gptel-get-tool "ext:gptel-request" (path))
-(declare-function gptel-make-tool "ext:gptel-request" (&rest slots))
 (declare-function gptel-tool-args "ext:gptel-request" (cl-x) t)
 (declare-function gptel-tool-description "ext:gptel-request" (cl-x) t)
 (declare-function gptel-tool-name "ext:gptel-request" (cl-x) t)
@@ -130,9 +129,7 @@
   (niwa-tool-notify-register)
   (niwa-tool-editing--register)
   (niwa-tool-introspect--register)
-  (niwa-tool-usage--register)
   (niwa-tool-ensure "Inbox")
-  (niwa-tool-ensure "InboxLookup")
   (niwa-tool-outbox--register))
 
 (defun niwa-tools-active-count (&optional buffer)
@@ -182,7 +179,8 @@ Independent native grants are not subject to bridge restrictions."
             (identity (cdr (assoc name (plist-get (niwa-engine-info engine) :niwa-promoted-tools)))))
       (let* ((owner (niwa-tools--context-for engine))
              (limit (niwa-tools--dispatch-restriction owner engine)))
-        (and (or (eq limit :unrestricted) (member identity limit))
+        (and (member '(:inspect tools) (niwa-tools--inspection-specs owner))
+             (or (eq limit :unrestricted) (member identity limit))
              (member identity (niwa-tools--catalog-tool-names owner))))
     t))
 
@@ -231,7 +229,8 @@ Without OWNER, use the current conversation, including before admission."
                                       (t (niwa-session-last-turn-trigger session)))
                                 '(nil user))))))))
     (lambda (name)
-      (and (niwa-tools-promotion-valid-p owner name)
+      (and (or (niwa-tools-promotion-valid-p owner name)
+               (and (equal name "Read") (plist-get (niwa-tools-limited-read owner) :native)))
            (not (and invocation (member name '("Monitor" "Notify" "Schedule" "Delegate" "Inbox"))))
            (not (and unattended-p (equal name "Ask")))
            (or (not (equal name "Delegate"))
@@ -299,7 +298,7 @@ that copy while authorization and dispatch keep using TOOLS."
       (setq tools (append tools (cl-set-difference
                                  goal-tools tools
                                  :key #'gptel-tool-name :test #'equal))))
-    (when tools
+    (when (or tools (niwa-tools--context-for fsm))
       (let* ((visible (niwa-tools-visibility fsm))
              (filtered (cl-remove-if-not
                         (lambda (tool) (funcall visible (gptel-tool-name tool)))
@@ -310,26 +309,13 @@ that copy while authorization and dispatch keep using TOOLS."
 
 
 ;;
-;;; Specialist discovery (ToolSearch)
-
-;;
 ;;; Catalog ownership
-;;
-;; Both `niwa-session' and `niwa-agent-invocation' carry the
-;; same tool-catalog slot.  These accessors dispatch on struct type
-;; so the pipeline, ToolSearch, and reminders can all
-;; operate on whichever context is current without branching on type.
 
 (defun niwa-tools--ctx-tool-catalog (ctx)
   "Return CTX's discoverable tool catalog."
   (if (niwa-agent-invocation-p ctx)
       (niwa-agent-invocation-tool-catalog ctx)
     (niwa-session-tool-catalog ctx)))
-
-(gv-define-setter niwa-tools--ctx-tool-catalog (value ctx)
-  (list 'if (list 'niwa-agent-invocation-p ctx)
-        (list 'setf (list 'niwa-agent-invocation-tool-catalog ctx) value)
-        (list 'setf (list 'niwa-session-tool-catalog ctx) value)))
 
 (defun niwa-tools--ordinary-bridge-p (limit restriction)
   "Check the original ordinary Read grant in LIMIT against live RESTRICTION."
@@ -340,78 +326,98 @@ that copy while authorization and dispatch keep using TOOLS."
 (defun niwa-tools-limited-read (engine &optional source)
   "Return ENGINE's inspection-only Read grant unless SOURCE retains ordinary Read."
   (when-let* ((engine) (limit (plist-get (niwa-engine-info engine) :niwa-limited-read)))
-    (unless (and (eq source 'eval)
-                 (niwa-tools--ordinary-bridge-p limit (niwa-tools--dispatch-restriction (plist-get limit :owner) engine)))
+    (unless (if (eq source 'eval)
+                (niwa-tools--ordinary-bridge-p limit (niwa-tools--dispatch-restriction (plist-get limit :owner) engine))
+              (and (plist-get limit :promoted) (niwa-tools-promotion-valid-p engine "Read")))
       limit)))
 
-(defun niwa-tools--inspection-route (providers engine visible)
-  "Replace a stranded inspection in ENGINE's PROVIDERS under VISIBLE."
-  (when-let* ((engine)
-              (info (niwa-engine-info engine))
-              ((not (plist-member info :niwa-limited-read)))
-              (status (niwa-tool-get "ListExecutions"))
-              ((or (plist-get info :niwa-inspections) (niwa-tool-inspection-only-p status)))
-              (owner (niwa-tools--context-for engine))
-              (read-tool (niwa-tool-get "Read"))
-              ((not (cl-find read-tool providers :key #'niwa-tool-for-gptel))))
-    ;; Later gptel samples can lose authority but cannot originate a grant.
-    (setf (plist-get (niwa-engine-info engine) :niwa-limited-read) nil)
-    (let* ((eval (and (funcall visible "Eval") (cl-find (niwa-tool-get "Eval") providers :key #'niwa-tool-for-gptel)))
-           (bridge (and eval (niwa-tools--eval-roster owner :engine engine :inspection t :include-hidden t)))
-           (native (mapcar #'niwa-tool-for-gptel (plist-get info :niwa-inspections)))
-           (jobs (memq status native))
-           (inbox (and (niwa-session-p owner) (memq (niwa-tool-get "InboxLookup") native)))
-           (ordinary (member "Read" bridge))
-           (via-eval (and (member "ListExecutions" bridge) (niwa-tool-inspection-only-p status)
-                          (funcall visible "ListExecutions"))))
-      (when (or jobs inbox via-eval)
-        (let (offers
-              (session (if (niwa-session-p owner) owner (niwa-agent-invocation-parent-session owner))))
-          (when via-eval
-            (let ((offer (copy-sequence eval)))
-              (setf (gptel-tool-description offer)
-                    (concat (gptel-tool-description eval)
-                            " For status only, use (niwa-call-tool \"Read\" :file_path \"sessions://current/executions/\")."))
-              (push offer offers)
-              (setq providers (cl-subst offer eval providers))))
-          (when (or jobs inbox)
-            (let ((offer (copy-sequence (niwa-tool-gptel-tool read-tool))))
-              (setf (gptel-tool-args offer)
-                    (list (plist-put (copy-sequence (car (gptel-tool-args offer)))
-                                     :description "Exact inspection address."))
-                    (gptel-tool-description offer)
-                    (concat "Read only " (when jobs "sessions://current/executions/ for live command status")
-                            (when (and jobs inbox) " or ")
-                            (when inbox "workspace://inbox/<connection>/{events,threads}/<id> records and their advertised views") "."))
-              (push offer offers)
-              (push offer providers)))
-          (setf (plist-get (niwa-engine-info engine) :niwa-limited-read)
-                (list :owner owner :session session :providers offers :jobs jobs :inbox inbox
-                      :bridge via-eval :ordinary-bridge ordinary))))))
-  providers)
+(defun niwa-tools--inspection-specs (owner)
+  "Return OWNER's resolved inspection membership."
+  (cond ((niwa-agent-invocation-p owner) (niwa-agent-invocation-tool-inspections owner))
+        ((niwa-session-p owner) (niwa-session-tool-inspections owner))))
+
+(defun niwa-tools--permitted-inspections (owner restriction)
+  "Return OWNER's specs after applying RESTRICTION to deferred grants."
+  (seq-filter (lambda (spec)
+                (or (eq (car spec) :inspect) (eq restriction :unrestricted)
+                    (member (format "inspect:%s" (cadadr spec)) restriction)))
+              (niwa-tools--inspection-specs owner)))
+
+(defun niwa-tools--inspection-routes (owner engine eval)
+  "Return OWNER's inspection routes given ENGINE's visible EVAL provider."
+  (let* ((grants (niwa-tools--permitted-inspections owner (niwa-tools--dispatch-restriction owner engine)))
+         (promote (member '(:inspect tools) grants))
+         routes)
+    (dolist (spec grants routes)
+      (let* ((native (eq (car spec) :inspect))
+             (family (if native (cadr spec) (cadadr spec))))
+        (when (and (or native eval promote)
+                   (or (not (eq family 'inbox)) (niwa-session-p owner))
+                   (or (not (eq family 'goal)) (niwa-tool-goal-available-p 'goal engine)))
+          (setf (alist-get family routes)
+                (if (or native (not eval) (eq (alist-get family routes) 'native)) 'native 'eval)))))))
+
+(defconst niwa-tools--inspection-addresses
+  '((tasks . "sessions://current/tasks/")
+    (goal . "sessions://current/goal")
+    (skills . "skill://")
+    (info . "info://")
+    (quotas . "niwa://quotas/")
+    (inbox . "workspace://inbox/<connection>/{events,threads}/<id> records and their advertised views")
+    (executions . "sessions://current/executions/")
+    (tools . "tools://")
+    (agents . "sessions:// or sessions://current/agents/"))
+  "Restricted Read entry points by inspection family.")
 
 (defun niwa-tools--native-with-catalog (tools engine visible)
-  "Project ENGINE's native TOOLS to callable providers under VISIBLE.
-Apply the original roster policy before dropping inspection declarations:
-their inspection rights are not an invitation to dispatch a tool."
-  (niwa-tools--inspection-route
-   (cl-loop for provider in (niwa-tools--expand-catalog tools engine visible)
-            for tool = (niwa-tool-for-gptel provider)
-            if (not (and tool (niwa-tool-inspection-only-p tool))) collect provider
-            else when (and engine (funcall visible (niwa-tool-name tool)))
-            do (cl-pushnew provider (plist-get (niwa-engine-info engine) :niwa-inspections)))
-   engine visible))
+  "Project ENGINE's native TOOLS to callable providers under VISIBLE."
+  (let* ((owner (if engine (niwa-tools--context-for engine) (niwa-tools--buffer-context)))
+         (eval (and (funcall visible "Eval") (cl-find (niwa-tool-get "Eval") tools :key #'niwa-tool-for-gptel)))
+         (providers (if (or eval (not (member '(:inspect tools) (niwa-tools--inspection-specs owner))))
+                        tools (niwa-tools--expand-catalog tools engine owner)))
+         (read-tool (niwa-tool-get "Read")))
+    (when (and engine owner read-tool (not (cl-find read-tool tools :key #'niwa-tool-for-gptel))
+               (not (plist-member (niwa-engine-info engine) :niwa-limited-read)))
+      ;; Later samples may lose authority but cannot originate a grant.
+      (setf (plist-get (niwa-engine-info engine) :niwa-limited-read) nil)
+      (let* ((promoted (cl-find read-tool providers :key #'niwa-tool-for-gptel))
+             (ordinary (and eval (member "Read" (niwa-tools--eval-roster owner :engine engine :include-hidden t))))
+             (routes (niwa-tools--inspection-routes owner engine eval))
+             (native (cl-loop for (family . route) in routes when (eq route 'native) collect family))
+             (bridge (cl-loop for (family . route) in routes when (eq route 'eval) collect family))
+             (addresses (lambda (family) (alist-get family niwa-tools--inspection-addresses)))
+             offers)
+        (when (and bridge (not ordinary))
+          (let ((offer (gptel--copy-tool eval)))
+            (setf (gptel-tool-description offer)
+                  (concat (gptel-tool-description eval)
+                          " Use (niwa-call-tool \"Read\" :file_path ADDRESS) only for "
+                          (mapconcat addresses bridge ", ") "."))
+            (push offer offers)
+            (setq providers (cl-subst offer eval providers))))
+        (when native
+          (let ((offer (gptel--copy-tool (niwa-tool-gptel-tool read-tool))))
+            (setf (gptel-tool-args offer)
+                  (list (plist-put (copy-sequence (car (gptel-tool-args offer)))
+                                   :description "Exact inspection address."))
+                  (gptel-tool-description offer)
+                  (concat "Read only " (mapconcat addresses native ", ") "."))
+            (push offer offers)
+            (unless promoted (push offer providers))))
+        (when routes
+          (setf (plist-get (niwa-engine-info engine) :niwa-limited-read)
+                (list :owner owner :session (if (niwa-session-p owner) owner
+                                              (niwa-agent-invocation-parent-session owner))
+                      :providers offers :native native :bridge bridge
+                      :promoted promoted :ordinary-bridge ordinary)))))
+    ;; A promoted Read can narrow to independent inspections between samples.
+    (if-let* ((limit (niwa-tools-limited-read engine)) (promoted (plist-get limit :promoted)))
+        (cl-subst (car (plist-get limit :providers)) promoted providers)
+      providers)))
 
-(defun niwa-tools--expand-catalog (tools engine visible)
-  "Keep specialist tools usable when ENGINE cannot offer Eval.
-TOOLS is the native roster and VISIBLE is its live visibility predicate.
-This does not expose arbitrary Lisp to Plan or to a role without Eval."
-  (if (or (not (cl-find "ToolSearch" tools :key #'gptel-tool-name :test #'equal))
-          (and (funcall visible "Eval")
-               (cl-find "Eval" tools :key #'gptel-tool-name :test #'equal)))
-      tools
-    (let* ((owner (or (niwa-tools--context-for engine) (niwa-tools--buffer-context)))
-           (restriction (niwa-tools--dispatch-restriction owner engine)))
+(defun niwa-tools--expand-catalog (tools engine owner)
+  "Promote OWNER's specialists into native TOOLS for ENGINE without Eval."
+  (let ((restriction (niwa-tools--dispatch-restriction owner engine)))
       (append tools
               (cl-loop for (path . _) in (and owner (niwa-tools--ctx-tool-catalog owner))
                        for tool = (niwa-tool-get (cadr path) (car path))
@@ -426,7 +432,7 @@ This does not expose arbitrary Lisp to Plan or to a role without Eval."
                             (cl-pushnew (cons (gptel-tool-name native) name)
                                         (plist-get (niwa-engine-info engine) :niwa-promoted-tools)
                                         :test #'equal))
-                       and collect native)))))
+                       and collect native))))
 
 ;;
 ;;; Engine tracking for pipeline context dispatch
@@ -435,9 +441,8 @@ This does not expose arbitrary Lisp to Plan or to a role without Eval."
   "Dynamically bound to the current tool call's engine owner.
 
 Set by native gptel dispatch or the external tool pipeline so
-tool handlers and ToolSearch can determine
-which context (session vs agent invocation) owns the current tool
-call.  Nil outside tool dispatch.")
+tool handlers can determine which context (session vs agent invocation)
+owns the current tool call.  Nil outside tool dispatch.")
 
 (defun niwa-tools-route-hint (owner engine)
   "Return a recovery hint only if OWNER can reach Read on ENGINE."
@@ -453,7 +458,7 @@ call.  Nil outside tool dispatch.")
 
 (defun niwa-tools--synthetic-unknown-tool (name)
   "Return an unregistered display-only gptel tool for unknown NAME."
-  (gptel-make-tool
+  (gptel--make-tool
    :name name
    :function (lambda (&rest _) "")
    :description (format "Synthetic placeholder for unknown tool %s" name)
@@ -583,17 +588,14 @@ tests or tool dispatch paths already inside an agent buffer)."
   (if request (niwa-request-bridge-tools request) :unrestricted))
 
 (cl-defun niwa-tools--eval-roster
-    (owner &key include-hidden engine inspection
+    (owner &key include-hidden engine
            (restriction (if engine (niwa-tools--dispatch-restriction owner engine)
                           :unrestricted)))
   "Return OWNER's callable names for ENGINE under RESTRICTION.
 INCLUDE-HIDDEN retains tools hidden by transient turn visibility, for role
-inheritance.  INSPECTION includes declarations without a handler, for
-resource access only.  Membership and skill restrictions still apply."
+inheritance.  Membership and skill restrictions still apply."
   (let ((available (delete-dups
                     (append (niwa-tools--active-tool-names owner engine)
-                            (and inspection engine
-                                 (mapcar #'gptel-tool-name (plist-get (niwa-engine-info engine) :niwa-inspections)))
                             (niwa-tools--catalog-tool-names owner))))
         (limit (niwa-tools-limited-read engine))
         (visible (if engine (niwa-tools-visibility engine)
@@ -602,34 +604,24 @@ resource access only.  Membership and skill restrictions still apply."
     (when (and limit (not (niwa-tools--ordinary-bridge-p limit restriction)))
       ;; The synthetic native Read cannot keep a withdrawn bridge grant alive.
       (setq available (remove "Read" available))
-      (when (and (not inspection) (not include-hidden) (plist-get limit :bridge)
-                 (or (eq restriction :unrestricted) (member "ListExecutions" restriction))
-                 (niwa-tools-inspection-allowed-p owner engine "ListExecutions"))
+      (when (and (not include-hidden)
+                 (cl-some (lambda (family) (eq 'eval (niwa-tools-inspection-allowed-p owner engine family)))
+                          (plist-get limit :bridge)))
         (push "Read" available)
         (unless (eq restriction :unrestricted) (push "Read" restriction))))
     (seq-filter (lambda (name)
-                  (and (not (member name '("Eval" "ToolSearch" "Skill")))
-                       (or inspection (not (niwa-tool-inspection-only-p (niwa-tool-for-call name))))
-                       (or include-hidden (and visible (funcall visible name)))
+                  (and (or include-hidden (and visible (funcall visible name)))
                        (or (eq restriction :unrestricted)
                            (member name restriction))))
                 available)))
 
-(defun niwa-tools-inspection-allowed-p (owner engine name)
-  "Check OWNER's native or live Eval inspection route for NAME on ENGINE.
-Visibility rechecks promotions, not independent grants, against bridge
-restrictions.  Do not probe unrelated tools: that can start coordination."
+(defun niwa-tools-inspection-allowed-p (owner engine family)
+  "Check OWNER's live route to FAMILY on ENGINE."
   (when (eq owner (if engine (niwa-tools--context-for engine) (niwa-tools--buffer-context)))
-    (let ((visible (niwa-tools-visibility engine))
-          (native (delq nil (mapcar #'niwa-tool-for-gptel
-                                    (append (niwa-tools--native-tools owner engine)
-                                            (and engine (plist-get (niwa-engine-info engine) :niwa-inspections)))))))
-      (and (funcall visible name)
-           (or (memq (niwa-tool-for-call name) native)
-               (and (memq (niwa-tool-for-call "Eval") native) (funcall visible "Eval")
-                    (member name (niwa-tools--eval-roster
-                                  owner :engine engine :inspection t :include-hidden t
-                                  :restriction (niwa-tools--dispatch-restriction owner engine)))))))))
+    (let ((eval (and (cl-find (niwa-tool-get "Eval") (niwa-tools--native-tools owner engine)
+                              :key #'niwa-tool-for-gptel)
+                     (funcall (niwa-tools-visibility engine) "Eval"))))
+      (alist-get family (niwa-tools--inspection-routes owner engine eval)))))
 
 (defun niwa-tools--arg-type-name (type)
   "Return the compact model-facing name for argument TYPE."
@@ -685,16 +677,14 @@ restrictions.  Do not probe unrelated tools: that can start coordination."
              (and (eq owner (niwa-tools--buffer-context))
                   niwa--current-request)))))))
 
-(defun niwa-tools--search-catalog (ctx query)
-  "Search CTX's catalog using case-insensitive OR terms from QUERY.
+(defun niwa-tools--search-catalog (catalog query)
+  "Search CATALOG using case-insensitive OR terms from QUERY.
 An exact name or category/name selects only those identities for that
 term.  Otherwise match substrings in names, summaries and groups.
 Return each (TOOL-PATH . SHORT-DESCRIPTION) once, exact identities first,
 with catalog order preserved within each group."
-  (let* ((catalog (niwa-tools--ctx-tool-catalog ctx))
-         (terms (mapcar #'downcase (split-string query nil t)))
-         (selected nil)
-         (exact-identities nil))
+  (let ((terms (mapcar #'downcase (split-string query nil t)))
+        selected exact-identities)
     (dolist (term terms)
       (let ((exact
              (cl-remove-if-not
@@ -815,66 +805,43 @@ Prefer the actual offered native schema to the live Eval route."
                                                      (niwa-preset-resource-contract name context))))
                              entry)))))))
 
-(defun niwa-tools--tool-search-report (matches catalog)
-  "Return complete contracts or a bounded summary catalog for MATCHES.
-On a miss, suggest search terms from the effective callable CATALOG."
-  (cond
-   ((null matches)
-    (if (null catalog)
-        "No matching tools found."
-      (let (terms)
-        (dolist (entry catalog)
-          (let* ((path (car entry))
-                 (tool (niwa-tool-get (cadr path) (car path))))
-            (cl-pushnew (car path) terms :test #'equal)
-            (dolist (group (niwa-tool-groups tool))
-              (cl-pushnew (symbol-name group) terms :test #'equal))))
-        (setq terms (sort terms #'string<))
-        (format "No matching tools found. Try a capability keyword or one of these categories/groups%s: %s."
-                (if (> (length terms) 20)
-                    (format " (first 20 of %d)" (length terms)) "")
-                (mapconcat #'identity (seq-take terms 20) ", ")))))
-   ((<= (length matches) 3)
-    (concat (mapconcat (lambda (entry)
-                         (niwa-tools--eval-contract (niwa-tool-get (cadar entry) (caar entry))))
-                       matches "\n\n---\n\n")
-            "\n\nFill the expression template with actual values and pass it as Eval(expression) in live mode."))
-   (t
-    (format "Found %d tools%s:\n%s\n\nCall a listed shape from live Eval; bracketed arguments are optional. Search one or two exact names for their full contracts."
-            (length matches) (if (> (length matches) 20) "; showing the first 20" "")
-            (mapconcat
-             (lambda (entry)
-               (niwa-tools--tool-declaration
-                (niwa-tool-call-name
-                 (niwa-tool-get (cadr (car entry)) (car (car entry))))))
-             (seq-take matches 20) "\n")))))
-
-(cl-defun niwa-tools--tool-search (callback query owner engine restriction
-                                            &optional include-hidden)
-  "Deliver OWNER's contracts matching QUERY through CALLBACK.
-ENGINE, RESTRICTION and INCLUDE-HIDDEN select the discovery roster."
-  (niwa-tools--validate-params callback niwa-tools--tool-search
-                                  (query (stringp . "string")))
-  (let* ((roster (niwa-tools--eval-roster owner :engine engine :restriction restriction
-                                       :include-hidden include-hidden))
-         (catalog
-          (seq-filter
-           (lambda (entry)
-             (when-let* ((tool (niwa-tool-get (cadr (car entry)) (car (car entry)))))
-               (member (niwa-tool-call-name tool) roster)))
-           (and owner (niwa-tools--ctx-tool-catalog owner))))
-         (matches
-          (seq-filter (lambda (entry) (member entry catalog))
-                      (and owner (niwa-tools--search-catalog owner query)))))
-    (funcall callback
-             (with-current-buffer (or (niwa-tools--owner-buffer owner) (current-buffer))
-               (niwa-tools--tool-search-report matches catalog)))))
+(defun niwa-tools-catalog-contracts (session query)
+  "Return SESSION catalog contracts matching QUERY for the tools cockpit.
+Inspect session membership, not the current turn's callable roster."
+  (with-current-buffer (or (niwa-tools--owner-buffer session) (current-buffer))
+    (let* ((catalog (cl-loop for entry in (niwa-session-tool-catalog session)
+                             for tool = (niwa-tool-get (cadar entry) (caar entry))
+                             when (and tool (niwa-tool-callable-p tool)) collect entry))
+           (matches (niwa-tools--search-catalog catalog query))
+           (count (length matches)))
+      (cond
+       ((null catalog) "No matching tools found.")
+       ((null matches)
+        (let (terms)
+          (dolist (entry catalog)
+            (cl-pushnew (caar entry) terms :test #'equal)
+            (dolist (group (niwa-tool-groups (niwa-tool-get (cadar entry) (caar entry))))
+              (cl-pushnew (symbol-name group) terms :test #'equal)))
+          (format "No matching tools found. Try these categories or groups%s: %s."
+                  (if (> (length terms) 20) (format " (first 20 of %d)" (length terms)) "")
+                  (string-join (seq-take (sort terms #'string<) 20) ", "))))
+       ((<= count 3)
+        (mapconcat (lambda (entry)
+                     (niwa-tools--eval-contract (niwa-tool-get (cadar entry) (caar entry))))
+                   matches "\n\n---\n\n"))
+       (t
+        (format "Found %d tools%s:\n%s\n\nSearch one or two exact names for their full contracts."
+                count (if (> count 20) "; showing the first 20" "")
+                (mapconcat (lambda (entry)
+                             (niwa-tools--tool-declaration
+                              (niwa-tool-call-name (niwa-tool-get (cadar entry) (caar entry)))))
+                           (seq-take matches 20) "\n")))))))
 
 (defcustom niwa-tools-listing-budget 0.02
   "Fraction of the context window allotted to the specialist tool listing.
 The listing names each callable specialist.  This fraction of the active
 model's context window, converted to characters at four characters per
-token, caps it; tools beyond the cap stay reachable through ToolSearch."
+token, caps it without changing access to tools beyond the cap."
   :type 'float
   :group 'niwa)
 

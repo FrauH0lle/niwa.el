@@ -4,8 +4,8 @@ A Goal is a durable objective whose active session automatically starts another
 ordinary root turn whenever the session becomes idle: when a root turn settles,
 and when the last interaction or queued follow-up holding an idle session
 clears. The model can create a Goal through `CreateGoal` on an explicit user or
-trusted instruction request and inspect any current status through `GetGoal`.
-Authorized roots can also inspect `sessions://SID/goal` without taking control.
+trusted instruction request. Authorized roots inspect `sessions://current/goal`
+or another visible session's `sessions://SID/goal` without taking control.
 The owning root declares only
 `complete` or genuinely `blocked` through `UpdateGoal`;
 user/system controls handle pause and budget limits, while runtime failures

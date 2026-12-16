@@ -1,7 +1,7 @@
-;;; test-niwa-tool-usage.el --- SubscriptionUsage tool tests -*- lexical-binding: t -*-
+;;; test-niwa-tool-usage.el --- Subscription quota reads -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; Call SubscriptionUsage through its registered tool function.  Transports are
+;; Read niwa://quotas/ through the registered tool pipeline.  Transports are
 ;; replaced at the HTTP and ACP boundaries; the provider's parsers stay real.
 
 ;;; Code:
@@ -72,29 +72,39 @@ With DEFERRED, transports answer from a timer that their canceller cancels."
                               (funcall callback (car answer) (cdr answer))))))))
       (funcall fn))))
 
-(defun niwa-tool-usage-test--call (backends current &optional deferred)
-  "Call SubscriptionUsage with BACKENDS known and CURRENT selected.
-With DEFERRED, transports answer from a timer.  Return (IMMEDIATE . RESULT)."
-  (let ((tool (niwa-tool-gptel-tool (niwa-tool-ensure "SubscriptionUsage")))
-        (gptel--known-backends (mapcar (lambda (b) (cons (gptel-backend-name b) b)) backends))
-        result immediate)
+(defun niwa-tool-usage-test--call (backends current &optional delivery)
+  "Read quotas with BACKENDS known and CURRENT selected.
+DELIVERY may be `deferred' for timer replies or `cancel' to cancel them."
+  (let ((gptel--known-backends (mapcar (lambda (b) (cons (gptel-backend-name b) b)) backends))
+        outcomes)
     (niwa-tool-usage-test--with-transports
-     deferred
+     delivery
      (lambda ()
-       (with-temp-buffer
+       (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session)
+         (setf (niwa-session-tool-inspections niwa--session) '((:inspect quotas)))
          (setq-local gptel-backend current gptel-model 'test-model)
-         (funcall (gptel-tool-function tool) (lambda (value) (setq result value)))
-         (setq immediate result)
-         (when deferred
-           (niwa-test--await 5 "SubscriptionUsage did not answer" result)))))
-    (cons immediate result)))
+         (let ((cancel (niwa-pipeline-run-tool-outcome
+                        (niwa-tool-ensure "Read") (lambda (value) (push value outcomes))
+                        '(:file_path "niwa://quotas/"))))
+           (when delivery (should-not outcomes))
+           (when (eq delivery 'cancel)
+             (funcall cancel)
+             (accept-process-output nil 0.05))
+           (niwa-test--await 5 "Quota Read did not answer" outcomes)))))
+    (should (length= outcomes 1))
+    (if (eq delivery 'cancel)
+        (should (eq 'cancelled (plist-get (car outcomes) :reason)))
+      (should (eq 'success (plist-get (car outcomes) :status)))
+      (plist-get (car outcomes) :result))))
 
 (defun niwa-tool-usage-test--entries (text)
-  "Parse SubscriptionUsage TEXT into alists, with null and false as nil."
-  (json-parse-string text :object-type 'alist :array-type 'list
-                     :null-object nil :false-object nil))
+  "Parse backend records from quota TEXT, with null and false as nil."
+  (cl-loop for line in (split-string text "\n")
+           when (string-match "{.*}" line)
+           collect (json-parse-string (match-string 0 line) :object-type 'alist :array-type 'list
+                                      :null-object nil :false-object nil)))
 
-(niwa-deftest niwa-tool-usage--handle
+(niwa-deftest niwa-tool-usage-read
     (:vars ((codex (gptel--make-openai-oauth :name "Codex OAuth"))
             (claude (niwa-claude-code--make-backend :name "Claude Code"))
             (niwa-tool-usage-test--codex-body nil)
@@ -104,9 +114,8 @@ With DEFERRED, transports answer from a timer.  Return (IMMEDIATE . RESULT)."
   (test)
   :doc "current and other subscription backends yield plain quota windows"
   (let* ((other (gptel--make-openai :name "API key"))
-         (call (niwa-tool-usage-test--call (list other codex claude) claude t))
-         (entries (niwa-tool-usage-test--entries (cdr call))))
-    (should-not (car call))
+         (text (niwa-tool-usage-test--call (list other codex claude) claude 'deferred))
+         (entries (niwa-tool-usage-test--entries text)))
     (should (equal '("Claude Code" "Codex OAuth")
                    (mapcar (lambda (entry) (alist-get 'backend entry)) entries)))
     (should (equal '(t nil) (mapcar (lambda (entry) (alist-get 'current entry)) entries)))
@@ -121,26 +130,14 @@ With DEFERRED, transports answer from a timer.  Return (IMMEDIATE . RESULT)."
                    (alist-get 'readings (cadr entries))))
     (should-not niwa-tool-usage-test--cancelled))
   :doc "the pipeline result is multibyte text, so non-ASCII quota names are valid JSON text"
-  (let* ((gptel--known-backends (list (cons "Claude Code" claude)))
-         context)
-    (niwa-tool-usage-test--with-transports
-     t
-     (lambda ()
-       (with-temp-buffer
-         (setq-local gptel-backend claude gptel-model 'test-model)
-         (niwa-pipeline--step-handler
-          (list :tool (niwa-tool-ensure "SubscriptionUsage") :args nil
-                :cancel-cell (list #'ignore))
-          (lambda (ctx) (setq context ctx))
-          #'ignore)
-         (niwa-test--await 5 "SubscriptionUsage did not answer" context))))
-    (let ((text (plist-get context :result)))
-      (should (multibyte-string-p text))
-      (should (string-match-p "Weekly · all models" text))))
+  (let ((text (niwa-tool-usage-test--call (list claude) claude 'deferred)))
+    (should (multibyte-string-p text))
+    (should (string-match-p "Weekly · all models" text)))
   :doc "readings carry only allowlisted fields and no account, plan, session or credential"
-  (let ((text (cdr (niwa-tool-usage-test--call (list codex claude) codex))))
-    (should-not (string-match-p "SECRET\\|plus\\|max\\|Cost\\|session\\|credit\\|account\\|Bearer" text))
-    (let ((entries (json-parse-string text :object-type 'alist :array-type 'list)))
+  (let ((text (niwa-tool-usage-test--call (list codex claude) codex)))
+    (should-not (string-match-p "SECRET\\|plus\\|max\\|Cost\\|session\\|credit\\|account\\|Bearer"
+                                (string-replace "account-wide" "" text)))
+    (let ((entries (niwa-tool-usage-test--entries text)))
       (should (= 2 (length entries)))
       (dolist (entry entries)
         (should (equal '(backend current readings) (mapcar #'car entry)))
@@ -152,7 +149,7 @@ With DEFERRED, transports answer from a timer.  Return (IMMEDIATE . RESULT)."
          (niwa-tool-usage-test--claude-response
           (cons "## Usage\n\n> Claude pro subscription usage\n\n---\n\n### This session\nzero" nil))
          (entries (niwa-tool-usage-test--entries
-                   (cdr (niwa-tool-usage-test--call (list codex claude) codex)))))
+                   (niwa-tool-usage-test--call (list codex claude) codex))))
     (should (equal '(((backend . "Codex OAuth") (current . t) (readings))
                      ((backend . "Claude Code") (current) (readings)))
                    entries)))
@@ -160,7 +157,7 @@ With DEFERRED, transports answer from a timer.  Return (IMMEDIATE . RESULT)."
   (let* ((niwa-tool-usage-test--claude-response
           (cons nil '(:error "Claude usage response timed out")))
          (niwa-tool-usage-test--auth-error "Bearer SECRET-TOKEN expired")
-         (text (cdr (niwa-tool-usage-test--call (list codex claude) codex))))
+         (text (niwa-tool-usage-test--call (list codex claude) codex)))
     (let ((entries (niwa-tool-usage-test--entries text)))
       (should (string-match-p "gptel-openai-oauth-login" (alist-get 'error (car entries))))
       (should (equal "Claude usage response timed out" (alist-get 'error (cadr entries))))
@@ -170,42 +167,17 @@ With DEFERRED, transports answer from a timer.  Return (IMMEDIATE . RESULT)."
   :doc "unrecognized Claude output is an error, not readings"
   (let* ((niwa-tool-usage-test--claude-response (cons "You have plenty of quota" nil))
          (entry (car (niwa-tool-usage-test--entries
-                      (cdr (niwa-tool-usage-test--call (list claude) claude))))))
+                      (niwa-tool-usage-test--call (list claude) claude)))))
     (should (string-match-p "Unrecognized Claude usage output" (alist-get 'error entry)))
     (should-not (assq 'readings entry)))
   :doc "without subscription backends the tool says so"
   (let ((other (gptel--make-openai :name "API key")))
     (should (string-match-p "No Codex OAuth or Claude Code backend"
-                            (cdr (niwa-tool-usage-test--call (list other) other))))))
-
-(niwa-deftest niwa-tool-usage--handle/cancel
-    (:vars ((niwa-tool-usage-test--cancelled nil)))
-  ,test
-  (test)
+                            (niwa-tool-usage-test--call (list other) other))))
   :doc "pipeline cancellation cancels every pending retrieval and suppresses delivery"
-  (let* ((codex (gptel--make-openai-oauth :name "Codex OAuth"))
-         (claude (niwa-claude-code--make-backend :name "Claude Code"))
-         (gptel--known-backends (list (cons "Codex OAuth" codex) (cons "Claude Code" claude)))
-         (pipeline-cancelled nil)
-         (cell (list (lambda () (setq pipeline-cancelled t))))
-         delivered)
-    (niwa-tool-usage-test--with-transports
-     t
-     (lambda ()
-       (with-temp-buffer
-         (setq-local gptel-backend claude gptel-model 'test-model)
-         (niwa-pipeline--step-handler
-          (list :tool (niwa-tool-ensure "SubscriptionUsage") :args nil :cancel-cell cell)
-          (lambda (context) (setq delivered context))
-          #'ignore)
-         (should-not delivered)
-         (funcall (car cell))
-         (should pipeline-cancelled)
-         (should (equal '(claude codex)
-                        (sort (copy-sequence niwa-tool-usage-test--cancelled)
-                              (lambda (a b) (string< (symbol-name a) (symbol-name b))))))
-         (accept-process-output nil 0.05)
-         (should-not delivered))))))
+  (progn
+    (niwa-tool-usage-test--call (list codex claude) claude 'cancel)
+    (should (equal '(claude codex) (sort niwa-tool-usage-test--cancelled #'string<)))))
 
 (provide 'test-niwa-tool-usage)
 ;;; test-niwa-tool-usage.el ends here

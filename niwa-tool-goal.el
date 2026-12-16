@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Create, inspect, and complete session Goals through the ordinary tool
+;; Create and complete session Goals through the ordinary tool
 ;; pipeline.  Only the owning root request can control its Goal, and a
 ;; completion claim is accepted only after an independent verifier passes it,
 ;; or passes everything it could check (PARTIAL).  Repeated rejected claims
@@ -47,13 +47,13 @@
 ;; `niwa-turn'
 (declare-function niwa-turn-end-at-boundary "niwa-turn" (fsm reason))
 
-(defconst niwa-tool-goal-names '("CreateGoal" "GetGoal" "UpdateGoal")
+(defconst niwa-tool-goal-names '("CreateGoal" "UpdateGoal")
   "Goal tools whose visibility follows the owning root request.")
 
 (defun niwa-tool-goal-available-p (name fsm)
-  "Return whether Goal tool NAME is available to root request FSM.
+  "Return whether Goal tool NAME or inspection `goal' is available to FSM.
 Other tool names are unaffected.  Apply this to native and discovered tools."
-  (or (not (member name niwa-tool-goal-names))
+  (or (not (or (eq name 'goal) (member name niwa-tool-goal-names)))
       (when-let* (fsm
                   (info (niwa-engine-info fsm))
                   (session (niwa-tools--context-for fsm))
@@ -67,7 +67,7 @@ Other tool names are unaffected.  Apply this to native and discovered tools."
                            (or (niwa-request-ephemeral-p niwa--current-request)
                                (niwa-request-cancelled-p niwa--current-request))))
                  (pcase name
-                   ("GetGoal" t)
+                   ('goal t)
                    ("CreateGoal"
                     (not (niwa-goal-start-blocker session niwa--current-request)))
                    ("UpdateGoal"
@@ -87,11 +87,6 @@ Other tool names are unaffected.  Apply this to native and discovered tools."
                  (niwa-tool-goal-available-p name fsm))
       (error "%s is unavailable outside its owning root request or current Goal state" name))
     fsm))
-
-(defun niwa-tool-goal--handle-get (_args)
-  "Return the current Goal and known usage without changing its state."
-  (let ((fsm (niwa-tool-goal--request "GetGoal")))
-    (list :result (niwa-tool-goal-observation (niwa-session-goal niwa--session) (niwa-engine-info fsm) niwa--session))))
 
 (defun niwa-tool-goal-observation (goal info &optional local)
   "Return GOAL as JSON including unaccounted usage in request INFO.
@@ -148,7 +143,9 @@ Only the LOCAL session can use its plan references and host diagnostics."
   (let ((niwa-goal-token-budget
          (or (plist-get args :token_budget) niwa-goal-token-budget)))
     (niwa-goal-start (plist-get args :objective))
-    (niwa-tool-goal--handle-get nil)))
+    (let ((fsm (niwa-tool-goal--request 'goal)))
+      (list :result (niwa-tool-goal-observation
+                     (niwa-session-goal niwa--session) (niwa-engine-info fsm) niwa--session)))))
 
 (defun niwa-tool-goal-update
     (status summary &optional session captured-id)
@@ -297,7 +294,7 @@ own Goal turn before continuation.  The rejection that reaches
        'goal-review))))
 
 (defun niwa-tool-goal--register ()
-  "Register Goal creation, inspection, and completion tools."
+  "Register Goal creation and completion tools."
   (niwa-define-tool
    :name "CreateGoal"
    :description "Create a persistent goal only when explicitly requested."
@@ -305,14 +302,6 @@ own Goal turn before continuation.  The rejection that reaches
    :handler #'niwa-tool-goal--handle-create
    :args ((objective string :required "The full concrete objective to pursue.")
           (token_budget integer :optional "Positive token limit, only when explicitly requested."))
-   :read-only-p t
-   :groups (util))
-  (niwa-define-tool
-   :name "GetGoal"
-   :description "Inspect the current goal, status, budget, and known usage without resuming it."
-   :prompt-file "prompts/tools/getgoal.md"
-   :handler #'niwa-tool-goal--handle-get
-   :args nil
    :read-only-p t
    :groups (util))
   (niwa-define-tool

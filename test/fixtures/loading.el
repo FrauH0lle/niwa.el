@@ -353,7 +353,11 @@ temporary one."
                (dolist (tool (niwa-tool-all))
                  (should (functionp (niwa-tool-handler tool)))
                  (should (stringp (niwa-tool-prompt tool))))
-               (should (> (length (niwa-tool-all)) 35))
+               (should (= (length (niwa-tool-all)) 35))
+               (dolist (name '("ListSkills" "ToolSearch" "TaskList" "GetGoal" "ListAgents"
+                               "ListExecutions" "SubscriptionUsage" "InboxLookup" "EmacsManual"))
+                 (should-not (niwa-tool-get name))
+                 (should-error (gptel-get-tool (list "niwa" name))))
                (when after-focus-change-function (funcall after-focus-change-function))
                (set-face-attribute 'default nil :foreground (face-attribute 'default :foreground))
                (run-hook-with-args 'enable-theme-functions 'user)
@@ -395,7 +399,9 @@ temporary one."
              (niwa-install)
              ;; Persisted references recover the catalog before implementations.
              (niwa-tool-clear-registry)
-             (dolist (name '("Bash" "Eval" "Read" "Glob" "ApplyPatch" "WebFetch"))
+             (dolist (name '("Bash" "Eval" "Read" "Glob" "ApplyPatch" "WebFetch"
+                             "EmacsDescribe" "EmacsFind" "Imenu" "Treesitter"
+                             "XrefDefinitions" "XrefReferences"))
                (should (niwa-tool-ensure name)))
              (dolist (feature niwa-test-loading--deferred)
                (should-not (featurep feature)))
@@ -405,10 +411,10 @@ temporary one."
                (with-temp-buffer
                  (setq-local niwa--session session)
                  (funcall (gptel-tool-function
-                           (niwa-tool-gptel-tool (niwa-tool-ensure "ListExecutions")))
-                          (lambda (value) (setq result value))))
-               (should (stringp result))
-               (should-not (string-prefix-p "Error:" result)))
+                           (niwa-tool-gptel-tool (niwa-tool-ensure "Eval")))
+                          (lambda (value) (setq result value)) "(+ 20 22)")
+                 (niwa-test-loading--await (lambda () result)))
+               (should (equal "Result:\n42" (niwa-tool-render-data-strip result))))
              (should (featurep 'niwa-tool-exec))
              (let ((file (file-name-concat root "sample.txt")))
                (write-region "cold read evidence\n" nil file nil 'silent)

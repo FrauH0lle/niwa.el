@@ -10,9 +10,9 @@ and record them here.
 
 ## Reading the quota
 
-Read the quota with the `SubscriptionUsage` tool: plain readings for both
-subscriptions. If it fails, the running Emacs predates a fix; restarting it is
-the user's call, so ask before improvising an `Eval`.
+Read `niwa://quotas/` for fresh readings from all authorized backends.
+Check the target subscription's result separately. A failed or missing
+reading is unknown, not spare capacity. Ask before changing the setup.
 
 Record each reading in the ledger as time, weekly %, window % and both reset
 times. Read after each worker result, on each 10-minute reminder, and at least
@@ -69,6 +69,7 @@ Write the schedule into the ledger before the first dispatch:
   checkpoint and write a handoff, then continue that work with partner-model agents
   briefed from the handoff. Security reviews and second opinions stay on
   Claude: schedule them in a window that still has room.
-- Keep the coordinator cheap: answer routine progress mail in one line, list
-  agents with a `path_prefix`, and report to the user only state changes
+- Keep the coordinator cheap: answer routine progress mail in one line, use
+  Grep on `sessions://current/agents/` for the worker's subtree, and report
+  to the user only state changes
   (verdicts, merges, decisions, blockers).

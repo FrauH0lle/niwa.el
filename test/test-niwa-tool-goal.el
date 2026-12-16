@@ -51,7 +51,6 @@ and `verify-callback' delivers the verifier outcome."
              (niwa-tool-goal--register)
              (setf (niwa-session-tool-catalog session)
                    '((("niwa" "CreateGoal") . "Create goal")
-                     (("niwa" "GetGoal") . "Inspect goal")
                      (("niwa" "UpdateGoal") . "Complete goal")))
              (cl-letf (((symbol-function 'niwa-goal-schedule-continuation)
                         (lambda (&rest args) (push args scheduled)))
@@ -83,6 +82,7 @@ and `verify-callback' delivers the verifier outcome."
                                    (plist-get outcome :result) :object-type 'plist)
                                   :goal)))
         (should (equal "Fix integration tests" (niwa-goal-objective goal)))
+        (should (string-search "sessions://current/goal" (niwa-goal-active-context session)))
         (should (= 100 (niwa-goal-token-budget goal)))
         (should (= 25 (plist-get reported :tokens_used)))
         (should (equal (niwa-goal-id goal)
@@ -164,13 +164,28 @@ and `verify-callback' delivers the verifier outcome."
                                              :goal)
                                   :objective)))))))
 
-(niwa-deftest niwa-tool-goal--handle-get ()
+(defun niwa-tool-goal-test--read ()
+  "Read the current session's Goal through the tool pipeline."
+  (setf (niwa-session-root-buffer niwa--session) (current-buffer)
+        (niwa-session-tool-inspections niwa--session) '((:inspect goal)))
+  (let (outcome)
+    (niwa-pipeline-run-tool-outcome
+     (niwa-tool-ensure "Read") (lambda (value) (setq outcome value))
+     '(:file_path "sessions://current/goal"))
+    (niwa-test--await 5 "Goal read did not settle" outcome)
+    (ert-info ((format "%S" outcome))
+      (should (eq 'success (plist-get outcome :status)))
+      (let ((text (plist-get outcome :result)))
+        (should (string-match "{.*}" text))
+        (plist-get (json-parse-string (match-string 0 text) :object-type 'plist :null-object nil)
+                   :goal)))))
+
+(niwa-deftest niwa-tool-goal-observation ()
   ,test
   (test)
   :doc "returns no Goal and inspects every status without mutation or dispatch"
   (niwa-tool-goal-test--with-request
-    (should (equal "{\"goal\":null}"
-                   (plist-get (niwa-tool-goal--handle-get nil) :result)))
+    (should-not (niwa-tool-goal-test--read))
     (dolist (status '(active paused blocked budget-limited complete))
       (let ((goal (niwa-goal--create
                    :id "g" :objective "Ship" :status status :reason "Reason"
@@ -178,11 +193,7 @@ and `verify-callback' delivers the verifier outcome."
                    :turns-run 2 :plan-reference "local/plans/accepted-1.md")))
         (setf (niwa-session-goal session) goal)
         (let* ((before (copy-sequence goal))
-               (value (plist-get
-                       (json-parse-string
-                        (plist-get (niwa-tool-goal--handle-get nil) :result)
-                        :object-type 'plist)
-                       :goal)))
+               (value (niwa-tool-goal-test--read)))
           (should (equal (symbol-name status) (plist-get value :status)))
           (should (= 70 (plist-get value :tokens_used)))
           (should (= 30 (plist-get value :remaining_tokens)))
@@ -192,9 +203,7 @@ and `verify-callback' delivers the verifier outcome."
     (let ((goal (niwa-session-goal session)))
       (setf (niwa-goal-status goal) 'paused
             (niwa-goal-plan-reference goal) "invalid-plan.md")
-      (let ((value (plist-get (json-parse-string
-                               (plist-get (niwa-tool-goal--handle-get nil) :result)
-                               :object-type 'plist) :goal)))
+      (let ((value (niwa-tool-goal-test--read)))
         (should (equal "paused" (plist-get value :status)))
         (should (stringp (plist-get value :plan_reference_error)))
         (should (eq 'paused (niwa-goal-status goal)))))
@@ -207,9 +216,7 @@ and `verify-callback' delivers the verifier outcome."
                                :reason "Usage unavailable" :token-budget 100
                                :tokens-used 12 :tokens-incomplete-p t
                                :time-used-seconds 0 :turns-run 1))
-    (let ((value (plist-get (json-parse-string
-                             (plist-get (niwa-tool-goal--handle-get nil) :result)
-                             :object-type 'plist :null-object nil) :goal)))
+    (let ((value (niwa-tool-goal-test--read)))
       (should-not (plist-get value :tokens_used))
       (should-not (plist-get value :remaining_tokens))
       (should (= 12 (plist-get value :known_tokens_used)))))
@@ -219,18 +226,14 @@ and `verify-callback' delivers the verifier outcome."
     (niwa-tool-goal--handle-create '(:objective "Ship" :token_budget 100))
     (dolist (settle '(nil t))
       (when settle (niwa-goal-settle-turn fsm))
-      (let ((value (plist-get (json-parse-string
-                               (plist-get (niwa-tool-goal--handle-get nil) :result)
-                               :object-type 'plist) :goal)))
+      (let ((value (niwa-tool-goal-test--read)))
         (should (= 25 (plist-get value :tokens_used)))
         ;; Complete usage leaves no separate lower bound to report.
         (should-not (plist-get value :known_tokens_used))
         (should (= 75 (plist-get value :remaining_tokens)))))
     (setf (niwa-goal-id (niwa-session-goal session)) "different")
     (plist-put (gptel-fsm-info fsm) :tokens-full '(:input 999))
-    (let ((value (plist-get (json-parse-string
-                             (plist-get (niwa-tool-goal--handle-get nil) :result)
-                             :object-type 'plist) :goal)))
+    (let ((value (niwa-tool-goal-test--read)))
       (should (= 25 (plist-get value :tokens_used))))))
 
 (niwa-deftest niwa-tool-goal--handle-update ()
@@ -479,9 +482,10 @@ and `verify-callback' delivers the verifier outcome."
   (test)
   :doc "filters native and catalog Goal tools for root, Plan, and agent contexts"
   (niwa-tool-goal-test--with-request
-    (should (equal '("CreateGoal" "GetGoal") (niwa-tools--eval-roster session :engine fsm)))
+    (should (equal '("CreateGoal") (niwa-tools--eval-roster session :engine fsm)))
     (setf (niwa-session-plan-mode session) t)
-    (should (equal '("GetGoal") (niwa-tools--eval-roster session :engine fsm)))
+    (should-not (niwa-tools--eval-roster session :engine fsm))
+    (should (niwa-tool-goal-available-p 'goal fsm))
     (should-error (niwa-tool-goal--handle-create '(:objective "Forbidden")))
     (setf (niwa-session-plan-mode session) nil)
     (dolist (kind '(ephemeral cancelled))
@@ -490,22 +494,22 @@ and `verify-callback' delivers the verifier outcome."
       (should-not (niwa-tool-goal-available-p "CreateGoal" fsm)))
     (setq-local niwa--agent-invocation (niwa-agent-invocation--create
                                            :parent-session session))
-    (dolist (name '("CreateGoal" "GetGoal" "UpdateGoal"))
+    (dolist (name '("CreateGoal" "UpdateGoal" goal))
       (should-not (niwa-tool-goal-available-p name fsm)))
-    (should-error (niwa-tool-goal--handle-get nil))
+    (should-error (niwa-tool-goal--request 'goal))
     (setq-local niwa--agent-invocation nil)
     (plist-put (gptel-fsm-info fsm) :context '(:niwa-context-summary t))
-    (should-not (niwa-tool-goal-available-p "GetGoal" fsm))
+    (should-not (niwa-tool-goal-available-p 'goal fsm))
     (should (niwa-tool-goal-available-p "Read" fsm)))
 
   :doc "an unrelated root dispatch does not lend visibility or tools to other owners"
   (niwa-tool-goal-test--with-request
-    (should (member "GetGoal" (niwa-tools--eval-roster session :engine fsm)))
+    (should (member "CreateGoal" (niwa-tools--eval-roster session :engine fsm)))
     (niwa-tool-fs--register)
     (niwa-tool-patch-register)
     (with-temp-buffer
       (let ((parent (niwa-session--create :root-buffer (current-buffer)
-                                          :tool-catalog '((("niwa" "GetGoal") . "goal")
+                                          :tool-catalog '((("niwa" "CreateGoal") . "goal")
                                                           (("niwa" "Glob") . "files")))))
         (setq-local niwa--session parent
                     gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-get "Read"))))
@@ -518,10 +522,10 @@ and `verify-callback' delivers the verifier outcome."
             (with-current-buffer (plist-get (gptel-fsm-info fsm) :buffer)
               (should (equal '("ApplyPatch" "Grep") (niwa-tools--eval-roster child)))
               (should (equal '("Read" "Glob") (niwa-tools--eval-roster parent)))
-              (should (equal '("Read" "GetGoal" "Glob")
+              (should (equal '("Read" "CreateGoal" "Glob")
                              (niwa-tools--eval-roster parent :include-hidden t)))
-              (should (equal '("GetGoal") (niwa-tools--eval-roster
-                                           parent :include-hidden t :restriction '("GetGoal"))))))))))
+              (should (equal '("CreateGoal") (niwa-tools--eval-roster
+                                           parent :include-hidden t :restriction '("CreateGoal"))))))))))
 
   :doc "refuses every unfinished Goal and either accepted Plan reservation"
   (niwa-tool-goal-test--with-request
@@ -536,19 +540,19 @@ and `verify-callback' delivers the verifier outcome."
   (niwa-tool-goal-test--with-request
     (plist-put (gptel-fsm-info fsm) :tools
                (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-get name)))
-                       '("CreateGoal" "GetGoal" "UpdateGoal")))
+                       '("CreateGoal" "UpdateGoal")))
     (niwa-tools--handle-plan-tool-filter fsm)
-    (should (equal '("CreateGoal" "GetGoal")
+    (should (equal '("CreateGoal")
                    (mapcar #'gptel-tool-name (plist-get (gptel-fsm-info fsm) :tools))))
     (niwa-tool-goal--handle-create '(:objective "Ship"))
     (niwa-tools--handle-plan-tool-filter fsm)
-    (should (equal '("GetGoal" "UpdateGoal")
+    (should (equal '("UpdateGoal")
                    (mapcar #'gptel-tool-name (plist-get (gptel-fsm-info fsm) :tools))))
     ;; Re-registered schema objects must not duplicate a stashed name.
     (plist-put (gptel-fsm-info fsm) :tools
                (mapcar #'gptel--copy-tool (plist-get (gptel-fsm-info fsm) :tools)))
     (niwa-tools--handle-plan-tool-filter fsm)
-    (should (equal '("GetGoal" "UpdateGoal")
+    (should (equal '("UpdateGoal")
                    (mapcar #'gptel-tool-name (plist-get (gptel-fsm-info fsm) :tools))))))
 
 (niwa-deftest niwa-tool-goal--request ()
@@ -556,7 +560,7 @@ and `verify-callback' delivers the verifier outcome."
   (test)
   :doc "rejects stale dispatch and mismatched ownership before mutation"
   (niwa-tool-goal-test--with-request
-    (should (eq fsm (niwa-tool-goal--request "GetGoal")))
+    (should (eq fsm (niwa-tool-goal--request "CreateGoal")))
     (setf (niwa-request-fsm niwa--current-request) (gptel-make-fsm))
     (should-error (niwa-tool-goal--handle-create '(:objective "Stale")))
     (should-not (niwa-session-goal session)))
@@ -568,11 +572,11 @@ and `verify-callback' delivers the verifier outcome."
                  (lambda (context next _fail)
                    (setq resume (apply-partially next context)))))
         (niwa-pipeline-run-tool-outcome
-         (niwa-tool-get "GetGoal") (lambda (value) (setq outcome value)) nil))
+         (niwa-tool-get "CreateGoal") (lambda (value) (setq outcome value)) '(:objective "Ship")))
       (should-not outcome)
       (let ((niwa-tools--current-engine nil)) (funcall resume))
       (should (eq 'success (plist-get outcome :status)))
-      (should (equal "{\"goal\":null}" (plist-get outcome :result))))))
+      (should (equal "Ship" (niwa-goal-objective (niwa-session-goal session)))))))
 
 (provide 'test-niwa-tool-goal)
 ;;; test-niwa-tool-goal.el ends here

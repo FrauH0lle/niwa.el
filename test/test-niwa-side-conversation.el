@@ -875,7 +875,7 @@
                   '("Read" "Glob" "Grep" "XrefReferences"
                     "XrefDefinitions" "Imenu" "Treesitter" "WebSearch"
                     "WebFetch" "ApplyPatch" "Bash"
-                    "WriteStdin" "ListExecutions" "StopExecution")
+                    "WriteStdin" "StopExecution")
                   (mapcar #'gptel-tool-name gptel-tools)))
                 (let ((fsm (gptel-make-fsm
                             :state 'WAIT
@@ -1028,6 +1028,22 @@
                      :state 'TOOL :info (list :buffer side-data)))
           (with-current-buffer side-data
             (niwa-side-conversation--handle-wait fsm)
+            (let* ((start (lambda (owner)
+                            (plist-get
+                             (plist-get (test-niwa-execution--start-managed
+                                         owner root '("sleep" "30") :owner "/root")
+                                        :facts)
+                             :execution-id)))
+                   (parent-id (funcall start session))
+                   (side-id (funcall start side-session))
+                   status)
+              (should (and parent-id side-id))
+              (niwa-pipeline-run-tool
+               (niwa-tool-ensure "Read") (lambda (value) (setq status value))
+               '(:file_path "sessions://current/executions/"))
+              (niwa-test--await 5 "Missing side status" status)
+              (should (string-search side-id status))
+              (should-not (string-search parent-id status)))
             (niwa-pipeline-run-tool
              (niwa-tool-ensure "Bash")
              (lambda (value) (setq result value))
@@ -1056,12 +1072,14 @@
           (should-not (buffer-live-p side-view))
           (should-not (buffer-live-p side-data))
           (should-not (niwa-execution-session-live-p side-session))
+          (should (niwa-execution-session-live-p session))
           (should (= 0
                      (hash-table-count
                       (niwa-execution--state-records
                        (niwa-session-execution-state side-session)))))
           (test-niwa-execution--wait
            (lambda () (test-niwa-execution--process-gone-p pid))))
+      (niwa-execution-teardown-session session)
       (when (buffer-live-p side-view)
         (kill-buffer side-view))
       (when side-session

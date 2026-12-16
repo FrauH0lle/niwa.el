@@ -2,18 +2,21 @@
 
 Status: accepted
 
-By default, `ListAgents` returns every retained agent in the current root session tree,
-including `/root`, sorted by canonical path and optionally filtered by path
-prefix. Each entry contains only `path`, `role`, and exact current activity
-status (`starting`, `running`, `waiting`, `permission-blocked`,
-`interaction-blocked`, or `idle`), plus `quiet_seconds` for a non-root agent
+Read `sessions://current/agents/` for the caller's live tree, including
+`/root`, sorted by canonical path. Glob matches paths; Grep searches activity
+rows. Each row gives the path, role, target-native working directory, any
+start delay and current activity (`starting`, `running`, `waiting`,
+`permission-blocked`,
+`interaction-blocked`, or `idle`), plus
+`quiet_seconds` for a non-root agent
 in an active turn: whole seconds since its last tool call or streamed model
-output, or since the turn started. It excludes opaque IDs, parent fields
+output, or since the turn started. Only the owning session gets links to
+retained results. The list excludes opaque IDs, parent fields
 already encoded by the path, transcript or final-response content, and
 last-turn outcomes already delivered through the mailbox. Listing reflects
 addressable identities rather than runtime residency.
 
-With `scope: "workspace"`, the addressable identities are root sessions,
+At `sessions://` the addressable identities are workspace root sessions,
 not retained agents. The roster exposes stable addresses, titles, host-local
 state (`idle`, `busy`, or `closed`) and available activity markers (checkpoint
 age, outcome, origin and last user time). Session addresses route mail
@@ -39,7 +42,8 @@ saved row; a closed row describes saved progress, not liveness elsewhere.
 Discovery never exercises the mail path's ability to wake a recipient.
 
 **December 2026: separate activity from results.** `sessions://SID/agents/`
-uses the `ListAgents` tree so path filters, delay and quiet time describe
+replaced the tree scope of `ListAgents` and `sessions://` replaced its
+workspace scope. A shared tree lets filters, delay and quiet time describe
 the same agents as messaging and waiting. Peers get live activity links;
 only the owner gets result links. Neither observation grants control.
 

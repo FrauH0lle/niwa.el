@@ -10,7 +10,6 @@
 
 (autoload 'niwa-tool-exec--bash "niwa-tool-exec")
 (autoload 'niwa-tool-exec--eval "niwa-tool-exec")
-(autoload 'niwa-tool-exec--list-executions "niwa-tool-exec")
 (autoload 'niwa-tool-exec--monitor "niwa-tool-exec")
 (autoload 'niwa-tool-exec--render-bash "niwa-tool-exec")
 (autoload 'niwa-tool-exec--render-eval "niwa-tool-exec")
@@ -63,7 +62,7 @@
    :prompt-file "prompts/tools/writestdin.md"
    :handler #'niwa-tool-exec--write-stdin
    :args ((execution_id string :required
-                        "Opaque execution ID returned by Bash, Eval (batch), Monitor, or ListExecutions.")
+                        "Your yielded execution ID from Bash, Eval (batch), or Monitor.")
           (chars string :optional
                  "Input to send. Omit or use an empty string to poll. Eval rejects non-empty input. Ordinary input requires a Bash PTY; a single Ctrl-C interrupts Bash or Monitor.")
           (yield_time_ms integer :optional
@@ -75,21 +74,12 @@
    :renderer #'niwa-tool-exec--render-bash)
 
   (niwa-define-tool
-   :name "ListExecutions"
-   :description "List live yielded Bash, Eval (batch), and Monitor executions owned by the caller."
-   :prompt-file "prompts/tools/listexecutions.md"
-   :handler #'niwa-tool-exec--list-executions
-   :args ()
-   :read-only-p t
-   :groups (eval))
-
-  (niwa-define-tool
    :name "StopExecution"
    :description "Stop one yielded Bash, Eval (batch), or Monitor execution owned by the caller."
    :prompt-file "prompts/tools/stopexecution.md"
    :handler #'niwa-tool-exec--stop-execution
    :args ((execution_id string :required
-                        "Opaque execution ID returned by Bash, Eval (batch), Monitor, or ListExecutions."))
+                        "Your yielded execution ID from Bash, Eval (batch), or Monitor."))
    :async-p t
    :max-result-size 30000
    :groups (eval)

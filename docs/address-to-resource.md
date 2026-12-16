@@ -19,52 +19,65 @@ resource URI.
 
 ## Supported families
 
+`SID` is a stable workspace session ID. Use `sessions://current` for the
+calling session and its resolved ID for handoffs. Read `niwa://` for the
+catalog directory; search individual catalogs, not the directory itself.
+Glob on a collection matches entries, not the contents of individual links.
+Support depends on kind, lifecycle, audience and [inspection grants](tools.md#inspection-grants).
+
 | Address family | Canonical forms | Read | Glob | Grep | ApplyPatch |
 | --- | --- |:---:|:---:|:---:|:---:|
 | Current workspace | `workspace://` | yes | no | no | no |
-| Git worktrees | `workspace://worktrees/` | yes | no | list | no |
-| Connections | `workspace://connections/`, `workspace://connections/NAME` | yes | names | metadata | no |
-| Stored Inbox | `workspace://inbox/`, `workspace://inbox/NAME/` | yes | names | summaries | no |
-| Events | `workspace://inbox/NAME/events/`, `workspace://inbox/NAME/events/ID` | yes | IDs | stored text | no |
-| Event views | `workspace://inbox/NAME/events/ID/VIEW` | on demand | no | no | no |
-| Threads | `workspace://inbox/NAME/threads/`, `workspace://inbox/NAME/threads/ID` | yes | IDs | stored text | no |
-| Thread views | `workspace://inbox/NAME/threads/ID/VIEW` | on demand | no | no | no |
-| Private delegated requests | `workspace://requests/`, `workspace://requests/ID` | yes | IDs | assignment and report | no |
-| Outbox | `workspace://outbox/` | list | IDs | visible items | no |
-| Outbox item | `workspace://outbox/ID` | yes | no | visible text | no |
-| Session roster | `sessions://` | yes | IDs | summaries | no |
-| Session metadata | `sessions://current`, `sessions://SID` | yes | no | no | no |
-| Working files | `workspace://work/[PATH]`, `sessions://SID/work/[PATH]`, `sessions://SID/plans/[PATH]` | yes | yes | yes | yes |
-| Tasks | `sessions://SID/tasks/`, `sessions://SID/tasks/ID` | yes | IDs on list | list or task | no |
+| Workspace working files | `workspace://work/`, `workspace://work/PATH` | yes | yes | yes | permitted files |
+| Workspace worktrees | `workspace://worktrees/` | yes | no | list | no |
+| Workspace notes | `workspace://notes/`, `workspace://notes/UUID` | yes | IDs | text | no |
+| Workspace schedules | `workspace://schedules/`, `workspace://schedules/ID` | yes | IDs | rows | no |
+| Workspace schedule runs | `workspace://schedules/ID/runs/`, `workspace://schedules/ID/runs/RUN-ID` | yes | IDs | rows | no |
+| Delegated requests | `workspace://requests/`, `workspace://requests/ID` | participants | IDs | assignment and report | no |
+| Workspace connections | `workspace://connections/`, `workspace://connections/NAME` | yes | names | metadata | no |
+| Workspace Inbox | `workspace://inbox/` | yes | names | summaries | no |
+| Inbox connection | `workspace://inbox/CONNECTION/` | yes | names | summaries | no |
+| Inbox events | `workspace://inbox/CONNECTION/events/`, `workspace://inbox/CONNECTION/events/ID` | yes | IDs | stored text | no |
+| Inbox event views | `workspace://inbox/CONNECTION/events/ID/VIEW` | on demand | no | no | no |
+| Inbox threads | `workspace://inbox/CONNECTION/threads/`, `workspace://inbox/CONNECTION/threads/ID` | yes | IDs | stored text | no |
+| Inbox thread views | `workspace://inbox/CONNECTION/threads/ID/VIEW` | on demand | no | no | no |
+| Workspace Outbox | `workspace://outbox/`, `workspace://outbox/ID` | yes | IDs | visible text | no |
+| Workspace conversation history | `workspace://history/` | yes | session IDs | authorized saved text | no |
+| Workspace session roster | `sessions://` | yes | IDs | summaries | no |
+| Session metadata and coordination status | `sessions://SID` | yes | no | no | no |
+| Session working files | `sessions://SID/work/`, `sessions://SID/work/PATH` | yes | yes | yes | own permitted files |
+| Session plans | `sessions://SID/plans/`, `sessions://SID/plans/PATH` | yes | yes | yes | own permitted plans |
+| Session schedules | `sessions://SID/schedules/`, `sessions://SID/schedules/ID` | yes | IDs | rows | no |
+| Tasks | `sessions://SID/tasks/`, `sessions://SID/tasks/ID` | yes | IDs | list, task | no |
 | Goal | `sessions://SID/goal` | yes | no | no | no |
-| Workspace jobs | `workspace://schedules/`, `workspace://schedules/ID` | yes | IDs | rows | no |
-| Job runs | `workspace://schedules/ID/runs/`, `workspace://schedules/ID/runs/RUN-ID` | yes | IDs | rows | no |
-| Own wake-ups | `sessions://SID/schedules/`, `sessions://SID/schedules/ID` | yes | IDs | rows | no |
-| Skill catalog | `skill://` | yes | names | descriptions | no |
-| Live executions | `sessions://SID/executions/`, `…/executions/ID` | yes | IDs | list | no |
-| Persisted output | `sessions://SID/executions/output/`, `…/output/HANDLE` | yes | yes | text | no |
-| Skill package | `skill://NAME@SOURCE-KEY[/RELATIVE-PATH]` | yes | yes | yes | no |
-| Live agent tree | `sessions://SID/agents/` | yes | paths | activity | no |
-| Retained result | `sessions://SID/agents/root/PATH[#POINTER]` | owner | no | no | no |
-| Conversation history | `sessions://SID/history/`, `sessions://SID/history/root[/PATH]` | yes | no | root or selected transcript | no |
-| Root exchanges | `sessions://SID/history/turns/`, `sessions://SID/history/turns/ID` | yes | IDs | authorized exchange text | no |
+| Agent tree and results | `sessions://SID/agents/`, `sessions://SID/agents/root/PATH[#POINTER]` | results for owner only | tree paths | activity list | no |
+| Live executions | `sessions://SID/executions/`, `sessions://SID/executions/ID` | yes | IDs | list | no |
+| Session output | `sessions://SID/executions/output/`, `sessions://SID/executions/output/HANDLE` | yes | yes | text | no |
+| Conversation history | `sessions://SID/history/` | yes | no | authorized root text | no |
+| Agent conversations | `sessions://SID/history/root`, `sessions://SID/history/root/PATH` | yes | no | authorized text | no |
+| Conversation turns | `sessions://SID/history/turns/`, `sessions://SID/history/turns/ID` | yes | IDs | authorized text | no |
 | Conversation attachments | `sessions://SID/attachments/`, `sessions://SID/attachments/ID` | owning root | display names | metadata and delivered text | no |
-| Saved workspace conversations | `workspace://history/` | yes | session IDs | authorized saved text | no |
-| Persistent memory | `memory://`, `memory://ROOT-KEY/`, `memory://ROOT-KEY/RELATIVE-PATH` | yes | yes | yes | explicit file descendants |
-| Workspace journal | `memory://journal/`, `memory://journal/FILE` | yes | yes | yes | no |
-| Workspace notes | `workspace://notes/`, `workspace://notes/UUID` | yes | IDs | yes | no |
-| MCP resource | `mcp://`, `mcp://ENCODED-SERVER`, `mcp://ENCODED-SERVER/ENCODED-URI` | yes | names | catalog | no |
 | Workspace artifacts | `artifact://`, `artifact://ID[/PART]` | yes | IDs | text views | no |
-| Elements and blocks | `artifact://ID/elements/`, `artifact://ID/elements/ELEMENT` | yes | IDs | text | no |
+| Authored artifact files | `artifact://ID/files[/PATH]` | yes | yes | text | permitted files |
+| Artifact versions | `artifact://ID/versions/`, `artifact://ID/versions/N` | local only | numbers | listing or saved content | no |
+| Artifact discussions | `artifact://ID/discussions/`, `artifact://ID/discussions/DISCUSSION-ID` | local only | IDs | threads | no |
+| Artifact edit history | `artifact://ID/history` | yes | no | contributions | no |
+| Artifact elements | `artifact://ID/elements/`, `artifact://ID/elements/ELEMENT-ID` | yes | IDs | text | no |
 | Embedded images | `artifact://ID/images/`, `artifact://ID/images/KEY` | yes | keys | no | no |
-| Authored files | `artifact://ID/files[/PATH]` | yes | yes | text | eligible files |
-| Niwa catalogs | `niwa://` | yes | no | no | no |
-| Callable tools | `tools://`, `tools://ENCODED-NAME` | yes | names at root | summaries at root | no |
-| Packaged documentation | `niwa://docs/`, `niwa://docs/RELATIVE-PATH` | yes | yes | yes | no |
-| Configured models | `niwa://models/`, `niwa://models/BACKEND/`, `niwa://models/BACKEND/MODEL` | yes | names in a collection | summaries | no |
-| Registered presets | `niwa://presets/`, `niwa://presets/NAME` | yes | names at root | catalog at root | no |
-| Subscription quotas | `niwa://quotas/`, `niwa://quotas/BACKEND` | yes | no | no | no |
-| Installed Info manuals | `info://`, `info://MANUAL[/NODE]` | yes | manual and node names | selected node | no |
+| Rendered artifact preview | `artifact://ID/view.png` | whiteboards | no | no | no |
+| Whiteboard element libraries | `artifact://ID/library/`, `artifact://ID/library/NAME` | yes | names | listing | no |
+| Library preview sheets | `artifact://ID/library/sheet.png`, `artifact://ID/library/NAME/sheet.png` | yes | no | no | no |
+| Library item previews | `artifact://ID/library/NAME/ITEM-ID/view.png` | yes | IDs in named library | no | no |
+| Skills | `skill://`, `skill://NAME@SOURCE-KEY[/PATH]` | yes | names, package paths | catalog, selected package | no |
+| Tools | `tools://`, `tools://ENCODED-NAME` | yes | names at root | summaries at root | no |
+| Niwa documentation | `niwa://docs/`, `niwa://docs/PATH` | yes | yes | yes | no |
+| Presets | `niwa://presets/`, `niwa://presets/NAME` | yes | names at root | catalog at root | no |
+| Models | `niwa://models/`, `niwa://models/BACKEND/`, `niwa://models/BACKEND/MODEL` | yes | names in a collection | summaries | no |
+| Subscription quotas | `niwa://quotas/`, `niwa://quotas/BACKEND` | on demand | no | no | no |
+| MCP resources | `mcp://`, `mcp://ENCODED-SERVER`, `mcp://ENCODED-SERVER/ENCODED-URI` | yes | names | catalog | no |
+| Installed Info manuals | `info://`, `info://MANUAL[/NODE]` | yes | manuals, nodes | selected node | no |
+| Persistent memory | `memory://`, `memory://ROOT-KEY/`, `memory://ROOT-KEY/PATH` | yes | yes | yes | explicit permitted files |
+| Workspace journal | `memory://journal/`, `memory://journal/FILE` | yes | yes | yes | no |
 
 ## Workspace discovery
 
@@ -78,8 +91,8 @@ unknown. Discovery does not probe or accept a replacement to resolve this.
 Use ordinary paths for files. Neither reading nor following a link switches
 checkouts or resumes a session.
 
-Roots with stored Inbox lookup access can inspect accepted connections and
-stored receipts. Workspace chat sees all; other roots see only threads they
+Roots with ordinary Read and effective `(:inspect inbox)` access can inspect
+accepted connections and stored receipts. Workspace chat sees all; other roots see only threads they
 own or subscribe to, their events and the associated connections. Follow
 the returned links: IDs are opaque, encoded as one component and scoped to
 their connection. Threadless events supply `event_ref`, not a thread link.
@@ -148,7 +161,7 @@ access to its transcript grants access to the files.
 
 Follow the session's progress links for [tasks](agents.md#task-status) and
 the [Goal](goals.md). `current` also works in place of `SID` here. Model calls
-require the respective `TaskList` or `GetGoal` access, including on direct
+require effective `(:inspect tasks)` or `(:inspect goal)` respectively, even on direct
 guesses. A pending task search checks access again before returning matches.
 A live target with unconfirmed identity relative to the caller, a different
 identity or a pending replacement never falls back to its saved progress.
@@ -401,8 +414,9 @@ Read `sessions://current/executions/` for the calling root or agent's live
 commands. Glob matches execution IDs; Grep searches the listing. Read the
 returned `sessions://SID/executions/ID` for one command. Authorized peers in
 the workspace see only root execution IDs and state, never commands, logs or
-controls. Inspection does not consume output. `ListExecutions` also works
-without granting general Read to a status-only role.
+controls. Inspection does not consume output. With just `(:inspect executions)`,
+a caller can Read its own live listing, not logs or individual job links.
+See [inspection grants](tools.md#inspection-grants).
 
 `sessions://SID/executions/output/` lists the session's retained logs,
 oversized results and saved PDFs, even without a live command. Read a handle
@@ -813,7 +827,7 @@ Use Glob with `**/*.md` for recursive discovery and Grep for matching lines.
 Pass the returned address and line number to Read as `file_path` and `offset`.
 Documentation search starts at `niwa://docs/` or a descendant, not the catalog directory.
 
-Callers with `SubscriptionUsage` access also see `niwa://quotas/`. Only an
+Callers with `(:inspect quotas)` access also see `niwa://quotas/`. Only an
 explicit Read fetches fresh account-wide usage. Read `niwa://quotas/BACKEND`
 for one configured backend (encode its name as one component, including `%2F`
 for `/`), or `niwa://quotas/` for all supported backends in parallel. Each

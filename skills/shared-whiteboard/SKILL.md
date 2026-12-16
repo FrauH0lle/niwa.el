@@ -74,7 +74,8 @@ For flows, use arrows with `elbowed: true` and bind both `startBinding` and
 `endBinding`. Leave corridors between shapes; let automatic routing avoid
 obstacles rather than hand-placing waypoints or `fixedSegments`.
 
-Discover reusable elements through `shared://library` when useful. Reuse sparingly:
+Read `artifact://ID/library/` with the target board's ID to discover reusable
+elements at its origin. Reuse sparingly:
 keep editable elements and consistent styling, not a mixture of unrelated icon sets.
 
 ## Check the drawn result

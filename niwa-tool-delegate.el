@@ -2,11 +2,9 @@
 
 ;;; Commentary:
 
-;; One root-only model tool hands an assignment to a new independent root
-;; session, reports the task's result back to its requester, and lists the
-;; requests.  The launch menu (`niwa-launch-policy') and the session route
-;; (`niwa-coordination') decide who may do what: a model names a preset,
-;; workload, model and effort, never a recipient, sender or session id.
+;; A root delegates work to a new or existing task session or reports
+;; back to its requester.  `niwa-launch-policy' controls launch choices;
+;; `niwa-coordination' checks authority and routes assignments and reports.
 
 ;;; Code:
 
@@ -21,8 +19,6 @@
 (declare-function niwa-plan-read-only-p "niwa-agents" ())
 (declare-function niwa-workspace-inbox-known-thread-p "niwa-workspace-inbox"
                   (workspace connection thread-id))
-(declare-function niwa-workspace-inbox-recent-threads "niwa-workspace-inbox"
-                  (workspace &optional connection))
 (declare-function niwa-workspace-router-authorized-p "niwa-workspace-router" (session destination))
 
 (defun niwa-tool-delegate--arg (args key)
@@ -57,13 +53,6 @@
           (when-let* ((question (plist-get request :question)))
             (list :question question))))
 
-(defun niwa-tool-delegate--inbox-workspace (session)
-  "Return SESSION's workspace for a local owner chat turn, or refuse."
-  (unless (niwa-coordination-owner-chat-turn-p session)
-    (user-error "Only the workspace owner's chat can select an Inbox thread"))
-  (require 'niwa-workspace-inbox)
-  (niwa-session-workspace session))
-
 (defun niwa-tool-delegate--destination (session args)
   "Validate the explicit Inbox destination in ARGS for SESSION."
   (let ((connection (plist-get args :connection)) (thread (plist-get args :thread_id))
@@ -84,19 +73,8 @@
           (user-error "Only the workspace owner's chat or thread's Router can select an Inbox thread"))
         (unless (niwa-workspace-inbox-known-thread-p
                  (niwa-session-workspace session) connection thread)
-          (user-error "Delegate needs a known pair of connection and thread_id; list threads first"))
+          (user-error "Delegate needs a known pair of connection and thread_id; Read workspace://inbox/"))
         (cons connection thread)))))
-
-(defun niwa-tool-delegate--threads (session)
-  "List recent Inbox destinations for owner chat SESSION, without bodies."
-  (list :threads
-        (vconcat (mapcar (lambda (receipt)
-                          (list :connection (plist-get receipt :connection)
-                                :thread_id (plist-get receipt :thread-id)
-                                :title (plist-get receipt :title) :url (plist-get receipt :url)
-                                :bound (if (plist-get receipt :bound-p) t :false)))
-                        (niwa-workspace-inbox-recent-threads
-                         (niwa-tool-delegate--inbox-workspace session))))))
 
 (defun niwa-tool-delegate--handle (callback args)
   "Handle coordination ARGS; answer CALLBACK."
@@ -105,8 +83,7 @@
   (when-let* ((session (bound-and-true-p niwa--session))
               (reason (niwa-coordination-delegate-denial session)))
     (user-error "Delegate is unavailable: %s" reason))
-  (when (and (not (member (plist-get args :action) '("status" "threads")))
-             (niwa-plan-read-only-p))
+  (when (niwa-plan-read-only-p)
     (error "Plan mode is read-only: Delegate cannot update workspace coordination"))
   (let* ((session (or (bound-and-true-p niwa--session)
                       (error "Delegate needs a niwa session")))
@@ -121,7 +98,6 @@
                (niwa-tool-delegate--launch-request args)
                (funcall name :task_session)
                (niwa-tool-delegate--destination session args))))
-            ("threads" (niwa-tool-delegate--threads session))
             ("report"
              (niwa-tool-delegate--request-json
               (apply #'niwa-coordination-report session
@@ -131,11 +107,6 @@
                        'ready)
                      ;; Omitted keeps the open question; "" or null clears it.
                      (when (plist-member args :question) (list (plist-get args :question))))))
-            ("status"
-             (list :requests
-                   (vconcat
-                    (mapcar #'niwa-tool-delegate--request-json
-                            (niwa-coordination-visible-requests session)))))
             (action (user-error "Unknown Delegate action: %S" action)))))
     (funcall callback (list :result (json-serialize result :null-object nil)))
     nil))
@@ -144,12 +115,12 @@
   "Register the Delegate tool."
   (niwa-define-tool
    :name "Delegate"
-   :description "Delegate or report assigned work, inspect requests or list recent Inbox threads."
+   :description "Assign work to a new or existing workspace task session or report back to its requester."
    :prompt-file "prompts/tools/delegate.md"
    :handler #'niwa-tool-delegate--handle
    :async-p t
    :args ((action string :required "What to do."
-                  :enum ["start" "report" "status" "threads"])
+                  :enum ["start" "report"])
           (assignment string :optional
                       "For start: everything the new session needs; it sees nothing else of this conversation.")
           (preset string :optional

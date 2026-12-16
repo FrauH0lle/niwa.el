@@ -1361,7 +1361,7 @@ response, after that context is delivered, stages."
                                :facts (:title "Broken search" :body "Search fails.")) #'ignore)
       (niwa-test--await 5 "Unmatched thread receipt did not commit"
         (eq 'no-match (plist-get (niwa-workspace-inbox-find-receipt workspace connection "seed") :outcome)))
-      (setq calls `(("Delegate" :action "threads")
+      (setq calls `(("Read" :file_path ,(format "workspace://inbox/%s/threads/" connection))
                     ("Delegate" :action "start" :connection ,connection :thread_id "nonexistent"
                      :assignment "Do not launch for unknown threads")
                     ("Delegate" :action "start" :connection ,connection :thread_id "thread"
@@ -1373,7 +1373,9 @@ response, after that context is delivered, stages."
         (niwa-admission-test--owner-send chat "Investigate the Broken search issue.")
         (niwa-admission-test--wait-turn chat "Investigate the Broken search issue." #'prompts)
         (niwa-test--await 10 "Delegate did not run" (= 3 (length results)))
-        (should (cl-some (lambda (entry) (string-search "Broken search" (format "%s" (cdr entry)))) results))
+        (let ((listing (cdr (assoc "Read" results))))
+          (should (string-search "Broken search" listing))
+          (should (string-search (format "workspace://inbox/%s/threads/thread" connection) listing)))
         (should (cl-some (lambda (entry) (string-search "known pair" (format "%s" (cdr entry)))) results))
         (let* ((tasks (plist-get (niwa-coordination--read workspace) :tasks))
                (id (niwa-workspace-inbox-route workspace connection "thread")))
@@ -1391,8 +1393,14 @@ response, after that context is delivered, stages."
 (defun niwa-admission-test--referenced-comment (engine)
   "Verify scoped comment context reaches the receiving task on ENGINE."
   (niwa-admission-test--with-engine engine
-    (let ((instance (niwa-recording-test--start workspace connection))
+    (let ((instance (niwa-recording-test--start
+                     workspace connection
+                     (json-parse-string
+                      (json-serialize '(:capabilities (:can_review t :inbox_views [(:name "diff" :target "thread_id")])
+                                        :answers (:pr:7 "Current review evidence"))))))
+          (link (format "workspace://inbox/%s/threads/pr%%3A7/diff" connection))
           (url "https://github.com/team/repo/issues/7#issuecomment-14"))
+      (setq calls `(("Read" :file_path ,link)))
       (niwa-recording-test--offer
        instance `(:event-id "reference" :thread-id "pr:7"
                    :facts (:author "alice" :body "Fix this reference." :review_thread "pr:7"
@@ -1403,12 +1411,12 @@ response, after that context is delivered, stages."
         (niwa-admission-test--wait-turn buffer "Fix this reference." #'prompts)
         (should (cl-some (lambda (payload)
                            (and (string-search url payload)
-                                (string-search "thread_id=pr:7" payload)
-                                (string-search "include_review" payload)
+                                (string-search (concat "Before reviewing, Read " link) payload)
                                 (string-search "The search error details are here." payload)))
                          (prompts)))
-        (with-current-buffer buffer
-          (should (member "InboxLookup" (mapcar #'gptel-tool-name gptel-tools))))
+        (should (member "Read" (car rosters)))
+        (should (string-search "Current review evidence" (cdr (assoc "Read" results))))
+        (setq calls nil)
         (niwa-recording-test--offer
          instance `(:event-id "inline" :thread-id "pr:7"
                      :facts (:author "alice" :body ,(concat "Unmentioned review" (make-string 4000 ?x))
@@ -1418,8 +1426,8 @@ response, after that context is delivered, stages."
         (niwa-admission-test--wait-turn buffer "Unmentioned review" #'prompts)
         (should (cl-some (lambda (payload)
                            (cl-every (lambda (text) (string-search text payload))
-                                     '("Unmentioned review" "include_review" "old.py -> new.py, old lines 17-19 at abc123"
-                                       "-removed()" "Referenced comment")))
+                                     (list "Unmentioned review" link "old.py -> new.py, old lines 17-19 at abc123"
+                                           "-removed()" "Referenced comment")))
                          (prompts)))
         (niwa-recording-test--offer
          instance '(:event-id "bad-reference" :thread-id "pr:7"
@@ -1530,7 +1538,7 @@ Releasing it offers the held wake."
           (should (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection "reference") :phase)))
           (niwa-admission-test--hold primary t)
           ;; Even an existing tool grant for another thread cannot authorize this reply.
-          (with-current-buffer observer (niwa-preset-add-session-tool "Outbox"))
+          (with-current-buffer observer (niwa-preset-add-session-tool '(:tool "Outbox")))
           (setq calls `(("Outbox" :operation "reply" :connection ,connection :event_ref "continuation" :text "Do not post")
                         ("Eval" :mode "live"
                          :expression ,(format "(niwa-call-tool \"SendMessage\" :target %S :message \"PRIVATE-FINDING\")"

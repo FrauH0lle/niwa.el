@@ -109,8 +109,8 @@ pull request intake. It watches for a future merge, not past merges.
 ## Read and reply authority
 
 In workspace chat, ask Niwa to investigate a thread already seen by the Inbox.
-Delegate can look up the thread by title or URL in recent receipts and pass
-its exact connection and thread ID. Later qualifying follow-ups go to that
+Find it under `workspace://inbox/` and pass the exact connection and thread
+ID to `Delegate start`. Later qualifying follow-ups go to that
 same task even without another mention. Niwa does not infer a binding from
 assignment text. For GitHub issue and PR comments, a known same-thread
 `#issuecomment-N` reference can add the referenced text and URL as context.
@@ -255,26 +255,19 @@ Each page fetches again: check the returned revisions and any omissions.
 If the view is unavailable, Read the parent for stored evidence and current
 links. A cancelled request or one that loses access cannot deliver a body.
 
-Use the **InboxLookup** specialist with the connection name and an event or
-thread ID. The workspace chat can read all its receipts. Other sessions can
-read threads they are responsible for or subscribe to. A thread lookup shows
-its binding, subscribers and up to 50 recent events with one-line summaries.
-
-An event lookup shows the receipt status and stored facts. With `include_body`,
-the tool asks a capable, running connector for the current provider body. If
-the connector cannot fetch it, the tool still returns the stored facts. Lookup
-does not reuse bodies held for pending admission or cache a fetched body in the
-Inbox. A fetched body appears in the requesting conversation as a normal tool
-result. Lookup does not grant posting authority.
+Workspace chat can read all its receipts. Other eligible roots see threads
+they are responsible for or subscribe to. With only `(:inspect inbox)`, use
+the exact event or thread address and its advertised views, not a directory.
+The fetched body appears as a normal tool result in the requesting
+conversation. Neither a receipt nor a view grants posting authority.
 
 PR and MR tasks receive the thread ID and lookup instructions. Inline comments
 also carry the available file, side, lines, revision and diff excerpt as context
 (up to 1,200 characters), including on follow-ups without a mention. A comment
-can point at an older revision. Use `include_review: true` with `thread_id` to
-read the current repository, base and head and a bounded diff without changing
-the task's worktree. Check `review_status`: `unsupported` or `unavailable`
-means no verified revision was returned. Even when `fetched`, check `review`
-for missing or partial patches. Repeat the lookup after branch updates. Verify
+can point at an older revision. Read the thread's advertised `review` link
+for the current repository, verified base and head and a bounded diff without
+changing the task's worktree. If no verified revision is available, say so.
+Check for missing or partial patches. Read again after branch updates. Verify
 the local repository and revision before relying on local files or test results.
 
 ### Reply and execution boundaries
@@ -497,7 +490,7 @@ by its stable ID, including after ack. Echo both IDs in `fetch_result`; omit
 `body` if the event or body is unavailable. Fetch reads only from the
 configured source. It does not change the cursor, pending events, or sends.
 
-`can_review: true` separately enables fetch by PR/MR thread ID. Echo the request
+`can_review: true` signals thread fetch support. For PR/MR review, echo the request
 and thread IDs. Omit `body` unless the configured repository, thread and full
 revisions match. Include the verified revisions even if the diff is unavailable;
 pin patches to those revisions and mark omissions or truncation. Limit the entire
@@ -521,7 +514,10 @@ matches the raw thread ID. All supplied conditions must match. Unknown
 fields, malformed conditions or duplicate targets suppress that view.
 The connector must also declare Inbox, `can_read` and the corresponding
 fetch capability. Niwa supplies the receipt or thread ID, not arbitrary
-arguments from the link. Omitting views does not disable InboxLookup.
+arguments from the link. Capability flags alone expose no view. With no
+declarations only stored records remain readable. The same rules apply to
+any connector; names and applicability come from its declarations, not a
+provider list or a guessed URL.
 
 With `probe: true`, report fresh preflight in `configured` and exit without
 polling or posting. For preflight, set `can_read` to `true` only for verified feed access,

@@ -10,7 +10,6 @@ allowed-tools:
   - "Bash(git diff*)"
   - "Bash(git status*)"
   - Agent
-  - ToolSearch
 ---
 
 # Green Loop

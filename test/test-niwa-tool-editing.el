@@ -942,7 +942,7 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
              (should-not (plist-member source :access)))))))))
 
 (niwa-deftest niwa-tool-editing--summaries
-  (:doc "ToolSearch finds the shared tools by what people call shared items")
+  (:doc "The tools cockpit finds shared tools by what people call shared items")
   (let ((niwa-tool--registry (make-hash-table :test #'equal))
         (gptel--known-tools nil)
         (session (niwa-skills-test--make-session)))
@@ -953,12 +953,10 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
                       (cons (list (niwa-tool-category tool) name)
                             (niwa-tool-summary tool))))
                   '("SharedCreate" "SharedEdit")))
-    (let ((found (lambda (query)
-                   (mapcar #'cadar (niwa-tools--search-catalog session query)))))
-      (should (member "SharedCreate" (funcall found "whiteboard")))
-      (should (equal '("SharedCreate" "SharedEdit") (funcall found "whiteboard")))
-      (should (equal '("SharedCreate" "SharedEdit") (funcall found "shared")))
-      (should (member "SharedCreate" (funcall found "document"))))))
+    (dolist (query '("whiteboard" "shared" "document"))
+      (let ((contracts (niwa-tools-catalog-contracts session query)))
+        (should (string-search "(niwa-call-tool \"SharedCreate\"" contracts))
+        (should (string-search "(niwa-call-tool \"SharedEdit\"" contracts))))))
 
 (niwa-deftest niwa-tool-editing--restore-nulls
   (:doc "Lower gptel's lossless null marker in model-supplied args before host encoding")

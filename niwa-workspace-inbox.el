@@ -50,7 +50,7 @@
 (autoload 'niwa-workspace-router-wake-allowed-p "niwa-workspace-router")
 
 ;; `niwa-presets'
-(declare-function niwa-preset-add-session-tool "niwa-presets" (name))
+(declare-function niwa-preset-add-session-tool "niwa-presets" (spec))
 
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-sessions-dir "niwa-session-artifacts"
@@ -274,19 +274,6 @@ only after one local store write.  FN must not yield or perform effects."
        (or (equal id chat-id)
            (equal id (plist-get (plist-get thread :owner) :session))
            (assoc id (niwa-workspace-inbox--subscriptions thread)))))
-
-(defun niwa-workspace-inbox-lookup (session connection target)
-  "Return SESSION's read-only summary for CONNECTION and TARGET.
-TARGET is a single-key plist with :event_id or :thread_id.
-Return nil for an unknown or out-of-scope target."
-  (let* ((workspace (niwa-session-workspace session))
-         (store (niwa-workspace-inbox--read workspace))
-         (event-id (plist-get target :event_id))
-         (thread (if event-id (niwa-workspace-inbox--event-thread store connection event-id)
-                   (niwa-workspace-inbox--thread-in store connection (plist-get target :thread_id))))
-         (id (niwa-session-session-id session)))
-    (when (and thread (niwa-workspace-inbox-visible-p thread id (niwa-coordination-workspace-chat-id workspace)))
-      (niwa-workspace-inbox-summary thread (and event-id (niwa-workspace-inbox--event-in thread event-id))))))
 
 (defun niwa-workspace-inbox-summary (thread &optional event)
   "Project an authorized THREAD or one EVENT to bounded lookup facts."
@@ -1151,8 +1138,8 @@ apart use `niwa-workspace-inbox-session-status' directly."
   (when-let* ((buffer (niwa-session-control-transfer-root-buffer-for-id task-id))
               ((buffer-live-p buffer)))
     (with-current-buffer buffer
-      (niwa-preset-add-session-tool "InboxLookup")
-      (niwa-preset-add-session-tool "Outbox"))))
+      (niwa-preset-add-session-tool '(:inspect inbox))
+      (niwa-preset-add-session-tool '(:tool "Outbox")))))
 
 (defun niwa-workspace-inbox--mail-id (connection event-id epoch &optional revision)
   "Return the mailbox identity of CONNECTION's EVENT-ID at EPOCH and REVISION."
@@ -1386,12 +1373,8 @@ a store or writer claim retry."
       (concat (when (and (stringp review) (<= (length review) 64))
                 (concat "\n\n"
                         (when (equal review (plist-get thread :thread-id))
-                          (if-let* ((link (niwa-workspace-inbox-resource-review-link workspace thread)))
-                              (format "Before reviewing, Read %s if authorized. " link)
-                            (when-let* ((lookup (niwa-tool-get "InboxLookup"))
-                                        ((not (niwa-tool-inspection-only-p lookup)))
-                                        ((niwa-tool-handler lookup)))
-                              (format "If available, use InboxLookup (thread_id=%s, include_review=true). " review))))
+                          (when-let* ((link (niwa-workspace-inbox-resource-review-link workspace thread)))
+                            (format "Before reviewing, Read %s if authorized. " link)))
                         "Verify repo and revision before relying on local files or tests; "
                         "report missing evidence. Do not overwrite task edits."))
               (when (stringp location)

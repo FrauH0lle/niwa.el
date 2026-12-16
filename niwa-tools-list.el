@@ -33,8 +33,7 @@
 (declare-function gptel-menu "ext:gptel-transient" ())
 
 ;; `niwa-tools'
-(declare-function niwa-tools--tool-search
-                  "niwa-tools" (callback query owner engine restriction &optional include-hidden))
+(declare-function niwa-tools-catalog-contracts "niwa-tools" (session query))
 
 ;; `niwa-utilities'
 (autoload 'niwa--truncate-display "niwa-utilities")
@@ -182,9 +181,8 @@
     (when (string-empty-p (string-trim query))
       (niwa-diagnostic-user-error (niwa-cockpit-diagnostic-scope context)
                                    "Search query cannot be empty"))
-    (with-current-buffer data-buffer
-      (niwa-tools--tool-search (lambda (text) (setq result text))
-                               query session nil :unrestricted t))
+    (setq result (with-current-buffer data-buffer
+                   (niwa-tools-catalog-contracts session query)))
     (niwa-tools-list-refresh)
     (message "%s" result)
     result))

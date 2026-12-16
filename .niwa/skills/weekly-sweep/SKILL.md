@@ -108,7 +108,8 @@ The architecture track runs this skill unattended, with the overrides in
   completion wakes the coordinator.
 - Agents that serve repeated requests (reviewer, proxy user, second opinion)
   end their turn between requests: an agent waiting in `WaitAgent` holds an
-  active-turn slot. Send the next request only once `ListAgents` shows it idle;
+  active-turn slot. Send the next request only once
+  `sessions://current/agents/` shows it idle;
   mail to a running agent can be dropped. Every `WaitAgent` uses a timeout of
   20 minutes or less.
 - Live `Eval` belongs to the coordinator and returns only scalars or short

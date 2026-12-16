@@ -48,7 +48,16 @@ The optional SSH follower case is in `test/test-niwa-hosted-catchup-ssh.el` and 
 
 For new code, use the affected check before commit; before landing rerun `eask run script check` and `eask run script test -- --fresh-files`. See also [collaboration](../../docs/collaboration.md), [sessions](../../docs/sessions.md), and the [design snapshots](design/).
 
+## Current session discovery
+
+On current Niwa, read `sessions://` for visible workspace roots and use the
+returned mail target with `SendMessage`. Read `sessions://current/agents/`
+for the caller's agent tree. Neither listing grants access to private
+transcripts. See the [roster decision](../../docs/adr/0038-list-the-addressable-agent-roster.md).
+
 ## Likely next work — proposals, not shipped behavior
+
+These proposals describe the integration line above, not current tool calls.
 
 **Address other sessions in the same workspace.** Example: let an already-running Implementation session ask an already-running Tests session to verify a commit and report back. Extend discovery (e.g. `ListAgents(scope: "workspace")`) with stable session-root addresses; keep the existing agent-tree listing as the default. Reuse addressed mailbox delivery and replies, not a new messaging service. A revocable permission to message a particular session should include its reply, but not permission to read its transcript, impersonate its owner, or borrow its tools. Start with roots, not every retained child. First proof: one allowed exchange between ordinary roots with a busy recipient; an unrelated or revoked sender cannot dispatch the same request.
 

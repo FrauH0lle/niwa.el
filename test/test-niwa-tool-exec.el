@@ -526,43 +526,6 @@ A synchronous result must come with exactly one matching acknowledgement."
     (should-not (plist-get (plist-get result :render-data)
                            :observation-output-p))))
 
-(niwa-deftest niwa-tool-exec--list-executions ()
-  ,test
-  (test)
-  :doc "lists only facts returned by the owner-filtered execution API"
-  (let ((session (niwa-session--create :name "test"))
-        captured)
-    (let ((niwa--session session)
-          (niwa--current-request nil)
-          (niwa--agent-invocation nil))
-      (cl-letf (((symbol-function 'niwa-execution-list)
-                 (lambda (&rest args)
-                   (setq captured args)
-                   '((:execution-id "exec-1" :state running
-                                    :wall-time-seconds 1.0 :output-bytes 0
-                                    :output-lines 0 :omitted-output-bytes 0 :tty nil)))))
-        (let ((envelope (niwa-tool-exec--list-executions nil)))
-          (should (string-match-p "execution_id=\"exec-1\""
-                                  (plist-get envelope :result)))
-          (should-not (plist-member envelope :render-data)))))
-    (should (equal (list session "/root") captured)))
-  :doc "registered dispatch completes through the full pipeline"
-  (let ((session (niwa-session--create :name "test"))
-        result)
-    (niwa-tool-exec--register)
-    (with-temp-buffer
-      (setq-local niwa--session session)
-      (cl-letf (((symbol-function 'niwa-execution-list)
-                 (lambda (&rest _)
-                   '((:execution-id "exec-1" :state running
-                                    :wall-time-seconds 1.0 :output-bytes 0
-                                    :output-lines 0 :omitted-output-bytes 0 :tty nil)))))
-        (let* ((tool (niwa-tool-get "ListExecutions" "niwa"))
-               (fn (gptel-tool-function (niwa-tool-gptel-tool tool))))
-          (funcall fn (lambda (value) (setq result value))))))
-    (should (string-match-p "execution_id=\"exec-1\"" result))
-    (should-not (string-match-p "Error:" result))))
-
 (niwa-deftest niwa-tool-exec--stop-execution ()
   ,test
   (test)
@@ -1135,7 +1098,8 @@ A synchronous result must come with exactly one matching acknowledgement."
     (should-not timeout)
     (should (equal "boolean" (plist-get tty :type)))
     (should (plist-get tty :optional))
-    (dolist (name '("WriteStdin" "ListExecutions" "StopExecution"))
+    (should-not (niwa-tool-get "ListExecutions"))
+    (dolist (name '("WriteStdin" "Monitor" "StopExecution"))
       (should (niwa-tool-get name))))
   :doc "registered WriteStdin dispatch preserves the underscored schema key"
   (let* ((tool (niwa-tool-get "WriteStdin" "niwa"))
@@ -1224,6 +1188,7 @@ A synchronous result must come with exactly one matching acknowledgement."
          (niwa-execution-event-functions
           (list (lambda (event) (push event events))))
          (expression "(progn (sleep-for 0.7) (princ \"printed\") (message \"diagnostic\") 42)"))
+    (setf (niwa-session-session-id niwa--session) "eval")
     (niwa-tool-exec-test--call-eval
      (lambda (result) (setq inline result))
      (list :expression expression :mode "batch" :yield_time_ms 10000))
@@ -1242,8 +1207,12 @@ A synchronous result must come with exactly one matching acknowledgement."
       (should (string-search "<eval-execution" (plist-get yielded :result)))
       (should (niwa-execution--record-mutating-p record))
       (should-not (niwa-execution--record-pipeline-marker record))
-      (setq listed (niwa-tool-exec--list-executions nil))
-      (should (string-search id (plist-get listed :result)))
+      (niwa-pipeline-run-tool-outcome
+       (niwa-tool-ensure "Read") (lambda (outcome) (setq listed outcome))
+       '(:file_path "sessions://current/executions/"))
+      (niwa-test--await 5 "Missing live Eval status" listed)
+      (should (eq 'success (plist-get listed :status)))
+      (should (string-search (format "execution_id=\"%s\"" id) (plist-get listed :result)))
       (dolist (chars '("input" "\C-c"))
         (should-error (niwa-tool-exec--write-stdin #'ignore
                       (list :execution_id id :chars chars))

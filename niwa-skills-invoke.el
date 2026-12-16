@@ -1524,9 +1524,6 @@ returns the body; error returns a `Error: ' prefixed message."
                                  "skill invocation failed"))))))
        :origin 'model)))))
 
-(defconst niwa-skills--list-tool-limit 25
-  "Maximum entries returned by the ListSkills tool without narrowing.")
-
 (defun niwa-skills--model-visible-p (skill &optional active-only)
   "Return non-nil when SKILL may be shown to the model.
 When ACTIVE-ONLY is non-nil, dormant path-scoped skills are excluded."
@@ -1536,131 +1533,13 @@ When ACTIVE-ONLY is non-nil, dormant path-scoped skills are excluded."
        (or (not active-only)
            (niwa-skill-active-p skill))))
 
-(defun niwa-skills--skill-matches-query-p (skill query)
-  "Return non-nil when SKILL matches QUERY."
-  (or (not (and (stringp query) (not (string-empty-p query))))
-      (let ((case-fold-search t)
-            (needle (regexp-quote query)))
-        (cl-some
-         (lambda (value)
-           (and (stringp value) (string-match-p needle value)))
-         (list (niwa-skill-name skill)
-               (niwa-skill-display-name skill)
-               (niwa-skill-description skill))))))
-
-(defun niwa-skills--format-list-tool-result
-    (skills omitted &optional mark-dormant user-only)
-  "Format SKILLS for the ListSkills tool, noting OMITTED entries.
-USER-ONLY names matching skills the model cannot invoke, so it can point
-the user at them instead of concluding they do not exist."
-  (concat
-   (if (null skills)
-       "No model-invocable skills match."
-     (let ((body
-            (mapconcat (lambda (skill)
-                         (niwa-skills--listing-describe
-                          skill
-                          (and mark-dormant
-                               (niwa-skills--model-visible-p skill)
-                               (niwa-skill-path-patterns skill)
-                               (not (niwa-skill-active-p skill)))))
-                       skills "\n")))
-       (if (> omitted 0)
-           (concat body
-                   (format "\n\n%d more skill(s) omitted; use query to narrow."
-                           omitted))
-         body)))
-   (when user-only
-     (concat "\n\nUser-only skills (Skill cannot invoke them; the user can run them): "
-             (mapconcat (lambda (skill) (concat "$" (niwa-skill-name skill)))
-                        user-only ", ")))))
-
-(defun niwa-skills--list-handler (callback args)
-  "Pipeline handler for the `ListSkills' tool.
-CALLBACK is the async tool callback.  ARGS is a plist with optional :query."
-  (let* ((query (plist-get args :query))
-         (session niwa--session)
-         (return (lambda (result)
-                   (funcall callback (list :result result)))))
-    (cond
-     ((not session)
-      (funcall return "Error: No active niwa session."))
-     ((and query (not (stringp query)))
-      (funcall return "Error: query must be a string."))
-     (t
-      (when (buffer-live-p (current-buffer))
-        (niwa-skills-ensure-fresh (current-buffer) session))
-      (let* ((narrowed (and (stringp query)
-                            (not (string-empty-p (string-trim query)))))
-             (pool (if narrowed
-                       (cl-remove-if-not
-                        #'niwa-skills--model-visible-p
-                        (niwa-session-skills session))
-                     (niwa-skills--listing-candidates session)))
-             (matches
-              (cl-remove-if-not
-               (lambda (skill)
-                 (niwa-skills--skill-matches-query-p skill query))
-               pool))
-             (shown (cl-subseq matches 0
-                                (min (length matches)
-                                     niwa-skills--list-tool-limit)))
-             (omitted (max 0 (- (length matches) (length shown))))
-             (user-only
-              (and narrowed
-                   (seq-take
-                    (cl-remove-if-not
-                     (lambda (skill)
-                       (and (niwa-skill-user-invocable-p skill)
-                            (niwa-skills-skill-enabled-p skill)
-                            (not (niwa-skills--model-visible-p skill))
-                            (niwa-skills--skill-matches-query-p skill query)))
-                     (niwa-session-skills session))
-                    niwa-skills--list-tool-limit))))
-        (funcall return
-                 (niwa-skills--format-list-tool-result
-                  shown omitted narrowed user-only)))))))
-
-
 ;;
-;;; Shared model listing primitives
+;;; Path-scoped skill notices
 
 (defcustom niwa-skills-listing-max-entry-chars 1536
-  "Maximum characters per skill entry in ListSkills results.
-
-Entries longer than this are truncated with an ellipsis so a single
-verbose description cannot starve the rest of the listing.  The
-default cap is 1,536 chars."
+  "Maximum characters per skill entry in path discovery notices."
   :type 'integer
   :group 'niwa)
-
-(defconst niwa-skills--source-priority
-  '((project . niwa)
-    (project . agents)
-    (user . niwa)
-    (user . agents)
-    bundled
-    managed
-    plugin)
-  "Source priority for model-facing skills roster ordering.")
-
-(defun niwa-skills--source-priority-key (skill)
-  "Return ordering key for SKILL in model-facing rosters."
-  (or (cl-position
-       (cond
-        ((and (niwa-skills--ordinary-skill-p skill)
-              (niwa-skill-source-family skill))
-         (cons (niwa-skill-source skill)
-               (niwa-skill-source-family skill)))
-        ((eq (niwa-skill-source skill) 'project)
-         '(project . niwa))
-        ((eq (niwa-skill-source skill) 'user)
-         '(user . niwa))
-        (t
-         (niwa-skill-source skill)))
-       niwa-skills--source-priority
-       :test #'equal)
-      most-positive-fixnum))
 
 (defun niwa-skills--truncate-text (text limit)
   "Return TEXT truncated to LIMIT characters, using `...' when possible."
@@ -1671,55 +1550,24 @@ default cap is 1,536 chars."
      ((<= limit 3) (substring text 0 limit))
      (t (concat (substring text 0 (- limit 3)) "...")))))
 
-(defun niwa-skills--entry-base (skill &optional dormant)
-  "Return the roster line prefix for SKILL.
-When DORMANT is non-nil, mark the skill as dormant path-scoped."
-  (format "- %s%s%s:"
+(defun niwa-skills--entry-base (skill)
+  "Return the name and source prefix for SKILL."
+  (format "- %s%s:"
           (niwa-skill-name skill)
-          (if dormant " [dormant path-scoped]" "")
           (if-let* ((location (and (niwa-skill-source-file skill)
                                    (niwa-resource--skill-address skill))))
               (format " (%s)" location)
             "")))
 
-(defun niwa-skills--entry-description (skill &optional dormant)
+(defun niwa-skills--entry-description (skill)
   "Return SKILL's description capped for a single roster entry."
-  (let* ((base (niwa-skills--entry-base skill dormant))
+  (let* ((base (niwa-skills--entry-base skill))
          (limit (max 0 (- niwa-skills-listing-max-entry-chars
                           (length base)
                           1))))
     (niwa-skills--truncate-text
      (or (niwa-skill-description skill) "")
      limit)))
-
-(defun niwa-skills--listing-describe (skill &optional dormant)
-  "Return a one-line entry for SKILL.
-
-Format:
-  - name (skill://name@source-key): description
-
-`niwa-skills-listing-max-entry-chars' (1,536 by default) caps entries by
-truncation with an ellipsis so a single verbose skill cannot starve
-the rest of the listing.  When DORMANT is non-nil, mark the skill as
-dormant path-scoped for `ListSkills(query)' output."
-  (concat (niwa-skills--entry-base skill dormant)
-          " "
-          (niwa-skills--entry-description skill dormant)))
-
-(defun niwa-skills--listing-candidates (session)
-  "Return SESSION's model-invocable, currently active skills.
-
-Sorted by configured resource precedence so budget pressure drops
-global/bundled/plugin entries before local resource entries."
-  (let ((candidates
-         (cl-remove-if-not
-          (lambda (s)
-            (niwa-skills--model-visible-p s t))
-          (niwa-session-skills session))))
-    (cl-sort (copy-sequence candidates)
-             (lambda (a b)
-               (< (niwa-skills--source-priority-key a)
-                  (niwa-skills--source-priority-key b))))))
 
 
 (provide 'niwa-skills-invoke)

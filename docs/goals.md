@@ -11,7 +11,7 @@ active status and budget. Ordinary tasks do not implicitly authorize Goal
 creation. Explicit user or trusted system/developer instructions do; no separate
 Goal confirmation is added.
 
-`GetGoal` inspects the current objective, status, reason, budget, known usage,
+Read `sessions://current/goal` for the objective, status, reason, budget, known usage,
 elapsed time, settled-turn count, and accepted-plan address. It also works for
 inactive Goals without resuming them. An absent Goal returns `goal: null`;
 null budget and remaining-token fields mean unbounded. Its usage includes
@@ -32,7 +32,7 @@ a completion claim awaiting verification does not notify.
 Browser collaborators of every link tier can inspect the durable Goal from its
 own status-strip chip. The read-only sheet shows the objective, status/reason,
 budget and durable token/time/turn accounting, with incomplete usage marked as a
-lower bound. Unlike `GetGoal`, this projection does not add the current request's
+lower bound. Unlike a live Goal read, this projection does not add the current request's
 unaccounted usage; already-accounted child charges are included. Opening the
 sheet never resumes work. Writable links can separately offer the supported
 [`/goal` commands](collaboration.md#commands-skills-and-tool-display). Diagnostic reasons
@@ -97,7 +97,7 @@ Before an active root request, niwa derives current Goal facts from the
 durable record: objective, token budget, and accepted-plan reference. Live
 token usage and the turn count are left out because they move with every charge
 or turn and each change would re-send the whole block. Crossing reminders report
-usage; `GetGoal` reports both usage and turns run. Changed facts are delivered as
+usage; the Goal resource reports usage and turns run. Changed facts are delivered as
 retained context updates, hidden from ordinary chat presentation but preserved
 in transcript audit records. Unchanged
 facts remain in selected history; loss of that context causes delivery again.
@@ -175,7 +175,7 @@ subscription allowance or establish an exact monetary cost.
 If any submitted native prompt in a turn or attributed child lacks complete
 input and output counters at settlement, the durable Goal retains the known lower bound and marks its usage
 incomplete. No estimate is manufactured from absent gptel request data.
-`GetGoal` returns null `tokens_used` and `remaining_tokens`, alongside
+The Goal resource returns null `tokens_used` and `remaining_tokens`, alongside
 `known_tokens_used`; the cockpit labels the count as incomplete. Unbudgeted
 Goals can continue. A bounded active Goal becomes `budget-limited` at root
 settlement (or when a late child settles after the root), because
@@ -184,7 +184,7 @@ missing usage; remove the limit or start a new Goal to continue. A completed or
 blocked decision still wins, and later known usage does not erase the gap.
 Known usage from earlier prompts remains in the lower bound. A startup failure
 before any prompt dispatch does not create a usage gap. While a prompt is still
-running without complete counters, `GetGoal` also reports its total as unknown.
+running without complete counters, the resource also reports its total as unknown.
 
 Automatic [full-context continuation](sessions.md#native-context-delivery) can
 use several native prompts within one admitted Goal turn. Each completed prompt
@@ -233,7 +233,7 @@ request, counting the root turn's known in-flight usage; at 100% they are
 asked to stop new work and return their findings.
 Only an active Goal queues budget instructions; a turn that ends paused,
 blocked, or complete queues none for later work. Goal context still reports
-the budget, and `GetGoal` reports current usage, or only its known lower bound
+the budget, and the resource reports current usage, or only its known lower bound
 when usage is incomplete.
 
 `CreateGoal` accepts an optional positive `token_budget`, supplied only when
@@ -339,9 +339,9 @@ schedules none, so stopping unrelated work never starts Goal work.
 
 ## Goal tools
 
-`CreateGoal`, `GetGoal`, and `UpdateGoal` use the ordinary tool pipeline and
-are discoverable through `ToolSearch` and callable from live `Eval` in the implementation and
-note presets. Goal turns keep the session's tool access. Native schemas and
+`CreateGoal` and `UpdateGoal` use the ordinary tool pipeline. Check `tools://`
+for the current route. Inspection requires effective `(:inspect goal)` access,
+not control authority. Goal turns keep the session's tool access. Native schemas and
 the callable catalog use the same visibility checks, and handlers recheck the
 owning root request before acting. An external engine's native roster is fixed
 for its whole turn, so it keeps both `CreateGoal` and `UpdateGoal` while either

@@ -19,7 +19,7 @@
       (let ((file (file-name-concat root "evidence.txt"))
             (launches 0) record invocation)
         (write-region "Evidence" nil file nil 'silent)
-        (dolist (name '("Read" "ListAgents" "SendMessage")) (niwa-tool-ensure name))
+        (dolist (name '("Read" "SendMessage")) (niwa-tool-ensure name))
         (unwind-protect
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
                        (niwa-engine-test--claude-launch

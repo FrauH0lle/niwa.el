@@ -332,7 +332,7 @@ Use EXISTING-BUFFER when hydrating a persisted logical artifact."
                   t))
                (niwa-agent-conversation-refresh inv)))))
        nil t)
-      ;; Streamed model output counts as liveness for the ListAgents roster.
+      ;; Streamed model output counts as progress even without tool calls.
       (add-hook 'gptel-post-stream-hook
                 (lambda ()
                   (when (niwa-agent-invocation-p niwa--agent-invocation)

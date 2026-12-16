@@ -95,11 +95,12 @@ not required to inherit capabilities.
 Each chat buffer has its own role roster: its preset's `:agents`, or the parent's
 roster for a child. Omitting `:agents` permits all registered roles; an explicit
 empty list permits only general-purpose delegation. Launch checks the current
-roster even if a named role appeared in an earlier reminder. `ListAgents` and
+roster even if a named role appeared in an earlier reminder. `sessions://current/agents/` and
 the direct-child roster describe existing instances, not launch choices.
 
-Tool inheritance includes both native request tools and the delegator's effective
-specialist catalog for ToolSearch and live Eval, including configured and MCP tools.
+Tool inheritance includes native request tools, permitted
+[inspection grants](tools.md#inspection-grants) and the delegator's specialist
+catalog, including configured and MCP tools.
 Specialist identities are frozen as explicit category/name references. A nested
 default child inherits its immediate parent's catalog, not the root session's;
 an empty or request-restricted catalog does not grant additional tools. Named
@@ -200,7 +201,7 @@ direct-child roster and learned path instructions. Continuation prompts keep the
 native ID, frozen configuration, current invocation and accumulated usage.
 
 The root session retains every child's storage identity, path, activity, and
-transcript location after the turn settles. `ListAgents` returns the full
+transcript location after the turn settles. Read `sessions://current/agents/` for the full
 path-sorted retained roster without storage IDs or transcript content.
 A non-root agent in an active turn also reports `quiet_seconds`, the whole
 seconds since its last tool call or streamed model output (or since the turn
@@ -213,20 +214,20 @@ When a `running` turn stays quiet longer than `niwa-agent-stall-report-minutes`
 session tree checks while a non-root turn is active; fresh progress re-arms the
 report. Agents in `waiting` (`WaitAgent`) or blocked on permission or the user
 are not reported. The report only informs; it never interrupts the agent.
-`ListAgents(scope="workspace")` instead lists the roots of the current
-workspace, including reachable saved roots not open on this host. Each row
-in `sessions` has an `address` (`session:<id>`), a `title`, and a `state`
+
+`sessions://` instead lists the visible roots of the current workspace,
+including reachable saved roots not open on this host. Each row has a
+resource link, a mail target (`session:SID`), a title and a local state
 (`idle`, `busy`, or `closed`). Retained children and other workspaces are excluded, even when
 workspaces share a sessions directory. If stored entries could not be read,
 the result includes an incomplete-roster warning without naming them. Rows
 include `age_seconds` since the last checkpoint, `last_outcome`, `last_origin`
 and `last_user_at` (Unix seconds), where available.
 
-Read `sessions://` to discover the visible roots and `sessions://SID` to
-inspect one root without resuming it. Use the resolved link returned by
-`sessions://current` in handoffs, not the caller-relative spelling.
+Read `sessions://SID` to inspect one root without resuming it. In handoffs use
+the resolved link returned by `sessions://current`, not the caller-relative spelling.
 
-From a root, pass a different root's `address` to `SendMessage` to commit
+From a root, pass a different root's `session:SID` to `SendMessage` to commit
 mail to its mailbox. The recipient can reply to the sender's root address from the
 delivery. A busy root reads the mail at its next model boundary; an idle
 root can wake in the background. A closed root can be resumed for delivery
@@ -278,7 +279,7 @@ runs `UserPromptSubmit` for the initial task. The hook-accepted task is passed
 to dispatch without rerunning either hook. For `summary`, generation starts
 only after that final task exists; the parent row remains in `Preparing summary
 context...` until generation and durable child setup finish. The reservation is absent from
-`ListAgents` and path resolution until a durable transcript and provider FSM
+the agent tree and path resolution until a durable transcript and provider FSM
 exist. Failure or parent cancellation releases it synchronously and suppresses
 late preparation callbacks. Every idle-agent follow-up
 runs `UserPromptSubmit` again but not `SubagentStart`. A blocked follow-up is
@@ -312,7 +313,9 @@ restored before each request, independently of transcript compaction; no
 every-turn reminder repeats it. Direct tool rosters and native tool checks
 remain in force. Role names do not impose extra hidden reminder policy.
 
-Every named role receives `SendMessage` and `ListAgents`. Possession of
+Every named role receives `SendMessage` and `(:discoverable (:inspect agents))`.
+Native `(:inspect tools)` lets roles without Eval, including explorer and
+reviewer, use eligible specialists directly. Possession of
 `Agent` grants transitive delegation authority and automatically supplies the
 complete `Agent`, `WaitAgent`, and `InterruptAgent` control
 bundle. Worker and explorer therefore orchestrate recursively; reviewer and
@@ -336,15 +339,15 @@ reopens, or after at most five minutes. Root user turns, follow-ups and
 running turns are never delayed, and the per-tree capacity still applies; a
 spawn the tree has no slot for fails at once as before. A delayed spawn's
 `Agent` result adds `delayed_by_editor_lag_seconds`, SendMessage reports
-`waiting for editor lag`, `ListAgents` marks an idle agent with waiting mail
-`delayed_by: "editor lag"`, and the echo area announces each lag episode once.
+`waiting for editor lag`, the agent tree marks an idle agent with waiting mail
+`delayed_by=editor lag`, and the echo area announces each lag episode once.
 `niwa-admission-lag-gate` nil disables the gate; it is also inert while
 `niwa-telemetry-enabled` is nil, because no heartbeat runs.
 
 Before the first sample, the WAIT boundary injects only the caller's direct
 children as compact path and role references. Later WAIT boundaries add a
 child created in the same turn exactly once. Peers and deeper descendants are
-not injected; `ListAgents` is the explicit full-tree discovery surface.
+not injected; Read `sessions://current/agents/` for the full tree.
 
 A Goal runs in the root session conversation rather than through a special
 agent or phase machine. Child-agent turns are not Goal turns, but agents started
@@ -411,7 +414,7 @@ per-section inclusion flags and no automatic skills inference: selecting
 The built-ins all receive scoped `AGENTS.md` / `AGENTS.local.md` and
 environment context without inheriting the main coding-assistant role. Worker
 also receives memory; Explorer, verifier, and reviewer do not. Worker and
-Explorer select the skill catalog pointer and expose `Skill` / `ListSkills`;
+Explorer select the `skill://` catalog pointer and expose `Skill`;
 verifier and reviewer remain skill-free. Worker, Explorer, and verifier share
 the reporting tone, while reviewer relies on its strict output contract.
 
@@ -913,7 +916,7 @@ single space and a blank subject is rejected. Completed tasks are not
 pruned from the session task list.
 
 The task nudge reminder does not reuse this rendering. It sends the
-model the same shape `TaskList` returns, with canonical owner paths and
+model task summaries with canonical owner paths and
 unabbreviated subjects, so display decisions cannot alter what the model
 reads.
 It identifies canonical child owners as retained agents' work rather than the

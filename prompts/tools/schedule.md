@@ -1,6 +1,4 @@
-Wake this conversation later with a note for yourself, or run a workspace
-schedule in fresh sessions or one continuing session. List, change or cancel
-schedules.
+Create, change or cancel session wake-ups and workspace jobs.
 
 ### When to use `Schedule`
 
@@ -33,7 +31,8 @@ schedules.
   the user should hear the result.
 - A wake-up waits for a running turn and for the user's draft or pending
   decisions.
-- `list` shows pending and expired wake-ups; `cancel` removes one by `id`.
+- Read `sessions://current/schedules/` for pending and expired wake-ups;
+  `cancel` removes one by `id`.
   `change` takes a pending wake-up's `id` and only the fields to change; a new
   `when` is timed from now. At most 50 may be pending.
 - A frequent check can run cheaper: pass `model` (a tier such as `fast`, or
@@ -58,4 +57,5 @@ schedules.
 - `change` takes the `id` and only the fields to change, including `session_id`
   to rebind a bound job. The mode cannot change. Runs finish quietly; say
   in the note when to call `Notify`.
-- `cancel` deletes a workspace schedule by its `id`.
+- Read `workspace://schedules/` for jobs and run history links.
+  `cancel` deletes a workspace schedule by its `id`.

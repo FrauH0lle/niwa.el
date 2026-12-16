@@ -13,8 +13,8 @@ the conversation continue itself when the time comes. A **workspace
 schedule** targets the workspace: "every weekday at 07:00, triage new issues"
 starts a fresh session for each run.
 
-- **Interface.** One `Schedule` model tool with an `action` of `create`, `list`,
-  `change` or `cancel`. `create` takes `when` (a duration such as `20m` or a local
+- **Interface.** The `Schedule` tool takes an `action` of `create`, `change`
+  or `cancel`. `create` takes `when` (a duration such as `20m` or a local
   time `YYYY-MM-DD HH:MM` for one wake-up, `every 20m` or a 5-field cron
   expression in local time to repeat), a note the woken turn receives, and an
   optional `expires`; `change` takes the same fields for a pending wake-up or a
@@ -297,7 +297,7 @@ session's own lease, since only the owner sees the active request.
 ## Decision history
 
 - `Schedule list` initially provided the model's only schedule inventory.
-  Resource discovery adds separate wake-up and job lists and links to run
+  Separate wake-up and job addresses replace that action and link to run
   outcomes without granting new mutation or session access.
 
 - Workspace schedule creation and changes originally required a dedicated

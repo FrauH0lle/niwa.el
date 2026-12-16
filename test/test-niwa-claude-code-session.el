@@ -393,7 +393,37 @@
           (not (niwa-turn-busy-p buffer))))
       (should-not offered)
       (should (eq 'success (niwa-session-last-outcome session)))
-      (should (eq 'niwa-implement (niwa-session-preset-name session))))))
+      (should (eq 'niwa-implement (niwa-session-preset-name session)))))
+
+  :doc "raw tool replacement alone suspends session grants until teardown"
+  (dolist (spec '((:tools ("Eval")) (:tools (:eval nil)) (:tools (:function identity))
+                  (:tools (:function ignore))
+                  (:system "Temporary") (:tools (:append ("Bash")))))
+    (niwa-engine-test--with-claude-session
+      (niwa-tools-register)
+      (niwa--define-presets)
+      (niwa-preset-apply 'niwa-implement)
+      (when (equal spec '(:tools (:eval nil)))
+        (setf (niwa-session-preset-name session) nil))
+      (let ((catalog (niwa-session-tool-catalog session))
+            (grants (niwa-session-tool-inspections session))
+            (gptel-tools (and (equal spec '(:tools (:function ignore))) gptel-tools)) offered)
+        (should (and catalog grants))
+        (cl-letf (((symbol-function 'niwa-claude-code-launch)
+                   (niwa-engine-test--claude-launch
+                    (lambda (&rest _args)
+                      (setq offered (mapcar #'car (niwa-tools-resource-entries
+                                                   (list :buffer buffer :engine request))))
+                      nil))))
+          (niwa--insert-user-turn "Check tools")
+          (niwa-with-preset spec (niwa--send-request "Check tools"))
+          (niwa-test--await 5 "Temporary scope did not settle" (not (niwa-turn-busy-p buffer))))
+        (should (eq 'success (niwa-session-last-outcome session)))
+        (cond ((equal spec '(:tools ("Eval"))) (should (equal '("Eval") offered)))
+              ((member spec '((:tools (:eval nil)) (:tools (:function ignore)))) (should-not offered))
+              (t (should (member "Read" offered))))
+        (should (equal catalog (niwa-session-tool-catalog session)))
+        (should (equal grants (niwa-session-tool-inspections session)))))))
 
 (niwa-deftest niwa--send-request/claude-roster-failure (:quiet t)
   ,test
@@ -586,7 +616,7 @@
     (let ((file (file-name-concat root "child-evidence.txt"))
           record invocation outcome launches)
       (setq-local gptel-system-prompt "ROOT PRIVATE INSTRUCTIONS")
-      (dolist (name '("Read" "SendMessage" "ListAgents"))
+      (dolist (name '("Read" "SendMessage"))
         (niwa-tool-ensure name))
       (write-region "child evidence\n" nil file nil 'silent)
       (unwind-protect
@@ -701,7 +731,7 @@
             (oversized (equal acknowledge "oversized"))
             (delivered (or (eq acknowledge t) (member acknowledge '("initial" "initial-large" "oversized"))))
             record outcome)
-        (dolist (name '("Read" "SendMessage" "ListAgents")) (niwa-tool-ensure name))
+        (dolist (name '("Read" "SendMessage")) (niwa-tool-ensure name))
         (write-region "mail fixture\n" nil file nil 'silent)
         (unwind-protect
             (cl-letf (((symbol-function 'niwa-claude-code-launch)

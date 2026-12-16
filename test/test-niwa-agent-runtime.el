@@ -875,8 +875,8 @@ identity is the one its wrapper registered."
 
 (defun test-niwa-agent-runtime--register-catalog-tools ()
   "Register the delegator fixture's direct and specialist tools."
-  (dolist (name '("Read" "ToolSearch" "Eval"
-                  "SendMessage" "ListAgents" "Imenu"))
+  (dolist (name '("Read" "Eval"
+                  "SendMessage" "XrefDefinitions" "Imenu"))
     (niwa-tool-ensure name))
   ;; A user-configured tool registered in its own category.
   (niwa-tool-register
@@ -901,7 +901,7 @@ identity is the one its wrapper registered."
 
 (defmacro test-niwa-agent-runtime--with-delegator (identities &rest body)
   "Run BODY in a root session buffer whose specialist catalog is IDENTITIES.
-The root's direct tools are Read, ToolSearch and Eval.  Tool, backend
+The root's direct tools are Read and Eval.  Tool, backend
 and buffer state are confined to BODY."
   (declare (indent 1))
   `(let* ((niwa-tool--registry (copy-hash-table niwa-tool--registry))
@@ -921,6 +921,7 @@ and buffer state are confined to BODY."
              (setq-local niwa--session
                          (niwa-session--create
                           :name "main"
+                          :tool-inspections '((:inspect tools))
                           :tool-catalog
                           (mapcar (lambda (identity)
                                     (cons (copy-sequence identity)
@@ -929,7 +930,7 @@ and buffer state are confined to BODY."
              (setq-local gptel-tools
                          (mapcar (lambda (name)
                                    (niwa-tool-gptel-tool (niwa-tool-get name)))
-                                 '("Read" "ToolSearch" "Eval")))
+                                 '("Read" "Eval")))
              ,@body))
        (dolist (buffer (cons root test-niwa-agent-runtime--buffers))
          (when (buffer-live-p buffer)
@@ -984,33 +985,27 @@ freezing and buffer configuration are the real ones."
                              :model 'catalog-test-model :effort nil))))
     child))
 
-(defun test-niwa-agent-runtime--discovery (buffer names)
-  "Return what BUFFER's agent finds for NAMES through ToolSearch and Eval.
-Each element is (NAME SEARCH-RESULT IN-EVAL-ROSTER-P)."
-  (with-current-buffer buffer
-    (let ((roster (niwa-tools--eval-roster (niwa-tools--current-context))))
-      (mapcar (lambda (name)
-                (let (result)
-                  (niwa-tools--tool-search
-                   (lambda (value) (setq result value)) name (niwa-tools--buffer-context) nil
-                   (niwa-tools--restriction niwa--current-request))
-                  (list name result (and (member name roster) t))))
-              names))))
-
-(defun test-niwa-agent-runtime--should-discover (buffer names)
-  "Assert BUFFER's agent retrieves contracts for and can call every NAMES."
-  (dolist (found (test-niwa-agent-runtime--discovery buffer names))
-    (ert-info ((format "discover %s" (car found)))
-      (should (string-prefix-p (car found) (nth 1 found)))
-      (should (string-search "Calling signature" (nth 1 found)))
-      (should (nth 2 found)))))
+(defun test-niwa-agent-runtime--should-discover (buffer names &optional native)
+  "Assert BUFFER offers NAMES via live Eval or, with NATIVE, directly."
+  (let* ((context (list :buffer buffer))
+         (index (niwa-tools-resource-entries context)))
+    (dolist (name names)
+      (ert-info ((format "discover %s" name))
+        (should (assoc name index))
+        (let ((contract (cdr (assoc name (niwa-tools-resource-entries context name)))))
+          (if (or native (and (equal name "SendMessage")
+                              (buffer-local-value 'niwa--agent-invocation buffer)))
+              (should (string-search (concat "Native: call " name) contract))
+            (should (string-search (format "(niwa-call-tool %S" name) contract))))))))
 
 (defun test-niwa-agent-runtime--should-not-discover (buffer names)
   "Assert BUFFER's agent can neither find nor call any of NAMES."
-  (dolist (found (test-niwa-agent-runtime--discovery buffer names))
-    (ert-info ((format "hidden %s" (car found)))
-      (should (string-prefix-p "No matching tools found" (nth 1 found)))
-      (should-not (nth 2 found)))))
+  (let* ((context (list :buffer buffer))
+         (index (niwa-tools-resource-entries context)))
+    (dolist (name names)
+      (ert-info ((format "hidden %s" name))
+        (should-not (assoc name index))
+        (should-not (niwa-tools-resource-entries context name))))))
 
 (defun test-niwa-agent-runtime--native-p (buffer name)
   "Return non-nil when BUFFER's agent offers NAME as a native tool."
@@ -1041,9 +1036,10 @@ Each element is (NAME SEARCH-RESULT IN-EVAL-ROSTER-P)."
       ;; A permitted SendMessage is native as well, so reporting needs no search.
       (should (test-niwa-agent-runtime--native-p child "SendMessage"))
       ;; The inherited catalog is frozen with the agent, not read live.
-      (push (cons (list "niwa" "ListAgents") "late")
+      (push (cons (list "niwa" "XrefDefinitions") "late")
             (niwa-session-tool-catalog niwa--session))
-      (test-niwa-agent-runtime--should-not-discover child '("ListAgents"))))
+      (test-niwa-agent-runtime--should-discover (current-buffer) '("XrefDefinitions"))
+      (test-niwa-agent-runtime--should-not-discover child '("XrefDefinitions"))))
 
   :doc "a default agent of a default agent inherits the same catalog"
   (test-niwa-agent-runtime--with-delegator
@@ -1100,7 +1096,7 @@ Each element is (NAME SEARCH-RESULT IN-EVAL-ROSTER-P)."
                   (test-niwa-agent-runtime--named-role) "/root/named")))
       (should (test-niwa-agent-runtime--native-p child "SendMessage"))
       (test-niwa-agent-runtime--should-discover
-       child '("ListAgents" "Imenu"))
+       child '("Imenu") 'native)
       (test-niwa-agent-runtime--should-not-discover
        child (list "user-tools/ConfiguredProbe"
                     (test-niwa-agent-runtime--mcp-name)))))
@@ -1116,7 +1112,7 @@ Each element is (NAME SEARCH-RESULT IN-EVAL-ROSTER-P)."
       ;; The named delegator's native SendMessage is inherited natively.
       (should (test-niwa-agent-runtime--native-p grandchild "SendMessage"))
       (test-niwa-agent-runtime--should-discover
-       grandchild '("ListAgents" "Imenu"))
+       grandchild '("Imenu") 'native)
       (test-niwa-agent-runtime--should-not-discover
        grandchild (list "user-tools/ConfiguredProbe"
                     (test-niwa-agent-runtime--mcp-name)))))
@@ -1158,7 +1154,7 @@ Each element is (NAME SEARCH-RESULT IN-EVAL-ROSTER-P)."
                  :tool-catalog
                  (and (eq shape 'broader-sibling)
                       (mapcar (lambda (identity) (cons identity "sibling"))
-                              (cons '("niwa" "ListAgents")
+                              (cons '("niwa" "XrefDefinitions")
                                     (test-niwa-agent-runtime--catalog-identities))))))
                (child
                 (let ((niwa-tools--current-engine
@@ -1171,7 +1167,7 @@ Each element is (NAME SEARCH-RESULT IN-EVAL-ROSTER-P)."
                child (test-niwa-agent-runtime--catalog-names))
             (test-niwa-agent-runtime--should-discover child '("SendMessage"))
             (test-niwa-agent-runtime--should-not-discover
-             child (cons "ListAgents"
+             child (cons "XrefDefinitions"
                          (cdr (test-niwa-agent-runtime--catalog-names)))))))))
 
   :doc "an agent delegator's own catalog and request decide, not a bound sibling's"
@@ -1185,16 +1181,16 @@ Each element is (NAME SEARCH-RESULT IN-EVAL-ROSTER-P)."
              :path "/root/sibling"
              :tool-catalog
              (mapcar (lambda (identity) (cons identity "sibling"))
-                     (cons '("niwa" "ListAgents")
+                     (cons '("niwa" "XrefDefinitions")
                            (test-niwa-agent-runtime--catalog-identities)))))
            (grandchild
             (with-current-buffer child
               ;; The delegating agent's own request restricts what it may call.
-              ;; It also allows ListAgents, which only the sibling has, so a
+              ;; It also allows XrefDefinitions, which only the sibling has, so a
               ;; sibling leak would show.
               (setq-local niwa--current-request
                           (niwa-request--create
-                           :bridge-tools (cons "ListAgents" allowed)))
+                           :bridge-tools (cons "XrefDefinitions" allowed)))
               (let ((niwa-tools--current-engine
                      (gptel-make-fsm
                       :info (list :niwa-agent-invocation sibling))))
@@ -1202,7 +1198,7 @@ Each element is (NAME SEARCH-RESULT IN-EVAL-ROSTER-P)."
                  (niwa-agent-default) "/root/helper/sub")))))
       (test-niwa-agent-runtime--should-discover grandchild allowed)
       (test-niwa-agent-runtime--should-not-discover
-       grandchild '("ListAgents" "Imenu" "user-tools/ConfiguredProbe"))))
+       grandchild '("XrefDefinitions" "Imenu" "user-tools/ConfiguredProbe"))))
 
   :doc "a default agent of an empty delegator stays empty as the root grows"
   (test-niwa-agent-runtime--with-delegator nil
@@ -1216,7 +1212,7 @@ Each element is (NAME SEARCH-RESULT IN-EVAL-ROSTER-P)."
                            (niwa-agent-default) "/root/helper/sub"))))
         (dolist (buffer (list child grandchild))
           (test-niwa-agent-runtime--should-not-discover
-           buffer (cons "ListAgents"
+           buffer (cons "XrefDefinitions"
                         (test-niwa-agent-runtime--catalog-names))))))))
 
 (niwa-deftest niwa-agent-runtime-queue-execution-completion

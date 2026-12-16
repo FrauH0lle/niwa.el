@@ -90,20 +90,16 @@
   :doc "loads only Bash's owner and returns the requested tool"
   (let ((tool (niwa-tool-ensure "Bash")))
     (should (equal "Bash" (niwa-tool-name tool)))
-    (should (equal '("Bash" "Eval" "ListExecutions" "Monitor"
+    (should (equal '("Bash" "Eval" "Monitor"
                      "StopExecution" "WriteStdin")
                    (sort (mapcar #'niwa-tool-name
                                  (niwa-tool-all))
                          #'string<))))
 
-  :doc "Skill and ListSkills each lazily register only their shared owner"
-  (dolist (name '("Skill" "ListSkills"))
-    (niwa-tool-clear-registry)
-    (should (equal name (niwa-tool-name (niwa-tool-ensure name))))
-    (should (equal '("ListSkills" "Skill")
-                   (sort (mapcar #'niwa-tool-name
-                                 (niwa-tool-all))
-                         #'string<))))
+  :doc "Skill lazily registers only the invocation tool"
+  (progn
+    (should (equal "Skill" (niwa-tool-name (niwa-tool-ensure "Skill"))))
+    (should (equal '("Skill") (mapcar #'niwa-tool-name (niwa-tool-all)))))
 
   :doc "Ask lazily registers only its direct owner"
   (progn
@@ -115,6 +111,14 @@
   :doc "returns nil without registering anything for an unknown name"
   (progn
     (should-not (niwa-tool-ensure "DoesNotExist"))
+    (should-not (niwa-tool-all)))
+
+  :doc "guessing retired names never loads their registrars"
+  (let ((gptel--known-tools nil))
+    (dolist (name '("ListSkills" "ToolSearch" "TaskList" "GetGoal" "ListAgents"
+                    "ListExecutions" "SubscriptionUsage" "InboxLookup" "EmacsManual"))
+      (should-not (niwa-tool-ensure name))
+      (should-error (gptel-get-tool (list "niwa" name))))
     (should-not (niwa-tool-all))))
 
 (niwa-deftest niwa-tool-all
@@ -231,15 +235,14 @@
     (should (= 3 (length (plist-get result :active))))
     (should (= 1 (length (plist-get result :discoverable)))))
 
-  :doc "rejects uncallable discoverable names after native precedence"
+  :doc "rejects deferred Eval after native precedence"
   (progn
-   (dolist (name '("Eval" "ToolSearch"))
-    (niwa-tool-register (niwa-tool--create :name name :category "niwa"))
-    (should-error (niwa-tool-resolve `((:discoverable (:tool ,name))))))
-  (let ((resolved (niwa-tool-resolve '((:tool "Eval")
+    (niwa-tool-register (niwa-tool--create :name "Eval" :category "niwa"))
+    (should-error (niwa-tool-resolve '((:discoverable (:tool "Eval")))))
+    (let ((resolved (niwa-tool-resolve '((:tool "Eval")
                                          (:discoverable (:tool "Eval"))))))
-    (should (= 1 (length (plist-get resolved :active))))
-    (should-not (plist-get resolved :discoverable))))
+      (should (= 1 (length (plist-get resolved :active))))
+      (should-not (plist-get resolved :discoverable))))
 
   :doc "rejects ambiguous category separators instead of dispatching another identity"
   (progn

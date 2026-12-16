@@ -3,8 +3,7 @@
 ;;; Commentary:
 
 ;; Assembles the user-interaction tool surface and owns the small adapters for
-;; Agent, InterruptAgent, ListAgents, ToolSearch, SendMessage, and
-;; WaitAgent.
+;; Agent, InterruptAgent, SendMessage, and WaitAgent.
 ;; Ask lives in a focused tool module; generic, Bash, and Eval prompts live in
 ;; the permission-prompt module.
 
@@ -66,10 +65,6 @@
 (declare-function niwa-tool-ask-register "niwa-tool-ask" ())
 
 ;; `niwa-tools'
-(declare-function niwa-tools--tool-search
-                  "niwa-tools" (callback query owner engine restriction &optional include-hidden))
-(declare-function niwa-tools--current-context "niwa-tools" ())
-(declare-function niwa-tools--dispatch-restriction "niwa-tools" (owner engine))
 (defvar niwa-tools--current-engine)
 
 ;; `niwa-view-agent'
@@ -213,20 +208,6 @@ OBSERVE-SIDECAR receives catalog data before admission, never proof of access."
          (list :warning (format "%d %s could not be read; workspace roster is incomplete."
                                 unreadable (if (= unreadable 1) "session" "sessions")))))))))
 
-(defun niwa-tool-ui--list-agents (args)
-  "Return the session tree or workspace roster described by ARGS."
-  (let ((scope (niwa-tool-ui--optional-string args :scope))
-        (prefix (niwa-tool-ui--optional-string args :path_prefix)))
-    (list :result
-          (json-serialize
-           (pcase scope
-             ('nil (vconcat (niwa-agent-control-list-agents niwa--session prefix)))
-             ("workspace"
-              (when prefix (user-error "ListAgents path_prefix only filters the session tree"))
-              (niwa-tool-ui-workspace-roster (niwa-session-workspace niwa--session)
-                                           (niwa-session-execution-target niwa--session)))
-             (_ (user-error "ListAgents scope must be workspace or omitted")))))))
-
 (defun niwa-tool-ui--interrupt-agent (args)
   "Interrupt the retained agent or workspace root turn described by ARGS."
   (let* ((result
@@ -244,20 +225,12 @@ OBSERVE-SIDECAR receives catalog data before admission, never proof of access."
                 :event 'interrupted
                 :path path))))
 
-(defun niwa-tool-ui--tool-search (callback args)
-  "Retrieve tool contracts described by ARGS and call CALLBACK."
-  (let ((owner (niwa-tools--current-context)))
-    (niwa-tools--tool-search
-     (apply-partially #'niwa-tool-ui--deliver-result callback)
-     (plist-get args :query) owner niwa-tools--current-engine
-     (niwa-tools--dispatch-restriction owner niwa-tools--current-engine))))
-
 (defun niwa-tool-ui--send-session-mail (session address message directory)
   "Commit MESSAGE from SESSION to ADDRESS; DIRECTORY must be nil."
   (when (or niwa--agent-invocation (niwa-session-audit-session session))
     (user-error "Only root sessions can send session mail"))
   (unless (string-match "\\`session:\\([[:alnum:]_-]+\\)\\'" address)
-    (user-error "Invalid session address; use ListAgents with scope workspace"))
+    (user-error "Invalid session address; use a session:ID mail target from sessions://"))
   (let* ((id (match-string 1 address))
          (workspace (niwa-session-workspace session)))
     (unless (and (stringp message) (not (string-empty-p message)))
@@ -424,55 +397,6 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
             :agent-path path
             :initially-collapsed-p t))))
 
-(defun niwa-tool-ui--render-list-agents
-    (name args result _render-data)
-  "Render the ListAgents RESULT for ARGS as a compact table."
-  (when (stringp result)
-    (condition-case nil
-        (let* ((workspace (equal (plist-get args :scope) "workspace"))
-               (headings (if workspace '("Address" "Title" "State")
-                           '("Path" "Role" "Activity")))
-               (keys (if workspace '(:address :title :state) '(:path :role :activity)))
-               (decoded (json-parse-string
-                         result :array-type 'list :object-type 'plist))
-               (agents (if workspace (plist-get decoded :sessions) decoded))
-               (warning (and workspace (plist-get decoded :warning)))
-               (rows
-                (mapcar
-                 (lambda (agent)
-                   (let ((row (mapcar (lambda (key) (plist-get agent key)) keys)))
-                     (unless (cl-every #'stringp row)
-                       (error "Invalid agent roster"))
-                     (if-let* ((quiet (plist-get agent :quiet_seconds)))
-                         (append row (list (concat "  quiet " (niwa--duration-label quiet))))
-                       (if (plist-get agent :delayed_by)
-                           (append row (list "  delayed by editor lag"))
-                         row))))
-                 agents))
-               (first-width
-                (apply #'max (length (car headings))
-                       (mapcar (lambda (row) (length (car row))) rows)))
-               (second-width
-                (apply #'max (length (cadr headings))
-                       (mapcar (lambda (row) (length (cadr row))) rows)))
-               (row-format
-                (format "%%-%ds  %%-%ds  %%s%%s" first-width second-width)))
-          (list :header (format "%s: %s (%d %s%s)"
-                                (or name "ListAgents") (if workspace "workspace" "session")
-                                (length rows) (if workspace "root" "agent")
-                                (if (= (length rows) 1) "" "s"))
-                :body
-                (concat (when warning (concat warning "\n\n"))
-                        (mapconcat
-                         (lambda (row)
-                           (format row-format (nth 0 row) (nth 1 row) (nth 2 row)
-                                   (or (nth 3 row) "")))
-                         (cons headings rows)
-                         "\n"))
-                :body-mode nil
-                :initially-collapsed-p t))
-      (error nil))))
-
 (defun niwa-tool-ui--render-interrupt-agent
     (name _args result render-data)
   "Render an interrupted-agent RESULT from RENDER-DATA."
@@ -483,19 +407,6 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
                           (or name "InterruptAgent")
                           (plist-get render-data :path))
           :expandable-p nil)))
-
-(defun niwa-tool-ui--render-tool-search (name args result _render-data)
-  "Return rendering plist for ToolSearch NAME, ARGS, and RESULT."
-  (when (stringp result)
-    (let* ((query (or (plist-get args :query) ""))
-           (count (length (split-string result "\n" t))))
-      (list :header (format "%s: %s (search, %d %s)"
-                            (or name "ToolSearch") query
-                            count (if (= count 1) "line" "lines"))
-            :body result
-            :body-mode nil
-            :status (and (string-prefix-p "Error:" result) 'error)
-            :initially-collapsed-p t))))
 
 (defun niwa-tool-ui--render-wait-agent
     (name _args result render-data)
@@ -540,18 +451,6 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
     :read-only-p t
     :renderer #'niwa-tool-ui--render-agent)
   (niwa-define-tool
-    :name "ListAgents"
-    :description "List retained agents, or root sessions in this workspace."
-    :prompt-file "prompts/tools/listagents.md"
-    :handler #'niwa-tool-ui--list-agents
-    :args ((path_prefix string :optional
-                        "Canonical subtree path prefix for the default tree scope.")
-           (scope string :optional
-                  "Use workspace for root session addresses, titles, and states. Omit for the current agent tree."))
-    :groups (agents)
-    :read-only-p t
-    :renderer '((success . niwa-tool-ui--render-list-agents)))
-  (niwa-define-tool
     :name "InterruptAgent"
     :description "Interrupt a retained agent or an unattended workspace session."
     :prompt-file "prompts/tools/interruptagent.md"
@@ -562,23 +461,12 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
     :read-only-p t
     :renderer '((success . niwa-tool-ui--render-interrupt-agent)))
   (niwa-define-tool
-    :name "ToolSearch"
-    :description "Find specialist tool contracts and calling expressions."
-    :prompt-file "prompts/tools/toolsearch.md"
-    :handler #'niwa-tool-ui--tool-search
-    :args ((query string :required
-                  "One or more tool names or capability terms; matches any term."))
-    :async-p t
-    :read-only-p t
-    :groups (util)
-    :renderer '((success . niwa-tool-ui--render-tool-search)))
-  (niwa-define-tool
     :name "SendMessage"
     :description "Send a message to a retained agent, starting its turn if idle, or to another root session in this workspace."
     :prompt-file "prompts/tools/sendmessage.md"
     :handler #'niwa-tool-ui--send-message
     :args ((target string :optional
-                   "A retained agent path or a session address from ListAgents(scope=workspace). Omit to message your immediate parent; root must supply a target.")
+                   "A retained agent path or a session:ID mail target from `sessions://`. Omit to message your immediate parent; root must supply a target.")
            (message string :required
                     "Message body to deliver.")
            (working_directory string :optional
@@ -588,7 +476,7 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
     :renderer '((success . niwa-tool-ui--render-agent-interaction)))
   (niwa-define-tool
     :name "WaitAgent"
-    :description "Wait for mailbox activity, user steering, or timeout. Only RESULT delivery is terminal."
+    :description "Wait for mailbox activity, user steering, or timeout; only RESULT delivery is terminal."
     :prompt-file "prompts/tools/waitagent.md"
     :handler #'niwa-tool-ui--wait-agent
     :args ((timeout_ms integer :optional

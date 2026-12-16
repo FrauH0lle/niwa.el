@@ -1,5 +1,4 @@
-Hand an assignment to a new independent session in this workspace, receive
-its one report, or report on work another session assigned to you.
+Assign work to a new or existing workspace task session or report back to its requester.
 
 ### When to use `Delegate`
 
@@ -8,9 +7,9 @@ its one report, or report on work another session assigned to you.
   owner's chat, write the full assignment; the new session sees only that
   text, not this conversation. Pick a `preset` or `model` only when the user
   asked; the owner's launch menu limits the choices and a refused choice
-  sends nothing.
-- `threads`: in the owner's workspace chat, list recently seen Inbox threads
-  by title, URL, connection and thread ID. When the owner asks you to
+  sends nothing. For a follow-up, pass `task_session` after its final report.
+- In the owner's workspace chat, Read `workspace://inbox/` and follow the
+  connection's thread links. When the owner asks you to
   investigate a source thread, pass its exact `connection` and `thread_id`
   to a new `start`. Ask if the thread is ambiguous; don't guess IDs from
   prose or replace an existing binding. The binding routes follow-ups to
@@ -37,11 +36,10 @@ its one report, or report on work another session assigned to you.
   keep it, pass an empty string to clear it.
 - In a Router turn Ask is unavailable and nobody waits for an answer: route,
   make no call, or use `Notify` when a person must decide.
-- `status`: see the state of requests you made or received. Read the returned
-  `address` for the assignment and latest report, or search `workspace://requests/`.
 
 ### When NOT to use `Delegate`
 
+- To inspect an assignment or report, Read its `address` or search `workspace://requests/`.
 - Quick lookups or work for the current turn: do it yourself or use Agent.
 - A new commit after a finished report is not a new assignment.
 

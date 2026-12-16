@@ -65,16 +65,13 @@ metadata (permissions, groups, read-only status).  The `gptel-tool' is
 created as a side effect of registration and handles serialization."
   name              ; string: "Read", "ApplyPatch", "Bash"
   handler           ; function: the actual tool implementation
-  description       ; string: short LLM-facing description (for schema, "ToolSearch")
-  summary           ; string: ultra-short one-liner that ToolSearch matches
-                    ;   and the specialist tool listing shows.  Defaults
-                    ;   to the description's first sentence.
+  description       ; string: short LLM-facing schema description
+  summary           ; string: searchable catalog summary
   prompt            ; string or function: detailed instructions
   prompt-source     ; plist describing the prompt's registration provenance
   args              ; arg spec list in niwa format
   category          ; string: "niwa" (default)
   ;; Behavioral declarations
-  inspection-only-p ; declaration authorizes resource inspection, not tool dispatch
   read-only-p       ; t if tool never modifies state
   snapshot-p        ; t if the touched file participates in the final patch
   destructive-p     ; t or function: needs extra confirmation
@@ -103,8 +100,6 @@ created as a side effect of registration and handles serialization."
                     ;   Called with (name args result render-data) and must be pure.
   ;; Back-reference
   gptel-tool        ; the `gptel-tool' struct created during registration
-  ;; Appended last so existing slot indices, which compiled callers inline,
-  ;; stay stable.
   contextualize)    ; function or nil: (args summary) -> (args . summary)
                     ;   resolved for the current owner buffer; see
                     ;   `niwa-tool-contextual-contract'
@@ -117,30 +112,26 @@ created as a side effect of registration and handles serialization."
   "Hash-table mapping (CATEGORY NAME) lists to `niwa-tool' structs.")
 
 (defconst niwa-tool--builtin-registrars
-  '(("Agent" "InterruptAgent" "ListAgents" "SendMessage"
-     "ToolSearch" "WaitAgent"
+  '(("Agent" "InterruptAgent" "SendMessage" "WaitAgent"
      niwa-tool-ui niwa-tool-ui--register)
     ("Ask" niwa-tool-ask niwa-tool-ask-register)
-    ("Bash" "Eval" "ListExecutions" "Monitor" "StopExecution" "WriteStdin"
+    ("Bash" "Eval" "Monitor" "StopExecution" "WriteStdin"
      niwa-tool-exec-registration niwa-tool-exec--register)
-    ("EmacsDescribe" "EmacsFind" "EmacsManual"
+    ("EmacsDescribe" "EmacsFind"
      niwa-tool-introspect niwa-tool-introspect--register)
     ("Glob" "Grep" "Read"
      niwa-tool-fs niwa-tool-fs--register)
     ("ApplyPatch" niwa-tool-patch-registration niwa-tool-patch-register)
     ("SharedCreate" "SharedEdit" "SharedSaveImage"
      niwa-tool-editing niwa-tool-editing--register)
-    ("CreateGoal" "GetGoal" "UpdateGoal" niwa-tool-goal niwa-tool-goal--register)
+    ("CreateGoal" "UpdateGoal" niwa-tool-goal niwa-tool-goal--register)
     ("Schedule" niwa-tool-schedule niwa-tool-schedule--register)
     ("Delegate" niwa-tool-delegate niwa-tool-delegate--register)
     ("Inbox" niwa-tool-inbox niwa-tool-inbox--register)
-    ("InboxLookup" niwa-tool-inbox-lookup niwa-tool-inbox-lookup--register)
     ("Imenu" "Treesitter" "XrefDefinitions" "XrefReferences"
      niwa-tool-code niwa-tool-code--register)
-    ("ListSkills" "Skill" niwa-tool-skills niwa-tool-skills--register)
-    ("SubscriptionUsage" niwa-tool-usage niwa-tool-usage--register)
-    ("TaskList" "TaskWrite"
-     niwa-tool-task niwa-tool-task--register)
+    ("Skill" niwa-tool-skills niwa-tool-skills--register)
+    ("TaskWrite" niwa-tool-task niwa-tool-task--register)
     ("NoteWrite" niwa-tool-note niwa-tool-note-register)
     ("Notify" niwa-tool-notify niwa-tool-notify-register)
     ("WebFetch" "WebSearch"
@@ -200,7 +191,7 @@ edit it."
 (defun niwa-tool-callable-p (tool)
   "Return non-nil if TOOL has an unambiguous route through live Eval."
   (let ((name (niwa-tool-call-name tool)))
-    (and (not (member name '("Eval" "ToolSearch" "Skill")))
+    (and (not (member name '("Eval" "Skill")))
          (not (string-search "/" (niwa-tool-category tool)))
          (eq tool (niwa-tool-for-call name)))))
 
@@ -340,6 +331,11 @@ GROUPS is a list of symbols."
 ;;
 ;;; Unified tools list resolver
 
+(defconst niwa-tool-inspection-groups
+  '((util skills tools goal quotas inbox) (tasks tasks) (agents agents)
+    (eval executions) (elisp info))
+  "Group membership of inspection families, independent of callable tools.")
+
 (defvar niwa-tool--resolve-cache (make-hash-table :test #'equal)
   "Memo table for `niwa-tool-resolve' keyed on SPECS `equal'.
 Invalidated by `niwa-tool--invalidate-resolve-cache' on every
@@ -360,10 +356,11 @@ SPECS is a list where each element is one of:
                     path
   - (:tool NAME :description TEXT)  as (:tool NAME); see
                     `niwa-tool-resolve-gptel' for TEXT
-  - (:discoverable X)   expose X through ToolSearch and live Eval
+  - (:inspect FAMILY)   authorize resource inspection, not a tool call
+  - (:discoverable X)   add X to the specialist catalog
 
-Returns a plist (:active TOOLS :discoverable TOOLS) where each TOOLS is a
-list of niwa-tool structs.  Result is memoized on SPECS `equal' --
+Returns :active and :discoverable lists of niwa-tool structs and
+:inspections with the inspection specs.  Result is memoized on SPECS `equal' --
 resolution is a hot path (every sub-agent spawn re-resolves) and the
 tool registry is stable between register/clear events.  The cache is
 invalidated at registration boundaries via `niwa-tool-register'
@@ -371,20 +368,16 @@ and `niwa-tool-clear-registry'."
   (let ((cached (gethash specs niwa-tool--resolve-cache 'miss)))
     (if (not (eq cached 'miss))
         cached
-      (let (active deferred)
+      (let (active deferred inspections)
         (dolist (spec specs)
-          (cond
-           ;; (:discoverable X) -> resolve X, add to deferred list
-           ((and (listp spec) (eq :discoverable (car spec)))
-            (let ((inner (cadr spec)))
-              (dolist (tool (niwa-tool--resolve-one inner))
-                (if (equal (niwa-tool-name tool) "Skill")
-                    (push tool active)
-                  (push tool deferred)))))
-           ;; Any other form -> resolve and add to active list
-           (t
-            (dolist (tool (niwa-tool--resolve-one spec))
-              (push tool active)))))
+          (let ((later (eq (car-safe spec) :discoverable)))
+            (dolist (item (niwa-tool--resolve-one (if later (cadr spec) spec)))
+              (cond
+               ((symbolp item)
+                (let ((grant (list :inspect item)))
+                  (cl-pushnew (if later (list :discoverable grant) grant) inspections :test #'equal)))
+               ((and later (not (equal (niwa-tool-name item) "Skill"))) (push item deferred))
+               (t (push item active))))))
         (setq active (delete-dups (nreverse active))
               deferred (cl-remove-if (lambda (tool) (memq tool active))
                                      (delete-dups (nreverse deferred))))
@@ -392,22 +385,28 @@ and `niwa-tool-clear-registry'."
           (unless (niwa-tool-callable-p tool)
             (error "Tool %s cannot be discovered through live Eval; expose it natively"
                    (niwa-tool-call-name tool))))
-        (let ((result (list :active active :discoverable deferred)))
+        (let ((result (list :active active :discoverable deferred :inspections inspections)))
           (puthash specs result niwa-tool--resolve-cache)
           result)))))
 
 (defun niwa-tool--resolve-one (spec)
-  "Resolve a single SPEC into a list of niwa-tool structs.
+  "Resolve a single SPEC into niwa-tool structs and inspection symbols.
 
 SPEC is one of:
   - SYMBOL          bare symbol, try group first then tool name
+  - (:inspect FAMILY)  grant inspection
   - (:group GROUP)  expand group
   - (:tool NAME)    look up by name or path"
   (cond
-   ;; (:group GROUP) -> expand group
-   ((and (listp spec) (eq :group (car spec)))
-    (let ((group (cadr spec)))
-      (or (niwa-tool-for-groups (list group))
+   ((eq (car-safe spec) :inspect)
+    (unless (and (length= spec 2)
+                 (cl-some (lambda (entry) (memq (cadr spec) (cdr entry))) niwa-tool-inspection-groups))
+      (error "Invalid inspection: %S" spec))
+    (cdr spec))
+   ((or (eq (car-safe spec) :group)
+        (and (symbolp spec) (or (assq spec niwa-tool-inspection-groups) (niwa-tool-group-exists-p spec))))
+    (let ((group (if (symbolp spec) spec (cadr spec))))
+      (or (append (alist-get group niwa-tool-inspection-groups) (niwa-tool-for-groups (list group)))
           (error "Unknown tool group: %s" group))))
    ;; (:tool NAME-OR-PATH) -> look up single tool
    ((and (listp spec) (eq :tool (car spec)))
@@ -424,12 +423,9 @@ SPEC is one of:
       (list tool)))
    ;; Bare symbol -> group-first-then-tool heuristic
    ((symbolp spec)
-    (if (niwa-tool-group-exists-p spec)
-        (niwa-tool-for-groups (list spec))
-      (let ((tool (niwa-tool-get (symbol-name spec))))
-        (if tool
-            (list tool)
-          (error "Unknown group or tool: %s" spec)))))
+    (if-let* ((tool (niwa-tool-get (symbol-name spec))))
+        (list tool)
+      (error "Unknown group or tool: %s" spec)))
    (t (error "Invalid tool spec: %S" spec))))
 
 (defun niwa-tool-resolve-gptel (specs)
@@ -798,8 +794,7 @@ Required:
   :name         STRING   Tool name
   :description  STRING   Short LLM-facing description
 
-  :summary      STRING   Optional ultra-short one-liner that ToolSearch
-                         matches and the specialist tool listing shows.
+  :summary      STRING   Optional searchable catalog summary.
                          Defaults to the description's first sentence;
                          full descriptions are not searched.
 
@@ -826,8 +821,8 @@ Optional (both forms):
   :contextualize    FN           Native only.  Called in the owner's buffer as
                                  (fn args summary) with the registered
                                  specification; returns (ARGS . SUMMARY)
-                                 for what ToolSearch and the specialist
-                                 listing show.  Must not edit its inputs.
+                                 for live Eval contracts.  Must not edit
+                                 its inputs.
   :category         STRING       Tool category (default \"niwa\")
   :groups           LIST         Group symbols: (read edit tasks agents ...)
   :read-only-p      BOOL         Tool never modifies state

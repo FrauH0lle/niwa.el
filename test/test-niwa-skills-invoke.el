@@ -22,9 +22,11 @@
 (require 'niwa-models)
 
 (require 'niwa-pipeline)
+(require 'niwa-reminders)
 (require 'niwa-skills-core)
 (require 'niwa-skills-invoke)
 (require 'niwa-skills-preparation)
+(require 'niwa-skills-prompt)
 (require 'niwa-structs)
 (require 'niwa-tool-exec)
 (require 'niwa-tool-render-data)
@@ -2129,221 +2131,31 @@ description: Yell
           (should (string-match-p "disabled" received)))
       (delete-directory user-dir t))))
 
-(niwa-deftest niwa-skills--list-handler ()
-  ,test
-  (test)
-  :doc "returns active model-invocable enabled skills"
-  (let* ((user-dir (make-temp-file "niwa-skills-state-" t))
-         (niwa-user-dir (file-name-as-directory user-dir))
-         (session (niwa-skills-test--make-session nil user-dir))
-         (alpha (niwa-skill--create
-                 :name "alpha" :description "Alpha helper"
-                 :active-p t :model-invocable-p t))
-         (beta (niwa-skills-test--stateful-skill
-                :name "beta" :description "Beta helper"
-                :active-p t :model-invocable-p t
-                :workspace (niwa-session-workspace session)))
-         (model-disabled (niwa-skill--create
-                          :name "internal" :description "Internal"
-                          :active-p t :model-invocable-p nil))
-         (dormant (niwa-skill--create
-                   :name "dormant" :description "Dormant"
-                   :active-p nil :model-invocable-p t
-                   :path-patterns '("*.el")))
-         received)
-    (unwind-protect
-        (progn
-          (setf (niwa-session-skills session)
-                (list alpha beta model-disabled dormant))
-          (niwa-skills-set-enabled beta nil)
-          (with-temp-buffer
-            (setq niwa--session session)
-            (niwa-skills--list-handler
-             (lambda (r)
-               (setq received (test-niwa-skills--handler-result r)))
-             (list :query "alp")))
-          (should (string-match-p "alpha: Alpha helper" received))
-          (should-not (string-match-p "beta" received))
-          (should-not (string-match-p "internal" received))
-          (should-not (string-match-p "dormant" received))
-          (setq received nil)
-          (with-temp-buffer
-            (setq niwa--session session)
-            (niwa-skills--list-handler
-             (lambda (r)
-               (setq received (test-niwa-skills--handler-result r)))
-             (list :query "Dormant")))
-          (should (string-match-p "dormant \\[dormant path-scoped\\]: Dormant"
-                                  received))
-          (should-not (string-match-p "internal" received)))
-      (delete-directory user-dir t)))
-
-  :doc "a query marks matching user-only skills instead of hiding them"
-  (let* ((user-dir (make-temp-file "niwa-skills-state-" t))
-         (niwa-user-dir (file-name-as-directory user-dir))
-         (session (niwa-skills-test--make-session nil user-dir))
-         (user-only (niwa-skill--create
-                     :name "retro" :description "Retrospective review"
-                     :active-p t :model-invocable-p nil :user-invocable-p t))
-         (disabled (niwa-skills-test--stateful-skill
-                    :name "retro-old" :description "Old retrospective"
-                    :active-p t :model-invocable-p nil :user-invocable-p t
-                    :workspace (niwa-session-workspace session)))
-         (hidden (niwa-skill--create
-                  :name "retro-internal" :description "Internal retrospective"
-                  :active-p t :model-invocable-p nil :user-invocable-p nil))
-         received)
-    (unwind-protect
-        (progn
-          (setf (niwa-session-skills session) (list user-only disabled hidden))
-          (niwa-skills-set-enabled disabled nil)
-          (with-temp-buffer
-            (setq niwa--session session)
-            (niwa-skills--list-handler
-             (lambda (r) (setq received (test-niwa-skills--handler-result r)))
-             (list :query "retro")))
-          (should (string-match-p "No model-invocable skills match" received))
-          (should (string-match-p "User-only.*\\$retro\\b" received))
-          (should-not (string-match-p "retro-old" received))
-          (should-not (string-match-p "retro-internal" received))
-          ;; The unqueried listing stays the model-invocable roster.
-          (setq received nil)
-          (with-temp-buffer
-            (setq niwa--session session)
-            (niwa-skills--list-handler
-             (lambda (r) (setq received (test-niwa-skills--handler-result r)))
-             nil))
-          (should-not (string-match-p "retro" received)))
-      (delete-directory user-dir t)))
-
-  :doc "refreshes session skills before listing"
-  (let* ((user-dir (make-temp-file "niwa-skills-state-" t))
-         (niwa-user-dir (file-name-as-directory user-dir))
-         (session (niwa-skills-test--make-session))
-         (fresh (niwa-skill--create
-                 :name "fresh" :description "Fresh helper"
-                 :active-p t :model-invocable-p t))
-         refreshed
-         received)
-    (unwind-protect
-        (with-temp-buffer
-          (setq niwa--session session)
-          (cl-letf (((symbol-function 'niwa-skills-ensure-fresh)
-                     (lambda (_buffer s)
-                       (setq refreshed s)
-                       (setf (niwa-session-skills s) (list fresh)))))
-            (niwa-skills--list-handler
-             (lambda (r)
-               (setq received (test-niwa-skills--handler-result r)))
-             nil))
-          (should (eq refreshed session))
-          (should (string-match-p "fresh: Fresh helper" received)))
-      (delete-directory user-dir t)))
-
-  :doc "returns prefixed visible names that can be used with Skill"
-  (let* ((user-dir (make-temp-file "niwa-skills-state-" t))
-         (niwa-user-dir (file-name-as-directory user-dir))
-         (session (niwa-skills-test--make-session))
-         (local (niwa-skill--create
-                 :name "shared"
-                 :description "Local helper"
-                 :source 'project
-                 :source-family 'niwa
-                 :active-p t
-                 :model-invocable-p t))
-         (global (niwa-skill--create
-                  :name "shared"
-                  :description "Global helper"
-                  :source 'user
-                  :source-family 'niwa
-                  :active-p t
-                  :model-invocable-p t))
-         received)
-    (unwind-protect
-        (progn
-          (setf (niwa-session-skills session)
-                (niwa-skills--qualify-conflicting-names
-                 (list local global)))
-          (with-temp-buffer
-            (setq niwa--session session)
-            (niwa-skills--list-handler
-             (lambda (r)
-               (setq received (test-niwa-skills--handler-result r)))
-             (list :query "shared")))
-          (should (string-match-p "local:shared: Local helper" received))
-          (should (string-match-p "global:shared: Global helper" received))
-          (should-not (string-match-p "\nshared: " received)))
-      (delete-directory user-dir t))))
-
-
-;;
-;;; ListSkills selection primitives
-
-(niwa-deftest niwa-skills--listing-describe ()
-  ,test
-  (test)
-  :doc "short entries are returned as-is"
-  (let ((skill (niwa-skill--create
-                :name "simplify"
-                :description "Review changed code for reuse")))
-    (should (equal "- simplify: Review changed code for reuse"
-                   (niwa-skills--listing-describe skill))))
-
-  :doc "entries longer than the cap are truncated with ellipsis"
-  (let* ((niwa-skills-listing-max-entry-chars 20)
-         (skill (niwa-skill--create
-                 :name "n"
-                 :description "xxxxxxxxxxxxxxxxxxxxxxxxxxxxx"))
-         (entry (niwa-skills--listing-describe skill)))
-    (should (= 20 (length entry)))
-    (should (string-suffix-p "..." entry)))
-
-  :doc "empty descriptions still produce a stable entry"
-  (let ((skill (niwa-skill--create :name "demo")))
-    (should (equal "- demo: "
-                   (niwa-skills--listing-describe skill)))))
-
-(niwa-deftest niwa-skills--listing-candidates ()
-  ,test
-  (test)
-  :doc "returns only active, model-invocable skills"
-  (let* ((session (niwa-skills-test--make-session nil "/tmp/l"))
-         (active-invocable
-          (niwa-skill--create :name "a" :description "A"
-                                 :model-invocable-p t :active-p t))
-         (dormant
-          (niwa-skill--create :name "b" :description "B"
-                                 :model-invocable-p t
-                                 :path-patterns '("*.el")
-                                 :active-p nil))
-         (disabled
-          (niwa-skill--create :name "c" :description "C"
-                                 :model-invocable-p nil :active-p t)))
-    (setf (niwa-session-skills session)
-          (list active-invocable dormant disabled))
-    (let ((names (mapcar #'niwa-skill-name
-                         (niwa-skills--listing-candidates session))))
-      (should (equal '("a") names))))
-
-  :doc "omits user-disabled skills"
-  (let* ((user-dir (make-temp-file "niwa-skills-state-" t))
-         (niwa-user-dir (file-name-as-directory user-dir))
-         (session (niwa-skills-test--make-session nil user-dir))
-         (enabled (niwa-skill--create
-                   :name "enabled" :description "E"
-                   :model-invocable-p t :active-p t))
-         (disabled (niwa-skills-test--stateful-skill
-                    :name "disabled" :description "D"
-                    :model-invocable-p t :active-p t
-                    :workspace (niwa-session-workspace session))))
-    (unwind-protect
-        (progn
-          (setf (niwa-session-skills session) (list enabled disabled))
-          (niwa-skills-set-enabled disabled nil)
-          (let ((names (mapcar #'niwa-skill-name
-                               (niwa-skills--listing-candidates session))))
-            (should (equal '("enabled") names))))
-      (delete-directory user-dir t))))
+(niwa-deftest niwa-skills-path-notice-description
+    (:doc "Path notices retain short and empty descriptions and truncate long ones")
+  (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session)
+    (let* ((niwa-skills-listing-max-entry-chars 20)
+           (gptel--known-backends nil)
+           (backend (gptel-make-openai "notices" :key "test" :models '(test)))
+           (data (list :messages [(:role "user" :content "task")]))
+           (fsm (gptel-make-fsm :info (list :buffer (current-buffer) :backend backend
+                                            :data data :position (point-marker)))))
+      (setq-local niwa--current-request (niwa-request--create :session niwa--session :fsm fsm)
+                  gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
+                                      '("Read" "Skill")))
+      (setf (niwa-session-skills niwa--session)
+            (cl-loop for (name description) in '(("brief" "Inspect") ("empty" nil)
+                                                 ("n" "xxxxxxxxxxxxxxxxxxxxxxxxxxxx"))
+                     collect (niwa-skill--create :name name :description description
+                                                 :path-patterns '("*.el") :active-p nil)))
+      (niwa-skills-install-activation-hook)
+      (run-hook-with-args 'niwa-post-tool-use-functions
+                          '(:tool-name "Read" :tool-category "niwa" :tool-input (:file_path "a.el")))
+      (niwa-reminders--handle-inject fsm)
+      (let ((text (json-encode data)))
+        (dolist (part '("`brief`" "Inspect" "`empty`" "`n`" "xxxxxxxxxxxx..."))
+          (should (string-search part text)))
+        (should-not (string-search "xxxxxxxxxxxxx" text))))))
 
 (niwa-deftest niwa-skills-format-attachment
   (:doc "formats one prepared attachment as a mandatory instruction")

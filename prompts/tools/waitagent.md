@@ -6,7 +6,7 @@ Wait for mailbox activity, new user steering, or a bounded timeout.
 
 ### When NOT to use `WaitAgent`
 
-- Inspecting current activity without suspending; ListAgents supplies it.
+- To inspect activity without waiting, read `sessions://current/agents/`.
 - There is no expected activity and useful independent work remains.
 
 ### How to use `WaitAgent`

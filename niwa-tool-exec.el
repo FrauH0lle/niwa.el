@@ -617,19 +617,6 @@ CALLBACK receives the envelope.  ARGS has :command; KIND may be `monitor'."
                   (plist-put envelope :render-data render-data))))
      :chars chars :wait-ms wait-ms :request niwa--current-request)))
 
-(defun niwa-tool-exec--list-executions (_args)
-  "Return yielded executions visible to the current model owner."
-  (let ((session (niwa-queue--current-session))
-        (owner (niwa-current-origin)))
-    (unless session
-      (error "ListExecutions requires an active session"))
-    (let* ((facts (niwa-execution-list session owner))
-           (result
-            (if facts
-                (mapconcat #'niwa-tool-exec--execution-facts-xml facts "\n")
-              "No yielded executions.")))
-      (list :result result :status 'success))))
-
 (defun niwa-tool-exec--stop-execution (callback args)
   "Stop one owner-scoped yielded execution named by ARGS."
   (let ((execution-id (plist-get args :execution_id))

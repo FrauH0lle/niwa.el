@@ -51,7 +51,7 @@
       (plist-get outcome :result))))
 
 (niwa-deftest niwa-resource-executions-live
-  (:quiet t :doc "Own live inspection matches ListExecutions and leaves unread bytes for polling")
+  (:quiet t :doc "Own live inspection identifies the job and leaves unread bytes for polling")
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa--chat-buffer "Owner" t workspace)
       (let* ((session niwa--session)
@@ -67,7 +67,6 @@
               (with-temp-file gate)
               (niwa-test--await 5 "Missing unread output"
                 (= 7 (plist-get (car (niwa-execution-list session "/root")) :output-bytes)))
-              (should (string-search id (test-niwa-output--call t "ListExecutions")))
               (should (string-search base (test-niwa-output--call t "Read" :file_path "sessions://current")))
               (should (string-search link (test-niwa-output--call t "Read" :file_path "sessions://current/executions/")))
               (should (string-search "private command" (test-niwa-output--call t "Read" :file_path link)))
@@ -78,7 +77,8 @@
                 (let ((status (test-niwa-output--call t "Read" :file_path link)) result)
                   (should (string-search id status))
                   (should-not (string-match-p "private command\\|pending\\|output[/_]" status))
-                  (should-not (string-search id (test-niwa-output--call t "ListExecutions")))
+                  (should-not (string-search id (test-niwa-output--call
+                                                 t "Read" :file_path "sessions://current/executions/")))
                   (test-niwa-output--call nil "WriteStdin" :execution_id id :chars "" :yield_time_ms 1)
                   (test-niwa-output--call nil "StopExecution" :execution_id id)
                   (niwa-pipeline-run-tool-outcome
@@ -95,7 +95,7 @@
           (test-niwa-execution--stop-all session "/root" (list id)))))))
 
 (niwa-deftest niwa-resource-executions-status-only
-  (:quiet t :doc "An observer keeps only ListExecutions and sees its own live command")
+  (:quiet t :doc "Only the owning origin sees the observer's command in its current listing")
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa--chat-buffer "Observer" t workspace)
       (let* ((session niwa--session)
@@ -105,14 +105,15 @@
              (base "sessions://current/executions/"))
         (unwind-protect
             (progn
-              (should-not (string-search id (test-niwa-output--call t "ListExecutions")))
+              (should-not (string-search id (test-niwa-output--call t "Read" :file_path base)))
               (test-niwa-output--call nil "Read" :file_path (concat base id))
+              (let ((niwa--current-request (niwa-request--create :origin "/root/sibling" :session session)))
+                (should-not (string-search id (test-niwa-output--call t "Read" :file_path base)))
+                (test-niwa-output--call nil "Read" :file_path (concat base id)))
+              ;; The restricted provider and its denials run in `niwa-role-cutover-observer'.
               (let ((niwa--current-request (niwa-request--create :origin origin :session session)))
                 (should (string-search id (test-niwa-output--call t "Read" :file_path base)))
-                (setq-local gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "ListExecutions"))))
-                (setf (niwa-session-tool-catalog session) nil)
-                (should (equal '("ListExecutions") (niwa-tools--eval-roster session)))
-                (should (string-search id (test-niwa-output--call t "ListExecutions")))))
+                (should (string-search id (test-niwa-output--call t "Read" :file_path (concat base id))))))
           (test-niwa-execution--stop-all session origin (list id)))))))
 
 (niwa-deftest niwa-resource-executions-output

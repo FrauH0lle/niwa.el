@@ -262,7 +262,7 @@ Use t for PROGRESS-ID to check all local completion links."
                                 (eq session (niwa-agent-invocation-parent-session inv))))
              (not (and request (niwa-request-cancelled-p request)))
              (niwa-tools-inspection-allowed-p
-              (or inv session) engine (if (equal family "tasks") "TaskList" "GetGoal"))))))
+              (or inv session) engine (if (equal family "tasks") 'tasks 'goal))))))
 
 (defun niwa-workspace-resource--progress-source (session sid &optional include-data)
   "Find SID's visible source for SESSION, with saved progress if INCLUDE-DATA."

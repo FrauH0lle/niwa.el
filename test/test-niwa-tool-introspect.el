@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Verifies the three native introspection tools: registration metadata,
+;; Verifies the native introspection tools: registration metadata,
 ;; permission boundaries, and their native handlers.
 
 ;;; Code:
@@ -11,6 +11,7 @@
 (require 'gptel-request)
 (require 'niwa-tool-introspect)
 
+(require 'niwa-permission-rules)
 (require 'niwa-tools)
 (require 'helpers
          (file-name-concat
@@ -22,7 +23,7 @@
 
 
 (defconst test-niwa-tool-introspect--expected-tools
-  '("EmacsDescribe" "EmacsFind" "EmacsManual")
+  '("EmacsDescribe" "EmacsFind")
   "The native introspection tools.")
 
 
@@ -52,7 +53,7 @@
                          (insert-file-contents (plist-get provenance :path))
                          (buffer-string)))))))
 
-  :doc "(:discoverable elisp) pulls in exactly the three tools"
+  :doc "(:discoverable elisp) pulls in exactly the two tools"
   (progn
     (niwa-tool-introspect--register)
     (should (equal (sort (copy-sequence test-niwa-tool-introspect--expected-tools)
@@ -65,14 +66,13 @@
   :doc "built-in lookup registers the tools on first use"
   (progn
     (should (niwa-tool-ensure "EmacsFind"))
-    (should (niwa-tool-get "EmacsManual" "niwa")))
+    (should (niwa-tool-get "EmacsDescribe" "niwa")))
 
   :doc "per-tool max-result-size is honoured"
   (progn
     (niwa-tool-introspect--register)
     (should (= 50000 (niwa-tool-max-result-size (niwa-tool-get "EmacsDescribe" "niwa"))))
-    (should (= 20000 (niwa-tool-max-result-size (niwa-tool-get "EmacsFind" "niwa"))))
-    (should (= 50000 (niwa-tool-max-result-size (niwa-tool-get "EmacsManual" "niwa"))))))
+    (should (= 20000 (niwa-tool-max-result-size (niwa-tool-get "EmacsFind" "niwa"))))))
 
 (niwa-deftest niwa-tool-introspect--describe-kind
   (:doc "explicit kinds win; otherwise function, variable, then library for source")
@@ -146,7 +146,7 @@
 (defun test-niwa-tool-introspect--call (name &rest args)
   "Run native tool NAME through its gptel interface with plist ARGS.
 Return the delivered text; omitted optional arguments are nil."
-  (let* ((tool (niwa-tool-get name "niwa"))
+  (let* ((tool (niwa-tool-ensure name))
          (niwa-permission-rules `((,name :action allow)))
 
          (niwa-protected-paths nil)
@@ -267,8 +267,7 @@ Return the delivered text; omitted optional arguments are nil."
                     ("EmacsDescribe" :symbol "subr-x" :aspect "documentation"
                      :kind "library")
                     ("EmacsFind" :kind "function")
-                    ("EmacsFind" :kind "feature" :pattern "subr-x")
-                    ("EmacsManual" :node "Top")))
+                    ("EmacsFind" :kind "feature" :pattern "subr-x")))
       (should (string-prefix-p "Error:"
                                (apply #'test-niwa-tool-introspect--call call)))))
 
@@ -279,11 +278,9 @@ Return the delivered text; omitted optional arguments are nil."
         (info-lookup-cache (copy-tree info-lookup-cache)))
     (unwind-protect
         (niwa-test--with-captured-diagnostics nil
-          (should (string-match-p "elisp" (test-niwa-tool-introspect--ok "EmacsManual")))
-          (should (string-match-p "Lists" (test-niwa-tool-introspect--ok
-                                           "EmacsManual" :manual "cl")))
-          (should (string-match-p "Lisp" (test-niwa-tool-introspect--ok
-                                          "EmacsManual" :manual "elisp" :node "Top")))
+          (should (string-search "info://elisp" (test-niwa-tool-introspect--ok "Read" :file_path "info://")))
+          (should (string-search "info://cl/Lists" (test-niwa-tool-introspect--ok "Read" :file_path "info://cl")))
+          (should (string-search "Lisp" (test-niwa-tool-introspect--ok "Read" :file_path "info://elisp/Top")))
           (should (string-match-p "car" (test-niwa-tool-introspect--ok
                                          "EmacsDescribe" :symbol "car" :aspect "manual"))))
       (dolist (buffer (buffer-list))
@@ -291,23 +288,20 @@ Return the delivered text; omitted optional arguments are nil."
 
 
 (niwa-deftest niwa-tool-introspect/non-ascii
-  (:before-each (niwa-tool-introspect--register))
-  ,test
-  (test)
-  :doc "non-ASCII manual node names reach the pipeline result as multibyte text"
-  (let (context)
-    (cl-letf (((symbol-function 'Info-build-node-completions)
-               (lambda (_manual) (list (cons "Café — node" nil)))))
-      (niwa-pipeline--step-handler
-       (list :tool (niwa-tool-get "EmacsManual" "niwa")
-             :args '(:manual "elisp") :cancel-cell (list #'ignore))
-       (lambda (ctx) (setq context ctx)) #'ignore))
-    (let ((text (plist-get context :result)))
-      (should (multibyte-string-p text))
-      (should (string-match-p "Café — node" text)))))
+  (:doc "non-ASCII Info node names round-trip through the pipeline")
+  (let ((Info-directory-list (list default-directory))
+        (Info-additional-directory-list nil)
+        (Info-file-completions nil))
+    (with-temp-file "sample.info"
+      (insert "Fixture\n\x1f\nFile: sample,  Node: Café — node\n\nEvidence\n"))
+    (let ((listing (test-niwa-tool-introspect--ok "Read" :file_path "info://sample")))
+      (should (string-match "info://sample/[^\n]+" listing))
+      (let ((text (test-niwa-tool-introspect--ok "Read" :file_path (match-string 0 listing))))
+        (should (multibyte-string-p text))
+        (should (string-search "Café — node" text))))))
 
-(ert-deftest niwa-tool-introspect--manual-preserves-existing-info ()
-  "Reading a node leaves an existing Info reader and the caller unchanged."
+(niwa-deftest niwa-tool-introspect/manual-preserves-existing-info
+  (:doc "Reading a node leaves an existing Info reader and the caller unchanged.")
   (let ((before (buffer-list))
         (Info-history nil)
         (Info-history-list nil))
@@ -327,7 +321,7 @@ Return the delivered text; omitted optional arguments are nil."
                 (goto-char 4)
                 (should (string-match-p
                          "Node: Top"
-                         (niwa-tool-introspect--manual-node-contents "elisp" "Top")))
+                         (test-niwa-tool-introspect--ok "Read" :file_path "info://elisp/Top")))
                 (should (eq (current-buffer) caller))
                 (should (= (point) 4))
                 (should (equal (buffer-string) "Caller contents"))))

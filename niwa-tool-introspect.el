@@ -7,10 +7,10 @@
 
 ;;; Commentary:
 
-;; Three native Emacs introspection tools with niwa permissions, result
+;; Native Emacs introspection tools with niwa permissions, result
 ;; limits, persistence and rendering: EmacsDescribe reads one symbol's or
 ;; library's documentation, source, manual section or value; EmacsFind matches
-;; names, features and load-path entries; EmacsManual reads Info manuals.
+;; names and load-path entries.
 ;; Available through the discoverable elisp group.
 
 ;;; Code:
@@ -107,7 +107,7 @@ for a source read.  Return nil when nothing matches."
 (defun niwa-tool-introspect--primary-value (args)
   "Return the first meaningful primary value from introspection ARGS."
   (catch 'found
-    (dolist (key '(:symbol :node :manual :pattern :kind))
+    (dolist (key '(:symbol :pattern :kind))
       (let ((value (plist-get args key)))
         (when (and (stringp value) (not (string-empty-p value)))
           (throw 'found value))))
@@ -121,7 +121,6 @@ for a source read.  Return nil when nothing matches."
        ("source" 'source)
        ((or "documentation" "manual") 'documentation)
        (_ 'result)))
-    ("EmacsManual" (if (plist-get args :node) 'documentation 'result))
     ("EmacsFind" 'completions)
     (_ 'result)))
 
@@ -167,16 +166,6 @@ for a source read.  Return nil when nothing matches."
 
 ;;
 ;;; Handlers
-
-(defun niwa-tool-introspect--manual-node-contents (manual node)
-  "Return contents of NODE in Info MANUAL without displaying it."
-  (with-temp-buffer
-    ;; Enter Info mode first so navigation does not select an Info window.
-    ;; A saved window configuration would overwrite semantic reader positions
-    ;; if a live view redraws while Info loads the node.
-    (Info-mode)
-    (Info-goto-node (format "(%s)%s" manual node))
-    (buffer-substring-no-properties (point-min) (point-max))))
 
 (defun niwa-tool-introspect--symbol-in-manual (symbol)
   "Return the Info documentation for SYMBOL, if it exists."
@@ -344,29 +333,13 @@ Source is preferred over compiled files within one directory."
         (_ (error "Unknown EmacsFind kind: %s" kind)))
       "\n"))))
 
-(defun niwa-tool-introspect--manual (args)
-  "Return EmacsManual's result for ARGS."
-  (let ((manual (niwa-tool-introspect--present (plist-get args :manual)))
-        (node (niwa-tool-introspect--present (plist-get args :node))))
-    (list
-     :result
-     (cond
-      (node
-       (unless manual (error "EmacsManual needs the manual containing node %s" node))
-       (niwa-tool-introspect--manual-node-contents manual node))
-      (manual
-       (json-serialize (vconcat (mapcar #'car (Info-build-node-completions manual)))))
-      (t
-       (json-serialize
-        (vconcat (info--filter-manual-names (info--manual-names nil)))))))))
-
 
 ;;
 ;;; Registration
 
 ;;;###autoload
 (defun niwa-tool-introspect--register ()
-  "Register the three native Emacs introspection tools."
+  "Register the native Emacs introspection tools."
   (niwa-define-tool
    :name "EmacsDescribe"
    :description "Read a symbol's or library's documentation, source, location, Info manual section, or global value from the running Emacs."
@@ -399,22 +372,6 @@ Source is preferred over compiled files within one directory."
    :groups (elisp)
    :read-only-p t
    :max-result-size 20000
-   :render-transform #'niwa-tool-introspect--render-transform
-   :renderer '((success . niwa-tool-introspect--render)))
-
-  (niwa-define-tool
-   :name "EmacsManual"
-   :description "List Info manuals, list a manual's nodes, or read one node through Emacs."
-   :summary "Read Emacs Info manuals: list manuals, list a manual's nodes, or read a node."
-   :prompt-file "prompts/tools/emacsmanual.md"
-   :handler #'niwa-tool-introspect--manual
-   :args ((manual string :optional
-                  "Info manual such as \"elisp\" or \"cl\". Omit to list manuals.")
-          (node string :optional
-                "Node of MANUAL such as \"Sequences Arrays Vectors\". Omit to list MANUAL's nodes."))
-   :groups (elisp)
-   :read-only-p t
-   :max-result-size 50000
    :render-transform #'niwa-tool-introspect--render-transform
    :renderer '((success . niwa-tool-introspect--render))))
 

@@ -185,7 +185,7 @@
   '("Read" "Glob" "Grep"
     "XrefReferences" "XrefDefinitions" "Imenu" "Treesitter"
     "WebSearch" "WebFetch"
-    "ApplyPatch" "Bash" "WriteStdin" "ListExecutions" "StopExecution")
+    "ApplyPatch" "Bash" "WriteStdin" "StopExecution")
   "Exact tool surface available to an ephemeral side conversation.")
 
 (defvar-local niwa-side-conversation--side-buffer nil

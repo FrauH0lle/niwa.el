@@ -46,25 +46,19 @@
     ,test)
   (test)
   :doc "discovery matches installed manuals without reading their contents"
-  (progn
-    (should (string-search manual (test-niwa-info--call t "EmacsManual")))
-    (let ((after-insert-file-functions
-           (list (lambda (_)
-                   (when (string-search "Other evidence" (buffer-string))
-                     (ert-fail "Manual content loaded during discovery"))
-                   nil))))
-      (should (string-search base (test-niwa-info--call t "Read" :file_path "info://")))))
+  (let ((after-insert-file-functions
+         (list (lambda (_)
+                 (when (string-search "Other evidence" (buffer-string))
+                   (ert-fail "Manual content loaded during discovery"))
+                 nil))))
+    (should (equal (concat "1\t" base)
+                   (string-trim (test-niwa-info--call t "Read" :file_path "info://")))))
   :doc "follow a manual to a reserved node name and compare its actual text"
-  (let* ((legacy (test-niwa-info--call t "EmacsManual" :manual manual))
-         (listing (test-niwa-info--call t "Read" :file_path base))
-         (link (car (last (split-string listing "[ \t\n]" t)))))
-    (should (member name (json-parse-string legacy :array-type 'list)))
-    (should (string-search (concat base "/Top") listing))
-    (should-not (string-search "needle" listing))
-    (should (equal address link))
-    (should (equal text (test-niwa-info--call t "EmacsManual" :manual manual :node name)))
+  (let* ((listing (test-niwa-info--call t "Read" :file_path base))
+         (links (split-string (replace-regexp-in-string "^ *[0-9]+\t" "" listing) "\n" t)))
+    (should (equal (list (concat base "/Top") address) links))
     (should (equal text (replace-regexp-in-string
-                         "^ *[0-9]+\t" "" (test-niwa-info--call t "Read" :file_path link)))))
+                         "^ *[0-9]+\t" "" (test-niwa-info--call t "Read" :file_path (cadr links))))))
   :doc "Grep matches only the selected node and leads back to the exact Read line"
   (let* ((result (test-niwa-info--call t "Grep" :path address :pattern "needle|Other"
                                        :output_mode "content" :offset 1 :head_limit 1))
@@ -164,7 +158,7 @@
             (should (eq 'cancelled (plist-get (car outcomes) :reason)))
             (should-not (directory-files temporary-file-directory nil "^niwa-resource-search-")))
         (niwa-execution-teardown-all))))
-  :doc "installed tagged manuals match EmacsManual without disturbing the current composer"
+  :doc "installed tagged manuals match Emacs Info without disturbing the current composer"
   (let ((Info-directory-list nil)
         (draft "> unsubmitted\nsecond line"))
     (info-initialize)
@@ -174,14 +168,21 @@
         (niwa-view-test--insert-composer-draft draft 3)
         (let ((before (current-window-configuration))
               (start (window-start)) (position (point))
-              (legacy (test-niwa-info--call t "EmacsManual" :manual "elisp" :node "Lists"))
+              (expected (with-temp-buffer
+                          (Info-mode)
+                          (unwind-protect
+                              (progn
+                                (Info-goto-node "(elisp)Lists")
+                                (should (equal "Lists" Info-current-node))
+                                (buffer-substring-no-properties (point-min) (point-max)))
+                            (Info-kill-buffer))))
               (history Info-history-list))
           (with-current-buffer data-buf
             (should (string-search "info://elisp/Lists"
                                    (test-niwa-info--call t "Glob" :pattern "Lists" :path "info://elisp")))
-            (should (equal legacy (replace-regexp-in-string
-                                   "^ *[0-9]+\t" ""
-                                   (test-niwa-info--call t "Read" :file_path "info://elisp/Lists"))))
+            (should (equal expected (replace-regexp-in-string
+                                     "^ *[0-9]+\t" ""
+                                     (test-niwa-info--call t "Read" :file_path "info://elisp/Lists"))))
             (test-niwa-info--call nil "Read" :file_path "info://elisp/Lists.missing"))
           (should (eq history Info-history-list))
           (should (compare-window-configurations before (current-window-configuration)))
@@ -200,7 +201,7 @@
         (should-not (string-search name failure)))))
   :doc "completion uses installed names and known Info completions without opening files"
   (with-temp-buffer
-    (test-niwa-info--call t "EmacsManual" :manual manual)
+    (should (assoc name (Info-build-node-completions manual)))
     ;; Loading the completion implementation is not a manual read.
     (require 'niwa-resource-info)
     (let ((after-insert-file-functions

@@ -131,7 +131,20 @@
             (should (equal task (niwa-workspace-inbox-route workspace connection "pr:2")))
             (with-temp-file (expand-file-name "hello.py" dir) (insert "unfinished edit\n"))
             (event "pr:2" "review")
-            (with-current-buffer buffer (should (member "InboxLookup" (mapcar #'gptel-tool-name gptel-tools))))
+            (dolist (actor (list buffer (task-buffer "issue:9")))
+              (with-current-buffer actor
+                (let (receipt)
+                  (niwa-pipeline-run-tool-outcome
+                   (niwa-tool-ensure "Read") (lambda (value) (setq receipt value))
+                   (list :file_path (format "workspace://inbox/%s/events/review" connection)))
+                  (niwa-test--await 5 "Missing review receipt" receipt)
+                  (if (eq actor buffer)
+                      (progn
+                        (should (eq 'success (plist-get receipt :status)))
+                        (should (string-search "\"thread_id\":\"pr:2\"" (plist-get receipt :result)))
+                        (should (string-search task (plist-get receipt :result))))
+                    (should (eq 'error (plist-get receipt :status)))
+                    (should-not (string-search task (plist-get receipt :result)))))))
             (should (equal branch (niwa-pub-test--git dir "branch" "--show-current")))
             (with-temp-buffer
               (insert-file-contents (expand-file-name "hello.py" dir))

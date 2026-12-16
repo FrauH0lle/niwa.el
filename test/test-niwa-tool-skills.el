@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Tests registration of the model-facing Skill and ListSkills schemas.
+;; Tests registration of the model-facing Skill schema.
 
 ;;; Code:
 
@@ -19,13 +19,10 @@
    :after-each (niwa-tool-clear-registry))
   ,test
   (test)
-  :doc "registers exactly Skill and ListSkills with skill-name extraction"
+  :doc "registers only Skill with skill-name extraction"
   (progn
     (niwa-tool-skills--register)
-    (should (equal '("ListSkills" "Skill")
-                   (sort (mapcar #'niwa-tool-name
-                                 (niwa-tool-all))
-                         #'string<)))
+    (should (equal '("Skill") (mapcar #'niwa-tool-name (niwa-tool-all))))
     (let ((skill (niwa-tool-get "Skill" "niwa")))
       (should skill)
       (should (equal "example"

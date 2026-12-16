@@ -68,11 +68,14 @@ store. Note actions, not ApplyPatch, own mutation.
 Workspace connection and Inbox resources share the stored lookup audience.
 Search rechecks the caller and visible projection before delayed delivery.
 Capabilities describe the connector, not the caller's authority. Only an
-explicit view Read requests connector content through the existing fetch
-transport. It rechecks visibility and view applicability before delivery.
+explicit Read of a connector-declared view requests fresh content. A fetch
+flag alone does not define a view. Niwa rechecks visibility and view
+applicability before delivery.
 Routing and reply decisions remain separate explicit operations. `Inbox`
 owns thread actions; `Delegate` owns assignments and reports. Connector
 manifests may narrow local actions and inputs, never widen caller authority.
+`Outbox` stages connector operations; `workspace://outbox/` only shows
+permitted records. Reading an uncertain outcome never retries delivery.
 
 MCP discovery uses local hub metadata at two levels: configured servers,
 then one connected server's advertised resources. Glob matches names and
@@ -113,8 +116,8 @@ collection or an exact backend starts fresh provider requests. A directory
 listing of `niwa://`, completion and link rendering use no provider transport.
 
 Search exclusions follow the logical resource family even after descendant
-dispatch resolves a backing directory. Artifact discovery omits unpublished
-execution spools, and installed-document discovery remains Markdown-only.
+dispatch resolves a backing directory. Session output discovery omits
+unpublished execution spools. Installed documents remain Markdown-only.
 Retained tool output belongs under `sessions://SID/executions/output/`;
 workspace roster visibility grants no access to another session's evidence.
 Retired execution output may be gzip-backed behind the same logical `.log`
@@ -186,6 +189,21 @@ boundaries. Empty discovery does not create storage, and an address is never a
 substitute for checking a settled operation's result.
 
 ## Decision history
+
+- **Retire duplicate inspection routes (2026-12-16).** A handoff needs links
+  to the same evidence, not a second set of listing calls. Session and
+  workspace resources replace the inspection tools, including both agent
+  rosters, the listing action of `Schedule` and status and thread discovery
+  in `Delegate`. Thread actions moved to `Inbox`; `Outbox` replaces
+  `StageReply` and `StagePullRequest` so new connectors can declare their
+  operations without new tools. Discovery never performs those actions.
+
+  Removing tool names alone stranded restricted callers. Standalone migration
+  translates structured grants, not historical prose. A role that could only
+  list its own live executions with `ListExecutions` can read that status at
+  `sessions://current/executions/`, not files, output or controls. Task, Goal,
+  Inbox and account quota access likewise require independent checks. The
+  decision rests on offline functional checks, not a matched live comparison.
 
 - **Scheme discovery.** Asking completion for all metadata listed agents and
   artifacts just to build a prompt. Instead use common roots (A) except where
@@ -352,7 +370,7 @@ All revisions below refine ADR 0104's closed resolver decision.
   Name discovery stays separate from content search: Grep operates only on
   one selected node, using the same undisplayed text as Read. This preserves
   the user's editor position and leaves semantic symbol inspection separate.
-  `EmacsManual` remains available; no existing stored locator changes.
+  This replaces `EmacsManual` without changing existing stored locators.
 
 - **Passive model inspection (2026-12-16).** Launch resolution may check
   credentials or accept an undiscovered model. Instead, catalog operations

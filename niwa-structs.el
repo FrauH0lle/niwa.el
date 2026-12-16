@@ -165,6 +165,7 @@ workspace."
   last-observed-date ; YYYY-MM-DD string last advertised to the model
   pending-reminders ; transient FIFO of model-visible reminder bodies
   tool-catalog      ; alist: (CATEGORY NAME) -> SHORT-DESCRIPTION
+  tool-inspections  ; resolved inspection specs, never callable tools
   messages          ; list of inbound-message plists queued for next turn
   agent-registry    ; alist: canonical path -> retained `niwa-agent-record'
   agent-reservations ; transient alist of unpublished agent records

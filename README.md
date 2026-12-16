@@ -990,6 +990,10 @@ display rendering.
 
 ### Available Tools
 
+Read `tools://` to see what the current request permits. Follow a returned
+link for arguments and the native or live Eval calling route. Discovery does
+not add tools. See [presets and inspection grants](docs/tools.md#discovery-and-stable-native-tools).
+
 **File operations:** `Read`, `ApplyPatch`, `Glob`, `Grep`.
 `Read` also supports PNG/JPG/GIF/WEBP/PDF media when the active backend can
 accept native media, and can render selected PDF pages through Poppler.
@@ -1000,38 +1004,41 @@ accept native media, and can render selected PDF pages through Poppler.
 navigation)
 
 **Tasks:** `TaskWrite` (create or update tasks in one batch and set owner status
-notes) and `TaskList` (list tasks or read one in full): a structured task list
-with statuses, dependencies, owner status notes, and an optional task status
+notes). Read `sessions://current/tasks/` for statuses, dependencies and links
+to full records. The view includes an optional task status
 fragment; use `niwa-toggle-tasks` or `TAB`/`RET` on the fragment to show or
 hide completed tasks
 
 **Sub-agents:** `Agent` (start a retained asynchronous child, optionally with
-task-focused generated background), `ListAgents` (inspect retained paths),
+task-focused generated background),
 `SendMessage` (send mail or continue a retained agent, starting it if idle),
 `WaitAgent` (wait for mail, steering, or timeout), `InterruptAgent` (abort one current turn without removing
-the agent), and `ToolSearch` (retrieve a specialist's full contract)
+the agent). Read `sessions://` for visible workspace roots and mail targets.
+
+**Coordination:** `Schedule` creates, changes or cancels wake-ups and jobs.
+Read `sessions://current/schedules/` or `workspace://schedules/` to list them.
+Use `Delegate` for assignments, follow-ups and reports; inspect shared requests
+at `workspace://requests/`. Find stored threads at `workspace://inbox/`,
+use `Inbox` for routing and subscriptions, and stage replies with `Outbox`.
 
 **Execution:** `Bash` for shell commands, `Monitor` for stdout events, and
 `Eval` for Lisp in the running editor or a new batch process. Live Eval can
-call Niwa tools through `niwa-call-tool`.
+call Niwa tools through `niwa-call-tool`. Read `sessions://current/executions/`
+for live status; use `WriteStdin` to poll and `StopExecution` to stop.
 
 **Web:** `WebSearch`, `WebFetch` (native EWW/SHR retrieval, including
 YouTube descriptions and transcripts)
 
-**Skills:** `Skill` (invoke an active skill by name from the model side)
+**Skills:** Read `skill://` for descriptions and available instructions.
+`Skill` prepares and invokes an eligible skill; reading source does not.
 
 **Emacs introspection:** `EmacsDescribe` (a symbol's or library's documentation,
 source, location, manual section, or global value),
-`EmacsFind` (function, command, variable, and library name search),
-`EmacsManual` (Info manuals)
+`EmacsFind` (function, command, variable, and library name search).
+Read `info://` for installed manuals and follow the node links.
 
-**Subscription quotas:** `SubscriptionUsage` (used percentage and reset time
-of each 5-hour and weekly window for the session's and other configured Codex
-OAuth or Claude Code backends, without account or credential fields)
-
-Specialist tools are not native schemas. Each conversation receives a short
-listing of the ones it may call, with their argument shapes; the model calls
-them through `niwa-call-tool` in live Eval and uses `ToolSearch` for full contracts.
+**Subscription quotas:** Read `niwa://quotas/` for current usage and resets
+across supported backends or `niwa://quotas/BACKEND` for one backend.
 
 ### Agents
 
@@ -1055,10 +1062,10 @@ and conversation remain retained.
 - `reviewer`: structured code review used by `/review`. Inspects diffs and
   surrounding code, then returns prioritized JSON findings.
 
-Every named role can use `SendMessage` and `ListAgents`. Roles that possess
+Every named role gets `SendMessage` and agent inspection. Roles that possess
 `Agent` receive the complete follow-up, wait, and interruption control bundle;
 reviewer and verifier remain leaf roles. Prompts show only direct child path
-and role references, while `ListAgents` discovers the complete retained tree.
+and role references. Read `sessions://current/agents/` for the retained tree.
 
 Agent handles in the view are clickable. Running agents can open a live
 transcript; settled agents open their saved transcript when session persistence
@@ -1099,7 +1106,7 @@ See [`docs/goals.md`](docs/goals.md) for the authoritative context,
 continuation, accounting, failure, and recovery contract.
 
 Say "Create a goal for XYZ" in chat, or use `/goal <objective>`, to start a Goal
-in the current session. The model uses `CreateGoal`; `GetGoal` lets it report
+in the current session. The model uses `CreateGoal` and reads `sessions://current/goal` for
 current status and known usage, including paused or blocked Goals. Every ordinary
 root turn receives request-local Goal context and is accounted to the Goal. While
 active and idle, the session continues with a generic continuation turn until
@@ -1372,7 +1379,7 @@ with the session's backend first when applicable.
 The read-only report fetches on opening and on `g`; `q` cancels any pending
 retrieval and returns to the session. `/tokens` still estimates conversation
 context size. Quotas include activity outside niwa.
-The model reads the same quotas as plain data through `SubscriptionUsage`.
+The model reads the same quotas at `niwa://quotas/`, without account identifiers.
 
 Project and user skills add `$<skill-name>` invocations by name.
 
@@ -1388,7 +1395,7 @@ shell/Elisp insertions; see
 | `niwa-skill-dirs`              | Directories scanned for `SKILL.md` files.                       |
 | `niwa-skills-include-bundled`  | Whether to scan niwa's bundled `skills/` directory.          |
 | `niwa-skills-check-for-modifications` | When non-nil, hot-reload skills on file changes.         |
-| `niwa-skills-listing-max-entry-chars` | Maximum characters per ListSkills entry. |
+| `niwa-skills-listing-max-entry-chars` | Maximum characters per optional skill path notice entry (default 1,536). |
 
 ## Conversation Compaction
 
@@ -1518,7 +1525,9 @@ Persisted Lisp data uses the `.eld` extension; `.el` is reserved for code such a
 `hooks.el`. Version 0.7.0 renamed the data files that earlier versions wrote as
 `.el`. Version 0.8.0 added the latest late wake-up delivery to session metadata;
 0.9.0 removed the retired permission mode from saved implementation policies.
-Version 0.10.0 records verified history and execution output references.
+Version 0.10.0 records verified history and execution output references and
+converts saved inspection permissions. Update custom role, preset and skill
+configuration separately using the [migration table](docs/sessions.md#explicit-session-migration).
 Before opening an existing project with 0.10.0, close Niwa on every client and run the
 [migration script](docs/sessions.md#explicit-session-migration) for each project,
 even if it was already migrated to 0.9.0. When upgrading from before 0.7.0, also

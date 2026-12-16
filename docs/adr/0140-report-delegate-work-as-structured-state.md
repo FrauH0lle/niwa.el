@@ -21,8 +21,8 @@ A task answers an assignment with `Delegate report`, giving a `state`, a
   stands for the JSON null the backlog entry named. A `blocked` report must
   leave a question open.
 - An open question is "needs you" for the owner: the task tree buffer and the
-  browser's task row (`report` with `needsYou`) show it, and `Delegate
-  status` returns it to the requester.
+  browser's task row (`report` with `needsYou`) show it. The requester can
+  read it at `workspace://requests/ID`.
 - A task whose turn ends with a question open is not lost. Only a deleted
   task releases the request.
 - A turn that took up Router mail hides Ask, even in a chat whose owner once
@@ -50,12 +50,12 @@ per request. Keeping the single final report keeps that replay unchanged.
 - Records saved before this decision hold a free-text `:report` without a
   state. `scripts/migrate-sessions.el` gives them `ready` (`dropped` for a
   refused assignment); the runtime reads only the new shape.
-- A requester learns of a blocked task through `status`, not a wake. Waking it
-  on `blocked` is a later, separate choice.
+- A requester learns of a blocked task by reading the request, not a wake.
+  Waking it on `blocked` is a later, separate choice.
 
 ## Decision history
 
-- **Private inspection (2026-12-16).** Status alone could not show settled
+- **Private inspection (2026-12-16).** `Delegate status` could not show settled
   report text. Reuse participant mail evidence rather than extending body
   retention in the workspace route file. Ordinary file access to that file
   can already reveal progress while open; the resource changes neither file

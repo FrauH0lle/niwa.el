@@ -70,6 +70,7 @@
 (autoload 'niwa-tools--ctx-tool-catalog "niwa-tools")
 (autoload 'niwa-tools--buffer-context "niwa-tools")
 (autoload 'niwa-tools--eval-roster "niwa-tools")
+(autoload 'niwa-tools--permitted-inspections "niwa-tools")
 (autoload 'niwa-tools--restriction "niwa-tools")
 
 ;;
@@ -189,17 +190,17 @@ root's memory review rather than delegated work.")
 
 Each entry is (AGENT-SYMBOL . SPEC-LIST) where SPEC-LIST uses the same
 forms accepted by `niwa-define-agent''s :tools keyword (bare
-symbols, (:group X), (:tool X), (:discoverable X)).
+symbols, (:group X), (:tool X), (:inspect X), (:discoverable X)).
 
 Merged into the role's resolved tool list before a retained agent freezes its
 configuration. Active entries flow into the sub-agent's gptel tool set and
-deferred entries seed the invocation's `tool-catalog' so ToolSearch running
-inside the agent can discover them."
+deferred tools seed the invocation's `tool-catalog' for live Eval or
+native promotion.  Inspection grants are tracked separately."
   :group 'niwa
   :type '(alist :key-type symbol :value-type (repeat sexp)))
 
 (defconst niwa-agent--communication-tool-specs
-  '((:tool "SendMessage") (:discoverable (:tool "ListAgents")))
+  '((:tool "SendMessage") (:discoverable (:inspect agents)))
   "Tools available to every named role.
 SendMessage is native because agents routinely report to their parent.")
 
@@ -263,11 +264,12 @@ Freezing these explicit specs preserves membership on later invocations."
              (catalog (and owner (niwa-tools--ctx-tool-catalog owner)))
              ;; A later follow-up can leave Plan.  Freeze capability membership,
              ;; not this turn's transient visibility; dispatch filters each turn.
+             (restriction (niwa-tools--restriction niwa--current-request))
              (roster (and catalog (niwa-tools--eval-roster
-                                   owner :include-hidden t :inspection t :restriction
-                                   (niwa-tools--restriction niwa--current-request)))))
+                                   owner :include-hidden t :restriction restriction))))
         (append
          base
+         (niwa-tools--permitted-inspections owner restriction)
          (cl-loop for (path . _summary) in catalog
                   for tool = (niwa-tool-get (cadr path) (car path))
                   when (and tool (member (niwa-tool-call-name tool) roster))
@@ -275,7 +277,7 @@ Freezing these explicit specs preserves membership on later invocations."
      (t
       (cl-delete-duplicates
        (append base
-               '((:tool "ToolSearch") (:discoverable notes))
+               '((:inspect tools) (:discoverable notes))
                niwa-agent--communication-tool-specs
                (when (niwa-agent--specs-contain-tool-p base "Agent")
                  niwa-agent--control-tool-specs))
@@ -450,6 +452,7 @@ and render-data markers are runtime-only caches for cheap live updates."
   (reminders nil :type list)
   (turn-count 0 :type integer)
   (tool-catalog nil :type list)
+  (tool-inspections nil :type list)
   (plan-read-only nil :type boolean)
   ;; Accepted implementation permission inherited by this invocation only.
   ;; Persistence
@@ -486,7 +489,7 @@ and render-data markers are runtime-only caches for cheap live updates."
   (call-count 0 :type integer)
   (started-at nil)
   ;; Float time of the latest tool call or streamed model output; the
-  ;; ListAgents roster reports quiet time since then (or since STARTED-AT).
+  ;; agent roster reports quiet time since then (or since STARTED-AT).
   (progress-at nil)
   (terminal-reason nil :type (or null string))
   (verdict nil :type (or null symbol))
@@ -562,10 +565,9 @@ prepended automatically so the agent gets a single nudge near the turn
 limit without any per-agent declaration.
 
 The agent's `:tools' spec is resolved; the `:discoverable' portion seeds the
-invocation's `tool-catalog' so ToolSearch retrieves the agent's own
-specialist contracts for live Eval.  Their native descriptions explain
-discovery without adding an availability reminder."
-  (niwa-tool-ensure "ToolSearch")
+invocation's `tool-catalog' for live Eval or native promotion.  Read
+exposes the resulting callable contracts at tools://."
+  (niwa-tool-ensure "SendMessage")
   (niwa-tool-ensure "Eval")
   (let* ((reminders (niwa-reminders-clone-list
                      (niwa-agent-reminders agent)))
@@ -575,7 +577,6 @@ discovery without adding an availability reminder."
           (mapcar (lambda (tool)
                     (cons (list (niwa-tool-category tool)
                                 (niwa-tool-name tool))
-                          ;; ToolSearch uses summaries for broad results.
                           (niwa-tool-summary tool)))
                   deferred-tools)))
     (when (niwa-agent-max-turns agent)
@@ -586,6 +587,7 @@ discovery without adding an availability reminder."
      :hook-rules (copy-sequence (niwa-agent-hook-rules agent))
      :turn-count 0
      :tool-catalog tool-catalog
+     :tool-inspections (plist-get resolved :inspections)
      ;; stamp wall-clock at invocation creation so the completed-handle badge
      ;; can compute elapsed time.
      :started-at (current-time))))
@@ -628,13 +630,13 @@ delegation authority."
           (:discoverable code)
           (:discoverable web)
           (:discoverable elisp)
-          (:discoverable (:tool "ListExecutions"))
+          (:discoverable (:inspect executions))
           (:discoverable (:tool "StopExecution"))
           (:discoverable (:tool "Ask"))
           (:discoverable (:tool "Skill"))
-          (:discoverable (:tool "ListSkills"))
+          (:discoverable (:inspect skills))
           (:discoverable (:tool "TaskWrite"))
-          (:discoverable (:tool "TaskList"))
+          (:discoverable (:inspect tasks))
           (:discoverable (:tool "Agent")))
   :system-components
   '((role :file "agents/worker.md")
@@ -663,9 +665,9 @@ modifies files."
           (:discoverable elisp)
           (:discoverable (:tool "Ask"))
           (:discoverable (:tool "Skill"))
-          (:discoverable (:tool "ListSkills"))
+          (:discoverable (:inspect skills))
           (:discoverable (:tool "TaskWrite"))
-          (:discoverable (:tool "TaskList"))
+          (:discoverable (:inspect tasks))
           (:discoverable (:tool "Agent")))
   :system-components
   '((role :file "agents/explorer.md")

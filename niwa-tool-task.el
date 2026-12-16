@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; TaskWrite, TaskList, and the session task status fragment.
+;; TaskWrite, task descriptions, and the session task status fragment.
 ;; Tasks live on `niwa-session'
 ;; with IDs, status, optional owner, and dependency information.
 
@@ -717,7 +717,7 @@ MAX-LINES caps the rendered body without changing task storage."
      tasks "\n")))
 
 (defun niwa-tool-task-format-active-for-llm (session)
-  "Return SESSION's non-completed tasks in the TaskList text shape."
+  "Return SESSION's non-completed tasks as model-facing summary lines."
   (niwa-tool-task-format-for-llm
    (cl-remove-if-not #'niwa-tool-task--active-p
                      (niwa-session-tasks session))))
@@ -1060,44 +1060,8 @@ any task changes."
                     note-feedback))
              "\n")))))
 
-(defun niwa-tool-task--handle-list (args)
-  "Handler for TaskList.  ARGS may include an :id or a :status filter."
-  (if-let* ((id (niwa-tool-task--optional-argument args :id)))
-      (niwa-tool-task--handle-get id)
-    (niwa-tool-task--handle-list-all args)))
-
-(defun niwa-tool-task--handle-list-all (args)
-  "Return the session task list, filtered by ARGS' optional :status."
-  (let* ((session (niwa-tool-task--session))
-         (filter-raw (niwa-tool-task--optional-argument args :status))
-         (filter (and filter-raw
-                      (niwa-tool-task--parse-status filter-raw)))
-         (tasks (niwa-session-tasks session))
-         (filtered (if filter
-                       (cl-remove-if-not
-                        (lambda (t1) (eq (niwa-task-status t1) filter))
-                        tasks)
-                     tasks)))
-    (niwa-tool-task-refresh-display)
-    (list :result
-          (if filter
-              (format "Tasks with status %s:\n%s"
-                      (niwa-tool-task--status-string filter)
-                      (niwa-tool-task-format-for-llm filtered))
-            (niwa-tool-task-format-for-llm filtered)))))
-
-(defun niwa-tool-task--handle-get (id)
-  "Return full details of task ID."
-  (let ((session (niwa-tool-task--session)))
-    (unless (integerp id)
-      (error "Parameter id must be an integer"))
-    (let ((task (niwa-tool-task--find session id)))
-      (unless task
-        (error "No task with id %s" id))
-      (list :result (niwa-tool-task-details task)))))
-
 (defun niwa-tool-task-details (task)
-  "Return the full TaskList record for TASK."
+  "Return the full record for TASK."
   (with-temp-buffer
     (insert (format "#%d [%s] %s\n" (niwa-task-id task)
                     (niwa-tool-task--status-string (niwa-task-status task))
@@ -1126,13 +1090,6 @@ any task changes."
   "Return the first non-empty line from RESULT."
   (or (car (split-string (or result "") "\n" t))
       "done"))
-
-(defun niwa-tool-task--task-line-count (result)
-  "Return the number of task detail lines in RESULT."
-  (if (stringp result)
-      (cl-loop for line in (split-string result "\n" t)
-               count (string-prefix-p "#" (string-trim-left line)))
-    0))
 
 (defun niwa-tool-task--render-event (name _args result _render-data)
   "Return compact event renderer for NAME and RESULT."
@@ -1183,41 +1140,11 @@ feedback line."
                 :initially-collapsed-p t)
         (niwa-tool-task--render-event name nil result nil)))))
 
-(defun niwa-tool-task--render-list (name args result render-data)
-  "Return rendering plist for TaskList NAME, ARGS, RESULT and RENDER-DATA."
-  (if (niwa-tool-task--optional-argument args :id)
-      (niwa-tool-task--render-get name args result render-data)
-    (when (stringp result)
-    (let* ((status-filter (niwa-tool-task--optional-argument
-                           args :status))
-           (count (niwa-tool-task--task-line-count result))
-           (suffix (format "%s%d %s"
-                           (if status-filter (format "%s, " status-filter) "")
-                           count (if (= count 1) "task" "tasks"))))
-      (list :header (format "%s: %s" (or name "TaskList") suffix)
-            :body result
-            :body-mode nil
-            :status (niwa-tool-task--result-status result)
-            :initially-collapsed-p t)))))
-
-(defun niwa-tool-task--render-get (name args result _render-data)
-  "Return rendering plist for one TaskList task NAME, ARGS, and RESULT."
-  (when (stringp result)
-    (let ((id (plist-get args :id)))
-      (list :header (format "%s: #%s"
-                            (or name "TaskList")
-                            (or id "?"))
-            :body result
-            :body-mode nil
-            :status (niwa-tool-task--result-status result)
-            :initially-collapsed-p t))))
-
-
 ;;
 ;;; Registration
 
 (defun niwa-tool-task--register ()
-  "Register the task tracking tools."
+  "Register TaskWrite."
 
   (niwa-define-tool
     :name "TaskWrite"
@@ -1246,21 +1173,7 @@ feedback line."
                       "Owner for note. Omit for the current caller, pass an empty string for Main."))
     :read-only-p t
     :groups (tasks)
-    :renderer '((success . niwa-tool-task--render-mutation)))
-
-  (niwa-define-tool
-    :name "TaskList"
-    :description "List the session's tasks, or read one task's full details."
-    :summary "List session tasks, progress, owners, and dependencies, or read one task in full."
-    :prompt-file "prompts/tools/tasklist.md"
-    :handler #'niwa-tool-task--handle-list
-    :args ((status string :optional
-                   "Optional filter: \"pending\", \"in_progress\", or \"completed\".")
-           (id integer :optional
-               "Task ID whose full description and metadata to return."))
-    :read-only-p t
-    :groups (tasks)
-    :renderer '((success . niwa-tool-task--render-list))))
+    :renderer '((success . niwa-tool-task--render-mutation))))
 
 (provide 'niwa-tool-task)
 ;;; niwa-tool-task.el ends here

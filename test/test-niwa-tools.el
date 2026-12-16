@@ -76,11 +76,16 @@
    :after-each (niwa-tool-clear-registry))
   ,test
   (test)
-  :doc "registers built-in and skill tools"
-  (progn
+  :doc "registers actions and editor queries without standalone inspection tools"
+  (let ((gptel--known-tools nil))
     (niwa-tools-register)
-    (dolist (name '("Read" "Bash" "Skill" "ListSkills"))
-      (should (niwa-tool-get name "niwa")))))
+    (dolist (name '("Read" "Bash" "Skill" "Inbox" "Outbox" "EmacsDescribe" "EmacsFind"
+                    "Imenu" "Treesitter" "XrefDefinitions" "XrefReferences"))
+      (should (eq (niwa-tool-gptel-tool (niwa-tool-get name "niwa"))
+                  (gptel-get-tool (list "niwa" name)))))
+    (dolist (name '("SubscriptionUsage" "InboxLookup"))
+      (should-not (niwa-tool-get name))
+      (should-error (gptel-get-tool (list "niwa" name))))))
 
 
 ;;
@@ -203,23 +208,7 @@
           '((("niwa" "Y") . "y")))
     (should (equal '((("niwa" "Y") . "y"))
                    (niwa-tools--ctx-tool-catalog inv)))
-    (niwa-test--restore-agent-registry))
-
-  :doc "setf writes to the correct underlying slot per struct"
-  (let* ((_ (niwa-define-agent a2 :description "a" :tools nil))
-         (agent (niwa-agent-get "a2"))
-         (inv (niwa-agent-invocation-create agent))
-         (session (niwa-tools-test--make-session)))
-    (setf (niwa-tools--ctx-tool-catalog session) '((("x" "a") . "1")))
-    (setf (niwa-tools--ctx-tool-catalog inv) '((("y" "b") . "2")))
-    (should (equal '((("x" "a") . "1"))
-                   (niwa-session-tool-catalog session)))
-    (should (equal '((("y" "b") . "2"))
-                   (niwa-agent-invocation-tool-catalog inv)))
     (niwa-test--restore-agent-registry)))
-
-
-
 
 
 ;;
@@ -1051,7 +1040,7 @@ function returning the states entered by test handlers."
 
 
 ;;
-;;; Deferred search
+;;; Catalog matching
 
 (niwa-deftest niwa-tools--search-catalog
   (:before-each (niwa-test--capture-agent-registry)
@@ -1060,34 +1049,28 @@ function returning the states entered by test handlers."
   (test)
 
   :doc "matches names and summaries case-insensitively with OR terms"
-  (let ((session (niwa-tools-test--make-session)))
-    (setf (niwa-session-tool-catalog session)
-          '((("niwa" "XrefReferences") . "Find references to a symbol")
-            (("niwa" "Edit") . "Replace text in a file")
-            (("niwa" "Bash") . "Run a shell command")))
+  (let ((catalog '((("niwa" "XrefReferences") . "Find references to a symbol")
+                   (("niwa" "Edit") . "Replace text in a file")
+                   (("niwa" "Bash") . "Run a shell command"))))
     (dolist (case '(("xref" "XrefReferences")
                     ("replace" "Edit")
                     ("xref shell" "XrefReferences" "Bash")
                     ("nothing")))
       (should (equal (cdr case)
-                     (mapcar (lambda (entry) (cadr (car entry)))
-                             (niwa-tools--search-catalog
-                              session (car case)))))))
+                     (mapcar #'cadar (niwa-tools--search-catalog catalog (car case)))))))
 
   :doc "exact terms narrow separately and deduplicate by identity"
-  (let ((session (niwa-tools-test--make-session)))
-    (setf (niwa-session-tool-catalog session)
-          '((("niwa" "Agent") . "Spawn an agent")
-            (("niwa" "Agent") . "Duplicate summary")
-            (("niwa" "ListAgents") . "List agents")
-            (("mcp" "Agent") . "Remote agent")
-            (("niwa" "Imenu") . "Symbols")))
+  (let ((catalog '((("niwa" "Agent") . "Spawn an agent")
+                   (("niwa" "Agent") . "Duplicate summary")
+                   (("niwa" "InterruptAgent") . "Interrupt an agent")
+                   (("mcp" "Agent") . "Remote agent")
+                   (("niwa" "Imenu") . "Symbols"))))
     (should (equal '(("niwa" "Agent") ("mcp" "Agent"))
-                   (mapcar #'car (niwa-tools--search-catalog session "Agent"))))
+                   (mapcar #'car (niwa-tools--search-catalog catalog "Agent"))))
     (should (equal '(("niwa" "Agent") ("niwa" "Imenu"))
-                   (mapcar #'car (niwa-tools--search-catalog session "niwa/agent symbols"))))
+                   (mapcar #'car (niwa-tools--search-catalog catalog "niwa/agent symbols"))))
     (should (equal '("niwa" "Imenu")
-                   (caar (niwa-tools--search-catalog session "Imenu e")))))
+                   (caar (niwa-tools--search-catalog catalog "Imenu e")))))
 
   :doc "works on an agent-invocation ctx via polymorphic accessor"
   (let* ((_ (niwa-define-agent search-a :description "a" :tools nil))
@@ -1095,7 +1078,7 @@ function returning the states entered by test handlers."
          (inv (niwa-agent-invocation-create agent)))
     (setf (niwa-agent-invocation-tool-catalog inv)
           '((("niwa" "Edit") . "Replace text in a file")))
-    (let ((matches (niwa-tools--search-catalog inv "edit")))
+    (let ((matches (niwa-tools--search-catalog (niwa-tools--ctx-tool-catalog inv) "edit")))
       (should (= 1 (length matches))))
     (niwa-test--restore-agent-registry)))
 
@@ -1202,31 +1185,28 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
           (should-not (plist-get (gptel-fsm-info fsm) :tools)))
       (kill-buffer buf)))
 
-  :doc "uses a retained agent's parent Plan session"
-  (let* ((session (niwa-tools-test--make-session))
-         (agent (niwa-agent--create :name "worker"))
-         (invocation (niwa-agent-invocation-create agent))
-         (buf+fsm (niwa-tools-test--make-fsm-with-ctx invocation))
-         (buf (car buf+fsm))
-         (fsm (cdr buf+fsm))
-         (tools (mapcar (lambda (name)
-                          (niwa-tool-gptel-tool
-                           (niwa-tool-get name "niwa")))
-                        '("Read" "ApplyPatch" "Eval" "Bash"))))
-    (unwind-protect
-        (progn
-          (setf (niwa-session-plan-mode session) t
-                (niwa-agent-invocation-parent-session invocation) session)
-          (plist-put (gptel-fsm-info fsm) :tools tools)
-          (niwa-tools--handle-plan-tool-filter fsm)
-          (should (equal '("Read" "ApplyPatch" "Bash")
-                         (mapcar #'gptel-tool-name
-                                 (plist-get (gptel-fsm-info fsm) :tools))))
-          (should (= 3 (length
-                        (plist-get
-                         (plist-get (gptel-fsm-info fsm) :data)
-                         :tools)))))
-      (kill-buffer buf)))
+  :doc "parent Plan hides Eval and promotes notes only with the retained role's grant"
+  (dolist (grant '(nil (:inspect tools)))
+    (let* ((session (niwa-tools-test--make-session))
+           (specs (append '((:tool "Read") (:tool "ApplyPatch") (:tool "Eval")
+                            (:tool "Bash") (:discoverable notes))
+                          (when grant (list grant))))
+           (agent (niwa-agent--create :name "worker" :frozen-p t :tools specs))
+           (invocation (niwa-agent-invocation-create agent))
+           (buf+fsm (niwa-tools-test--make-fsm-with-ctx invocation))
+           (fsm (cdr buf+fsm))
+           (info (gptel-fsm-info fsm))
+           (expected (append '("Read" "ApplyPatch" "Bash") (when grant '("NoteWrite")))))
+      (unwind-protect
+          (progn
+            (setf (niwa-session-plan-mode session) t
+                  (niwa-agent-invocation-parent-session invocation) session)
+            (plist-put info :tools (plist-get (niwa-tool-resolve-gptel specs) :active))
+            (niwa-tools--handle-plan-tool-filter fsm)
+            (should (equal expected (mapcar #'gptel-tool-name (plist-get info :tools))))
+            (should (equal expected (mapcar (lambda (item) (plist-get item :name))
+                                            (plist-get (plist-get info :data) :tools)))))
+        (kill-buffer (car buf+fsm)))))
 
   :doc "keeps ApplyPatch for a standalone plan-read-only request"
   (let* ((session (niwa-tools-test--make-session))
@@ -1283,7 +1263,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
           (should (funcall visible "ApplyPatch"))
           (should-not (funcall visible "Eval"))
           (should-not (funcall visible "CreateGoal"))
-          (should (funcall visible "GetGoal")))
+          (should-not (funcall visible "UpdateGoal")))
       (kill-buffer (car owner))))
 
   :doc "hides inherited Monitor tools from native and external agent owners"
@@ -1360,15 +1340,15 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
   (let* ((session (niwa-tools-test--make-session))
          (owner (niwa-tools-test--native-owner session))
          (gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-get name "niwa")))
-                              '("Read" "ApplyPatch" "Eval" "CreateGoal" "UpdateGoal" "GetGoal"))))
+                              '("Read" "ApplyPatch" "Eval" "CreateGoal" "UpdateGoal"))))
     (unwind-protect
         (progn
           ;; CreateGoal can enable UpdateGoal before the native turn ends.
-          (should (equal '("Read" "ApplyPatch" "Eval" "CreateGoal" "UpdateGoal" "GetGoal")
+          (should (equal '("Read" "ApplyPatch" "Eval" "CreateGoal" "UpdateGoal")
                          (mapcar #'niwa-tool-name (niwa-tools-native-roster (cdr owner)))))
           (should (niwa-tool-p (car (niwa-tools-native-roster (cdr owner)))))
           (setf (niwa-session-plan-mode session) t)
-          (should (equal '("Read" "ApplyPatch" "GetGoal")
+          (should (equal '("Read" "ApplyPatch")
                          (mapcar #'niwa-tool-name (niwa-tools-native-roster (cdr owner)))))
           (let ((gptel-tools (list (niwa-tools-test--make-fake-gptel-tool "Unregistered"))))
             (should-error (niwa-tools-native-roster (cdr owner))))
@@ -1892,9 +1872,9 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
 
 
 ;;
-;;; ToolSearch tool entry point
+;;; Editor contract search
 
-(niwa-deftest niwa-tools--tool-search
+(niwa-deftest niwa-tools-catalog-contracts
   (:before-each (niwa-tool-clear-registry)
    :after-each (niwa-tool-clear-registry))
   ,test
@@ -1917,36 +1897,29 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
     (let* ((native (copy-tree gptel-tools t))
            (catalog (copy-tree (niwa-session-tool-catalog niwa--session)))
            result repeat)
-      (niwa-tools--tool-search (lambda (s) (setq result s)) "Probe00 Probe01"
-                               niwa--session nil :unrestricted)
+      (setq result (niwa-tools-catalog-contracts niwa--session "Probe00 Probe01"))
       (should (string-search "Probe00" result))
       (should (string-search "Probe01" result))
       (should (= 3 (length (split-string result "Complete contract body" t))))
       (should (string-search "A required probe value" result))
       (should-not (string-search "Standalone only" result))
-      (niwa-tools--tool-search (lambda (s) (setq repeat s)) "Probe00 Probe01"
-                               niwa--session nil :unrestricted)
+      (setq repeat (niwa-tools-catalog-contracts niwa--session "Probe00 Probe01"))
       (should (equal result repeat))
-      (niwa-tools--tool-search (lambda (s) (setq result s)) "probes"
-                               niwa--session nil :unrestricted)
+      (setq result (niwa-tools-catalog-contracts niwa--session "probes"))
       (should (string-search "Found 21 tools; showing the first 20" result))
       (should (string-search "- (niwa-call-tool \"Probe00\" :value string) - Probe summary" result))
       (should-not (string-search "Complete contract body" result))
       (should-not (string-search "Probe20" result))
       (should (string-search "one or two exact names" result))
-      (niwa-tools--tool-search (lambda (s) (setq result s)) "Probe00 Probe01 Probe02"
-                               niwa--session nil :unrestricted)
+      (setq result (niwa-tools-catalog-contracts niwa--session "Probe00 Probe01 Probe02"))
       (should (string-search "Complete contract body" result))
-      (niwa-tools--tool-search (lambda (s) (setq result s)) "Probe00 Probe01 Probe02 Probe03"
-                               niwa--session nil :unrestricted)
+      (setq result (niwa-tools-catalog-contracts niwa--session "Probe00 Probe01 Probe02 Probe03"))
       (should-not (string-search "Complete contract body" result))
-      (niwa-tools--tool-search (lambda (s) (setq result s)) "absent"
-                               niwa--session nil :unrestricted)
+      (setq result (niwa-tools-catalog-contracts niwa--session "absent"))
       (should (string-search "No matching tools found." result))
       (should (string-search "niwa, probes" result))
       (should-not (string-search "Complete contract body" result))
-      (niwa-tools--tool-search (lambda (s) (setq result s)) "probes"
-                               niwa--session nil :unrestricted)
+      (setq result (niwa-tools-catalog-contracts niwa--session "probes"))
       (should (string-search "Found 21 tools" result))
       (should (equal native gptel-tools))
       (should (equal catalog (niwa-session-tool-catalog niwa--session)))))
@@ -1969,80 +1942,54 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
                    :tool-catalog '((("niwa" "Contextual") . "Static summary"))))
       (let ((owner niwa--session) result)
         (with-temp-buffer
-          (niwa-tools--tool-search (lambda (s) (setq result s)) "Contextual"
-                                   owner nil :unrestricted))
+          (setq result (niwa-tools-catalog-contracts owner "Contextual")))
         (should (string-search "Buffer description" result))
         (should-not (string-search "Static description" result)))
       (should (equal static
                      (niwa-tool-args (niwa-tool-get "Contextual"))))))
 
-  :doc "filters current request restrictions and omits unregistered catalog entries"
-  (with-temp-buffer
-    (niwa-tool-register
-     (niwa-tool--create :name "Probe" :category "niwa" :description "Probe contract"))
-    (setq-local niwa--session
-                (niwa-session--create
-                 :tool-catalog '((("niwa" "Probe") . "probe")
-                                 (("niwa" "Ghost") . "ghost")))
-                niwa--current-request (niwa-request--create :bridge-tools nil))
-    (let (result)
-      (niwa-tools--tool-search (lambda (s) (setq result s)) "Probe Ghost"
-                               niwa--session nil (niwa-request-bridge-tools niwa--current-request))
-      (should (equal "No matching tools found." result))))
-
-  :doc "ToolSearch dispatch prefers its engine request then the recipient's request"
-  (with-temp-buffer
-    (let* ((session (niwa-session--create :tool-catalog '((("niwa" "Probe") . "Probe"))))
-           (info (list :buffer (current-buffer) :niwa-request nil))
-           (niwa-tools--current-engine (gptel-make-fsm :info info)))
-      (niwa-define-tool :name "Probe" :handler #'ignore :description "Probe contract")
-      (setq-local niwa--session session
-                  niwa--current-request (niwa-request--create :session session :bridge-tools nil))
-      (with-temp-buffer
-        (cl-flet ((search-probe ()
-                    (let (text)
-                      (niwa-tool-ui--tool-search
-                       (lambda (result) (setq text (plist-get result :result))) '(:query "Probe"))
-                      text)))
-          (should (equal "No matching tools found." (search-probe)))
-          (plist-put info :niwa-request (niwa-request--create :session session))
-          (should (string-search "Probe contract" (search-probe)))))))
-
-  :doc "miss suggestions use only callable catalog entries and stay bounded"
+  :doc "miss suggestions use registered session catalog entries and stay bounded"
   (let (entries)
-   (with-temp-buffer
     (dotimes (i 22)
       (let ((name (format "Allowed%02d" i))
             (category (format "category%02d" i)))
         (niwa-tool-register
          (niwa-tool--create :name name :category category
-                              :description "Allowed contract"))
+                            :description "Allowed contract"))
         (push (cons (list category name) "Allowed summary") entries)))
-    (niwa-tool-register
-     (niwa-tool--create :name "Forbidden" :category "private"
-                          :groups '(secret) :description "Forbidden contract"))
-    (setq-local niwa--session
-                (niwa-session--create
-                 :tool-catalog (append entries '((("private" "Forbidden") . "hidden")
-                                                 (("ghost" "Ghost") . "missing"))))
-                niwa--current-request
-                (niwa-request--create
-                 :bridge-tools (mapcar (lambda (entry) (mapconcat #'identity (car entry) "/"))
-                                         entries)))
-    (let (result repeat)
-      (niwa-tools--tool-search (lambda (s) (setq result s)) "absent"
-                               niwa--session nil (niwa-request-bridge-tools niwa--current-request))
-      (niwa-tools--tool-search (lambda (s) (setq repeat s)) "absent"
-                               niwa--session nil (niwa-request-bridge-tools niwa--current-request))
-      (should (equal result repeat))
+    (let* ((session (niwa-session--create
+                     :tool-catalog (append entries '((("ghost" "Ghost") . "missing")))))
+           (result (niwa-tools-catalog-contracts session "absent")))
+      (should (equal result (niwa-tools-catalog-contracts session "absent")))
       (should (string-search "category00, category01" result))
       (should (string-search "category19" result))
       (should (string-search "first 20 of 22" result))
-      (dolist (hidden '("category20" "category21" "private" "secret" "ghost" "contract"))
+      (dolist (hidden '("category20" "category21" "ghost" "contract"))
         (should-not (string-search hidden result)))
-      (niwa-tools--tool-search (lambda (s) (setq result s)) "category00"
-                               niwa--session nil (niwa-request-bridge-tools niwa--current-request))
-      (should (string-search "Allowed contract" result))))))
+      (should (string-search "Allowed contract"
+                             (niwa-tools-catalog-contracts session "category00"))))))
+
+(niwa-deftest niwa-tools-resource-entries
+  (:before-each (niwa-tool-clear-registry)
+   :after-each (niwa-tool-clear-registry))
+  ,test
+  (test)
+
+  :doc "uses the engine request before the recipient's restriction and omits stale entries"
+  (with-temp-buffer
+    (let* ((session (niwa-session--create :tool-catalog '((("niwa" "Probe") . "Probe")
+                                                         (("niwa" "Ghost") . "Ghost"))))
+           (info (list :buffer (current-buffer) :niwa-request nil
+                       :tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Eval")))))
+           (context (list :buffer (current-buffer) :engine (gptel-make-fsm :info info))))
+      (niwa-define-tool :name "Probe" :handler #'ignore :description "Probe contract")
+      (setq-local niwa--session session
+                  niwa--current-request (niwa-request--create :session session :bridge-tools nil))
+      (with-temp-buffer
+        (should-not (niwa-tools-resource-entries context "Probe"))
+        (plist-put info :niwa-request (niwa-request--create :session session))
+        (should (string-search "Probe contract" (cdar (niwa-tools-resource-entries context "Probe"))))
+        (should-not (niwa-tools-resource-entries context "Ghost"))))))
 
 (niwa-deftest niwa-tools-listing-section
   (:before-each
@@ -2164,7 +2111,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
     (require 'niwa-claude-code-context)
     (setf (niwa-session-tool-catalog session)
           (mapcar (lambda (name) (cons (list "niwa" name) name))
-                  '("CreateGoal" "GetGoal" "UpdateGoal")))
+                  '("CreateGoal" "UpdateGoal")))
     (with-temp-buffer
       (setq-local niwa--session session gptel-tools (list toolcall))
       (dolist (external '(nil t))
@@ -2189,7 +2136,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
                               :body))))
             (let ((body (observe)))
               (should (string-search "CreateGoal" body))
-              (should (string-search "GetGoal" body))
+              (should-not (string-search "GetGoal" body))
               (should-not (string-search "UpdateGoal" body)))
             (setf (niwa-session-goal session)
                   (niwa-goal--create :id "listing-goal" :status 'active))

@@ -11,7 +11,8 @@ effective tools. Session permissions, explicit denies, protected resources, and
 confinement remain the shared outer authority boundary.
 
 Delegators receive Agent, WaitAgent, and InterruptAgent. Every
-built-in role also receives SendMessage and ListAgents. Worker and
+built-in role can also send mail with SendMessage and inspect the
+[agent tree](0038-list-the-addressable-agent-roster.md). Worker and
 explorer can delegate; reviewer and verifier are communicating leaves. Worker
 owns an independent implementation toolset, so a directly read-only explorer
 can delegate an authorized implementation task to it.

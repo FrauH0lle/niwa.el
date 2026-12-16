@@ -4339,6 +4339,8 @@
   (niwa-view-test--with-buffers
     (niwa-tool-ui--register)
     (let* ((draft "> quoted\nsecond line")
+           ;; Historical evidence has no current roster renderer.
+           (recorded-roster "[{\"path\":\"/root/timer_patch_review\",\"role\":\"explorer\",\"activity\":\"running\"}]")
            (niwa-view-agent-refresh-delay 0)
            (invocation
             (niwa-agent-invocation--create
@@ -4385,7 +4387,7 @@
          (insert-tool
           "call-list"
           "(:name \"ListAgents\" :args nil)"
-          "[{\"path\":\"/root/timer_patch_review\",\"role\":\"explorer\",\"activity\":\"running\"}]"))
+          recorded-roster))
         (render-tool
          (insert-tool
           "call-message"
@@ -4422,10 +4424,10 @@
           (should (eq 'blocked
                       (get-text-property pos 'niwa-view-agent-status))))
         (goto-char (point-min))
-        (search-forward "ListAgents: session (1 agent)")
+        (search-forward "ListAgents")
         (goto-char (match-beginning 0))
         (niwa-view-toggle-section)
-        (should (search-forward "/root/timer_patch_review  explorer  running"
+        (should (search-forward recorded-roster
                                 (niwa-view-transcript-tail) t))
         (goto-char (point-min))
         (search-forward
@@ -4438,7 +4440,7 @@
           (should (= 1 (niwa-view-test--count-substring
                         "Started /root/timer_patch_review" visible)))
           (should (= 1 (niwa-view-test--count-substring
-                        "ListAgents: session (1 agent)" visible)))
+                        "ListAgents" visible)))
           (should (= 1 (niwa-view-test--count-substring
                         "SendMessage: /root/timer_patch_review (message queued)"
                         visible)))))))
@@ -4512,8 +4514,8 @@
 
   :doc "tool name and argument get distinct faces"
   (let ((line (niwa-view--rendering-header-line
-               '(:vtype tool-summary :header "ToolSearch: Eval"))))
-    (should (string-match "ToolSearch" line))
+               '(:vtype tool-summary :header "Read: tools://Eval"))))
+    (should (string-match "Read" line))
     (should (eq 'niwa-view-tool-name
                 (get-text-property (match-beginning 0)
                                    'font-lock-face line)))

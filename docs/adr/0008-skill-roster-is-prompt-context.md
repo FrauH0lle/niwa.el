@@ -12,10 +12,10 @@ its canonical name, description and exact address. Disabled model invocation
 limits preparation, not discovery. Read inspects source; Skill prepares and
 invokes it. Neither discovery nor inspection proves invocation.
 
-Path-scoped skills use optional recipient-local notices and ListSkills. Matching
-file activity affects default ListSkills visibility, not workflow or authority.
-A query can find dormant skills; exact invocation may use one without activating
-its default-listing visibility. Notice acknowledgement occurs only on delivery,
+Path-scoped skills use optional recipient-local notices. Matching file activity
+can trigger a notice, not change authority. Even dormant skills appear in
+`skill://`; Grep searches their descriptions without invoking them.
+Notice acknowledgement occurs only on delivery,
 independently for each conversation. A changed skill fact can rearm a notice;
 compaction alone does not. Cold resume starts a new live notice throttle.
 
@@ -59,7 +59,8 @@ prepared body and dependency names independent of provider reminder wrappers.
 
 ## Decision history
 
-- **A catalog pointer replaces the budgeted retained roster.** Short purposes
+- **A catalog pointer replaces the budgeted retained roster and `ListSkills`.**
+  Short purposes
   omitted details and hid dormant and user-only guidance. Searching metadata
   on demand allows discovery without sending every entry or invoking it.
 

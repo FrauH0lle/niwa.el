@@ -603,10 +603,17 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                    (should (string-search "CORRECTED-BODY" text))
                    (should-not (string-search "ORIGINAL-BODY" text)))
                  (unless semantic
-                   (let ((facts (plist-get (niwa-workspace-inbox-lookup target connection '(:event_id "a")) :facts)))
-                     (should (equal "Corrected title" (plist-get facts :title)))
-                     (should (equal "bob" (plist-get facts :author_login)))
-                     (should-not (plist-get facts :url)))))))
+                   (with-current-buffer (niwa-session-root-buffer target)
+                     (let (outcome)
+                       (niwa-pipeline-run-tool-outcome
+                        (niwa-tool-ensure "Read") (lambda (value) (setq outcome value))
+                        (list :file_path (format "workspace://inbox/%s/events/a" connection)))
+                       (niwa-test--await 5 "Missing corrected receipt" outcome)
+                       (should (eq 'success (plist-get outcome :status)))
+                       (let ((text (plist-get outcome :result)))
+                         (should (string-search "\"title\":\"Corrected title\"" text))
+                         (should (string-search "\"author_login\":\"bob\"" text))
+                         (should-not (string-search "\"url\":" text)))))))))
             ('budget
              (dotimes (n 10) (offer "a" (format "PRIOR-BODY-%d" n)))
              (should (= niwa-workspace-inbox--semantic-max-attempts (length verdicts)))

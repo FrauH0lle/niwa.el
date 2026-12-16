@@ -8,6 +8,7 @@
 ;;; Code:
 
 (require 'niwa-coordination)
+(require 'niwa-pipeline)
 (require 'niwa-tool-delegate)
 (require 'niwa-collaboration-lobby)
 (require 'niwa-collaboration)
@@ -109,10 +110,7 @@
 
 (niwa-deftest niwa-coordination-report-state/delegate-tool-states-and-question-semantics ()
   (niwa-coordination-report-state-test--with-task
-    (let ((chat-status (lambda ()
-                         (aref (plist-get (niwa-coordination-rs--tool chat '(:action "status"))
-                                          :requests)
-                               0))))
+    (let (outcome)
       (should-error (niwa-coordination-rs--tool
                      task '(:action "report" :state "bogus" :summary "x"))
                     :type 'user-error)
@@ -120,9 +118,14 @@
                       task '(:action "report" :state "blocked" :summary "Need input"
                              :question "Which?"))))
         (should (equal "blocked" (plist-get blocked :state)))
-        (should (equal "Which?" (plist-get blocked :question))))
-      ;; The requester sees the open question through status.
-      (should (equal "Which?" (plist-get (funcall chat-status) :question)))
+        (should (equal "Which?" (plist-get blocked :question)))
+        (with-current-buffer chat
+          (niwa-pipeline-run-tool-outcome
+           (niwa-tool-ensure "Read") (lambda (value) (setq outcome value))
+           (list :file_path (plist-get blocked :address)))
+          (niwa-test--await 5 "Missing private request" outcome)
+          (should (eq 'success (plist-get outcome :status)))
+          (should (string-search "Question: Which?" (plist-get outcome :result)))))
       ;; Omitting keeps, an empty string clears.
       (should (equal "Which?" (plist-get (niwa-coordination-rs--tool
                                           task '(:action "report" :state "progress"

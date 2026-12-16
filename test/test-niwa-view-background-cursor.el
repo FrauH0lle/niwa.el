@@ -11,8 +11,10 @@
           (file-name-directory (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
 (require 'niwa-agent-control)
+(require 'info)
+(require 'niwa-pipeline)
 (require 'niwa-tool-exec)
-(require 'niwa-tool-introspect)
+(require 'niwa-tool-registry)
 (require 'niwa-view)
 (require 'niwa-view-agent)
 (require 'niwa-view-composer)
@@ -103,19 +105,26 @@
         (hits 0)
         (restored 0))
     (unwind-protect
-        (let ((Info-selection-hook
-               (list (lambda ()
-                       (cl-incf hits)
-                       (with-current-buffer view-buf
-                         (niwa-view--full-rerender)
-                         (should (looking-at-p (regexp-quote label)))
-                         (should (= (point)
-                                    (niwa-view-zone-anchor-position anchor)))
-                         (cl-incf restored))))))
+        (cl-letf* ((Info-selection-hook (list (lambda () (ert-fail "Unexpected Info selection"))))
+                   ;; Resource reads suppress selection hooks.  Redraw as Info loads instead.
+                   (load-info (symbol-function 'info-insert-file-contents))
+                   ((symbol-function 'info-insert-file-contents)
+                    (lambda (&rest args)
+                      (prog1 (apply load-info args)
+                        (cl-incf hits)
+                        (with-current-buffer view-buf
+                          (niwa-view--full-rerender)
+                          (should (looking-at-p (regexp-quote label)))
+                          (should (= (point) (niwa-view-zone-anchor-position anchor)))
+                          (cl-incf restored)))))
+                   (outcome nil))
           (with-current-buffer data-buf
-            (should (string-match-p
-                     "Node: Top"
-                     (niwa-tool-introspect--manual-node-contents "elisp" "Top")))
+            (niwa-pipeline-run-tool-outcome
+             (niwa-tool-ensure "Read") (lambda (value) (setq outcome value))
+             '(:file_path "info://elisp/Top"))
+            (niwa-test--await 5 "Info did not finish" outcome)
+            (should (eq 'success (plist-get outcome :status)))
+            (should (string-search "Node: Top" (plist-get outcome :result)))
             (should (eq (current-buffer) data-buf)))
           (should (> hits 0))
           (should (= hits restored))

@@ -622,20 +622,16 @@ Dispatch resolves session values, tier values, workload values, then explicit
 Agent policy or request-owning skill policy. Skill preset entries use
 `$skill-name` workload symbols and are consumed before request realization.
 
-Two opt-in lean presets exist for the harness benchmark; defaults change only
-when it shows a gain. `niwa-lean` follows Pi: Read, Bash, ApplyPatch and Eval
-with a short role prompt (`prompts/system/lean.md`). `niwa-bash` follows
-Freehand: Bash and Eval with a short autonomous-task prompt
-(`prompts/system/bash.md`); it suits Delegate tasks and standing assignments
-through `niwa-launch-default-preset` and `niwa-launch-menu`; the benchmark
-showed the same pass rate at about 46% lower cost on the Terminal-Bench tasks, so set `niwa-bash` as
-`niwa-launch-default-preset` for unattended launches (behaviour unchanged unless
-you do; new workspace schedules default to it, see
-`niwa-unattended-default-preset`). Both give their
-tools short descriptions that point to the `niwa://docs/tools/` manuals, reach
-WriteStdin, ListExecutions and StopExecution only through Eval (`niwa-bash`
-also Read, for those manuals), register no
-agents, and receive only workspace configuration and environment
+The [preset rosters](tools.md#discovery-and-stable-native-tools) include two
+lean choices. `niwa-lean` offers Read, Bash, ApplyPatch and Eval with a short
+role prompt (`prompts/system/lean.md`). `niwa-bash` offers Bash and Eval with
+a short autonomous-task prompt (`prompts/system/bash.md`). To use it for
+Delegate, include it in `niwa-launch-menu` and set
+`niwa-launch-default-preset` accordingly. New workspace jobs independently
+default to `niwa-bash` through `niwa-unattended-default-preset`. Both lean
+presets point to the `niwa://docs/tools/` manuals and defer WriteStdin,
+StopExecution and live execution inspection. `niwa-bash` also defers Read.
+They name no agent roles and receive only workspace configuration and environment
 observations: no memory, journal, skills, tool listing, resources or Goal.
 Their prompts do not describe composing tools in Eval; Eval's description
 already does. A `(:tool NAME :description TEXT)` spec gives a preset a copy of
@@ -890,11 +886,10 @@ skills. Read lists enabled sources; Grep searches descriptions, including
 dormant and user-only guidance. Skill preparation remains a separate action.
 Stable invocation policy applies even with an empty catalog.
 
-The specialist tool listing names each tool the conversation may call through
-`niwa-call-tool` in live Eval but does not have natively, with its calling shape and one-line summary
-(see [Tools](tools.md#discovery-and-stable-native-tools)). It is rendered from
-the receiving conversation's own catalog and request restrictions, so an agent
-sees its own specialists, not its root's.
+The [specialist listing](tools.md#discovery-and-stable-native-tools) names
+tools callable through live Eval but not offered natively, within the listing
+budget. Read `tools://` for summaries and links to contracts. An agent sees
+its own specialists, not its root's. Without native Eval there is no listing.
 
 ### Cache boundaries
 

@@ -151,7 +151,8 @@ Memory terms below are defined operationally in the [curated-memory](docs/memory
   or interaction surface.
 - **tool** — A model-callable operation routed through niwa's validation, hooks, execution, rendering, and persistence pipeline.
 - **tool attempt** — One validated model tool call with pre-use hooks and native state checks. It receives one post-use outcome only when its handler runs; a model retry is a separate attempt.
-- **ToolSearch** — Retrieves current specialist contracts from the owning role's tool catalog. Broad queries return a bounded summary list; narrow queries return complete contracts. Discovery does not change native tool schemas or grant authority.
+- **tool catalog** — The caller's callable tools at `tools://`, with links to their current native or live Eval contracts. Discovery does not change native schemas or grant authority.
+- **inspection grant** — `(:inspect FAMILY)` authorizes a bounded observation, not ordinary file access or an action. A deferred grant also needs a permitted route. See [inspection grants](docs/tools.md#inspection-grants).
 - **Eval bridge** — `niwa-call-tool` in live Lisp calls a Niwa tool through the ordinary pipeline and returns its result to that Lisp expression.
 - **Eval child call** — One nested ordinary pipeline attempt with source `eval` and identity derived from its envelope. It is audit-visible but is not a provider-authored transcript message.
 - **permission-denied hook** — The `PermissionDenied` hook emitted exactly once after any final denial of a valid tool attempt, including rejection by `PreToolUse`. Its payload preserves the event that originated the denial.
@@ -178,8 +179,7 @@ Memory terms below are defined operationally in the [curated-memory](docs/memory
 - **skill mention binding** — The association between one user-written `$skill` token and the exact discovered skill source it names, independent of later same-name lookup.
 - **skill policy override** — Session-preset model and reasoning-effort policy applied to an existing skill invocation without changing or duplicating the skill.
 - **skill catalog** — The enabled sources listed at `skill://`, including dormant path-scoped and user-only guidance. Each description links to an exact source. Reading it does not invoke a skill.
-- **skill roster** — The active model-invocable skills returned by `ListSkills` without a query, not an automatic prompt section.
-- **skill lookup** — A search by purpose or name that can find guidance outside the active skill roster without granting permission to invoke it.
+- **skill lookup** — A catalog search by purpose or name that can find guidance without granting permission to invoke it.
 - **plugin** — A reusable extension bundle discovered from a plugin manifest. A plugin may contribute skills, hooks, and other implemented extension components.
 - **plugin activation** — A workspace-scoped decision that makes a plugin's implemented components active for sessions in that workspace until disabled.
 - **pending plugin hook consent** — A plugin activation state where plugin skills may remain active, but executable plugin hooks are withheld until the user reviews and approves the changed hook surface.
@@ -202,7 +202,7 @@ Memory terms below are defined operationally in the [curated-memory](docs/memory
 - **agent task name** — The caller-supplied local name of a child agent, restricted to lowercase ASCII letters, digits, underscores, and hyphens; `root` is reserved.
 - **agent path** — The stable model- and user-facing address formed by joining an agent's task name to its parent's path, such as `/root/spec_review`. It is distinct from the opaque storage identity.
 - **relative agent path** — A model-facing descendant address resolved beneath the caller's canonical path. Cross-branch or ancestor targets use canonical paths instead.
-- **agent roster** — The tree-wide, path-sorted list of retained agents exposed by ListAgents, with each agent's path, role, and current activity status, plus the quiet time of a non-root agent's active turn.
+- **agent roster** — The tree-wide, path-sorted list at `sessions://current/agents/`, with each agent's path, role, and current activity status, plus the quiet time of a non-root agent's active turn.
 - **agent registry** — The explicitly persisted root-session index of addressable agent identities, paths, topology, configuration snapshots, activity, mailboxes, and conversation storage.
 - **historical agent transcript** — A read-only child transcript retained for inspection without registering an addressable agent identity, such as an artifact copied into a session fork.
 - **agent role** — An optional named configuration overlay that specializes an agent's instructions, tools, or model policy without defining a different runtime kind. _Avoid_: agent type, subagent type
@@ -222,7 +222,7 @@ Memory terms below are defined operationally in the [curated-memory](docs/memory
 - **child agent** — An agent directly created by one parent agent.
 - **agent delegation** — Creation of a child agent by any agent whose capabilities include the Agent tool. Delegation is not reserved for the root session or a coordinator role.
 - **delegation authority** — The transitive ability conferred by the Agent tool to create any agent role available to the session. Default, worker, and explorer have Agent and WaitAgent; reviewer, verifier, and custom roles that omit Agent remain leaves. A role's direct tool restrictions do not restrict its descendants.
-- **agent control tools** — Agent, WaitAgent, and InterruptAgent. They are bundled for roles with delegation authority; SendMessage and ListAgents remain available to every role. SendMessage wakes idle retained recipients without granting authority to create new agents.
+- **agent control tools** — Agent, WaitAgent, and InterruptAgent. They are bundled for roles with delegation authority; named roles also receive SendMessage and agent inspection. SendMessage wakes idle retained recipients without granting authority to create new agents.
 - **agent message** — Queue-only information sent directly between any two addressable agents in the same root session tree.
 - **agent mailbox** — The persisted per-agent FIFO of unread communication records waiting to be injected separately into that agent's conversation before a model sample. Injected records leave the FIFO and remain in conversation history. WaitAgent observes mailbox activity but does not return mailbox content.
 - **agent follow-up** — A task sent to an existing non-root agent that continues its retained conversation and ensures it receives an agent turn. Unlike an agent message, it starts a turn when the target is idle; agents cannot start the root session.

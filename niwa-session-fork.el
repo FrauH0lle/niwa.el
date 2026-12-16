@@ -279,7 +279,7 @@ only through PICKED-CUM-TURN.  Entries with non-integer
     last-outcome last-turn-trigger last-user-turn-at recovery-issues
     reasoning-effort turn-count reminders last-observed-date
     pending-reminders
-    tool-catalog
+    tool-catalog tool-inspections
     messages agent-registry agent-reservations
     agent-root-activity agent-root-waiter agent-turn-capacity pending-steering
     pending-follow-ups pending-input-next-id pending-input-paused
@@ -394,6 +394,7 @@ NATIVE-CANDIDATE supplies independent histories for `plan-origin' only."
            :pending-reminders nil
            :tool-catalog
            (copy-tree (niwa-session-tool-catalog session) t)
+           :tool-inspections (copy-tree (niwa-session-tool-inspections session))
            :messages (unless fork-p
                        (copy-tree (niwa-session-messages session) t))
            ;; Live agent invocations point back to SESSION.

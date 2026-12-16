@@ -274,7 +274,7 @@ directories change. A configured directory that does not exist yet is
 watched through its nearest existing ancestor, such as `.niwa/` or the
 workspace root, where a change counts only on the path to that directory;
 the files a turn writes there do not mark buffers dirty. Completion,
-reminders and the retained skills observation rescan on demand when
+reminders, the `skill://` catalog and the retained skills observation rescan on demand when
 a buffer is dirty.
 
 `skill://NAME@SOURCE-KEY[/RELATIVE-PATH]` is the read-only resource address
@@ -288,8 +288,7 @@ execution-target paths. See [`address-to-resource.md`](address-to-resource.md#sk
 Read `skill://` for one row per enabled file-backed source. Glob matches
 canonical names, including disambiguating prefixes. Grep searches descriptions
 without searching package bodies. Read a returned address to inspect source;
-Glob and Grep there search the selected package. `ListSkills` also shows exact
-addresses for its detailed entries. Origin labels are not aliases.
+Glob and Grep there search the selected package. Origin labels are not aliases.
 The native `Skill` call with `name` set to its canonical name still prepares and invokes it.
 Disabled or stale resources retain the provider's normal validation. To edit
 skill sources, use ordinary filesystem paths rather than `skill://` addresses.
@@ -517,7 +516,7 @@ directory containing their `SKILL.md`.  Elisp hooks remain local.
 `description` follows the Agent Skills convention: it should describe both
 what the skill does and when the model should use it.
 
-`paths` gates the default `ListSkills` listing only. Explicit `$skill` or
+`paths` controls optional path notices, not catalog visibility. Explicit `$skill` or
 model-side invocation by name can still run the skill subject to the
 user/model invocation gates.
 
@@ -533,8 +532,7 @@ The retained Skills observation says “Read `skill://` for descriptions and
 available instructions.” It changes with availability, not individual entries.
 The catalog includes dormant path-scoped skills and user-only guidance.
 `disable-model-invocation` blocks model preparation, not discovery or reading.
-ListSkills without a query includes active path-scoped skills; a query also
-searches dormant ones. Explicit invocation is independent of path activity.
+Explicit invocation is independent of path activity.
 
 A path notice belongs to the
 conversation that observed the path. Each Skill-capable conversation gets its
@@ -547,7 +545,7 @@ acknowledged only when their trusted messages are present in the outgoing payloa
 
 The optional notice throttle lasts for a live conversation; changed name,
 source, description, or path metadata can rearm it. Compaction alone does not
-repeat these hints; fresh resumed buffers start a new throttle. ListSkills
+repeat these hints; fresh resumed buffers start a new throttle. `skill://`
 remains available for rediscovery. A path notice does not load the skill body
 or enforce required instructions before editing: project-wide/scoped guidance
 and explicitly invoked skills retain their separate delivery boundaries.
@@ -735,11 +733,8 @@ preparation outcomes. Model failures remain ordinary tool errors, and fork
 dispatch uses the shared agent runtime rather than a skill-specific recursion
 or scheduling limit. Model-side inline Skill invocation does not change the
 root request model policy; forked skills and retained agents resolve their own
-workloads. `ListSkills` mirrors the active, enabled,
-model-invocable roster and can query dormant path-scoped skills. A query also
-names matching enabled user-only skills on a separate marked line, without
-descriptions, so the model can point the user at `$NAME` instead of concluding
-the skill is missing; `Skill` still rejects them.
+workloads. For a user-only catalog entry, point the user to `$NAME`;
+`Skill` rejects model invocation.
 
 ## Review and Verify Commands
 
@@ -794,9 +789,18 @@ from the agent's tool list, not request-scoped Bash rules.
 
 ## Eval bridge tools
 
-`bridge-tools` narrows the Niwa tools a command skill can call through live
-Eval. An omitted field leaves the roster unchanged; an empty list disables
-bridge calls. Stacked skills intersect their lists with the request roster.
+`bridge-tools` narrows live Eval calls and deferred grants, including those
+promoted when Eval is unavailable. Omission leaves the roster unchanged;
+`[]` excludes bridge calls and deferred grants, not independent native grants.
+Stacked skills intersect their lists with the request roster.
+
+For [inspection grants](tools.md#inspection-grants), use `inspect:FAMILY`,
+for example `bridge-tools: [inspect:executions]` for deferred live status
+without ordinary Read. `bridge-tools: [Read, inspect:executions]` also keeps
+an existing deferred Read. The two entries are independent. Other family keys
+are `inspect:agents`, `inspect:goal`, `inspect:inbox`, `inspect:info`,
+`inspect:quotas`, `inspect:skills`, `inspect:tasks` and `inspect:tools`.
+
 This field alone does not trigger a project trust review.
 The field neither adds tools nor restricts arbitrary Lisp. A retained agent
 uses its own tool roster. The native Skill tool delivers instructions directly.

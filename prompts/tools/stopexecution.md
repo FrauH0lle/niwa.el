@@ -12,8 +12,9 @@ Stop one yielded Bash, Eval (batch), or Monitor execution owned by this agent.
 
 ### How to use `StopExecution`
 
-- Use the opaque `execution_id` from Bash, Eval, Monitor, or ListExecutions. Only the
-  caller's yielded executions are addressable; monitors belong to root.
+- Use the opaque `execution_id` from Bash, batch Eval, or Monitor. Read
+  `sessions://current/executions/` to recover your live IDs. Only the caller's
+  yielded executions are addressable; monitors belong to root.
 - Returns the execution's final observation. Stopping ends that execution; it
   cannot be resumed and does not undo completed side effects.
 - The result already holds the final state. A short stop notice (for example
@@ -32,7 +33,6 @@ StopExecution(execution_id="exec-42") after the temporary server is no longer ne
 <example>
 StopExecution(execution_id="make test")
 <reasoning>
-The argument is an execution ID, not command text. Use the ID returned by Bash,
-Eval, Monitor, or ListExecutions.
+The argument is an execution ID, not command text.
 </reasoning>
 </example>

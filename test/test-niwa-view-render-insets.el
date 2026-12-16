@@ -32,26 +32,25 @@
   ,test
   (test)
   :doc "SendMessage and other UI tools align body text with their parent label"
-  (dolist (name '("SendMessage" "ToolSearch"))
+  (dolist (name '("SendMessage" "Ask"))
     (dolist (indent '("" "  " "    " "┌ "))
       (niwa-view-test--with-buffers
         (niwa-tool-ui--register)
         (with-current-buffer view-buf
           (let* ((body "First payload line with enough text to wrap.\n  Authored indent.")
+                 (message-p (equal name "SendMessage"))
+                 (args (if message-p (list :message body) '(:questions [(:question "Test?")])))
+                 (data (when message-p
+                         '(:kind collaboration-event :event interacted :path "/root/test")))
                  (source
                   (with-current-buffer data-buf
                     (let ((start (point)))
-                      (insert (format "(:name %S :args (:message %S :query \"test\"))\n\n%s\n"
-                                      name body body)
-                              (niwa-tool-render-data-format
-                               '(:kind collaboration-event :event interacted :path "/root/test")
-                               "call/1"))
+                      (insert (format "(:name %S :args %S)\n\n%s\n" name args body))
+                      (when data (insert (niwa-tool-render-data-format data "call/1")))
                       (put-text-property start (point) 'gptel '(tool . "call/1"))
                       (cons start (point)))))
                  (child (list :id "call/1" :tool name :status 'success
-                              :args (list :message body :query "test") :result body
-                              :render-data '(:kind collaboration-event :event interacted
-                                             :path "/root/test")))
+                              :args args :result body :render-data data))
                  (inset (concat (make-string (string-width indent) ?\s) "    ")))
             (let ((inhibit-read-only t))
               (goto-char (niwa-view-transcript-tail))
@@ -187,7 +186,7 @@
   (test)
   :doc "collapsed cards retain a visible terminator before any following tool"
   (dolist (tag '("agent-message" "agent-result"))
-    (dolist (name '("Read" "ToolSearch" "SendMessage" "Grep" "Bash"))
+    (dolist (name '("Read" "Ask" "SendMessage" "Grep" "Bash"))
       (dolist (following-indent '("" "  " "┌ "))
         (niwa-view-test--with-buffers
           (niwa-tool-ui--register)
@@ -202,7 +201,7 @@
                                 :rendering (list :mailbox-text text)))
                    (following
                     (list :id "following" :tool name :status 'success
-                          :args '(:file_path "after.el" :query "test"
+                          :args '(:file_path "after.el" :questions [(:question "Test?")]
                                   :message "test" :pattern "test" :command "true")
                           :result "content"
                           :render-data

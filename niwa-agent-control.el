@@ -503,7 +503,7 @@ INVOCATION supplies its last tool."
   (let ((last (cl-find-if (lambda (item) (plist-get item :tool-name))
                           (niwa-agent-invocation-activity invocation)
                           :from-end t)))
-    (format "[Automated notice from the stall watch; /watchdog is not an agent and cannot be messaged.]  Agent %s has made no tool call or streamed output for %s (threshold %s).  %s  It is still running; nothing was interrupted.  To act, address %s: check ListAgents, SendMessage it, or InterruptAgent it."
+    (format "[Automated notice from the stall watch; /watchdog is not an agent and cannot be messaged.]  Agent %s has made no tool call or streamed output for %s (threshold %s).  %s  It is still running; nothing was interrupted.  Read sessions://current/agents/ for activity or address %s with SendMessage or InterruptAgent."
             path (niwa-agent-control--stall-minutes quiet)
             (niwa-agent-control--stall-minutes (* 60 niwa-agent-stall-report-minutes))
             (if last

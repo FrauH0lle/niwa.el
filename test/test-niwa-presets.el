@@ -7,7 +7,6 @@
 (require 'niwa-tool-exec-registration)
 
 (require 'gptel)
-(require 'gptel-anthropic)
 (require 'niwa-tool-registry)
 (require 'niwa-tools)
 (require 'niwa-system)
@@ -364,7 +363,7 @@
              (active
               (mapcar #'niwa-tool-name (plist-get resolved :active))))
         (should (equal '("ApplyPatch" "Bash" "Delegate" "Eval" "Glob" "Grep" "Inbox" "Monitor" "Notify" "Read"
-                         "Schedule" "Skill" "ToolSearch" "WriteStdin")
+                         "Schedule" "Skill" "WriteStdin")
                        (sort active #'string<))))))
 
   :doc "offers Schedule in the implementation preset's native roster"
@@ -388,7 +387,7 @@
            (active (mapcar #'niwa-tool-name (plist-get resolved :active)))
            (deferred
             (mapcar #'niwa-tool-name (plist-get resolved :discoverable))))
-      (dolist (name '("TaskWrite" "TaskList" "Agent" "ListAgents"
+      (dolist (name '("TaskWrite" "Agent"
                       "InterruptAgent" "SendMessage" "WaitAgent"
                       "SharedCreate" "SharedEdit"))
         (should (member name deferred))
@@ -396,8 +395,7 @@
       ;; Eval and execution follow-up tools do not need specialist discovery.
       (dolist (name '("Eval" "WriteStdin" "Monitor"))
         (should (member name active))
-        (should-not (member name deferred)))
-      (should (member "ToolSearch" active))))
+        (should-not (member name deferred)))))
 
   :doc "an explicit empty :agents declaration registers no agents"
   ;; A declared-empty list must not be mistaken for an absent filter.
@@ -488,7 +486,7 @@
                                                      :tool-specs))
                                          :discoverable))))
         (should (equal (append (and (eq preset 'niwa-bash) '("Read"))
-                               '("WriteStdin" "ListExecutions" "StopExecution"))
+                               '("WriteStdin" "StopExecution"))
                        deferred))))
     ;; Negative control: the default preset offers the registered tools.
     (with-temp-buffer
@@ -864,7 +862,7 @@
 (niwa-deftest niwa-preset--setup-catalog ()
   ,test
   (test)
-  :doc "refreshes the catalog and extras without changing native tools during search"
+  :doc "refreshes the catalog and extras without changing native tools during discovery"
   (let* ((niwa-preset--registry nil)
          (gptel--known-presets (copy-tree gptel--known-presets))
          (session (niwa-session--create :name "catalog-test"))
@@ -872,7 +870,7 @@
           '((catalog-test (:discoverable (:tool "Treesitter"))))))
     (niwa-tools-register)
     (niwa-preset--define 'catalog-test
-                           '(:tools ((:tool "Read") (:discoverable (:tool "Imenu")))))
+                           '(:tools ((:tool "Read") (:tool "Eval") (:discoverable (:tool "Imenu")))))
     (niwa-preset--define 'read-test '(:tools ((:tool "Read"))))
     (with-temp-buffer
       (setq-local niwa--session session)
@@ -880,77 +878,16 @@
         (niwa-preset--refresh-tools 'catalog-test)
         (niwa-preset--setup-catalog 'catalog-test)
         (niwa-preset--setup-extras 'catalog-test)
-        (let ((before (copy-sequence gptel-tools)) result)
-          (niwa-tools--tool-search (lambda (value) (setq result value)) "Treesitter Imenu"
-                                   niwa--session nil :unrestricted)
-          (should (string-search "Treesitter" result))
+        (let ((before (copy-sequence gptel-tools))
+              (entries (niwa-tools-resource-entries (list :buffer (current-buffer)))))
+          (dolist (name '("Treesitter" "Imenu"))
+            (should (string-search "[live Eval" (cdr (assoc name entries)))))
           (should (equal before gptel-tools))
-          (should (equal '("Read") (mapcar #'gptel-tool-name gptel-tools)))
+          (should (equal '("Read" "Eval") (mapcar #'gptel-tool-name gptel-tools)))
           (should (equal '("Imenu" "Treesitter")
                          (mapcar #'cadar (niwa-session-tool-catalog session))))))
       (niwa-preset--setup-catalog 'read-test)
-      (should-not (niwa-session-tool-catalog session))))
-
-  :doc "discovers built-in capabilities through native ToolSearch without changing schemas"
-  (let ((niwa-preset--registry nil)
-        (gptel--known-presets nil))
-    (niwa-tools-register)
-    (niwa--define-presets)
-    (with-temp-buffer
-      (setq-local niwa--session (niwa-session--create :name "discovery"))
-      (niwa-preset--refresh-tools 'niwa-implement)
-      (niwa-preset--setup-catalog 'niwa-implement)
-      (let* ((search (niwa-tool-gptel-tool (niwa-tool-get "ToolSearch")))
-             (backend (gptel--make-anthropic :name "discovery-test"))
-             (schemas (gptel--json-encode
-                       (gptel--parse-tools backend gptel-tools)))
-             (native (copy-sequence gptel-tools)))
-        ;; The listing names known specialists; native execution tools are not
-        ;; repeated there, and signatures come from ToolSearch.
-        (let ((listing (niwa-tools-listing-section)))
-          (dolist (name '("TaskWrite" "Imenu" "EmacsDescribe" "Agent" "SendMessage"))
-            (should (string-search name listing)))
-          (dolist (native '("Eval," "WriteStdin" "Monitor" "Bash"))
-            (should-not (string-search native listing))))
-        (should-not (string-search "Useful search keys"
-                                   (gptel-tool-description search)))
-        (dolist (case '(("emacs" "EmacsDescribe" "EmacsFind" "EmacsManual")
-                       ("tasks" "TaskWrite" "TaskList" "Calling signature:")
-                       ("plan" "TaskWrite" "Calling signature:")
-                       ("checklist" "TaskWrite")
-                       ("dependencies" "TaskWrite" "TaskList")
-                       ("owners" "TaskWrite" "TaskList")
-                       ("EmacsDescribe" "Calling signature:"
-                        "(niwa-call-tool \"EmacsDescribe\" :symbol")))
-          (let (result)
-            (funcall (gptel-tool-function search)
-                     (lambda (value) (setq result value)) (car case))
-            (dolist (text (cdr case))
-              (should (string-search text result)))))
-        (should (equal native gptel-tools))
-        ;; gptel creates fresh uninterned property keys on each parse; compare
-        ;; the serialized payload rather than their Lisp symbol identities.
-        (should (equal schemas (gptel--json-encode
-                                (gptel--parse-tools backend gptel-tools))))
-        ;; A capability hint must not add tools to a narrower role or request.
-        (niwa-define-preset test-read-only :tools ((:tool "Read")))
-        (niwa-preset--refresh-tools 'test-read-only)
-        (niwa-preset--setup-catalog 'test-read-only)
-        (should-not (niwa-tools-listing-section))
-        (dolist (query '("emacs" "plan" "dependencies"))
-          (let (result)
-            (funcall (gptel-tool-function search)
-                     (lambda (value) (setq result value)) query)
-            (should (string-prefix-p "No matching tools found." result))))
-        (niwa-preset--refresh-tools 'niwa-implement)
-        (niwa-preset--setup-catalog 'niwa-implement)
-        (setq-local niwa--current-request
-                    (niwa-request--create :bridge-tools '("TaskList")))
-        (let (result)
-          (funcall (gptel-tool-function search)
-                   (lambda (value) (setq result value)) "dependencies")
-          (should (string-search "TaskList" result))
-          (should-not (string-search "TaskWrite" result)))))))
+      (should-not (niwa-session-tool-catalog session)))))
 
 (niwa-deftest niwa-preset--parent-chain-to
   (:after-each
@@ -1331,12 +1268,11 @@
   :doc "explorer agent is registered and read-only"
   (should (niwa-agent-get "explorer"))
 
-  :doc "task-capable agents include both task tools"
+  :doc "task-capable agents retain inspection and updates"
   (dolist (name '("worker" "explorer"))
-    (let ((agent (niwa-agent-get name)))
-      (dolist (tool '("TaskWrite" "TaskList"))
-        (should (member `(:discoverable (:tool ,tool))
-                        (niwa-agent-tools agent))))))
+    (let ((tools (niwa-agent-tools (niwa-agent-get name))))
+      (should (member '(:discoverable (:tool "TaskWrite")) tools))
+      (should (member '(:discoverable (:inspect tasks)) tools))))
 
   :doc "planner agent is no longer a first-class built-in agent"
   (should-not (niwa-agent-get "planner")))

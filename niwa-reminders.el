@@ -1392,9 +1392,8 @@ INTERVAL defaults to 8 turns.  Child-owned work is labelled as such."
    :content (lambda (session)
               (format
                "Stale open tasks: update your work with TaskWrite. Child-owned tasks (owner=/root/...) require reconciling their RESULT or following up with the owner before changing status. Successful child completion closes its tasks automatically; failure/interruption leaves them open for recovery.\n\n%s"
-               ;; The panel rendering is a display concern; the model
-               ;; reads the same shape TaskList returns, with canonical
-               ;; owner paths and unabbreviated subjects.
+               ;; Keep canonical owner paths and unabbreviated subjects
+               ;; independent of panel rendering.
                (niwa-tool-task-format-active-for-llm session)))
    :interval (or interval 8)))
 

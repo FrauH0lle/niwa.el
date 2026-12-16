@@ -185,6 +185,21 @@
       (should-not (file-exists-p directory))
       (should-not (file-exists-p scratch))
       (should (equal before outcomes))))
+  :doc "a dirty caller sees changed guidance in the same request without a prompt refresh"
+  (let ((niwa-skills-check-for-modifications nil)
+        (niwa-skills--dirty-buffers (make-hash-table :test #'eq)))
+    (unwind-protect
+        (progn
+          (should (string-search "Local purpose" (funcall call "Read" :file_path "skill://")))
+          (with-temp-file (file-name-concat root ".niwa/skills/demo/SKILL.md")
+            (insert "---\nname: demo\ndescription: Revised purpose\n"
+                    "disable-model-invocation: true\n---\nsecret-body\n"))
+          (puthash (current-buffer) t niwa-skills--dirty-buffers)
+          (let ((catalog (funcall call "Read" :file_path "skill://")))
+            (should (string-search "Revised purpose" catalog))
+            (should-not (string-search "Local purpose" catalog))
+            (should-not (string-search "secret-body" catalog))))
+      (niwa-skills--unregister-buffer (current-buffer))))
   :doc "an empty caller catalog cannot be widened by guessing a local source"
   (let ((address (string-trim (funcall call "Glob" :pattern "agents:*" :path "skill://"))))
     (should (string-prefix-p "skill://agents%3Ademo@" address))
@@ -208,9 +223,8 @@
     (should (string-search "Local secret-body" (funcall call "Read" :file_path file))))
   :doc "one exact source per enabled skill, even dormant and user-only guidance"
   (let ((catalog (funcall call "Read" :file_path "skill://"))
-        (legacy (funcall call "ListSkills" :query "purpose")))
-    (should (string-search "agents:demo" legacy))
-    (should (string-search "$niwa:demo" legacy))
+        (hits (split-string (funcall call "Grep" :pattern "purpose" :path "skill://") "\n" t)))
+    (should (= 2 (length hits)))
     (should (= 2 (length (split-string catalog "\n" t))))
     (should-not (string-search root catalog))
     (should-not (string-search "secret-body" catalog))
@@ -218,12 +232,15 @@
       (should (string-match (concat "skill://" (car spec) "%3Ademo@[0-9a-f]\\{64\\}") catalog))
       (let* ((address (match-string 0 catalog))
              (line (seq-find (lambda (line) (string-search address line)) (split-string catalog "\n"))))
+        (should (member address hits))
+        (should (member (concat (car spec) ":demo") (split-string line "\t")))
         (should (string-search (caddr spec) line))
         (should (string-search (concat (cadr spec) " purpose") line))
         (should (string-search (concat (cadr spec) " secret-body $ARGUMENTS")
                                (funcall call "Read" :file_path address)))))
     (should (string-search "not model-invocable" (funcall call "Skill" :name "niwa:demo")))
-    (should-not (string-search "agents:demo" (funcall call "ListSkills"))))
+    (should (equal catalog (funcall call "Read" :file_path "skill://")))
+    (should-not (string-search "agents:demo" (niwa-skills-prompt-section session))))
   :doc "search logical names and purposes, not bodies; follow hits into one package"
   (let* ((address (string-trim (funcall call "Glob" :pattern "agents:*" :path "skill://")))
          (page (funcall call "Read" :file_path "skill://" :offset 1 :limit 1)))
@@ -247,7 +264,7 @@
                            (funcall call "Read" :file_path
                                     (string-trim (funcall call "Glob" :pattern "*.md" :path address)))))))
 
-(niwa-deftest niwa-skills--entry-base
+(niwa-deftest niwa-resource-skill-external
   (:quiet t :doc "listed external skill address reads through the pipeline without host grants")
   (let* ((root (make-temp-file "niwa-skill-roster-workspace-" t))
          (external (make-temp-file "niwa-skill-roster-source-" t))
@@ -267,14 +284,12 @@
           (with-temp-file file
             (insert "---\nname: demo\n---\nRegistered skill contents.\n"))
           (niwa-tool-fs--register)
-          (niwa-tool-skills--register)
-          (let ((niwa-permission-rules nil)
-                listing address result)
-            (niwa-pipeline-run-tool
-             (niwa-tool-get "ListSkills")
-             (lambda (value) (setq listing value)) nil)
-            (should (string-match "skill://demo@[[:xdigit:]]+" listing))
+          (let* ((niwa-permission-rules nil)
+                 (listing (niwa-resource-skill-test--call "Read" :file_path "skill://"))
+                 address result)
+            (should (string-match "skill://demo@[0-9a-f]\\{64\\}" listing))
             (setq address (match-string 0 listing))
+            (should (string-search "Known skill" listing))
             (should-not (string-match-p (regexp-quote external) listing))
             (should-not (string-search address (niwa-skills-prompt-section session)))
             (niwa-pipeline-run-tool

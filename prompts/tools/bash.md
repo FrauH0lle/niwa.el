@@ -13,7 +13,8 @@ Communicate directly in responses, not through shell output.
 - After `yield_time_ms` (10 seconds by default), a running command returns an
   `execution_id`. Root-owned completion automatically wakes an idle root, so
   polling just to keep the task moving is unnecessary. Use WriteStdin for unread
-  output, ListExecutions for live executions, and StopExecution to stop one.
+  output and StopExecution to stop a command. Read `sessions://current/executions/`
+  to recover your live IDs.
   Commands have no automatic timeout; use the native `timeout` command for a deadline.
 - Pipe stdin is closed. Use `tty=true` for interactive input or required terminal
   behavior. Avoid shell backgrounding (`&`); lower `yield_time_ms` to yield early.

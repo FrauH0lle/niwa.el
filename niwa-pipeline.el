@@ -1298,6 +1298,8 @@ buffer."
                    (plist-get context :canonical-path-map)))
               (when (and niwa-tools--current-engine
                          (plist-get (niwa-engine-info niwa-tools--current-engine) :niwa-promoted-tools)
+                         ;; Already bounded at resource preparation; no promotion needed.
+                         (not (plist-get context :limited-read))
                          (not (niwa-tools-promotion-valid-p niwa-tools--current-engine (niwa-tool-name tool))))
                 (signal 'niwa-permission-denied
                         (list (format "%s is no longer available" (niwa-tool-name tool)))))

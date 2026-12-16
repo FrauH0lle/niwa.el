@@ -175,7 +175,7 @@ without redefining it."
 Each value contains the raw parent, agent, tool, and variable settings.")
 
 (defvar niwa-preset--temporary-p nil
-  "Non-nil while a preset is applied for one dynamic request only.")
+  "Non-nil for a temporary preset; the session for a raw tool replacement.")
 
 (defvar niwa-preset--applying-p nil
   "Non-nil inside a preset application, including its parent applications.")
@@ -322,16 +322,20 @@ A request-only preset replaces the agent roster and tool catalog, which
 its tool calls read long after dispatch returns, so they cannot be
 restored when the preset's dynamic extent closes.  The session preset is
 read at teardown, so one selected during the request wins."
-  (let ((buffer (current-buffer)))
+  (let* ((buffer (current-buffer))
+         (unnamed (and niwa--session (not (niwa-session-preset-name niwa--session)) niwa--session))
+         (catalog (and unnamed (niwa-session-tool-catalog unnamed)))
+         (grants (and unnamed (niwa-session-tool-inspections unnamed))))
     (niwa-request-push-canceller
      niwa--current-request
      (lambda ()
        (when (buffer-live-p buffer)
          (with-current-buffer buffer
-           (when-let* ((session niwa--session)
-                       (name (niwa-session-preset-name session))
-                       ((assq name niwa-preset--registry)))
-             (niwa-preset--setup-scope name))))))))
+           (let ((name (and niwa--session (niwa-session-preset-name niwa--session))))
+             (cond ((assq name niwa-preset--registry) (niwa-preset--setup-scope name))
+                   ((and unnamed (eq unnamed niwa--session) (not name))
+                    (setf (niwa-session-tool-catalog unnamed) catalog
+                          (niwa-session-tool-inspections unnamed) grants))))))))))
 
 (defun niwa-preset--define (name keys)
   "Register exact preset NAME from evaluated KEYS."
@@ -420,6 +424,21 @@ preset is applied."
       (niwa-recovery-report session "preset" 'configuration
                                (format "Preset %s is unavailable; select a replacement" name) t))))
 
+(defun niwa-preset--replaces-tools-p (preset original)
+  "Whether raw PRESET replaced ORIGINAL rather than extending it.
+Check function modifiers against gptel's result without running them twice."
+  (let* ((spec (if (consp preset) preset (gptel-get-preset preset)))
+         (tools (plist-get spec :tools)))
+    (or (and (plist-member spec :tools)
+             (or (not (and (consp tools) (keywordp (car tools))))
+                 (plist-member tools :eval)
+                 (and (plist-member tools :function)
+                      (cl-set-difference original gptel-tools))))
+        (cl-some (lambda (parent)
+                   (unless (assq parent niwa-preset--registry)
+                     (niwa-preset--replaces-tools-p parent original)))
+                 (ensure-list (plist-get spec :parents))))))
+
 (defmacro niwa-with-preset (name &rest body)
   "Run BODY with niwa preset NAME applied for the current request only.
 Variables are scoped to BODY.  NAME's agent roster and tool catalog stay
@@ -428,15 +447,20 @@ preset's."
   (declare (indent 1) (debug t))
   `(let ((preset ,name)
          (niwa-preset--temporary-p t))
-     (niwa-preset--restore-scope-at-request-end)
      (if (and (symbolp preset)
               (assq preset niwa-preset--registry))
          (let* ((symbols (mapcar #'car
                                  (niwa-preset-resolve-settings preset)))
                 (values (mapcar #'symbol-value symbols)))
+           (niwa-preset--restore-scope-at-request-end)
            (cl-progv symbols values
              (gptel-with-preset preset ,@body)))
-       (gptel-with-preset preset ,@body))))
+       (let ((original-tools gptel-tools))
+         (gptel-with-preset preset
+           (if (and niwa--session (niwa-preset--replaces-tools-p preset original-tools))
+               (setq niwa-preset--temporary-p niwa--session)
+             (niwa-preset--restore-scope-at-request-end))
+           ,@body)))))
 
 (defmacro niwa-define-preset (name &rest keys)
   "Define a niwa preset NAME with declarative KEYS.
@@ -526,7 +550,7 @@ niwa://docs/tools/execution.md."
 
 (defconst niwa-preset--lean-execution-tools
   '((:discoverable (:tool "WriteStdin"))
-    (:discoverable (:tool "ListExecutions"))
+    (:discoverable (:inspect executions))
     (:discoverable (:tool "StopExecution")))
   "Execution controls the lean presets reach through Eval.")
 
@@ -545,9 +569,9 @@ niwa://docs/tools/execution.md."
             (:tool "Eval")
             (:tool "WriteStdin") (:tool "Monitor") (:tool "Notify")
             (:tool "Schedule") (:tool "Delegate") (:tool "Inbox")
-            (:tool "ToolSearch")
+            (:inspect tools)
             (:discoverable util)
-            (:discoverable (:tool "ListExecutions"))
+            (:discoverable (:inspect executions))
             (:discoverable (:tool "StopExecution"))
             (:discoverable code) (:discoverable web) (:discoverable elisp)
             (:discoverable tasks) (:discoverable agents) (:discoverable notes))
@@ -590,6 +614,12 @@ niwa://docs/tools/execution.md."
 
 (defun niwa-preset-prepare-request (request)
   "Capture effective model, pending skills and authority on admitted REQUEST."
+  (when (and niwa--session (eq niwa-preset--temporary-p niwa--session))
+    ;; An explicit provider replacement must not regain Read or specialists
+    ;; through the session's independent inspection and catalog routes.
+    (niwa-preset--restore-scope-at-request-end)
+    (setf (niwa-session-tool-inspections niwa--session) nil
+          (niwa-session-tool-catalog niwa--session) nil))
   (let ((info (niwa-engine-info (niwa-engine-owner request))))
     (when (and (plist-get info :backend) (plist-get info :model))
       (setf (niwa-request-model-policy request)
@@ -617,7 +647,8 @@ a different scope cannot restore a capability absent from its final set."
   (when-let* ((session niwa--session))
     (let* ((meta (niwa-preset--resolved-metadata preset-name))
            (resolved (niwa-tool-resolve (plist-get meta :tool-specs))))
-      (setf (niwa-session-tool-catalog session)
+      (setf (niwa-session-tool-inspections session) (plist-get resolved :inspections)
+            (niwa-session-tool-catalog session)
             (mapcar (lambda (tool)
                       (cons (list (niwa-tool-category tool)
                                   (niwa-tool-name tool))
@@ -647,6 +678,9 @@ Has no effect when no extras are registered for PRESET-NAME."
                       (cl-find native gptel-tools :key #'niwa-tool-for-gptel)
                     (memq tool gptel-tools))
             (setq-local gptel-tools (append gptel-tools (list tool))))))
+      (when niwa--session
+        (dolist (grant (plist-get resolved :inspections))
+          (cl-pushnew grant (niwa-session-tool-inspections niwa--session) :test #'equal)))
       ;; Merge deferred entries into the session's tool-catalog.
       (when-let* ((session niwa--session)
                   ((not (null deferred-tools))))
@@ -662,10 +696,9 @@ Has no effect when no extras are registered for PRESET-NAME."
               (setq existing (append existing (list entry)))))
           (setf (niwa-session-tool-catalog session) existing))))))
 
-(defun niwa-preset-add-session-tool (name)
-  "Add tool NAME to this session buffer, without changing its preset or policy."
+(defun niwa-preset-add-session-tool (spec)
+  "Add tool or inspection SPEC to this session without changing its preset."
   (when-let* ((preset (and niwa--session (niwa-session-preset-name niwa--session)))
-              (spec (list :tool name))
               (extras (cons spec (alist-get preset niwa-preset-extra-tool-specs)))
               ((not (member spec (cdr extras)))))
     (setq-local niwa-preset-extra-tool-specs

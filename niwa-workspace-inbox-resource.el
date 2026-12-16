@@ -13,17 +13,12 @@
 (require 'niwa-workspace-inbox)
 (require 'niwa-workspace-router)
 
-(defun niwa-workspace-inbox-resource--callable-p (session tool)
-  "Whether SESSION can call TOOL from this root."
-  (let ((engine niwa-tools--current-engine))
-    (and session (stringp (niwa-session-session-id session))
-         (equal (niwa-current-origin) "/root")
-         (eq session (niwa-tools--current-context))
-         (niwa-tools-inspection-allowed-p session engine tool))))
-
 (defun niwa-workspace-inbox-resource-available-p (session)
-  "Whether SESSION can call the stored Inbox lookup from this root."
-  (niwa-workspace-inbox-resource--callable-p session "InboxLookup"))
+  "Whether SESSION can inspect the stored Inbox from this root."
+  (and session (stringp (niwa-session-session-id session))
+       (equal (niwa-current-origin) "/root")
+       (eq session (niwa-tools--current-context))
+       (niwa-tools-inspection-allowed-p session niwa-tools--current-engine 'inbox)))
 
 (defun niwa-workspace-inbox-resource--link (connection kind id)
   "Return the exact receipt link for CONNECTION, KIND and ID."
@@ -123,7 +118,13 @@ LIMITED renders the lookup summary instead of the ordinary record."
 
 (defun niwa-workspace-inbox-resource--actions (session snapshot thread)
   "Describe SESSION's choices on THREAD using coordination SNAPSHOT, not grants."
-  (when-let* (((niwa-workspace-inbox-resource--callable-p session "Inbox"))
+  (when-let* ((native (niwa-tools--active-tool-names session niwa-tools--current-engine))
+              (visible (niwa-tools-visibility niwa-tools--current-engine))
+              ((funcall visible "Inbox"))
+              ((or (member "Inbox" native)
+                   (and (member "Eval" native) (funcall visible "Eval")
+                        (member "Inbox" (niwa-tools--eval-roster session :engine niwa-tools--current-engine
+                                                                :include-hidden t)))))
               (connection (plist-get thread :connection))
               (actions (niwa-connector-inbox-actions (niwa-session-workspace session) connection)))
     (let* ((id (niwa-session-session-id session))

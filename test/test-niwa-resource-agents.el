@@ -39,10 +39,8 @@
                       :invocation (niwa-agent-invocation--create :started-at (current-time))
                       :working-directory cwd :settled-result "private payload")))
         (niwa-session--set-agent-registry niwa--session (list (cons "/root/work" record)))
-        (let ((roster (niwa-resource-agents-test--call t "ListAgents"))
-              (tree (niwa-resource-agents-test--call t "Read" :file_path "sessions://current/agents/")))
-          (dolist (field '("/root" "default" "/root/work" "worker" "waiting" "quiet_seconds"))
-            (should (string-search field roster))
+        (let ((tree (niwa-resource-agents-test--call t "Read" :file_path "sessions://current/agents/")))
+          (dolist (field '("/root " "default" "/root/work " "worker" "waiting" "quiet_seconds"))
             (should (string-search field tree)))
           (should (string-search cwd tree))
           (should (string-search "sessions://here/agents/root/work" tree))
@@ -138,7 +136,7 @@
         (should (equal '((:wake t :body "queued mail")) (niwa-agent-record-mailbox record)))))))
 
 (niwa-deftest niwa-resource-agents-search
-  (:doc "Match the same subtree as ListAgents and cite Read lines, never search payloads")
+  (:doc "Match exactly the requested subtree and cite Read lines, never search payloads")
   (niwa-coordination-test--with-workspace
     (with-temp-buffer
       (setq-local niwa--session (niwa-session-create "Caller" workspace nil "here"))
@@ -150,7 +148,6 @@
                                     :settled-outcome 'completed :settled-result "needle"))))
       (let* ((link "sessions://here/agents/")
              (alias "sessions://current/agents/")
-             (subtree (niwa-resource-agents-test--call t "ListAgents" :path_prefix "/root/a"))
              (hits (niwa-resource-agents-test--call t "Grep" :path alias :pattern "^/root/a(/| )"
                                                    :output_mode "content"))
              (names (niwa-resource-agents-test--call t "Glob" :path alias :pattern "root/a/*")))
@@ -158,9 +155,7 @@
         (should (equal names (niwa-resource-agents-test--call
                               t "Grep" :path alias :pattern "^/root/a/" :head_limit 1)))
         (should-not (string-search "root/ab" names))
-        (dolist (text (list subtree hits))
-          (should (string-search "/root/a/b" text))
-          (should-not (string-search "/root/ab" text)))
+        (should-not (string-search "/root/ab" hits))
         (should (string-search (concat link ":3:/root/a ") hits))
         (should (string-search (concat link ":4:/root/a/b ") hits))
         (should (string-search "/root/a/b " (niwa-resource-agents-test--call

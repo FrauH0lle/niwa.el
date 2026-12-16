@@ -8,6 +8,7 @@
 (require 'niwa-agents)
 (require 'niwa-agent-control)
 (require 'gptel-request)
+(require 'niwa-pipeline)
 (require 'niwa-tool-task)
 (require 'niwa-view)
 (require 'niwa-view-agent)
@@ -90,8 +91,29 @@
          (kill-buffer ,view-var)))))
 
 
+(defun test-niwa-tool-task--call (success name &rest args)
+  "Run NAME with ARGS as a task reader, expecting SUCCESS."
+  (setf (niwa-session-root-buffer niwa--session) (current-buffer)
+        (niwa-session-tool-inspections niwa--session) '((:inspect tasks)))
+  (let (outcome)
+    (niwa-pipeline-run-tool-outcome
+     (niwa-tool-ensure name) (lambda (value) (setq outcome value)) args)
+    (niwa-test--await 5 "Task operation did not settle" outcome)
+    (ert-info ((format "%S" outcome))
+      (should (eq success (eq 'success (plist-get outcome :status))))
+      (plist-get outcome :result))))
+
+
 ;;
-;;; Status parsing
+;;; Registration and status parsing
+
+(niwa-deftest niwa-tool-task--register
+    (:doc "Resolving TaskWrite registers only the task action"
+     :before-each (niwa-tool-clear-registry)
+     :after-each (niwa-tool-clear-registry))
+  (progn
+    (niwa-tool-ensure "TaskWrite")
+    (should (equal '("TaskWrite") (mapcar #'niwa-tool-name (niwa-tool-all))))))
 
 (niwa-deftest niwa-tool-task--parse-status
   (:doc "`niwa-tool-task--parse-status' maps strings and symbols to status symbols")
@@ -226,13 +248,14 @@
 
   :doc "an empty description leaves no detail line on create or update"
   (test-niwa-tool-task--with-session session
-    (niwa-tool-task--handle-write '(:tasks [(:subject "A" :description "")
-                                            (:subject "B" :description "old")]))
-    (niwa-tool-task--handle-write '(:tasks [(:id 2 :description "")]))
+    (test-niwa-tool-task--call t "TaskWrite" :tasks [(:subject "A" :description "")
+                                                    (:subject "B" :description "old")])
+    (test-niwa-tool-task--call t "TaskWrite" :tasks [(:id 2 :description "")])
     (dolist (id '(1 2))
-      (should-not (string-match-p "Description:"
-                                  (plist-get (niwa-tool-task--handle-list
-                                              (list :id id)) :result)))))
+      (let ((text (test-niwa-tool-task--call t "Read" :file_path
+                                             (format "sessions://current/tasks/%d" id))))
+        (should (string-search (format "#%d [pending]" id) text))
+        (should-not (string-search "Description:" text)))))
 
   :doc "rejects a self-blocking create without storing the task"
   (test-niwa-tool-task--with-session session
@@ -937,7 +960,7 @@
           (list (niwa-task--create
                  :id 1 :subject "inspect ui" :status 'in-progress
                  :owner "/root/explorer"
-                 :metadata '(:activity "reading TaskListV2"))
+                 :metadata '(:activity "reading WorkQueueV2"))
                 (niwa-task--create
                  :id 2 :subject "verify overlay" :status 'pending
                  :owner "worker"
@@ -945,7 +968,7 @@
     (let ((text (substring-no-properties
                  (niwa-tool-task--format-groups session))))
       (should (string-match-p
-               "→ #1 explorer · reading TaskListV2" text))
+               "→ #1 explorer · reading WorkQueueV2" text))
       (should-not (string-match-p "inspect ui" text))
       (should (string-match-p
                "○ #2 worker · verify overlay · blocked by #1, #7" text))
@@ -1147,43 +1170,6 @@
       (should-not (string-match-p "main pending three" text))
       (should-not (string-match-p "main done" text)))))
 
-(niwa-deftest niwa-tool-task--render-list
-  (:doc "`niwa-tool-task--render-list' names the filter it actually used")
-  ,test
-  (test)
-  :doc "counts tasks without a filter clause when none was given"
-  (let ((result "#1 [pending] first\n#2 [completed] second"))
-    (dolist (args (list nil (list :status "") (list :status :json-false)))
-      (let ((rendering
-             (niwa-tool-task--render-list "TaskList" args result nil)))
-        ;; A blank status used to render as `TaskList: , 2 tasks'.
-        (should (equal "TaskList: 2 tasks"
-                       (plist-get rendering :header)))
-        (should (equal result (plist-get rendering :body)))
-        (should (plist-get rendering :initially-collapsed-p)))))
-
-  :doc "names the filter and agrees in number with one task"
-  (let* ((result "Tasks with status completed:\n#2 [completed] second")
-         (rendering
-          (niwa-tool-task--render-list
-           "TaskList" (list :status "completed") result nil)))
-    (should (equal "TaskList: completed, 1 task"
-                   (plist-get rendering :header)))
-    (should-not (plist-get rendering :status)))
-
-  :doc "reports an error result with error status"
-  (let* ((result "Error: Invalid task status: \"done\"")
-         (rendering
-          (niwa-tool-task--render-list
-           "TaskList" (list :status "done") result nil)))
-    (should (eq 'error (plist-get rendering :status))))
-
-  :doc "names the task a detail read returned"
-  (let ((rendering (niwa-tool-task--render-list
-                    "TaskList" (list :id 4) "#4 [pending] sample\n" nil)))
-    (should (equal "TaskList: #4" (plist-get rendering :header)))
-    (should (plist-get rendering :initially-collapsed-p))))
-
 (niwa-deftest niwa-tool-task--status-line-budget
   (:doc "`niwa-tool-task--status-line-budget' always widens when expanded")
   ,test
@@ -1287,7 +1273,7 @@
     (should (equal "row" text))))
 
 (niwa-deftest niwa-tool-task-format-active-for-llm
-  (:doc "`niwa-tool-task-format-active-for-llm' uses the TaskList shape")
+  (:doc "`niwa-tool-task-format-active-for-llm' uses the task summary format")
   ,test
   (test)
   (test-niwa-tool-task--with-session session
@@ -1664,83 +1650,30 @@
 
 
 ;;
-;;; Task list and get
+;;; Task inspection
 
-(niwa-deftest niwa-tool-task--handle-list
-  (:doc "`niwa-tool-task--handle-list' lists all tasks and filters by status")
-  ,test
-  (test)
-  :doc "returns a no-task message on empty session"
+(niwa-deftest niwa-tool-task-details
+    (:doc "Read and filter written tasks, then inspect one by ID")
   (test-niwa-tool-task--with-session session
-    (let ((result (plist-get (niwa-tool-task--handle-list nil) :result)))
-      (should (stringp result))
-      (should (string-match-p "No tasks" result))))
-
-  :doc "returns all tasks when no filter is given"
-  (test-niwa-tool-task--with-session session
-    (niwa-tool-task--handle-write
-     (list :tasks (vector (list :subject "one" :status "completed")
-                          (list :subject "two" :status "pending"))))
-    (let ((result (plist-get (niwa-tool-task--handle-list nil) :result)))
-      (should (string-match-p "one" result))
-      (should (string-match-p "two" result))))
-
-  :doc "treats a blank or placeholder status as no filter at all"
-  (test-niwa-tool-task--with-session session
-    (niwa-tool-task--handle-write
-     (list :tasks (vector (list :subject "done1" :status "completed")
-                          (list :subject "pending1" :status "pending"))))
-    ;; An empty string used to reach `--parse-status', which reads it as
-    ;; `pending' -- so the model asked for every task and silently got a
-    ;; subset under a "Tasks with status pending" heading.
-    (dolist (placeholder (list "" :json-false nil))
-      (let ((result (plist-get
-                     (niwa-tool-task--handle-list
-                      (list :status placeholder))
-                     :result)))
-        (should (string-match-p "done1" result))
-        (should (string-match-p "pending1" result))
-        (should-not (string-match-p "Tasks with status" result)))))
-
-  :doc "filters by status"
-  (test-niwa-tool-task--with-session session
-    (niwa-tool-task--handle-write
-     (list :tasks (vector (list :subject "done1" :status "completed")
-                          (list :subject "pending1" :status "pending")
-                          (list :subject "done2" :status "completed"))))
-    (let ((result (plist-get
-                   (niwa-tool-task--handle-list
-                    (list :status "completed"))
-                   :result)))
-      (should (string-match-p "done1" result))
-      (should (string-match-p "done2" result))
-      (should-not (string-match-p "pending1" result)))))
-
-(niwa-deftest niwa-tool-task--handle-list/id
-  (:doc "`niwa-tool-task--handle-list' with an id returns task details")
-  ,test
-  (test)
-  :doc "returns subject, owner and description for a known id"
-  (test-niwa-tool-task--with-session session
-    (niwa-tool-task--handle-write
-     (list :tasks (vector (list :subject "sample"
-                                :description "details here"
-                                :owner "agent-x"))))
-    (let ((result (plist-get
-                   (niwa-tool-task--handle-list (list :id 1))
-                   :result)))
-      (should (string-match-p "sample" result))
-      (should (string-match-p "details here" result))
-      (should (string-match-p "agent-x" result))))
-
-  :doc "errors on unknown id"
-  (test-niwa-tool-task--with-session session
-    (should-error (niwa-tool-task--handle-list (list :id 1))))
-
-  :doc "requires an integer id"
-  (test-niwa-tool-task--with-session session
-    (should-error (niwa-tool-task--handle-list (list :id "one")))))
-
+    (let ((tasks "sessions://current/tasks/"))
+      (should (string-search "No tasks" (test-niwa-tool-task--call t "Read" :file_path tasks)))
+      (test-niwa-tool-task--call
+       t "TaskWrite" :tasks [(:subject "done1" :status "completed")
+                             (:subject "pending1" :owner "agent-x" :description "details here")
+                             (:subject "done2" :status "completed")])
+      (let ((all (test-niwa-tool-task--call t "Read" :file_path tasks))
+            (done (test-niwa-tool-task--call t "Grep" :path tasks :output_mode "content"
+                                             :pattern "^sessions://[^ ]+  #\\d+ \\[completed\\]")))
+        (dolist (subject '("done1" "done2"))
+          (should (string-search subject all))
+          (should (string-search subject done)))
+        (should (string-search "pending1" all))
+        (should-not (string-search "pending1" done)))
+      (let ((detail (test-niwa-tool-task--call t "Read" :file_path (concat tasks "2"))))
+        (dolist (field '("pending1" "details here" "agent-x"))
+          (should (string-search field detail))))
+      (dolist (bad '("4" "one"))
+        (test-niwa-tool-task--call nil "Read" :file_path (concat tasks bad))))))
 
 (provide 'test-niwa-tool-task)
 ;;; test-niwa-tool-task.el ends here

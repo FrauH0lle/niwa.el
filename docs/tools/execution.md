@@ -16,10 +16,10 @@ completion. Bash and batch Eval have no automatic execution timeout; a native
 `timeout` command can enforce a Bash deadline. Shell backgrounding (`&`) bypasses this managed lifetime and should
 be replaced with a small yield interval.
 
-WriteStdin, ListExecutions, and StopExecution all support Monitor IDs as well
-as yielded Bash and batch Eval IDs. They are scoped to the calling agent in the current
-session; monitors belong to root. ListExecutions lists only live caller-owned
-executions, not completed ones or other agents' commands. A known settled ID
+WriteStdin and StopExecution support Monitor IDs as well as yielded Bash and
+batch Eval IDs. They are scoped to the calling agent in the current session;
+monitors belong to root. Read `sessions://current/executions/` for live
+caller-owned executions, not completed ones or other agents' commands. A known settled ID
 can still be observed while its execution record is retained.
 Only completions matching the producing job and its owner enter the mailbox.
 A rejected delivery does not wake a session or appear in its next prompt;

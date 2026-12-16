@@ -920,7 +920,7 @@ page without promoting workspace owners or erasing enrollment.
 
 The Account panel also shows subscription quotas to host owners: per Codex
 OAuth or Claude Code backend, each window's used percentage and reset time,
-read by the host's Emacs with the reader behind `SubscriptionUsage`. Opening
+read by the host's Emacs with the reader behind `niwa://quotas/`. Opening
 the panel and its **Refresh** button each start one read; nothing polls. The
 frame carries no account, plan, credit or credential field, and goes to
 host-authority owners only.

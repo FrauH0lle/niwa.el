@@ -184,11 +184,12 @@ page the review history of every PR that could still get a review, even on an
 idle repository. Put `@agent` requests in a timeline or inline review comment.
 Use a same-thread `#issuecomment-…` or `#discussion_r…` reference to include a
 specific comment as quoted context. Inline replies also include their parent.
-Inbox lookup can retrieve the current body of an issue, pull request, discussion,
-or comment on an enabled surface, even after the event was acknowledged.
+Read a stored Inbox event's advertised `body` link for the current text of an
+issue, pull request, discussion or comment on an enabled surface, even after
+the event was acknowledged.
 
 Inline review locations include available lines, side, commit and a short hunk.
-Use `InboxLookup` with `thread_id: "pr:20"` and `include_review: true` for
+Read the stored PR thread (e.g. `pr:20`), then its advertised `review` link for
 the current PR revision. The SHA-pinned comparison needs **Contents: read**.
 The bundled App token issuer does not request that permission. Without access
 the connector still returns verified base and head SHAs, not a local fallback.

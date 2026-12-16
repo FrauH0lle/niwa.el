@@ -125,12 +125,53 @@ Return POLICY itself when no conversion is needed."
                            when (eq (plist-get message :type) 'EXECUTION)
                            collect (plist-get message :meta))))
 
+(defconst niwa-migrate-session--v0.9.0-inspections
+  '(("ListSkills" . skills) ("ToolSearch" . tools) ("TaskList" . tasks)
+    ("GetGoal" . goal) ("ListAgents" . agents) ("ListExecutions" . executions)
+    ("SubscriptionUsage" . quotas) ("InboxLookup" . inbox) ("EmacsManual" . info))
+  "Retired Niwa tools and the inspection families they authorized.")
+
+(defun niwa-migrate-session--v0.9.0-path (path)
+  "Return the inspection family replacing an exact Niwa tool PATH, or nil."
+  (pcase path
+    (`("niwa" ,name) (cdr (assoc name niwa-migrate-session--v0.9.0-inspections)))))
+
+(defun niwa-migrate-session--v0.9.0-spec (spec native)
+  "Convert a frozen role SPEC using NATIVE paths to disambiguate short names."
+  (pcase spec
+    (`(:discoverable ,inner)
+     (list :discoverable (niwa-migrate-session--v0.9.0-spec inner native)))
+    (_
+     (let* ((name (pcase spec
+                    (`(:tool ,tool . ,_) tool)
+                    ((pred symbolp) spec)))
+            (short (and (or (symbolp name) (stringp name))
+                        (assoc-string name niwa-migrate-session--v0.9.0-inspections)))
+            (family (if short
+                        (when (or (member (list "niwa" (car short)) native)
+                                  (not (cl-find (car short) native :key #'cadr :test #'equal)))
+                          (cdr short))
+                      (niwa-migrate-session--v0.9.0-path name))))
+       (if family (list :inspect family) spec)))))
+
 (defun niwa-migrate-session--v0.9.0-sidecar (data)
-  "Retire derived role state and leave unproved exchanges in DATA uncitable."
+  "Update frozen roles and leave unproved exchanges in DATA uncitable."
   (cl-remf data :agent-types-snapshot)
   (dolist (entry (plist-get data :agent-registry))
-    (let* ((agent (plist-get (plist-get entry :configuration) :agent))
-           (recipes (plist-get agent :reminders)))
+    (let* ((config (plist-get entry :configuration))
+           (agent (plist-get config :agent))
+           (recipes (plist-get agent :reminders))
+           (native (assq 'gptel-tools (plist-get config :request-locals)))
+           (specs (cl-loop for spec in (plist-get agent :tools)
+                           collect (niwa-migrate-session--v0.9.0-spec spec (cdr native)))))
+      ;; A default child can inherit native tools only in its provider snapshot.
+      (when native
+        (setcdr native
+                (cl-loop for path in (cdr native)
+                         for family = (niwa-migrate-session--v0.9.0-path path)
+                         if family do (cl-pushnew (list :inspect family) specs :test #'equal)
+                         else collect path)))
+      (setf (plist-get agent :tools) specs)
       (when (and (proper-list-p recipes) (member '(agent-listing-delta) recipes))
         (setf (plist-get agent :reminders) (remove '(agent-listing-delta) recipes)))))
   ;; A fork point can predate Save As.  Old copies have no grant boundary.

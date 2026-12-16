@@ -368,7 +368,7 @@ never discloses session storage paths."
               ((eq (niwa-goal-status goal) 'active)))
     ;; Live usage and the turn count stay out: they move with every charge
     ;; or turn, and each change would re-deliver the whole block.  Crossing
-    ;; reminders report usage; GetGoal reports both usage and turns run.
+    ;; reminders report usage; the Goal resource reports both.
     (let* ((budget (niwa-goal-token-budget goal))
            (plan-address (niwa-goal--resolve-plan-reference goal session)))
       (niwa-system-render-prompt-file

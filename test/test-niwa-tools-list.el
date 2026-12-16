@@ -261,7 +261,8 @@
 
   :doc "search from an agent transcript shows session membership, not agent authority"
   (let* ((session (niwa-tools-list-test--make-session))
-         (catalog '((("niwa" "Imenu") . "Parent outline"))))
+         (catalog '((("niwa" "Imenu") . "Parent outline")
+                    (("gone" "Outline") . "Stale entry"))))
     (niwa-tools-register)
     (setf (niwa-session-tool-catalog session) catalog)
     (with-temp-buffer
@@ -275,7 +276,8 @@
           (should (assoc '(discoverable "niwa" "Imenu") tabulated-list-entries))
           (should-not (assoc '(discoverable "niwa" "Read") tabulated-list-entries))
           (should (string-search "(niwa-call-tool \"Imenu\"" (niwa-tools-list-search "Imenu")))
-          (should (string-search "1 session catalog member" (niwa-cockpit-surface-header-line)))
+          (should (string-search "2 session catalog members" (niwa-cockpit-surface-header-line)))
+          (should (string-search "(niwa-call-tool \"Imenu\"" (niwa-tools-list-search "outline")))
           (should (string-search "No matching" (niwa-tools-list-search "Read")))))))
 
   :doc "rejects opening without a cockpit context"

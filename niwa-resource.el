@@ -175,8 +175,10 @@
 (declare-function niwa-skill-source-dir "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-source-family "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-source-file "niwa-skills-core" (skill) t)
+(declare-function niwa-skills-ensure-fresh "niwa-skills-core" (buffer session))
 (declare-function niwa-skills-skill-enabled-p "niwa-skills-core" (skill))
 (declare-function niwa-skills-source-key "niwa-skills-core" (source-file))
+(autoload 'niwa-skills-ensure-fresh "niwa-skills-core")
 
 ;; `niwa-session-control-fs'
 (autoload 'niwa-session-control-fs-read-file "niwa-session-control-fs")
@@ -1769,6 +1771,12 @@ context.  Other retained agents and their activity remain untouched."
 
 (defun niwa-resource--skill-list-result (session operation)
   "Return SESSION's skill catalog for OPERATION."
+  (when session
+    (niwa-skills-ensure-fresh
+     (if (eq session (bound-and-true-p niwa--session))
+         (current-buffer)
+       (niwa-session-root-buffer session))
+     session))
   (let ((seen (make-hash-table :test #'equal)) rows)
     (dolist (skill (and session (niwa-session-skills session)))
       (when-let* ((file (niwa-skill-source-file skill))
@@ -2202,17 +2210,28 @@ before an authorized handler receives a backing path or virtual record."
     (let* ((session (plist-get data :session)) (owner (plist-get limit :owner))
            (bridge (eq (plist-get context :call-source) 'eval))
            (parts (plist-get data :components))
-           (name (pcase (plist-get data :scheme)
-                   ('sessions (and (plist-get limit (if bridge :bridge :jobs)) session
-                                   (equal parts (list (niwa-session-session-id session) "executions"))
-                                   "ListExecutions"))
-                   ('workspace (and (not bridge) (plist-get limit :inbox) (equal (car parts) "inbox")
-                                    (memq (length parts) '(4 5)) (member (nth 2 parts) '("events" "threads"))
-                                    "InboxLookup")))))
-      (unless (and name session (eq session (plist-get limit :session))
+           (family (pcase (plist-get data :scheme)
+                     ('tools 'tools)
+                     ('skill (and (plist-get data :dynamic-p) 'skills))
+                     ('info 'info)
+                     ('niwa (and (equal (car parts) "quotas") 'quotas))
+                     ('workspace (and (equal (car parts) "inbox") (memq (length parts) '(4 5))
+                                      (member (nth 2 parts) '("events" "threads")) 'inbox))
+                     ('sessions
+                      (cond
+                       ((null parts) 'agents)
+                       ((and session (equal (car parts) (niwa-session-session-id session)))
+                        (pcase (cdr parts)
+                          (`("agents") 'agents)
+                          (`("goal") 'goal)
+                          (`("executions") 'executions)
+                          (`("tasks" . ,_) 'tasks))))))))
+      (unless (and (memq family (plist-get limit (if bridge :bridge :native)))
+                   session (eq session (plist-get limit :session))
                    (eq owner (or (plist-get context :invocation) session))
                    (eq 'read (plist-get data :operation))
-                   (niwa-tools-inspection-allowed-p owner (plist-get context :engine) name))
+                   (eq (if bridge 'eval 'native)
+                       (niwa-tools-inspection-allowed-p owner (plist-get context :engine) family)))
         (signal 'niwa-resource-error '("Outside this inspection"))))))
 
 (defun niwa-resource-prepare (operation address context)

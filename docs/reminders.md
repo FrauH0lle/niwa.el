@@ -224,10 +224,9 @@ Read-only role and report contracts live in the frozen agent prompt, restored
 for every request even when the transcript is compacted. They are not repeated
 as reminders. Explicitly configured role reminders retain their own lifetimes.
 
-Specialist tools appear in the retained tool listing with their calling shapes,
-and ToolSearch supplies full contracts by capability or name. The listing is a
-context observation that updates only when it changes, not a per-turn reminder.
-There is no generic ToolSearch or Eval availability reminder.
+The retained specialist listing names callable specialists when enabled. It
+updates only on change. Read `tools://` and follow a link for the current
+contract and route. No generic availability reminder repeats each turn.
 
 With the `tools` component, **Agent Choices** is a separate retained observation
 when Agent is callable natively or via live Eval. It matches `tools://Agent`
@@ -274,7 +273,7 @@ or restore. If all selected sections are absent, all are delivered again. Explic
 ### Runtime status and event reminders
 
 - **Task nudge:** when open session work has not been written for the stale
-  interval (eight turns by default), the root receives TaskList-shaped rows
+  interval (eight turns by default), the root receives task summaries
   with full owner paths. The reminder distinguishes retained children's tasks
   from root's own work and asks root to reconcile their RESULT or follow up
   before changing status. It fires at most once per stale interval, including

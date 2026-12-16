@@ -5,6 +5,7 @@
 
 ;;; Code:
 
+(require 'gptel-request)
 (require 'niwa-plugin-registry)
 (require 'niwa-coordination)
 (require 'niwa-memory-notes)
@@ -800,6 +801,128 @@ Return (EXIT-STATUS . OUTPUT)."
           (should (equal '(:model-provider "Provider:Model" :reasoning-effort high)
                          (niwa-goal-implementation-policy restored))))
         (should (eq 'current (plist-get (cdar (niwa-migrate-sessions destination)) :status)))))))
+
+(defun niwa-migration-test--write-roles (source head old session roles)
+  "Publish frozen ROLES in SESSION under OLD's format at SOURCE's HEAD.
+Each role supplies a name, tool specs and native provider paths."
+  (niwa-tools-register)
+  (setf (niwa-session-agent-registry session)
+        (cl-loop for (name specs paths) in roles
+                 for path = (concat "/root/" name)
+                 for config = (test-niwa-session-persistence--agent-configuration)
+                 for agent = (niwa-agent-configuration-agent config)
+                 do (setf (niwa-agent-name agent) name
+                          (niwa-agent-tools agent) specs
+                          (niwa-agent-description agent) "ListExecutions and ToolSearch"
+                          (niwa-agent-system-prompt agent) "Use ToolSearch or read niwa://tools/execution.md"
+                          (alist-get 'gptel-tools (niwa-agent-configuration-request-locals config))
+                          (cl-loop for (category tool) in paths
+                                   collect (gptel--make-tool-internal :category category :name tool)))
+                 collect (cons path (niwa-agent-record--create
+                                     :id name :path path :parent-path "/root" :role name
+                                     :configuration config :activity 'idle
+                                     :settled-outcome 'completed :settled-result "(:tool \"ListExecutions\")"
+                                     :conversation-location (concat "agents/" name ".chat.org")))))
+  (let* ((file (file-name-concat source head))
+         (manifest (niwa-migrate-session--read file))
+         (entry (cdr (assoc "session.meta.eld" (plist-get manifest :artifacts))))
+         (meta (file-name-concat source (plist-get entry :published)))
+         (data (niwa-session-codec-serialize session)))
+    (setf (plist-get data :version) (plist-get old :version))
+    (niwa-migrate-session--write meta data)
+    (setf (plist-get entry :sha256) (niwa-migrate-session--hash meta))
+    (niwa-migrate-session--write file manifest)
+    (plist-get data :agent-registry)))
+
+(niwa-deftest niwa-migrate-session-inspections (:quiet t)
+  ,test
+  (test)
+  :doc "Convert explicit role grants and keep deferred groups, controls and prose"
+  (niwa-migration-test--with-source "v0.9.0"
+    (let* ((expected
+            (niwa-migration-test--write-roles
+             source head old session
+             '(("observer" ((:tool "ListExecutions")))
+               ("specialist" ((:tool "ToolSearch") (:discoverable (:tool "Imenu"))))
+               ("plain" ((:discoverable (:tool "Imenu"))))
+               ("mixed" (ListSkills (:tool TaskList) (:tool ("niwa" "GetGoal"))
+                         (:tool "ListAgents" :description "See agent state")
+                         (:discoverable SubscriptionUsage) (:discoverable (:tool "InboxLookup"))
+                         (:discoverable (:tool ("niwa" "EmacsManual")))
+                         (:group agents) tasks (:discoverable util) (:discoverable (:group elisp))
+                         (:tool ("third-party" "ToolSearch")) (:tool "Read" :description "ToolSearch"))))))
+           (result (niwa-migration-test--cli source)))
+      (ert-info ((cdr result)) (should (zerop (car result))) (should (string-search "MIGRATED" (cdr result))))
+      (dolist (entry expected)
+        (let ((agent (plist-get (plist-get entry :configuration) :agent)))
+          (pcase (plist-get entry :role)
+            ("observer" (setf (plist-get agent :tools) '((:inspect executions))))
+            ("specialist" (setf (plist-get agent :tools) '((:inspect tools) (:discoverable (:tool "Imenu")))))
+            ("mixed"
+             (setf (plist-get agent :tools)
+                   '((:inspect skills) (:inspect tasks) (:inspect goal) (:inspect agents)
+                     (:discoverable (:inspect quotas)) (:discoverable (:inspect inbox))
+                     (:discoverable (:inspect info))
+                     (:group agents) tasks (:discoverable util) (:discoverable (:group elisp))
+                     (:tool ("third-party" "ToolSearch")) (:tool "Read" :description "ToolSearch")))))))
+      (let ((saved (niwa-session-persistence-load-sidecar
+                    (plist-get (niwa-session-publication-read source head) :sidecar))))
+        (should (= 4 (length expected)))
+        (should (equal expected (plist-get saved :agent-registry))))))
+
+  :doc "A short name frozen against another category gives no Niwa inspection right"
+  (niwa-migration-test--with-source "v0.9.0"
+    (let ((expected (niwa-migration-test--write-roles
+                     source head old session
+                     '(("custom" ((:tool "ListExecutions") ToolSearch (:group ListAgents)
+                                  (:tool "ListSkillsExtra") (:tool ("niwa-extra" "TaskList")))
+                        (("extra" "ListExecutions") ("extra" "ToolSearch")
+                         ("niwa" "ListSkillsExtra") ("niwa-extra" "TaskList")))))))
+      (should (niwa-migrate-session-copy source destination))
+      (let ((saved (niwa-session-persistence-load-sidecar
+                    (plist-get (niwa-session-publication-read destination head) :sidecar))))
+        (should (equal expected (plist-get saved :agent-registry))))))
+
+  :doc "Move native rights through the oldest chain, reopen each head and save again"
+  (niwa-migration-test--with-source "v0.6.0"
+    (let ((prior ".publications/generation-aaaaaaaaaaaaaaaaaaaa/manifest.eld")
+          (gptel--known-tools (copy-tree gptel--known-tools)))
+      (niwa-migration-test--write-roles
+       source prior old session '(("default" nil (("niwa" "ListExecutions")))))
+      (niwa-migration-test--write-roles
+       source head old session
+       '(("specialist" ((:tool "ToolSearch") (:discoverable (:tool "Imenu"))
+                        (:tool ("extra" "ListExecutions")) (:tool "Read"))
+          (("extra" "ListExecutions") ("niwa" "ToolSearch") ("niwa" "Read")))))
+      (niwa-migration-test--respell-legacy source)
+      (pcase-let ((`(,status . ,output) (niwa-migration-test--cli source)))
+        (ert-info (output) (should (zerop status)) (should (string-search "MIGRATED" output))))
+      (gptel-make-tool :category "extra" :name "ListExecutions" :description "Another tool"
+                       :args nil :function #'ignore)
+      (dolist (manifest (list prior head))
+        (let* ((saved (niwa-session-persistence-load-sidecar
+                       (plist-get (niwa-session-publication-read source manifest) :sidecar)))
+               (registry (plist-get saved :agent-registry))
+               (config (plist-get (car registry) :configuration))
+               (specs (plist-get (plist-get config :agent) :tools))
+               (native (assq 'gptel-tools (plist-get config :request-locals))))
+          (should (equal "v0.10.0" (plist-get saved :version)))
+          (should (= 1 (length registry)))
+          (if (equal manifest prior)
+              (progn
+                (should (equal '((:inspect executions)) specs))
+                (should (equal '(gptel-tools) native)))
+            (should (equal '((:inspect tools) (:discoverable (:tool "Imenu"))
+                             (:tool ("extra" "ListExecutions")) (:tool "Read")) specs))
+            (should (equal '(gptel-tools ("extra" "ListExecutions") ("niwa" "Read")) native)))
+          (let ((restored (niwa-session-codec-deserialize saved (niwa-session-workspace session))))
+            (should-not (plist-get restored :agent-registry-repaired-p))
+            (should (equal registry (plist-get (niwa-session-codec-serialize (plist-get restored :session))
+                                               :agent-registry))))))
+      (let ((before (niwa-migration-test--tree root)))
+        (pcase-let ((`(,status . ,output) (niwa-migration-test--cli source)))
+          (ert-info (output) (should (zerop status)) (should (string-search "CURRENT" output))))
+        (should (equal before (niwa-migration-test--tree root)))))))
 
 (niwa-deftest niwa-migrate-session-agent-choices
   (:quiet t :doc "Retire only derived role state before cold reopen and follow-up")

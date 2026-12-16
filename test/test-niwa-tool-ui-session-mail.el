@@ -17,6 +17,7 @@
 (require 'niwa-execution-target)
 (require 'niwa-pending-inputs)
 (require 'niwa-plan-mode)
+(require 'niwa-resource)
 (require 'niwa-schedule)
 (require 'niwa-schedules-list)
 (require 'niwa-session-artifacts)
@@ -47,16 +48,16 @@
   "Return the stable id of BUFFER's root."
   (niwa-session-session-id (buffer-local-value 'niwa--session buffer)))
 
-(defun niwa-session-mail-test--roster (buffer &optional args)
-  "Call ListAgents in BUFFER with ARGS and decode its result."
+(defun niwa-session-mail-test--roster (buffer)
+  "Return the addressable workspace roots for BUFFER."
   (with-current-buffer buffer
-    (json-parse-string (plist-get (niwa-tool-ui--list-agents args) :result)
-                       :object-type 'plist :array-type 'list)))
+    (plist-get (niwa-tool-ui-workspace-roster (niwa-session-workspace niwa--session)
+                                             (niwa-session-execution-target niwa--session))
+               :sessions)))
 
 (defun niwa-session-mail-test--rows (buffer)
   "Return the workspace roster identity and activity fields visible to BUFFER."
-  (mapcar (lambda (row) (cl-subseq row 0 6))
-          (plist-get (niwa-session-mail-test--roster buffer '(:scope "workspace")) :sessions)))
+  (mapcar (lambda (row) (cl-subseq row 0 6)) (niwa-session-mail-test--roster buffer)))
 
 (defun niwa-session-mail-test--send (buffer address text)
   "Send TEXT from BUFFER to ADDRESS through the registered handler."
@@ -165,7 +166,7 @@
           (should (equal (niwa-session-artifacts-sessions-dir workspace)
                          (niwa-session-artifacts-sessions-dir foreign)))
           (should (equal '((:path "/root" :role "default" :activity "idle"))
-                         (niwa-session-mail-test--roster sender)))
+                         (niwa-agent-control-list-agents (buffer-local-value 'niwa--session sender))))
           (should-not (member address (mapcar (lambda (row) (plist-get row :address))
                                               (niwa-session-mail-test--rows outsider))))
           ;; The foreign id is valid and stored in the shared catalog.  Check
@@ -405,14 +406,13 @@
       (unwind-protect
           (progn
             (set-file-modes path 0)
-            (let* ((args '(:scope "workspace"))
-                   (result (with-current-buffer sender
-                             (plist-get (niwa-tool-ui--list-agents args) :result)))
-                   (rendering (niwa-tool-ui--render-list-agents "ListAgents" args result nil)))
+            (let* ((attempt (niwa-resource-prepare 'read "sessions://"
+                                                   (list :session (buffer-local-value 'niwa--session sender))))
+                   (result (plist-get (niwa-resource-execute attempt) :result)))
               (should (string-search "1 session could not be read" result))
               (should-not (string-search id result))
               (should-not (string-search "Unreadable title" result))
-              (should (string-search "roster is incomplete" (plist-get rendering :body)))))
+              (should (string-search "roster is incomplete" result))))
         (set-file-modes path mode)))))
 
 (niwa-deftest niwa-tool-ui--send-session-mail/child
@@ -539,7 +539,7 @@
                                 (niwa-session-persistence-published-unread-mail-ids
                                  workspace (niwa-session-session-id session)))))
             (should-not (niwa-session-messages session)))
-          (let ((row (cl-find address (plist-get (niwa-session-mail-test--roster sender '(:scope "workspace")) :sessions)
+          (let ((row (cl-find address (niwa-session-mail-test--roster sender)
                               :test #'equal :key (lambda (entry) (plist-get entry :address)))))
             (should (natnump (plist-get row :age_seconds)))
             (should (equal "background-event" (plist-get row :last_origin)))

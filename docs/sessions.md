@@ -2804,7 +2804,35 @@ completion. Unknown turns remain readable in history without an exchange
 ID. In particular, an old continuation lacks exact copied-tail bounds.
 The same step drops the derived `:agent-types-snapshot` and the obsolete
 `(agent-listing-delta)` reminder recipe from frozen agents. It preserves other
-recipes, frozen launch settings and historical messages.
+recipes, model settings, prompts, historical messages and tool results.
+
+For each retained agent, the converter replaces named inspection tools in
+the frozen role with `(:inspect FAMILY)` permissions. For example,
+`(:discoverable (:tool "ListExecutions"))` becomes
+`(:discoverable (:inspect executions))`. Group specs stay groups. A retired
+tool's provider description override goes away with its schema.
+
+| Former Niwa tool | Family | Former Niwa tool | Family |
+|---|---|---|---|
+| `ListSkills` | `skills` | `ToolSearch` | `tools` |
+| `TaskList` | `tasks` | `GetGoal` | `goal` |
+| `ListAgents` | `agents` | `ListExecutions` | `executions` |
+| `SubscriptionUsage` | `quotas` | `InboxLookup` | `inbox` |
+| `EmacsManual` | `info` | | |
+
+A default child may have inherited a native tool only in its frozen
+`gptel-tools` list. The converter moves each retired `("niwa" NAME)` path
+to an active inspection permission on the role, without adding general
+`Read` or promoting unrelated tools. Other categories are unchanged.
+An unqualified name in the table is assumed to mean the built-in unless
+the saved native list binds that name only to another category. If a custom
+tool shadowed a built-in without a saved binding, check the frozen roles on
+a migrated copy before using them. The converter does not edit skill files.
+
+Update custom presets and role definitions with the same mapping, preserving
+`(:discoverable ...)`. In skill [bridge lists](skills.md#eval-bridge-tools),
+replace each former inspection name with `inspect:FAMILY`, not `Read`.
+Use [inspection grants](tools.md#inspection-grants) for new configurations.
 
 Migration never infers a `:history-copy-boundary` from lineage. A fork point
 can survive a later Save As. Old copies without that field keep ordinary

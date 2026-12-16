@@ -115,14 +115,12 @@ Remove items when they are implemented, obsolete, or no longer valuable.
     management without a running workspace. Gap: the browser does all three.
 - **Workspace chat and model settings: remaining gaps.** Workspace chat is
   reachable from an empty workspace, and Inbox task rows name the rule and
-  whether the task started directly or via the Router. Still open: label a
-  follow-up that reused a bound task; explain each role's effective preset,
-  backend, model and effort (workspace default, preset, tier or override) and
-  distinguish what ran from what a new task would use; verify that settings
-  changed in Emacs appear in the browser and the other way round.
-  Also: expose each role's effective preset and its source in both
-  interfaces with the same setters (today only a Lisp API in Emacs); record
-  routing facts (rule, reuse of an existing task) when the thread is routed
+  whether the task started directly or via the Router. Emacs and the browser
+  share launch previews with `niwa://presets/`. Still open: distinguish what
+  ran from those prospective settings in task views; expose each role's
+  preset, backend, model, effort and sources with matching setters in both
+  interfaces and verify changes in both directions. Label bound follow-ups;
+  record routing facts (rule, reuse of an existing task) at routing time
   and render only those, never infer reuse from `:created`; and say beside
   New threads that Workspace chat also routes incoming work.
 - **GitHub and GitLab webhooks with polling fallback.** On hosted Niwa, use
@@ -194,8 +192,8 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   parent had already reported); interrupting it woke the finished parent again.
   The workspace watchdog (`niwa-watchdog.el`) now recovers stalled unattended
   workspace sessions. Retained agents now show `quiet_seconds` in
-  `ListAgents`, and a child's descendants end once its parent consumes its
-  final result, and a turn quiet for `niwa-agent-stall-report-minutes` sends
+  `sessions://current/agents/`. Descendants end when the parent consumes the
+  final result. A turn quiet for `niwa-agent-stall-report-minutes` sends
   its parent one notice, and an agent stopped by a niwa hook ends with a note
   naming the stop so the parent can resume it (2026-12-12). Turns the Claude
   Code hook bridge stops after its 30 s wait are now labelled from Claude's
@@ -398,12 +396,12 @@ occurred in 13 `implement` trials, all after the model chose a 1-second yield.
 So reminder cadence and polling guidance stay unchanged. The `implement`
 preset's first request is 9,997 tokens larger than the lean preset's, and that
 fixed prefix explains the whole cost gap. The cuts the data supported are
-applied (2026-12-12): empty first deliveries are skipped, the Skills roster
-uses aliases, the Tools list keeps names only and Resources detail moved to
-`niwa://tools/resources.md`; first-delivery reminder text fell from 5,041 to
+applied (2026-12-12): empty first deliveries were skipped, the Skills roster
+used aliases, the Tools list kept names only and Resources detail moved to
+the resource manual; first-delivery reminder text fell from 5,041 to
 2,165 characters in a fixture session. Still open: cuts to task-policy or
 tone, and checking with interactive or skill-using tasks that models still
-find specialists and resources through ToolSearch and the manuals.
+find specialists and resources through `tools://` and `niwa://docs/`.
 
 ### Model-directed context pruning
 
@@ -428,63 +426,24 @@ default.
 
 ### Resource inventory and naming
 
-Compare the [candidate inventory](#resource-address-candidates) with the
-[existing resource families](address-to-resource.md#supported-families)
-before adding more. Check each candidate's owner, lifetime, discovery,
-read/write operations and user-facing name. Compare [mentions](mentions.md) with
-addresses: `@mcp` attaches content, `mcp://` locates it. Share lookup where
-possible without turning a reference into an action. Identify missing views
-and redundant discovery paths.
-
-Resolve the collision between `artifact://` (read-only session tool results
-and execution logs) and [workspace artifacts](view.md#artifact-store)
-(HTML, files, whiteboards and documents). Decide how to find and link a
-deliverable across sessions, including `shared://` and remote HTML, versus
-ordinary files and temporary `work://` notes. Check saved transcript links
-and remote access before changing names.
+Use the [shipped families](address-to-resource.md#supported-families) as the
+baseline. Evaluate only the remaining candidates where a concrete task needs
+them. Check ownership, lifetime, audience and whether an existing family fits.
 
 #### Resource address candidates
 
-These are possible reads, not new permissions or settled names. Prefer an
-existing family where it fits. Keep useful filters and explicit actions.
-
-| Area | Reads to evaluate |
-|---|---|
-| Discovery | `skill://` descriptions and `tools://` calling contracts for this caller; installed Info manuals and nodes (`info://`). |
-| Session work | `tasks://` checklist and dependencies, `goal://` status and usage, links to draft and accepted plans under `work://plans/`. |
-| Agents and sessions | `agent://` activity alongside results, `sessions://` workspace roots, `requests://` delegated work and reports. |
-| Background work | `executions://` caller-owned live work and links to retained output; `schedules://` wake-ups, workspace jobs, runs and Watchdog status. |
-| [Inbox](workspace-providers.md#look-up-an-inbox-event-or-thread) | `inbox://` connections, threads, subscriptions and event receipts. Distinguish stored facts from a fresh provider fetch. |
-| [Outbox](workspace-providers.md#reply-and-execution-boundaries) | `outbox://` lists permitted replies (`outbox://replies/SEND-ID`) and [draft pull requests](workspace-providers.md#reviewed-draft-pull-requests) (`outbox://publications/ID`). Show review status, uncertain outcomes and receipts. Never approve, retry or send on read. |
-| Deliverables | Workspace artifact index, files, assets and versions; `shared://` discussions, history, libraries and previews. |
-| History and review | Turns, mail, attachments, forks, note drafts, patch and rewind previews; workspace, worktree and execution target. |
-| Other scoped views | Roles, presets, models, quota, plugins, hooks, context, memory review, diagnostics, collaboration status and selected editor content. |
+Unresolved views include note drafts, patch and rewind previews, plugins,
+hooks, context, memory review, diagnostics and selected editor content.
+Keep inspection separate from permissions and actions.
 
 ### Discover skills and tools through resources
 
-- Replace the automatic skill catalog and `ListSkills` with “Read `skill://`
-  for descriptions and available instructions.” List each enabled skill once
-  by readable address. Let the model use plain guidance; keep
-  `disable-model-invocation` on model-initiated `Skill` preparation, not
-  discovery. Preserve explicit `$skill` workflows and shared preparation.
-  Verify `$pair` works interactively and cannot stall unattended work.
-- Try `tools://` for the caller's available tools and `tools://NAME` for a
-  full calling contract. Reuse the catalog behind `ToolSearch`; retire the
-  separate listing and search tool if discovery and recovery still work.
-  Reading an address must never run a tool or change its availability.
-- Compare with today's prompts on real tasks without naming skills or tools.
-  Check spontaneous use of `implement`, specialist discovery, correctness,
-  cost, latency and interruptions. Do not require a catalog read each turn.
+Assess spontaneous discovery through `skill://` and `tools://` in ordinary
+use. Check use of `implement`, specialist discovery and recovery on tasks
+that name neither skills nor tools. Functional checks did not measure
+comparative task success, cost, latency or interruptions.
 
 ### Work-mode tool sets
-
-**Rethink presets:** limit permanent tool definitions, not access to other
-permitted tools. Keep Read, Bash, ApplyPatch and Eval in `niwa-lean`, Bash
-and Eval in `niwa-bash`. Reach specialists on demand through live Eval and
-[resource discovery](#discover-skills-and-tools-through-resources). Use Read
-via Eval in `niwa-bash`, not shell address substitution. Resolve `Skill`'s
-native preparation requirement. Verify both engines, role restrictions and
-unattended sessions (no `Ask`) before considering default changes.
 
 Choose the tool selection by work mode instead of offering one catalog
 everywhere. Test a minimal preset for unattended Delegate tasks against the

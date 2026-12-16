@@ -36,7 +36,7 @@
                                                          (id . ,(format "%s-%d" native phase))
                                                          (args . ((file_path . ,evidence))))]]))))))))
             (niwa-claude-code-register)
-            (dolist (name '("Read" "ListAgents" "SendMessage")) (niwa-tool-ensure name))
+            (dolist (name '("Read" "SendMessage")) (niwa-tool-ensure name))
             (make-directory scope t)
             (write-region (format "Use RESTART-PATH-PHASE-%d" phase) nil instructions nil 'silent)
             (write-region "Restart evidence" nil evidence nil 'silent)

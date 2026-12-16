@@ -56,8 +56,8 @@
   ,test
   (test)
   :doc "normalizes absent, scalar, and list paths"
-  (dolist (pair '((nil . nil) ("ListSkills" . ("ListSkills"))
-                  (("ListSkills" "Skill") . ("ListSkills" "Skill"))))
+  (dolist (pair '((nil . nil) ("*.el" . ("*.el"))
+                  (("*.el" "*.md") . ("*.el" "*.md"))))
     (let ((skill (niwa-skills--from-plist
                   "demo" (list :paths (car pair))
                   "/demo/SKILL.md" 'user)))

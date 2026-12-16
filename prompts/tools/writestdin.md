@@ -4,8 +4,9 @@ Start new commands with Bash. Completion and Monitor events arrive automatically
 poll for evidence, not to keep root work moving. Use StopExecution for a definite
 stop; its stop notice never wakes you.
 
-- Use the `execution_id` returned by Bash, Eval, Monitor, or ListExecutions. Omit
-  `chars` or pass an empty string to poll the combined unread stdout/stderr spool.
+- Use the `execution_id` returned by Bash, batch Eval, or Monitor. Read
+  `sessions://current/executions/` to recover your live IDs. Omit `chars`
+  or pass an empty string to poll the combined unread stdout/stderr spool.
   Polling Monitor output is separate from its stdout event notifications.
 - Eval returns its formatted value and diagnostics at completion and
   rejects all non-empty input, including Ctrl-C. StopExecution kills its child.

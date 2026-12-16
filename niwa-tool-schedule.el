@@ -2,9 +2,9 @@
 
 ;;; Commentary:
 
-;; One model tool creates, lists, changes and cancels the root conversation's
-;; one-shot and recurring wake-ups, and creates, changes, lists and deletes workspace
-;; schedules.  It is visible to root requests only; a child agent asks the
+;; One model tool creates, changes and cancels the root conversation's
+;; one-shot and recurring wake-ups and workspace schedules.
+;; It is visible to root requests only; a child agent asks the
 ;; root to schedule instead.  `niwa-schedule' and
 ;; `niwa-workspace-schedule' own timing, storage and firing.
 
@@ -117,7 +117,7 @@ PREVIOUS is the existing schedule when changing one."
         (niwa-workspace-schedule-create workspace entry))))))
 
 (defun niwa-tool-schedule--handle (callback args)
-  "Create, list, change or cancel schedules as ARGS request; answer CALLBACK."
+  "Create, change or cancel schedules as ARGS request; answer CALLBACK."
   (unless (equal (niwa-current-origin) "/root")
     (error "Schedule is available only to /root; ask the root to schedule"))
   (let* ((session (or (bound-and-true-p niwa--session)
@@ -158,14 +158,6 @@ PREVIOUS is the existing schedule when changing one."
                   (niwa-schedule-create session buffer (plist-get args :when)
                                            (plist-get args :note) (plist-get args :expires)
                                            (plist-get args :model) (plist-get args :effort))))))
-      ("list"
-       (funcall callback
-                (niwa-tool-schedule--result
-                 :schedules
-                 (vconcat (mapcar #'niwa-tool-schedule--entry-json
-                                  (niwa-session-schedules session))
-                          (mapcar #'niwa-tool-schedule--workspace-json
-                                  (niwa-workspace-schedule-list workspace))))))
       ("cancel"
        (unless id
          (user-error "Schedule cancel requires an id"))
@@ -185,12 +177,12 @@ PREVIOUS is the existing schedule when changing one."
   "Register the Schedule tool."
   (niwa-define-tool
    :name "Schedule"
-   :description "Wake this conversation later, or run a workspace schedule in fresh or bound sessions; list, change or cancel schedules."
+   :description "Create, change or cancel session wake-ups and workspace jobs."
    :prompt-file "prompts/tools/schedule.md"
    :handler #'niwa-tool-schedule--handle
    :async-p t
    :args ((action string :required "What to do."
-                  :enum ["create" "list" "change" "cancel"])
+                  :enum ["create" "change" "cancel"])
           (target string :optional
                   "For create: session (default) wakes this conversation; workspace creates a standing job."
                   :enum ["session" "workspace"])

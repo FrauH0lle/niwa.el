@@ -38,8 +38,8 @@
   :type 'boolean :group 'niwa)
 
 (defconst niwa-watchdog--instructions
-  "Watch the workspace; never assign tasks yourself. Discover agent tools via ToolSearch.
-Read ListAgents(scope=workspace), .niwa/state/coordination.eld and Schedule(list, target=workspace).
+  "Watch the workspace; never assign tasks yourself. Discover agent tools via tools://.
+Read sessions://, .niwa/state/coordination.eld and workspace://schedules/.
 Skip yourself, user turns and roots with user activity in the last window (last_user_at is Unix time).
 Skip drafts and pending user decisions. In unattended scope watch delegated,
 schedule and Inbox tasks only; check workspace chat only for infrastructure errors.

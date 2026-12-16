@@ -316,17 +316,17 @@ Tools (each dispatches through niwa-pipeline)
   niwa-interaction-prompt.el  shared interaction overlay lifecycle
   niwa-tool-ask.el         Ask handler, result renderer, registration
   niwa-tool-ask-ui.el      Ask form state, controllers, and presentation
-  niwa-tool-ui.el          Agent/InterruptAgent/ToolSearch/SendMessage assembly
-  niwa-tool-task.el        TaskWrite/TaskList + overlay
-  niwa-tool-goal.el        CreateGoal/GetGoal/UpdateGoal tools and root-request authority checks
+  niwa-tool-ui.el          Agent/InterruptAgent/SendMessage assembly
+  niwa-tool-task.el        TaskWrite + overlay
+  niwa-tool-goal.el        CreateGoal/UpdateGoal tools and root-request authority checks
   niwa-tool-schedule.el    Schedule tool: root-only wake-ups and workspace schedules
-  niwa-tool-delegate.el    Delegate tool: root-only start, report and status over workspace coordination
+  niwa-tool-delegate.el    Delegate tool: root-only start and report over workspace coordination
   niwa-tool-inbox.el       Inbox tool: thread binding, hand-back and subscriptions
   niwa-tool-outbox.el      Outbox replies and draft pull requests for responsible sessions
   niwa-tool-editing.el     SharedCreate/Edit/SaveImage tools, artifact:// views
-  niwa-tool-skills.el      Skill and ListSkills tool schemas
-  niwa-tool-introspect.el  EmacsDescribe/EmacsFind/EmacsManual introspection
-  niwa-tool-usage.el       SubscriptionUsage and explicit quota Read: access and parallel retrieval
+  niwa-tool-skills.el      Skill preparation tool
+  niwa-tool-introspect.el  EmacsDescribe/EmacsFind introspection
+  niwa-tool-usage.el       Explicit quota Read: access and parallel retrieval
   niwa-buddy.el            edit recording, diff assembly, briefs, review requests
   niwa-buddy-feed.el       /buddy: feed a session's plan, Goal, or exchange to Buddy
   niwa-buddy-note.el       Buddy-authored workspace notes and review-local tools

@@ -1,7 +1,7 @@
 ;;; test-niwa-claude-code-stranded.el --- Stranded retained agents -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; Real ACP agent turns for the ListAgents liveness signal and for ending the
+;; Real ACP agent turns for the agent liveness signal and for ending the
 ;; descendants of an agent whose parent consumed its final result.
 
 ;;; Code:
@@ -12,11 +12,12 @@
 (require 'niwa-agent-control)
 (require 'niwa-claude-code)
 (require 'niwa-claude-code-session)
+(require 'niwa-resource)
 (require 'niwa-tool-fs-read)
 (require 'niwa-tool-ui)
 
 (defun niwa-stranded-test--row (session path)
-  "Return PATH's ListAgents row in SESSION."
+  "Return PATH's activity row in SESSION."
   (cl-find path (niwa-agent-control-list-agents session)
            :key (lambda (row) (plist-get row :path)) :test #'equal))
 
@@ -70,13 +71,10 @@
             (let ((row (niwa-stranded-test--row session "/root/reader")))
               (should (equal "running" (plist-get row :activity)))
               (should (< (plist-get row :quiet_seconds) 5)))
-            ;; The rendered roster shows the quiet time beside the activity.
-            (let ((body (plist-get (niwa-tool-ui--render-list-agents
-                                    "ListAgents" nil
-                                    (plist-get (niwa-tool-ui--list-agents nil) :result) nil)
-                                   :body)))
-              (should (string-match-p "^/root/reader .* running  quiet [0-9]+s$" body))
-              (should (string-match-p "^/root +default +running$" body)))
+            (let* ((attempt (niwa-resource-prepare 'read "sessions://current/agents/" (list :session session)))
+                   (body (plist-get (niwa-resource-execute attempt) :result)))
+              (should (string-match-p "^/root/reader .* running +quiet_seconds=[0-9]+" body))
+              (should (string-match-p "^/root +default +running +cwd=" body)))
             (should-not (plist-member (niwa-stranded-test--row session "/root") :quiet_seconds))
             (niwa-stranded-test--later 600
               ;; A held tool call makes no progress: the quiet time keeps growing.
@@ -161,6 +159,7 @@
               (let ((text (cdr (car notices))))
                 (should (string-match-p "Automated notice" text))
                 (should (string-match-p "no tool call or streamed output for 22 min" text))
+                (should (string-search "sessions://current/agents/" text))
                 (should (string-match-p "address /root/reader" text)))
               (setq notices nil))
             ;; Direct scans never touch the timer; a stale callback cannot either.

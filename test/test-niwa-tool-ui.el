@@ -18,6 +18,7 @@
 (require 'niwa-compact-target)
 (require 'niwa-goal)
 (require 'niwa-mcp)
+(require 'niwa-pipeline)
 (require 'niwa-session-persistence)
 (require 'niwa-tool-registry)
 (require 'niwa-tool-ui)
@@ -42,6 +43,25 @@
     :id "tool-ui"
     :root temporary-file-directory
     :name "tool-ui")))
+
+(defun niwa-tool-ui-test--inspect (name &rest args)
+  "Run NAME with ARGS and return its successful inspection result."
+  (let (outcome)
+    (niwa-pipeline-run-tool-outcome
+     (niwa-tool-ensure name) (lambda (value) (setq outcome value)) args)
+    (niwa-test--await 10 "Inspection did not settle" outcome)
+    (should (eq 'success (plist-get outcome :status)))
+    (plist-get outcome :result)))
+
+(defun niwa-tool-ui-test--agent-contract ()
+  "Read the Agent contract offered through live Eval."
+  (with-temp-buffer
+    (setq-local niwa--session (niwa-tool-ui-test--session)
+                gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
+                                    '("Read" "Eval")))
+    (setf (niwa-session-tool-catalog niwa--session)
+          '((("niwa" "Agent") . "Start a child")))
+    (niwa-tool-ui-test--inspect "Read" :file_path "tools://Agent")))
 
 (defun niwa-tool-ui-test--insert-rendering (rendering)
   "Insert RENDERING before the current view's composer."
@@ -79,18 +99,16 @@
   :doc "assembles the user-interaction tool surface"
   (progn
     (niwa-tool-ui--register)
-    (dolist (name '("Ask" "Agent" "ListAgents"
-                    "InterruptAgent" "ToolSearch" "SendMessage" "WaitAgent"))
+    (dolist (name '("Ask" "Agent" "InterruptAgent" "SendMessage" "WaitAgent"))
       (should (niwa-tool-get name)))
-    (should (equal '((success . niwa-tool-ui--render-list-agents))
-                   (niwa-tool-renderer
-                    (niwa-tool-get "ListAgents"))))
+    (should-not (niwa-tool-get "ListAgents"))
+    (should-not (niwa-tool-get "ToolSearch"))
     (should (niwa-tool-async-p (niwa-tool-get "WaitAgent")))
     (should (string-match-p
              "starting its turn if idle"
              (niwa-tool-description (niwa-tool-get "SendMessage"))))
     (should (string-match-p
-             "Only.*RESULT.*terminal"
+             "only RESULT delivery is terminal"
              (niwa-tool-description (niwa-tool-get "WaitAgent"))))
     (should-not (niwa-tool-get "RequestAccess")))
 
@@ -119,7 +137,7 @@
       (should (string-match-p "Select a named role for its specialization"
                               (plist-get role-arg :description)))))
 
-  :doc "Agent native schema and ToolSearch contract accept free-form names"
+  :doc "Agent native schema and live Eval contract accept free-form names"
   (progn
     (niwa-tool-ui--register)
     (let* ((tool (niwa-tool-get "Agent"))
@@ -127,13 +145,8 @@
            (task-arg (cl-find "task_name" (gptel-tool-args provider-tool)
                               :key (lambda (arg) (plist-get arg :name))
                               :test #'equal))
-           contract)
-      (with-temp-buffer
-        (setq-local niwa--session (niwa-tool-ui-test--session))
-        (setf (niwa-session-tool-catalog niwa--session)
-              '((("niwa" "Agent") . "Start a child")))
-        (niwa-tools--tool-search (lambda (text) (setq contract text)) "Agent"
-                                 niwa--session nil :unrestricted))
+           (contract (niwa-tool-ui-test--agent-contract)))
+      (should (string-search "niwa-call-tool \"Agent\"" contract))
       (dolist (text (list contract (niwa-tool-prompt tool)
                          (plist-get task-arg :description)))
         (let ((case-fold-search t))
@@ -145,7 +158,8 @@
                              (niwa-tool-prompt tool)))
       (should (string-search "niwa://docs/agents.md" (niwa-tool-prompt tool)))
       (should (string-search (plist-get task-arg :description) contract))
-      (should (string-search (niwa-tool-prompt tool) contract))))
+      (should (string-search (niwa-tool-prompt tool)
+                             (replace-regexp-in-string "^ *[0-9]+\t" "" contract)))))
 
   :doc "a request's role and model rosters never reach the shared schema"
   (let ((gptel--known-tools nil)
@@ -228,16 +242,10 @@
            (arg (cl-find "working_directory" (gptel-tool-args provider)
                          :key (lambda (entry) (plist-get entry :name))
                          :test #'equal))
-           contract)
+           (contract (niwa-tool-ui-test--agent-contract)))
       (should arg)
       (should (equal "string" (plist-get arg :type)))
       (should (plist-get arg :optional))
-      (with-temp-buffer
-        (setq-local niwa--session (niwa-tool-ui-test--session))
-        (setf (niwa-session-tool-catalog niwa--session)
-              '((("niwa" "Agent") . "Start a child")))
-        (niwa-tools--tool-search (lambda (text) (setq contract text)) "Agent"
-                                 niwa--session nil :unrestricted))
       (should (string-search "working_directory" contract))
       (should (string-search (plist-get arg :description) contract)))))
 
@@ -807,76 +815,31 @@
       (when (buffer-live-p parent) (kill-buffer parent))
       (delete-directory root t)))))
 
-(niwa-deftest niwa-tool-ui--list-agents
-  (:after-each (niwa-workspace-clear-registry))
-  ,test
-  (test)
-  :doc "returns the stable roster, treats an empty prefix as omitted, and filters subtrees"
-  (let* ((workspace (niwa-workspace--create
-                     :type 'project :id "list-agents"
-                     :root temporary-file-directory :name "list-agents"))
-         (session (niwa-session-create "main" workspace))
-         (buffer (generate-new-buffer " *niwa-list-agents*")))
-    (setf (niwa-session-agent-registry session)
-          (list
-           (cons "/root/zeta"
-                 (niwa-agent-record--create
-                  :id "default--private-z" :path "/root/zeta"
-                  :role "default" :activity 'idle
-                  :conversation-location "agents/zeta.chat.org"))
-           (cons "/root/alpha"
-                 (niwa-agent-record--create
-                  :id "default--private-a" :path "/root/alpha"
-                  :role "default" :activity 'running))))
-    (unwind-protect
-        (with-current-buffer buffer
-          (setq-local niwa--session session)
-          (let ((result (plist-get (niwa-tool-ui--list-agents nil)
-                                   :result)))
-            (should (< (string-match "/root" result)
-                       (string-match "/root/alpha" result)))
-            (should (< (string-match "/root/alpha" result)
-                       (string-match "/root/zeta" result)))
-            (should-not (string-match-p "private" result))
-            (should-not (string-match-p "chat.org" result))
-            (should
-             (equal result
-                    (plist-get
-                     (niwa-tool-ui--list-agents '(:path_prefix ""))
-                     :result))))
-          (let ((result
-                 (plist-get
-                  (niwa-tool-ui--list-agents
-                   '(:path_prefix "/root/alpha"))
-                  :result)))
-            (should (string-match-p "/root/alpha" result))
-            (should-not (string-match-p "/root/zeta" result))))
-      (kill-buffer buffer))))
-
-(niwa-deftest niwa-tool-ui--list-agents/non-ascii
-  (:after-each (niwa-workspace-clear-registry))
-  ,test
-  (test)
-  :doc "a non-ASCII agent path reaches the pipeline result as multibyte text"
-  (let* ((workspace (niwa-workspace--create
-                     :type 'project :id "list-agents-u"
-                     :root temporary-file-directory :name "list-agents-u"))
-         (session (niwa-session-create "main" workspace))
-         (path "/root/café")
-         context)
-    (setf (niwa-session-agent-registry session)
-          (list (cons path (niwa-agent-record--create
-                            :id "default--u" :path path
-                            :role "default" :activity 'idle))))
-    (with-temp-buffer
-      (setq-local niwa--session session)
-      (niwa-pipeline--step-handler
-       (list :tool (niwa-tool-ensure "ListAgents") :args nil
-             :cancel-cell (list #'ignore))
-       (lambda (ctx) (setq context ctx)) #'ignore))
-    (let ((text (plist-get context :result)))
-      (should (multibyte-string-p text))
-      (should (string-match-p path text)))))
+(niwa-deftest niwa-tool-ui-agent-activity
+  (:doc "Read preserves sorted multibyte agent paths and Grep selects a subtree without private IDs"
+   :after-each (niwa-workspace-clear-registry))
+  (with-temp-buffer
+    (setq-local niwa--session (niwa-tool-ui-test--session))
+    (setf (niwa-session-agent-registry niwa--session)
+          (list (cons "/root/café"
+                      (niwa-agent-record--create
+                       :id "default--private-c" :path "/root/café"
+                       :role "default" :activity 'idle
+                       :conversation-location "agents/cafe.chat.org"))
+                (cons "/root/alpha"
+                      (niwa-agent-record--create
+                       :id "default--private-a" :path "/root/alpha"
+                       :role "default" :activity 'running))))
+    (let* ((path "sessions://current/agents/")
+           (tree (niwa-tool-ui-test--inspect "Read" :file_path path))
+           (hits (niwa-tool-ui-test--inspect "Grep" :path path :pattern "^/root/alpha(/| )")))
+      (should (multibyte-string-p tree))
+      (should (< (string-search "/root " tree) (string-search "/root/alpha" tree)
+                 (string-search "/root/café" tree)))
+      (should-not (string-search "private" tree))
+      (should-not (string-search "chat.org" tree))
+      (should (string-search "/root/alpha" hits))
+      (should-not (string-search "/root/café" hits)))))
 
 (niwa-deftest niwa-tool-ui--send-message-activation
   (:after-each (niwa-workspace-clear-registry))
@@ -1323,55 +1286,6 @@
           (niwa-view-toggle-section))
         (should (search-forward "Detailed finding"
                                 (niwa-view-transcript-tail) t))))))
-
-(niwa-deftest niwa-tool-ui--render-list-agents
-  (:doc "Renders the retained-agent roster")
-  ,test
-  (test)
-  :doc "renders aligned columns and preserves a multiline leading-> draft"
-  (niwa-view-test--with-buffers
-    (let* ((draft "> quoted\nsecond line")
-           (rendering
-            (niwa-tool-ui--render-list-agents
-             "ListAgents" nil
-             "[{\"path\":\"/root\",\"role\":\"default\",\"activity\":\"running\"},{\"path\":\"/root/v2_smoke\",\"role\":\"explorer\",\"activity\":\"idle\"}]"
-             nil)))
-      (should (equal "ListAgents: session (2 agents)"
-                     (plist-get rendering :header)))
-      (should
-       (equal (concat "Path            Role      Activity\n"
-                      "/root           default   running\n"
-                      "/root/v2_smoke  explorer  idle")
-              (plist-get rendering :body)))
-      (with-current-buffer view-buf
-        (niwa-view-test--insert-composer-draft draft 4)
-        (niwa-tool-ui-test--insert-rendering rendering)
-        (should (string= draft (niwa-view-composer-draft-text nil t))))))
-
-  :doc "falls back to generic rendering for malformed results"
-  (should-not
-   (niwa-tool-ui--render-list-agents
-    "ListAgents" nil "not json" nil)))
-
-(niwa-deftest niwa-tool-ui--render-tool-search ()
-  ,test
-  (test)
-  :doc "shows non-empty line counts, original text, and error status"
-  (dolist (case '(("" 0 nil) ("one\n\ntwo\n" 2 nil)
-                  ("Error: Unknown tool" 1 error)))
-    (let* ((result (car case))
-           (count (cadr case))
-           (rendering
-            (niwa-tool-ui--render-tool-search
-             "ToolSearch" '(:query "Read") result nil)))
-      (should (equal (format "ToolSearch: Read (search, %d %s)"
-                             count (if (= count 1) "line" "lines"))
-                     (plist-get rendering :header)))
-      (should (eq result (plist-get rendering :body)))
-      (should (eq (nth 2 case) (plist-get rendering :status)))
-      (should (plist-get rendering :initially-collapsed-p))))
-  :doc "leaves non-string results to generic rendering"
-  (should-not (niwa-tool-ui--render-tool-search nil nil nil nil)))
 
 (niwa-deftest niwa-tool-ui--interrupt-agent
   (:doc "Interrupts retained turns through canonical path events")

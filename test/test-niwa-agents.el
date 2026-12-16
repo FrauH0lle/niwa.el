@@ -171,15 +171,18 @@
   (:before-each (test-niwa-agents--restore-builtins))
   ,test
   (test)
-  :doc "delegating roles receive skill tools while review and verify do not"
-  (dolist (name '("worker" "explorer"))
-    (let ((tools (test-niwa-agents--resolved-tool-names name)))
-      (should (member "Skill" tools))
-      (should (member "ListSkills" tools))))
-  (dolist (name '("verifier" "reviewer"))
-    (let ((tools (test-niwa-agents--resolved-tool-names name)))
-      (should-not (member "Skill" tools))
-      (should-not (member "ListSkills" tools)))))
+  :doc "only delegating roles receive Skill and skill inspection"
+  (dolist (name '("worker" "explorer" "verifier" "reviewer"))
+    (let* ((invocation (niwa-agent-invocation-create (niwa-agent-get name)))
+           (grants (niwa-agent-invocation-tool-inspections invocation))
+           (tools (test-niwa-agents--resolved-tool-names name)))
+      (if (member name '("worker" "explorer"))
+          (progn
+            (should (member "Skill" tools))
+            (should (member '(:discoverable (:inspect skills)) grants)))
+        (should-not (member "Skill" tools))
+        (should-not (member '(:discoverable (:inspect skills)) grants)))
+      (should-not (member '(:inspect skills) grants)))))
 
 (niwa-deftest niwa-agent-default/plan-inheritance
   (:before-each (test-niwa-agents--restore-builtins))
@@ -245,8 +248,10 @@
        (cdr spec)
        (lambda (symbol value)
          (when (eq symbol 'gptel-tools) (setq tools value))))
-      (should (= 1 (cl-count "ToolSearch" tools :key #'gptel-tool-name
-                             :test #'equal)))
+      (should (= 1 (cl-count "Read" tools :key #'gptel-tool-name :test #'equal)))
+      (should (member '(:inspect tools)
+                      (niwa-agent-invocation-tool-inspections
+                       (niwa-agent-invocation-create (niwa-agent-get name)))))
       (should (= (if (member name '("worker" "verifier")) 1 0)
                  (cl-count "Eval" tools :key #'gptel-tool-name :test #'equal))))))
 
@@ -269,7 +274,7 @@
   (test)
   :doc "makes a permitted SendMessage native once, keeping inherited tools first"
   (let* ((read (niwa-tool-gptel-tool (niwa-tool-get "Read" "niwa")))
-         (catalog '((("niwa" "SendMessage") . "s") (("niwa" "ListAgents") . "l")))
+         (catalog '((("niwa" "SendMessage") . "s") (("niwa" "Imenu") . "i")))
          (tools (niwa-agent-default-native-tools catalog (list read))))
     (should (equal '("Read" "SendMessage") (mapcar #'gptel-tool-name tools)))
     (should (equal tools (niwa-agent-default-native-tools catalog tools))))
@@ -393,12 +398,10 @@
   ,test
   (test)
   :doc "worker and explorer orchestrate while reviewer and verifier are leaves"
-  (let ((control '("Agent" "WaitAgent" "InterruptAgent"))
-        (observation '("SendMessage" "ListAgents")))
+  (let ((control '("Agent" "WaitAgent" "InterruptAgent")))
     (dolist (name '("worker" "explorer" "reviewer" "verifier"))
       (let ((tools (test-niwa-agents--resolved-tool-names name)))
-        (dolist (tool observation)
-          (should (member tool tools)))
+        (should (member "SendMessage" tools))
         (if (member name '("worker" "explorer"))
             (dolist (tool control)
               (should (member tool tools)))
@@ -419,7 +422,8 @@
            (catalog (mapcar #'niwa-tool-name (plist-get resolved :discoverable))))
       (should (member "SendMessage" active))
       (should-not (member "SendMessage" catalog))
-      (should (member "ListAgents" catalog))
+      (should (member '(:discoverable (:inspect agents)) (plist-get resolved :inspections)))
+      (should-not (member '(:inspect agents) (plist-get resolved :inspections)))
       (if (member name '("worker" "verifier"))
           (should (member "Eval" active))
         (should-not (member "Eval" active)))
@@ -451,7 +455,7 @@
                  :active))
     (unless (member (niwa-tool-name tool)
                     '("Agent" "WaitAgent"
-                      "InterruptAgent" "SendMessage" "ListAgents"))
+                      "InterruptAgent" "SendMessage"))
       (should (niwa-tool-read-only-p tool))))
 
   :doc "custom roles with Agent receive the complete control bundle"
@@ -468,8 +472,11 @@
                (test-niwa-agents--resolved-tool-names
                 "delegator-test")))
           (dolist (tool '("Agent" "WaitAgent"
-                          "InterruptAgent" "SendMessage" "ListAgents"))
-            (should (member tool tools)))))
+                          "InterruptAgent" "SendMessage"))
+            (should (member tool tools)))
+          (should (member '(:discoverable (:inspect agents))
+                          (niwa-agent-invocation-tool-inspections
+                           (niwa-agent-invocation-create (niwa-agent-get "delegator-test")))))))
     (setq niwa-agent--registry
           (assoc-delete-all "delegator-test" niwa-agent--registry))))
 

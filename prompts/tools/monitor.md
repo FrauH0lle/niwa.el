@@ -26,9 +26,10 @@ Watch repeated events from a command's stdout and wake the model when they arriv
   the command and reports the event count. Re-arm explicitly if more watching is
   needed. Natural exit reports the exit code. An event flood stops the monitor
   with a visible reason; restart only with a tighter filter.
-- ListExecutions lists live monitors. WriteStdin polls combined unread stdout/stderr
-  output; ordinary input is rejected. Ctrl-C requests an interrupt, not a guaranteed
-  stop, and its terminal notice can wake you. StopExecution stops it for certain;
+- Read `sessions://current/executions/` for live monitor IDs. WriteStdin polls
+  combined unread stdout/stderr output; ordinary input is rejected.
+  Ctrl-C requests an interrupt, not a guaranteed stop, and its terminal notice
+  can wake you. StopExecution stops it for certain;
   its stop notice arrives with your next request but never wakes an idle
   session. Already delivered events are not retracted.
 - Monitors are root-only, exist only during the current Emacs run, and are not

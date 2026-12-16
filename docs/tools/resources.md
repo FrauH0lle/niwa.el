@@ -1,6 +1,8 @@
 # Resource addresses
 
 Read, Glob, Grep and, where noted, ApplyPatch accept these address families.
+An inspection-only Read covers only the offered addresses, not files or all
+linked records. See [inspection grants](../tools.md#inspection-grants).
 The context reminder lists only the families available in the session; this
 manual holds the rules. The note lifecycle (age-readiness, extraction, disposal)
 is owned by the [shared-note lifecycle](../memory-notes.md) and summarized in
@@ -94,8 +96,8 @@ the base prompt's tool-orchestration section.
   records stay in the receiving or calling session, not a fork or Save As copy.
   Only the calling session's history shows recorded Read, Glob and Grep calls
   under `workspace://connections/`, `workspace://inbox/` and `workspace://outbox/`,
-  or `Inbox`, `InboxLookup` and `Outbox` calls (including historical `StageReply` and
-  `StagePullRequest` records). This includes
+  or `Inbox` and `Outbox` calls (including historical `InboxLookup`,
+  `StageReply` and `StagePullRequest` records). This includes
   recorded bridge calls. Workspace search applies the same caller checks.
   Recorded history lookups can contain that same private text. Read and Grep
   omit those calls outside their proven owner, including in retained child
@@ -130,6 +132,10 @@ the base prompt's tool-orchestration section.
   full record links. Grep searches text, including abbreviated records.
   Reuse a link from `artifact://ID/images/` as a `SharedEdit` image source.
   Glob matches element IDs and image keys in their respective indexes.
+  Read or Grep `artifact://ID/history` for retained contributions. For local
+  items, follow `artifact://ID/versions/` or `artifact://ID/discussions/` for
+  saved content or discussion threads. Glob matches version numbers and
+  discussion IDs. Reading does not restore, reply, resolve or revert.
   Only authored files accept ApplyPatch.
 - `mcp://` - configured servers and known availability. Follow one server
   link for its advertised resources. Glob matches names and Grep searches
