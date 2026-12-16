@@ -135,8 +135,6 @@
 (autoload 'niwa-pipeline-handler-resumable "niwa-pipeline")
 
 ;; `niwa-session-artifacts'
-(declare-function niwa-session-artifacts-segment-number
-                  "niwa-session-artifacts" (logical))
 (declare-function niwa-session-artifacts-read-artifact "niwa-session-artifacts"
                   (session logical &optional committed-only))
 (autoload 'niwa-session-artifacts-read-artifact "niwa-session-artifacts")
@@ -145,7 +143,6 @@
 (autoload 'niwa-session-artifacts--read-published-artifact "niwa-session-artifacts")
 (declare-function niwa-session-persistence-load-sidecar "niwa-session-persistence" (path &optional scope))
 (autoload 'niwa-session-persistence-load-sidecar "niwa-session-persistence")
-(autoload 'niwa-session-artifacts-segment-number "niwa-session-artifacts")
 
 ;; `niwa-session-codec'
 (autoload 'niwa-session-codec-exchange-id-p "niwa-session-codec")
@@ -218,7 +215,7 @@
 (autoload 'niwa-workspace-resource-execute "niwa-workspace-resource")
 
 (defconst niwa-resource-supported-schemes
-  '(skill history memory mcp artifact niwa info workspace sessions tools)
+  '(skill memory mcp artifact niwa info workspace sessions tools)
   "Closed set of resource address schemes understood by niwa.")
 
 (defconst niwa-resource--unreserved
@@ -736,9 +733,6 @@ SCHEME is nil, include roster metadata without resolving skill identities."
           :agent-base
           (when-let* (((eq scheme 'sessions)) (id (and session (niwa-session-session-id session))))
             (concat "sessions://" (niwa-resource-encode-component id) "/agents/"))
-          :saved-history-p
-          (and (memq scheme '(nil history))
-               (niwa-resource--workspace context session) t)
           :safe-path #'niwa-resource--safe-path
           :tools (when (eq scheme 'tools)
                    (mapcar (lambda (entry)
@@ -903,7 +897,7 @@ Physical resolution is intentionally not performed here."
               (list "Resource address must use a supported scheme")))
     (unless scheme
       (signal 'niwa-resource-error
-              (list (format "Unsupported resource scheme: %s" name))))
+              (list (format "Unsupported resource scheme: %s; Read niwa://docs/tools/resources.md" name))))
     (let* ((prefix (concat name "://"))
            (tail (substring address (length prefix)))
            (directory-p nil)
@@ -987,7 +981,7 @@ Physical resolution is intentionally not performed here."
                                 (not (eq (cl-oddp (length parts)) directory-p)))
                         (signal 'niwa-resource-error '("Expected a workspace schedule or its runs/ and optional run ID")))
                       (list :components parts :dynamic-p directory-p :locator-class 'workspace-relative))
-                     ((or 'nil '("worktrees") '("notes") '("requests") '("connections") '("inbox") '("outbox")
+                     ((or 'nil '("history") '("worktrees") '("notes") '("requests") '("connections") '("inbox") '("outbox")
                           `("inbox" ,_) `("inbox" ,_ ,(or "events" "threads")))
                       (list :components parts :dynamic-p t))
                      (`("notes" . ,_)
@@ -1038,14 +1032,6 @@ Physical resolution is intentionally not performed here."
                 ('artifact
                  (list :components (niwa-resource--exact-components tail)
                        :dynamic-p (string-empty-p tail)))
-                ('history
-                 (let ((parts (niwa-resource--parse-components tail)))
-                   (unless (and (equal (car parts) "saved") (<= (length parts) 3)
-                                (or (< (length parts) 3)
-                                    (niwa-session-artifacts-segment-number (caddr parts))))
-                     (signal 'niwa-resource-error '("Use sessions://current/history/ or history://saved")))
-                   (list :components parts :dynamic-p (= (length parts) 1)
-                         :locator-class (unless (= (length parts) 1) 'workspace-relative))))
                 ('memory (niwa-resource--parse-memory-tail tail))
                 ('mcp
                  (let ((parts (niwa-resource--exact-components tail t)))
@@ -1091,7 +1077,6 @@ Physical resolution is intentionally not performed here."
                    ((and (eq scheme 'sessions) (plist-get specific :working))
                     (if (equal (car components) "current") 'session-relative 'workspace-relative))
                    ((eq scheme 'artifact) 'workspace-relative)
-                   ((eq scheme 'history) 'session-relative)
                    (t 'exact)))))
         (list :scheme scheme
               :agent-path (plist-get specific :agent-path)
@@ -1812,6 +1797,9 @@ the union index read, which already tolerates missing roots."
                  (list "Internal resource error: skill file reached discovery execution"))))
       ((guard (and (eq scheme 'workspace) (equal (car components) "notes")))
        (niwa-note-resource-execute operation (cdr components) session))
+      ((and 'workspace (guard (equal components '("history"))))
+       (list :history-workspace (niwa-session-workspace (niwa-session-audit-target session))
+             :history-caller session :history-allowed-ids (niwa-coordination-external-task-ids session)))
       ((and 'sessions (guard (equal (cadr components) "history")))
        (niwa-resource--session-history session components operation))
       ((or 'workspace 'sessions)
@@ -1839,13 +1827,6 @@ the union index read, which already tolerates missing roots."
                                         " " (cdr entry)))
                               entries "\n")))
           (t "No callable tools for this caller."))))
-      ('history
-       (let* ((allowed-ids (niwa-coordination-external-task-ids session))
-              (workspace (if allowed-ids
-                             (niwa-session-workspace (niwa-session-audit-target session))
-                           (niwa-resource--workspace context session))))
-         (list :history-workspace workspace :history-components components
-               :history-allowed-ids allowed-ids)))
       ((and 'memory (guard (equal (car components) "journal")))
        (let* ((components (cdr components))
               (workspace (niwa-resource--workspace context session))
@@ -2068,9 +2049,6 @@ before an authorized handler receives a backing path or virtual record."
                                (file-regular-p physical)
                              (file-exists-p physical)))
                 (setq data (plist-put data :unavailable-p t))))))))
-     ((eq scheme 'history)
-      (unless (niwa-resource--workspace context session)
-        (setq data (plist-put data :unavailable-p t))))
      ((plist-get (plist-get data :parsed) :agent-path)
       (let ((record (and session (equal (niwa-session-session-id session) (car components))
                          (niwa-resource--agent-record
@@ -2168,7 +2146,7 @@ errors before any content or handler is reached."
                   (and (memq operation '(glob grep))
                        (or working (memq scheme '(skill memory niwa))
                            (and (eq scheme 'workspace)
-                                (member (car components) '("notes" "requests" "connections" "schedules")))
+                                (member (car components) '("history" "notes" "requests" "connections" "schedules")))
                            (and (eq scheme 'workspace) (equal (car components) "inbox")
                                 (not (nth 4 components)))
                            (and (eq scheme 'workspace) (equal (car components) "outbox")
@@ -2179,8 +2157,7 @@ errors before any content or handler is reached."
                                     (equal (cadr components) "schedules")
                                     (member (cdr components) '(("agents") ("tasks") ("executions") ("history" "turns")))
                                     (and (eq operation 'grep) (equal (cadr components) "tasks"))))
-                           (and (eq scheme 'tools) (null components))
-                           (eq scheme 'history)))
+                           (and (eq scheme 'tools) (null components))))
                   (and (eq operation 'apply-patch)
                        (or working (eq scheme 'memory)
                            (and (eq scheme 'artifact)
@@ -2239,9 +2216,6 @@ errors before any content or handler is reached."
           (setq data (niwa-resource--refresh-data data)
                 root (plist-get data :root)
                 physical (plist-get data :physical-path))))
-       ((eq scheme 'history)
-        (setq logical-p t)
-        (unless workspace (setq data (plist-put data :unavailable-p t))))
        ((and (eq scheme 'memory) (equal (car components) "journal"))
         (setq logical-p t)
         (when workspace
@@ -2325,9 +2299,7 @@ errors before any content or handler is reached."
      ((memq scheme '(workspace sessions))
       (unless (and session (niwa-session-workspace session))
         "Workspace discovery requires a session workspace"))
-     ((eq scheme 'history)
-      (when unavailable "Saved history requires a workspace"))
-     ((and (memq scheme '(history artifact)) (null session))
+     ((and (eq scheme 'artifact) (null session))
       (format "%s resources require a session"
               (capitalize (symbol-name scheme))))
      ((not unavailable) nil)

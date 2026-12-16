@@ -48,7 +48,7 @@ resource URI.
 | Retained result | `sessions://SID/agents/root/PATH[#POINTER]` | owner | no | no | no |
 | Conversation history | `sessions://SID/history/`, `sessions://SID/history/root[/PATH]` | yes | no | root or selected transcript | no |
 | Root exchanges | `sessions://SID/history/turns/`, `sessions://SID/history/turns/ID` | yes | IDs | authorized exchange text | no |
-| Saved workspace conversations | `history://saved[/SESSION[/SEGMENT]]` | yes | yes | yes | no |
+| Saved workspace conversations | `workspace://history/` | yes | session IDs | authorized saved text | no |
 | Persistent memory | `memory://`, `memory://ROOT-KEY/`, `memory://ROOT-KEY/RELATIVE-PATH` | yes | yes | yes | explicit file descendants |
 | Workspace journal | `memory://journal/`, `memory://journal/FILE` | yes | yes | yes | no |
 | Workspace notes | `workspace://notes/`, `workspace://notes/UUID` | yes | IDs | yes | no |
@@ -180,7 +180,7 @@ current resource metadata has a usable surface:
   without observing the instruction store or reading note contents;
 - `sessions://current/agents/` is highlighted when agents are retained;
 - live `sessions://current/history/root[/PATH]` requires a live root conversation or a retained
-  agent conversation; `history://saved` requires the request's workspace;
+  agent conversation; `workspace://history/` requires the request's workspace;
 - `memory://` requires a visible configured root or published journal entry;
   a first permitted file write can create a missing directory. The roster
   mentions dated evidence only for authorized callers with published entries;
@@ -251,10 +251,8 @@ The address forms have these identity rules:
   a valid result address. Neither a result nor a transcript path accepts
   a trailing slash. Inside a result's JSON Pointer a final slash instead
   selects an empty key.
-- `history://saved[/SESSION[/SEGMENT]]` is workspace-relative. SESSION is a
-  returned saved-session directory name and SEGMENT a canonical
-  `segment-NNNN.chat.org` name. It does not accept retained agent paths or
-  arbitrary files inside session storage.
+- `workspace://history/` is a dynamic collection. It has no descendants;
+  follow a returned `sessions://SID/history/` link to narrow the search.
 - `memory://` is a dynamic union/index query. A listed topic uses its
   root's key in `memory://ROOT-KEY/RELATIVE-PATH`. A configured `.niwa` or
   `.agents` root that is the only one of its kind uses the readable key
@@ -537,16 +535,16 @@ search can retrieve other workspace conversations explicitly. The resource catal
 chooses a search or read when the task needs it. Addresses grant neither new
 permissions nor cross-session access.
 
-`history://saved` searches saved conversations across the current workspace.
+`workspace://history/` searches saved root conversations across the current workspace.
 Inbox-triggered sessions can discover, read, and search only their own saved
 history and saved sessions that share the Inbox restriction.
-Read or Glob lists sources; adding a returned SESSION narrows discovery, and
-adding its SEGMENT selects a single saved source. Read of that source returns
-the filtered transcript, while Grep searches its projected text. Saved access
-includes archived segments, needs no live view buffer, and never resumes a
-session. Read and Grep line references address the same projection rather than
-raw Org file offsets. Search result order is unspecified. Unsaved changes remain
-available only through live history.
+Read lists saved titles (up to 120 columns), save dates and session history
+links. Glob matches session IDs, not titles. Grep searches the caller's
+filtered saved evidence across archives, never unsaved edits or child
+transcripts. It returns verified turn links where possible and root links for
+other evidence such as standalone mail. Content results cite saved root lines;
+the owner's current root can differ after live edits. Follow a turn link for
+the saved exchange. Inspection never resumes a session.
 
 Only the owning session sees recorded Read, Glob and Grep calls and replies
 for `sessions://SID/executions/output/` or any `artifact://` address, including
@@ -568,8 +566,8 @@ Every operation observes current session authority. Portable discovery follows
 only a committed, validated publication and verifies artifact bytes before
 projection reuse. PID sidecars are also read in a fresh pinned batch and passed
 through the native schema classification; previous summary fingerprints do not
-stand in for those reads. A disposable 64 MiB projection payload cache is keyed by
-source identity and freshly read SHA-256; it is neither an authority cache nor
+stand in for those reads. A disposable 64 MiB cache holds only non-owner projections,
+keyed by source identity, publication head and freshly read SHA-256. It is neither an authority cache nor
 a second permanent transcript store. Reuse cannot substitute for validation.
 Canonical filtering excludes hidden notes, reasoning and provider/bounds
 metadata while preserving ordinary user examples and useful tool evidence.
@@ -918,7 +916,7 @@ address. No attempt outlives the click.
 Private work, `sessions://SID/executions/output/`, retained results and live `sessions://current/history/root[/PATH]`
 resources belong to the current session's execution target. Their addresses cannot cross
 sessions or targets. Authorized peers on the same target can inspect plans
-through `sessions://SID/plans/`. `history://saved` spans saved sessions in the current
+through `sessions://SID/plans/`. `workspace://history/` spans saved sessions in the current
 workspace's storage, without changing execution target or selecting another
 workspace. Validated projections are searched locally. Client-local skills and memory roots retain their origin;
 their client pathname is not reinterpreted as a target-native workspace path.

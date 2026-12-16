@@ -96,8 +96,7 @@ the base prompt's tool-orchestration section.
   under `workspace://connections/`, `workspace://inbox/` and `workspace://outbox/`,
   or `Inbox`, `InboxLookup` and `Outbox` calls (including historical `StageReply` and
   `StagePullRequest` records). This includes
-  recorded bridge calls. The shared `history://saved` view omits these rows
-  even for the caller; use `sessions://current/history/root` for your own.
+  recorded bridge calls. Workspace search applies the same caller checks.
   Recorded history lookups can contain that same private text. Read and Grep
   omit those calls outside their proven owner, including in retained child
   transcripts after a copy. Child records have no per-session boundary, so
@@ -105,8 +104,12 @@ the base prompt's tool-orchestration section.
   An Eval or ToolCall row with a recorded bridge block whose ownership
   cannot be verified is also withheld from other sessions.
   History shows tool results without their internal render metadata.
-  Read/Glob/Grep `history://saved` for saved
-  workspace conversations; narrow by the session/segment paths returned there.
+- `workspace://history/` - Read saved titles, dates and session links. Glob
+  matches session IDs. Grep searches authorized saved roots across archives,
+  not live changes or child transcripts. Follow a returned turn or root link.
+  Listings check metadata only. If a transcript is unreadable or fails
+  verification, Grep skips that entire session and reports the count. If
+  none of the listed conversations can be verified, Grep returns an error.
 - `memory://` - curated indexes by source in precedence order. Read one source
   at `memory://ROOT-KEY/` or its original `MEMORY.md`. Follow the returned
   `memory://ROOT-KEY/RELATIVE-PATH` even when names repeat. Only explicit

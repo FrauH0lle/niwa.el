@@ -558,6 +558,7 @@ present."
     (when (and session (niwa-session-workspace session))
       (push (concat "- `workspace://` - project, execution target, Git worktrees, read-only marked-code notes, "
                     "permitted connections, Inbox records and Outbox items.") lines)
+      (push "- `workspace://history/` - saved workspace conversations." lines)
       (push "- `sessions://` - workspace roots and mail targets; Read `sessions://current` for your handoff link." lines))
     (when session
       (push "- `tools://` - callable tools, live contracts and invocation routes for this caller." lines))
@@ -574,8 +575,6 @@ present."
       (push "- `sessions://current/history/` - conversation history; Read lists transcripts, Grep searches the root." lines)
       (when (plist-get metadata :turns-p)
         (push "- `sessions://current/history/turns/` - saved root exchanges across continuations." lines)))
-    (when (plist-get metadata :saved-history-p)
-      (push "- `history://saved` - saved workspace conversations." lines))
     (when (or memory (plist-get metadata :journal))
       (push (cond
              ((niwa-coordination-externally-triggered-p session)

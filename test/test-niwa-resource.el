@@ -70,7 +70,7 @@
                    ("memory://journal/" . "memory://journal/")
                    ("sessions://s/history" . "sessions://s/history/")
                    ("sessions://s/history/%72oot" . "sessions://s/history/root")
-                   ("history://%73aved/session" . "history://saved/session")
+                   ("workspace://%68istory" . "workspace://history/")
                    ("mcp://server/" . "mcp://server")
                    ("artifact://board/library/System Design/sheet.png"
                     . "artifact://board/library/System%20Design/sheet.png")))
@@ -128,8 +128,9 @@
   ,test
   (test)
   :doc "recognizes supported schemes and ordinary native paths"
-  (dolist (scheme '(workspace sessions skill history memory mcp niwa))
+  (dolist (scheme '(workspace sessions skill memory mcp niwa))
     (should (niwa-resource-supported-scheme-p scheme)))
+  (should-not (niwa-resource-supported-scheme-p 'history))
   (should-not (niwa-resource-address-p "ordinary/path:with-colon"))
   (should (niwa-resource-address-p "sessions://owner/executions/output/result.txt")))
 
@@ -225,7 +226,7 @@
                    :workspace workspace))
          (resource-root-function
           (symbol-function 'niwa-resource--root)))
-    (dolist (scheme '(workspace sessions skill history memory mcp niwa))
+    (dolist (scheme '(workspace sessions skill memory mcp niwa))
       (cl-letf (((symbol-function 'niwa-resource--root)
                  (lambda (root-scheme owner)
                    (unless (memq root-scheme (if (eq scheme 'sessions) '(sessions output) (list scheme)))
@@ -236,7 +237,7 @@
                    (error "Skill discovery ran during completion")))
                 ((symbol-function 'niwa-agent-control-list-agents)
                  (lambda (&rest _)
-                   (unless (memq scheme '(sessions history))
+                   (unless (eq scheme 'sessions)
                      (error "Unrelated agent provider ran"))))
                 ((symbol-function 'niwa-resource--memory-roots)
                  (lambda (&rest _)

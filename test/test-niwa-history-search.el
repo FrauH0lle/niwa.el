@@ -9,6 +9,7 @@
          (file-name-concat
           (file-name-directory (or load-file-name buffer-file-name))
           "niwa-history-test-helpers"))
+(require 'niwa-tool-fs-search)
 
 (defun test-niwa-history-search--program-paths (operations lock-directory)
   "Return every target path named by control OPERATIONS or LOCK-DIRECTORY."
@@ -58,8 +59,8 @@ source sessions count against the source budget whatever their verb."
           :other (nreverse other) :value value)))
 
 (defun test-niwa-history-search--check-batched-query
-    (sessions-directory query source-budget seen-scratches)
-  "Run QUERY once and check its programs against SOURCE-BUDGET.
+    (sessions-directory query source-budget seen-scratches root)
+  "Run QUERY under ROOT and check its programs against SOURCE-BUDGET.
 QUERY returns the search result text.  Each query must find every canary,
 stay within the source budget and remove its fresh helper scratch root not
 in SEEN-SCRATCHES.  Return
@@ -70,7 +71,12 @@ SEEN-SCRATCHES extended with this query's root."
          (scratches (plist-get counts :scratches)))
     (dotimes (index 6)
       (should (string-search (format "canary-%d" index) text)))
-    (should-not (plist-get counts :other))
+    ;; Admission and late delivery each check the coordination store once.
+    (let* ((home (file-name-concat root ".niwa"))
+           (state (file-name-concat home "state")))
+      (should (equal (plist-get counts :other)
+                     (mapcar (lambda (path) (list (list :op 'list-names :path path)))
+                             (list state home state home)))))
     (should (<= (plist-get counts :source) source-budget))
     (should (= 1 (length scratches)))
     (should-not (member (car scratches) seen-scratches))
@@ -85,7 +91,7 @@ SEEN-SCRATCHES extended with this query's root."
          (workspace (test-niwa-session-persistence--make-file-workspace root))
          (session (niwa-session-create "source" workspace))
          (buffer (generate-new-buffer " *history-source*"))
-         (address "history://saved")
+         (address "workspace://history/")
          (niwa-history-search--cache (make-hash-table :test #'equal))
          (niwa-history-search--cache-bytes 0)
          done result cancel)
@@ -101,7 +107,7 @@ SEEN-SCRATCHES extended with this query's root."
                                 'gptel 'ignore))
             (niwa-session-artifacts-save session buffer))
           (let* ((attempt (niwa-resource-prepare
-                           'grep address (list :workspace workspace)))
+                           'grep address (list :session (niwa-session--create :workspace workspace :session-id "reader"))))
                  (niwa-resource-current-attempts (list (cons address attempt))))
             (setq cancel
                   (niwa-tool-fs-search-grep
@@ -116,14 +122,10 @@ SEEN-SCRATCHES extended with this query's root."
             (should (string-search "Assistant needle" text))
             (should (string-search "<system-reminder>example</system-reminder>" text))
             (should-not (string-search "Private needle" text))
-            (should (string-match-p "history://saved/[^/\n]+/segment-0001.chat.org:[0-9]+:" text))
+            (should (string-match-p "sessions://[^/\n]+/history/root:[0-9]+:" text))
             (should-not (string-search root text)))
-          (let* ((source (concat "history://saved/"
-                                 (niwa-resource-encode-component
-                                  (file-name-nondirectory
-                                   (directory-file-name (niwa-session-save-path session))))
-                                 "/segment-0001.chat.org"))
-                 (attempt (niwa-resource-prepare 'read source (list :workspace workspace)))
+          (let* ((source (format "sessions://%s/history/root" (niwa-session-session-id session)))
+                 (attempt (niwa-resource-prepare 'read source (list :session (niwa-session--create :workspace workspace :session-id "reader"))))
                  (niwa-resource-current-attempts (list (cons source attempt))))
             (setq done nil
                   cancel (niwa-tool-fs-read
@@ -183,9 +185,7 @@ SEEN-SCRATCHES extended with this query's root."
           ;; canonical classification and evidence projection, not live state.
           (with-current-buffer buffer (set-buffer-modified-p nil))
           (kill-buffer buffer)
-          (let* ((address (concat "history://saved/"
-                                  (niwa-session-session-id session)
-                                  "/segment-0001.chat.org"))
+          (let* ((address (format "sessions://%s/history/root" (niwa-session-session-id session)))
                  (result (test-niwa-history-search--query
                           workspace 'read
                           (list :file_path address :offset 1 :limit 200)))
@@ -234,13 +234,13 @@ SEEN-SCRATCHES extended with this query's root."
             (setq-local niwa--current-request request)
             (let* ((niwa-pipeline--active-tool-use-id "history-context")
                    (attempt (niwa-resource-prepare
-                             'glob "history://saved" (list :workspace workspace)))
+                             'grep "workspace://history/" (list :session session)))
                    (niwa-resource-current-attempts
-                    (list (cons "history://saved" attempt))))
+                    (list (cons "workspace://history/" attempt))))
               (setq cancel
-                    (niwa-tool-fs-search-glob
+                    (niwa-tool-fs-search-grep
                      (lambda (value) (setq result value))
-                     '(:path "history://saved" :pattern "*")))))
+                     '(:path "workspace://history/" :pattern "needle")))))
           ;; Emacs timers run in whichever buffer is current when they fire.
           ;; Do not keep the request owner current while awaiting preparation.
           (with-current-buffer other
@@ -254,7 +254,7 @@ SEEN-SCRATCHES extended with this query's root."
                              result))
             (should (equal calls (list (list owner "history-context")))))
           (should-not (plist-get helper-result :error))
-          (should (string-search "segment-0001.chat.org" (plist-get result :result)))
+          (should (string-search "/history/root" (plist-get result :result)))
           (should-not (string-search "Error:" (plist-get result :result))))
       (when cancel (funcall cancel))
       (niwa-request-drain-cancellers request)
@@ -284,17 +284,17 @@ SEEN-SCRATCHES extended with this query's root."
           (with-current-buffer owner
             (setq-local niwa--session session niwa--current-request request)
             (let* ((attempt (niwa-resource-prepare
-                             'glob "history://saved" (list :workspace workspace)))
+                             'grep "workspace://history/" (list :session session)))
                    (niwa-resource-current-attempts
-                    (list (cons "history://saved" attempt))))
+                    (list (cons "workspace://history/" attempt))))
               (setq cancel
-                    (niwa-tool-fs-search-glob
+                    (niwa-tool-fs-search-grep
                      (lambda (value) (setq result value))
-                     '(:path "history://saved" :pattern "*")))))
+                     '(:path "workspace://history/" :pattern "needle")))))
           (with-timeout (10 (ert-fail "History policy callback timed out"))
             (while (not result) (accept-process-output nil 0.01)))
           (should (equal launches '((nil nil))))
-          (should (string-search "segment-0001.chat.org" (plist-get result :result)))
+          (should (string-search "/history/root" (plist-get result :result)))
           (should-not (string-search "Error:" (plist-get result :result))))
       (when cancel (funcall cancel))
       (niwa-request-drain-cancellers request)
@@ -333,28 +333,25 @@ SEEN-SCRATCHES extended with this query's root."
               (set-buffer-modified-p nil))
             (kill-buffer buffer)
             (let* ((listing (plist-get (test-niwa-history-search--query
-                                        workspace 'glob '(:path "history://saved" :pattern "**/*.org")) :result))
+                                        workspace 'glob '(:path "workspace://history/" :pattern "*")) :result))
                    (addresses (split-string listing "\n" t))
                    (selected (seq-find (lambda (address)
                                          (string-search (concat "/" (niwa-session-session-id session) "/") address)) addresses)))
-              (should (= 3 (length addresses)))
+              (should (= 2 (length addresses)))
+              (should selected)
               (dolist (address addresses)
-                (let ((text (plist-get (test-niwa-history-search--query
-                                        workspace 'read (list :file_path address :limit 40)) :result)))
+                (let* ((link (concat address "root"))
+                       (text (plist-get (test-niwa-history-search--query
+                                         workspace 'read (list :file_path link :limit 40)) :result)))
                   (should-not (string-search "PRIVATE" text))
-                  (when (and (string-search (concat "/" (niwa-session-session-id session) "/") address)
-                             (string-suffix-p "segment-0001.chat.org" address))
+                  (when (equal address selected)
                     (should (string-search "Original assistant fact." text))
+                    (should (string-search "Current assistant fact." text))
                     (should (string-search "provenance: assistant" text)))))
               (let ((text (plist-get (test-niwa-history-search--query
                                       workspace 'grep (list :path selected :pattern "fact" :output_mode "content")) :result)))
-                (should (string-search selected text))
-                (should-not (string-search "Other session" text)))
-              (let ((scope (substring selected 0 (string-match "/segment-" selected))))
-                (should (= 2 (length (split-string
-                                      (plist-get (test-niwa-history-search--query
-                                                  workspace 'glob (list :path scope :pattern "**/*.org")) :result)
-                                      "\n" t)))))))
+                (should (string-search (concat selected "root") text))
+                (should-not (string-search "Other session" text)))))
         (test-niwa-session-persistence--release-and-kill (cdr source) (car source))
         (test-niwa-session-persistence--release-and-kill (cdr other) (car other))
         (niwa-execution-teardown-all)
@@ -368,14 +365,15 @@ SEEN-SCRATCHES extended with this query's root."
   (let ((niwa-history-search--cache (make-hash-table :test #'equal))
         (niwa-history-search--cache-bytes 0)
         (niwa-history-search--cache-limit 5))
-    (niwa-history-search--remember "one" "a" "123")
-    (niwa-history-search--remember "one" "b" "12")
+    (niwa-history-search--remember "one" "a" '(("1" "2" "3")))
+    (should (= 3 niwa-history-search--cache-bytes))
+    (niwa-history-search--remember "one" "b" '((nil nil "12")))
     (should (= 2 niwa-history-search--cache-bytes))
-    (should (equal '("b" . "12") (gethash "one" niwa-history-search--cache)))
-    (niwa-history-search--remember "two" "c" "4567")
+    (should (equal '("b" 2 ((nil nil "12"))) (gethash "one" niwa-history-search--cache)))
+    (niwa-history-search--remember "two" "c" '((nil nil "4567")))
     (should (= 4 niwa-history-search--cache-bytes))
     (should-not (gethash "one" niwa-history-search--cache))
-    (niwa-history-search--remember "large" "d" "123456")
+    (niwa-history-search--remember "large" "d" '((nil nil "123456")))
     (should (= 0 niwa-history-search--cache-bytes))
     (should (= 0 (hash-table-count niwa-history-search--cache)))))
 
@@ -391,7 +389,7 @@ SEEN-SCRATCHES extended with this query's root."
          (session (car source))
          (directory (niwa-session-save-path session))
          (file (file-name-concat directory "segment-0001.chat.org"))
-         (args '(:path "history://saved" :pattern "version" :output_mode "content")))
+         (args '(:path "workspace://history/" :pattern "version" :output_mode "content")))
     (unwind-protect
         (progn
           (should (string-search "version ONE" (plist-get (test-niwa-history-search--query workspace 'grep args) :result)))
@@ -462,7 +460,7 @@ SEEN-SCRATCHES extended with this query's root."
          (niwa-history-search--cache-bytes 0)
          (source (test-niwa-history-search--source workspace "portable" "Published fact ONE.\n"))
          (session (car source))
-         (args '(:path "history://saved" :pattern "fact" :output_mode "content")))
+         (args '(:path "workspace://history/" :pattern "fact" :output_mode "content")))
     (unwind-protect
         (progn
           (should (string-search "fact ONE" (plist-get (test-niwa-history-search--query workspace 'grep args) :result)))
@@ -501,8 +499,8 @@ SEEN-SCRATCHES extended with this query's root."
           (let* ((niwa-history-search--cache (make-hash-table :test #'equal))
                  (niwa-history-search--cache-bytes 0)
                  (before (directory-files temporary-file-directory nil "^niwa-history-search-"))
-                 (attempt (niwa-resource-prepare 'grep "history://saved" (list :workspace workspace)))
-                 (niwa-resource-current-attempts (list (cons "history://saved" attempt)))
+                 (attempt (niwa-resource-prepare 'grep "workspace://history/" (list :session (niwa-session--create :workspace workspace :session-id "reader"))))
+                 (niwa-resource-current-attempts (list (cons "workspace://history/" attempt)))
                  (deadline (+ (float-time) 5))
                  cancel reached results child)
             (unwind-protect
@@ -532,7 +530,7 @@ SEEN-SCRATCHES extended with this query's root."
                                handle))))
                          (setq cancel (niwa-tool-fs-search-grep
                                        (lambda (value) (push (cons (float-time) value) results))
-                                       '(:path "history://saved" :pattern "needle" :output_mode "content")))
+                                       '(:path "workspace://history/" :pattern "needle" :output_mode "content")))
                          (while (and (not results) (< (float-time) deadline))
                            (accept-process-output nil 0.01))
                          (should reached)
@@ -567,11 +565,11 @@ SEEN-SCRATCHES extended with this query's root."
             (with-current-buffer owner
               (setq-local niwa--current-request request)
               (setq-local niwa--agent-invocation invocation)
-              (let* ((attempt (niwa-resource-prepare 'grep "history://saved" (list :workspace workspace)))
-                     (niwa-resource-current-attempts (list (cons "history://saved" attempt))))
+              (let* ((attempt (niwa-resource-prepare 'grep "workspace://history/" (list :session (niwa-session--create :workspace workspace :session-id "reader"))))
+                     (niwa-resource-current-attempts (list (cons "workspace://history/" attempt))))
                 (setq cancel (niwa-tool-fs-search-grep
                               (lambda (value) (setq result value))
-                              '(:path "history://saved" :pattern "needle")))))
+                              '(:path "workspace://history/" :pattern "needle")))))
             (pcase kind
               ('buffer (kill-buffer owner))
               ('request (niwa-request-drain-cancellers request))
@@ -597,20 +595,18 @@ SEEN-SCRATCHES extended with this query's root."
     (unwind-protect
         (cl-letf (((symbol-function 'niwa-session-control-fs-run-program)
                    (lambda (&rest args) (setq touched t) (apply native args))))
-                 (should (plist-get (niwa-resource-parse-address "history://saved") :dynamic-p))
-                 (should (eq 'workspace-relative
-                             (plist-get (niwa-resource-parse-address "history://saved/session") :locator-class)))
-                 (dolist (address '("history://saved" "history://saved/session"
-                                    "history://saved/session/segment-0001.chat.org"))
+                 (should (plist-get (niwa-resource-parse-address "workspace://history/") :dynamic-p))
+                 (dolist (address '("workspace://history/" "workspace://history"))
                    (dolist (operation '(read glob grep))
-                     (let ((attempt (niwa-resource-prepare operation address (list :workspace workspace))))
+                     (let ((attempt (niwa-resource-prepare operation address (list :session (niwa-session--create :workspace workspace :session-id "reader")))))
                        (should attempt)
                        (niwa-resource-discard-attempts (list attempt))))
-                   (should-error (niwa-resource-prepare 'apply-patch address (list :workspace workspace))))
-                 (dolist (address '("history://saved/a/../b" "history://saved/a/.lock"
+                   (should-error (niwa-resource-prepare 'apply-patch address (list :session (niwa-session--create :workspace workspace :session-id "reader")))))
+                 (dolist (address '("history://saved/session" "history://saved/session/segment-0001.chat.org"
+                                    "history://saved/a/../b" "history://saved/a/.lock"
                                     "history://saved/a/segment-1.chat.org" "history://saved/a/b/c"
                                     "history://saved/a%2Fb" "history://saved/a#fragment"))
-                   (should-error (niwa-resource-prepare 'read address (list :workspace workspace))))
+                   (should-error (niwa-resource-prepare 'read address (list :session (niwa-session--create :workspace workspace :session-id "reader")))))
                  (should-not touched))
       (delete-directory root t))))
 
@@ -641,10 +637,10 @@ SEEN-SCRATCHES extended with this query's root."
                      (plist-get
                       (test-niwa-history-search--query
                        workspace 'grep
-                       '(:path "history://saved" :pattern "Batch evidence"
+                       '(:path "workspace://history/" :pattern "Batch evidence"
                                :output_mode "content"))
                       :result))
-                   6 scratches))))
+                   6 scratches root))))
       (dolist (pair pairs)
         (when (buffer-live-p (cdr pair))
           (with-current-buffer (cdr pair) (set-buffer-modified-p nil))
@@ -668,7 +664,7 @@ SEEN-SCRATCHES extended with this query's root."
          (session (car source))
          (directory (niwa-session-save-path session))
          (native-next (symbol-function 'iter-next))
-         (args '(:path "history://saved" :pattern "Evidence" :output_mode "content"))
+         (args '(:path "workspace://history/" :pattern "Evidence" :output_mode "content"))
          published)
     (unwind-protect
         (progn
@@ -748,11 +744,11 @@ SEEN-SCRATCHES extended with this query's root."
                          handle))))
                    (with-current-buffer owner
                      (setq-local niwa--current-request request)
-                     (let* ((attempt (niwa-resource-prepare 'grep "history://saved" (list :workspace workspace)))
-                            (niwa-resource-current-attempts (list (cons "history://saved" attempt))))
+                     (let* ((attempt (niwa-resource-prepare 'grep "workspace://history/" (list :session (niwa-session--create :workspace workspace :session-id "reader"))))
+                            (niwa-resource-current-attempts (list (cons "workspace://history/" attempt))))
                        (setq cancel (niwa-tool-fs-search-grep
                                      (lambda (value) (setq result value))
-                                     '(:path "history://saved" :pattern "needle")))))
+                                     '(:path "workspace://history/" :pattern "needle")))))
                    (with-timeout (5 (ert-fail "History helper did not launch"))
                      (while (not reached) (accept-process-output nil 0.01)))
                    (accept-process-output nil 0.15)
@@ -784,24 +780,17 @@ SEEN-SCRATCHES extended with this query's root."
                  one "source" (mapconcat (lambda (index) (format "Pagination A-%d\n" index))
                                          (number-sequence 0 9) "")))
          (second (test-niwa-history-search--source two "source" "Pagination B-private\n"))
-         (address (concat "history://saved/"
-                          (niwa-resource-encode-component
-                           (file-name-nondirectory (directory-file-name (niwa-session-save-path (car first)))))
-                          "/segment-0001.chat.org"))
+         (address (format "sessions://%s/history/root" (niwa-session-session-id (car first))))
          (sessions-root (directory-file-name (niwa-session-artifacts-sessions-dir one)))
          (native-list (symbol-function 'directory-files)))
     (unwind-protect
         (progn
-          (dolist (glob '("segment-*.chat.org" "segment-0001.chat.org"))
-            (dolist (scope (list "history://saved" address))
-              (should
-               (string-search
-                "Pagination A-0"
-                (plist-get
-                 (test-niwa-history-search--query
-                  one 'grep (list :path scope :pattern "Pagination" :glob glob
-                                  :output_mode "content" :head_limit 1))
-                 :result)))))
+          (dolist (scope (list "workspace://history/" address))
+            (let ((page (plist-get (test-niwa-history-search--query
+                                    one 'grep (list :path scope :pattern "Pagination"
+                                                    :output_mode "content" :head_limit 1)) :result)))
+              (should (string-search "Pagination A-0" page))
+              (should-not (string-search "Pagination A-1" page))))
           (cl-letf (((symbol-function 'directory-files)
                      (lambda (directory &rest args)
                        (when (equal (directory-file-name directory) sessions-root)
@@ -809,7 +798,7 @@ SEEN-SCRATCHES extended with this query's root."
                        (apply native-list directory args))))
                    (let* ((text (plist-get
                                  (test-niwa-history-search--query
-                                  one 'grep (list :path address :pattern "Pagination" :glob "*.org"
+                                  one 'grep (list :path address :pattern "Pagination"
                                                   :output_mode "content" :head_limit 2 :offset 3)) :result))
                           (line (and (string-match (concat (regexp-quote address) ":\\([0-9]+\\):Pagination A-3") text)
                                      (string-to-number (match-string 1 text)))))
@@ -823,11 +812,11 @@ SEEN-SCRATCHES extended with this query's root."
                               (plist-get (test-niwa-history-search--query
                                           one 'read (list :file_path address :offset line :limit 1)) :result)))))
           (let ((text (plist-get (test-niwa-history-search--query
-                                  two 'grep '(:path "history://saved" :pattern "Pagination" :output_mode "content")) :result)))
+                                  two 'grep '(:path "workspace://history/" :pattern "Pagination" :output_mode "content")) :result)))
             (should (string-search "Pagination B-private" text))
             (should-not (string-search "Pagination A-" text)))
           (let ((text (plist-get (test-niwa-history-search--query
-                                  one 'grep '(:path "history://saved" :pattern "Pagination" :output_mode "content")) :result)))
+                                  one 'grep '(:path "workspace://history/" :pattern "Pagination" :output_mode "content")) :result)))
             (should (string-search "Pagination A-0" text))
             (should-not (string-search "Pagination B-private" text))))
       (dolist (pair (list first second))
@@ -844,8 +833,8 @@ SEEN-SCRATCHES extended with this query's root."
          (workspace (test-niwa-session-persistence--make-file-workspace root))
          (niwa-history-search--cache (make-hash-table :test #'equal))
          (niwa-history-search--cache-bytes 0)
-         (native-rewrite (symbol-function 'niwa-tool-fs-resource-child-address))
-         (rewrites 0)
+         (mapper (symbol-function 'niwa-tool-fs-search--shared-output))
+         (formatted 0)
          sources)
     (unwind-protect
         (progn
@@ -854,20 +843,21 @@ SEEN-SCRATCHES extended with this query's root."
                    workspace (format "dense-%d" index)
                    (mapconcat (lambda (line) (format "Dense evidence %d/%d\n" index line))
                               (number-sequence 0 19) "")) sources))
-          (cl-letf (((symbol-function 'niwa-tool-fs-resource-child-address)
+          (cl-letf (((symbol-function 'niwa-tool-fs-search--shared-output)
                      (lambda (&rest args)
-                       (cl-incf rewrites)
-                       (apply native-rewrite args))))
+                       (let ((text (apply mapper args)))
+                         (cl-incf formatted (cl-count ?\n text))
+                         text))))
             (let ((text (plist-get
                          (test-niwa-history-search--query
                           workspace 'grep
-                          '(:path "history://saved" :pattern "Dense evidence"
+                          '(:path "workspace://history/" :pattern "Dense evidence"
                             :output_mode "content" :offset 1 :head_limit 2))
                          :result)))
               ;; Native search may visit any source first.  Identify it from
               ;; the returned page rather than imposing a directory order.
               (should (string-match
-                       "^\\(history://saved/[^\n]+\\):[0-9]+:Dense evidence \\([0-5]\\)/1$"
+                       "^\\(sessions://[^\n]+/history/root\\):[0-9]+:Dense evidence \\([0-5]\\)/1$"
                        text))
               (let* ((address (match-string 1 text))
                      (index (match-string 2 text))
@@ -877,12 +867,12 @@ SEEN-SCRATCHES extended with this query's root."
                                        (concat "dense-" index)))
                               sources)))
                 (should (equal address
-                               (concat "history://saved/"
+                               (concat "sessions://"
                                        (niwa-resource-encode-component
                                         (file-name-nondirectory
                                          (directory-file-name
                                           (niwa-session-save-path (car source)))))
-                                       "/segment-0001.chat.org")))
+                                       "/history/root")))
                 (should (string-match-p
                          (concat "^" (regexp-quote address)
                                  ":[0-9]+:Dense evidence " index "/2$")
@@ -890,11 +880,16 @@ SEEN-SCRATCHES extended with this query's root."
                 (should-not (string-search (format "Dense evidence %s/0" index) text))
                 (should-not (string-search (format "Dense evidence %s/3" index) text)))
               (should (= 2 (length (seq-filter
-                                    (lambda (line) (string-prefix-p "history://saved/" line))
+                                    (lambda (line) (string-prefix-p "sessions://" line))
                                     (split-string text "\n" t)))))
               (should (string-search "Results truncated (limit: 2, offset: 1)" text))
               ;; Two page lines, one skipped line, one truncation sentinel.
-              (should (<= rewrites 4)))))
+              (should (= formatted 4))))
+          (let ((text (plist-get (test-niwa-history-search--query
+                                  workspace 'grep '(:path "workspace://history/" :pattern "Dense evidence ./[15]$"
+                                                   :output_mode "content" :context 1 :offset 2 :head_limit 3)) :result)))
+            (should (string-match-p "/2\n--\nsessions://[^\n]+/history/root-6-Dense evidence ./4\n" text))
+            (should (string-search "Results truncated (limit: 3, offset: 2)" text))))
       (dolist (source sources)
         (test-niwa-session-persistence--release-and-kill (cdr source) (car source)))
       (niwa-execution-teardown-all)

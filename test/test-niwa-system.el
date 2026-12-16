@@ -353,7 +353,7 @@
             (should (string-match-p (regexp-quote scheme) roster)))
           (should (string-match-p "workspace://work/" roster))
           (should (string-match-p "niwa://" roster))
-          (should (string-search "history://saved" roster))
+          (should (string-search "workspace://history/" roster))
           (dolist (scheme '("skill://" "agent://" "sessions://current/history/"
                             "mcp://" "artifact://"))
             (should-not (string-match-p (regexp-quote scheme) roster)))))

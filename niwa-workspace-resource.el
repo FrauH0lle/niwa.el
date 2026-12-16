@@ -684,6 +684,7 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
      (t
       (format (concat "Workspace: %s\nProject root: %s\nExecution target: %s\n"
                       "Live observation: %s\nworkspace://worktrees/ - Git worktrees\n"
+                      "workspace://history/ - Saved workspace conversations\n"
                       "workspace://requests/ - Your private delegated requests\n"
                       "workspace://notes/ - Marked-code notes\n"
                       "workspace://outbox/ - Outgoing items and receipts\n"

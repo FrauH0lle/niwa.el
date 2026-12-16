@@ -419,9 +419,9 @@ Use THREAD if supplied, else the fixture's default thread."
             (let* ((restricted (eq buffer inbox))
                    (marker (if restricted "Inbox history check" "Owner history check")))
               (setq results nil
-                    calls `(("Glob" :pattern "*" :path "history://saved")
-                            ("Grep" :pattern "SAVED-PROBE-" :path "history://saved" :output_mode "content")
-                            ("Read" :file_path ,(format "history://saved/%s/segment-0001.chat.org" private))))
+                    calls `(("Glob" :pattern "*" :path "workspace://history/")
+                            ("Grep" :pattern "SAVED-PROBE-" :path "workspace://history/" :output_mode "content")
+                            ("Read" :file_path ,(format "sessions://%s/history/root" private))))
               (niwa-admission-test--owner-send buffer marker)
               (niwa-admission-test--wait-turn buffer marker #'prompts)
               (should (= (length calls) (length results)))

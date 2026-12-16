@@ -8,7 +8,7 @@ Use Grep for file contents and Read for a known file.
   and parent traversal are rejected; set `path` to the intended search root.
 - Supported resources: `workspace://work/`, `sessions://current/work/`, `sessions://current/plans/`, `sessions://current/executions/output/`, a selected `skill://` package,
   curated `memory://` or its descendants, separate `memory://journal/` evidence,
-  `history://saved` or its descendants,
+  `workspace://history/` (match saved session IDs),
   `workspace://notes/` or a returned note UUID address, and `niwa://docs/` or its descendants.
   Use `sessions://` to match workspace session IDs, not titles, and
   `workspace://requests/` for your private request IDs.

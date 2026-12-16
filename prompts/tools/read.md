@@ -9,7 +9,7 @@ Read does not expand wildcards or read ordinary directories.
   connections, stored Inbox and Outbox records, jobs and runs),
   `sessions://` (coordination metadata, conversations and own wake-ups),
   `workspace://work/`, `sessions://current/work/`, `sessions://current/plans/`,
-  `skill://`, `history://saved`, `memory://`,
+  `skill://`, `workspace://history/`, `memory://`,
   `mcp://`, `artifact://`, `info://`, `tools://` (live callable contracts),
   and `niwa://`. Read bare roots for available entries. `memory://` groups
   topics by source and links dated evidence separately.

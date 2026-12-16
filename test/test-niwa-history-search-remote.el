@@ -61,7 +61,7 @@
               (let* ((address (plist-get args (if (eq operation 'read)
                                                   :file_path :path)))
                      (attempt (niwa-resource-prepare
-                               operation address (list :workspace workspace)))
+                               operation address (list :session (niwa-session--create :workspace workspace :session-id "reader"))))
                      (niwa-resource-current-attempts
                       (list (cons address attempt)))
                      (start (float-time)) (previous start) (maximum 0)
@@ -118,24 +118,24 @@
                   (when cancel-timer (cancel-timer cancel-timer))
                   (when cancel (funcall cancel))
                   (niwa-resource-discard-attempts (list attempt))))))
-           (let* ((listing (plist-get (query 'glob '(:path "history://saved"
-                                                           :pattern "**/*.org")) :result))
+           (let* ((listing (plist-get (query 'glob '(:path "workspace://history/"
+                                                           :pattern "*")) :result))
                   (addresses (split-string listing "\n" t))
-                  (address (car addresses)))
+                  (address (concat (car addresses) "root")))
              (should (= 6 (length addresses)))
              (dotimes (_ 3)
                (let ((text (plist-get
-                            (query 'grep '(:path "history://saved"
+                            (query 'grep '(:path "workspace://history/"
                                                  :pattern "REMOTE-" :head_limit 10
                                                  :output_mode "content")) :result)))
                  (should (string-search "REMOTE-VISIBLE" text))
                  (should-not (string-search "REMOTE-PRIVATE" text))
-                 (should (string-search "history://saved/" text))))
+                 (should (string-search "/history/root" text))))
              (let ((text (plist-get (query 'read (list :file_path address
                                                        :limit 30)) :result)))
                (should (string-search "REMOTE-VISIBLE" text))
                (should-not (string-search "REMOTE-PRIVATE" text)))
-             (query 'grep '(:path "history://saved" :pattern "REMOTE-"
+             (query 'grep '(:path "workspace://history/" :pattern "REMOTE-"
                                   :output_mode "content") 0.001)))
           (when-let* ((directory (getenv "HISTORY_REMOTE_REPORT_DIR")))
             (let ((path (file-name-concat directory

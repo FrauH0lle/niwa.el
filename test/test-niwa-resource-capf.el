@@ -53,7 +53,7 @@
     (let ((niwa--session nil))
       (let ((result (niwa-resource-capf)))
         (should (equal
-                 '("artifact://" "history://" "info://"
+                 '("artifact://" "info://"
                    "mcp://" "memory://" "niwa://" "sessions://"
                    "skill://" "tools://" "workspace://")
                  (sort (niwa-resource-capf-test--candidates result)
@@ -345,12 +345,12 @@
           (setf (niwa-session-workspace session) workspace)
           (with-temp-buffer
             (setq-local niwa--session session)
-            (insert "history://sa")
+            (insert "workspace://hi")
             (cl-letf (((symbol-function 'directory-files)
                        (lambda (&rest _) (ert-fail "Completion enumerated saved storage")))
                       ((symbol-function 'niwa-session-control-fs-run-program)
                        (lambda (&rest _) (ert-fail "Completion read saved storage"))))
-              (should (equal '("history://saved")
+              (should (equal '("workspace://history/")
                              (niwa-resource-capf-test--candidates
                               (niwa-resource-capf)))))))
       (delete-directory root t))))

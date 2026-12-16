@@ -259,9 +259,9 @@ Both sources consulted here are already in memory."
   "Text properties that make rendered text act like a link.")
 
 (defconst niwa-view--resource-address-regexp
-  (concat "\\(?:\\(?:\\(?:skill\\|memory\\|niwa\\|info\\|workspace\\|sessions\\|tools\\)://"
-          "\\|history://saved/\\)[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]"
-          "\\|history://saved\\|\\(?:niwa\\|info\\|workspace\\|sessions\\|memory\\|tools\\)://\\)")
+  (concat "\\(?:\\(?:skill\\|memory\\|niwa\\|info\\|workspace\\|sessions\\|tools\\)://"
+          "[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]"
+          "\\|\\(?:niwa\\|info\\|workspace\\|sessions\\|memory\\|tools\\)://\\)")
   "Regexp matching a resource address the view can open.
 Trailing sentence punctuation is not part of the address.")
 
@@ -987,8 +987,6 @@ waits for the click, so a redraw does no target I/O."
         (let ((mb (match-beginning 0))
               (me (match-end 0)))
           (unless (or (button-at mb)
-                      (and (equal (match-string-no-properties 0) "history://saved")
-                           (looking-at-p "[^][ \t\n`'\"()<>{}.,;:!?/]"))
                       (memq (char-syntax (or (char-before mb) ?\s)) '(?w ?_))
                       (niwa-view--decoration-blocked-p mb src-ranges))
             (make-text-button

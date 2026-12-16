@@ -5,7 +5,7 @@ Status: accepted
 ## Current decision
 
 Niwa exposes one closed resolver for `skill://`,
-`history://`, `memory://`, `mcp://`, `artifact://`,
+`memory://`, `mcp://`, `artifact://`,
 `info://`, `tools://`, `workspace://`, `sessions://` and `niwa://`. An address
 serializes a canonical locator; it grants no authority. Preparation validates
 an opaque attempt and logical authority facts before permission. Authorized
@@ -20,7 +20,7 @@ lifetimes. Shared files survive cleanup of an individual session; separate
 workspace roots remain isolated. Explicit memory-root descendants are writable
 through the native patch transaction, while `memory://journal/` exposes only
 validated, temporary, read-only evidence. Saved conversation search uses
-`history://saved`. `sessions://SID/history/` lists conversations and searches
+`workspace://history/`. `sessions://SID/history/` lists conversations and searches
 the root across continuations. Read and Grep on `root[/PATH]` share one
 filtered projection. The owning session can inspect unsaved text; other
 sessions can only retrieve authorized committed root evidence. A roster entry
@@ -167,6 +167,14 @@ boundaries. Empty discovery does not create storage, and an address is never a
 substitute for checking a settled operation's result.
 
 ## Decision history
+
+- **Saved workspace search.** `history://saved` exposed storage segments,
+  which could repeat inherited text or name different evidence after rewind.
+  Search now links directly to the owning session or verified exchange, without
+  a workspace alias. Project for the actual caller; only non-owner text can
+  enter the shared cache. The old index and results were generated on demand,
+  not persisted link fields. Leave transcript prose intact. A recorded range
+  still requires the original owner, published artifact and digest.
 
 - **Exchange destinations.** A transcript line alone can move across compaction
   or rewind. A display ordinal was reused by a different answer in the rewind

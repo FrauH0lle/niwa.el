@@ -390,7 +390,7 @@ HISTORY is a session transcript prefix when completing conversations."
      ((string-prefix-p "info://" token)
       (niwa-resource-capf--result start end (niwa-resource-info-completions token)))
      ((string-match
-       "\\`\\(skill\\|history\\|memory\\|mcp\\|artifact\\|niwa\\|workspace\\|sessions\\|tools\\)://\\(.*\\)\\'"
+       "\\`\\(skill\\|memory\\|mcp\\|artifact\\|niwa\\|workspace\\|sessions\\|tools\\)://\\(.*\\)\\'"
        token)
       (let* ((scheme (intern (match-string 1 token)))
              (tail (match-string 2 token))
@@ -417,7 +417,8 @@ HISTORY is a session transcript prefix when completing conversations."
                                           ("workspace://requests/" . " [private requests]")
                                           ("workspace://work/" . " [workspace working files]"))
                                         (when (niwa-session-workspace session)
-                                          '(("workspace://notes/" . " [marked-code notes]")
+                                          '(("workspace://history/" . " [saved workspace conversations]")
+                                            ("workspace://notes/" . " [marked-code notes]")
                                             ("workspace://outbox/" . " [outgoing items and receipts]")))
                                         (niwa-resource-capf--schedules token session)
                                         (mapcar (lambda (link) (cons link " [workspace]"))
@@ -454,9 +455,6 @@ HISTORY is a session transcript prefix when completing conversations."
                 ('tools (seq-filter (lambda (entry) (string-prefix-p token (car entry)))
                                     (plist-get metadata :tools)))
                 ('skill (niwa-resource-capf--skills tail metadata))
-                ('history
-                 (when (and (plist-get metadata :saved-history-p) (string-prefix-p tail "saved"))
-                   '(("history://saved" . " [history] saved workspace conversations"))))
                 ('memory (niwa-resource-capf--memory tail metadata))
                 ('mcp (niwa-resource-capf--mcp tail metadata))
                 ('artifact (niwa-resource-capf--shared tail metadata)))))

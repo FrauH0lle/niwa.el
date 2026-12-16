@@ -102,26 +102,12 @@
                                   (should-error (test-niwa-spool--tool other 'read address))))))
       (delete-directory root t))))
 
-(defun test-niwa-legacy--segments (session)
-  "List saved segment addresses for the sole fixture SESSION."
-  (sort (split-string (plist-get (test-niwa-spool--tool
-                                  session 'glob "history://saved" :pattern "**/*.org")
-                                 :result)
-                      "\n" t)
-        #'string<))
-
-(defun test-niwa-legacy--projection (address items)
-  "Return the legacy saved Read text for ADDRESS and ordered evidence ITEMS."
-  (concat "Source: " address "\nHistorical conversation; later corrections supersede earlier statements.\n\n"
-          (mapconcat (lambda (item)
-                       (format "--- evidence item; provenance: %s ---\n%s\n--- end evidence item ---"
-                               (car item) (cadr item)))
-                     items "\n\n")))
-
 (defun test-niwa-legacy--items (items)
-  "Return the exact projected ITEMS without the old locator header."
-  (substring (test-niwa-legacy--projection "" items)
-             (length (test-niwa-legacy--projection "" nil))))
+  "Return the exact projected evidence ITEMS."
+  (mapconcat (lambda (item)
+               (format "--- evidence item; provenance: %s ---\n%s\n--- end evidence item ---"
+                       (car item) (cadr item)))
+             items "\n\n"))
 
 (niwa-deftest niwa-history-search-read-evidence (:quiet t)
   ,test
@@ -364,25 +350,28 @@
             (niwa-session-artifacts-save session buffer)
             (set-buffer-modified-p nil))
           (kill-buffer buffer)
-          (pcase-let ((`(,before ,after) (test-niwa-legacy--segments session))
-                      (peer (niwa-session-create "peer" workspace)))
-            (should (string-suffix-p "/segment-0001.chat.org" before))
-            (should (string-suffix-p "/segment-0002.chat.org" after))
-            ;; Both saved segments retain the private call, unlike the peer projections below.
-            (let ((publication (niwa-session-publication-read (niwa-session-save-path session))))
-              (dolist (address (list before after))
-                (with-temp-buffer
-                  (niwa-history-search-restore-artifact publication (file-name-nondirectory address))
-                  (should (string-search "(:name \"Read\" :args (:file_path \"artifact://build\"))\n\nbuild failed\n"
-                                         (buffer-string))))))
-            (should (equal (test-niwa-legacy--read peer before)
-                           (test-niwa-legacy--projection
-                            before (cons (list 'agent-message mail) exchange))))
-            (should (equal (test-niwa-legacy--read peer after)
-                           (test-niwa-legacy--projection
-                            after (append exchange '((assistant "Failed."))))))
+          (let* ((peer (niwa-session-create "peer" workspace))
+                 (sid (niwa-session-session-id session))
+                 (directory (niwa-session-save-path session))
+                 (publication (niwa-session-publication-read directory))
+                 (address (string-trim (plist-get (test-niwa-spool--tool
+                                                   peer 'grep "workspace://history/" :pattern "Still pending") :result))))
+            (should (equal address (format "sessions://%s/history/root" sid)))
+            (pcase-dolist (`(,name ,items)
+                           `(("segment-0001.chat.org" ,(cons (list 'agent-message mail) exchange))
+                             ("segment-0002.chat.org" ,(append exchange '((assistant "Failed."))))))
+              (with-temp-buffer
+                (niwa-history-search-restore-artifact publication name)
+                (should (string-search "(:name \"Read\" :args (:file_path \"artifact://build\"))\n\nbuild failed\n"
+                                       (buffer-string))))
+              (let* ((artifact (cdr (assoc name (plist-get publication :artifacts))))
+                     (proof (list :session-id sid :sha256 (plist-get artifact :sha256)
+                                  :published (file-relative-name (plist-get artifact :published) directory))))
+                (should (equal (test-niwa-legacy--items items) (niwa-history-search-read-evidence peer sid proof)))))
+            (should (equal (test-niwa-legacy--read peer address)
+                           (test-niwa-legacy--items (append (list (list 'agent-message mail)) exchange '((assistant "Failed."))))))
             (niwa-coordination-register-task workspace (niwa-session-session-id peer) t)
-            (dolist (address (list before after))
+            (dolist (address (list address (file-name-directory address)))
               (let ((denied (test-niwa-spool--tool peer 'read address)))
                 (should (eq 'error (plist-get denied :status)))
                 (should (string-search "Saved conversation is unavailable" (plist-get denied :result)))
@@ -394,7 +383,7 @@
 (niwa-deftest niwa-resource-legacy-rewind (:quiet t)
   ,test
   (test)
-  :doc "rewriting the first turn reuses its segment citation"
+  :doc "rewriting the first turn invalidates the search citation even when the segment name is reused"
   (let* ((root (make-temp-file "niwa-reused-" t))
          (workspace (test-niwa-session-persistence--make-workspace root))
          (session (niwa-session-create "rewrite" workspace))
@@ -419,21 +408,24 @@
                           id)))
             (let* ((id (turn "Failed.\n"))
                    (sid (niwa-session-session-id session))
-                   (address (car (test-niwa-legacy--segments session)))
+                   (address (string-trim (plist-get (test-niwa-spool--tool
+                                                     session 'grep "workspace://history/" :pattern "Failed") :result)))
                    (original (test-niwa-legacy--read session address))
                    (target (cdar (niwa-session-rewind--prompt-candidates session))))
-              (should (equal original (test-niwa-legacy--projection
-                                       address '((user "Result?") (assistant "Failed.")))))
+              (should (equal address (format "sessions://%s/history/turns/%s" sid id)))
+              (should (equal original (test-niwa-legacy--items '((user "Result?") (assistant "Failed.")))))
               (should (equal id (plist-get target :exchange-id)))
-              (should (equal (niwa-history-search-read-evidence session sid id)
-                             (substring original (length (test-niwa-legacy--projection address nil)))))
+              (should (equal (niwa-history-search-read-evidence session sid id) original))
               (should (niwa-session-rewind-rewind buffer target 'before 'conversation (lambda (_) t)))
               (should (zerop (niwa-session-turn-count session)))
               (should-not (equal id (turn "Passed.\n")))
               (should-error (niwa-history-search-read-evidence session sid id))
-              (let ((replacement (test-niwa-legacy--read session address)))
-                (should (equal replacement (test-niwa-legacy--projection
-                                            address '((user "Result?") (assistant "Passed.")))))
+              (should (eq 'error (plist-get (test-niwa-spool--tool session 'read address) :status)))
+              (let* ((next (string-trim (plist-get (test-niwa-spool--tool
+                                                    session 'grep "workspace://history/" :pattern "Passed") :result)))
+                     (replacement (test-niwa-legacy--read session next)))
+                (should-not (equal address next))
+                (should (equal replacement (test-niwa-legacy--items '((user "Result?") (assistant "Passed.")))))
                 (should-not (equal original replacement))))))
       (test-niwa-session-persistence--release-and-kill buffer session)
       (delete-directory root t)

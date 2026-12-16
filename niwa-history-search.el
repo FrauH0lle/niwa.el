@@ -53,8 +53,6 @@
 (declare-function niwa-tool-fs-search--documents
                   "niwa-tool-fs-search" (callback args descriptor operation))
 (declare-function niwa-tool-fs-search--glob-names "niwa-tool-fs-search" (pattern rows))
-(declare-function niwa-tool-fs-search-glob
-                  "niwa-tool-fs-search" (callback args))
 (declare-function niwa-tool-fs-search-grep
                   "niwa-tool-fs-search" (callback args))
 (defvar niwa-tool-fs-search--resource-address)
@@ -65,24 +63,28 @@
   "Maximum retained projection payload bytes; not a process memory limit.")
 
 (defvar niwa-history-search--cache (make-hash-table :test #'equal)
-  "Disposable projections keyed by logical source path, as (SHA256 . TEXT).")
+  "Verified non-owner projections by logical path: (PROOF SIZE PARTS).")
 
 (defvar niwa-history-search--cache-bytes 0
   "Payload bytes retained in `niwa-history-search--cache'.")
 
-(defun niwa-history-search--remember (key digest text)
-  "Remember TEXT for KEY and DIGEST within the disposable payload bound."
+(defun niwa-history-search--forget (key)
+  "Discard the cached projection for KEY and its payload charge."
   (when-let* ((old (gethash key niwa-history-search--cache)))
-    (cl-decf niwa-history-search--cache-bytes (string-bytes (cdr old))))
-  (remhash key niwa-history-search--cache)
-  (when (> (+ niwa-history-search--cache-bytes (string-bytes text))
-           niwa-history-search--cache-limit)
-    (clrhash niwa-history-search--cache)
-    (setq niwa-history-search--cache-bytes 0))
-  (when (<= (string-bytes text) niwa-history-search--cache-limit)
-    (puthash key (cons digest text) niwa-history-search--cache)
-    (cl-incf niwa-history-search--cache-bytes (string-bytes text)))
-  text)
+    (cl-decf niwa-history-search--cache-bytes (cadr old))
+    (remhash key niwa-history-search--cache)))
+
+(defun niwa-history-search--remember (key proof parts)
+  "Remember public PARTS for KEY and PROOF within the payload bound."
+  (niwa-history-search--forget key)
+  (let ((size (cl-loop for part in parts sum
+                       (cl-loop for value in part when (stringp value) sum (string-bytes value)))))
+    (when (> (+ niwa-history-search--cache-bytes size) niwa-history-search--cache-limit)
+      (clrhash niwa-history-search--cache)
+      (setq niwa-history-search--cache-bytes 0))
+    (when (<= size niwa-history-search--cache-limit)
+      (puthash key (list proof size parts) niwa-history-search--cache)
+      (cl-incf niwa-history-search--cache-bytes size))))
 
 (defun niwa-history-search--observed-root (caller sid)
   "Return the committed publication and sidecar for CALLER's permitted SID."
@@ -148,7 +150,11 @@ Only compare recorded provenance; never open a path taken from PROOF."
 (defun niwa-history-search-restore-artifact (publication logical)
   "Restore verified LOGICAL from PUBLICATION into the empty current buffer."
   (insert (decode-coding-string
-           (niwa-session-artifacts--read-published-artifact publication logical) 'utf-8-unix))
+           (condition-case nil
+               (niwa-session-artifacts--read-published-artifact publication logical)
+             ;; Storage errors can name both the generation and the segment.
+             (error (error "Published conversation unavailable or failed verification")))
+           'utf-8-unix))
   (niwa--transcript-org-mode)
   (niwa-transcript-restore-properties))
 
@@ -263,28 +269,27 @@ never against the live buffer."
           (niwa-history-search--project-range
            (niwa-session-artifacts-segment-number name) data (point-min) (point-max) caller))))))
 
-(iter-defun niwa-history-search--prepare (workspace components args directory &optional allowed-ids)
-  "Yield preparation steps for WORKSPACE and selected COMPONENTS.
-ARGS carries ordinary search options. DIRECTORY receives disposable files.
-When ALLOWED-IDS is non-nil, consider only those session IDs.
-The final yielded value is (:ready SOURCES), using relative public names."
+(defun niwa-history-search--segments (publication data)
+  "Check that PUBLICATION contains all segments indexed by DATA."
+  (let ((segments (niwa-session-artifacts--cold-segments publication))
+        (last (plist-get data :current-segment)))
+    (unless (and segments (equal (length segments) last)
+                 (cl-loop for logical in segments for n from 1
+                          always (= n (niwa-session-artifacts-segment-number logical))))
+      (error "Incomplete saved conversation"))
+    segments))
+
+(iter-defun niwa-history-search--prepare (workspace allowed-ids caller directory)
+  "Yield saved WORKSPACE history for CALLER limited to ALLOWED-IDS if set.
+For Grep, project verified segments into DIRECTORY and yield their maps."
   (let* ((root (niwa-session-artifacts-sessions-dir workspace))
          (mode (niwa-session-authority-mode-for-workspace workspace))
-         (selected-session (cadr components))
-         (selected-source (caddr components))
-         (contents (or (eq (plist-get args :operation) 'grep)
-                       (and selected-source (eq (plist-get args :operation) 'read))))
-         (glob (and (eq (plist-get args :operation) 'grep) (plist-get args :glob)))
-         (skipped 0)
-         entries sources)
+         (skipped 0) entries rows sources maps)
     (iter-yield 'discovery)
-    (when (and allowed-ids selected-session (not (member selected-session allowed-ids)))
-      (error "Saved conversation is unavailable; Read history://saved to discover sources"))
     (when (file-directory-p root)
-      (setq entries
-            (cond (selected-session (list (file-name-concat root selected-session)))
-                  (allowed-ids (mapcar (lambda (id) (file-name-concat root id)) allowed-ids))
-                  (t (directory-files root t "\\`[^.]" t)))))
+      (setq entries (if allowed-ids
+                        (mapcar (lambda (id) (file-name-concat root id)) allowed-ids)
+                      (directory-files root t "\\`[^.]" t))))
     (while entries
       (let ((batch (seq-take entries 32)) entries-valid)
         (setq entries (nthcdr (length batch) entries))
@@ -306,75 +311,96 @@ The final yielded value is (:ready SOURCES), using relative public names."
                   (niwa-session-publication-read-batch entries-valid listings))
             (dolist (path entries-valid)
               (iter-yield 'discovery)
-              (let* ((entry
-                      (condition-case nil
-                          (niwa-session-persistence--discover-entry
-                           path mode (cdr (assoc path controls)) (cdr (assoc path listings))
-                           (cdr (assoc path observations)))
-                        (error nil)))
+              (let* ((sid (file-name-nondirectory path))
+                     (observation (cdr (assoc path observations)))
+                     (data (plist-get observation :sidecar-data))
+                     (entry (ignore-errors
+                              (niwa-session-persistence--discover-entry
+                               path mode (cdr (assoc path controls)) (cdr (assoc path listings)) observation)))
                      (publication (plist-get entry :publication)))
-                (when (or (null entry) (eq (plist-get entry :kind) 'incompatible))
-                  (cl-incf skipped))
-                (when (and entry (not (eq (plist-get entry :kind) 'incompatible)))
-                  (dolist (logical (niwa-session-artifacts--cold-segments publication))
-                    (let* ((name (concat (file-name-nondirectory path) "/" logical))
-                           (artifact (cdr (assoc logical (plist-get publication :artifacts)))))
-                      (when (or (null selected-source) (equal logical selected-source))
-                        (push (list :name name :key (file-name-concat path logical)
-                                    :path (plist-get artifact :published)
-                                    :digest (plist-get artifact :sha256)) sources)))))))))))
-    (setq sources (sort sources :key (lambda (source) (plist-get source :name))
-                        :lessp #'string-lessp))
-    (when (and selected-session (null sources) (not glob))
-      (error "Saved conversation is unavailable; Read history://saved to discover sources"))
-    (let ((remaining sources))
-      (while remaining
-        (let* ((batch (seq-take remaining 32))
-               (results
-                (when contents
-                  (iter-yield 'reads)
-                  (niwa-session-control-fs-run-program
-                   (mapcar (lambda (source)
-                             (list :op 'read :path (plist-get source :path)
-                                   :coding 'no-conversion)) batch)))))
-          (setq remaining (nthcdr (length batch) remaining))
-          (dolist (source batch)
-            (let* ((bytes (and contents (niwa-session-control-fs-program-value (pop results))))
-                   (digest (and bytes (secure-hash 'sha256 bytes)))
-                   (key (plist-get source :key))
-                   (cached (and contents (gethash key niwa-history-search--cache)))
-                   (name (plist-get source :name))
-                   (file (file-name-concat directory name))
-                   (text ""))
-              (when (and (plist-get source :digest) contents
-                         (not (equal digest (plist-get source :digest))))
-                (error "Published conversation failed verification: %s" name))
-              (when contents
-                (if (and cached (equal digest (car cached)))
-                    (setq text (cdr cached))
-                  (let ((projection-buffer (generate-new-buffer " *history-projection*")))
+                (if-let* ((publication) ((not (eq (plist-get entry :kind) 'incompatible)))
+                          ((equal sid (plist-get data :session-id))) ((not (equal sid "current")))
+                          (segments (ignore-errors (niwa-history-search--segments publication data))))
+                    (push (list (concat "sessions://" (niwa-resource-encode-component sid) "/history/")
+                                sid data publication segments) rows)
+                  (cl-incf skipped))))))))
+    (setq rows (sort rows :key #'cadr :lessp #'string-lessp))
+    (when directory
+      (make-directory (file-name-concat directory "history"))
+      (pcase-dolist (`(,_ ,sid ,data ,publication ,segments) rows)
+        (dolist (logical segments)
+          (push (list sid data publication logical (cdr (assoc logical (plist-get publication :artifacts))))
+                sources)))
+      (setq sources (nreverse sources))
+      (let (parts damaged-sid)
+        (while sources
+          (iter-yield 'reads)
+          (let* ((batch (seq-take sources 32))
+                 (results (niwa-session-control-fs-run-program
+                           (mapcar (lambda (item)
+                                     (list :op 'read :path (plist-get (nth 4 item) :published)
+                                           :coding 'no-conversion :optional t)) batch))))
+            (pcase-dolist (`(,sid ,data ,publication ,logical ,artifact) batch)
+              (pop sources)
+              (let* ((read-result (pop results))
+                     (bytes (pcase (plist-get read-result :status)
+                              ('ok (plist-get read-result :value))
+                              ((or 'absent 'failed) nil)
+                              (_ (error "Saved conversation batch unavailable"))))
+                     (digest (and bytes (secure-hash 'sha256 bytes)))
+                     (number (niwa-session-artifacts-segment-number logical))
+                     (key (file-name-concat root sid logical))
+                     (proof (cons (plist-get publication :head) digest))
+                     (cached (gethash key niwa-history-search--cache))
+                     (owner (equal sid (niwa-session-session-id caller))))
+                ;; Segments of one SID are contiguous, even across read batches.
+                (cond
+                 ((equal damaged-sid sid))
+                 ((not (and digest (equal digest (plist-get artifact :sha256))))
+                  (setq damaged-sid sid parts nil)
+                  (cl-incf skipped)
+                  (dolist (name (niwa-session-artifacts--cold-segments publication))
+                    (niwa-history-search--forget (file-name-concat root sid name))))
+                 ((and (not owner) (equal proof (car cached))) (push (nth 2 cached) parts))
+                 (t
+                  (iter-yield 'restoration)
+                  (let ((buffer (generate-new-buffer " *history-projection*")))
                     (unwind-protect
                         (progn
-                          (iter-yield 'restoration)
-                          (with-current-buffer projection-buffer
+                          (with-current-buffer buffer
                             (insert (decode-coding-string bytes 'utf-8-unix))
                             (niwa--transcript-org-mode)
                             (niwa-transcript-restore-properties))
                           (iter-yield 'projection)
-                          (with-current-buffer projection-buffer
-                            (setq text
-                                  (concat "Source: history://saved/"
-                                          (mapconcat #'niwa-resource-encode-component
-                                                     (split-string name "/") "/")
-                                          "\nHistorical conversation; later corrections supersede earlier statements.\n\n"
-                                          (niwa-agent-conversation-project-history (current-buffer))))))
-                      (kill-buffer projection-buffer)))
-                  (niwa-history-search--remember key digest text)))
-              (iter-yield 'temporary-preparation)
-              (make-directory (file-name-directory file) t)
-              (let ((coding-system-for-write 'utf-8-unix))
-                (write-region text nil file nil 'silent)))))))
-    (iter-yield (list :ready sources :skipped skipped))))
+                          (with-current-buffer buffer
+                            (push (niwa-history-search--turn-parts number data (and owner caller) t t) parts))
+                          (unless owner (niwa-history-search--remember key proof (car parts))))
+                      (kill-buffer buffer)))))
+                (when (and (not (equal damaged-sid sid)) (= number (plist-get data :current-segment)))
+                  (iter-yield 'temporary-preparation)
+                  (let* ((name (niwa-resource-encode-component sid))
+                         (result (niwa-history-search--root-document
+                                  (concat "sessions://" name "/history/root") (apply #'append (nreverse parts))))
+                         (coding-system-for-write 'utf-8-unix))
+                    (write-region (cdar (plist-get result :resource-search-documents)) nil
+                                  (file-name-concat directory "history" name) nil 'silent)
+                    (push (cons (concat "history/" name) (cdar (plist-get result :resource-search-maps))) maps)
+                    (setq parts nil)))))))
+        (when (and damaged-sid (null maps))
+          (error "Published conversation failed verification"))))
+    (iter-yield (list :ready (list :rows rows :maps (nreverse maps)) :skipped skipped))))
+
+(defun niwa-history-search--listing (rows)
+  "Render bounded saved titles from ROWS, never prompt previews."
+  (if rows
+      (mapconcat (lambda (row)
+                   (let ((data (nth 2 row)))
+                     (format "%s  saved %s  %s" (car row) (or (plist-get data :updated-at) "unknown")
+                             (truncate-string-to-width
+                              (replace-regexp-in-string "[[:cntrl:]]" " " (or (plist-get data :session-name) ""))
+                              120 nil nil "..."))))
+                 rows "\n")
+    "No saved workspace history"))
 
 (defun niwa-history-search-project-segment (number data &optional caller)
   "Project authorized segment NUMBER under verified sidecar DATA for CALLER.
@@ -396,7 +422,7 @@ standalone evidence between exchanges with no ID."
          (points (niwa-session-artifacts-fork-point-spans (current-buffer)))
          (inherited (and (> number 1) (ignore-errors (niwa-history-search-inherited-end))))
          (classified (and bodies (niwa-transcript-segments (point-min) (point-max))))
-         (owner (and (equal (niwa-session-session-id caller) (plist-get data :session-id)) caller))
+         (owner (and caller (equal (niwa-session-session-id caller) (plist-get data :session-id)) caller))
          (private (and owner (niwa-history-search--private-start data number)))
          (cursor (or inherited (point-min))) ranges rows)
     (dolist (entry (plist-get data :prompt-index))
@@ -454,7 +480,8 @@ the same ID in PUBLICATION's LOGICAL segment, never search by text."
           (dotimes (_ (1+ (cl-count ?\n text))) (push target links)))))
     (let* ((result (niwa-resource-conversation-document root (string-join (nreverse texts) "\n\n")))
            (document (cdar (plist-get result :resource-search-maps))))
-      (when links (plist-put document :turn-links (vconcat (nreverse links))))
+      ;; The first document selects link mode even when its transcript is empty.
+      (plist-put document :turn-links (vconcat (nreverse links)))
       result)))
 
 (defun niwa-history-search--turn-results (base parts operation)
@@ -487,16 +514,12 @@ the same ID in PUBLICATION's LOGICAL segment, never search by text."
 (iter-defun niwa-history-search--conversation (caller components root operation)
   "Yield CALLER's authorized conversation for COMPONENTS at ROOT for OPERATION."
   (pcase-let* ((`(,publication ,data) (niwa-history-search--observed-root caller (car components)))
-               (segments (niwa-session-artifacts--cold-segments publication))
+               (segments (niwa-history-search--segments publication data))
                (listing (and (eq operation 'read) (not (cddr components))))
                (turns (equal (caddr components) "turns"))
                (own (equal (niwa-session-session-id caller) (car components)))
                (last (plist-get data :current-segment))
                (parts nil))
-    (unless (and segments (equal (length segments) last)
-                 (cl-loop for logical in segments for n from 1
-                          always (= n (niwa-session-artifacts-segment-number logical))))
-      (error "Incomplete saved conversation"))
     (cond
      ((and turns (nth 3 components))
       (push (niwa-history-search--exchange publication data (nth 3 components) caller) parts))
@@ -570,10 +593,12 @@ handler result; owner teardown drops delivery and releases owned resources."
       (finish (result)
         (unless finished
           ;; An audience change or rewind can race the search helper.
-          (when (and caller head (not (eq (plist-get result :status) 'error))
+          (when (and caller (not (eq (plist-get result :status) 'error))
                      (not (condition-case nil
-                              (and (equal head (plist-get (car (niwa-history-search--observed-root
-                                                                caller (car components))) :head))
+                              (and (if root
+                                       (equal head (plist-get (car (niwa-history-search--observed-root
+                                                                    caller (car components))) :head))
+                                     (equal allowed-ids (niwa-coordination-external-task-ids caller)))
                                    (equal caller-id (niwa-session-session-id caller))
                                    (eq workspace (niwa-session-workspace (niwa-session-audit-target caller))))
                             (error nil))))
@@ -593,53 +618,35 @@ handler result; owner teardown drops delivery and releases owned resources."
           (cleanup)))
       (teardown () (cancel t))
       (conversation (value)
-        (setq head (plist-get value :head))
+        (setq head (plist-get value :head) skipped (plist-get value :skipped))
         (let ((text (plist-get value :ready)))
           (cond
            ((eq operation 'read)
+            (unless root (setq text (niwa-history-search--listing (plist-get text :rows))))
             (finish (list :result (if view text (niwa-tool-fs-read--virtual-text text args address)))))
            ((eq operation 'glob)
             (finish (list :result (concat (when-let* ((warning (plist-get text :warning))) (concat warning "\n"))
                                           (niwa-tool-fs-search--glob-names (plist-get args :pattern) (plist-get text :rows))))))
+           (directory
+            (let ((native (copy-sequence args))
+                  (default-directory (file-name-as-directory directory))
+                  (niwa--session nil)
+                  (niwa--current-request request)
+                  (niwa--agent-invocation invocation)
+                  (niwa-tool-fs-search--resource-dispatching t)
+                  (niwa-tool-fs-search--resource-address address)
+                  (niwa-tool-fs-search--teardown #'teardown))
+              (plist-put native :path nil)
+              (plist-put native :resource-address address)
+              (plist-put native :resource-search-maps (plist-get text :maps))
+              (plist-put native :resource-roots (list (list :path directory :address address)))
+              (setq helper (niwa-tool-fs-search-grep #'finish native))
+              (when (and finished helper) (funcall helper))))
            (t
             (setq helper (niwa-tool-fs-search--documents
                           #'finish args (if (stringp text) (niwa-resource-conversation-document root text) text)
                           #'niwa-tool-fs-search-grep))
             (when (and finished helper) (funcall helper))))))
-      (ready (sources skipped-count)
-        (setq skipped skipped-count)
-        (if (eq operation 'read)
-            (let ((text
-                   (if (caddr components)
-                       (with-temp-buffer
-                         (insert-file-contents (file-name-concat directory (plist-get (car sources) :name)))
-                         (buffer-string))
-                     (if sources
-                         (mapconcat
-                          (lambda (source)
-                            (concat "history://saved/"
-                                    (mapconcat #'niwa-resource-encode-component
-                                               (split-string (plist-get source :name) "/") "/")))
-                          sources "\n")
-                       "No saved workspace history"))))
-              (finish (list :result (niwa-tool-fs-read--virtual-text text args address))))
-          (let ((native (copy-sequence args))
-                (default-directory (file-name-as-directory directory))
-                (niwa--session nil)
-                (niwa--current-request request)
-                (niwa--agent-invocation invocation)
-                (niwa-tool-fs-search--resource-dispatching t)
-                (niwa-tool-fs-search--resource-address address)
-                (niwa-tool-fs-search--teardown #'teardown))
-            (plist-put native :path nil)
-            (plist-put native :resource-address address)
-            (plist-put native :resource-roots
-                       (list (list :path directory :address "history://saved")))
-            (setq helper
-                  (funcall (if (eq operation 'glob) #'niwa-tool-fs-search-glob
-                             #'niwa-tool-fs-search-grep)
-                           #'finish native))
-            (when (and finished helper) (funcall helper)))))
       (step ()
         (setq timer nil stepping t)
         (unwind-protect
@@ -654,10 +661,10 @@ handler result; owner teardown drops delivery and releases owned resources."
                 (condition-case err
                     (progn
                       (unless iterator
-                        (if caller
-                            (setq iterator (niwa-history-search--conversation caller components root operation))
-                          (setq directory (make-temp-file "niwa-history-search-" t)
-                                iterator (niwa-history-search--prepare workspace components args directory allowed-ids))))
+                        (when (and (not root) (eq operation 'grep))
+                          (setq directory (make-temp-file "niwa-history-search-" t)))
+                        (setq iterator (if root (niwa-history-search--conversation caller components root operation)
+                                         (niwa-history-search--prepare workspace allowed-ids caller directory))))
                       ;; Cheap yields can share a short event-loop turn.
                       ;; Expensive native operations still end that turn.
                       (let ((deadline (+ (float-time) 0.005)) ready-p)
@@ -667,8 +674,7 @@ handler result; owner teardown drops delivery and releases owned resources."
                             (when (and (not finished) (listp value)
                                        (plist-member value :ready))
                               (setq ready-p t)
-                              (if caller (conversation value)
-                                (ready (plist-get value :ready) (plist-get value :skipped))))))
+                              (conversation value))))
                         (unless (or finished ready-p)
                           (setq timer (run-at-time 0.001 nil resume-step)))))
                   (error

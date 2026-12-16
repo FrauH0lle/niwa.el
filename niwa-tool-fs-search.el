@@ -193,11 +193,12 @@ then searched as virtual documents whose results CALLBACK receives."
           "/" (file-name-nondirectory path)))
 
 (defun niwa-tool-fs-search--shared-output
-    (output maps mode numbered before after partial)
+    (output maps mode numbered before after partial &optional content-limit)
   "Map ripgrep OUTPUT with MAPS to actual Read locations.
 MODE and NUMBERED select ordinary Grep output.  BEFORE and AFTER count real
 Read context lines.  Files mode uses NUL-delimited paths and short-circuits
-matching.  Other modes use JSON; PARTIAL allows an incomplete final event."
+matching.  Other modes use JSON; PARTIAL allows an incomplete final event.
+CONTENT-LIMIT bounds formatting across documents, including context lines."
   (let ((hits (make-hash-table :test #'equal)) out)
     (if (equal mode "files_with_matches")
         (dolist (path (butlast (split-string output "\0")))
@@ -224,7 +225,8 @@ matching.  Other modes use JSON; PARTIAL allows an incomplete final event."
                      (last (niwa-tool-fs-search--shared-line spans (max start (1- end)))))
                 (cl-loop for line from first to last do (puthash line t selected))))
             (puthash name selected hits))))))
-    (dolist (entry maps)
+    (catch 'page-full
+     (dolist (entry maps)
       (when-let* ((selected (gethash (car entry) hits)))
         (let* ((document (cdr entry))
                (address (plist-get document :address))
@@ -247,13 +249,15 @@ matching.  Other modes use JSON; PARTIAL allows an incomplete final event."
                                    do (puthash n t visible))) selected)
                (dolist (line (sort (hash-table-keys visible) #'<))
                  (when (and previous (> line (1+ previous)) (> (+ before after) 0))
-                   (push "--" out))
+                   (push "--" out)
+                   (when (and content-limit (zerop (cl-decf content-limit))) (throw 'page-full nil)))
                  (let ((sep (if (gethash line selected) ":" "-"))
                        (turn (and turns (gethash line selected) (aref turns (1- line)))))
                    (push (concat (when (and turn (not (equal address turn))) (concat turn "  "))
                                  address sep (when numbered (format "%d%s" line sep))
                                  (aref lines (1- line))) out))
-                 (setq previous line))))))))
+                 (when (and content-limit (zerop (cl-decf content-limit))) (throw 'page-full nil))
+                 (setq previous line)))))))))
     (if out (concat (string-join (nreverse out) "\n") "\n") "")))
 
 (defun niwa-tool-fs-search--visible-path (path)
@@ -1134,7 +1138,8 @@ optional :path, :glob, :output_mode, :head_limit, :offset, :-i, :-n,
                              (or (plist-get child-result :output) "") maps output-mode line-numbers
                              (or ctx-before ctx-around 0) (or ctx-after ctx-around 0)
                              (memq (niwa-tool-fs-search--rg-outcome child-result)
-                                   '(timeout output-limit))))))
+                                   '(timeout output-limit))
+                             (and head-limit (+ offset head-limit 1))))))
                    (with-temp-buffer
                      (let* ((settlement
                              (niwa-tool-fs-search--settle-rg-result

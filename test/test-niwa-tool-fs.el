@@ -95,7 +95,7 @@
     (niwa-tool-fs--register)
     (dolist (name '("Glob" "Grep"))
       (let ((prompt (niwa-tool-prompt (niwa-tool-get name))))
-        (should (string-search "`history://saved`" prompt))
+        (should (string-search "`workspace://history/`" prompt))
         (should (string-search "selected `skill://` package" prompt))
         (should (string-search "`mcp://` or a selected MCP server" prompt))
         (if (equal name "Glob")

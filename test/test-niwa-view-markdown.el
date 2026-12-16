@@ -358,7 +358,7 @@
         (with-temp-buffer
           (insert "See `sessions://current/work/notes.md`, sessions://here/history/root/review and artifact://ab12/view.png.\n"
                   "Old agent://root/review#/result and history://root/review\n"
-                  "Not history://savedElsewhere. Keep history://saved and history://saved/here.\n"
+                  "Not history://savedElsewhere. Retired history://saved and history://saved/here. Use workspace://history/.\n"
                   "```\nsessions://current/work/code.md\n```\n")
           (setq-local niwa--data-buffer (current-buffer))
           (niwa-view--decorate-markdown-in-range (point-min) (point-max))
@@ -376,7 +376,10 @@
                 (should-not (button-at (match-beginning 0))))
               (dolist (saved '("history://saved" "history://saved/here"))
                 (search-forward saved)
-                (should (equal saved (button-label (button-at (match-beginning 0))))))
+                (should-not (button-at (match-beginning 0))))
+              (search-forward "workspace://history/")
+              (button-activate (button-at (match-beginning 0)))
+              (should (equal "workspace://history/" agent))
               (dolist (address '("sessions://current/work/notes.md" "sessions://here/history/root/review"))
                 (goto-char (point-min))
                 (search-forward address)

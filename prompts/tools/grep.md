@@ -4,8 +4,8 @@ Use Glob for filenames and Read for a known contiguous range.
 
 - Searches from the session working directory unless `path` selects another
   file or directory. Supported resources: `workspace://work/`, `sessions://current/work/`, `sessions://current/plans/`, `sessions://current/executions/output/`, a selected `skill://` package,
-  curated `memory://` or its descendants, separate `memory://journal/` evidence, `history://saved`
-  or its descendants, `sessions://SID/history/` (root across archives),
+  curated `memory://` or its descendants, separate `memory://journal/` evidence, `workspace://history/`
+  (saved root conversations only), `sessions://SID/history/` (root across archives),
   `sessions://current/history/root` or an explicit retained-agent path below it,
   `artifact://` text views, `workspace://notes/` or a returned note address,
   and `niwa://docs/` or its descendants.

@@ -13,9 +13,9 @@
 (require 'niwa-tool-fs-read)
 (require 'niwa-history-search)
 
-(defun test-niwa-history-search--source (workspace name text)
-  "Save a native conversation with TEXT under NAME in WORKSPACE."
-  (let ((session (niwa-session-create name workspace))
+(defun test-niwa-history-search--source (workspace name text &optional id)
+  "Save a native conversation with TEXT under NAME in WORKSPACE, optionally with ID."
+  (let ((session (niwa-session-create name workspace nil id))
         (buffer (generate-new-buffer " *history-source*")))
     (with-current-buffer buffer
       (niwa--transcript-org-mode)
@@ -29,7 +29,7 @@
 (defun test-niwa-history-search--query (workspace operation args)
   "Await one native resource OPERATION with ARGS in WORKSPACE."
   (let* ((address (plist-get args (if (eq operation 'read) :file_path :path)))
-         (attempt (niwa-resource-prepare operation address (list :workspace workspace)))
+         (attempt (niwa-resource-prepare operation address (list :session (niwa-session--create :workspace workspace :session-id "reader"))))
          (niwa-resource-current-attempts (list (cons address attempt)))
          done result cancel)
     (unwind-protect
