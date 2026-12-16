@@ -362,13 +362,12 @@ HISTORY is a session transcript prefix when completing conversations."
                entries))))))))
 
 (defun niwa-resource-capf--shared (tail metadata)
-  "Return `shared://' item candidates matching TAIL from METADATA."
+  "Return `artifact://' item candidates matching TAIL from METADATA."
   (unless (string-search "/" tail)
-    (cl-loop for item in (cons (list :id "library" :title "Element libraries")
-                               (plist-get metadata :shared-items))
+    (cl-loop for item in (plist-get metadata :shared-items)
              for id = (plist-get item :id)
              when (string-prefix-p tail id)
-             collect (cons (concat "shared://" id)
+             collect (cons (concat "artifact://" id)
                            (format " [%s]" (plist-get item :title))))))
 
 (defun niwa-resource-capf ()
@@ -391,7 +390,7 @@ HISTORY is a session transcript prefix when completing conversations."
      ((string-prefix-p "info://" token)
       (niwa-resource-capf--result start end (niwa-resource-info-completions token)))
      ((string-match
-       "\\`\\(skill\\|history\\|memory\\|mcp\\|shared\\|niwa\\|workspace\\|sessions\\|tools\\)://\\(.*\\)\\'"
+       "\\`\\(skill\\|history\\|memory\\|mcp\\|artifact\\|niwa\\|workspace\\|sessions\\|tools\\)://\\(.*\\)\\'"
        token)
       (let* ((scheme (intern (match-string 1 token)))
              (tail (match-string 2 token))
@@ -460,7 +459,7 @@ HISTORY is a session transcript prefix when completing conversations."
                    '(("history://saved" . " [history] saved workspace conversations"))))
                 ('memory (niwa-resource-capf--memory tail metadata))
                 ('mcp (niwa-resource-capf--mcp tail metadata))
-                ('shared (niwa-resource-capf--shared tail metadata)))))
+                ('artifact (niwa-resource-capf--shared tail metadata)))))
         (niwa-resource-capf--result start end entries)))))
 
 (provide 'niwa-resource-capf)

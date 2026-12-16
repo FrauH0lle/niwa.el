@@ -73,7 +73,7 @@ board was not a pain point; only the data layer and its drawing changed.
   network access; it fetches only that catalog's library files. Items stay
   opaque JSON in Emacs; inserting one validates it like any other edit.
 - **The model inserts library items by reference.** Reading
-  `shared://library` lists items as `LIBRARY/ITEM-ID`, its `sheet.png` shows
+  `artifact://ID/library/` lists items as `LIBRARY/ITEM-ID`, its `sheet.png` shows
   them numbered, and `SharedEdit` `insert`
   places one with fresh identities in the helper. Copying an item's elements
   into a patch would make the model handle ids, groups and bindings that the

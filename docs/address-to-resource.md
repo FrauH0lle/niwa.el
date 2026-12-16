@@ -53,7 +53,8 @@ resource URI.
 | Workspace journal | `memory://journal/`, `memory://journal/FILE` | yes | yes | yes | no |
 | Workspace notes | `workspace://notes/`, `workspace://notes/UUID` | yes | IDs | yes | no |
 | MCP resource | `mcp://`, `mcp://ENCODED-SERVER`, `mcp://ENCODED-SERVER/ENCODED-URI` | yes | names | catalog | no |
-| Shared item | `shared://`, `shared://ID[/PART]`, `shared://library[/NAME][/sheet.png]` | yes | no | text views | attached remote HTML files only |
+| Workspace artifacts | `artifact://`, `artifact://ID[/PART]` | yes | IDs | text views | no |
+| Authored files | `artifact://ID/files[/PATH]` | yes | yes | text | eligible files |
 | Niwa catalogs | `niwa://` | yes | no | no | no |
 | Callable tools | `tools://`, `tools://ENCODED-NAME` | yes | names at root | summaries at root | no |
 | Packaged documentation | `niwa://docs/`, `niwa://docs/RELATIVE-PATH` | yes | yes | yes | no |
@@ -184,8 +185,7 @@ current resource metadata has a usable surface:
   a first permitted file write can create a missing directory. The roster
   mentions dated evidence only for authorized callers with published entries;
 - `mcp://` requires at least one configured MCP server; and
-- `shared://` requires at least one shared whiteboard or document in the
-  workspace.
+- `artifact://` requires a workspace artifact, including a remote attachment.
 
 With no valid request session, the roster still contains `niwa://` and `info://` but no
 session-owned families. The roster reports request-time availability metadata; it does not itself
@@ -700,21 +700,19 @@ Read and Glob discover individual UUID addresses. Reading never sends a note,
 starts a conversation or imports conversation history. ApplyPatch is unsupported
 for all sessions; note mutation belongs to dedicated note actions.
 
-### `shared://`
+### `artifact://`
 
-Shared items are the session's collaborative whiteboards and documents. Bare
-`shared://` lists them with `shared://library`. An item address is
-session-relative: `shared://ID` reads its overview of hashed element or block
-lines, and its parts are `view.png`, `discussions`, `history`,
-`elements/ELEMENT` and `images/KEY`. `shared://library` lists element library
-items, `shared://library/NAME` one library, and `sheet.png` beneath either
-renders their numbered sheet; `shared://library/LIBRARY/ITEM-ID/view.png`
-renders one item. A remote whiteboard's `shared://ID/library` has the same
-shapes for the libraries of its origin, which `SharedEdit insert` uses for it;
-it resolves only for an attached remote artifact. Item, element and image
-identities match
-`[a-zA-Z0-9_-]{1,80}`; any other shape is refused before execution, and an
-item missing from the session is unavailable.
+Read `artifact://` for workspace HTML, whiteboards and documents. The catalog
+shows local IDs and remote aliases, sharing and session attachment, and which
+items support collaborative editing. Sharing changes access, not identity.
+Catalog status comes from local metadata; it never probes a link or grants
+access. Glob matches IDs. Grep searches the items' text views and authored files.
+
+Read `artifact://ID` for HTML metadata and a files link, or a whiteboard or
+document overview with hashed lines. Structured parts include `view.png`,
+`discussions`, `history`, `elements/ELEMENT` and `images/KEY`. A board's
+`artifact://ID/library/` selects libraries at its origin, not a global ID.
+See [shared editing](shared-editing.md) for view formats and actions.
 
 Preparation and availability checks are synchronous. The content is
 computed by the session's editing host, which answers asynchronously: the
@@ -727,21 +725,19 @@ messages and contribution lines use self-described ordered JSON string chunks
 that reconstruct losslessly without changing hashes or stored content.
 Images are written to a
 private temporary copy and delivered through ordinary Read media handling.
-Grep accepts text views only. Writes go through `SharedEdit`, never through a
-resource address. [Shared editing](shared-editing.md) owns the view formats.
+Grep accepts text views only. Structured changes go through `SharedEdit`.
 
-A remote HTML artifact's files are the one exception. `shared://ID/files` lists
-them and `shared://ID/files/PATH` reads one, PATH being relative to the
-artifact's directory without `.` or `..` components; both resolve only for an
-attached remote artifact, so a local HTML artifact keeps its filesystem path.
-ApplyPatch accepts `shared://ID/files/PATH` as a writable operand with no local
-backing path. Read-only Plan denies it, and the origin checks write access.
-Its freshness check is that the artifact stays attached. The
-patch reads and writes the files through the artifact backend; the
-[ApplyPatch manual](tools/applypatch.md#remote-artifact-files) gives its
-behavior. Grep on `shared://ID/files` or `shared://ID/files/PATH` searches the
-text files at or beneath it, read from the origin one at a time, with matches
-at the lines Read shows.
+Read `artifact://ID/files` for authored HTML files and `artifact://ID/files/PATH`
+for one file. Glob matches relative names; Grep returns Read line numbers.
+Only exact eligible files can be patched. The ordinary local patch transaction
+resolves them inside the artifact directory. A remote patch stays at its
+[origin](tools/applypatch.md#remote-artifact-files). Plan permits neither.
+
+A previous `artifact://` in transcript text does not identify a deliverable.
+The standalone v0.9 to v0.10 migration binds proven output to session evidence.
+It refuses actionable legacy remote cards before publication: an alias and a
+size cannot prove which attachment received an edit. Prose and recorded calls
+stay unchanged.
 
 ### `mcp://`
 

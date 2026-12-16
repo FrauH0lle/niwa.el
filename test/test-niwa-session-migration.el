@@ -500,6 +500,53 @@ independent of the converter: plain text substitution, no shared helpers."
               (should (equal receipt (plist-get saved :latest-late-delivery)))
               (should-not (plist-get saved :messages)))))))))
 
+(niwa-deftest niwa-migrate-session-legacy-card (:quiet t)
+  (niwa-migration-test--with-source "v0.6.0"
+    (let* ((sessions (file-name-concat root ".niwa/sessions"))
+           (peer (file-name-concat sessions "a-safe"))
+           (blocked (file-name-concat sessions "z-blocked"))
+           (path "shared://landing/files/site.css")
+           (manifest (file-name-concat source head))
+           (data (niwa-migrate-session--read manifest))
+           (entry (assoc "segment-0001.chat.org" (plist-get data :artifacts)))
+           (chat (file-name-concat source (plist-get (cdr entry) :published))))
+      (make-directory sessions t)
+      (delete-file (file-name-concat source "session.meta.eld"))
+      (copy-directory source peer nil t t)
+      (niwa-migration-test--respell-legacy peer)
+      (with-temp-file chat
+        (org-mode)
+        (insert ":PROPERTIES:\n:GPTEL_BOUNDS: nil\n:END:\n\n#+begin_tool (ApplyPatch)\n"
+                (propertize (concat "(:name \"ApplyPatch\" :args nil)\n\nApplied."
+                                    (niwa-tool-render-data-format
+                                     `(:kind patch :applied 1 :files ((:kind update :path ,path :size 20))) "call"))
+                            'gptel '(tool . "call")) "\n#+end_tool\n")
+        (niwa-session-artifacts-stabilize-gptel-bounds))
+      (setf (plist-get (cdr entry) :sha256) (niwa-migrate-session--hash chat))
+      (niwa-migrate-session--write manifest data)
+      (copy-directory source blocked nil t t)
+      (niwa-migration-test--respell-legacy blocked)
+      (should-not (directory-files-recursively blocked "\\.chat\\.org\\'"))
+      ;; The same tool can also survive only in a never-published fixed segment.
+      (rename-file chat (file-name-concat source (car entry)))
+      (delete-directory (file-name-concat source ".publications") t)
+      (niwa-migrate-session--write lease-file (plist-put (niwa-migrate-session--read lease-file) :publication-head nil))
+      (niwa-migration-test--respell-legacy source)
+      (dolist (target (list root source))
+        (with-temp-buffer
+          (let* ((dirs (list peer blocked source))
+                 (before (mapcar #'niwa-migrate-session--snapshot dirs))
+                 (script (file-name-concat (file-name-directory (locate-library "niwa")) "scripts/migrate-sessions.el"))
+                 (status (call-process (expand-file-name invocation-name invocation-directory) nil t nil
+                                       "--batch" "-Q" "--eval" (prin1-to-string `(setq load-path ',load-path debug-on-error nil))
+                                       "-l" script "-f" "niwa-migrate-session-main" "--" target)))
+            (ert-info ((buffer-string))
+              (should-not (zerop status))
+              (should (string-search "artifact card" (buffer-string)))
+              (should-not (string-search "MIGRATED" (buffer-string)))
+              (should (equal before (mapcar #'niwa-migrate-session--snapshot dirs)))))))
+      (should (eq 'migrated (plist-get (cdar (niwa-migrate-sessions peer)) :status))))))
+
 (niwa-deftest niwa-migrate-session-v0.6.0 (:quiet t)
   ,test
   (test)

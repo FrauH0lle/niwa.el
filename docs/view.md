@@ -2497,9 +2497,10 @@ Markdown rendering adds small view-only affordances:
   and a bare path is considered for inline image display only when it has an
   image extension.
 - resource addresses, bare, in inline code, or as a Markdown link target, are
-  buttons. A click resolves them; a redraw never does. `shared://ID[/PART]`
-  opens the whiteboard or document in the local viewer, like `o` in the
-  artifacts cockpit; `sessions://SID/agents/root/PATH` previews the owner's
+  buttons. A click resolves them; a redraw never does. The exception is
+  `artifact://` in prose or Markdown: old output used the same spelling.
+  Generated catalog links open the item in the viewer or show the selected
+  file list or file in a read-only buffer. `sessions://SID/agents/root/PATH` previews the owner's
   result or status.
   `sessions://SID/history/root[/PATH]` opens a read-only projection at the
   cited line, leaving historical prose inert.

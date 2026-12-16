@@ -95,8 +95,8 @@ user notes and Buddy remarks alone.
 
 ## Shared editing
 
-Session-owned collaborative whiteboards and documents are read with Read and
-Grep at `shared://` addresses: one hashed line per element or block, full
+Workspace-owned collaborative whiteboards and documents are read with Read and
+Grep at `artifact://` addresses: one hashed line per element or block, full
 elements, board renderings, discussions, history and the host's element
 libraries. Oversized overview entries point to their full element instead of
 truncating its text. Full elements, long discussions and contribution lists

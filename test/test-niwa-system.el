@@ -9,6 +9,7 @@
 
 (require 'cl-lib)
 (require 'gptel-request)
+(require 'niwa-artifact-backend)
 (require 'niwa-claude-code-backend)
 (require 'niwa-execution-target)
 (require 'niwa-goal)
@@ -354,13 +355,13 @@
           (should (string-match-p "niwa://" roster))
           (should (string-search "history://saved" roster))
           (dolist (scheme '("skill://" "agent://" "sessions://current/history/"
-                            "mcp://" "shared://"))
+                            "mcp://" "artifact://"))
             (should-not (string-match-p (regexp-quote scheme) roster)))))
       ;; Shared items appear with the project's first whiteboard or document.
       (cl-letf (((symbol-function 'mcp-hub-get-servers) (lambda () nil))
-                ((symbol-function 'niwa-shared-editing-list)
-                 (lambda (_) (list (list :id "board" :kind "whiteboard" :title "Plan")))))
-        (should (string-search "`shared://` - shared whiteboards and documents"
+                ((symbol-function 'niwa-artifact-backend-catalog)
+                 (lambda (_ _detail) (list (list :id "board" :kind 'whiteboard :title "Plan")))))
+        (should (string-search "`artifact://` - workspace HTML, whiteboards and documents"
                                (niwa-system--resource-roster context))))))
 
   :doc "advertises root history without retained agents or reading content"

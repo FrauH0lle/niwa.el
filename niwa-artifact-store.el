@@ -996,6 +996,16 @@ directory.  Symbolic links, and what lies behind them, are left out."
                                  :bytes (file-attribute-size (file-attributes path))))
           (lambda (a b) (string< (plist-get a :file) (plist-get b :file))))))
 
+(defun niwa-artifact-store-file-fields (file bytes)
+  "Return the reply fields of FILE holding the unibyte string BYTES.
+They name the file and give its SHA-256 `:hash' and size `:bytes', and
+its content as `:text' when BYTES are UTF-8 text, else as base64 `:data'."
+  (let ((text (decode-coding-string bytes 'utf-8-unix)))
+    (append (list :file file :hash (secure-hash 'sha256 bytes) :bytes (length bytes))
+            (if (string-match-p (rx (any 0 (#x3fff80 . #x3fffff))) text)
+                (list :data (base64-encode-string bytes t))
+              (list :text text)))))
+
 (defun niwa-artifact-store-read-file (workspace id file)
   "Return the bytes of FILE of WORKSPACE's artifact ID, or nil when absent.
 Signal when FILE is refused, as `niwa-artifact-store-file-path'

@@ -7,7 +7,7 @@ Use Glob for filenames and Read for a known contiguous range.
   curated `memory://` or its descendants, separate `memory://journal/` evidence, `history://saved`
   or its descendants, `sessions://SID/history/` (root across archives),
   `sessions://current/history/root` or an explicit retained-agent path below it,
-  `shared://` text views, `workspace://notes/` or a returned note address,
+  `artifact://` text views, `workspace://notes/` or a returned note address,
   and `niwa://docs/` or its descendants.
   Search callable summaries at `tools://`.
   Search preset summaries at `niwa://presets/` or model summaries at

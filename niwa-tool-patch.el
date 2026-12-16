@@ -7,7 +7,7 @@
 ;; happen before any write; selected changes are then committed as one
 ;; rollback-backed transaction.
 ;;
-;; A remote HTML artifact's files are patched at shared://ALIAS/files/PATH.
+;; A remote HTML artifact's files are patched at artifact://ALIAS/files/PATH.
 ;; They are content at the artifact's origin, not local files: the handler
 ;; fetches each one with its hash before planning, hunks apply to that
 ;; content, and the commit sends every result back in one request that the
@@ -34,6 +34,10 @@
 ;; `diff'
 (declare-function diff-no-select "diff"
                   (old new &optional switches no-async buf))
+
+;; `niwa-remote-artifact'
+(declare-function niwa-remote-artifact-binding "niwa-remote-artifact" (workspace alias))
+(autoload 'niwa-remote-artifact-binding "niwa-remote-artifact")
 
 ;; `niwa-artifact-backend'
 (declare-function niwa-artifact-backend-call "niwa-artifact-backend"
@@ -80,7 +84,7 @@
 
 (defvar niwa-tool-patch--remote nil
   "The remote files of the proposal being planned, or nil.
-A plist: `:files' is a hash table from shared://ALIAS/files/PATH address
+A plist: `:files' is a hash table from artifact://ALIAS/files/PATH address
 to (:text TEXT :hash HASH), or (:binary t :data BASE64 :hash HASH) for
 content that is not text; an address without an entry was not fetched,
 as it is created.  `:workspace', `:actor' and `:authorize' are the
@@ -110,7 +114,7 @@ workspace, attribution and authority the files are written with.")
 
 (defun niwa-tool-patch-remote-p (path)
   "Return (ALIAS . FILE) when PATH is a remote artifact's file address."
-  (and (stringp path) (string-prefix-p "shared://" path)
+  (and (stringp path) (string-prefix-p "artifact://" path)
        (niwa-resource-remote-file path)))
 
 (defun niwa-tool-patch--physical-move-path (operation)
@@ -160,7 +164,7 @@ filesystem targets are kept in private fields consumed by the existing patch
 transaction, so review and result data continue to use authored addresses.
 Preparation leaves local sessions untouched until permission and plan checks
 have completed."
-  (let (operands (session (bound-and-true-p niwa--session)) (session-only-p t))
+  (let (operands remote local (session (bound-and-true-p niwa--session)) (session-only-p t))
     (dolist (operation (plist-get proposal :operations))
       (dolist (address (delq nil (list (plist-get operation :rel-path)
                                        (plist-get operation :move-rel-path))))
@@ -172,21 +176,14 @@ have completed."
                                        :resource-attempt-move-path
                                        :resource-move-path-p)))
         (let ((address (plist-get operation (nth 0 entry))))
-          (when (niwa-tool-patch-resource-address-p address)
+          (cond
+           ((niwa-tool-patch-resource-address-p address)
             (push (list operation address (nth 1 entry) (nth 2 entry)
                         (nth 3 entry))
-                  operands)))))
+                  operands))
+           (address (setq local t))))))
     (unless (and operands session-only-p)
       (setq session-only-p nil))
-    (let ((remote (cl-loop for operation in (plist-get proposal :operations)
-                           append (mapcar #'niwa-tool-patch-remote-p
-                                          (delq nil (list (plist-get operation :rel-path)
-                                                          (plist-get operation :move-rel-path)))))))
-      (when (and (memq nil remote) (delq nil remote))
-        (error "A patch of a remote artifact's files cannot change other files; split it into separate patches"))
-      ;; Its origin writes them at once, so all of them land or none.
-      (when (cdr (delete-dups (mapcar #'car (remq nil remote))))
-        (error "A patch changes the files of one remote artifact; split it into one patch per artifact")))
     (dolist (entry operands)
       (pcase-let ((`(,operation ,address ,physical-key ,attempt-key ,resource-key)
                    entry))
@@ -196,7 +193,13 @@ have completed."
                  (list :session session
                        :workspace (and session
                                        (niwa-session-workspace session)))))
-               (remote-p (niwa-tool-patch-remote-p address)))
+               (permission (niwa-resource-attempt-write-path attempt))
+               (remote-p (and (not permission) (niwa-tool-patch-remote-p address))))
+          (if remote-p (cl-pushnew (car remote-p) remote :test #'equal) (setq local t))
+          (when remote-p
+            (plist-put proposal :binding
+                       (and session (niwa-remote-artifact-binding
+                                     (niwa-session-workspace session) (car remote-p)))))
           ;; A remote file has no backing path to resolve: its address is
           ;; what planning and the commit work with, also in place of the
           ;; operand's path the pipeline canonicalized as a local one.
@@ -210,8 +213,11 @@ have completed."
           (plist-put operation
                      (if (eq physical-key :physical-path)
                          :permission-path :permission-move-path)
-                     (unless remote-p
-                       (niwa-resource-attempt-write-path attempt))))))
+                     permission))))
+    (when (and remote local)
+      (error "A patch of a remote artifact's files cannot change other files; split it into separate patches"))
+    (when (cdr remote)
+      (error "A patch changes the files of one remote artifact; split it into one patch per artifact"))
     (plist-put proposal :session-only-p session-only-p)))
 
 (defun niwa-tool-patch--materialize-resources (proposal)
@@ -533,8 +539,10 @@ condition of the first file that could not be read."
           (finish nil)
         (dolist (address addresses)
           (pcase-let ((`(,alias . ,file) (niwa-tool-patch-remote-p address)))
-            (if (not (niwa-artifact-backend-registered-p workspace alias))
-                (finish (list 'error (format "Remote artifact not attached: %s; Read shared:// to list this project's artifacts"
+            (if (not (and (plist-get proposal :binding)
+                          (equal (plist-get proposal :binding)
+                                 (niwa-remote-artifact-binding workspace alias))))
+                (finish (list 'error (format "Remote artifact not attached: %s; Read artifact:// to list this project's artifacts"
                                              address)))
               (niwa-artifact-backend-call
                workspace (list :action "file" :id alias :file file)
@@ -588,6 +596,11 @@ origin checks every hash before it changes any file, so the patch lands
 whole or not at all.  On a refusal FAIL receives an error condition,
 `niwa-tool-patch-remote-stale' for a file changed since it was read."
   (let ((origin (plist-get (car changes) :origin)))
+    (unless (and (plist-get origin :binding)
+                 (equal (plist-get origin :binding)
+                        (niwa-remote-artifact-binding (plist-get origin :workspace)
+                                                      (car (plist-get (car changes) :remote)))))
+      (error "Remote artifact detached or replaced"))
     (niwa-artifact-backend-call
      (plist-get origin :workspace)
      (append (niwa-tool-patch--remote-request changes)
@@ -1485,7 +1498,8 @@ here without asking it.  DATA for a local file is returned unchanged."
                                     (equal path (plist-get change :path))))
                              changes)))
     (if change
-        (append data (list :size (string-bytes (encode-coding-string
+        (append data (list :binding (plist-get (plist-get change :origin) :binding)
+                           :size (string-bytes (encode-coding-string
                                                 (plist-get change :content) 'utf-8-unix))))
       data)))
 
@@ -1750,10 +1764,11 @@ matches fails as it does for a local file."
                                              (niwa-tool-patch--physical-move-path op))))
                   (niwa-note-draft-assert-path draft (file-truename path)))))
             (if (niwa-tool-patch-remote-p
-                 (plist-get (car (plist-get proposal :operations)) :rel-path))
+                 (niwa-tool-patch-physical-path (car (plist-get proposal :operations))))
                 (progn
                   (plist-put proposal :remote-artifact
                              (list :workspace (niwa-tool-patch--workspace)
+                                   :binding (plist-get proposal :binding)
                                    :actor (niwa-tool-editing-actor)
                                    :authorize niwa-pipeline--handler-active-p))
                   (fetch (lambda () (proceed 1))))

@@ -105,7 +105,7 @@
               (should (string-search "Live history and agent results do not support Glob" prompt)))
           (should (string-search "search catalog rows, not bodies" prompt))
           (should (string-search "`sessions://current/history/root`" prompt))
-          (should (string-search "`shared://`" prompt))
+          (should (string-search "`artifact://`" prompt))
           (should (string-search "`sessions://SID/history/`" prompt))
           (should-not (string-search "Live history, agent, and MCP addresses do not support Grep" prompt)))))))
 

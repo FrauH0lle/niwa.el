@@ -36,7 +36,7 @@ test('long document blocks and board text remain lossless within Read line limit
       title: 'Long content', content, actor: 'Guest', opId: 'create'});
     const overview = (await view(state, 'overview')).text;
     assert.ok(overview.split('\n').every(line => line.length <= 2000), `${kind} overview fits Read`);
-    assert.match(overview, /Read shared:\/\/long-item\/elements\/long/);
+    assert.match(overview, /Read artifact:\/\/long-item\/elements\/long/);
     const full = (await view(state, 'element', {element: 'long'})).text;
     assert.ok(full.split('\n').every(line => line.length <= 2000), `${kind} full element fits Read`);
     assert.match(full, /TAIL-SENTINEL/);
@@ -54,15 +54,15 @@ test('search views preserve full strings across display chunk boundaries', async
     const documents = (await view(state, part, {element: 'long', search: true})).documents;
     assert.ok(documents.some(doc => doc.text.includes(needle)), `${part} search retains the whole literal`);
     const doc = documents.find(doc => doc.text.includes(needle));
-    assert.equal(doc.address, 'shared://search-item/elements/long');
+    assert.equal(doc.address, 'artifact://search-item/elements/long');
     const start = Buffer.byteLength(doc.text.slice(0, doc.text.indexOf(needle)));
     const spans = doc.spans.filter(([a,b]) => a < start + needle.length && b > start);
     assert.equal(new Set(spans.map(span => span[2])).size, 2, 'cross-chunk match names both real Read lines');
   }
   const discussions = [{id: 'general', target: {kind: 'whole'}, messages: [{actor: 'Alice', text: long}]}];
-  assert.ok(searchDocument('shared://search-item/discussions', discussionsView(discussions)).text.includes(needle));
+  assert.ok(searchDocument('artifact://search-item/discussions', discussionsView(discussions)).text.includes(needle));
   const history = {revision: 1, transactions: [{id: 'tx', revision: 1, actor: long, time: 1, changes: []}]};
-  assert.ok(searchDocument('shared://search-item/history', historyView(history)).text.includes(needle));
+  assert.ok(searchDocument('artifact://search-item/history', historyView(history)).text.includes(needle));
 });
 
 test('search spans name Read lines after long element, discussion and history values', async () => {
@@ -77,7 +77,7 @@ test('search spans name Read lines after long element, discussion and history va
     {id: 'long', revision: 2, actor: long, time: 2, changes: []},
     {id: 'LATER-NEEDLE', revision: 1, actor: 'Guest', time: 1, changes: []}]});
   for (const text of [element, discussions, history]) {
-    const doc = searchDocument('shared://mapped', text);
+    const doc = searchDocument('artifact://mapped', text);
     for (const needle of ['FIRST-NEEDLE', ...(text === element ? [] : ['LATER-NEEDLE'])]) {
       const start = Buffer.byteLength(doc.text.slice(0, doc.text.indexOf(needle)));
       const span = doc.spans.find(([a,b]) => a <= start && b > start);
@@ -119,18 +119,18 @@ test('a board reads as hashed lines; a long stroke pages at its own address', as
   const { text } = await view(state, 'overview');
   const lines = text.trimEnd().split('\n');
   assert.match(lines[0], /^whiteboard "Plan" · revision 1 · 2 elements$/);
-  assert.match(lines[1], /shared:\/\/board\/elements\/ID · Rendering: shared:\/\/board\/view\.png/);
+  assert.match(lines[1], /artifact:\/\/board\/elements\/ID · Rendering: artifact:\/\/board\/view\.png/);
   assert.equal(lines.length, 4);
   const box = lineOf(text, 'box');
   assert.equal(box.hash, contentHash(rect('box', 0)));
   assert.deepEqual(box.node, rect('box', 0));
   assert.ok(lines.every((l) => l.length <= 2000), 'every line fits Read');
-  assert.equal(lineOf(text, 'pen').node.points, '600 points; Read shared://board/elements/pen');
+  assert.equal(lineOf(text, 'pen').node.points, '600 points; Read artifact://board/elements/pen');
   const full = (await view(state, 'element', { element: 'pen' })).text.split('\n');
   assert.equal(full[0], `hash ${lineOf(text, 'pen').hash}`);
   assert.ok(full.includes('    [1198,0]'), 'one point per line');
   assert.ok(full.length > 600);
-  await assert.rejects(view(state, 'element', { element: 'gone' }), /No element gone; Read shared:\/\/board/);
+  await assert.rejects(view(state, 'element', { element: 'gone' }), /No element gone; Read artifact:\/\/board/);
   const { png, mime } = await view(state, 'png');
   assert.equal(mime, 'image/png');
   assert.equal(Buffer.from(png, 'base64').subarray(0, 4).toString('hex'), '89504e47');
@@ -150,7 +150,7 @@ test('edits name targets by hash, merge fields, and report stored lines', async 
       { id: 'c', after: rect('c', 400) },
     ] }));
   const model = result.model;
-  assert.equal(model.address, 'shared://edits');
+  assert.equal(model.address, 'artifact://edits');
   assert.equal(model.revision, 2);
   assert.equal(model.contribution, 'two');
   assert.deepEqual(model.deleted, ['b']);
@@ -187,8 +187,8 @@ test('document images are addresses in text and survive edits that name them', a
   const { text } = await view(state, 'overview');
   assert.ok(!text.includes('base64'), 'no image data in text');
   const shown = lineOf(text, 'picture');
-  const [, key] = /shared:\/\/doc\/images\/(img-[0-9a-f]{12})/.exec(shown.node.attrs.src);
-  assert.match(text.split('\n')[1], /Block: shared:\/\/doc\/elements\/ID · Discussions \(0\)/);
+  const [, key] = /artifact:\/\/doc\/images\/(img-[0-9a-f]{12})/.exec(shown.node.attrs.src);
+  assert.match(text.split('\n')[1], /Block: artifact:\/\/doc\/elements\/ID · Discussions \(0\)/);
   const fetched = await view(state, 'image', { image: key });
   assert.deepEqual([fetched.mime, fetched.png], ['image/png', data]);
   let result;
@@ -198,7 +198,7 @@ test('document images are addresses in text and survive edits that name them', a
   assert.equal(result.content.content[1].attrs.alt, 'Chart');
   await assert.rejects(handle({ action: 'patch', state, actor: 'Agent', opId: 'bad', changes: [
     { id: 'p', hash: lineOf((await view(state, 'overview')).text, 'p').hash,
-      after: { type: 'image', attrs: { id: 'p', src: 'shared://doc/images/img-000000000000' } } }] }), /No image img-000000000000/);
+      after: { type: 'image', attrs: { id: 'p', src: 'artifact://doc/images/img-000000000000' } } }] }), /No image img-000000000000/);
   await assert.rejects(view(state, 'png'), /A document has no rendering/);
 });
 
@@ -221,9 +221,9 @@ test('discussions, history and libraries read as text', async () => {
   assert.match(history[0], /^title · revision 4 · Agent: \/root · \d{4}-.*Z · title "Talk" → "Talks"$/);
   const library = JSON.stringify({ type: 'excalidrawlib', version: 2, libraryItems: [
     { id: 'cloud', name: 'Cloud', status: 'published', elements: [{ id: 'c', type: 'ellipse', x: 0, y: 0, width: 80, height: 40 }] }] });
-  const listing = (await handle({ action: 'library-view', part: 'list', at: 'shared://library',
+  const listing = (await handle({ action: 'library-view', part: 'list', at: 'artifact://board/library',
     libraries: [{ name: 'Weather', text: library }] })).result.text;
-  assert.match(listing, /^1 library item; insert one with SharedEdit insert and its ref\. The sheet shared:\/\/library\/sheet\.png numbers items 1-1; shared:\/\/library\/REF\/view\.png shows one\.\n1\. Weather\/cloud · "Cloud" · Weather · 1 element · 80×40\n$/);
+  assert.match(listing, /^1 library item; insert one with SharedEdit insert and its ref\. The sheet artifact:\/\/board\/library\/sheet\.png numbers items 1-1; artifact:\/\/board\/library\/REF\/view\.png shows one\.\n1\. Weather\/cloud · "Cloud" · Weather · 1 element · 80×40\n$/);
   const sheet = (await handle({ action: 'library-view', part: 'sheet', libraries: [{ name: 'Weather', text: library }] })).result;
   assert.equal(sheet.mime, 'image/png');
   const item = (await handle({ action: 'library-view', part: 'item', item: 'Weather/cloud',
@@ -242,11 +242,11 @@ test('an unsupported installed library does not hide valid libraries or their sh
     ]})},
   ];
   const {text} = (await handle({action: 'library-view', part: 'list',
-    at: 'shared://library', libraries})).result;
+    at: 'artifact://board/library', libraries})).result;
   assert.match(text, /1\. Good\/box/);
   assert.match(text, /Broken.*Not an Excalidraw library/);
   assert.equal((await handle({action: 'library-view', part: 'sheet', libraries})).result.mime, 'image/png');
-  const empty = (await handle({action: 'library-view', part: 'list', at: 'shared://library',
+  const empty = (await handle({action: 'library-view', part: 'list', at: 'artifact://board/library',
     libraries: libraries.slice(0, 1)})).result;
   assert.match(empty.text, /No library items/);
   assert.match(empty.text, /Broken.*Not an Excalidraw library/);

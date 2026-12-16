@@ -292,9 +292,9 @@ only later changes are announced."
       (niwa-collaboration-presence-publish room))))
 
 (defun niwa-collaboration-artifact-room--read (room _guest args authorize reply)
-  "Read ROOM's whiteboard or document as `shared://ID' shows it.
+  "Read ROOM's whiteboard or document as `artifact://ID' shows it.
 With a true `:history' in ARGS, read its recent contributions instead,
-as `shared://ID/history' shows them, each with the id a revert names.
+as `artifact://ID/history' shows them, each with the id a revert names.
 An HTML artifact's file is read instead, as
 `niwa-collaboration-artifact-room--read-file' does.  AUTHORIZE must
 still permit the read; REPLY receives (:result (:text TEXT)) or (:error
@@ -321,16 +321,6 @@ MESSAGE)."
 ;;
 ;;; HTML files
 
-(defun niwa-collaboration-artifact-room--file-fields (file bytes)
-  "Return the reply fields of FILE holding the unibyte string BYTES.
-They name the file and give its SHA-256 `:hash' and size `:bytes', and
-its content as `:text' when BYTES are UTF-8 text, else as base64 `:data'."
-  (let ((text (decode-coding-string bytes 'utf-8-unix)))
-    (append (list :file file :hash (secure-hash 'sha256 bytes) :bytes (length bytes))
-            (if (string-match-p (rx (any 0 (#x3fff80 . #x3fffff))) text)
-                (list :data (base64-encode-string bytes t))
-              (list :text text)))))
-
 (defun niwa-collaboration-artifact-room--file (room args)
   "Return the file ARGS name in ROOM's HTML artifact, its primary file by default."
   (let ((file (plist-get args :file)))
@@ -352,7 +342,7 @@ a write names to replace it."
                  (plist-get room :workspace) (plist-get room :artifact) file)))
     (funcall reply
              (if bytes
-                 (list :result (niwa-collaboration-artifact-room--file-fields file bytes))
+                 (list :result (niwa-artifact-store-file-fields file bytes))
                (list :error (format "No file %s in this artifact" file))))))
 
 (defun niwa-collaboration-artifact-room--files (room _guest _args _authorize reply)
@@ -385,7 +375,7 @@ its change without reading again.  Nothing is reread after the lock."
      (cond
       ((null current) (list :file file :hash nil))
       (bytes
-       (niwa-collaboration-artifact-room--file-fields file bytes))
+       (niwa-artifact-store-file-fields file bytes))
       (t (list :file file :hash current :bytes (plist-get outcome :bytes)))))))
 
 (defun niwa-collaboration-artifact-room--changed-file (room file)
@@ -570,9 +560,9 @@ to no session."
      authorize)))
 
 (defun niwa-collaboration-artifact-room--view (room _guest args authorize reply)
-  "Show ROOM's artifact as a picture, as `shared://ID/view.png' does.
+  "Show ROOM's artifact as a picture, as `artifact://ID/view.png' does.
 With `:image' in ARGS, show that embedded image instead, as
-`shared://ID/images/KEY' does.  AUTHORIZE and REPLY are as in
+`artifact://ID/images/KEY' does.  AUTHORIZE and REPLY are as in
 `niwa-collaboration-artifact-room--actions'; REPLY receives
 \(:result (:png BASE64 :mime MIME)) or (:error MESSAGE)."
   (let ((image (plist-get args :image)))
@@ -594,7 +584,7 @@ With `:image' in ARGS, show that embedded image instead, as
 
 (defun niwa-collaboration-artifact-room--library (room _guest args authorize reply)
   "Show the origin user's whiteboard libraries to ROOM's guest.
-They are shown as `shared://library' shows them.  ARGS may name one
+They are shown as `artifact://ID/library/' shows them.  ARGS may name one
 `:library'; with `:part' \"sheet\" the reply is the picture of the
 library (or of all of them) as `:png' and `:mime', with \"item\" the
 picture of the one `:item' LIBRARY/ITEM-ID names, else the listing as
@@ -622,9 +612,8 @@ AUTHORIZE and REPLY are as in
      (plist-get room :workspace)
      (append
       (list :action "library-view" :part (if (member part '("sheet" "item")) part "list")
-            :at (if name
-                    (concat "shared://library/" (niwa-resource-encode-component name))
-                  "shared://library")
+            :at (concat "artifact://" (plist-get room :artifact) "/library"
+                        (when name (concat "/" (niwa-resource-encode-component name))))
             :libraries (vconcat (mapcar (lambda (library)
                                           (list :name (plist-get library :name)
                                                 :text (plist-get library :text)))

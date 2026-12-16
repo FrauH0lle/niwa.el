@@ -1209,14 +1209,14 @@ welcome, or a lobby listing, has a session or lobby link and disconnects.
 After the welcome, the room accepts only chunked `editing` requests in the
 editor's transfer format, checked against an allowlist of actions. The origin
 executes them itself with the editing helper, as `SharedEdit` and
-`shared://` do; consumers send no CRDT updates. Any link tier may:
+`artifact://` do; consumers send no CRDT updates. Any link tier may:
 
-- `read`: `{result: {text}}`, the hash-prefixed lines `shared://ID` shows.
+- `read`: `{result: {text}}`, the hash-prefixed lines `artifact://ID` shows.
   With `history: true` it returns the recent contributions instead, as
-  `shared://ID/history` shows them: one line per retained contribution with
+  `artifact://ID/history` shows them: one line per retained contribution with
   the id a revert names, its revision, actor, time and what it changed.
-- `view`: `{result: {png, mime}}`, the board as drawn (`shared://ID/view.png`),
-  or with `image: KEY` that embedded image (`shared://ID/images/KEY`).
+- `view`: `{result: {png, mime}}`, the board as drawn (`artifact://ID/view.png`),
+  or with `image: KEY` that embedded image (`artifact://ID/images/KEY`).
 
 An edit link may also run `SharedEdit`'s `patch` (`changes`), `rename`
 (`title`), `background` (`background`), `image` (`data`, the file's base64
@@ -1232,7 +1232,7 @@ line. A view link asking for an edit gets `This artifact link is view-only`.
 A whiteboard room (never a document room) also serves the origin user's
 element libraries -- their own, installed ones and the built-in one -- to any
 link tier. `library` takes an optional `library` name and `part`: `list` (the
-default) answers `{result: {text}}`, the listing `shared://library` shows with
+default) answers `{result: {text}}`, the listing `artifact://ID/library/` shows with
 each item as `LIBRARY/ITEM-ID`; `sheet` answers `{result: {png, mime}}`, the
 library's (or every library's) picture; `item` with `item` as `LIBRARY/ITEM-ID`
 answers `{result: {png, mime}}`, that one item's picture. An edit link's
@@ -1342,7 +1342,7 @@ machine awake under the lobby's rule (`shared artifact active`).
 
 Another niwa consumes an artifact link as a **remote artifact**: the
 whiteboard, document or HTML artifact is listed with the workspace's own
-artifacts and agents use it through the same `shared://` addresses,
+artifacts and agents use it through the same `artifact://` addresses,
 `SharedEdit` and `ApplyPatch`, while every read and edit goes live to the
 origin. Nothing about it is written into the local artifact store and nothing
 is cached.
@@ -1372,23 +1372,24 @@ of that workspace.
 
 The remote adapter behind the
 [artifact-backend interface](shared-editing.md#durability-and-recovery) maps the local editing
-vocabulary onto the room's allowlist: `shared://ID` and its `/history` become
+vocabulary onto the room's allowlist: `artifact://ID` and its `/history` become
 `read`, `view.png` and `images/KEY` become `view`, and `SharedEdit`'s
 `patch`, `rename`, `background`, `image`, `insert` (the origin resolves
 `LIBRARY/ITEM-ID` in its own libraries) and `revert` pass their arguments
 through. A remote whiteboard's origin libraries are read at
-`shared://ID/library`, `shared://ID/library/NAME`, their `sheet.png` and an
-item's `shared://ID/library/LIBRARY/ITEM-ID/view.png` (the room's `library`),
-so an agent inserts references the origin knows; `shared://library` stays this
-user's own. Replies name the alias, not the origin id, so the stale-hash
-contract and Grep's line mapping work unchanged. Discussions and element
+`artifact://ID/library/`, `artifact://ID/library/NAME`, their `sheet.png` and an
+item's `artifact://ID/library/LIBRARY/ITEM-ID/view.png` (the room's `library`),
+so an agent inserts references the origin knows. A local board selects local
+libraries. File and library listings use the alias. Structured overview text
+comes from the origin; do not treat embedded origin IDs as local aliases.
+Discussions and element
 addresses (`/discussions`, `/elements/ID`) stay at the origin; deleting it
 here is refused (detach instead), and turn-settle versions are left to the
 origin's working-stretch versions.
 
 A remote HTML artifact's files have addresses of their own,
-`shared://ID/files/PATH`, never local paths: Read `shared://ID/files` lists
-them and `shared://ID/files/PATH` reads one (the room's `files` and `read`
+`artifact://ID/files/PATH`, never local paths: Read `artifact://ID/files` lists
+them and `artifact://ID/files/PATH` reads one (the room's `files` and `read`
 with `file`). `ApplyPatch` takes them as operands. It reads each file it
 updates, deletes or moves with its hash, applies the hunks to that content and
 sends every result in one `write-files` with the hash it read; an added file
@@ -1398,7 +1399,10 @@ file, so a stale answer leaves nothing applied. Applied without review,
 the patch is then applied once more to the current content, where a hunk that
 no longer matches fails as for a local file. A reviewed patch shows the
 conflict and stays open. One patch changes the files of one remote artifact,
-and nothing else, since only one origin can write them at once.
+and nothing else, since only one origin can write them at once. The proposal
+and its resulting card bind the origin ID and opaque attachment reference.
+Detaching or replacing that attachment prevents a stale card from fetching
+another artifact, including from archived history. No card contains the link.
 Artifact operands identify remote content, not local paths. An active Plan
 draft cannot patch them.
 
@@ -1679,7 +1683,7 @@ An HTML artifact's discussions live in the store's protected
 `.state/ID/discussions.json`. A whiteboard's or document's live in the item
 on its [editing host](shared-editing.md), which checks every target against
 the content, keeps targets current as the content changes, and lists them for
-models at `shared://ID/discussions`. Every room and the lobby see the same
+models at `artifact://ID/discussions`. Every room and the lobby see the same
 discussions, deleting the item deletes them, and exports leave them out.
 
 ## Transcript, agent, and task projection

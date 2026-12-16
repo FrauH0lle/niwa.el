@@ -124,7 +124,7 @@ test('image action inserts a document image block at the end or after an anchor'
   assert.ok(blocks[2].attrs.id, 'the block has a stable identity for later patches');
   const anchored = await handle({ action: 'image', state, actor: 'Agent: t', opId: 'm', data, afterId: 'one' });
   assert.deepEqual(anchored.result.content.content.map((b) => b.type), ['paragraph', 'image', 'paragraph']);
-  assert.match(anchored.result.model.changed[0], /shared:\/\//, 'the model sees an address, not image data');
+  assert.match(anchored.result.model.changed[0], /artifact:\/\//, 'the model sees an address, not image data');
   assert.doesNotMatch(anchored.result.model.changed[0], /base64/);
 });
 

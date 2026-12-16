@@ -72,8 +72,8 @@
                    ("sessions://s/history/%72oot" . "sessions://s/history/root")
                    ("history://%73aved/session" . "history://saved/session")
                    ("mcp://server/" . "mcp://server")
-                   ("shared://library/System Design/sheet.png"
-                    . "shared://library/System%20Design/sheet.png")))
+                   ("artifact://board/library/System Design/sheet.png"
+                    . "artifact://board/library/System%20Design/sheet.png")))
     (should (equal (cdr entry)
                    (plist-get (niwa-resource-parse-address (car entry))
                               :canonical))))
@@ -361,8 +361,7 @@
   ,test
   (test)
   :doc "names items, their parts and element libraries, and nothing else"
-  (dolist (components '(nil ("library") ("library" "Weather") ("library" "Weather" "sheet.png")
-                        ("library" "Weather" "cloud" "view.png")
+  (dolist (components '(nil ("library")
                         ("board" "library") ("board" "library" "Weather")
                         ("board" "library" "Weather" "sheet.png")
                         ("board" "library" "Weather" "cloud" "view.png")
@@ -380,36 +379,36 @@
   (test)
   :doc "reads items and libraries, greps text, and refuses missing items and other operations"
   (let* ((save-path (make-temp-file "niwa-resource-shared-" t))
-         (session (niwa-session--create :save-path save-path))
+         (session (niwa-session--create :save-path save-path :workspace (niwa-workspace--create :root save-path)))
          (context (list :session session))
          (execute (lambda (operation address)
                     (niwa-resource-execute
                      (niwa-resource-prepare operation address context)))))
     (unwind-protect
-        (cl-letf (((symbol-function 'niwa-artifact-backend-present-p)
-                   (lambda (_ id) (equal id "board")))
+        (cl-letf (((symbol-function 'niwa-artifact-backend-kind)
+                   (lambda (_ id) (and (equal id "board") 'whiteboard)))
                   ((symbol-function 'niwa-artifact-backend-catalog)
                    (lambda (_ detail)
-                     (should (eq 'items detail))
-                     (list (list :id "board" :kind "whiteboard" :title "Plan")))))
-          (should (equal "shared://board\twhiteboard \"Plan\"\nshared://library\tWhiteboard element libraries for SharedEdit insert"
-                         (plist-get (funcall execute 'read "shared://") :result)))
+                     (should (eq 'resources detail))
+                     (list (list :id "board" :kind 'whiteboard :title "Plan")))))
+          (should (equal "artifact://board\twhiteboard \"Plan\" · not shared · not attached · collaborative"
+                         (plist-get (funcall execute 'read "artifact://") :result)))
           (should (equal '("board" "elements" "api")
-                         (plist-get (funcall execute 'read "shared://board/elements/api") :shared-view)))
+                         (plist-get (funcall execute 'read "artifact://board/elements/api") :shared-view)))
           (should (equal '("board")
-                         (plist-get (funcall execute 'grep "shared://board") :shared-view)))
-          (should (equal '("library")
-                         (plist-get (funcall execute 'read "shared://library") :shared-view)))
-          (should (eq 'session-relative
-                      (plist-get (niwa-resource-parse-address "shared://board") :locator-class)))
-          (should (string-search "Shared item not found"
-                                 (cadr (should-error (funcall execute 'read "shared://gone")))))
-          (should (string-search "Unknown shared:// address"
-                                 (cadr (should-error (niwa-resource-prepare 'read "shared://board/nope" context)))))
-          (should (string-search "Glob does not support shared://"
-                                 (cadr (should-error (niwa-resource-prepare 'glob "shared://board" context)))))
-          (should (string-search "ApplyPatch does not support shared://"
-                                 (cadr (should-error (niwa-resource-prepare 'apply-patch "shared://board" context))))))
+                         (plist-get (funcall execute 'grep "artifact://board") :shared-view)))
+          (should (equal '("board" "library")
+                         (plist-get (funcall execute 'read "artifact://board/library/") :shared-view)))
+          (should (eq 'workspace-relative
+                      (plist-get (niwa-resource-parse-address "artifact://board") :locator-class)))
+          (should (string-search "Artifact not found"
+                                 (cadr (should-error (funcall execute 'read "artifact://gone")))))
+          (should (string-search "Unknown artifact:// address"
+                                 (cadr (should-error (niwa-resource-prepare 'read "artifact://board/nope" context)))))
+          (should (string-search "Glob does not support artifact://"
+                                 (cadr (should-error (niwa-resource-prepare 'glob "artifact://board" context)))))
+          (should (string-search "ApplyPatch does not support artifact://"
+                                 (cadr (should-error (niwa-resource-prepare 'apply-patch "artifact://board" context))))))
       (delete-directory save-path t))))
 
 (niwa-deftest niwa-resource-artifact-address ()

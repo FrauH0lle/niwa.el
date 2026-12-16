@@ -558,7 +558,7 @@
               (niwa-test--with-captured-messages messages
                 (niwa-artifacts-new-shared-item "document" "Notes"))
               (should (equal (list conversation "ab12") opened))
-              (should (string-match-p "shared://ab12" messages))))
+              (should (string-match-p "artifact://ab12" messages))))
         (kill-buffer conversation))))
 
   :doc "refuses read-only creation, invalid titles and invalid kinds before queuing"
@@ -600,8 +600,8 @@
           (setq reply '(:id "ab12" :attach-error "Disk full"))
           (niwa-test--with-captured-messages messages
             (niwa-artifacts-new-shared-item "document" "Notes"))
-          (should (string-match-p "Disk full.*shared://ab12.*not attached" messages))
-          (should (string-match-p "No browser.*shared://ab12.*could not open" messages))))))
+          (should (string-match-p "Disk full.*artifact://ab12.*not attached" messages))
+          (should (string-match-p "No browser.*artifact://ab12.*could not open" messages))))))
 
   :doc "attributes a deferred failure from another buffer without changing reply data"
   (let* ((workspace (niwa-workspace--create :root "/tmp/artifact-owner"))

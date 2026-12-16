@@ -5,8 +5,8 @@ Status: accepted
 ## Current decision
 
 Niwa exposes one closed resolver for `skill://`,
-`history://`, `memory://`, `mcp://`, `shared://`,
-`info://`, `workspace://`, `sessions://` and `niwa://`. An address
+`history://`, `memory://`, `mcp://`, `artifact://`,
+`info://`, `tools://`, `workspace://`, `sessions://` and `niwa://`. An address
 serializes a canonical locator; it grants no authority. Preparation validates
 an opaque attempt and logical authority facts before permission. Authorized
 execution consumes that attempt without reparsing or exposing private backing
@@ -172,6 +172,12 @@ substitute for checking a settled operation's result.
   or rewind. A display ordinal was reused by a different answer in the rewind
   fixture. Search now resolves the original prompt through its completion by
   ID; edits to live evidence cannot make a saved citation claim the new text.
+
+- **Workspace deliverables (2026-12-16).** `shared://` distinguished collaborative
+  content but not all authored files. Once output moved to session addresses,
+  `artifact://` could identify deliverables regardless of sharing. Old prose
+  remains inert; standalone migration must refuse an actionable alias-only
+  card rather than guessing its origin.
 
 - **Session conversation links.** `history://root` was relative to the
   reader and omitted pre-compaction decisions. Returned links now identify

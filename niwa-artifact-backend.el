@@ -131,6 +131,25 @@ ID follows the store's id rule and must not name a local artifact."
       (remhash root niwa-artifact-backend--registry)))
   (niwa-artifact-store-changed workspace))
 
+(defun niwa-artifact-backend--local-files (workspace args callback &optional authorize _commit)
+  "Answer file inspection ARGS in WORKSPACE through CALLBACK under AUTHORIZE."
+  (let* ((id (plist-get args :id))
+         (meta (niwa-artifact-store-meta workspace id))
+         (file (plist-get args :file)))
+    (funcall callback
+             (cond
+              ((or (not meta) (niwa-artifact-store-item-p meta)
+                   (and authorize (not (funcall authorize))))
+               '(:error "Artifact files unavailable"))
+              ((equal (plist-get args :action) "files")
+               (list :result (list :primary (plist-get meta :file)
+                                   :files (vconcat (niwa-artifact-store-files workspace id)))))
+              (t
+               (if-let* ((bytes (niwa-artifact-store-read-file workspace id file)))
+                   (list :result (niwa-artifact-store-file-fields file bytes))
+                 '(:error "No such artifact file")))))
+    nil))
+
 ;;;###autoload
 (defun niwa-artifact-backend-call (workspace args callback &optional authorize commit)
   "Run editor ARGS for WORKSPACE's artifact `:id'; deliver one reply to CALLBACK.
@@ -140,7 +159,9 @@ AUTHORIZE, COMMIT, the reply and the returned cancellation function."
                                          (niwa-artifact-backend--registered workspace)
                                          nil nil #'equal)))
                (plist-get adapter :call)
-             #'niwa-shared-editing-call)
+             (if (member (plist-get args :action) '("files" "file"))
+                 #'niwa-artifact-backend--local-files
+               #'niwa-shared-editing-call))
            workspace args callback authorize commit))
 
 ;;;###autoload
@@ -180,6 +201,7 @@ where it is served keeps its versions, an origin one per working stretch."
 DETAIL chooses what each row costs and carries:
 
   `ids'    every artifact's :id, from directory names and the registry.
+  `resources'  catalog rows for display, without probing remote links.
   `items'  whiteboards and documents with :id, :kind (a string), :title
            and :revision, from their metadata only.
   nil      every artifact as `niwa-artifact-store-list' describes

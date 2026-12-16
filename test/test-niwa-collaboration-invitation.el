@@ -677,21 +677,18 @@ lists the published roots and `enabled' says whether the host is enrolled."
            (peter (niwa-collaboration-invitation-test--hello
                    room (+ (ash 1 32) 3) (niwa-collaboration-invitation-link id)))
            (card (list :id "card-1" :artifact "mine/index.html" :store "mine")))
+      (niwa-artifact-store-create-meta ws-a "mine" "index.html")
+      (write-region "Main" nil (niwa-artifact-store-primary-path ws-a "mine") nil 'silent)
+      (write-region "Other" nil (niwa-artifact-store-file-path ws-a "mine" "other.html") nil 'silent)
       (plist-put peter :agent-artifacts (list card))
-      (cl-letf (((symbol-function 'niwa-collaboration--room-workspace) (lambda (_) "ws"))
-                ((symbol-function 'niwa-artifact-store-id-p) (lambda (_) t))
-                ((symbol-function 'niwa-artifact-store-meta)
-                 (lambda (&rest _) '(:kind html :file "index.html")))
-                ((symbol-function 'niwa-artifact-store-primary-path)
-                 (lambda (_w store _m) (concat "/tmp/" store "/index.html")))
-                ((symbol-function 'file-exists-p) (lambda (_) t)))
-        (let ((item (niwa-collaboration-discussions--item room peter "card-1")))
-          (should (equal "mine" (plist-get item :store))))
-        ;; A store id, or a file other than the main one, stays refused.
-        (should-error (niwa-collaboration-discussions--item room peter "artifact:mine"))
-        (plist-put peter :agent-artifacts
-                   (list (list :id "card-2" :artifact "mine/other.html" :store "mine")))
-        (should-error (niwa-collaboration-discussions--item room peter "card-2"))))))
+      (let ((item (niwa-collaboration-discussions--item room peter "card-1")))
+        (should (equal "mine" (plist-get item :store))))
+      (should-error (niwa-collaboration-discussions--item room peter "artifact:mine")
+                    :type 'user-error)
+      (plist-put peter :agent-artifacts
+                 (list (list :id "card-2" :artifact "mine/other.html" :store "mine")))
+      (should (equal (list 'error (format-message "Discussions are kept on an artifact's main file"))
+                     (should-error (niwa-collaboration-discussions--item room peter "card-2")))))))
 
 (niwa-deftest niwa-collaboration-invitation-issuer-label
   (:doc "names the issuer in each row, which outlives the issuer's revocation")

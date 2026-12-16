@@ -260,7 +260,7 @@ Artifacts shared through artifact links are marked `:shared'."
   (let ((item (niwa-cockpit-surface-selected)))
     (when (plist-get item :remote)
       (niwa-diagnostic-user-error (niwa-cockpit-diagnostic-scope)
-                  "%s lives at its origin; agents reach it as shared://%s"
+                  "%s lives at its origin; agents reach it as artifact://%s"
                   (plist-get item :title) (plist-get item :id)))
     item))
 
@@ -544,10 +544,10 @@ a later failure is reported with its address."
       (niwa-diagnostic-message (niwa-diagnostic-scope workspace)
                                   "%s; %s \"%s\" was not created" failure kind title)
     (let ((id (plist-get reply :id)))
-      (message "niwa: created %s \"%s\" (shared://%s)" kind title id)
+      (message "niwa: created %s \"%s\" (artifact://%s)" kind title id)
       (when-let* ((failure (plist-get reply :attach-error)))
         (niwa-diagnostic-message (niwa-diagnostic-scope workspace)
-                                    "%s; created shared://%s but it was not attached to this session"
+                                    "%s; created artifact://%s but it was not attached to this session"
                                     failure id))
       ;; Only a cockpit of the same store lists the item; selecting an id
       ;; another store lacks would move its selection.
@@ -562,7 +562,7 @@ a later failure is reported with its address."
            (or data (niwa-artifact-store-conversation workspace id)) id)
         (error
          (niwa-diagnostic-message (niwa-diagnostic-scope workspace)
-                                     "%s; created shared://%s \"%s\", but could not open it"
+                                     "%s; created artifact://%s \"%s\", but could not open it"
                                      (error-message-string err) id title))))))
 
 ;;;###autoload

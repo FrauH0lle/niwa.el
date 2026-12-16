@@ -229,9 +229,19 @@
                 ("ArtifactSharing"
                  (require 'niwa-collaboration-artifact-room)
                  (let* ((args (plist-get command :args))
+                        (workspace (niwa-session-workspace editing-test-session))
+                        (id (plist-get args :id))
                         (links (niwa-collaboration-artifact-room-sharing
-                                (niwa-session-workspace editing-test-session)
-                                (plist-get args :id) (intern (plist-get args :operation)))))
+                                workspace id (intern (plist-get args :operation)))))
+                   ;; Sharing starts an asynchronous host dial. Don't race it with a guest.
+                   (when links
+                     (let ((room (niwa-collaboration-artifact-room--find
+                                  (niwa-workspace-root workspace) id)))
+                       (niwa-test--await 5 "Artifact host did not open"
+                         (niwa-collaboration--transport-open-p (plist-get room :transport)))))
+                   (when-let* ((alias (plist-get args :alias)))
+                     (require 'niwa-remote-artifact)
+                     (niwa-remote-artifact-attach workspace (plist-get links :link-edit) alias))
                    (write-region (if links
                                      (niwa-shared-editing--json
                                       (list :view (plist-get links :link-view)
@@ -291,7 +301,7 @@
                                            :result (niwa-shared-editing--json (plist-get reply :result)))))
                                   nil (file-name-concat editing-test-root "reply.json") nil 'silent))))
                 ;; The test's own view of an item: its full state, which the
-                ;; model reads in parts through shared:// addresses instead.
+                ;; model reads in parts through artifact:// addresses instead.
                 ("ReadShared"
                  (let ((id (plist-get (plist-get command :args) :id))
                        (reply-file (file-name-concat editing-test-root "reply.json")))

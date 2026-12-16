@@ -55,8 +55,8 @@ ordinary discussion again. Widening the window does not dock it again; the
 next opened item docks. Closing the editor returns to the room and keeps the
 item's tab selected. HTML artifacts open in their panel as before.
 
-From Emacs, `o` on an item's row in the artifacts cockpit, or clicking a
-`[title](shared://ID)` link in the transcript, opens that item's editor tab in
+From Emacs, `o` on an item's row in the artifacts cockpit, or following its
+workspace artifact catalog entry, opens that item's editor tab in
 the default browser through [local owner access](collaboration.md#open-locally).
 This neither asks to share nor starts a relay share. If the session is also
 shared, local and relay editors see the same host saves. Outside a session,
@@ -76,7 +76,7 @@ before creation leaves no item; a failed creation starts no room. From
 a session the item is attached to it; elsewhere it opens in its own
 conversation. A read-only session refuses before asking, and one that loses
 control while the creation is queued creates nothing. Once created, an item is
-kept: a failure to attach or open it is reported with its `shared://ID`
+kept: a failure to attach or open it is reported with its `artifact://ID`
 address. Creating records no version.
 
 Every creator -- the browser, the model's `SharedCreate` and Emacs -- applies
@@ -412,7 +412,7 @@ every room, and the assistant, sees the same libraries. Inserted items are
 ordinary elements, so a board carries them without its libraries, as an
 Excalidraw scene does. View links have no library.
 An invalid or unsupported installed file reports its own error in the browser
-and at `shared://library`; other libraries remain available, with the same
+and at `artifact://ID/library/`; other libraries remain available, with the same
 item numbering in the model's listing and preview sheet.
 
 **Browse public libraries** lists the collection at
@@ -457,27 +457,27 @@ context.
 
 ## Working with the assistant
 
-The model reads shared items with Read and Grep at `shared://` addresses and
+The model reads shared items with Read and Grep at `artifact://` addresses and
 changes them with `SharedCreate` and `SharedEdit`. Every role has Read; the
 editing tools are discoverable through ToolSearch and callable from live Eval by implementation
 and worker roles. Their summaries name whiteboards and documents, and
 ToolSearch's `shared` key separates them from artifacts, so a requested
 whiteboard finds `SharedCreate`. The prompt's resource roster lists
-`shared://` once the project has an item.
+`artifact://` once the project has an item.
 
 | Address | Read returns |
 | --- | --- |
-| `shared://` | the project's items with kind and title, marking those attached to the session, and `shared://library` |
-| `shared://ID` | a header with kind, title, revision and the related addresses, then one line per element in drawing order or per top-level block in document order |
-| `shared://ID/elements/ELEMENT` | one element or block in full, structurally formatted with lossless long-string chunks |
-| `shared://ID/view.png` | the board rendered, long edge at most 2048 px |
-| `shared://ID/images/KEY` | an embedded image: a board file by its `fileId`, a document image by the key its `src` shows |
-| `shared://ID/discussions` | the item's discussions, the general one first, with their status, target, live quote and messages |
-| `shared://ID/history` | retained contributions, newest first, with their changed ids |
-| `shared://library`, `shared://library/NAME` | element library items as `LIBRARY/ITEM-ID` references |
-| `shared://library[/NAME]/sheet.png` | a numbered sheet of the first 60 of those items |
-| `shared://library/LIBRARY/ITEM-ID/view.png` | one library item rendered |
-| `shared://ID/library[/...]` | a remote whiteboard's origin libraries, in the same shapes as `shared://library` |
+| `artifact://` | workspace artifacts with kind, title, sharing and attachment status |
+| `artifact://ID` | a header with kind, title, revision and the related addresses, then one line per element in drawing order or per top-level block in document order |
+| `artifact://ID/elements/ELEMENT` | one element or block in full, structurally formatted with lossless long-string chunks |
+| `artifact://ID/view.png` | the board rendered, long edge at most 2048 px |
+| `artifact://ID/images/KEY` | an embedded image: a board file by its `fileId`, a document image by the key its `src` shows |
+| `artifact://ID/discussions` | the item's discussions, the general one first, with their status, target, live quote and messages |
+| `artifact://ID/history` | retained contributions, newest first, with their changed ids |
+| `artifact://ID/library/`, `artifact://ID/library/NAME` | element library items as `LIBRARY/ITEM-ID` references |
+| `artifact://ID/library[/NAME]/sheet.png` | a numbered sheet of the first 60 of those items |
+| `artifact://ID/library/LIBRARY/ITEM-ID/view.png` | one library item rendered |
+
 
 Contribution history labels ordinary root chat edits `Agent: /root`. Edits by
 an active workspace schedule run or a worktree fork's root instead show
@@ -496,15 +496,15 @@ decode its ordered JSON string lines and join them without separators before
 passing the value to SharedEdit. Its header explains this notation; it never
 changes stored content, image addresses or the hash. Long discussion and
 contribution lines use the same lossless chunks. Document images appear as
-`shared://ID/images/KEY`, never as image data. Text pages through Read's ordinary `offset` and `limit` and its
+`artifact://ID/images/KEY`, never as image data. Text pages through Read's ordinary `offset` and `limit` and its
 50 KiB output bound, so an item of any size can be read in parts. Grep searches
 complete values while returning addresses and physical line numbers of ordinary
-Read output. An item's overview, or bare `shared://`, also searches the existing
+Read output. An item's overview, or bare `artifact://`, also searches the existing
 full-element resources behind abbreviated entries. Matching joins string-chunk
 display boundaries internally, then maps each hit and its context back to the
 actual Read lines, including all lines touched by a cross-chunk match. Images go through Read's ordinary media
-delivery, so models without image support get its explicit refusal. Glob and
-ApplyPatch do not accept `shared://`. Views are computed by the workspace's
+delivery, so models without image support get its explicit refusal. Glob matches workspace IDs and HTML file names.
+ApplyPatch does not edit structured content. Views are computed by the workspace's
 editing host from committed state, without a browser.
 
 Creating or editing an item attaches it to the model's session. When a turn
@@ -513,7 +513,7 @@ store; an edit that changed nothing does not count.
 
 `SharedCreate` creates a named item and returns its address. `SharedEdit`
 applies patches, inserts library items, adds images, renames, sets a board's
-background, or reverts a contribution from `shared://ID/history`. A patch change is
+background, or reverts a contribution from `artifact://ID/history`. A patch change is
 `{id, hash, set, unset, after, afterId}`:
 
 - `set` merges fields into the current element or block and `unset` removes
@@ -523,7 +523,7 @@ background, or reverts a contribution from `shared://ID/history`. A patch change
 - Document blocks may give an `afterId` insertion anchor, which may name a
   block inserted earlier in the same patch; insertions sharing an anchor keep
   patch order, each followed by those anchored to it. Their image `src`
-  values may keep the `shared://ID/images/KEY` form, which the host restores
+  values may keep the `artifact://ID/images/KEY` form, which the host restores
   to the image data.
 
 The host compares every given hash, or its absence, with the current target.
@@ -540,8 +540,8 @@ top-left corner at `x`, `y` as new elements.
 ### Images in and out
 
 The `image` action takes one `source`: a file path or a resource address the
-model can read (`workspace://work/`, `sessions://current/work/`, `sessions://current/plans/`, `sessions://current/executions/output/`, or a `shared://ID/images/KEY` or
-`shared://ID/view.png` of any item). Reading the source uses the same path and
+model can read (`workspace://work/`, `sessions://current/work/`, `sessions://current/plans/`, `sessions://current/executions/output/`, or a `artifact://ID/images/KEY` or
+`artifact://ID/view.png` of any item). Reading the source uses the same path and
 resource checks as Read. The tool sends the bytes to the host, which decides
 the format from the bytes, not the name:
 PNG, JPEG and WebP are stored as they are, and an SVG is rasterized to a PNG at
@@ -562,8 +562,8 @@ retained with it, and Revert removes the image and a Revert of that Revert
 restores it. The result lists the new element or block line and, for a board,
 the resulting PNG.
 
-`SharedSaveImage` goes the other way: its `source` is a `shared://ID/images/KEY`
-or `shared://ID/view.png` address and its `file_path` a new file, which keeps the
+`SharedSaveImage` goes the other way: its `source` is a `artifact://ID/images/KEY`
+or `artifact://ID/view.png` address and its `file_path` a new file, which keeps the
 image's own format and gets its folders created. It refuses an existing file
 instead of overwriting it, which keeps Rewind exact. As a native write tool it
 cannot edit protected Niwa state and is unavailable in Plan. Copying ordinary
@@ -718,11 +718,11 @@ it showed, and the host compares it with a capture of its committed content; a
 concurrent change rejects the request with an explicit **Refresh context**
 recovery. It never substitutes a whole item for a missing selection. No
 selection is too large to discuss. The model receives the reviewed content
-as the hashed lines it reads at `shared://ID`, introduced by the item's address
+as the hashed lines it reads at `artifact://ID`, introduced by the item's address
 and revision. A document selection gives its text and the blocks it spans; a
 board selection or area gives its elements, then its labels, connected and
 nearby elements. Past a 128 KiB budget the remaining lines are counted and the
-model is told to read on at `shared://ID`. The discussion so far follows the
+model is told to read on at `artifact://ID`. The discussion so far follows the
 content, and the board PNG accompanies it as before.
 
 Each document and whiteboard has its own model conversation. A request receives
@@ -793,9 +793,9 @@ count. Reads and exports leave the snapshot on disk untouched; the next save
 stores the repaired content. New edits still use strict validation.
 
 Every content path reaches items through one artifact-backend interface
-(`niwa-artifact-backend.el`): the model's tools, `shared://` Read and Grep,
+(`niwa-artifact-backend.el`): the model's tools, `artifact://` Read and Grep,
 browser rooms, version previews and a turn's versions. Listings come from
-its catalog: the model's resource roster and bare `shared://` listing, Project
+its catalog: the model's resource roster and bare `artifact://` listing, Project
 artifacts, the cockpit count and the browser's store listing. Each request goes
 to the adapter serving its artifact id. The local adapter is the workspace
 store with the queue, lease and helper described here; an id registered with

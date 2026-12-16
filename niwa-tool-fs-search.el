@@ -129,7 +129,7 @@ caller's access before delivery.  A failed check withholds the snapshot."
 
 (defun niwa-tool-fs-search--shared (callback args descriptor operation)
   "Grep the shared item text views DESCRIPTOR names with OPERATION and ARGS.
-A bare `shared://' searches every item's expanded overview.  The editing host
+A bare `artifact://' searches every item's expanded overview.  The editing host
 answers asynchronously, so the views are fetched first, one at a time, and
 then searched as virtual documents whose results CALLBACK receives."
   (let* ((components (plist-get descriptor :shared-view))
@@ -139,7 +139,7 @@ then searched as virtual documents whose results CALLBACK receives."
                   (mapcar (lambda (item)
                             (let ((id (plist-get item :id))) (cons id (list id))))
                           (niwa-artifact-backend-catalog
-                           (niwa-session-workspace niwa--session) 'items)))
+                           (niwa-session-workspace niwa--session) 'resources)))
                  ((or (equal (car (last components)) "view.png")
                       (equal (car (last components)) "sheet.png")
                       (equal (cadr components) "images"))
@@ -168,7 +168,7 @@ then searched as virtual documents whose results CALLBACK receives."
                                        :status 'error))
                       (mapc (lambda (document)
                               (let ((name (format "view-%d/%s" (length documents)
-                                                  (file-name-nondirectory (plist-get document :address)))))
+                                                  (file-name-nondirectory (directory-file-name (plist-get document :address))))))
                                 (push (cons name (plist-get document :text)) documents)
                                 (push (cons name document) maps)))
                             (plist-get view :documents))
@@ -828,7 +828,19 @@ results rewritten in the authored resource domain."
      (cond
       ((and (listp path) (plist-member path :history-workspace))
        (niwa-history-search-start callback args path))
-      ((and (listp path) (memq (plist-get path :scheme) '(mcp info sessions skill workspace tools niwa))
+      ((and (listp path) (plist-member path :shared-view) (eq operation #'niwa-tool-fs-search-glob))
+       (let ((pattern (plist-get args :pattern)))
+         (niwa-tool-editing-view
+          (plist-get path :shared-view)
+          (niwa-pipeline-handler-resumable
+           (lambda (view)
+             (condition-case err
+                 (if-let* ((message (plist-get view :error)))
+                     (funcall callback (list :status 'error :result message))
+                   (funcall callback (list :result (niwa-tool-fs-search--glob-names pattern (plist-get view :rows)))))
+               (error (funcall callback (list :status 'error :result (error-message-string err)))))))
+          'glob)))
+      ((and (listp path) (memq (plist-get path :scheme) '(artifact mcp info sessions skill workspace tools niwa))
             (not (plist-member path :resource-search-documents))
             (not (plist-member path :resource-search-roots))
             (not (stringp (plist-get path :result)))

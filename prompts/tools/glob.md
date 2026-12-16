@@ -16,6 +16,7 @@ Use Grep for file contents and Read for a known file.
   Match wake-up, job and run IDs under the corresponding schedule links.
   At `sessions://SID/agents/` match paths such as `root/review/*`.
   Match visible names or IDs under `workspace://connections/` and `workspace://inbox/`.
+  Match workspace IDs under `artifact://` or authored paths under `artifact://ID/files`.
   Use `workspace://outbox/` to match outgoing item IDs.
   At `tools://` (callable names), `skill://`, `info://`, `info://MANUAL`,
   `niwa://presets/`, `niwa://models/`, a backend directory, `mcp://` or a selected MCP server,

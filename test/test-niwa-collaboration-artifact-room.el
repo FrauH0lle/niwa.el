@@ -645,7 +645,7 @@ left unbound, and the replies the origin sent."
 
 (defun niwa-artifact-room-test--view (workspace id &optional part)
   "Return the text of WORKSPACE's item ID as the origin shows PART of it.
-PART defaults to \"overview\", the lines of `shared://ID'."
+PART defaults to \"overview\", the lines of `artifact://ID'."
   (plist-get (plist-get (niwa-artifact-room-test--call
                          workspace (list :action "view" :id id
                                          :part (or part "overview")))
@@ -656,7 +656,7 @@ PART defaults to \"overview\", the lines of `shared://ID'."
   ()
   ,test
   (test)
-  :doc "returns the board's lines exactly as shared://ID shows them at the origin"
+  :doc "returns the board's lines exactly as artifact://ID shows them at the origin"
   (niwa-artifact-room-test--with-origin (root workspace state port)
     (let* ((id (niwa-artifact-room-test--board workspace "Pipeline"))
            (text (plist-get
@@ -683,7 +683,7 @@ PART defaults to \"overview\", the lines of `shared://ID'."
   ()
   ,test
   (test)
-  :doc "returns the recent contributions as shared://ID/history shows them, to any link"
+  :doc "returns the recent contributions as artifact://ID/history shows them, to any link"
   (niwa-artifact-room-test--with-origin (root workspace state port)
     (let* ((id (niwa-artifact-room-test--board workspace "Pipeline"))
            (text (niwa-artifact-room-test--view workspace id "history"))
@@ -753,7 +753,7 @@ PART defaults to \"overview\", the lines of `shared://ID'."
                                                   ("$STALE_HASH" . "000000000000"))))
                        (body (alist-get 'body (car actual))))
             (should (niwa-artifact-room-test--matches (car expected) (car actual)))
-            ;; The current line is the one shared://ID shows for the box.
+            ;; The current line is the one artifact://ID shows for the box.
             (should (string-search
                      (concat "\n" (alist-get 'line (aref (alist-get 'targets body) 0)) "\n")
                      (concat "\n" before "\n")))

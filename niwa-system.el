@@ -585,7 +585,7 @@ present."
              (t "- `memory://` - curated topics grouped by source in precedence order."))
             lines))
     (when (plist-get metadata :shared-items)
-      (push "- `shared://` - shared whiteboards and documents."
+      (push "- `artifact://` - workspace HTML, whiteboards and documents."
             lines))
     (when (plist-get metadata :mcp-servers)
       (push "- `mcp://` - configured MCP servers and their resources." lines))

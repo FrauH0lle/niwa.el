@@ -66,7 +66,7 @@ test('list_artifacts says how to attach when nothing is attached', async (t) => 
   assert.match(result.content[0].text, /No remote artifacts attached.*attach/s);
 });
 
-test('read_artifact returns the lines the origin shows at shared://ID', async (t) => {
+test('read_artifact returns the lines the origin shows at artifact://ID', async (t) => {
   const env = tempEnv(t);
   const origin = await room(t);
   await attach(env, origin.link('view'));

@@ -140,7 +140,7 @@
   (niwa-tool-editing-test--with-session
     (setf (niwa-session-session-id session) "session-12")
     (let* ((id (plist-get (parse (run "SharedCreate" '(:kind "document" :title "Draft"))) :id))
-           (history (list :file_path (format "shared://%s/history" id))))
+           (history (list :file_path (format "artifact://%s/history" id))))
       (dolist (case '((nil t "scheduled run session-12")
                       (worktree nil "worktree session-12")
                       (nil nil "/root")))
@@ -151,7 +151,7 @@
                                (car (split-string (text (run "Read" history)) "\n"))))))))
 
 (niwa-deftest niwa-tool-editing--edit
-  (:doc "The model lists library items through shared://library and inserts one into a board" :quiet t)
+  (:doc "The model lists library items through artifact://ID/library/ and inserts one into a board" :quiet t)
   (niwa-tool-editing-test--with-session
     ;; Version 1 libraries hold bare element lists without item ids.
     (make-directory niwa-shared-library-directory t)
@@ -159,22 +159,23 @@
       (insert "{\"type\":\"excalidrawlib\",\"version\":1,\"library\":[[{\"id\":\"r\",\"type\":\"rectangle\",\"x\":0,\"y\":0,\"width\":80,\"height\":40}]]}"))
     (with-temp-file (file-name-concat niwa-shared-library-directory "Unsupported.excalidrawlib")
       (insert "{\"type\":\"excalidrawlib\",\"version\":99,\"libraryItems\":[]}"))
-    (let* ((listing (text (run "Read" '(:file_path "shared://library"))))
+    (let* ((board (parse (run "SharedCreate" '(:kind "whiteboard" :title "Stores"))))
+           (id (plist-get board :id))
+           (root (concat (plist-get board :address) "/library/"))
+           (listing (text (run "Read" (list :file_path root))))
            (legacy (and (string-match "\\(Legacy/[^ ]+\\) ·" listing) (match-string 1 listing))))
       (should (string-search "Built-in/builtin-database · " listing))
       (should (string-match-p "Unsupported.*Not an Excalidraw library" listing))
       (should legacy)
-      (should (plist-get (run "Read" '(:file_path "shared://library/Legacy/sheet.png")) :media))
+      (should (plist-get (run "Read" (list :file_path (concat root "Legacy/sheet.png"))) :media))
       ;; One item previews at its ref.
-      (should (plist-get (run "Read" (list :file_path (format "shared://library/%s/view.png" legacy)))
+      (should (plist-get (run "Read" (list :file_path (concat root legacy "/view.png")))
                          :media))
       (should (string-match-p "No element library Missing"
-                              (text (run "Read" '(:file_path "shared://library/Missing") 'error))))
-      (let* ((board (parse (run "SharedCreate" '(:kind "whiteboard" :title "Stores"))))
-             (id (plist-get board :id))
-             (inserted (parse (run "SharedEdit" (list :id id :action "insert"
+                              (text (run "Read" (list :file_path (concat root "Missing")) 'error))))
+      (let* ((inserted (parse (run "SharedEdit" (list :id id :action "insert"
                                                       :item "Built-in/builtin-database" :x 40 :y 60)))))
-        (should (equal (concat "shared://" id) (plist-get board :address)))
+        (should (equal (concat "artifact://" id) (plist-get board :address)))
         (should (= 4 (length (plist-get inserted :inserted))))
         (should (= 40 (apply #'min (mapcar (lambda (line)
                                               (plist-get (niwa-shared-editing--parse (substring line 13)) :x))
@@ -190,14 +191,14 @@
                                :background))))))
 
 (niwa-deftest niwa-tool-editing-view
-  (:doc "Read and Grep serve shared:// views; SharedEdit names targets by their hash" :quiet t)
+  (:doc "Read and Grep serve artifact:// views; SharedEdit names targets by their hash" :quiet t)
   (niwa-tool-editing-test--with-session
-    (should (string-search "No shared whiteboards or documents"
-                           (text (run "Read" '(:file_path "shared://")))))
+    (should (string-search "No artifacts in this workspace"
+                           (text (run "Read" '(:file_path "artifact://")))))
     (setq-local niwa--current-request (niwa-request--create :session session))
     (let* ((board (parse (run "SharedCreate" '(:kind "whiteboard" :title "Plan"))))
            (id (plist-get board :id))
-           (address (concat "shared://" id)))
+           (address (concat "artifact://" id)))
       ;; Created and changed items are versioned when the turn settles; a
       ;; no-op edit is not.
       (should (equal (list (cons workspace id))
@@ -214,7 +215,7 @@
       (should (equal (list (cons workspace id))
                      (niwa-request-edited-artifacts niwa--current-request)))
       (should (string-search (format "%s\twhiteboard \"Plan\"" address)
-                             (text (run "Read" '(:file_path "shared://")))))
+                             (text (run "Read" '(:file_path "artifact://")))))
       (let* ((overview (text (run "Read" (list :file_path address))))
              (hash (and (string-match "\\([0-9a-f]\\{12\\}\\) {\"id\":\"api\"" overview)
                         (match-string 1 overview))))
@@ -222,7 +223,7 @@
         (should hash)
         (should (string-search "Billing API" (text (run "Grep" (list :pattern "Billing" :path address
                                                                       :output_mode "content")))))
-        (should (string-search address (text (run "Grep" (list :pattern "Billing" :path "shared://")))))
+        (should (string-search address (text (run "Grep" (list :pattern "Billing" :path "artifact://")))))
         (should (string-match-p (concat "hash " hash)
                                 (text (run "Read" (list :file_path (concat address "/elements/api"))))))
         (should (plist-get (run "Read" (list :file_path (concat address "/view.png"))) :media))
@@ -237,9 +238,9 @@
                           'error)))
           (should (equal "stale" (plist-get (parse stale) :code)))
           (should (string-search "#e03131" (text stale))))
-        (should (string-search "Shared item not found"
-                               (text (run "Read" '(:file_path "shared://missing") 'error))))
-        (should (string-search "Unknown shared:// address"
+        (should (string-search "Artifact not found"
+                               (text (run "Read" '(:file_path "artifact://missing") 'error))))
+        (should (string-search "Unknown artifact:// address"
                                (text (run "Read" (list :file_path (concat address "/nope")) 'error))))))))
 
 (defmacro niwa-tool-editing-test--with-arrow (&rest body)
@@ -268,7 +269,7 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
                  (let* ((id (plist-get (niwa-shared-editing--parse
                                         (plist-get (call "SharedCreate" '(:kind "whiteboard" :title "Plan")) :result))
                                        :id))
-                        (png (format "shared://%s/view.png" id))
+                        (png (format "artifact://%s/view.png" id))
                         reply rendered)
                    (call "SharedEdit"
                          (list :id id :action "patch"
@@ -344,7 +345,7 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
   (niwa-tool-editing-test--with-session
     (let* ((created (parse (run "SharedCreate" '(:kind "document" :title "Long text"))))
            (id (plist-get created :id))
-           (address (concat "shared://" id))
+           (address (concat "artifact://" id))
            (tail "TAIL-SENTINEL")
            (written (concat (make-string 3000 ?x) tail)))
       (run "SharedEdit" (list :id id :action "patch"
@@ -362,7 +363,7 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
   (niwa-tool-editing-test--with-session
     (setq-local niwa--current-request (niwa-request--create :session session))
     (let* ((id (plist-get (parse (run "SharedCreate" '(:kind "document" :title "Search long text"))) :id))
-           (address (concat "shared://" id))
+           (address (concat "artifact://" id))
            (needle "CROSSBOUNDARYMARKER"))
       (run "SharedEdit" (list :id id :action "patch"
                               :changes (vector (list :id "long" :after
@@ -375,7 +376,7 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
                    (lambda (&rest args)
                      (push (nth 2 args) commands)
                      (apply start args))))
-          (dolist (path (list "shared://" address (concat address "/elements/long")))
+          (dolist (path (list "artifact://" address (concat address "/elements/long")))
             (should (string-search
                      path (text (run "Grep" (list :path path :pattern needle
                                                  :output_mode "files_with_matches")))))))
@@ -388,7 +389,7 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
   (niwa-tool-editing-test--with-session
     (setq-local niwa--current-request (niwa-request--create :session session))
     (let* ((id (plist-get (parse (run "SharedCreate" '(:kind "document" :title "Bounded files"))) :id))
-           (path (concat "shared://" id "/elements/large")))
+           (path (concat "artifact://" id "/elements/large")))
       (run "SharedEdit" (list :id id :action "patch"
                               :changes (vector (list :id "large" :after
                                                      (list :type "paragraph" :content
@@ -403,7 +404,7 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
   (niwa-tool-editing-test--with-session
     (setq-local niwa--current-request (niwa-request--create :session session))
     (let* ((id (plist-get (parse (run "SharedCreate" '(:kind "document" :title "Locations"))) :id))
-           (address (concat "shared://" id "/elements/long"))
+           (address (concat "artifact://" id "/elements/long"))
            (needle "LOCATION-NEEDLE"))
       (run "SharedEdit" (list :id id :action "patch"
                               :changes (vector (list :id "long" :after
@@ -421,7 +422,7 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
   (niwa-tool-editing-test--with-session
     (setq-local niwa--current-request (niwa-request--create :session session))
     (let* ((id (plist-get (parse (run "SharedCreate" '(:kind "document" :title "Later rows"))) :id))
-           (address (concat "shared://" id)))
+           (address (concat "artifact://" id)))
       (cl-labels
           ((host (args)
              (let (reply)
@@ -434,7 +435,7 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
              (let ((hits (text (run "Grep" (list :path path :pattern needle :output_mode "content"
                                                 :context 1)))))
                (ert-info ((format "Grep %S at %s" needle path))
-                 (should (string-match "\\(shared://[^[:space:]]+\\):\\([0-9]+\\):" hits)))
+                 (should (string-match "\\(artifact://[^[:space:]]+\\):\\([0-9]+\\):" hits)))
                (let ((target (match-string 1 hits)) (line (string-to-number (match-string 2 hits))))
                  (should (string-search needle (text (run "Read" (list :file_path target :offset line :limit 1)))))
                  (should (string-search (format "%s-%d-" target (1- line)) hits))))))
@@ -528,7 +529,7 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
       (should (string-search "\"x\":40" line))
       (should (string-search "\"width\":200" line))
       (should (plist-get edit :media))
-      (should (plist-get (run "Read" (list :file_path (format "shared://%s/images/%s" id file-id)))
+      (should (plist-get (run "Read" (list :file_path (format "artifact://%s/images/%s" id file-id)))
                          :media))
       ;; A symlink to an image is read through to the image.
       (make-symbolic-link file link)
@@ -552,7 +553,7 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
                do (should file-id)
                (should (equal mime (plist-get
                                     (car (plist-get
-                                          (run "Read" (list :file_path (format "shared://%s/images/%s" id file-id)))
+                                          (run "Read" (list :file_path (format "artifact://%s/images/%s" id file-id)))
                                           :media))
                                     :mime))))))
   :doc "puts a sessions://current/work/ image after a chosen document block, described, and a second at the end"
@@ -560,17 +561,17 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
     (niwa-tool-editing-test--png (file-name-concat directory "local" "plot.png"))
     (let* ((id (plist-get (parse (run "SharedCreate" '(:kind "document" :title "Report"))) :id))
            (first-block
-            (let ((overview (text (run "Read" (list :file_path (concat "shared://" id))))))
+            (let ((overview (text (run "Read" (list :file_path (concat "artifact://" id))))))
               (should (string-match "\"id\":\"\\([^\"]+\\)\"" overview))
               (match-string 1 overview)))
            (head (parse (run "SharedEdit" (list :id id :action "image" :source "sessions://current/work/plot.png"
                                                 :alt "Plot" :afterId first-block)))))
       (should (string-search "\"alt\":\"Plot\"" (aref (plist-get head :changed) 0)))
       (run "SharedEdit" (list :id id :action "image" :source "sessions://current/work/plot.png"))
-      (let ((overview (text (run "Read" (list :file_path (concat "shared://" id))))))
+      (let ((overview (text (run "Read" (list :file_path (concat "artifact://" id))))))
         (should (= 2 (with-temp-buffer
                        (insert overview)
-                       (how-many (regexp-quote (format "shared://%s/images/" id)) (point-min)))))
+                       (how-many (regexp-quote (format "artifact://%s/images/" id)) (point-min)))))
         (should (< (string-match "\"type\":\"paragraph\"" overview)
                    (string-match "\"type\":\"image\"" overview))))))
   :doc "copies an image between shared items by address, keeping its content-addressed file"
@@ -581,9 +582,9 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
            (file-id (niwa-tool-editing-test--file-id
                      (parse (run "SharedEdit" (list :id one :action "image" :source file :x 0 :y 0)))))
            (copied (parse (run "SharedEdit" (list :id two :action "image" :x 0 :y 0
-                                                  :source (format "shared://%s/images/%s" one file-id)))))
+                                                  :source (format "artifact://%s/images/%s" one file-id)))))
            (snapshot (parse (run "SharedEdit" (list :id two :action "image" :x 300 :y 0
-                                                    :source (format "shared://%s/view.png" one))))))
+                                                    :source (format "artifact://%s/view.png" one))))))
       (should (equal file-id (niwa-tool-editing-test--file-id copied)))
       (should-not (equal file-id (niwa-tool-editing-test--file-id snapshot)))))
   :doc "explains what is wrong with a source that is no usable image and changes nothing"
@@ -605,10 +606,10 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
       (should (string-search "Not a supported image" (funcall refuse gif)))
       (should (string-search "limited to" (funcall refuse huge)))
       (should (string-search "not an image: it reads as text"
-                             (funcall refuse (concat "shared://" id))))
+                             (funcall refuse (concat "artifact://" id))))
       (should (string-search "needs source"
                              (text (run "SharedEdit" (list :id id :action "image") 'error))))
-      (should (string-search "0 elements" (text (run "Read" (list :file_path (concat "shared://" id))))))))
+      (should (string-search "0 elements" (text (run "Read" (list :file_path (concat "artifact://" id))))))))
 )
 
 (niwa-deftest niwa-tool-editing--save-image
@@ -624,7 +625,7 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
            (id (plist-get (parse (run "SharedCreate" '(:kind "whiteboard" :title "Plots"))) :id))
            (file-id (niwa-tool-editing-test--file-id
                      (parse (run "SharedEdit" (list :id id :action "image" :source file :x 0 :y 0)))))
-           (source (format "shared://%s/images/%s" id file-id))
+           (source (format "artifact://%s/images/%s" id file-id))
            (out (file-name-concat directory "exports" "saved.png"))
            (view (file-name-concat directory "exports" "board.png")))
       (should (string-search "Saved" (text (run "SharedSaveImage" (list :source source :file_path out)))))
@@ -636,7 +637,7 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
                              (text (run "SharedSaveImage" (list :source source :file_path out) 'error))))
       (should (equal (niwa-tool-editing-test--bytes file)
                      (niwa-tool-editing-test--bytes out)))
-      (run "SharedSaveImage" (list :source (format "shared://%s/view.png" id) :file_path view))
+      (run "SharedSaveImage" (list :source (format "artifact://%s/view.png" id) :file_path view))
       (should (equal "\211PNG" (substring (niwa-tool-editing-test--bytes view) 0 4)))))
   :doc "saves a document's image by the key its source shows"
   (niwa-tool-editing-test--with-session
@@ -644,9 +645,9 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
            (id (plist-get (parse (run "SharedCreate" '(:kind "document" :title "Report"))) :id))
            (out (file-name-concat directory "from-doc.png")))
       (run "SharedEdit" (list :id id :action "image" :source file))
-      (let ((overview (text (run "Read" (list :file_path (concat "shared://" id))))))
-        (should (string-match (format "shared://%s/images/\\([^\"]+\\)\"" id) overview))
-        (run "SharedSaveImage" (list :source (format "shared://%s/images/%s" id (match-string 1 overview))
+      (let ((overview (text (run "Read" (list :file_path (concat "artifact://" id))))))
+        (should (string-match (format "artifact://%s/images/\\([^\"]+\\)\"" id) overview))
+        (run "SharedSaveImage" (list :source (format "artifact://%s/images/%s" id (match-string 1 overview))
                                      :file_path out)))
       (should (equal (niwa-tool-editing-test--bytes file)
                      (niwa-tool-editing-test--bytes out)))))
@@ -656,13 +657,13 @@ fetched independently of Read.  `call' runs a tool and returns its outcome."
            (out (file-name-concat directory "never.png"))
            (refuse (lambda (source)
                      (text (run "SharedSaveImage" (list :source source :file_path out) 'error)))))
-      (should (string-search "SharedSaveImage reads shared://" (funcall refuse "sessions://current/work/plot.png")))
-      (should (string-search "SharedSaveImage reads shared://" (funcall refuse "/etc/hostname")))
-      (should (string-search "SharedSaveImage reads shared://" (funcall refuse (concat "shared://" id))))
-      (should (string-search "No image" (funcall refuse (format "shared://%s/images/missing" id))))
+      (should (string-search "SharedSaveImage reads artifact://" (funcall refuse "sessions://current/work/plot.png")))
+      (should (string-search "SharedSaveImage reads artifact://" (funcall refuse "/etc/hostname")))
+      (should (string-search "SharedSaveImage reads artifact://" (funcall refuse (concat "artifact://" id))))
+      (should (string-search "No image" (funcall refuse (format "artifact://%s/images/missing" id))))
       (let ((niwa-protected-paths (list (cons out 'read-only))))
         (should (string-search "Protected state"
-                               (funcall refuse (format "shared://%s/view.png" id)))))
+                               (funcall refuse (format "artifact://%s/view.png" id)))))
       (should-not (file-exists-p out)))))
 
 (niwa-deftest niwa-tool-editing--register

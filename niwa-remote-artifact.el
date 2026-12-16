@@ -9,7 +9,7 @@
 ;; the workspace under its origin id or a chosen name (its alias).  From then on
 ;; it is served by the remote adapter behind `niwa-artifact-backend': it
 ;; is listed in Project artifacts, attaches to sessions, and agents read and
-;; edit it with unchanged `shared://' addresses, SharedEdit and ApplyPatch.
+;; edit it with unchanged `artifact://' addresses, SharedEdit and ApplyPatch.
 ;; Every read and edit goes live to the origin, which executes it; nothing
 ;; about the artifact is written into the local store and nothing is cached.
 ;;
@@ -35,7 +35,7 @@
 ;; The origin vocabulary each local editing action maps to is
 ;; `niwa-remote-artifact--translate'.  An HTML artifact's files have
 ;; their own actions there, which ApplyPatch uses for the addresses
-;; shared://ALIAS/files/PATH: read a file with its hash, list the files,
+;; artifact://ALIAS/files/PATH: read a file with its hash, list the files,
 ;; and write or delete one only if its hash still matches.
 
 ;;; Code:
@@ -179,6 +179,13 @@ artifact's as the origin last reported them.")
 (defun niwa-remote-artifact--ref (link)
   "Return the opaque reference of LINK: its events and status carry it."
   (substring (secure-hash 'sha256 link) 0 16))
+
+(defun niwa-remote-artifact-binding (workspace alias)
+  "Return the non-secret origin identity of WORKSPACE's attached ALIAS."
+  (when-let* (((niwa-artifact-backend-registered-p workspace alias))
+              (entry (niwa-remote-artifact--entry workspace alias))
+              (id (plist-get entry :id)))
+    (list id (niwa-remote-artifact--ref (plist-get entry :link)))))
 
 (defun niwa-remote-artifact--remember (workspace)
   "Remember WORKSPACE so origin changes can be announced to it."
@@ -439,8 +446,8 @@ do."
                           :shape 'image))
            ("discussions"
             (error "Discussions of a remote artifact stay at its origin"))
-           (_ (error "Read shared://%s for the elements of a remote artifact" alias)))))
-      ;; The origin's own libraries, as shared://ALIAS/library shows them.
+           (_ (error "Read artifact://%s for the elements of a remote artifact" alias)))))
+      ;; The origin's own libraries, as artifact://ALIAS/library shows them.
       ("library-view"
        (list :body (append (list :action "library" :part (plist-get args :part))
                            (when-let* ((name (plist-get args :library))) (list :library name))
@@ -509,7 +516,7 @@ the model knows the artifact by its alias here."
     (when (equal (alist-get 'id model) (plist-get entry :id))
       (setf (alist-get 'id model) alias))
     (when (alist-get 'address model)
-      (setf (alist-get 'address model) (concat "shared://" alias)))
+      (setf (alist-get 'address model) (concat "artifact://" alias)))
     (decode-coding-string (json-serialize model :null-object :null :false-object :false)
                           'utf-8-unix)))
 
@@ -517,12 +524,17 @@ the model knows the artifact by its alias here."
   "Return the local editing reply to the origin's REPLY.
 ALIAS, ENTRY and the local ARGS name the request; SHAPE is from
 `niwa-remote-artifact--translate'.  The origin names its libraries
-shared://library, which here are ALIAS's."
+artifact://ID/library/, which here are ALIAS's."
   (let* ((result (plist-get reply :result))
-         (library (concat "shared://" alias "/library"))
+         (library (concat "artifact://" alias "/library"))
          (library-text (lambda ()
-                         (string-replace "shared://library" library
-                                         (or (plist-get result :text) "")))))
+                         ;; Only the generated first line carries library links.
+                         (let* ((text (or (plist-get result :text) ""))
+                                (end (string-search "\n" text)))
+                           (if (not (string-match-p "\\`[0-9]+ library items?; " text)) text
+                             (concat (string-replace (concat "artifact://" (plist-get entry :id) "/library/")
+                                                     (concat library "/") (substring text 0 end))
+                                     (and end (substring text end))))))))
     (cond
      ((plist-get reply :error)
       (cond
@@ -544,14 +556,14 @@ shared://library, which here are ALIAS's."
                   (vector (niwa-remote-artifact--search-document
                            (if-let* ((name (plist-get args :library)))
                                (concat library "/" (niwa-resource-encode-component name))
-                             library)
+                             (concat library "/"))
                            (funcall library-text))))))
      ((eq shape 'text) (list :result (list :text (plist-get result :text))))
      ((eq shape 'search)
       (list :result
             (list :documents
                   (vector (niwa-remote-artifact--search-document
-                           (concat "shared://" alias
+                           (concat "artifact://" alias
                                    (if (equal (plist-get args :part) "history") "/history" ""))
                            (or (plist-get result :text) ""))))))
      ((memq shape '(image library))
@@ -595,6 +607,8 @@ reply is discarded, though an edit already sent may land at the origin."
                  (niwa-artifact-store-changed workspace))
                (cond
                 (cancelled (funcall deliver (list :error "Editing operation cancelled")))
+                ((not (equal entry (niwa-remote-artifact--entry workspace alias)))
+                 (funcall deliver (list :error "Artifact attachment changed")))
                 ((plist-get outcome :error)
                  (funcall deliver (list :error (plist-get outcome :error))))
                 ((and authorize (not (funcall authorize)))
@@ -645,6 +659,8 @@ reachability of links not checked lately."
             (title (or (plist-get status :title) (plist-get entry :title))))
        (pcase detail
          ('ids (list :id alias))
+         ('resources (list :id alias :kind (intern (plist-get entry :kind)) :title title
+                           :remote t :tier (plist-get entry :tier)))
          ('items (list :id alias :kind (plist-get entry :kind) :title title
                        :revision (plist-get status :revision)))
          (_
@@ -748,7 +764,7 @@ Attaching a link again refreshes it and may rename it."
                            entries)))
       (niwa-remote-artifact--remember workspace)
       (niwa-artifact-backend-register workspace alias niwa-remote-artifact--adapter)
-      (message "niwa: attached shared://%s, %s \"%s\" (%s link)" alias kind
+      (message "niwa: attached artifact://%s, %s \"%s\" (%s link)" alias kind
                (plist-get welcome :title)
                (if (eq t (plist-get welcome :readOnly)) "view" "edit"))
       alias)))

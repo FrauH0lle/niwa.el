@@ -1,4 +1,4 @@
-/* The model's view of shared items: text addressed as shared://ITEM, one
+/* The model's view of shared items: text addressed as artifact://ITEM, one
    line per element or top-level block with the hash SharedEdit names it by.
    Long values point to their own address instead of filling the line, and
    embedded image data stays out of text, so a read costs what it shows. */
@@ -22,14 +22,14 @@ export function contentHash(value) {
   return hash.toString(16).padStart(16, '0').slice(0, 12);
 }
 
-export const address = (id, ...parts) => [`shared://${id}`, ...parts].join('/');
+export const address = (id, ...parts) => [`artifact://${id}`, ...parts].join('/');
 /* The identity of every item's discussion about the whole item. */
 export const GENERAL_DISCUSSION = 'general';
 export const nodesOf = (kind, content) => (kind === 'whiteboard' ? content : content.content || []);
 export const nodeId = (kind, node) => (kind === 'whiteboard' ? node.id : node.attrs?.id);
 
 /* Document images are named by their data, never spelled out in text. */
-const IMAGE = /^shared:\/\/[a-zA-Z0-9_-]{1,80}\/images\/(img-[0-9a-f]{12})$/;
+const IMAGE = /^artifact:\/\/[a-zA-Z0-9_-]{1,80}\/images\/(img-[0-9a-f]{12})$/;
 const imageKey = (src) => `img-${contentHash(src)}`;
 function mapImages(node, replace) {
   if (Array.isArray(node)) return node.map((n) => mapImages(n, replace));

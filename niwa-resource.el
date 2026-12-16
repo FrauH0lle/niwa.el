@@ -73,11 +73,17 @@
 ;; `niwa-artifact-backend'
 (declare-function niwa-artifact-backend-catalog "niwa-artifact-backend"
                   (workspace &optional detail))
-(declare-function niwa-artifact-backend-present-p "niwa-artifact-backend" (workspace id))
+(declare-function niwa-artifact-backend-kind "niwa-artifact-backend" (workspace id))
 (declare-function niwa-artifact-backend-registered-p "niwa-artifact-backend" (workspace id))
 (autoload 'niwa-artifact-backend-catalog "niwa-artifact-backend")
-(autoload 'niwa-artifact-backend-present-p "niwa-artifact-backend")
+(autoload 'niwa-artifact-backend-kind "niwa-artifact-backend")
 (autoload 'niwa-artifact-backend-registered-p "niwa-artifact-backend")
+
+;; `niwa-artifact-store'
+(declare-function niwa-artifact-store-artifact-directory "niwa-artifact-store" (workspace id))
+(declare-function niwa-artifact-store-file-path "niwa-artifact-store" (workspace id file))
+(autoload 'niwa-artifact-store-artifact-directory "niwa-artifact-store")
+(autoload 'niwa-artifact-store-file-path "niwa-artifact-store")
 
 ;; `niwa-coordination'
 (declare-function niwa-coordination-external-task-ids "niwa-coordination" (session))
@@ -212,7 +218,7 @@
 (autoload 'niwa-workspace-resource-execute "niwa-workspace-resource")
 
 (defconst niwa-resource-supported-schemes
-  '(skill history memory mcp shared niwa info workspace sessions tools)
+  '(skill history memory mcp artifact niwa info workspace sessions tools)
   "Closed set of resource address schemes understood by niwa.")
 
 (defconst niwa-resource--unreserved
@@ -698,10 +704,10 @@ SCHEME is nil, include roster metadata without resolving skill identities."
          (journal-p (and (memq scheme '(nil memory))
                          (niwa-resource--workspace context session)
                          (not (niwa-coordination-externally-triggered-p session))))
-         (shared-items (and (memq scheme '(nil shared))
+         (shared-items (and (memq scheme '(nil artifact))
                             session
                             (niwa-artifact-backend-catalog
-                             (niwa-session-workspace session) 'items)))
+                             (niwa-session-workspace session) 'resources)))
          (servers (and (memq scheme '(nil mcp))
                        (fboundp 'mcp-hub-get-servers)
                        (condition-case nil
@@ -1029,6 +1035,9 @@ Physical resolution is intentionally not performed here."
                      (signal 'niwa-resource-error '("Invalid tool name")))
                    (list :components parts :dynamic-p (null parts))))
                 ('skill (niwa-resource--parse-skill-tail tail))
+                ('artifact
+                 (list :components (niwa-resource--exact-components tail)
+                       :dynamic-p (string-empty-p tail)))
                 ('history
                  (let ((parts (niwa-resource--parse-components tail)))
                    (unless (and (equal (car parts) "saved") (<= (length parts) 3)
@@ -1062,7 +1071,8 @@ Physical resolution is intentionally not performed here."
                                          components))
                               "")))
                  (t "")))
-               ((or (and (eq scheme 'sessions)
+               ((or (and (eq scheme 'artifact) (equal (cdr components) '("library")))
+                    (and (eq scheme 'sessions)
                          (member (cdr components) '(("agents") ("tasks") ("history") ("schedules")
                                                     ("history" "turns")
                                                     ("executions") ("executions" "output"))))
@@ -1080,8 +1090,8 @@ Physical resolution is intentionally not performed here."
                    ((plist-get specific :dynamic-p) 'dynamic)
                    ((and (eq scheme 'sessions) (plist-get specific :working))
                     (if (equal (car components) "current") 'session-relative 'workspace-relative))
-                   ((memq scheme '(history shared))
-                    'session-relative)
+                   ((eq scheme 'artifact) 'workspace-relative)
+                   ((eq scheme 'history) 'session-relative)
                    (t 'exact)))))
         (list :scheme scheme
               :agent-path (plist-get specific :agent-path)
@@ -1288,13 +1298,11 @@ Each element is (RELATIVE . ACCESSES), ACCESSES being (SESSION . TIME) rows."
   "Identity of a shared item, element, block or image.")
 
 (defun niwa-resource--shared-shape-p (components)
-  "Return non-nil when COMPONENTS name a `shared://' resource.
+  "Return non-nil when COMPONENTS name an `artifact://' resource.
 Items are `ID' with `view.png', `discussions', `history', `elements/ID' and
-`images/KEY' descendants; a remote HTML artifact has `files', listing its
-files, and `files/PATH', one file.  `library' lists element libraries,
-optionally one library by name, each with a `sheet.png', and previews one
-item at `LIBRARY/ITEM-ID/view.png'.  A remote whiteboard's `ID/library'
-has the same shapes for its origin's libraries."
+`images/KEY' descendants; an HTML artifact has `files', listing its
+files, and `files/PATH', one file.  A board's `ID/library/' selects its
+origin's libraries, sheets and item previews."
   (cl-flet ((id-p (value)
               (and (stringp value)
                    (string-match-p niwa-resource--shared-identity value)))
@@ -1303,7 +1311,6 @@ has the same shapes for its origin's libraries."
                 ((or 'nil `(,_) `(,_ "sheet.png") `(,_ ,_ "view.png")) t))))
     (pcase components
       ('nil t)
-      (`("library" . ,rest) (library-p rest))
       (`(,id) (id-p id))
       (`(,id ,(or "view.png" "discussions" "history")) (id-p id))
       (`(,id "library" . ,rest) (and (id-p id) (library-p rest)))
@@ -1314,15 +1321,13 @@ has the same shapes for its origin's libraries."
                       path))))))
 
 (defun niwa-resource-shared-file-p (components)
-  "Return non-nil when `shared://' COMPONENTS name a remote artifact's file.
-Such an address, shared://ID/files/PATH, is an HTML artifact's file at
-its origin: content, never a local path."
+  "Return non-nil when `artifact://' COMPONENTS name an authored file."
   (and (equal (cadr components) "files") (cddr components) t))
 
 (defun niwa-resource-remote-file (address)
-  "Return (ID . FILE) when ADDRESS is shared://ID/files/FILE, else nil.
-FILE is the file's path relative to the remote artifact's directory."
-  (when (and (stringp address) (string-prefix-p "shared://" address))
+  "Return (ID . FILE) when ADDRESS is artifact://ID/files/FILE, else nil.
+FILE is relative to the artifact's directory.  Shape does not prove origin."
+  (when (and (stringp address) (string-prefix-p "artifact://" address))
     (condition-case nil
         (let ((components (plist-get (niwa-resource-parse-address address) :components)))
           (when (and (niwa-resource-shared-file-p components)
@@ -1331,36 +1336,39 @@ FILE is the file's path relative to the remote artifact's directory."
       (niwa-resource-error nil))))
 
 (defun niwa-resource--shared-available-p (components session)
-  "Return non-nil when shared COMPONENTS resolve in SESSION's workspace.
-Item addresses need an existing item, and `files' and `ID/library'
-addresses a remote one; listings and libraries always resolve."
+  "Return non-nil when COMPONENTS resolve in SESSION's artifact catalog."
   (or (null components)
-      (equal (car components) "library")
-      (and session
-           (if (member (cadr components) '("files" "library"))
-               (niwa-artifact-backend-registered-p (niwa-session-workspace session)
-                                                      (car components))
-             (niwa-artifact-backend-present-p (niwa-session-workspace session)
-                                                 (car components)))
-           t)))
+      (when-let* ((workspace (and session (niwa-session-workspace session)))
+                  (kind (niwa-artifact-backend-kind workspace (car components))))
+        (pcase (cadr components)
+          ('nil t)
+          ("files" (not (memq kind '(whiteboard document))))
+          ("library" (eq kind 'whiteboard))
+          (_ (memq kind '(whiteboard document)))))))
 
-(defun niwa-resource--shared-list-result (session)
-  "Return the workspace's shared item listing for a bare `shared://' Read.
-Items attached to SESSION are marked."
-  (let ((items (and session (niwa-artifact-backend-catalog
-                             (niwa-session-workspace session) 'items)))
-        (attached (and session (niwa-session-attached-artifacts session))))
-    (concat
-     (if items
-         (mapconcat (lambda (item)
-                      (format "shared://%s\t%s %S%s"
-                              (plist-get item :id) (plist-get item :kind)
-                              (plist-get item :title)
-                              (if (member (plist-get item :id) attached)
-                                  " · attached" "")))
-                    items "\n")
-       "No shared whiteboards or documents in this project; SharedCreate starts one.")
-     "\nshared://library\tWhiteboard element libraries for SharedEdit insert")))
+(defun niwa-resource-artifact-file-address (id file)
+  "Return the address of authored FILE in artifact ID."
+  (concat "artifact://" id "/files/"
+          (mapconcat #'niwa-resource-encode-component (split-string file "/") "/")))
+
+(defun niwa-resource--artifact-rows (session)
+  "Return (ADDRESS ID DESCRIPTION) rows for SESSION without probing origins."
+  (let* ((workspace (niwa-session-workspace session))
+         (print-escape-newlines t)
+         (attached (niwa-session-attached-artifacts session)))
+    (cl-loop for row in (niwa-artifact-backend-catalog workspace 'resources)
+             for id = (plist-get row :id)
+             for kind = (plist-get row :kind)
+             for address = (concat "artifact://" id)
+             collect
+             (list address id
+                   (format "%s\t%s %S · %s · %s · %s" address kind (plist-get row :title)
+                           (cond ((plist-get row :remote)
+                                  (format "remote (%s link)" (plist-get row :tier)))
+                                 ((plist-get row :shared) "shared") (t "not shared"))
+                           (if (member id attached) "attached" "not attached")
+                           (if (memq kind '(whiteboard document)) "collaborative"
+                             (concat "files: " address "/files")))))))
 
 (defun niwa-resource--mcp-servers ()
   "Return current MCP server metadata, or signal when mcp.el is absent."
@@ -1907,12 +1915,18 @@ the union index read, which already tolerates missing roots."
                       (if roots
                           "No memory files found under memory://."
                         "No memory roots configured.")))))))
-      ('shared
-       (if (and (null components) (eq operation 'read))
-           (niwa-resource--shared-list-result session)
-         ;; Everything else is computed by the workspace's editing host, which
-         ;; answers asynchronously; Read and Grep fetch it themselves.
-         (list :shared-view components)))
+      ('artifact
+       (cond
+        ((and (null components) (memq operation '(read glob)))
+         (let ((rows (niwa-resource--artifact-rows session)))
+           (cond ((eq operation 'glob) rows)
+                 (rows (mapconcat #'caddr rows "\n"))
+                 (t "No artifacts in this workspace."))))
+        ((and components (null (cdr components)) (eq operation 'read)
+              (not (memq (niwa-artifact-backend-kind (niwa-session-workspace session) (car components))
+                         '(whiteboard document))))
+         (caddr (assoc (plist-get data :address) (niwa-resource--artifact-rows session))))
+        (t (list :shared-view components))))
       ('mcp
        (let* ((server (car components))
               (info (and server (niwa-resource--mcp-server server))))
@@ -2080,11 +2094,16 @@ before an authorized handler receives a backing path or virtual record."
                   physical (niwa-resource--safe-path
                             root (cdr components))
                   data (plist-put data :memory-root memory-root))))))
-     ((eq scheme 'shared)
-      (unless (niwa-resource--shared-available-p components session)
-        (setq data (plist-put data :unavailable-p t)))))
+     ((eq scheme 'artifact)
+      (if (not (niwa-resource--shared-available-p components session))
+          (setq data (plist-put data :unavailable-p t))
+        (when (and (eq operation 'apply-patch) (plist-get data :root))
+          (let ((workspace (niwa-session-workspace session)) (id (car components)))
+            (unless (niwa-artifact-backend-registered-p workspace id)
+              (setq root (niwa-artifact-store-artifact-directory workspace id)
+                    physical (niwa-artifact-store-file-path workspace id (string-join (cddr components) "/")))))))))
     (when (and (eq operation 'apply-patch)
-               (or (eq scheme 'memory)
+               (or (memq scheme '(memory artifact))
                    (eq (plist-get data :working) 'shared))
                (not (equal root (plist-get data :root))))
       (signal 'niwa-resource-error
@@ -2140,7 +2159,10 @@ errors before any content or handler is reached."
       (unless (or (eq operation 'read)
                   (and (eq scheme 'info)
                        (eq operation (if (cdr components) 'grep 'glob)))
-                  (and (eq operation 'grep) (eq scheme 'shared))
+                  (and (eq scheme 'artifact)
+                       (or (eq operation 'grep)
+                           (and (eq operation 'glob)
+                                (or (null components) (equal (cadr components) "files")))))
                   (and (eq operation 'grep) (eq scheme 'workspace) (equal components '("worktrees")))
                   (and (eq operation 'grep) (eq scheme 'sessions) (equal (cadr components) "history"))
                   (and (memq operation '(glob grep))
@@ -2161,7 +2183,7 @@ errors before any content or handler is reached."
                            (eq scheme 'history)))
                   (and (eq operation 'apply-patch)
                        (or working (eq scheme 'memory)
-                           (and (eq scheme 'shared)
+                           (and (eq scheme 'artifact)
                                 (niwa-resource-shared-file-p components)))))
         (signal 'niwa-resource-error
                 (list (format "%s does not support %s:// resources"
@@ -2251,13 +2273,20 @@ errors before any content or handler is reached."
         (setq logical-p t))
        ((eq scheme 'mcp)
         (setq logical-p t))
-       ((eq scheme 'shared)
+       ((eq scheme 'artifact)
         (unless (niwa-resource--shared-shape-p components)
           (signal 'niwa-resource-error
-                  (list "Unknown shared:// address; Read shared:// for this project's items")))
-        (setq logical-p t)
+                  (list "Unknown artifact:// address; Read artifact:// for this project's items")))
         (unless (niwa-resource--shared-available-p components session)
-          (setq data (plist-put data :unavailable-p t)))))
+          (if (eq operation 'apply-patch)
+              (signal 'niwa-resource-unavailable '("No authored files at this address; Read artifact://"))
+            (setq data (plist-put data :unavailable-p t))))
+        (if (and (eq operation 'apply-patch)
+                 (not (niwa-artifact-backend-registered-p workspace (car components))))
+            (setq root (niwa-artifact-store-artifact-directory workspace (car components))
+                  physical (niwa-artifact-store-file-path workspace (car components)
+                                                          (string-join (cddr components) "/")))
+          (setq logical-p t))))
       (setq data (plist-put data :root root))
       (setq data (plist-put data :physical-path physical))
       (setq data (plist-put data :logical-p logical-p))
@@ -2298,7 +2327,7 @@ errors before any content or handler is reached."
         "Workspace discovery requires a session workspace"))
      ((eq scheme 'history)
       (when unavailable "Saved history requires a workspace"))
-     ((and (memq scheme '(history shared)) (null session))
+     ((and (memq scheme '(history artifact)) (null session))
       (format "%s resources require a session"
               (capitalize (symbol-name scheme))))
      ((not unavailable) nil)
@@ -2322,8 +2351,8 @@ errors before any content or handler is reached."
       "Journal resources require a workspace")
      ((eq scheme 'memory)
       "Memory root is not configured; Read memory:// to discover configured roots")
-     ((eq scheme 'shared)
-      "Shared item not found; Read shared:// to list this project's whiteboards and documents")
+     ((eq scheme 'artifact)
+      "Artifact not found; Read artifact:// to list this workspace’s artifacts")
      (t "Internal resource error: availability failure has no reason"))))
 
 (defun niwa-resource-attempt-address (attempt)
@@ -2338,7 +2367,7 @@ artifact's file stays current while the artifact remains attached."
   (let ((data (copy-sequence (gethash attempt niwa-resource--attempt-table))))
     (cond
      ((not (eq (plist-get data :operation) 'apply-patch)) nil)
-     ((eq (plist-get data :scheme) 'shared)
+     ((and (eq (plist-get data :scheme) 'artifact) (plist-get data :logical-p))
       (let ((workspace (plist-get data :workspace))
             (id (car (plist-get data :components))))
         (lambda ()
@@ -2371,7 +2400,7 @@ remote artifact's file has no backing path: it is content at its origin,
 authorized as an edit like SharedEdit's, not as a local file."
   (let ((data (gethash attempt niwa-resource--attempt-table)))
     (when (and (eq (plist-get data :operation) 'apply-patch)
-               (not (eq (plist-get data :scheme) 'shared))
+               (not (and (eq (plist-get data :scheme) 'artifact) (plist-get data :logical-p)))
                (not (memq (plist-get data :working) '(plans private))))
       (or (plist-get data :physical-path)
           (signal 'niwa-resource-unavailable

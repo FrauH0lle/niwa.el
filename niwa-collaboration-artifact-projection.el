@@ -6,7 +6,7 @@
 ;; the workspace artifact store.  This is
 ;; the path-domain and file-stat leaf used by collaboration projection; file
 ;; bytes remain host-only until an authenticated guest requests a published
-;; record id.  A write to a remote artifact's file, shared://ALIAS/files/PATH,
+;; record id.  A write to a remote artifact's file, artifact://ALIAS/files/PATH,
 ;; projects a card for that artifact too; its origin serves the bytes.
 
 ;;; Code:
@@ -39,6 +39,10 @@
                   "niwa-execution-target" (target path &optional directory))
 (autoload 'niwa-execution-target-create "niwa-execution-target")
 (autoload 'niwa-execution-target-expand-path "niwa-execution-target")
+
+;; `niwa-remote-artifact'
+(declare-function niwa-remote-artifact-binding "niwa-remote-artifact" (workspace alias))
+(autoload 'niwa-remote-artifact-binding "niwa-remote-artifact")
 
 ;; `niwa-resource'
 (declare-function niwa-resource-remote-file "niwa-resource" (address))
@@ -115,18 +119,20 @@ without target I/O on streaming projection ticks."
 
 (defun niwa-collaboration--remote-artifact-field (session file)
   "Return the card of settled ApplyPatch FILE in a remote artifact, or nil.
-FILE's path is shared://ALIAS/files/PATH of an artifact SESSION's
+FILE's path is artifact://ALIAS/files/PATH of an artifact SESSION's
 workspace has attached.  Its size is that of the bytes ApplyPatch wrote,
 which FILE records."
   (pcase-let* ((path (or (plist-get file :move-path) (plist-get file :path)))
                (`(,alias . ,relative) (niwa-resource-remote-file path))
                (workspace (niwa-session-workspace session)))
     (when (and alias (not (eq (plist-get file :kind) 'delete))
-               (niwa-artifact-backend-registered-p workspace alias))
+               (plist-get file :binding)
+               (equal (plist-get file :binding) (niwa-remote-artifact-binding workspace alias)))
       (let* ((row (cl-find alias (niwa-artifact-backend-catalog workspace 'items)
                            :key (lambda (row) (plist-get row :id)) :test #'equal))
              (title (plist-get row :title)))
         (append (list :artifact (concat alias "/" relative) :store alias
+                      :binding (plist-get file :binding)
                       ;; Null until the origin announces a change.
                       :artifactRevision (plist-get row :revision))
                 (when-let* ((size (plist-get file :size))) (list :size size))
@@ -139,7 +145,7 @@ SESSION supplies the artifact root and execution target.  BASE-DIRECTORY is
 the directory against which ApplyPatch resolved relative paths.  Move records
 publish their destination; deletes publish no new card, while an older card
 for the deleted path will re-project as missing."
-  (if (string-prefix-p "shared://" (or (plist-get file :move-path) (plist-get file :path) ""))
+  (if (plist-get file :binding)
       (niwa-collaboration--remote-artifact-field session file)
     (niwa-collaboration--local-artifact-field session file base-directory)))
 
@@ -155,8 +161,10 @@ See `niwa-collaboration--artifact-field' for SESSION and BASE-DIRECTORY."
                 (target (or session-target
                             (niwa-execution-target-create dir)))
                 (full (ignore-errors
-                        (niwa-execution-target-expand-path
-                         target path (if session-target base-directory dir))))
+                        (if-let* ((parts (niwa-resource-remote-file path)))
+                            (file-name-concat dir (car parts) (cdr parts))
+                          (niwa-execution-target-expand-path
+                           target path (if session-target base-directory dir)))))
                 (relative (and full (niwa-artifact-store-relative
                                      (niwa-session-workspace session) full)))
                 ((and (not (string-empty-p relative))

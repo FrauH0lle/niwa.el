@@ -225,12 +225,16 @@ test(
       // change is refused as stale with the current content.
       const html = '<!doctype html>\n<h1>Hello</h1>\n<input><button>Next</button><div style="height:2000px"></div>';
       await origin('HtmlFile', { id: 'landing', file: 'index.html', title: 'Landing', content: html });
-      const site = await origin('ArtifactSharing', { id: 'landing', operation: 'share' });
+      const shareSite = { id: 'landing', operation: 'share' };
+      const site = await origin('ArtifactSharing', shareSite);
       assert.match(site.edit, /^http:\/\/127\.0\.0\.1:\d+\/#/);
       // Open the panel while the origin connects the new artifact room.
       await page.goto(`${links.full}?artifact=landing`);
       assert.match(execFileSync(process.execPath, [cli, 'attach', site.edit, '--name', 'site'],
         { env: consumer, encoding: 'utf8' }), /Attached site: Landing \(html, edit link\)/);
+      // The CLI received the origin's welcome. Attach Emacs to that same live room.
+      const alias = await origin('ArtifactSharing', { ...shareSite, alias: 'outside' });
+      assert.ok(alias.edit === site.edit, 'Emacs attached to a different share');
       const listed = await mcp.call('list_artifacts', {});
       assert.match(listed.text, /^site: "Landing" html from 127\.0\.0\.1, edit link, origin reachable$/m, listed.text);
       const primary = await mcp.call('read_artifact', { name: 'site' });
@@ -291,6 +295,19 @@ test(
       await reloadButton.click();
       await until(async () => (await heading()) === 'Hello, world');
       assert.equal(await reloadButton.isHidden(), true);
+      const address = 'artifact://landing/files/index.html';
+      assert.match((await origin('Read', {file_path: address})).result, /Hello, world/);
+      await origin('ApplyPatch', {patch: `*** Begin Patch\n*** Update File: ${address}\n@@\n-<h1>Hello, world</h1>\n+<h1>Authored</h1>\n*** End Patch`});
+      assert.equal((await origin('HtmlFile', {id: 'landing', file: 'index.html'})).text,
+        html.replace('Hello', 'Authored'));
+      await until(async () => (await heading()) === 'Authored');
+      const remote = 'artifact://outside/files/index.html';
+      const patch = `*** Begin Patch\n*** Update File: ${remote}\n@@\n-<h1>Authored</h1>\n+<h1>Attached</h1>\n*** End Patch`;
+      assert.match((await origin('Read', { file_path: remote })).result, /Authored/);
+      assert.equal((await origin('ApplyPatch', { patch })).status, 'success');
+      assert.equal((await origin('HtmlFile', { id: 'landing', file: 'index.html' })).text,
+        html.replace('Hello', 'Attached'));
+      await until(async () => (await heading()) === 'Attached');
       const editHeading = async (before, after) => {
         const edit = await mcp.call('edit_artifact_file', { name: 'site', file: 'index.html',
           old_string: `<h1>${before}</h1>`, new_string: `<h1>${after}</h1>` });
@@ -298,7 +315,7 @@ test(
       };
       await panelFrame.locator('input').fill('unsaved');
       await panelFrame.locator('input').blur();
-      await editHeading('Hello, world', 'Second edit');
+      await editHeading('Attached', 'Second edit');
       await reloadButton.waitFor({ state: 'visible', timeout: 5000 });
       assert.equal(await panelFrame.locator('input').inputValue(), 'unsaved');
       await reloadButton.click();
@@ -336,9 +353,17 @@ test(
       assert.equal(stale.text, 'index.html changed since it was read; redo the change on its current '
         + `content.\nCurrent content of index.html:\n${changed}`);
       assert.equal((await origin('HtmlFile', { id: 'landing', file: 'index.html' })).text, changed);
+      await origin('ArtifactSharing', { id: 'landing', operation: 'revoke' });
+      for (const result of [await origin('Read', { file_path: remote }), await origin('ApplyPatch', { patch })]) {
+        assert.equal(result.status, 'error');
+        assert.ok(!JSON.stringify(result).includes(site.edit));
+        assert.match(result.result, /revoked|unavailable/i);
+      }
+      assert.equal((await origin('HtmlFile', { id: 'landing', file: 'index.html' })).text, changed);
       assert.deepEqual(errors, []);
     } catch (error) {
-      throw new Error(`${error.stack}\n${errors.join('\n')}\n${logs.join('\n').slice(-10000)}`);
+      throw new Error(`${error.stack}\n${errors.join('\n')}\n${logs.join('\n').slice(-10000)}`
+        .replace(/https?:\/\/127\.0\.0\.1:\d+\/#[^\s]+/g, '[private link]'));
     } finally {
       mcp?.child.stdin.end();
       mcp?.child.kill();

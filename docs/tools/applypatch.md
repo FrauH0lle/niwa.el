@@ -118,12 +118,17 @@ Correct it and resend all operations still intended, or split the complete chang
 into separate calls. Sending only the failing operation does not apply the other
 operations from the rejected proposal.
 
+Local HTML files at `artifact://ID/files/PATH` use ordinary local review,
+unsaved-buffer and transaction checks. Use exact addresses from the file list;
+encode literal wildcard characters. Neither structured content nor the file
+collection itself is a patch target. Plan excludes artifact edits.
+
 ## Remote artifact files
 
 A remote HTML artifact attached to the workspace keeps its files at its origin,
-in another niwa. Its files are patched at `shared://ID/files/PATH`, PATH
-being relative to the artifact's directory; Read `shared://ID/files` to list
-them, with the primary file marked, and `shared://ID/files/PATH` to read one.
+in another niwa. Its files are patched at `artifact://ID/files/PATH`, PATH
+being relative to the artifact's directory; Read `artifact://ID/files` to list
+them, with the primary file marked, and `artifact://ID/files/PATH` to read one.
 They are never local paths, and one patch changes the files of one remote
 artifact and nothing else.
 

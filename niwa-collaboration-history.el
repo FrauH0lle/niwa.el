@@ -75,14 +75,15 @@ Cache immutable segment metadata, never a second transcript store."
       (cl-loop for number from 1 below current append
                (mapcar
                 (lambda (record)
-                  (let ((stat (niwa-collaboration--artifact-stat
-                               (plist-get record :artifact-path))))
-                    (append record
-                            (when-let* ((title (niwa-collaboration--artifact-title
-                                               session (plist-get record :artifact))))
-                              (list :title title))
-                            (if (null (car stat)) '(:missing t)
-                              (list :size (car stat) :artifactRevision (cdr stat))))))
+                  (if (plist-get record :binding) record
+                    (let ((stat (niwa-collaboration--artifact-stat
+                                 (plist-get record :artifact-path))))
+                      (append record
+                              (when-let* ((title (niwa-collaboration--artifact-title
+                                                 session (plist-get record :artifact))))
+                                (list :title title))
+                              (if (null (car stat)) '(:missing t)
+                                (list :size (car stat) :artifactRevision (cdr stat)))))))
                 (cdr (assq number archives)))))))
 
 (defun niwa-collaboration--history-catalog-records (records)
@@ -91,6 +92,8 @@ Cache immutable segment metadata, never a second transcript store."
            collect (append (list :id (plist-get record :id)
                                  :artifact (plist-get record :artifact)
                                  :artifact-path (plist-get record :artifact-path))
+                           (when (plist-get record :binding)
+                             (list :binding (plist-get record :binding) :size (plist-get record :size)))
                            (when (plist-member record :store)
                              (list :store (plist-get record :store))))))
 

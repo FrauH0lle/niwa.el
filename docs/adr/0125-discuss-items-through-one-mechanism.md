@@ -151,7 +151,7 @@ participant's place while they type; the user chose marks over jumping.
   second time; a new message never reads archives and is unaffected.
 - A retried message is sent only while it is still its discussion's latest;
   otherwise the sender reviews the discussion again, for every kind.
-- `shared://ID/discussions` replaces `shared://ID/comments` for models.
+- `artifact://ID/discussions` replaces the old comments address for models.
 - A message to the whole item carries no reviewed capture: the sidebar shows
   no quote of the whole item, so the host captures it when the request is
   read. Only parts of an item, whose quote the sender sees, are checked

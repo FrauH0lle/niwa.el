@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; The model reads the workspace's shared items through `shared://' addresses
+;; The model reads the workspace's shared items through `artifact://' addresses
 ;; with Read and Grep, served here from the workspace editing host, and
 ;; changes them with SharedCreate and SharedEdit inside the ordinary tool
 ;; permission pipeline.  Each change names its target by the content hash the
@@ -20,6 +20,7 @@
 (require 'niwa-structs)
 (require 'niwa-tool-registry)
 (autoload 'niwa-artifact-backend-call "niwa-artifact-backend")
+(autoload 'niwa-artifact-backend-kind "niwa-artifact-backend")
 (autoload 'niwa-artifact-backend-registered-p "niwa-artifact-backend")
 (autoload 'niwa-shared-editing--json "niwa-shared-editing")
 (autoload 'niwa-shared-editing-create "niwa-shared-editing")
@@ -46,6 +47,7 @@
 
 ;; `niwa-resource'
 (declare-function niwa-resource-address-like-p "niwa-resource" (value))
+(declare-function niwa-resource-artifact-file-address "niwa-resource" (id file))
 (declare-function niwa-resource-encode-component "niwa-resource" (component))
 (declare-function niwa-resource-execute "niwa-resource" (attempt &optional executor options))
 (declare-function niwa-resource-text-document "niwa-resource" (address text))
@@ -137,7 +139,7 @@ versions it when the current request settles."
                                              (niwa-shared-editing--json model)))
                            (when png
                              (list :media
-                                   (list (list :path (format "shared://%s/view.png"
+                                   (list (list :path (format "artifact://%s/view.png"
                                                              (plist-get model :id))
                                                :kind 'image :mime "image/png" :data png)))))))))))
 
@@ -152,15 +154,13 @@ versions it when the current request settles."
    (niwa-tool-editing--deliver callback nil)
    niwa-pipeline--handler-active-p niwa-pipeline--handler-commit))
 
-(defun niwa-tool-editing--library-args (rest &optional id)
-  "Return the host request for `shared://library' components REST.
-With ID, REST follows `shared://ID/library' and names the libraries of
-remote whiteboard ID's origin, which serves them."
+(defun niwa-tool-editing--library-args (rest id)
+  "Return the library request at REST for the origin of board ID."
   (let* ((item (and (equal (car (last rest)) "view.png") (nth 1 rest)))
          (part (cond (item "item") ((equal (car (last rest)) "sheet.png") "sheet") (t "list")))
          (name (car (if (equal part "sheet") (butlast rest) rest)))
          (ref (and item (concat name "/" item))))
-    (if id
+    (if (niwa-artifact-backend-registered-p (niwa-tool-editing--workspace) id)
         (append (list :action "library-view" :id id :part part)
                 (when name (list :library name))
                 (when ref (list :item ref)))
@@ -168,12 +168,11 @@ remote whiteboard ID's origin, which serves them."
                         (lambda (library) (or (null name) (equal name (plist-get library :name))))
                         (niwa-shared-library-libraries))))
         (when (and name (null libraries))
-          (error "No element library %s; Read shared://library for installed libraries" name))
+          (error "No element library %s; Read artifact://%s/library/ for installed libraries" name id))
         (append
          (list :action "library-view" :part part
-               :at (if name
-                       (concat "shared://library/" (niwa-resource-encode-component name))
-                     "shared://library")
+               :id id :at (concat "artifact://" id "/library"
+                                  (when name (concat "/" (niwa-resource-encode-component name))))
                :libraries (vconcat
                            (mapcar (lambda (library)
                                      (list :name (plist-get library :name)
@@ -182,8 +181,8 @@ remote whiteboard ID's origin, which serves them."
          (when ref (list :item ref)))))))
 
 (defun niwa-tool-editing-view (components callback &optional search)
-  "Fetch the current workspace's `shared://' view named by COMPONENTS.
-COMPONENTS are the decoded address components after `shared://'.  Call
+  "Fetch the current workspace's `artifact://' view named by COMPONENTS.
+COMPONENTS are the decoded address components after `artifact://'.  Call
 CALLBACK once with (:text TEXT), (:data BASE64 :mime MIME) or
 \(:error MESSAGE).  SEARCH instead returns mapped search documents derived
 from the same Read lines, joining output string chunks only for matching.
@@ -191,11 +190,14 @@ A remote HTML artifact's `files' lists its files and `files/PATH' is one
 file's text; searched, they are every text file at or under the path."
   (condition-case err
       (if-let* ((search)
-                (files (pcase components (`(,id "files" . ,path) (cons id path)))))
-          (niwa-tool-editing--search-files (car files) (string-join (cdr files) "/") callback)
+                (files (pcase components
+                         (`(,id "files" . ,path) (cons id path))
+                         (`(,id) (unless (memq (niwa-artifact-backend-kind (niwa-tool-editing--workspace) id)
+                                               '(whiteboard document))
+                                   (list id))))))
+          (niwa-tool-editing--search-files (car files) (string-join (cdr files) "/") callback (eq search 'glob))
         (let ((args
                (pcase components
-               (`("library" . ,rest) (niwa-tool-editing--library-args rest))
                (`(,id "library" . ,rest) (niwa-tool-editing--library-args rest id))
                (`(,id) (list :action "view" :id id :part "overview"))
                (`(,id "view.png") (list :action "view" :id id :part "png"))
@@ -208,7 +210,7 @@ file's text; searched, they are every text file at or under the path."
                (`(,id "files") (list :action "files" :id id))
                (`(,id "files" . ,path)
                 (list :action "file" :id id :file (string-join path "/")))
-               (_ (error "Unknown shared:// address")))))
+               (_ (error "Unknown artifact:// address")))))
         (when search (setq args (plist-put args :search t)))
         (niwa-artifact-backend-call
          (niwa-tool-editing--workspace) args
@@ -229,8 +231,8 @@ file's text; searched, they are every text file at or under the path."
                                   :mime (plist-get result :mime)))))))))))
     (error (funcall callback (list :error (error-message-string err))))))
 
-(defun niwa-tool-editing--search-files (id prefix callback)
-  "Call CALLBACK with search documents of remote artifact ID's files.
+(defun niwa-tool-editing--search-files (id prefix callback glob)
+  "Call CALLBACK with search documents of artifact ID's files, or GLOB rows.
 They are the text files at PREFIX or beneath it, every one for an empty
 PREFIX, each read from the origin in turn; other files are skipped.
 CALLBACK receives (:documents DOCUMENTS) or (:error MESSAGE)."
@@ -238,8 +240,7 @@ CALLBACK receives (:documents DOCUMENTS) or (:error MESSAGE)."
         (documents nil))
     (cl-labels
         ((address (file)
-           (format "shared://%s/files/%s" id
-                   (mapconcat #'niwa-resource-encode-component (split-string file "/") "/")))
+           (niwa-resource-artifact-file-address id file))
          (next (files)
            (if (null files)
                (funcall callback (list :documents (vconcat (nreverse documents))))
@@ -262,16 +263,22 @@ CALLBACK receives (:documents DOCUMENTS) or (:error MESSAGE)."
                                  when (or (string-empty-p prefix) (equal file prefix)
                                           (string-prefix-p (concat prefix "/") file))
                                  collect file)))
-             (if files
-                 (next files)
+             (cond
+              (glob (funcall callback
+                             (list :rows (cl-loop for file in files
+                                                  collect (list (address file)
+                                                                (string-remove-prefix (concat prefix "/") file))))))
+              (files (next files))
+              (t
                (funcall callback
                         (list :error (format "No file %s in this artifact"
-                                             (address prefix))))))))))))
+                                             (address prefix)))))))))))))
 
 (defun niwa-tool-editing--files-text (id result)
   "Return the files RESULT lists for remote artifact ID, one address a line."
   (mapconcat (lambda (entry)
-               (format "shared://%s/files/%s\t%d bytes%s" id (plist-get entry :file)
+               (format "%s\t%d bytes%s"
+                       (niwa-resource-artifact-file-address id (plist-get entry :file))
                        (or (plist-get entry :bytes) 0)
                        (if (equal (plist-get entry :file) (plist-get result :primary))
                            " · primary" "")))
@@ -302,10 +309,10 @@ CALLBACK receives (:documents DOCUMENTS) or (:error MESSAGE)."
     (when (and (equal (plist-get args :action) "insert")
                (not (niwa-artifact-backend-registered-p
                      (niwa-tool-editing--workspace) (plist-get args :id))))
-      ;; Library item references are LIBRARY/ITEM-ID from shared://library.
+      ;; Library item references are LIBRARY/ITEM-ID from artifact://ID/library/.
       (let* ((ref (plist-get args :item))
              (slash (and (stringp ref) (string-search "/" ref))))
-        (unless slash (error "insert needs item as LIBRARY/ITEM-ID from shared://library"))
+        (unless slash (error "insert needs item as LIBRARY/ITEM-ID from artifact://ID/library/"))
         (setq args (plist-put args :library
                               (niwa-shared-library-text (substring ref 0 slash)))
               args (plist-put args :item (substring ref (1+ slash))))))
@@ -339,7 +346,7 @@ enough file."
 SOURCE is a file path or a readable resource address; resource reads use
 the attempt the pipeline prepared and authorized, as Read does.  Signal an
 error when SOURCE is no readable image, or call CONTINUE from the host's
-reply for a shared:// image."
+reply for an artifact:// image."
   (if-let* ((attempt (niwa-tool-fs-resource-attempt source)))
       (niwa-resource-execute
        attempt
@@ -388,11 +395,11 @@ Deliver the outcome to CALLBACK."
          (parsed (and (stringp source)
                       (niwa-resource-address-like-p source)
                       (niwa-resource-parse-address source)))
-         (components (and (eq 'shared (plist-get parsed :scheme))
+         (components (and (eq 'artifact (plist-get parsed :scheme))
                           (plist-get parsed :components))))
     (unless (pcase components
               ((or `(,_ "images" ,_) `(,_ "view.png")) t))
-      (error "SharedSaveImage reads shared://ID/images/KEY or shared://ID/view.png; copy ordinary files with Bash"))
+      (error "SharedSaveImage reads artifact://ID/images/KEY or artifact://ID/view.png; copy ordinary files with Bash"))
     (when (file-exists-p file)
       (error "%s already exists; choose another name or remove it first"
              (niwa-tool-fs-model-path file)))
@@ -423,20 +430,20 @@ Deliver the outcome to CALLBACK."
   (niwa-define-tool
    :name "SharedCreate" :handler #'niwa-tool-editing--create
    :summary "Start a whiteboard or document that people and agents edit together."
-   :description "Open a new named collaborative whiteboard or document in the project's artifact store, readable at the shared:// address the result names, and attach it to this session. It appears under Shared work in every room of the project. All full/owner participants and agents can edit concurrently."
+   :description "Open a new named collaborative whiteboard or document in the project's artifact store, readable at the artifact:// address the result names, and attach it to this session. It appears under Shared work in every room of the project. All full/owner participants and agents can edit concurrently."
    :args ((kind string :required "Editor kind." :enum ["whiteboard" "document"])
           (title string :required "Item title, 1 to 200 characters after trimming."))
    :async-p t :groups (edit))
   (niwa-define-tool
    :name "SharedEdit" :handler #'niwa-tool-editing--edit
    :summary "Draw on a shared whiteboard or edit a shared document."
-   :description "Edit a shared whiteboard or document. Read shared://ID first: each line is HASH then an element's or block's JSON. patch: changes are {id,hash,set?,unset?,after?}; set merges fields and unset removes them, after replaces the whole element or block and null deletes it; a new element has no hash. A stale hash rejects the whole patch and returns current lines; unrelated edits survive. Whiteboards hold Excalidraw elements {id,type,x,y,width,height,...} of type rectangle/diamond/ellipse/text/arrow/line/freedraw/image/stickynote/frame, with Excalidraw's field names and values. Absent fields take Excalidraw defaults (strokeColor #1e1e1e, backgroundColor transparent, fillStyle solid, strokeWidth 2, roughness 1, opacity 100); omit version, versionNonce, updated, isDeleted and boundElements, which are derived. Label a shape or arrow with a text element whose containerId is that element; the label wraps and centres inside it. Connect shapes with an arrow whose startBinding/endBinding are {elementId,fixedPoint:[0.5,0.5],mode:\"orbit\"}; bound ends follow their shapes. Line, arrow and freedraw points are relative to x,y and stored at 0.1 units. Elements draw in fractional index order; new ones without an index go on top in the order listed. Existing images are referenced by fileId. image adds a new one from source: a file path, or a sessions://current/executions/output/, workspace://work/, sessions://current/work/ or shared:// address (shared://ID/images/KEY or shared://ID/view.png) the model can read. PNG, JPEG, WebP or SVG up to 4.7 MB; an SVG is rasterized. A board image goes at x,y (default below the content) and a document image after afterId (default the end); width sets its display width and alt describes a document image. insert places a library item (ref from shared://library; a remote whiteboard uses its origin's, from shared://ID/library) with its top-left at x,y as new elements. A document is a list of top-level ProseMirror blocks, each with a unique attrs.id (nested nodes get theirs); a new block goes after afterId, default the end. Blocks: paragraph, heading (attrs.level 1-6), blockquote, codeBlock (attrs.language), horizontalRule, image, bulletList or orderedList (attrs.start) of listItem (a paragraph, then blocks), table of tableRow of tableHeader or tableCell (each holds blocks). Inline content is {type:\"text\",text,marks} and hardBreak; marks: bold, italic, underline, strike, code, link (attrs.href http(s), mailto or #). Images keep their shared://ID/images/KEY src. rename uses title. background sets a whiteboard's canvas colour (#rrggbb; empty for the room theme). revert uses a contribution ID from shared://ID/history and refuses if its targets changed. All mutations are attributed and committed on the host. Results list the stored lines of changed elements; whiteboard edits also return the resulting PNG."
+   :description "Edit a shared whiteboard or document. Read artifact://ID first: each line is HASH then an element's or block's JSON. patch: changes are {id,hash,set?,unset?,after?}; set merges fields and unset removes them, after replaces the whole element or block and null deletes it; a new element has no hash. A stale hash rejects the whole patch and returns current lines; unrelated edits survive. Whiteboards hold Excalidraw elements {id,type,x,y,width,height,...} of type rectangle/diamond/ellipse/text/arrow/line/freedraw/image/stickynote/frame, with Excalidraw's field names and values. Absent fields take Excalidraw defaults (strokeColor #1e1e1e, backgroundColor transparent, fillStyle solid, strokeWidth 2, roughness 1, opacity 100); omit version, versionNonce, updated, isDeleted and boundElements, which are derived. Label a shape or arrow with a text element whose containerId is that element; the label wraps and centres inside it. Connect shapes with an arrow whose startBinding/endBinding are {elementId,fixedPoint:[0.5,0.5],mode:\"orbit\"}; bound ends follow their shapes. Line, arrow and freedraw points are relative to x,y and stored at 0.1 units. Elements draw in fractional index order; new ones without an index go on top in the order listed. Existing images are referenced by fileId. image adds a new one from source: a file path, or a sessions://current/executions/output/, workspace://work/, sessions://current/work/ or artifact:// address (artifact://ID/images/KEY or artifact://ID/view.png) the model can read. PNG, JPEG, WebP or SVG up to 4.7 MB; an SVG is rasterized. A board image goes at x,y (default below the content) and a document image after afterId (default the end); width sets its display width and alt describes a document image. insert places a library item (ref from artifact://ID/library/; a remote whiteboard uses its origin's, from artifact://ID/library) with its top-left at x,y as new elements. A document is a list of top-level ProseMirror blocks, each with a unique attrs.id (nested nodes get theirs); a new block goes after afterId, default the end. Blocks: paragraph, heading (attrs.level 1-6), blockquote, codeBlock (attrs.language), horizontalRule, image, bulletList or orderedList (attrs.start) of listItem (a paragraph, then blocks), table of tableRow of tableHeader or tableCell (each holds blocks). Inline content is {type:\"text\",text,marks} and hardBreak; marks: bold, italic, underline, strike, code, link (attrs.href http(s), mailto or #). Images keep their artifact://ID/images/KEY src. rename uses title. background sets a whiteboard's canvas colour (#rrggbb; empty for the room theme). revert uses a contribution ID from artifact://ID/history and refuses if its targets changed. All mutations are attributed and committed on the host. Results list the stored lines of changed elements; whiteboard edits also return the resulting PNG."
    :args ((id string :required "Item ID.")
           (action string :required "Operation." :enum ["patch" "insert" "image" "rename" "background" "revert"])
           (changes array :optional "Targeted changes: {id,hash,set,unset,after,afterId}." :items (:type object))
           (title string :optional "New title for rename.")
           (background string :optional "Canvas colour for background: #rrggbb, or empty for the room theme.")
-          (transaction string :optional "Contribution ID for revert, from shared://ID/history.")
+          (transaction string :optional "Contribution ID for revert, from artifact://ID/history.")
           (item string :optional "Library item reference for insert.")
           (x number :optional "Left edge for insert or image.")
           (y number :optional "Top edge for insert or image.")
@@ -448,8 +455,8 @@ Deliver the outcome to CALLBACK."
   (niwa-define-tool
    :name "SharedSaveImage" :handler #'niwa-tool-editing--save-image
    :summary "Save an image from a shared whiteboard or document to a new file."
-   :description "Write an image from a shared item to a new file. source is shared://ID/images/KEY for an embedded image (a board file by its fileId, a document image by the key its src shows) or shared://ID/view.png for the board as drawn. The file keeps the image's own format, so name it accordingly (.png, .jpg or .webp). Refuses an existing file; choose a new name or remove the old file first. Copy ordinary files with Bash."
-   :args ((source string :required "shared://ID/images/KEY or shared://ID/view.png.")
+   :description "Write an image from a shared item to a new file. source is artifact://ID/images/KEY for an embedded image (a board file by its fileId, a document image by the key its src shows) or artifact://ID/view.png for the board as drawn. The file keeps the image's own format, so name it accordingly (.png, .jpg or .webp). Refuses an existing file; choose a new name or remove the old file first. Copy ordinary files with Bash."
+   :args ((source string :required "artifact://ID/images/KEY or artifact://ID/view.png.")
           (file_path path :required "New file to write, with its extension."))
    :async-p t :snapshot-p t :groups (edit)
    :get-path (lambda (args) (plist-get args :file_path))))

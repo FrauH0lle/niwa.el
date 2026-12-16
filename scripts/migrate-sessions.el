@@ -29,6 +29,7 @@
 (require 'niwa-session-output)
 (require 'niwa-resource)
 (require 'niwa-tool-render-data)
+(require 'niwa-collaboration-projection)
 (require 'niwa-transcript-audit)
 (require 'niwa-journal-capture)
 (require 'niwa-workspace-schedule)
@@ -213,6 +214,14 @@ output and published `.data' files keep their names.")
       (concat name "d")
     name))
 
+(defun niwa-migrate-session--v0.6.0-manifest (manifest)
+  "Respell logical names in MANIFEST for both preflight and layout conversion."
+  (setf (plist-get manifest :sidecar)
+        (niwa-migrate-session--v0.6.0-name (plist-get manifest :sidecar)))
+  (dolist (entry (plist-get manifest :artifacts))
+    (setcar entry (niwa-migrate-session--v0.6.0-name (car entry))))
+  manifest)
+
 (defun niwa-migrate-session--v0.6.0-layout (directory &optional apply)
   "Return the planned v0.6.0 renames of session DIRECTORY.
 With APPLY, perform them in DIRECTORY, a private copy, then rewrite the
@@ -233,14 +242,8 @@ plans nothing."
       (dolist (path (and (file-directory-p (file-name-concat directory ".publications"))
                          (directory-files-recursively
                           (file-name-concat directory ".publications") "\\`manifest\\.eld\\'")))
-        (let ((manifest (niwa-migrate-session--read path)))
-          (setf (plist-get manifest :sidecar)
-                (niwa-migrate-session--v0.6.0-name (plist-get manifest :sidecar)))
-          (setf (plist-get manifest :artifacts)
-                (mapcar (lambda (entry)
-                          (cons (niwa-migrate-session--v0.6.0-name (car entry)) (cdr entry)))
-                        (plist-get manifest :artifacts)))
-          (niwa-migrate-session--write path manifest)))
+        (niwa-migrate-session--write
+         path (niwa-migrate-session--v0.6.0-manifest (niwa-migrate-session--read path))))
       (dolist (path (and (file-directory-p (file-name-concat directory ".lease"))
                          (directory-files (file-name-concat directory ".lease") t
                                           "\\`[0-9]\\{20\\}\\.eld\\'")))
@@ -447,6 +450,58 @@ For unpublished local spools require the complete original observation."
         (cl-remf meta :unverified-output-path)))
     (setf (plist-get data :output-bindings) (delete-dups (mapcar #'cdr proven)))))
 
+(defun niwa-migrate-session--v0.9.0-cards (directory)
+  "Refuse unbound cards in DIRECTORY outside the transcript stack."
+  (when (catch 'unbound-card
+          (niwa-migrate-session--inspect-cards directory)
+          nil)
+    (error "Cannot prove original attachment of a legacy artifact card; migration blocked")))
+
+(defun niwa-migrate-session--inspect-cards (directory)
+  "Check actionable artifact cards in DIRECTORY.
+A v0.9 patch recorded an alias, never which attachment it meant.  Inspect
+only transcript families, including retained publications and agent calls."
+  (let ((seen (make-hash-table :test #'equal)))
+    (cl-labels
+        ((check (start end)
+           (let* ((beg (previous-single-property-change (1+ start) 'gptel nil (point-min)))
+                  (parsed (niwa-view--tool-call-parse (current-buffer) beg (1+ end)))
+                  (name (plist-get parsed :name))
+                  (facts (plist-get parsed :render-data))
+                  (direct (niwa-tool-render-data-direct-call name facts))
+                  (data (if direct (plist-get direct :render-data) facts)))
+             (when (and (equal (if direct (plist-get direct :tool) name) "ApplyPatch")
+                        (eq (plist-get data :kind) 'patch)
+                        (equal (plist-get (niwa-collaboration-tool-presentation parsed) :status) "completed"))
+               (dolist (file (plist-get data :files))
+                 (when (and (not (eq (plist-get file :kind) 'delete))
+                            (string-prefix-p "shared://" (or (plist-get file :move-path)
+                                                            (plist-get file :path) "")))
+                   (throw 'unbound-card t))))))
+         (inspect (logical path)
+           (when (and (or (niwa-session-artifacts-segment-number logical)
+                          (and (string-prefix-p "agents/" logical) (string-suffix-p ".chat.org" logical)))
+                      (not (gethash path seen)) (file-regular-p path))
+             (puthash path t seen)
+             (with-temp-buffer
+               (insert-file-contents path)
+               (when (search-forward "shared://" nil t)
+                 (niwa--transcript-org-mode)
+                 (niwa-transcript-restore-properties)
+                 (pcase-dolist (`(,start ,end ,stored) (niwa-tool-render-data-blocks (buffer-string)))
+                   (when (niwa-tool-render-data-call-range-p stored (1+ start) (1+ end))
+                     (check start end))))))))
+      (dolist (file (directory-files-recursively directory "\\.chat\\.org\\'\\|\\`manifest\\.eld?\\'"))
+        (let* ((name (file-relative-name file directory))
+               (legacy (niwa-migrate--family-p name niwa-migrate-session--v0.6.0-families)))
+          (if (or legacy (string-match-p "\\`\\.publications/generation-[[:xdigit:]]\\{20\\}/manifest\\.eld\\'" name))
+              (let* ((data (niwa-migrate-session--read file))
+                     (manifest (niwa-session-publication--validate-manifest
+                                (if legacy (niwa-migrate-session--v0.6.0-manifest data) data) file)))
+                (dolist (entry (plist-get manifest :artifacts))
+                  (inspect (car entry) (file-name-concat directory (plist-get (cdr entry) :published)))))
+            (inspect name file)))))))
+
 (defun niwa-migrate-session--v0.9.0-backfill (data directory manifests)
   "Prove completed exchanges in DATA against all owning MANIFESTS in DIRECTORY.
 Unknown turns remain in the index without an ID.  Old continuations have
@@ -510,6 +565,7 @@ the new copy.  The caller must keep SOURCE closed throughout conversion."
       (when (or (file-symlink-p file)
                 (not (or (file-directory-p file) (file-regular-p file))))
         (error "Session contains a link or special file: %s" file)))
+    (niwa-migrate-session--v0.9.0-cards source)
     (make-directory destination)
     (set-file-modes destination #o700)
     (unwind-protect
@@ -716,6 +772,7 @@ The caller owns serialization and reports ordinary failures per session."
               (niwa-migrate-session--layouts work t))
             (let ((data (niwa-migrate-session--authoritative-data
                          work (niwa-migrate-session--closed work))))
+              (unless data (niwa-migrate-session--v0.9.0-cards work))
               (cond
                ((and (null data) (not relayout)) (list :status 'empty))
                ((null data)
@@ -757,6 +814,10 @@ independent sessions continue.  Unsafe ownership aborts before any writes."
       (niwa-migrate--with-lock
        (file-name-concat (file-name-directory (car directories)) ".migration-lock")
        (lambda ()
+         (when (or (cdr directories) (file-directory-p (file-name-concat directory ".niwa")))
+           (dolist (source directories)
+             (niwa-migrate-session--snapshot source)
+             (niwa-migrate-session--v0.9.0-cards source)))
          (mapcar (lambda (source)
                    (cons (file-name-nondirectory source)
                          (condition-case err

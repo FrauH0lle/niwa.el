@@ -140,7 +140,7 @@ async function exportSVG(elements, files, background) {
 const retainedFiles = (transactions) => new Set(transactions.flatMap((tx) =>
   (tx.changes || []).flatMap((c) => [c.before?.fileId, c.after?.fileId]).filter(Boolean)));
 /* Items of LIBRARIES ({name, text}) as the model reads them at
-   shared://library[/NAME]: a listing of references, a numbered PNG
+   artifact://ID/library[/NAME]: a listing of references, a numbered PNG
    sheet of the first items, or a PNG of the one item ITEM refers to. */
 const SHEET_ITEMS = 60;
 async function libraryView(libraries, part, at, ref) {
@@ -168,7 +168,7 @@ async function libraryView(libraries, part, at, ref) {
   }
   if (part === 'list') {
     if (!items.length) return { text: 'No library items.\n' + warnings };
-    const root = at.replace(/^(.*library)(\/.*)?$/, '$1');
+    const root = at.split('/').slice(0, 4).join('/');
     return { text: `${items.length} library item${items.length === 1 ? '' : 's'}; insert one with SharedEdit insert and its ref. ` +
       `The sheet ${at}/sheet.png numbers items 1-${Math.min(SHEET_ITEMS, items.length)}; ${root}/REF/view.png shows one.\n` +
       items.map(({ ref, name, library, elements, size }, i) =>
@@ -232,7 +232,7 @@ function resolveChanges(id, kind, content, changes) {
   return resolved;
 }
 /* What a question tells the model: the reviewed content as the same hashed
-   lines it reads at shared://ID, and past the budget the address to read on
+   lines it reads at artifact://ID, and past the budget the address to read on
    from, so no question is too large to ask.  The discussion it continues is
    added by Emacs, which owns discussions across item kinds. */
 const QUESTION_BUDGET = 128 * 1024;
@@ -670,7 +670,7 @@ export async function handle(request) {
     else if (action === 'insert') {
       check(before.kind === 'whiteboard', 'Library items insert into whiteboards');
       const item = parseLibrary(request.library).find((candidate) => candidate.id === request.item);
-      check(item, `No library item ${request.item}; Read shared://library for current refs`);
+      check(item, `No library item ${request.item}; Read ${address(state.id)}/library/ for current refs`);
       check([request.x, request.y].every((v) => Number.isFinite(v) && Math.abs(v) <= 1e6), 'insert needs x and y');
       const [, , width, height] = extent(item.elements);
       const top = before.content.filter((e) => e.index).at(-1)?.index ?? null;

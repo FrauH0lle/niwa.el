@@ -94,8 +94,10 @@ an owner's or Emacs's approval; an artifact's conversation is no new chat of
 the user's but part of working on that artifact, which a full link may do in
 full, so it needs no approval. It starts like any new session. The lobby
 shows the store in an **Artifacts** tab, visible to view links unlike
-**Files**. `shared://` lists every whiteboard and document of the workspace and
-marks those attached to the session.
+**Files**. `artifact://` lists the workspace catalog including remote aliases.
+Sharing does not create an artifact or change its address. Only authored files
+accept ApplyPatch. A remote edit and any resulting card remain bound to the
+same attachment; an alias alone is not proof of origin.
 
 ## Rationale
 
@@ -167,6 +169,10 @@ push out every earlier version, including the state before the turn.
   (`versions`: "Up to roughly 20 most-recently-published versions").
 
 ## Decision history
+
+The former `shared://` catalog focused on collaborative items and remote
+files. Unifying discovery with local HTML avoids using a sharing operation
+or a private storage path to identify a deliverable.
 
 - **One migration entry point.** The original artifact command converted into
   a separate sessions directory and required a manual swap. The user's request

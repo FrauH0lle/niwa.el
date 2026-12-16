@@ -54,7 +54,7 @@
           (niwa-test--await 10 "shared item creation" shared)
           (should-not (plist-get shared :error))
           (dolist (address (list "sessions://s/history/root" "memory://journal/"
-                                 (concat "shared://" (plist-get shared :id))))
+                                 (concat "artifact://" (plist-get shared :id))))
             (ert-info (address)
               (let (result launches)
                 (cl-letf (((symbol-function 'niwa-execution-start-helper)

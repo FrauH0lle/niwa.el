@@ -215,7 +215,7 @@
       (should button)
       (should (equal "http://x.com"
                      (button-get button 'niwa-view-url)))))
-  :doc "shared:// clicks open the session's local editor or HTML viewer"
+  :doc "generated artifact:// catalog links open the session's local editor or HTML viewer"
   (let* ((root (make-temp-file "niwa-link-" t))
          (niwa-artifact-backend--restored (make-hash-table :test #'equal))
          (workspace (niwa-workspace--create :root root :type 'project :id "links")))
@@ -225,15 +225,21 @@
           (pcase-let ((`(,id ,kind ,file ,route) entry))
             (niwa-artifact-store-create-meta workspace id file kind "Plan")
             (with-temp-buffer
-              (insert (format "[Plan](shared://%s)\n" id))
+              (insert (format "[Plan](artifact://%s)\n" id))
               (setq-local niwa--data-buffer (current-buffer)
                           niwa--session (niwa-session--create :workspace workspace))
               (niwa-view--decorate-markdown-in-range (point-min) (point-max))
-              (should (equal "Plan\n" (buffer-string)))
-              (let (opened)
+              (should-not (next-button (point-min) t))
+              (let (opened catalog)
                 (cl-letf (((symbol-function 'niwa-browser-open-item)
-                           (lambda (&rest args) (setq opened args))))
-                  (button-activate (button-at (point-min))))
+                           (lambda (&rest args) (setq opened args)))
+                          ((symbol-function 'display-buffer) (lambda (buf &rest _) (setq catalog buf))))
+                  (niwa-view--visit-resource "artifact://")
+                  (unwind-protect
+                      (with-current-buffer catalog
+                        (search-forward (concat "artifact://" id))
+                        (button-activate (button-at (match-beginning 0))))
+                    (kill-buffer catalog)))
                 (should (equal (list (current-buffer) id route) opened))))))
       (delete-directory root t)))
   :doc "packaged directory and manual links display exact contents without selecting a window"
@@ -315,9 +321,9 @@
             (should-not (string-search package text))))
       (delete-directory package t)))
   :doc "resource clicks decode the same identity as tool addresses"
-  (dolist (entry '(("shared://%61b12/view.png" . "ab12")
+  (dolist (entry '(("artifact://%61b12/view.png" . "ab12")
                    ;; Browser-made items are UUIDs.
-                   ("shared://4f6e1c2a-77b0-4c1e-9d61-0a6b5e2f9c11" .
+                   ("artifact://4f6e1c2a-77b0-4c1e-9d61-0a6b5e2f9c11" .
                     "4f6e1c2a-77b0-4c1e-9d61-0a6b5e2f9c11")))
     (with-temp-buffer
       (insert (format "[Open](%s)" (car entry)))
@@ -325,13 +331,14 @@
       (let (opened)
         (cl-letf (((symbol-function 'niwa-browser-open-item)
                    (lambda (_buffer id &optional _route) (setq opened id))))
-          (button-activate (button-at (point-min))))
+          (should-not (next-button (point-min) t))
+          (niwa-view--visit-resource (car entry)))
         (should (equal (cdr entry) opened)))))
   :doc "malformed logical resource links fail before opening a destination"
   (dolist (address '("sessions://current/agents/root/review/../other"
                      "sessions://current/agents/root/review#/bad~2escape"
                      "sessions://current/history/root/%72eview/"
-                     "shared://ab12/../other"))
+                     "artifact://ab12/../other"))
     (with-temp-buffer
       (insert (format "[Open](%s)" address))
       (niwa-view--decorate-markdown-in-range (point-min) (point-max))
@@ -340,14 +347,16 @@
                    (lambda (&rest _) (setq opened t)))
                   ((symbol-function 'niwa-browser-open-item)
                    (lambda (&rest _) (setq opened t))))
-          (should-error (button-activate (button-at (point-min)))
+          (should-error (if (string-prefix-p "artifact://" address)
+                            (niwa-view--visit-resource address)
+                          (button-activate (button-at (point-min))))
                         :type 'user-error))
         (should-not opened))))
   :doc "bare resource addresses open their file, agent or item on click"
   (let ((file (make-temp-file "niwa-resource-link-")))
     (unwind-protect
         (with-temp-buffer
-          (insert "See `sessions://current/work/notes.md`, sessions://here/history/root/review and shared://ab12/view.png.\n"
+          (insert "See `sessions://current/work/notes.md`, sessions://here/history/root/review and artifact://ab12/view.png.\n"
                   "Old agent://root/review#/result and history://root/review\n"
                   "Not history://savedElsewhere. Keep history://saved and history://saved/here.\n"
                   "```\nsessions://current/work/code.md\n```\n")
@@ -361,14 +370,14 @@
                        (lambda (address) (setq agent address)))
                       ((symbol-function 'niwa-browser-open-item)
                        (lambda (_ id &optional _route) (setq item id))))
-              (dolist (legacy '("agent://" "history://root" "history://savedElsewhere"))
+              (dolist (legacy '("artifact://ab12" "agent://" "history://root" "history://savedElsewhere"))
                 (goto-char (point-min))
                 (search-forward legacy)
                 (should-not (button-at (match-beginning 0))))
               (dolist (saved '("history://saved" "history://saved/here"))
                 (search-forward saved)
                 (should (equal saved (button-label (button-at (match-beginning 0))))))
-              (dolist (address '("sessions://current/work/notes.md" "sessions://here/history/root/review" "shared://ab12/view.png"))
+              (dolist (address '("sessions://current/work/notes.md" "sessions://here/history/root/review"))
                 (goto-char (point-min))
                 (search-forward address)
                 (let ((button (button-at (match-beginning 0))))
@@ -377,7 +386,7 @@
                   (button-activate button)))
               (should (equal file visited))
               (should (equal "sessions://here/history/root/review" agent))
-              (should (equal "ab12" item))
+              (should-not item)
               (goto-char (point-min))
               (search-forward "sessions://current/work/code.md")
               (should-not (button-at (match-beginning 0))))))

@@ -76,7 +76,7 @@ test('cross-block and reversed selections capture exact text and committed item 
     assert.equal(result.snapshot.content.anchors, undefined);
     // The model reads the selection and the blocks it spans as editable lines.
     assert.deepEqual(result.prompt.split('\n').slice(0, 4), [
-      'document "Design notes" at shared://doc, revision 1; the question is about a selection.',
+      'document "Design notes" at artifact://doc, revision 1; the question is about a selection.',
       'Selected text:', '"passage\\nSecond"', 'Blocks containing it (HASH BLOCK-JSON):']);
     assert.match(result.prompt, /\n[0-9a-f]{12} \{"type":"paragraph","attrs":\{"id":"a"\}.*\n[0-9a-f]{12} \{"type":"paragraph","attrs":\{"id":"b"\}/);
     await assert.rejects(handle({action:'read',state,question:true,expected:contentHash(captured.snapshot)}), /Content changed/);
@@ -98,7 +98,7 @@ test('board context keeps selection identities, rejects deleted targets and boun
     const {result} = await handle({action:'read',state,question:true,selection:['a','b'],expected:contentHash(captured.snapshot),image:true});
     assert.ok(result.png.length > 100);
     const prompt = result.prompt.split('\n');
-    assert.equal(prompt[0], 'whiteboard "Whiteboard" at shared://board, revision 1; the question is about a selection.');
+    assert.equal(prompt[0], 'whiteboard "Whiteboard" at artifact://board, revision 1; the question is about a selection.');
     assert.equal(prompt[1], 'Selected (HASH ELEMENT-JSON):');
     assert.match(prompt[2], /^[0-9a-f]{12} \{"id":"a","type":"rectangle"/);
     assert.equal(prompt[4], 'Context: labels, connected and nearby elements:');
@@ -113,8 +113,8 @@ test('board context keeps selection identities, rejects deleted targets and boun
     const whole = captureContext(largeDoc);
     const {result} = await handle({action:'read',state:large.state,question:true,expected:contentHash(whole.snapshot)});
     assert.ok(result.prompt.length <= 128 * 1024);
-    assert.match(result.prompt, /^document "Document" at shared:\/\/large, revision 1; the question is about the whole document\./);
-    assert.match(result.prompt, /1 more line omitted; Read shared:\/\/large for the rest\.$/);
+    assert.match(result.prompt, /^document "Document" at artifact:\/\/large, revision 1; the question is about the whole document\./);
+    assert.match(result.prompt, /1 more line omitted; Read artifact:\/\/large for the rest\.$/);
     const text = largeDoc.getXmlFragment('document').get(0).get(0);
     assert.equal(captureContext(largeDoc, {range:rangeFor(text,0,text,3)}).quote, 'xxx');
   } finally { largeDoc.destroy(); }

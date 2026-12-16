@@ -95,7 +95,8 @@
               (insert "peer build\n"))
             (let ((link (cadr (split-string note))))
               (dolist (session (list sender peer))
-                (should-error (test-niwa-legacy--read session link) :type 'niwa-resource-error))))
+                ;; A fresh explicit lookup names only a workspace deliverable.
+                (should-error (test-niwa-legacy--read session link) :type 'niwa-resource-unavailable))))
           (should (string-search "File not found"
                                  (error-message-string
                                   (should-error (test-niwa-spool--tool other 'read address))))))

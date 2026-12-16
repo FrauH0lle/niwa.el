@@ -416,7 +416,7 @@ benefit without content rewrites; unbound endpoints keep their explicit points.
 
 ## Reading shared content as resources
 
-The model reads shared items with Read and Grep at `shared://` addresses. An
+The model reads shared items with Read and Grep at `artifact://` addresses. An
 item's overview is one `HASH JSON` line per element or block; oversized entries
 explicitly summarize and point to their full-element address. Discussions,
 history, renderings, embedded images and element libraries have

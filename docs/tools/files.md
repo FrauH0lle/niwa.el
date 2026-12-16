@@ -46,7 +46,7 @@ are not filesystem paths.
 | `memory://`, `memory://ROOT-KEY/` and descendants | Yes | Yes | Yes | Ordered curated indexes and topics |
 | `memory://journal/` | Yes | Yes | Yes | Validated published workspace journal records |
 | `workspace://notes/[UUID]` | Yes | Yes | Yes | Read-only marked-code notes in the session's workspace |
-| `shared://` | Yes | No | Text views | Shared whiteboards and documents; a remote HTML artifact's files |
+| `artifact://` | Yes | IDs, file names | Text views | Workspace HTML, whiteboards and documents |
 | `niwa://` | Yes | No | No | Niwa catalog discovery |
 | `niwa://docs/` and descendants | Yes | Yes | Yes | Installed Markdown documentation |
 | `niwa://models/` and descendants | Yes | Immediate names | Model summaries | Registered capabilities and observed readiness |
@@ -105,9 +105,9 @@ your plans. Draft edits never launch a plan. Accepted archives are immutable.
 belongs to the workspace and persists across sessions. Search before creating
 notes and update relevant existing files. Working-file descendants and explicit
 memory file descendants can be ApplyPatch targets, subject to Plan and native
-write checks. So can a remote HTML artifact's files,
-`shared://ID/files/PATH`: Read `shared://ID/files` lists them and
-`shared://ID/files/PATH` reads one; Grep searches the text files at or under
+write checks. So can an HTML artifact's authored files,
+`artifact://ID/files/PATH`: Read `artifact://ID/files` lists them and
+`artifact://ID/files/PATH` reads one; Grep searches the text files at or under
 either. Bare, root-only, and memory union addresses
 are discovery surfaces, not patch targets. Journal records are dated evidence,
 not current instructions; they remain read-only. Private pending journal state

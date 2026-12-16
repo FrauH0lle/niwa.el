@@ -165,7 +165,7 @@ items that carry none."
   (or (plist-get (cl-find library (niwa-shared-library-libraries)
                           :key (lambda (l) (plist-get l :name)) :test #'equal)
                  :text)
-      (error "No library %s; Read shared://library for installed libraries" library)))
+      (error "No library %s; Read the board’s artifact://ID/library/ for installed libraries" library)))
 
 (defun niwa-shared-library--fetch (path parse callback)
   "Fetch PATH below the catalog URL, PARSE its body, then call CALLBACK.

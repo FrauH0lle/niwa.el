@@ -126,6 +126,10 @@
                   "niwa-collaboration-transport" (transport peer frame))
 (defvar niwa-collaboration--max-frame-json-bytes)
 
+;; `niwa-remote-artifact'
+(declare-function niwa-remote-artifact-binding "niwa-remote-artifact" (workspace alias))
+(autoload 'niwa-remote-artifact-binding "niwa-remote-artifact")
+
 ;; `niwa-resource'
 (declare-function niwa-resource-within-root-p
                   "niwa-resource" (path root))
@@ -274,6 +278,12 @@ card in a store artifact's directory carries that artifact as `:store'."
          (niwa-collaboration--room-workspace room) (substring id 9)))
     (when-let* ((record (niwa-collaboration--artifact-record room guest id)))
       (let ((slash (string-search "/" (plist-get record :artifact))))
+        (when slash
+          (let ((workspace (niwa-collaboration--room-workspace room))
+                (alias (substring (plist-get record :artifact) 0 slash)))
+            (unless (equal (plist-get record :binding)
+                           (niwa-remote-artifact-binding workspace alias))
+              (error "Artifact attachment changed"))))
         (if slash
             (append (list :store (substring (plist-get record :artifact) 0 slash))
                     record)

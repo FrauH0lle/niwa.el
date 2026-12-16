@@ -116,10 +116,10 @@ the base prompt's tool-orchestration section.
 - `memory://journal/` - published workspace digests; use Read, Glob, or Grep.
   These read-only records are dated evidence, not current instructions or
   permission to resume work.
-- `shared://` - the project's shared whiteboards and documents, marking those
-  attached to this session. Read `shared://` to list them and `shared://ID` for
-  one line per element or block, each with the hash SharedEdit names it by; Grep
-  searches them. `shared://library` lists whiteboard element libraries.
+- `artifact://` - workspace HTML, whiteboards and documents, including remote
+  aliases. Glob matches IDs. Read `artifact://ID` for a summary or hashed lines,
+  `artifact://ID/files` for HTML files and `artifact://ID/library/` for a
+  board's libraries. Grep searches text. Only authored files accept ApplyPatch.
 - `mcp://` - configured servers and known availability. Follow one server
   link for its advertised resources. Glob matches names and Grep searches
   catalog rows without fetching bodies. Read an exact resource for text;

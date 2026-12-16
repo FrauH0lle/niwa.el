@@ -14,6 +14,10 @@
 (declare-function niwa-artifact-backend-kind "niwa-artifact-backend" (workspace id))
 (autoload 'niwa-artifact-backend-kind "niwa-artifact-backend")
 
+;; `niwa-tool-editing'
+(declare-function niwa-tool-editing-view "niwa-tool-editing" (components callback &optional search))
+(autoload 'niwa-tool-editing-view "niwa-tool-editing")
+
 ;; `niwa-collaboration'
 (declare-function niwa-browser-open-item
                   "niwa-collaboration" (data-buffer id &optional route))
@@ -255,7 +259,7 @@ Both sources consulted here are already in memory."
   "Text properties that make rendered text act like a link.")
 
 (defconst niwa-view--resource-address-regexp
-  (concat "\\(?:\\(?:\\(?:skill\\|memory\\|niwa\\|info\\|shared\\|workspace\\|sessions\\|tools\\)://"
+  (concat "\\(?:\\(?:\\(?:skill\\|memory\\|niwa\\|info\\|workspace\\|sessions\\|tools\\)://"
           "\\|history://saved/\\)[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]"
           "\\|history://saved\\|\\(?:niwa\\|info\\|workspace\\|sessions\\|memory\\|tools\\)://\\)")
   "Regexp matching a resource address the view can open.
@@ -266,17 +270,20 @@ Trailing sentence punctuation is not part of the address.")
 A shared item opens in the local browser and a file-backed address
 opens the file.  A note address jumps to the note in its
 source buffer.  Resolution runs here, on click, never during a redraw."
-  (setq address
-        (condition-case err
-            (plist-get (niwa-resource-parse-address address) :canonical)
-          (error (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "%s" (error-message-string err)))))
+  ;; The catalog strips Grep's :LINE before canonicalizing a file name.
+  (unless (string-match-p "\\`artifact://[^/]+/files/" address)
+    (setq address
+          (condition-case err
+              (plist-get (niwa-resource-parse-address address) :canonical)
+            (error (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "%s" (error-message-string err))))))
   (cond
    ((string-prefix-p "niwa://quotas/" address)
     (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer))
                                 "Use Read %s to fetch account-wide subscription quotas" address))
-   ;; Browser-made item ids are UUIDs; `shared://library' is no item.
-   ((and (string-match "\\`shared://\\([a-zA-Z0-9_-]+\\)\\(?:/\\|\\'\\)" address)
-         (not (equal (match-string 1 address) "library")))
+   ((or (equal address "artifact://")
+        (string-match-p "\\`artifact://[^/]+/files\\(?:/\\|\\'\\)" address))
+    (niwa-view--display-catalog address))
+   ((string-match "\\`artifact://\\([a-zA-Z0-9_-]+\\)\\(?:/\\|\\'\\)" address)
     (let* ((id (match-string 1 address))
            (session (bound-and-true-p niwa--session))
            (workspace (and session (niwa-session-workspace session))))
@@ -359,7 +366,7 @@ Resolution waits for the click, so a redraw does no note lookup."
                                 "\\|niwa://presets/"
                                 "\\|workspace://\\(?:worktrees/\\|notes/[^:]+\\|requests/[^:]+"
                                 "\\|outbox/[^:]+\\|inbox/[^:]*\\|connections/[^:]*\\|schedules/[^:]+\\)"
-                                "\\|sessions://[^:]+\\|tools://[^:]+\\)"
+                                "\\|artifact://[^/]+/files/[^:]+\\|sessions://[^:]+\\|tools://[^:]+\\)"
                                 ":\\([1-9][0-9]*\\)\\(?::\\|\\'\\)") address)
       (setq line (string-to-number (match-string 2 address))
             address (match-string 1 address)))
@@ -375,8 +382,14 @@ Resolution waits for the click, so a redraw does no note lookup."
                       (while-let ((span (text-property-search-forward 'niwa-history-link t t)))
                         (niwa-view--linkify-resource-addresses-in-range
                          (prop-match-beginning span) (prop-match-end span))))
-                     ((not (string-match-p "\\`sessions://[^/]+/history/root" canonical))
-                      (niwa-view--linkify-resource-addresses-in-range (point-min) (point-max))))
+                     ((not (string-match-p "\\`\\(?:sessions://[^/]+/history/root\\|artifact://[^/]+/files/\\)" canonical))
+                      ;; Only generated rows prove deliverables, not old output prose.
+                      (let ((niwa-view--resource-address-regexp
+                             (cond ((equal canonical "artifact://")
+                                    "^artifact://[a-zA-Z0-9_-]+\\|artifact://[a-zA-Z0-9_-]+/files$")
+                                   ((string-match-p "\\`artifact://[^/]+/files\\'" canonical) "^artifact://[^\t\n]+")
+                                   (t niwa-view--resource-address-regexp))))
+                        (niwa-view--linkify-resource-addresses-in-range (point-min) (point-max)))))
                     (goto-char (point-min))
                     (forward-line (1- line))
                     (special-mode)
@@ -390,6 +403,12 @@ Resolution waits for the click, so a redraw does no note lookup."
              (lambda (target canonical)
                (cond
                 ((stringp target) (show (with-temp-buffer (insert-file-contents target) (buffer-string)) canonical))
+                ((plist-get target :shared-view)
+                 (niwa-tool-editing-view
+                  (plist-get target :shared-view)
+                  (lambda (view)
+                    (if-let* ((text (plist-get view :text))) (show text canonical)
+                      (niwa-diagnostic-message scope "%s" (plist-get view :error))))))
                 ((plist-get target :history-caller)
                  (niwa-history-search-start
                   (lambda (result)
@@ -403,6 +422,9 @@ Resolution waits for the click, so a redraw does no note lookup."
   "Open BUTTON's URL with `browse-url', or its resource address."
   (when-let* ((url (button-get button 'niwa-view-url)))
     (cond
+     ((string-prefix-p "artifact://" url)
+      (unless (buffer-live-p niwa-view--catalog-origin) (user-error "Artifact catalog origin is closed"))
+      (with-current-buffer niwa-view--catalog-origin (niwa-view--visit-resource url)))
      ((and (not niwa-view--catalog-origin)
            (string-match-p "\\`workspace://notes/[^:/]+\\'" url))
       (niwa-view--visit-resource url))
@@ -621,7 +643,7 @@ True for linkify-exempt text and for positions inside RANGES."
   "Resolve URL or path string to an available file path."
   (when (and (stringp url)
              (not (string-empty-p url))
-             (not (string-match-p "\\`https?://" url)))
+             (not (string-match-p "\\`\\(?:https?\\|artifact\\|shared\\)://" url)))
     (let* ((without-fragment
             (replace-regexp-in-string
              (concat niwa-view--line-ref-suffix-regexp "\\'")

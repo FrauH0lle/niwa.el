@@ -5,7 +5,7 @@
 ;; niwa as the consumer of an artifact link.  A fake origin stands in
 ;; for the remote-artifact package's bridge: it receives the requests the
 ;; remote adapter sends and answers as an artifact room does.  The tests
-;; drive the attach and detach commands, the model's tools, `shared://'
+;; drive the attach and detach commands, the model's tools, `artifact://'
 ;; addresses and the Project artifacts listing, and check what reaches the
 ;; origin and what stays out of the local store.
 
@@ -30,6 +30,10 @@
 (require 'niwa-collaboration-artifact)
 (require 'niwa-collaboration-artifact-projection)
 (require 'niwa-collaboration-guest)
+(require 'niwa-collaboration-history)
+(require 'niwa-history-test-helpers
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-history-test-helpers"))
 (require 'niwa-collaboration-lobby)
 (require 'niwa-collaboration-transport)
 (require 'niwa-patch-review)
@@ -46,7 +50,7 @@
   "An artifact link as the user pastes it.")
 
 (defconst niwa-remote-artifact-test--overview
-  "shared://snt-pipeline whiteboard \"SNT analysis pipeline\" revision 2\nd7b24fe8c3bd {\"id\":\"start\",\"type\":\"rectangle\",\"x\":0,\"y\":0}\n"
+  "artifact://snt-pipeline whiteboard \"SNT analysis pipeline\" revision 2\nd7b24fe8c3bd {\"id\":\"start\",\"type\":\"rectangle\",\"x\":0,\"y\":0}\n"
   "The board as the origin's read shows it.")
 
 (defun niwa-remote-artifact-test--origin ()
@@ -152,9 +156,9 @@
            (list :result (list :png "iVBORw0KGgo=" :mime "image/png"))
          (list :result
                (list :text (concat "1 library item; insert one with SharedEdit insert and its ref. "
-                                   "The sheet shared://library/sheet.png numbers items 1-1; "
-                                   "shared://library/REF/view.png shows one.\n"
-                                   "1. Origin kit/cube · \"Cube\" · Origin kit · 1 element · 50×40\n")))))
+                                   "The sheet artifact://snt-pipeline/library/sheet.png numbers items 1-1; "
+                                   "artifact://snt-pipeline/library/REF/view.png shows one.\n"
+                                   "1. Origin kit/cube · \"artifact://snt-pipeline/library/cube\" · Origin kit · 1 element · 50×40\n")))))
       ((or "patch" "rename" "background" "image" "insert" "revert")
        (cond
         ((not (plist-get origin :writable)) (list :error "This artifact link is view-only"))
@@ -163,7 +167,7 @@
                :targets ["d7b24fe8c3bd {\"id\":\"start\"}"]))
         (t (list :result
                  (list :text (concat "{\"id\":\"snt-pipeline\",\"kind\":\"whiteboard\","
-                                     "\"revision\":3,\"address\":\"shared://snt-pipeline\","
+                                     "\"revision\":3,\"address\":\"artifact://snt-pipeline\","
                                      "\"contribution\":\"c2\",\"changed\":[]}")
                        :png "iVBORw0KGgo=")))))
       (_ (list :error "An artifact link does not permit that")))))
@@ -518,21 +522,21 @@ under its origin id."
                                  :type 'user-error)))))
 
 (niwa-deftest niwa-remote-artifact--call
-  (:doc "shared:// Read and Grep and SharedEdit reach the origin under the alias, never the store"
+  (:doc "artifact:// Read and Grep and SharedEdit reach the origin under the alias, never the store"
    :quiet t)
   (niwa-remote-artifact-test--with-session
     (attach "pipeline")
     (cl-labels ((body () (plist-get (car (plist-get origin :requests)) :body))
                 (name () (plist-get (car (plist-get origin :requests)) :name)))
       ;; Reads go to the origin's read and view, with the display name only.
-      (should (string-search "d7b24fe8c3bd" (text (run "Read" '(:file_path "shared://pipeline")))))
+      (should (string-search "d7b24fe8c3bd" (text (run "Read" '(:file_path "artifact://pipeline")))))
       (should (equal '(:action "read") (body)))
       (should (equal "tester@host" (name)))
       (should (string-search "contribution c1"
-                             (text (run "Read" '(:file_path "shared://pipeline/history")))))
+                             (text (run "Read" '(:file_path "artifact://pipeline/history")))))
       (should (equal '(:action "read" :history t) (body)))
       (let ((file (file-name-concat directory "board.png")))
-        (run "SharedSaveImage" (list :source "shared://pipeline/view.png" :file_path file))
+        (run "SharedSaveImage" (list :source "artifact://pipeline/view.png" :file_path file))
         (should (equal '(:action "view") (body)))
         (should (equal (base64-decode-string "iVBORw0KGgo=")
                        (with-temp-buffer
@@ -540,18 +544,18 @@ under its origin id."
                          (insert-file-contents-literally file)
                          (buffer-string)))))
       ;; Grep searches the same lines and reports them at the alias.
-      (let ((found (text (run "Grep" '(:pattern "rectangle" :path "shared://pipeline"
+      (let ((found (text (run "Grep" '(:pattern "rectangle" :path "artifact://pipeline"
                                                 :output_mode "content")))))
-        (should (string-search "shared://pipeline" found))
+        (should (string-search "artifact://pipeline" found))
         (should (string-search "d7b24fe8c3bd" found)))
-      (should (string-search "shared://pipeline"
-                             (text (run "Grep" '(:pattern "rectangle" :path "shared://")))))
+      (should (string-search "artifact://pipeline"
+                             (text (run "Grep" '(:pattern "rectangle" :path "artifact://")))))
       ;; An edit sends only SharedEdit's arguments, attributed to the agent.
       (let ((result (text (run "SharedEdit"
                                '(:id "pipeline" :action "patch"
                                      :changes [(:id "next" :after (:type "rectangle" :x 200))])))))
         (should (string-search "\"id\":\"pipeline\"" result))
-        (should (string-search "\"address\":\"shared://pipeline\"" result)))
+        (should (string-search "\"address\":\"artifact://pipeline\"" result)))
       (should (equal '(:action "patch" :changes [(:id "next" :after (:type "rectangle" :x 200))])
                      (body)))
       (should (equal "tester@host /root" (name)))
@@ -567,7 +571,7 @@ under its origin id."
                                         'error))))
       ;; Discussions and deletion stay at the origin; versions are its own.
       (should (string-search "stay at its origin"
-                             (text (run "Read" '(:file_path "shared://pipeline/discussions")
+                             (text (run "Read" '(:file_path "artifact://pipeline/discussions")
                                         'error))))
       (let ((sent (length (plist-get origin :requests))) failure)
         (should-not (niwa-artifact-backend-save-version workspace "pipeline" "session-1"))
@@ -585,7 +589,7 @@ under its origin id."
                                         'error))))
       (plist-put origin :reachable nil)
       (should (string-search "Origin unavailable (revoked, deleted, or offline)"
-                             (text (run "Read" '(:file_path "shared://pipeline") 'error))))
+                             (text (run "Read" '(:file_path "artifact://pipeline") 'error))))
       ;; None of it touched the local store.
       (should-not (niwa-artifact-store-ids workspace))
       (should-not (file-exists-p (file-name-concat directory ".niwa" "artifacts"))))))
@@ -637,7 +641,7 @@ under its origin id."
         (should (= 1 committed))))))
 
 (niwa-deftest niwa-tool-editing-view/remote-library
-  (:doc "A remote whiteboard's agents read its origin's libraries at shared://ALIAS/library"
+  (:doc "A remote whiteboard's agents read its origin's libraries at artifact://ALIAS/library"
    :quiet t)
   (niwa-remote-artifact-test--with-session
     (attach "pipeline")
@@ -647,33 +651,34 @@ under its origin id."
                (lambda (_mime &optional _model) t)))
       (cl-flet ((sent () (plist-get (car (plist-get origin :requests)) :body)))
         ;; The listing names the origin's items, at addresses of the alias.
-        (let ((listing (text (run "Read" '(:file_path "shared://pipeline/library")))))
+        (let ((listing (text (run "Read" '(:file_path "artifact://pipeline/library/")))))
           (should (string-search "Origin kit/cube" listing))
-          (should (string-search "shared://pipeline/library/sheet.png" listing))
-          (should (string-search "shared://pipeline/library/REF/view.png" listing))
-          (should-not (string-search "shared://library" listing)))
+          (should (string-search "artifact://pipeline/library/sheet.png" listing))
+          (should (string-search "artifact://pipeline/library/REF/view.png" listing))
+          (should (string-search "artifact://snt-pipeline/library/cube" listing))
+          (should-not (string-search "artifact://library" listing)))
         (should (equal '(:action "library" :part "list") (sent)))
-        (run "Read" '(:file_path "shared://pipeline/library/Origin%20kit"))
+        (run "Read" '(:file_path "artifact://pipeline/library/Origin%20kit"))
         (should (equal '(:action "library" :part "list" :library "Origin kit") (sent)))
-        (should (plist-get (run "Read" '(:file_path "shared://pipeline/library/Origin%20kit/sheet.png"))
+        (should (plist-get (run "Read" '(:file_path "artifact://pipeline/library/Origin%20kit/sheet.png"))
                            :media))
         (should (equal '(:action "library" :part "sheet" :library "Origin kit") (sent)))
         ;; One item previews from the origin by its ref.
-        (should (plist-get (run "Read" '(:file_path "shared://pipeline/library/Origin%20kit/cube/view.png"))
+        (should (plist-get (run "Read" '(:file_path "artifact://pipeline/library/Origin%20kit/cube/view.png"))
                            :media))
         (should (equal '(:action "library" :part "item" :library "Origin kit" :item "Origin kit/cube")
                        (sent)))
         ;; Grep searches the origin's listing.
         (should (string-search "Origin kit/cube"
-                               (text (run "Grep" '(:pattern "cube" :path "shared://pipeline/library"
+                               (text (run "Grep" '(:pattern "cube" :path "artifact://pipeline/library/"
                                                             :output_mode "content")))))
-        ;; The local libraries never ask the origin.
+        ;; A guessed global name never asks this origin.
         (let ((sent-before (length (plist-get origin :requests))))
-          (run "Read" '(:file_path "shared://library"))
+          (run "Read" '(:file_path "artifact://library") 'error)
           (should (= sent-before (length (plist-get origin :requests)))))))
-    ;; A local or unknown id has no libraries of its own.
-    (should (string-search "Shared item not found"
-                           (text (run "Read" '(:file_path "shared://other/library") 'error))))))
+    ;; An unknown id has no libraries of its own.
+    (should (string-search "Artifact not found"
+                           (text (run "Read" '(:file_path "artifact://other/library") 'error))))))
 
 (niwa-deftest niwa-remote-artifact-registrations
   (:doc "Attached artifacts come back in a fresh Emacs; origin changes are announced"
@@ -685,7 +690,7 @@ under its origin id."
           (niwa-artifact-backend--restored (make-hash-table :test #'equal))
           (niwa-remote-artifact--records :unread))
       (should (equal '((:id "pipeline")) (niwa-artifact-backend-catalog workspace 'ids)))
-      (should (string-search "d7b24fe8c3bd" (text (run "Read" '(:file_path "shared://pipeline"))))))
+      (should (string-search "d7b24fe8c3bd" (text (run "Read" '(:file_path "artifact://pipeline"))))))
     ;; A record entry clashing with a local artifact is not restored.
     (make-directory (file-name-concat directory ".niwa" "artifacts" "pipeline") t)
     (let ((niwa-artifact-backend--registry (make-hash-table :test #'equal))
@@ -787,7 +792,7 @@ under its origin id."
     (plist-put origin :origin "Shared studio")
     (attach "named")
     (plist-put origin :origin nil)
-    (run "Read" '(:file_path "shared://named"))
+    (run "Read" '(:file_path "artifact://named"))
     (should (equal "relay.example.org"
                    (plist-get (car (niwa-artifact-backend-catalog workspace 'full))
                               :origin)))))
@@ -833,7 +838,7 @@ under its origin id."
             ;; Attaching reads the welcome through the bridge.
             (should (equal "snt-pipeline" (niwa-remote-artifact-attach workspace link)))
             (should (string-search "3f9a0c12b7 {\"id\":\"box\""
-                                   (text (run "Read" '(:file_path "shared://snt-pipeline")))))
+                                   (text (run "Read" '(:file_path "artifact://snt-pipeline")))))
             (should (string-search "d7b24fe8c3bd"
                                    (text (run "SharedEdit"
                                               '(:id "snt-pipeline" :action "patch"
@@ -844,7 +849,7 @@ under its origin id."
             (let ((first niwa-remote-artifact--process))
               (niwa-remote-artifact-stop)
               (should (string-search "3f9a0c12b7"
-                                     (text (run "Read" '(:file_path "shared://snt-pipeline")))))
+                                     (text (run "Read" '(:file_path "artifact://snt-pipeline")))))
               (should (process-live-p niwa-remote-artifact--process))
               (should-not (eq first niwa-remote-artifact--process)))
             ;; Once the origin is gone the artifact is unavailable.
@@ -853,7 +858,7 @@ under its origin id."
               (while (and (process-live-p room) (< (float-time) deadline))
                 (accept-process-output room 0.05)))
             (should (string-search "Origin unavailable (revoked, deleted, or offline)"
-                                   (text (run "Read" '(:file_path "shared://snt-pipeline")
+                                   (text (run "Read" '(:file_path "artifact://snt-pipeline")
                                               'error)))))
         (niwa-remote-artifact-stop)
         (when (process-live-p room) (delete-process room))))))
@@ -887,8 +892,8 @@ body of the last request that reached the origin."
   (niwa-remote-artifact-test--with-html
     (let ((read-hash (niwa-remote-artifact-test--hash (file "index.html"))))
       (should (string-search
-               "Applied: shared://landing/files/index.html"
-               (text (patch 'success "*** Update File: shared://landing/files/index.html"
+               "Applied: artifact://landing/files/index.html"
+               (text (patch 'success "*** Update File: artifact://landing/files/index.html"
                             "@@" "-<h1>Hello</h1>" "+<h1>Hi</h1>"))))
       (should (equal "<!doctype html>\n<h1>Hi</h1>\n" (file "index.html")))
       ;; The whole file went back with the hash it was read with, attributed
@@ -901,33 +906,62 @@ body of the last request that reached the origin."
     ;; Nothing reached the local store or the filesystem under the address.
     (should-not (niwa-artifact-store-ids workspace))
     (should-not (file-exists-p (file-name-concat directory ".niwa" "artifacts")))
-    (should-not (file-exists-p (file-name-concat directory "shared:")))))
+    (should-not (file-exists-p (file-name-concat directory "artifact:")))))
 
 (niwa-deftest niwa-tool-editing-view/remote-files
-  (:doc "Read shows a remote HTML artifact's files and their content at shared://ALIAS/files"
+  (:doc "Read shows a remote HTML artifact's files and their content at artifact://ALIAS/files"
    :quiet t)
   (niwa-remote-artifact-test--with-html
     (should (equal "<!doctype html>\n<h1>Hello</h1>\n"
                    (string-trim-left
                     (replace-regexp-in-string
                      "^ *[0-9]+\t" ""
-                     (text (run "Read" '(:file_path "shared://landing/files/index.html")))))))
+                     (text (run "Read" '(:file_path "artifact://landing/files/index.html")))))))
     (should (equal '(:action "read" :file "index.html") (sent)))
-    (let ((listing (text (run "Read" '(:file_path "shared://landing/files")))))
-      (should (string-search "shared://landing/files/index.html" listing))
-      (should (string-search "shared://landing/files/site.css" listing))
+    (let ((listing (text (run "Read" '(:file_path "artifact://landing/files")))))
+      (should (string-search "artifact://landing/files/index.html" listing))
+      (should (string-search "artifact://landing/files/site.css" listing))
       (should (string-search "primary" listing)))
     (should (equal '(:action "files") (sent)))
     (should (string-search "No file missing.css"
-                           (text (run "Read" '(:file_path "shared://landing/files/missing.css")
+                           (text (run "Read" '(:file_path "artifact://landing/files/missing.css")
                                       'error))))))
+
+(niwa-deftest niwa-resource-artifact-cancelled
+  (:quiet t :doc "Cancellation while listing stops Grep before fetching any file")
+  (niwa-remote-artifact-test--with-html
+    (let* (requests replies pending
+           (niwa-remote-artifact--transport
+            (lambda (request callback) (push (plist-get request :body) requests) (setq pending callback)))
+           (cancel (niwa-pipeline-run-tool-outcome
+                    (niwa-tool-get "Grep") (lambda (result) (push result replies))
+                    '(:path "artifact://landing/files" :pattern "Hello"))))
+      (niwa-test--await 5 "Listing requested" pending)
+      (funcall cancel)
+      (funcall pending '(:reply (:result (:files [(:file "index.html")]))))
+      (should (equal '((:action "files")) requests))
+      (should (equal '(cancelled) (mapcar (lambda (r) (plist-get r :reason)) replies))))))
+
+(niwa-deftest niwa-resource-artifact-detached
+  (:quiet t :doc "A pending Read cannot disclose bytes after losing its attachment")
+  (niwa-remote-artifact-test--with-html
+    (let* ((transport niwa-remote-artifact--transport)
+           (niwa-remote-artifact--transport
+            (lambda (request callback)
+              (funcall transport request
+                       (lambda (reply)
+                         (niwa-remote-artifact-detach workspace "landing")
+                         (funcall callback reply)))))
+           (message (text (run "Read" '(:file_path "artifact://landing/files/index.html") 'error))))
+      (should-not (string-match-p "Hello\\|https://" message))
+      (should-not (niwa-artifact-store-ids workspace)))))
 
 (niwa-deftest niwa-resource-legacy-remote
   (:doc "a workspace peer reopens the alias against the current origin" :quiet t)
   (niwa-remote-artifact-test--with-html
-    (let* ((address "shared://landing/files/index.html")
+    (let* ((address "artifact://landing/files/index.html")
            (args (list :file_path address))
-           (listing (text (run "Read" '(:file_path "shared://landing/files"))))
+           (listing (text (run "Read" '(:file_path "artifact://landing/files"))))
            (original (text (run "Read" args))))
       (should (string-search address listing))
       (should (equal "1\t<!doctype html>\n2\t<h1>Hello</h1>\n" original))
@@ -950,7 +984,40 @@ body of the last request that reached the origin."
                                        :workspace (niwa-workspace--create :root other)
                                        :working-directory other))
             (niwa-session-set-root-buffer niwa--session (current-buffer))
-            (should (string-search "Shared item not found" (text (run "Read" args 'error))))))))))
+            (should (string-search "Artifact not found" (text (run "Read" args 'error))))))))))
+
+(niwa-deftest niwa-resource-authored-discovery
+  (:quiet t :doc "Discover shared and local files without probing; library is an ordinary artifact ID")
+  (niwa-remote-artifact-test--with-html
+    (niwa-artifact-store-create-meta workspace "library" "index.html")
+    (patch 'error "*** Add File: artifact://library/files/*.css" "+bad")
+    (patch 'success "*** Add File: artifact://library/files/%2A.txt" "+literal")
+    (should (string-search "literal" (text (run "Read" '(:file_path "artifact://library/files/%2A.txt")))))
+    (with-temp-file (niwa-artifact-store-file-path workspace "library" "index.html") (insert "preview"))
+    (with-temp-file (niwa-artifact-store-file-path workspace "library" "é %.css") (insert "needle\n"))
+    (niwa-artifact-store-attach session "library")
+    (let ((before (length (plist-get origin :requests)))
+          (catalog (text (run "Read" '(:file_path "artifact://")))))
+      (should (string-match-p "artifact://library.*not shared.*· attached" catalog))
+      (should (string-match-p "artifact://landing.*remote" catalog))
+      (should-not (string-search "https://" catalog))
+      (should (equal "artifact://landing" (string-trim (text (run "Glob" '(:path "artifact://" :pattern "land*"))))))
+      (should (= before (length (plist-get origin :requests)))))
+    (with-temp-file (niwa-artifact-store-link-path workspace "library") (insert "fixture"))
+    (should (string-match-p "artifact://library.*· shared" (text (run "Read" '(:file_path "artifact://library")))))
+    (let ((address (string-trim (text (run "Glob" '(:path "artifact://library/files" :pattern "*.css"))))))
+      (should (equal "artifact://library/files/%C3%A9%20%25.css" address))
+      (should (string-search "needle" (text (run "Read" (list :file_path address)))))
+      (should (string-search "edle" (text (run "Read" (list :file_path address :offset 1 :limit 1 :char_offset 2)))))
+      (make-symbolic-link "index.html" (niwa-artifact-store-file-path workspace "library" "shortcut"))
+      (run "Read" '(:file_path "artifact://library/files/shortcut") 'error)
+      (run "Glob" '(:path "artifact://library/files/../" :pattern "*") 'error)
+      (run "Grep" '(:path "artifact://library/files/%2E%2E" :pattern "needle") 'error)
+      (should (string-search address (text (run "Grep" '(:path "artifact://library/files" :pattern "needle"))))))
+    (should (string-search "artifact://landing/files/site.css"
+                           (text (run "Glob" '(:path "artifact://landing/files" :pattern "*.css")))))
+    (should (string-search "artifact://landing/files/index.html"
+                           (text (run "Grep" '(:path "artifact://" :pattern "Hello")))))))
 
 (niwa-deftest niwa-tool-fs-search--shared/remote-files
   (:doc "Grep searches a remote HTML artifact's files, one or all of them, by their read lines"
@@ -959,22 +1026,32 @@ body of the last request that reached the origin."
     (plist-put origin :files (append (plist-get origin :files)
                                      (list (cons "assets/app.js" "const h1 = 'Hello';\n"))))
     ;; One file, its matches at the lines Read shows.
-    (let ((found (text (run "Grep" '(:pattern "Hello" :path "shared://landing/files/index.html"
+    (let ((found (text (run "Grep" '(:pattern "Hello" :path "artifact://landing/files/index.html"
                                               :output_mode "content")))))
-      (should (string-search "shared://landing/files/index.html" found))
-      (should (string-match-p ":2:<h1>Hello</h1>" found)))
+      (should (string-search "artifact://landing/files/index.html" found))
+      (should (string-match ":2:<h1>Hello</h1>" found))
+      (let ((citation (substring found 0 (+ 2 (match-beginning 0)))) opened)
+        (should (equal "artifact://landing/files/index.html:2" citation))
+        (unwind-protect
+            (cl-letf (((symbol-function 'display-buffer) (lambda (buf &rest _) (setq opened buf))))
+              (niwa-view--visit-resource citation)
+              (niwa-test--await 5 "Opened the remote Grep result" opened)
+              (with-current-buffer opened
+                (should (looking-at-p "<h1>Hello</h1>"))
+                (should buffer-read-only)))
+          (when (buffer-live-p opened) (kill-buffer opened)))))
     ;; Every file of the artifact, or those under a directory.
-    (let ((found (text (run "Grep" '(:pattern "h1" :path "shared://landing/files"
+    (let ((found (text (run "Grep" '(:pattern "h1" :path "artifact://landing/files"
                                               :output_mode "files_with_matches")))))
-      (should (string-search "shared://landing/files/index.html" found))
-      (should (string-search "shared://landing/files/site.css" found))
-      (should (string-search "shared://landing/files/assets/app.js" found)))
-    (let ((found (text (run "Grep" '(:pattern "h1" :path "shared://landing/files/assets"
+      (should (string-search "artifact://landing/files/index.html" found))
+      (should (string-search "artifact://landing/files/site.css" found))
+      (should (string-search "artifact://landing/files/assets/app.js" found)))
+    (let ((found (text (run "Grep" '(:pattern "h1" :path "artifact://landing/files/assets"
                                               :output_mode "files_with_matches")))))
-      (should (string-search "shared://landing/files/assets/app.js" found))
+      (should (string-search "artifact://landing/files/assets/app.js" found))
       (should-not (string-search "index.html" found)))
-    (should (string-search "No file shared://landing/files/nope"
-                           (text (run "Grep" '(:pattern "h1" :path "shared://landing/files/nope")
+    (should (string-search "No file artifact://landing/files/nope"
+                           (text (run "Grep" '(:pattern "h1" :path "artifact://landing/files/nope")
                                       'error))))))
 
 (defun niwa-remote-artifact-test--edit-before-write (origin file edit &optional times)
@@ -998,8 +1075,8 @@ EDIT maps the file's text to the text another writer leaves there."
   (niwa-remote-artifact-test--with-html
     ;; A hunk that does not match the fetched content fails as locally.
     (should (string-match-p
-             "hunk 1 (patch line [0-9]+) does not match shared://landing/files/index.html"
-             (text (patch 'error "*** Update File: shared://landing/files/index.html"
+             "hunk 1 (patch line [0-9]+) does not match artifact://landing/files/index.html"
+             (text (patch 'error "*** Update File: artifact://landing/files/index.html"
                           "@@" "-<h1>Bye</h1>" "+<h1>Hi</h1>"))))
     (should-not (equal "write-files" (plist-get (sent) :action)))
     ;; A change at the origin after the read: applied once more on the
@@ -1007,7 +1084,7 @@ EDIT maps the file's text to the text another writer leaves there."
     (let ((niwa-remote-artifact--transport
            (niwa-remote-artifact-test--edit-before-write
             origin "index.html" (lambda (text) (concat text "<p>Theirs</p>\n")))))
-      (patch 'success "*** Update File: shared://landing/files/index.html"
+      (patch 'success "*** Update File: artifact://landing/files/index.html"
              "@@" "-<h1>Hello</h1>" "+<h1>Hi</h1>"))
     (should (equal "<!doctype html>\n<h1>Hi</h1>\n<p>Theirs</p>\n" (file "index.html")))
     ;; When the other writer removed what the hunk changes, it fails as a
@@ -1015,16 +1092,16 @@ EDIT maps the file's text to the text another writer leaves there."
     (let ((niwa-remote-artifact--transport
            (niwa-remote-artifact-test--edit-before-write
             origin "index.html" (lambda (_) "<!doctype html>\n<p>Rewritten</p>\n"))))
-      (should (string-search "does not match shared://landing/files/index.html"
-                             (text (patch 'error "*** Update File: shared://landing/files/index.html"
+      (should (string-search "does not match artifact://landing/files/index.html"
+                             (text (patch 'error "*** Update File: artifact://landing/files/index.html"
                                           "@@" "-<h1>Hi</h1>" "+<h1>Hey</h1>")))))
     (should (equal "<!doctype html>\n<p>Rewritten</p>\n" (file "index.html")))
     ;; A file that keeps changing is reported after the one retry.
     (let ((niwa-remote-artifact--transport
            (niwa-remote-artifact-test--edit-before-write
             origin "index.html" (lambda (text) (concat text "<!-- again -->\n")) 2)))
-      (should (string-search "shared://landing/files/index.html changed at its origin since it was read; nothing was applied"
-                             (text (patch 'error "*** Update File: shared://landing/files/index.html"
+      (should (string-search "artifact://landing/files/index.html changed at its origin since it was read; nothing was applied"
+                             (text (patch 'error "*** Update File: artifact://landing/files/index.html"
                                           "@@" "-<p>Rewritten</p>" "+<p>Mine</p>")))))
     (should-not (string-search "Mine" (file "index.html")))))
 
@@ -1033,21 +1110,21 @@ EDIT maps the file's text to the text another writer leaves there."
    :quiet t)
   (niwa-remote-artifact-test--with-html
     ;; A new file is written without a hash, so it is only ever created.
-    (patch 'success "*** Add File: shared://landing/files/assets/logo.svg"
+    (patch 'success "*** Add File: artifact://landing/files/assets/logo.svg"
            "+<svg xmlns=\"http://www.w3.org/2000/svg\"/>")
     (should (equal '(:action "write-files"
                              :changes [(:file "assets/logo.svg"
                                               :text "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n")])
                    (sent)))
     (should (equal "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n" (file "assets/logo.svg")))
-    (should (string-search "Cannot add existing file: shared://landing/files/site.css"
-                           (text (patch 'error "*** Add File: shared://landing/files/site.css"
+    (should (string-search "Cannot add existing file: artifact://landing/files/site.css"
+                           (text (patch 'error "*** Add File: artifact://landing/files/site.css"
                                         "+p {}"))))
     (should (equal "h1 { color: red; }\n" (file "site.css")))
     ;; A move is a deletion with the read hash and a creation, in one write.
     (let ((sent-before (length (plist-get origin :requests))))
-      (patch 'success "*** Update File: shared://landing/files/site.css"
-             "*** Move to: shared://landing/files/assets/site.css"
+      (patch 'success "*** Update File: artifact://landing/files/site.css"
+             "*** Move to: artifact://landing/files/assets/site.css"
              "@@" "-h1 { color: red; }" "+h1 { color: blue; }")
       ;; One read and one write.
       (should (= (+ 2 sent-before) (length (plist-get origin :requests)))))
@@ -1055,14 +1132,14 @@ EDIT maps the file's text to the text another writer leaves there."
     (should (equal "h1 { color: blue; }\n" (file "assets/site.css")))
     ;; A deletion names the hash it was read with.
     (let ((hash (niwa-remote-artifact-test--hash (file "assets/logo.svg"))))
-      (patch 'success "*** Delete File: shared://landing/files/assets/logo.svg")
+      (patch 'success "*** Delete File: artifact://landing/files/assets/logo.svg")
       (should (equal (list :action "write-files"
                            :changes (vector (list :file "assets/logo.svg" :hash hash :delete t)))
                      (sent))))
     (should-not (file "assets/logo.svg"))
     ;; The origin keeps its primary file.
     (should (string-search "primary file"
-                           (text (patch 'error "*** Delete File: shared://landing/files/index.html"))))
+                           (text (patch 'error "*** Delete File: artifact://landing/files/index.html"))))
     (should (file "index.html"))
     ;; When one file is refused, no file is written.
     (let ((niwa-remote-artifact--transport
@@ -1070,9 +1147,9 @@ EDIT maps the file's text to the text another writer leaves there."
             origin "assets/site.css" (lambda (text) (concat text "p { margin: 0; }\n")) 2)))
       (should (string-search "assets/site.css changed at its origin"
                              (text (patch 'error
-                                          "*** Update File: shared://landing/files/index.html"
+                                          "*** Update File: artifact://landing/files/index.html"
                                           "@@" "-<h1>Hello</h1>" "+<h1>Hi</h1>"
-                                          "*** Update File: shared://landing/files/assets/site.css"
+                                          "*** Update File: artifact://landing/files/assets/site.css"
                                           "@@" "-h1 { color: blue; }" "+h1 { color: green; }")))))
     (should (equal "<!doctype html>\n<h1>Hello</h1>\n" (file "index.html")))
     (should-not (string-search "green" (file "assets/site.css")))
@@ -1083,23 +1160,65 @@ EDIT maps the file's text to the text another writer leaves there."
      "second")
     (should (string-search "one remote artifact"
                            (text (patch 'error
-                                        "*** Update File: shared://landing/files/index.html"
+                                        "*** Update File: artifact://landing/files/index.html"
                                         "@@" "-<h1>Hello</h1>" "+<h1>Hi</h1>"
-                                        "*** Add File: shared://second/files/new.css"
+                                        "*** Add File: artifact://second/files/new.css"
                                         "+p {}"))))
     (should (equal "<!doctype html>\n<h1>Hello</h1>\n" (file "index.html")))
     ;; A view-only link refuses every write.
     (plist-put origin :writable nil)
     (should (string-search "view-only"
-                           (text (patch 'error "*** Update File: shared://landing/files/index.html"
+                           (text (patch 'error "*** Update File: artifact://landing/files/index.html"
                                         "@@" "-<h1>Hello</h1>" "+<h1>Hi</h1>"))))
+    (plist-put origin :writable t)
+    (plist-put origin :reachable nil)
+    (let ((failure (text (patch 'error "*** Update File: artifact://landing/files/index.html"
+                                "@@" "-<h1>Hello</h1>" "+<h1>Hi</h1>"))))
+      (should (string-search "Origin unavailable" failure))
+      (should-not (string-search "https://" failure))
+      (should (equal "<!doctype html>\n<h1>Hello</h1>\n" (file "index.html"))))
     (should-not (niwa-artifact-store-ids workspace))))
+
+(niwa-deftest niwa-tool-patch-handler/authored-files
+  (:doc "Local files retain transaction, Plan and buffer checks; state and mixed writes are refused"
+   :quiet t)
+  (niwa-remote-artifact-test--with-html
+    (niwa-artifact-store-create-meta workspace "local" "index.html")
+    (niwa-artifact-store-create-meta workspace "board" "state.json" 'whiteboard)
+    (let* ((path (niwa-artifact-store-file-path workspace "local" "index.html"))
+           (address "artifact://local/files/index.html")
+           (update (concat "*** Update File: " address))
+           (state (niwa-artifact-store-file-path workspace "board" "state.json")))
+      (with-temp-file path (insert "before\n"))
+      (with-temp-file state (insert "private\n"))
+      (patch 'success "*** Add File: artifact://local/files/extra.css" "+a {}"
+             "*** Add File: ordinary.txt" "+local")
+      (should (equal "a {}\n" (niwa-artifact-store-read-file workspace "local" "extra.css")))
+      (should (file-exists-p (file-name-concat directory "ordinary.txt")))
+      (should (string-search address (text (patch 'success update "@@" "-before" "+after"))))
+      (should (equal "after\n" (niwa-artifact-store-read-file workspace "local" "index.html")))
+      (patch 'error update "@@" "-before" "+stale")
+      (let ((buffer (find-file-noselect path)))
+        (unwind-protect
+            (progn
+              (with-current-buffer buffer (insert "draft"))
+              (patch 'error update "@@" "-after" "+clobber"))
+          (with-current-buffer buffer (set-buffer-modified-p nil) (kill-buffer))))
+      (patch 'error update "@@" "-after" "+mixed" "*** Delete File: artifact://landing/files/site.css")
+      (patch 'error "*** Update File: artifact://board/files/state.json" "@@" "-private" "+bad")
+      (run "Read" '(:file_path "artifact://board/files/state.json") 'error)
+      (run "Read" '(:file_path "shared://landing/files/site.css") 'error)
+      (setf (niwa-session-plan-mode session) t)
+      (patch 'error update "@@" "-after" "+plan")
+      (should (equal "private\n" (niwa-artifact-store-read-file workspace "board" "state.json")))
+      (should (file "site.css"))
+      (should (equal "after\n" (niwa-artifact-store-read-file workspace "local" "index.html"))))))
 
 (niwa-deftest niwa-tool-patch-handler/remote-permission
   (:doc "Plan and mixed patches do not reach the remote origin"
    :quiet t)
   (niwa-remote-artifact-test--with-html
-    (let ((remote "*** Begin Patch\n*** Update File: shared://landing/files/index.html\n@@\n-<h1>Hello</h1>\n+<h1>Hi</h1>\n*** End Patch"))
+    (let ((remote "*** Begin Patch\n*** Update File: artifact://landing/files/index.html\n@@\n-<h1>Hello</h1>\n+<h1>Hi</h1>\n*** End Patch"))
       (run "ApplyPatch" (list :patch remote))
       (should (equal "<!doctype html>\n<h1>Hi</h1>\n" (file "index.html")))
       ;; Plan mode refuses it like any change outside session working files,
@@ -1115,16 +1234,16 @@ EDIT maps the file's text to the text another writer leaves there."
                              (text (run "ApplyPatch"
                                         (list :patch (concat "*** Begin Patch\n"
                                                              "*** Add File: local.txt\n+x\n"
-                                                             "*** Delete File: shared://landing/files/site.css\n"
+                                                             "*** Delete File: artifact://landing/files/site.css\n"
                                                              "*** End Patch"))
                                         'error))))
       (should-not (file-exists-p (file-name-concat directory "local.txt")))
       (should (file "site.css"))
       ;; A local HTML artifact is patched at its path, not this address.
-      (should (string-search "shared://"
+      (should (string-search "artifact://"
                              (text (run "ApplyPatch"
                                         (list :patch (concat "*** Begin Patch\n"
-                                                             "*** Add File: shared://local/files/a.html\n+x\n"
+                                                             "*** Add File: artifact://local/files/a.html\n+x\n"
                                                              "*** End Patch"))
                                         'error)))))))
 
@@ -1136,7 +1255,7 @@ EDIT maps the file's text to the text another writer leaves there."
     (let* ((guests (make-hash-table :test #'eql))
            (room (list :session session :guests guests :transport 'transport :records nil))
            (sent nil))
-      (dotimes (peer 4)
+      (dotimes (peer 7)
         (puthash peer (list :name (format "viewer %d" peer) :writable nil :ready t) guests))
       (cl-letf (((symbol-function 'niwa-collaboration--transport-send)
                  (lambda (_transport peer frame) (push (cons peer frame) sent) t)))
@@ -1170,10 +1289,15 @@ EDIT maps the file's text to the text another writer leaves there."
                                                                 :version 1))
                                                      :error)))
           ;; An ApplyPatch of one of its files projects a card the viewer opens.
-          (let* ((render-data (plist-get (patch 'success "*** Update File: shared://landing/files/site.css"
+          (let* ((render-data (plist-get (patch 'success "*** Update File: artifact://landing/files/site.css"
                                                 "@@" "-h1 { color: red; }" "+h1 { color: blue; }")
                                          :render-data))
-                 (card (car (niwa-collaboration--artifact-fields render-data))))
+                 (niwa-artifact-backend--registry (make-hash-table :test #'equal))
+                 (niwa-artifact-backend--restored (make-hash-table :test #'equal))
+                 (niwa-remote-artifact--records :unread)
+                 (saved (read (prin1-to-string render-data)))
+                 (card (car (niwa-collaboration--artifact-fields saved))))
+            (should-not (string-search "https://" (prin1-to-string saved)))
             (should (equal "landing/site.css" (plist-get card :artifact)))
             (should (equal "landing" (plist-get card :store)))
             (should (equal "SNT analysis pipeline · site.css" (plist-get card :title)))
@@ -1183,14 +1307,36 @@ EDIT maps the file's text to the text another writer leaves there."
             (should (plist-member card :artifactRevision))
             (should-not (plist-get card :artifactRevision))
             (setf (plist-get room :records)
-                  (list (append (list :id "tool-1" :kind "tool" :name "ApplyPatch") card))))
+                  (list (append (list :id "tool-1" :kind "tool" :name "ApplyPatch") card)))
           (should (equal (list :name "landing/site.css" :mime "text/css"
                                :content "h1 { color: blue; }\n")
                          (fetch 2 '(:reqId 3 :id "tool-1"))))
           (should (equal '(:action "read" :file "site.css") (sent)))
-          ;; Once detached, it is no longer published.
-          (niwa-remote-artifact-detach workspace "landing")
-          (should (plist-get (fetch 3 '(:reqId 4 :id "artifact:landing")) :error)))))))
+          ;; Read the same card back from an immutable archived transcript.
+          (pcase-let* ((owner (test-niwa-session-persistence--make-workspace directory))
+                       (`(,chat . ,live) (test-niwa-history-search--source owner "browser" "")))
+            (unwind-protect
+                (with-current-buffer live
+                  (insert "Site\n\n" (propertize "Updating." 'gptel 'response)
+                          "\n\n#+begin_tool (ApplyPatch)\n"
+                          (propertize (concat "(:name \"ApplyPatch\" :args (:patch \"patch\"))\n\nApplied."
+                                              (niwa-tool-render-data-format saved "patch"))
+                                      'gptel '(tool . "patch")) "\n#+end_tool\n\n")
+                  (niwa-session-artifacts-rotate-segment chat live "Done")
+                  (setq room (append (list :session chat :data-buffer live) room))
+                  (let* ((archived (car (niwa-collaboration--history-artifacts room)))
+                         (frame (list :reqId 6 :id (plist-get archived :id))))
+                    (should (equal "landing/site.css" (plist-get archived :artifact)))
+                    (should (equal "h1 { color: blue; }\n" (plist-get (fetch 5 frame) :content)))
+                    (niwa-remote-artifact-detach workspace "landing")
+                    (should (plist-get (fetch 3 '(:reqId 4 :id "artifact:landing")) :error))
+                    (niwa-remote-artifact-attach workspace "https://relay.example.org/#other.dummy" "landing")
+                    (setcdr (assoc "site.css" (plist-get origin :files)) "replacement")
+                    (should (plist-get (fetch 6 frame) :error))
+                    (should (plist-get (fetch 4 '(:reqId 5 :id "tool-1")) :error))
+                    (should-not (niwa-collaboration--artifact-fields saved))))
+              (test-niwa-session-persistence--release-and-kill live chat)
+              (niwa-workspace-clear-registry)))))))))
 
 (niwa-deftest niwa-view--visit-resource/registered
   (:doc "A shared link opens the alias in the viewing session without a catalog scan"
@@ -1201,14 +1347,15 @@ EDIT maps the file's text to the text another writer leaves there."
       (attach "plan")
       (with-temp-buffer
         (setq-local niwa--data-buffer buffer niwa--session session)
-        (insert "[Plan](shared://plan)")
+        (insert "[Plan](artifact://plan)")
         (niwa-view--decorate-markdown-in-range (point-min) (point-max))
         (let (opened)
           (cl-letf (((symbol-function 'niwa-artifact-backend-catalog)
                      (lambda (&rest _) (ert-fail "Unexpected catalog scan")))
                     ((symbol-function 'niwa-browser-open-item)
                      (lambda (&rest args) (setq opened args))))
-            (button-activate (button-at (point-min))))
+            (should-not (button-at (point-min)))
+            (niwa-view--visit-resource "artifact://plan"))
           (should (equal (list buffer "plan" (cdr entry)) opened)))))))
 
 (niwa-deftest niwa-artifacts-list-open-browser/remote-html
@@ -1224,7 +1371,7 @@ EDIT maps the file's text to the text another writer leaves there."
                     ((symbol-function 'browse-url) (lambda (url &rest _) (push url opened))))
             (with-current-buffer view
               (setq-local niwa--data-buffer buffer niwa--session session)
-              (niwa-view--visit-resource "shared://landing/files/index.html")
+              (niwa-view--visit-resource "artifact://landing")
               (should (equal (list buffer "landing" "artifact") (pop opened))))
             (with-current-buffer
                 (niwa-artifacts-list-open
