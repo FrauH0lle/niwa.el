@@ -482,8 +482,8 @@ buffer is scanned in full, since its fork points are restriction-relative."
                   "0")))
     0))
 
-(defun niwa-session-artifacts--new-fork-point-id (session)
-  "Return a fresh stable fork-point identity for SESSION."
+(defun niwa-prompt-index-new-id (session)
+  "Return a fresh identity for SESSION, independent of rewindable counters."
   (substring
    (secure-hash
     'sha256
@@ -603,6 +603,28 @@ auto-compaction is still indexed.  Other consumers keep the entry unchanged."
                      :transcript-cutoff
                      (plist-get fork-point :transcript-cutoff)))))
 
+(defun niwa-prompt-index-reserve (prompt request)
+  "Bind a new PROMPT to its admitted root REQUEST, if present."
+  (when (and request prompt (niwa-request-exchange-id request)
+             (not (plist-get prompt :fork-point-id))
+             (eql (plist-get prompt :cum-turn) (niwa-request-turn request)))
+    (plist-put prompt :exchange-id (niwa-request-exchange-id request))))
+
+(defun niwa-prompt-index-reopen (request)
+  "Retire the failed attempt's completion when REQUEST replays its output.
+Only the exchange survives.  A fork from the failed response must not
+attach to the replacement answer."
+  (when-let* ((id (niwa-request-exchange-id request))
+              (session (niwa-request-session request))
+              (point (cl-find id (niwa-session-artifacts-fork-point-spans (current-buffer))
+                              :key (lambda (p) (plist-get p :exchange-id)) :test #'equal))
+              ((eql (niwa-session-current-segment session) (plist-get point :segment))))
+    (let ((inhibit-read-only t))
+      (delete-region (plist-get point :record-start) (plist-get point :transcript-cutoff)))
+    (when-let* ((prompt (niwa-session-artifacts--continued-prompt session))
+                ((equal id (plist-get prompt :exchange-id))))
+      (plist-put prompt :continuation nil))))
+
 (defun niwa-session-artifacts-update-prompt-index (session buffer)
   "Refresh the live segment's prompt list in SESSION from BUFFER's contents.
 
@@ -632,6 +654,14 @@ that prompt's model turn."
          (raw         (nthcdr skip-count raw-all))
          (fork-points (cdr derived))
          (fork-vector (vconcat fork-points))
+         ;; A migrated completion has the same audit identity, but the
+         ;; original immutable transcript has no separate exchange field.
+         (known (let ((ids (make-hash-table :test #'equal)))
+                  (dolist (prompt (cdr cell) ids)
+                    (when-let* ((id (plist-get prompt :exchange-id))
+                                ((equal id (plist-get prompt :fork-point-id))))
+                      (puthash id id ids)))))
+         (request (buffer-local-value 'niwa--current-request buffer))
          (with-cum    (cl-loop for remaining on raw
                                for p = (car remaining)
                                for next-position =
@@ -646,11 +676,16 @@ that prompt's model turn."
                                  (when-let* ((fork-point
                                               (niwa-session-artifacts--prompt-fork-point
                                                p next-position fork-vector)))
+                                   (when-let* ((id (or (plist-get fork-point :exchange-id)
+                                                       (gethash (plist-get fork-point :fork-point-id) known))))
+                                     (plist-put copy :exchange-id id))
                                    (dolist (key '(:fork-point-id
                                                   :transcript-cutoff))
                                      (plist-put copy key
                                                 (plist-get fork-point key))))
                                  copy))))
+    (when (and request (eq session (niwa-request-session request)))
+      (niwa-prompt-index-reserve (car (last with-cum)) request))
     (if cell
         (setcdr cell with-cum)
       (setf (niwa-session-prompt-index session)
@@ -691,15 +726,17 @@ too, after the response it finished with."
                        (plist-get prompt :pos)))
           (when (text-property-search-forward 'gptel 'response t)
             (goto-char (point-max))
-            (let* ((id (niwa-session-artifacts--new-fork-point-id session))
+            (let* ((exchange (plist-get prompt :exchange-id))
+                   (id (niwa-prompt-index-new-id session))
                    (request niwa--current-request)
                    (context (and request (niwa-request-context request))))
               (insert
                (niwa--format-hook-audit-record
-                (list :type 'fork-point :fork-point-id id :segment segment
-                      :turn (plist-get prompt :turn) :file-turn (plist-get prompt :file-turn)
-                      :cum-turn (plist-get prompt :cum-turn)
-                      :captured-file-turn (plist-get prompt :cum-turn))))
+                 (append (list :type 'fork-point :fork-point-id id :segment segment
+                               :turn (plist-get prompt :turn) :file-turn (plist-get prompt :file-turn)
+                               :cum-turn (plist-get prompt :cum-turn)
+                               :captured-file-turn (plist-get prompt :cum-turn))
+                         (and exchange (list :exchange-id exchange)))))
               (when (and (plist-get context :workspace-after)
                          (equal (niwa-request-turn request) (plist-get prompt :cum-turn)))
                 (unless (niwa-workspace-snapshot-publish (plist-get context :workspace-before)

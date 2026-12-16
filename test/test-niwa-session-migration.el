@@ -472,7 +472,7 @@ independent of the converter: plain text substitution, no shared helpers."
                                    (file-name-concat backup published))))
             (let ((saved (niwa-migrate-session--read
                           (plist-get (niwa-session-publication-read source head) :sidecar))))
-              (should (equal "v0.9.0" (plist-get saved :version)))
+              (should (equal "v0.10.0" (plist-get saved :version)))
               (should (plist-member saved :latest-late-delivery))
               (should (equal receipt (plist-get saved :latest-late-delivery)))
               (should-not (plist-get saved :messages)))))))))

@@ -2828,6 +2828,8 @@ a private copy, so a failed preparation leaves SESSION unchanged."
                               :key (lambda (entry) (plist-get entry :file-turn)))))
                 (unless replacement
                   (error "Continued turn is no longer indexed in finalized segment"))
+                (when-let* ((id (plist-get prompt :exchange-id)))
+                  (plist-put replacement :exchange-id id))
                 (plist-put replacement :continuation (copy-tree continuation))))))
         (setf (niwa-session-prompt-index session)
               (niwa-session-prompt-index candidate))))
@@ -2963,6 +2965,12 @@ successor segment.  ACKNOWLEDGED mail IDs no longer need replay evidence."
                       (niwa-session-artifacts-finalized-segment-text
                        (buffer-substring (point-min) (point-max))
                        buffer-file-coding-system session old-current-segment))
+                ;; Finalization derived the index in a private buffer.  This
+                ;; can be the first publication of an in-flight turn.
+                (unless pending-text
+                  (niwa-prompt-index-reserve
+                   (car (last (cdr (assq old-current-segment (niwa-session-prompt-index session)))))
+                   niwa--current-request))
                 (niwa-telemetry-record
                  session 'segment-rotation-stage :stage 'old-saved
                  :old-segment old-current-segment)
@@ -2990,12 +2998,14 @@ successor segment.  ACKNOWLEDGED mail IDs no longer need replay evidence."
                              (number-to-string tail-prompt-count)))
                           (goto-char (point-max))
                           (unless (bolp) (insert "\n"))
-                          (insert "\n")
-                          (insert
-                           (niwa-session-artifacts-summary-block summary))
-                          (when tail-text
-                            (unless (bolp) (insert "\n"))
-                            (insert tail-text))
+                          ;; Bind the exact inherited prefix, including any
+                          ;; truncated copies, independently of drawer size.
+                          (let ((prefix (concat "\n" (niwa-session-artifacts-summary-block summary)
+                                                tail-text)))
+                            (org-entry-put (point-min) "NIWA_INHERITED"
+                                           (format "%d %s" (length prefix) (secure-hash 'sha256 prefix)))
+                            (goto-char (point-max))
+                            (insert prefix))
                           (when archive-text
                             (insert archive-text))
                           (niwa-session-artifacts-stabilize-gptel-bounds)

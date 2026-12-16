@@ -696,18 +696,21 @@ Transcript classification and tool-result projection remain owned by
 and private media paths therefore do not become history content."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
-      (let ((segments
-             (cl-loop for segment in
-                      (niwa-transcript-segments (point-min) (point-max))
-                      when (memq (car segment) '(user response tool mailbox))
-                      collect segment)))
-        (replace-regexp-in-string
-         "; path [^]]+" ""
-         (substring-no-properties
-          (niwa-transcript-project-segments
-           segments
-           :tool-results-dir
-           (niwa-session-tool-results-directory session))))))))
+      (niwa-agent-conversation-project-range (point-min) (point-max) session))))
+
+(defun niwa-agent-conversation-project-range (start end &optional session)
+  "Project visible history from START to END for SESSION.
+Classify before clipping: a range must not turn hidden text into user input."
+  (let ((segments
+         (cl-loop for (kind from to) in (niwa-transcript-segments (point-min) (point-max))
+                  when (and (memq kind '(user response tool mailbox))
+                            (< from end) (> to start))
+                  collect (list kind (max from start) (min to end)))))
+    (replace-regexp-in-string
+     "; path [^]]+" ""
+     (substring-no-properties
+      (niwa-transcript-project-segments
+       segments :tool-results-dir (niwa-session-tool-results-directory session))))))
 
 (defun niwa-agent-conversation-history-markdown (invocation)
   "Return concise Markdown for retained agent INVOCATION's conversation.

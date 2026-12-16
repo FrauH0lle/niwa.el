@@ -58,6 +58,10 @@
 (declare-function niwa-claude-code-reset-root-delivery "niwa-claude-code-session" (session))
 (autoload 'niwa-claude-code-reset-root-delivery "niwa-claude-code-session")
 
+;; `niwa-prompt-index'
+(declare-function niwa-prompt-index-reopen "niwa-prompt-index" (request))
+(autoload 'niwa-prompt-index-reopen "niwa-prompt-index")
+
 ;; `niwa-goal'
 (declare-function niwa-goal-capture-request "niwa-goal" (fsm))
 
@@ -260,6 +264,7 @@ BUFFER owns the callback; FAILURE-ID preserves the same logical turn."
                    (error
                     (setq committed (not (equal head (plist-get (niwa-session-publication session) :head))))
                     (signal (car publish-error) (cdr publish-error)))))
+               (niwa-prompt-index-reopen request)
                (niwa-gptel-retry--discard-external-output (plist-get failure :output-start))
                (setf (niwa-engine-info request)
                      (plist-put (niwa-engine-info request) :niwa-retry-of failure-id))
@@ -323,6 +328,7 @@ Admission rechecks ownership and recovery before consuming the retry."
             (niwa-request-begin
              niwa--session
              (list :plan-read-only (niwa-request-plan-read-only old-request)
+                   :retry-of old-request
                    :admitted
                    (lambda (admitted)
                      (setq request admitted)
@@ -369,6 +375,7 @@ Admission rechecks ownership and recovery before consuming the retry."
             (plist-put info :niwa-request-begun t)
             (plist-put info :niwa-retry-of failure-id)
             (plist-put info :tokens-full nil)
+            (niwa-prompt-index-reopen request)
             (niwa-gptel-retry--rollback state)
             (niwa-goal-capture-request fsm)
             (niwa-view-stream-ensure-progress-for-fsm fsm)

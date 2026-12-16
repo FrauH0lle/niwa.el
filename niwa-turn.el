@@ -164,6 +164,10 @@
 
 
 
+;; `niwa-prompt-index'
+(declare-function niwa-prompt-index-new-id "niwa-prompt-index" (session))
+(autoload 'niwa-prompt-index-new-id "niwa-prompt-index")
+
 ;; `niwa-reminders'
 (declare-function niwa-reminders-restore-reserved-context
                   "niwa-reminders" (buffer))
@@ -468,7 +472,8 @@ it.  Signal instead if yielding checks or cancellation callbacks transfer
 ownership or start deferred settlement.  Return the new request struct.
 OPTIONS may explicitly supply `:plan-read-only',
 including nil, instead of shared pending/session defaults.  Explicit mode
-does not consume pending mode.
+does not consume pending mode.  `:retry-of' retains the original request's
+exchange identity instead of reserving a new one.
 OPTIONS `:admitted' is called with the new request as soon as it owns the
 buffer, so a caller can still recognize its own admission when a later
 admission step signals.
@@ -540,6 +545,13 @@ recovery state alone."
                    :session session
                    :implementation-policy implementation-policy
                    :turn (1+ (or (niwa-session-turn-count session) 0))
+                   :exchange-id
+                   (and (not niwa--agent-invocation)
+                        (not (niwa-session-audit-session session))
+                        (eq (current-buffer) (niwa-session-root-buffer session))
+                        (if-let* ((old (plist-get options :retry-of)))
+                            (niwa-request-exchange-id old)
+                          (niwa-prompt-index-new-id session)))
                    :file-snapshots (make-hash-table :test #'equal)
                    :untracked-effects nil
                    :plan-read-only

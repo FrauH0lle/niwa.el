@@ -10,7 +10,8 @@ Neither Rewind nor Redo writes checkout files.
 
 Rewind transactionally truncates the current session. Emacs can separately
 prepare eligible recorded file reversals for review and manual saving.
-It creates no child session or parallel checkout.
+It creates no child session or parallel checkout. Reusing the discarded turn
+number does not reuse its [exchange identity](0073-identify-fork-points-stably.md).
 Conversation Fork preserves an alternative conversation; Worktree Fork also
 provides isolated file coexistence. [Sessions](../sessions.md#rewind) owns the
 commands, impact display, restoration procedure, and recovery contract.

@@ -25,6 +25,7 @@
 (require 'niwa-structs)
 (require 'niwa-session-codec)
 (require 'niwa-session-publication)
+(require 'niwa-history-search)
 (require 'niwa-journal-capture)
 (require 'niwa-workspace-schedule)
 
@@ -110,16 +111,27 @@ Return POLICY itself when no conversion is needed."
     (setq data (plist-put data :goal (plist-put (copy-sequence goal) :implementation-policy converted))))
   data)
 
+(defun niwa-migrate-session--v0.9.0-sidecar (data)
+  "Keep unproved exchanges in DATA uncitable until publication verification."
+  (dolist (entry (plist-get data :prompt-index))
+    (dolist (prompt (cdr entry))
+      (when (plist-member prompt :exchange-id)
+        (error "Unexpected exchange identity in old sidecar"))))
+  data)
+
 (defconst niwa-migrate-session--steps
   '(("v0.6.0" "v0.7.0" identity niwa-migrate-session--v0.6.0-layout)
     ("v0.7.0" "v0.8.0" niwa-migrate-session--v0.7.0-sidecar)
-    ("v0.8.0" "v0.9.0" niwa-migrate-session--v0.8.0-sidecar))
-  "Ordered (SOURCE TARGET FUNCTION [LAYOUT]) format steps.
+    ("v0.8.0" "v0.9.0" niwa-migrate-session--v0.8.0-sidecar)
+    ("v0.9.0" "v0.10.0" niwa-migrate-session--v0.9.0-sidecar nil niwa-migrate-session--v0.9.0-backfill))
+  "Ordered (SOURCE TARGET FUNCTION [LAYOUT BACKFILL]) format steps.
 Each FUNCTION takes one sidecar plist.  An optional LAYOUT converts a
 session's file names: called with a directory it returns the planned renames,
 and with APPLY non-nil it performs them in that directory, a private copy.  It
 plans nothing for a later layout.  Layouts run before the sidecar is read,
-because the layout decides where the sidecar is.  Append a step when the
+because the layout decides where the sidecar is.  For published data,
+BACKFILL receives the converted sidecar, directory and verified manifests
+owning that exact sidecar, before validation.  Append a step when the
 format changes; dropping the oldest step deletes its entry and its helpers.")
 
 (defun niwa-migrate--eld-name (file)
@@ -227,8 +239,9 @@ Return the planned renames."
   (cl-loop for step in niwa-migrate-session--steps
            when (nth 3 step) append (funcall (nth 3 step) directory apply)))
 
-(defun niwa-migrate-session--sidecar (data)
+(defun niwa-migrate-session--sidecar (data &optional directory manifests)
   "Return DATA migrated step by step to the current runtime format.
+For published sidecars, DIRECTORY and verified MANIFESTS prove ownership.
 Source DATA is never modified.  Unsupported versions fail rather than
 guessing a path."
   (unless (or (null niwa-migrate-session--steps)
@@ -248,6 +261,8 @@ guessing a path."
       (unless (equal (plist-get data :version) (car step))
         (error "Disconnected migration chain at %s" (car step)))
       (setq data (funcall (nth 2 step) data))
+      (when (and manifests (nth 4 step))
+        (funcall (nth 4 step) data directory manifests))
       (setq data (plist-put data :version (cadr step)))))
   (when-let* ((goal (plist-get data :goal)))
     (niwa-session-codec--goal-from-plist goal))
@@ -302,6 +317,65 @@ LEASE is the snapshot `niwa-migrate-session--closed' returned."
                                          (file-name-concat source ".lease" (car entry))))
                                       (reverse lease)))))
       (plist-get latest :publication-head))))
+
+(defun niwa-migrate-session-history-range (directory sid logical published digest)
+  "Convert a recorded citation to LOGICAL in closed DIRECTORY for SID.
+PUBLISHED and DIGEST must be the original relative immutable artifact and
+checksum, not observations inferred from the current spelling.  Return an
+exact range proof, or stop the link conversion on missing evidence."
+  (when (file-remote-p directory) (error "Migration requires local directories"))
+  (niwa-migrate-session--closed directory)
+  (let* ((publication (niwa-session-publication-read directory))
+         (data (and publication (niwa-migrate-session--read (plist-get publication :sidecar))))
+         (proof (list :session-id sid :published published :sha256 digest)))
+    (unless (and (stringp sid) (equal sid (plist-get data :session-id))
+                 (equal logical (niwa-history-search-range-name publication sid proof)))
+      (error "Cannot verify transcript citation owner or range"))
+    (with-temp-buffer
+      (niwa-history-search-restore-artifact publication logical)
+      (when (string-empty-p (niwa-agent-conversation-project-history (current-buffer)))
+        (error "Missing visible transcript evidence")))
+    proof))
+
+(defun niwa-migrate-session--v0.9.0-backfill (data directory manifests)
+  "Prove completed exchanges in DATA against all owning MANIFESTS in DIRECTORY.
+Unknown turns remain in the index without an ID.  Old continuations have
+no exact inherited prefix, so cannot prove a whole exchange."
+  (let ((counts (make-hash-table :test #'equal)))
+    (dolist (entry (plist-get data :prompt-index))
+      (dolist (prompt (cdr entry))
+        (cl-incf (gethash (plist-get (or (plist-get prompt :continuation) prompt) :fork-point-id)
+                          counts 0))))
+    (pcase-dolist (`(,number . ,prompts) (plist-get data :prompt-index))
+      (let* ((name (format "segment-%04d.chat.org" number))
+             (artifacts (mapcar (lambda (manifest) (assoc name (plist-get manifest :artifacts)))
+                                manifests))
+             (artifact (car artifacts)))
+        (when (and prompts artifact (length= (delete-dups artifacts) 1))
+          (with-temp-buffer
+            (niwa-history-search-restore-artifact
+             (niwa-session-publication--capture-publication directory (car manifests)) name)
+            (let* ((raw (vconcat (niwa-session-artifacts-collect-prompts (current-buffer))))
+                   (points (niwa-session-artifacts-fork-point-spans (current-buffer)))
+                   (by-id (make-hash-table :test #'equal)))
+              (dolist (point points)
+                (push point (gethash (plist-get point :fork-point-id) by-id)))
+              (dolist (prompt prompts)
+                (when-let* ((id (plist-get prompt :fork-point-id))
+                            ((and (niwa-session-codec-exchange-id-p id)
+                                  (not (plist-get prompt :continuation)) (= 1 (gethash id counts))))
+                            (matches (gethash id by-id))
+                            ((length= matches 1))
+                            (point (car matches))
+                            (n (plist-get prompt :file-turn))
+                            ((and (integerp n) (<= 1 n (length raw))
+                                  (eql number (plist-get point :segment))
+                                  (eql n (plist-get point :file-turn))
+                                  (eql (plist-get prompt :cum-turn) (plist-get point :cum-turn))
+                                  (< (plist-get (aref raw (1- n)) :pos)
+                                     (plist-get point :record-start)
+                                     (if (< n (length raw)) (plist-get (aref raw n) :pos) (point-max))))))
+                  (plist-put prompt :exchange-id id))))))))))
 
 (defun niwa-migrate-session-copy (source destination)
   "Copy closed local SOURCE to new DESTINATION and convert its metadata.
@@ -375,7 +449,9 @@ the new copy.  The caller must keep SOURCE closed throughout conversion."
              (lambda (file owners)
                (condition-case err
                    (let ((data (niwa-migrate-session--sidecar
-                                (niwa-migrate-session--read file))))
+                                (niwa-migrate-session--read file) destination
+                                (when (listp owners)
+                                  (mapcar (lambda (path) (cdr (assoc path manifests))) owners)))))
                      (when (and (eq 'portable (plist-get data :authority-mode)) (not lease))
                        (error "Portable session is missing its released lease"))
                      (niwa-migrate-session--write file data))

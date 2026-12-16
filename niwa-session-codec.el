@@ -96,7 +96,7 @@
 ;;
 ;;; Constants
 
-(defconst niwa-session-codec-format-version "v0.9.0"
+(defconst niwa-session-codec-format-version "v0.10.0"
   "Current on-disk session sidecar format.
 
 The authority profile is part of this format.  Readers accept exactly this
@@ -574,6 +574,11 @@ it had then, or nil, and when it closed."
          (or (null title) (stringp title)))
        (stringp (plist-get chapter :closed-at))))
 
+(defun niwa-session-codec-exchange-id-p (id)
+  "Return non-nil for a canonical root exchange ID."
+  (let ((case-fold-search nil))
+    (and (stringp id) (string-match-p "\\`[0-9a-f]\\{32\\}\\'" id))))
+
 (defun niwa-session-codec-validate-current-sidecar (plist)
   "Return PLIST when it contains every current-version sidecar key."
   (unless (proper-list-p plist)
@@ -687,14 +692,19 @@ it had then, or nil, and when it closed."
                (> (plist-get plist :agent-turn-capacity) 0))
     (error "Invalid persisted agent turn capacity: %S"
            (plist-get plist :agent-turn-capacity)))
-  (dolist (segment (plist-get plist :prompt-index))
-    (unless (and (consp segment) (integerp (car segment)))
-      (error "Invalid session prompt-index segment: %S" segment))
-    (dolist (prompt (cdr segment))
-      (unless (and (proper-list-p prompt)
-                   (cl-every (lambda (key) (plist-member prompt key))
-                             '(:turn :file-turn :cum-turn)))
-        (error "Invalid session prompt entry: %S" prompt))))
+  (let ((seen (make-hash-table :test #'equal)))
+    (dolist (segment (plist-get plist :prompt-index))
+      (unless (and (consp segment) (integerp (car segment)))
+        (error "Invalid session prompt-index segment: %S" segment))
+      (dolist (prompt (cdr segment))
+        (unless (and (proper-list-p prompt)
+                     (cl-every (lambda (key) (plist-member prompt key))
+                               '(:turn :file-turn :cum-turn)))
+          (error "Invalid session prompt entry: %S" prompt))
+        (when-let* ((id (plist-get prompt :exchange-id)))
+          (unless (and (niwa-session-codec-exchange-id-p id) (not (gethash id seen)))
+            (error "Invalid or repeated root exchange identity"))
+          (puthash id t seen)))))
   (let ((chapters (plist-get plist :chapters)))
     (unless (and (proper-list-p chapters)
                  (cl-every #'niwa-session-codec--chapter-p chapters))

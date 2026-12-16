@@ -290,6 +290,7 @@
       (let ((req (test-niwa-request--begin-in-memory session)))
         (should (equal "/root/verifier"
                        (niwa-request-origin req)))
+        (should-not (niwa-request-exchange-id req))
         (should (eq 'idle
                     (niwa-session-agent-root-activity session))))))
 

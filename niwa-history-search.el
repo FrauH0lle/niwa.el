@@ -14,6 +14,10 @@
 (require 'niwa-transport)
 (require 'niwa-turn)
 
+;; `niwa-coordination'
+(declare-function niwa-coordination-external-task-ids "niwa-coordination" (session))
+(autoload 'niwa-coordination-external-task-ids "niwa-coordination")
+
 ;; `niwa-execution'
 (declare-function niwa-execution--owner-admissible-p
                   "niwa-execution" (owner-context))
@@ -29,6 +33,9 @@
                   "niwa-resource" (failure &optional address private-paths))
 
 ;; `niwa-session-publication'
+(declare-function niwa-session-publication--valid-published-path-p
+                  "niwa-session-publication" (path))
+(autoload 'niwa-session-publication--valid-published-path-p "niwa-session-publication")
 (declare-function niwa-session-publication-read-batch
                   "niwa-session-publication" (directories listings))
 (autoload 'niwa-session-publication-read-batch "niwa-session-publication")
@@ -68,6 +75,127 @@
     (puthash key (cons digest text) niwa-history-search--cache)
     (cl-incf niwa-history-search--cache-bytes (string-bytes text)))
   text)
+
+(defun niwa-history-search--observed-root (caller sid)
+  "Return the committed publication and sidecar for CALLER's permitted SID."
+  (let* ((allowed (niwa-coordination-external-task-ids caller))
+         (workspace (niwa-session-workspace (niwa-session-audit-target caller)))
+         (root (niwa-session-artifacts-sessions-dir workspace)))
+    (unless (and (stringp sid) (string-match-p "\\`[^./][^/]*\\'" sid)
+                 (or (not allowed) (member sid allowed)))
+      (error "Saved conversation is unavailable"))
+    (let ((path (file-name-concat root sid)))
+      (unless (and (file-directory-p path) (not (file-symlink-p path))
+                   (file-in-directory-p path root))
+        (error "Saved conversation is unavailable"))
+      (niwa-session-durability-with-transaction
+        (let* ((row (cdar (niwa-session-persistence--observe-directories (list (list path)))))
+               (observation (plist-get row :publication-read))
+               (entry (niwa-session-persistence--discover-entry
+                       path (niwa-session-authority-mode-for-workspace workspace)
+                       (plist-get row :controls) (plist-get row :listing) observation))
+               (data (plist-get observation :sidecar-data)))
+          (unless (and (plist-get entry :publication)
+                       (not (eq (plist-get entry :kind) 'incompatible))
+                       (equal sid (plist-get data :session-id)))
+            (error "Saved conversation is unavailable"))
+          (list (plist-get entry :publication) data))))))
+
+(defun niwa-history-search-inherited-end ()
+  "Return the end of the proved inherited prefix in this restored segment.
+Never extrapolate from a prompt count or a matching suffix."
+  (let* ((proof (niwa-transcript-leading-property "NIWA_INHERITED"))
+         (start (niwa-session-artifacts-content-start (current-buffer))))
+    (unless (and proof (string-match "\\`\\([0-9]+\\) \\([0-9a-f]\\{64\\}\\)\\'" proof))
+      (error "Missing inherited transcript boundary"))
+    (let ((end (+ start (string-to-number (match-string 1 proof))))
+          (digest (match-string 2 proof)))
+      (unless (and (<= end (point-max))
+                   (equal digest (secure-hash 'sha256 (buffer-substring-no-properties start end))))
+        (error "Inherited transcript boundary changed"))
+      end)))
+
+(defun niwa-history-search-range-name (publication sid proof)
+  "Resolve PROOF to one immutable transcript in SID's PUBLICATION.
+Only compare recorded provenance; never open a path taken from PROOF."
+  (let ((published (plist-get proof :published))
+        (digest (plist-get proof :sha256))
+        matches)
+    (when (and (equal sid (plist-get proof :session-id)) digest
+               (stringp published) (niwa-session-publication--valid-published-path-p published))
+      (dolist (entry (plist-get publication :artifacts))
+        (when (and (niwa-session-artifacts-segment-number (car entry))
+                   (equal digest (plist-get (cdr entry) :sha256))
+                   (string-suffix-p (concat "/" published) (plist-get (cdr entry) :published)))
+          (push (car entry) matches))))
+    (unless (length= matches 1) (error "Unverified transcript evidence"))
+    (car matches)))
+
+(defun niwa-history-search-restore-artifact (publication logical)
+  "Restore verified LOGICAL from PUBLICATION into the empty current buffer."
+  (insert (decode-coding-string
+           (niwa-session-artifacts--read-published-artifact publication logical) 'utf-8-unix))
+  (niwa--transcript-org-mode)
+  (niwa-transcript-restore-properties))
+
+(defun niwa-history-search--part (publication number first last prompt id)
+  "Project segment NUMBER of ID from PUBLICATION, from FIRST through LAST.
+PROMPT owns the start and the completion, even across several rotations."
+  (with-temp-buffer
+    (niwa-history-search-restore-artifact publication (format "segment-%04d.chat.org" number))
+    (let* ((prompts (niwa-session-artifacts-collect-prompts (current-buffer)))
+           (file-turn (plist-get prompt :file-turn))
+           (start (if (= first number) (plist-get (nth (1- file-turn) prompts) :pos)
+                    (niwa-history-search-inherited-end)))
+           (end (point-max)))
+      (when (= last number)
+        (let* ((completion (or (plist-get prompt :continuation) prompt))
+               (fork (plist-get completion :fork-point-id))
+               (points (seq-filter (lambda (p) (equal (plist-get p :fork-point-id) fork))
+                                   (niwa-session-artifacts-fork-point-spans (current-buffer))))
+               (point (car points)))
+          (unless (and (length= points 1) (eql number (plist-get point :segment))
+                       (equal id (or (plist-get point :exchange-id) fork))
+                       (eql file-turn (plist-get point :file-turn))
+                       (eql (plist-get prompt :cum-turn) (plist-get point :cum-turn)))
+            (error "Cannot verify exchange completion"))
+          (setq end (plist-get point :record-start))))
+      (unless (and start (<= start end)
+                   (not (seq-some (lambda (p) (< start (plist-get p :pos) end)) prompts)))
+        (error "Cannot verify exchange boundaries"))
+      (niwa-agent-conversation-project-range start end))))
+
+(defun niwa-history-search--exchange (publication data id)
+  "Project the uniquely indexed exchange ID from PUBLICATION and DATA."
+  (let (matches)
+    (dolist (entry (plist-get data :prompt-index))
+      (dolist (prompt (cdr entry))
+        (when (equal id (plist-get prompt :exchange-id))
+          (push (cons (car entry) prompt) matches))))
+    (unless (and (stringp id) (length= matches 1))
+      (error "Saved exchange is unavailable"))
+    (pcase-let* ((`((,first . ,prompt)) matches)
+                 (completion (or (plist-get prompt :continuation) prompt))
+                 (last (or (plist-get completion :segment) first)))
+      (unless (and (stringp (plist-get completion :fork-point-id))
+                   (<= 1 first last (plist-get data :current-segment)))
+        (error "Unverified or incomplete exchange"))
+      (string-join
+       (cl-loop for number from first to last
+                for part = (niwa-history-search--part publication number first last prompt id)
+                unless (string-empty-p part) collect part) "\n\n"))))
+
+(defun niwa-history-search-read-evidence (caller sid citation)
+  "Read saved root CITATION for CALLER from SID without resuming it.
+Resolve the exchange ID or exact artifact proof in one verified head,
+never against the live buffer."
+  (pcase-let ((`(,publication ,data) (niwa-history-search--observed-root caller sid)))
+    (if (stringp citation)
+        (niwa-history-search--exchange publication data citation)
+      (with-temp-buffer
+        (niwa-history-search-restore-artifact
+         publication (niwa-history-search-range-name publication sid citation))
+        (niwa-agent-conversation-project-history (current-buffer))))))
 
 (iter-defun niwa-history-search--prepare (workspace components args directory &optional allowed-ids)
   "Yield preparation steps for WORKSPACE and selected COMPONENTS.

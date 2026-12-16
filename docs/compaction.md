@@ -593,6 +593,12 @@ Persisted sessions use split-on-compact:
    identity. Restore the pending prompt only in the live buffer, outside the
    persisted contents.
 
+For saved exchange citations, rotation records `NIWA_INHERITED` in the
+successor drawer: the character count and SHA-256 of the summary and copied
+tail, measured after the drawer. This identifies even a partial copy without
+matching text or counting prompts. Only this verified prefix is skipped when
+joining the original exchange. An identical later response remains evidence.
+
 Rotation never saves through a dynamically rebound `buffer-file-name`.
 Automatic compaction therefore cannot enter Emacs's interactive
 supersession or backup-file prompt paths while publishing the successor

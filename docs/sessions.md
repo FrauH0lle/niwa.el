@@ -313,7 +313,7 @@ Transport and publication scheduling defer metadata work until it can run safely
 It updates the persisted name and buffer/view presentation, without moving files.
 Save As creates a new identity with the explicitly supplied display name.
 
-The closed sidecar schema is `v0.9.0`, including recovery issues, retained input
+The closed sidecar schema is `v0.10.0`, including recovery issues, retained input
 and pause state, naming input, closed chats (`:chapters`),
 the ids of attached [store artifacts](view.md#artifact-store) (`:attached-artifacts`),
 for an artifact's own conversation, that artifact's id (`:dedicated-artifact`),
@@ -1105,7 +1105,7 @@ confirmation; declining aborts resume, while accepting binds the conversation
 to the opened workspace and discards copied additional roots. The next save
 records the opened workspace's identity. Resume rejects superseded sidecar shapes.
 
-The package release is `0.9.0` and the persisted session format is `v0.9.0`:
+The package release is `0.10.0` and the persisted session format is `v0.10.0`:
 the format is named after the package release that last changed it. The top-level `:authority-mode` and
 execution-target incarnation are
 required by that session format:
@@ -2616,6 +2616,13 @@ rather than recounted from the start of the buffer per turn, which matters
 because the rebuild runs on every settled save and a live segment is
 bounded only by the compaction threshold.
 
+A saved root exchange is identified by its session and `:exchange-id` in
+that index. Admission reserves an opaque ID, not a turn number. Retry keeps
+it but retires the failed response's fork point. A fork keeps the retained
+prefix under its **own** session ID. Rewind removes the discarded identities;
+even a replacement with identical text gets a new one. See
+[ADR 0073](adr/0073-identify-fork-points-stably.md).
+
 A turn that auto-compaction carries into a new segment keeps its prompt entry
 in the segment where it started, and that segment never sees the turn's final
 response. When such a turn settles in a segment with no prompt of its own, the
@@ -2624,6 +2631,13 @@ resume position after the inherited summary, fork-point ID, and transcript
 cutoff) to the original entry. The entry itself is unchanged, so turn
 numbering, rewind, and fork behave as before; journal capture reads the turn
 from its continuation.
+
+Saved evidence reads check the caller's workspace and Inbox audience anew.
+They use one committed head without resuming the session. They restore and
+classify the verified transcript before clipping from the indexed prompt to
+the matching completion record. Across rotations, each successor starts
+after its [verified inherited prefix](compaction.md#segment-integration).
+An incomplete or unproved exchange cannot substitute a nearby answer.
 
 Delivered reminders and completed tool-response fragments also persist as
 trusted transcript records. The [history adapter](tools.md#retained-provider-history)
@@ -2753,7 +2767,22 @@ unreadable-store warning is shown only once while the failure lasts.
 The standalone [migration script](https://github.com/FrauH0lle/niwa.el/blob/master/scripts/migrate-sessions.el)
 accepts a session directory, a project root, or its `.niwa/sessions`
 directory, and with `--user` the user-level state. The session chain is
-`v0.6.0` → `v0.7.0` → `v0.8.0` → `v0.9.0`. The `v0.9.0` step removes the
+`v0.6.0` → `v0.7.0` → `v0.8.0` → `v0.9.0` → `v0.10.0`.
+
+The `v0.10.0` step uses a unique settled fork point as the exchange ID only
+when the published index and verified transcript agree on the prompt and
+completion. Unknown turns remain readable in history without an exchange
+ID. In particular, an old continuation lacks exact copied-tail bounds.
+
+An old transcript citation is a separate question: one may include several
+turns or only delivered mail. `niwa-migrate-session-history-range` requires
+the recorded session, logical name, immutable artifact identity and checksum.
+It returns private provenance for that exact filtered range, not a turn or
+an address for the whole conversation. Missing or conflicting proof stops
+link conversion. If the artifact is no longer in the authorized publication,
+the range is unavailable. Migration never rewrites conversation prose.
+
+The `v0.9.0` step removes the
 retired `:permission-mode` from a stored Goal policy. It keeps the model,
 reasoning effort and all other Goal state. Only the old `ask`, `edits` and
 `full-auto` values are recognized; any other value blocks conversion.
