@@ -20,6 +20,8 @@
 (require 'niwa-collaboration-transport)
 (require 'niwa-coordination)
 (require 'niwa-pending-inputs)
+(require 'niwa-pipeline)
+(require 'niwa-resource)
 (require 'niwa-workspace)
 (require 'niwa-workspace-inbox)
 (require 'niwa-workspace-inbox-semantic)
@@ -956,6 +958,7 @@ Return its exit status; a connector refusal exits with 73."
     (let* ((chat (niwa-coordination-chat workspace))
            (session (buffer-local-value 'niwa--session chat))
            (connection "route") (thread (if (eq action 'start) "mr:2" "issue:2")) acknowledgements result wakes)
+      (niwa-connector-install niwa-recording-test--root)
       (niwa-workspace-inbox-commit-settings
        workspace connection '(:source ("recording")
                               :inbox (:on_new_thread ask-router
@@ -970,6 +973,18 @@ Return its exit status; a connector refusal exits with 73."
                   (stored (id)
                     (let ((event (niwa-workspace-inbox-find-receipt workspace connection id)))
                       (or (plist-get event :outcome) (plist-get event :role))))
+                  (choices ()
+                    (with-current-buffer chat
+                      (niwa--ensure-chat-preset chat)
+                      (let (outcome)
+                        (niwa-pipeline-run-tool-outcome
+                         (niwa-tool-ensure "Read") (lambda (reply) (setq outcome reply))
+                         (list :file_path (concat "workspace://inbox/route/threads/"
+                                                  (niwa-resource-encode-component thread))))
+                        (niwa-test--await 5 "Router read did not settle" outcome)
+                        (should (eq 'success (plist-get outcome :status)))
+                        (let ((text (plist-get outcome :result)))
+                          (and (string-match "Inbox actions: \\(.*\\)" text) (match-string 1 text))))))
                   (pending () (cl-remove-if-not (lambda (mail) (plist-get (plist-get mail :meta) :router))
                                                 (niwa-agent-control-context-mailbox session))))
         (cl-letf (((symbol-function 'niwa-pending-inputs--run-event-wake)
@@ -989,6 +1004,7 @@ Return its exit status; a connector refusal exits with 73."
             (should-not acknowledgements)
             (should-not wakes)
             (should-not (niwa-workspace-router-authorized-p session (cons connection thread)))
+            (should-not (choices))
             (niwa-workspace-router-complete-turn (or fsm busy))
             (should (eq 'router (stored "first")))
             (with-current-buffer chat (setq niwa--current-request nil))
@@ -1008,11 +1024,13 @@ Return its exit status; a connector refusal exits with 73."
             (with-current-buffer chat
               (should-not (niwa-coordination-owner-chat-turn-p session))
               (should-not (niwa-workspace-router-authorized-p session '("route" . "issue:other")))
-              (niwa-tool-delegate--handle
+              (should (equal "bind(task_session); subscribe([task_session])" (choices)))
+              (niwa-pipeline-run-tool-outcome
+               (niwa-tool-ensure (if existing "Inbox" "Delegate"))
                (lambda (reply) (setq result reply))
                `(:action ,(symbol-name action) :connection ,connection :thread_id ,thread
-                         :assignment "Investigate search." :task_session ,existing)))
-            (should (plist-get result :result))
+                         ,@(if existing (list :task_session existing) '(:assignment "Investigate search.")))))
+            (should (eq 'success (plist-get result :status)))
             (niwa-test--await 5 "Router did not settle assignment" (eq 'router-routed (stored "first")))
             (niwa-workspace-router-complete-turn owner)
             (should-not (cl-some #'niwa-tools--router-mail-p (niwa-tools--mailbox-new-messages session chat)))
@@ -1039,11 +1057,12 @@ Return its exit status; a connector refusal exits with 73."
                                  (niwa-agent-control-context-mailbox worker))))
               (setq result nil)
               (with-current-buffer (niwa-session-root-buffer worker)
-                (niwa-tool-delegate--handle
+                (niwa-pipeline-run-tool-outcome (niwa-tool-ensure "Inbox")
                  (lambda (reply) (setq result reply))
-                 `(:action "hand_back" :connection ,connection :thread_id ,thread :text "Needs another owner.")))
+                 `(:action "hand_back" :connection ,connection :thread_id ,thread :generation 1 :text "Needs another owner.")))
               (niwa-test--await 5 "Hand-back did not settle" result)
-              (should (plist-get result :result))
+              (should (eq 'success (plist-get result :status)))
+              (should (equal "Thread handed back" (plist-get result :result)))
               (should-not (niwa-workspace-inbox-route workspace connection thread))
               (should (cl-some (lambda (mail) (string-search "Needs another owner." (plist-get mail :payload)))
                                (niwa-agent-control-context-mailbox session)))))
@@ -1115,7 +1134,7 @@ Return its exit status; a connector refusal exits with 73."
                      (worker (niwa-workspace-inbox--resolve-session workspace task)))
                 (should (eq 'launching (plist-get request :status)))
                 (should-not (niwa-agent-control-context-mailbox worker))
-                (should-error (niwa-workspace-router-hand-back worker "route" "issue:2" "Hand it back" #'ignore)
+                (should-error (niwa-workspace-router-hand-back worker "route" "issue:2" 1 "Hand it back" #'ignore)
                               :type 'user-error)
                 (should (equal task (niwa-workspace-inbox-route workspace "route" "issue:2")))))
             (niwa-workspace-inbox-replay workspace "route")
@@ -1133,7 +1152,7 @@ Return its exit status; a connector refusal exits with 73."
                          (lambda (&rest _) (error "Fixture crash before release"))))
                 (should (equal "Fixture crash before release"
                                (cadr (should-error (niwa-workspace-router-hand-back
-                                                   worker "route" "issue:2" "Hand it back" #'ignore))))))
+                                                   worker "route" "issue:2" 1 "Hand it back" #'ignore))))))
               (should (equal task (niwa-workspace-inbox-route workspace "route" "issue:2")))
               (should-not (cl-some (lambda (record) (string-search "Hand it back" (plist-get record :payload)))
                                    (niwa-agent-control-context-mailbox session))))))))))

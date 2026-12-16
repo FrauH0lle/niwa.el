@@ -364,9 +364,10 @@
       (let ((names (mapcar #'gptel-tool-name previous)))
         (should (equal names (mapcar #'gptel-tool-name gptel-tools)))
         (should (cl-every #'niwa-tool-for-gptel gptel-tools))
-        ;; An ordinary root refreshes Delegate with the preset but cannot offer it.
+        ;; No workspace chat role or saved Inbox here.
         (should (member "Delegate" names))
-        (should (equal (remove "Delegate" names) (mapcar #'gptel-tool-name offered))))
+        (should (member "Inbox" names))
+        (should (equal (remove "Inbox" (remove "Delegate" names)) (mapcar #'gptel-tool-name offered))))
       (should (cl-every #'niwa-tool-for-gptel offered))
       (let ((agent (cl-find "Agent" gptel-tools :key #'gptel-tool-name :test #'equal)))
         (should agent)

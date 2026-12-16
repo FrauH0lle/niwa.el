@@ -23,15 +23,7 @@
                   (workspace connection thread-id))
 (declare-function niwa-workspace-inbox-recent-threads "niwa-workspace-inbox"
                   (workspace &optional connection))
-(declare-function niwa-workspace-inbox-bind-owner-task "niwa-workspace-inbox"
-                  (workspace connection thread-id task-id))
 (declare-function niwa-workspace-router-authorized-p "niwa-workspace-router" (session destination))
-(declare-function niwa-workspace-router-bind "niwa-workspace-router" (session destination task))
-(declare-function niwa-workspace-router-subscribe "niwa-workspace-router" (session destination id))
-(declare-function niwa-workspace-router-hand-back "niwa-workspace-router"
-                  (session connection thread reason callback))
-(declare-function niwa-workspace-inbox-set-observer "niwa-workspace-inbox"
-                  (workspace connection thread-id id subscribe))
 
 (defun niwa-tool-delegate--arg (args key)
   "Return ARGS' non-empty value for KEY, or nil."
@@ -95,17 +87,6 @@
           (user-error "Delegate needs a known pair of connection and thread_id; list threads first"))
         (cons connection thread)))))
 
-(defun niwa-tool-delegate--bind (session args)
-  "Bind a known Inbox thread from ARGS to an existing task for SESSION."
-  (let ((destination (niwa-tool-delegate--destination session args))
-        (task (plist-get args :task_session))
-        (workspace (niwa-session-workspace session)))
-    (unless (and destination (stringp task) (niwa-coordination-task-p workspace task))
-      (user-error "Delegate bind needs a known thread and workspace task"))
-    (unless (niwa-workspace-router-bind session destination task)
-      (niwa-workspace-inbox-bind-owner-task workspace (car destination) (cdr destination) task))
-    (list :task_session task :connection (car destination) :thread_id (cdr destination))))
-
 (defun niwa-tool-delegate--threads (session)
   "List recent Inbox destinations for owner chat SESSION, without bodies."
   (list :threads
@@ -117,31 +98,11 @@
                         (niwa-workspace-inbox-recent-threads
                          (niwa-tool-delegate--inbox-workspace session))))))
 
-(defun niwa-tool-delegate--observe (session args subscribe)
-  "Set a subscription from ARGS according to SUBSCRIBE.
-On SESSION's current Router offer, subscribe `task_session' (default
-SESSION) without binding a task; otherwise change SESSION's own."
-  (when (niwa-session-audit-session session)
-    (user-error "Only root sessions can subscribe to Inbox threads"))
-  (require 'niwa-workspace-router)
-  (let* ((connection (plist-get args :connection)) (thread (plist-get args :thread_id))
-         (self (niwa-session-session-id session))
-         (id (or (niwa-tool-delegate--arg args :task_session) self))
-         (responsible
-          (unless (and subscribe (stringp connection) (stringp thread)
-                       (niwa-workspace-router-subscribe session (cons connection thread) id))
-            (unless (equal id self)
-              (user-error "Delegate subscribe chooses another session only for a current Router offer"))
-            (niwa-workspace-inbox-set-observer (niwa-session-workspace session) connection thread self subscribe))))
-    (list :subscribed (if subscribe t :false)
-          :responsible_session (and responsible (concat "session:" responsible)))))
-
 (defun niwa-tool-delegate--handle (callback args)
-  "Handle coordination or Inbox subscription ARGS; answer CALLBACK."
+  "Handle coordination ARGS; answer CALLBACK."
   (unless (equal (niwa-current-origin) "/root")
     (error "Delegate is available only to /root"))
-  (when-let* (((not (member (plist-get args :action) '("subscribe" "unsubscribe"))))
-              (session (bound-and-true-p niwa--session))
+  (when-let* ((session (bound-and-true-p niwa--session))
               (reason (niwa-coordination-delegate-denial session)))
     (user-error "Delegate is unavailable: %s" reason))
   (when (and (not (member (plist-get args :action) '("status" "threads")))
@@ -161,14 +122,6 @@ SESSION) without binding a task; otherwise change SESSION's own."
                (funcall name :task_session)
                (niwa-tool-delegate--destination session args))))
             ("threads" (niwa-tool-delegate--threads session))
-            ("bind" (niwa-tool-delegate--bind session args))
-            ("hand_back"
-             (require 'niwa-workspace-router)
-             (niwa-workspace-router-hand-back session (funcall name :connection) (funcall name :thread_id)
-                                              (funcall name :text) callback)
-             :async)
-            ("subscribe" (niwa-tool-delegate--observe session args t))
-            ("unsubscribe" (niwa-tool-delegate--observe session args nil))
             ("report"
              (niwa-tool-delegate--request-json
               (apply #'niwa-coordination-report session
@@ -184,20 +137,19 @@ SESSION) without binding a task; otherwise change SESSION's own."
                     (mapcar #'niwa-tool-delegate--request-json
                             (niwa-coordination-visible-requests session)))))
             (action (user-error "Unknown Delegate action: %S" action)))))
-    (unless (eq result :async)
-      (funcall callback (list :result (json-serialize result :null-object nil))))
+    (funcall callback (list :result (json-serialize result :null-object nil)))
     nil))
 
 (defun niwa-tool-delegate--register ()
   "Register the Delegate tool."
   (niwa-define-tool
    :name "Delegate"
-   :description "Delegate or report assigned work, or subscribe yourself to read-only context from a bound Inbox thread."
+   :description "Delegate or report assigned work, inspect requests or list recent Inbox threads."
    :prompt-file "prompts/tools/delegate.md"
    :handler #'niwa-tool-delegate--handle
    :async-p t
    :args ((action string :required "What to do."
-                  :enum ["start" "report" "status" "threads" "bind" "hand_back" "subscribe" "unsubscribe"])
+                  :enum ["start" "report" "status" "threads"])
           (assignment string :optional
                       "For start: everything the new session needs; it sees nothing else of this conversation.")
           (preset string :optional
@@ -208,9 +160,9 @@ SESSION) without binding a task; otherwise change SESSION's own."
                  "For start: BACKEND:MODEL, only when the owner's launch menu allows it.")
           (effort string :optional "For start: reasoning effort.")
           (task_session string :optional
-                        "For start: task to follow up with. For bind: existing workspace task to attach. For subscribe on a Router offer: session to subscribe instead of this chat.")
-          (connection string :optional "For start, bind, hand_back, subscribe or unsubscribe: Inbox connection.")
-          (thread_id string :optional "For start, bind, hand_back, subscribe or unsubscribe: known thread ID on that connection.")
+                        "For start: task to follow up with.")
+          (connection string :optional "For start: Inbox connection.")
+          (thread_id string :optional "For start: known thread ID on that connection.")
           (event_ref string :optional "For start: event reference from a Router offer with no thread_id.")
           (state string :optional
                  "For report: progress, ready, blocked, failed or dropped; default ready."
@@ -218,8 +170,7 @@ SESSION) without binding a task; otherwise change SESSION's own."
           (summary string :optional
                    "For report: outcome and evidence, or where you are.")
           (question string :optional
-                    "For report: your one open question for the owner. Omit to keep it; \"\" clears it.")
-          (text string :optional "For hand_back: a short reason."))
+                    "For report: your one open question for the owner. Omit to keep it; \"\" clears it."))
    :groups (util)))
 
 (provide 'niwa-tool-delegate)

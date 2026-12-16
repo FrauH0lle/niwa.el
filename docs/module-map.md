@@ -320,6 +320,7 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-goal.el        CreateGoal/GetGoal/UpdateGoal tools and root-request authority checks
   niwa-tool-schedule.el    Schedule tool: root-only wake-ups and workspace schedules
   niwa-tool-delegate.el    Delegate tool: root-only start, report and status over workspace coordination
+  niwa-tool-inbox.el       Inbox tool: thread binding, hand-back and subscriptions
   niwa-tool-stage-reply.el StageReply tool for the responsible Inbox session
   niwa-tool-editing.el     SharedCreate/Edit/SaveImage tools, shared:// views
   niwa-tool-skills.el      Skill and ListSkills tool schemas

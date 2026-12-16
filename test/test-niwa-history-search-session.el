@@ -508,6 +508,9 @@
             (test-niwa-history-session--tool
              "InboxLookup" '(:connection "forge" :event_id "note:1") "Lookup facts")
             (test-niwa-history-session--tool
+             "Inbox" '(:action "hand_back" :connection "forge" :thread_id "issue:42"
+                       :generation 1 :text "Private hand-back reason") "Thread handed back")
+            (test-niwa-history-session--tool
              "StageReply" '(:connection "forge" :event_ref "note:1" :text "Proposed reply" :keep_as_draft t)
              "Reply receipt")
             (test-niwa-history-session--tool
@@ -530,6 +533,7 @@
                   (should (string-search "Ordinary evidence" text))
                   (dolist (item '("Stored event" "Unsent draft" "Known connection" "Thread matches" "send%3A1"
                                   "Publication diff" "Lookup facts" "Proposed reply" "Reply receipt"
+                                  "issue:42" "Private hand-back reason" "Thread handed back"
                                   "Draft description" "Publication receipt"))
                     (ert-info ((format "Caller %s, path %s" (niwa-session-session-id caller) link))
                       ;; The shared history://saved projection has no owner.

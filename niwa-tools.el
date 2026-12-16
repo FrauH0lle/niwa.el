@@ -129,6 +129,7 @@
   (niwa-tool-editing--register)
   (niwa-tool-introspect--register)
   (niwa-tool-usage--register)
+  (niwa-tool-ensure "Inbox")
   (niwa-tool-ensure "InboxLookup")
   (niwa-tool-stage-reply--register)
   (niwa-tool-stage-pr--register))
@@ -178,7 +179,7 @@ Keep them request-local across temporary removal of all callable tools."
 OWNER is a native gptel FSM or an external turn owner.  Plan sessions and
 requests carrying inherited Plan limits hide editing tools except ApplyPatch;
 Goal tools follow availability.
-Monitor, Notify and Schedule are visible only to the root, never to an agent
+Monitor, Notify, Schedule, Delegate and Inbox are root-only, never for an agent
 invocation.
 Ask is hidden from an unattended root and its agents: one whose turn was not
 started by the user and whose owner has never taken it over with a turn.
@@ -218,14 +219,14 @@ Without OWNER, use the current conversation, including before admission."
                                       (t (niwa-session-last-turn-trigger session)))
                                 '(nil user))))))))
     (lambda (name)
-      (and (not (and invocation (member name '("Monitor" "Notify" "Schedule" "Delegate"))))
+      (and (not (and invocation (member name '("Monitor" "Notify" "Schedule" "Delegate" "Inbox"))))
            (not (and unattended-p (equal name "Ask")))
            (or (not (equal name "Delegate"))
-               (and session
-                    (or (not (niwa-coordination-delegate-denial session))
-                        (and (featurep 'niwa-workspace-inbox)
-                             (not (niwa-session-audit-session session))
-                             (niwa-workspace-inbox-configured-p (niwa-session-workspace session))))))
+               (and session (not (niwa-coordination-delegate-denial session))))
+           (or (not (equal name "Inbox"))
+               (and session (featurep 'niwa-workspace-inbox)
+                    (not plan-read-only-p) (not (niwa-session-audit-session session))
+                    (niwa-workspace-inbox-configured-p (niwa-session-workspace session))))
            (or (not (equal name "Notify"))
                (and session (not (niwa-goal--context-summary-request-p info))
                     (or (null request)

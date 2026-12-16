@@ -75,6 +75,8 @@ stored receipts. Workspace chat sees all; other roots see only threads they
 own or subscribe to, their events and the associated connections. Follow
 the returned links: IDs are opaque, encoded as one component and scoped to
 their connection. Threadless events supply `event_ref`, not a thread link.
+An exact thread Read can append [Inbox actions](tools.md#inbox) for this
+caller. These hints aren't search content or permission to act.
 Glob matches immediate logical names or IDs; Grep cites the same lines as
 Read and rechecks visibility and content before returning results. Neither
 search descends into linked records or contacts a provider. A running

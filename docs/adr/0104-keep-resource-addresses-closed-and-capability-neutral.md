@@ -45,7 +45,9 @@ Search rechecks the caller and visible projection before delayed delivery.
 Capabilities describe the connector, not the caller's authority. Only an
 explicit view Read requests connector content through the existing fetch
 transport. It rechecks visibility and view applicability before delivery.
-Routing and reply decisions remain separate explicit operations.
+Routing and reply decisions remain separate explicit operations. `Inbox`
+owns thread actions; `Delegate` owns assignments and reports. Connector
+manifests may narrow local actions and inputs, never widen caller authority.
 
 MCP discovery uses local hub metadata at two levels: configured servers,
 then one connected server's advertised resources. Glob matches names and
@@ -200,6 +202,13 @@ All revisions below refine ADR 0104's closed resolver decision.
   Records and bound mentions already carry UUIDs. Derive links from those
   identities, not display numbers or historical text. Inspect a read-only
   snapshot because ordinary store observation can install overlays or write.
+
+- **Inbox actions (2026-12-16).** Subscribing to context does not require
+  delegation authority. Separate thread actions from assignments, keep
+  inspection available, and append caller-specific hints only after stored
+  thread lines so search citations remain valid. Recheck the binding generation
+  on hand-back: task identity alone survives a release and rebind. The stored
+  epoch already supplies this generation; no saved format changes.
 
 - **Stored Inbox discovery (2026-12-16).** Owner configuration and live
   connector fetches expose more than a receipt search needs. Project accepted

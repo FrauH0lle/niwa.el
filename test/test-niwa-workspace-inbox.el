@@ -15,11 +15,11 @@
 (require 'niwa-claude-code)
 (require 'niwa-agent-control)
 (require 'niwa-pending-inputs)
+(require 'niwa-pipeline)
 (require 'niwa-tools)
 (require 'niwa-workspace-inbox)
 (require 'niwa-workspace-inbox-semantic)
 (require 'niwa-workspace-router)
-(require 'niwa-tool-delegate)
 (require 'niwa-workspace-inbox-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-workspace-inbox-test-support"))
@@ -821,6 +821,7 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                   (should (eq 'router-pending (niwa-workspace-inbox-event-status (receipt "c"))))
                   (should-not (plist-get (record) :owner))))))
             ('router-observed-other
+             (niwa-connector-install niwa-recording-test--root)
              (offer "a" "OTHER-LEAD")
              (let* ((chat (buffer-local-value 'niwa--session (niwa-coordination-chat workspace)))
                     (id (cdr (niwa-coordination-launch-task workspace "Router subscriber" nil)))
@@ -843,7 +844,18 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                                         "Choose a writable root session in this workspace and execution target")))
                        (should (equal before (record))))
                    (rename-file backup file)))
-               (should (niwa-workspace-router-subscribe chat (cons connection thread) id))
+               (with-current-buffer (niwa-session-root-buffer chat)
+                 (let (result)
+                   (niwa-pipeline-run-tool-outcome
+                    (niwa-tool-ensure "Inbox") (lambda (reply) (setq result reply))
+                    (list :action "subscribe" :connection connection :thread_id thread :task_session id))
+                   (should (eq 'success (plist-get result :status)))
+                   (should (string-search "\"subscribed\":true" (plist-get result :result)))
+                   ;; Using the same offer twice must not fall through to ordinary binding.
+                   (niwa-pipeline-run-tool-outcome
+                    (niwa-tool-ensure "Inbox") (lambda (reply) (setq result reply))
+                    (list :action "bind" :connection connection :thread_id thread :task_session task))
+                   (should (string-search "not current" (plist-get result :result)))))
                (should-not (niwa-workspace-inbox-route workspace connection thread))
                ;; The chosen session gets the lead the Router chat already read.
                (mail observer "a")
@@ -968,10 +980,14 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                      (progn
                        (niwa-workspace-router-complete-turn turn)
                        (should (eq 'router-declined (plist-get (receipt "a") :outcome))))
-                   (let* ((args (list :action "start" :connection connection :event_ref "a"))
-                          (destination (niwa-tool-delegate--destination chat args))
-                          (request (niwa-coordination-delegate chat "Do the one-off task." nil nil destination)))
-                     (should (plist-get request :recipient-id))
+                   (let (result)
+                     (with-current-buffer (niwa-session-root-buffer chat)
+                       (niwa-pipeline-run-tool-outcome
+                        (niwa-tool-ensure "Delegate") (lambda (reply) (setq result reply))
+                        (list :action "start" :connection connection :event_ref "a"
+                              :assignment "Do the one-off task.")))
+                     (should (eq 'success (plist-get result :status)))
+                     (should (gethash "task_session" (json-parse-string (plist-get result :result))))
                      (should (eq 'router-routed (plist-get (receipt "a") :outcome)))))
                  (should (member "a" acks)))))
             ('hand-back
@@ -988,7 +1004,7 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                               (throw 'hand-back 'cut))
                             (apply enqueue recipient record args))))
                  (should (eq 'cut (catch 'hand-back
-                                    (niwa-workspace-router-hand-back target connection thread "HAND-BACK-REASON" #'ignore)))))
+                                    (niwa-workspace-router-hand-back target connection thread 1 "HAND-BACK-REASON" #'ignore)))))
                (should-not (niwa-workspace-inbox-route workspace connection thread))
                (let* ((pending (record)) (rev (plist-get pending :rev))
                       (pop (symbol-function 'niwa-workspace-inbox-pop-hand-back)) delivered retried)
@@ -1444,7 +1460,11 @@ at all before the grant must already be in place.")
                              gptel-tools))
         (run-hooks 'niwa-session-start-hook)
         (should (cl-some (lambda (tool) (equal "StageReply" (gptel-tool-name tool)))
-                         gptel-tools))))))
+                         gptel-tools))
+        ;; Drain the resume hook's deferred Inbox reconciliation in its own workspace.
+        (let (drained)
+          (run-at-time 0 nil (lambda () (setq drained t)))
+          (niwa-test--await 5 "Resume reconciliation did not drain" drained))))))
 
 (niwa-deftest niwa-workspace-inbox-session-start/ignores-released-binding
   (:doc "Negative control: a released thread's former task must never be

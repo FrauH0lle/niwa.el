@@ -9,6 +9,7 @@
 
 (require 'cl-lib)
 (require 'json)
+(require 'map)
 (require 'subr-x)
 (require 'niwa-session-control-fs)
 (require 'niwa-workspace-outbox)
@@ -16,7 +17,7 @@
 
 (cl-defstruct niwa-connector-package
   "Validated connector package manifest."
-  name version root command settings provides notice-watch manifest-hash)
+  name version root command settings provides notice-watch inbox-actions manifest-hash)
 
 (cl-defstruct niwa-connector--instance
   "Running or restarting connector for one workspace connection."
@@ -37,6 +38,24 @@
 (defun niwa-connector--directory ()
   "Return the managed connector package directory."
   (file-name-concat niwa-user-dir "connectors"))
+
+(defconst niwa-connector--thread-actions
+  '(("bind" . t) ("hand_back" . 240) ("subscribe" . "router") ("unsubscribe" . t))
+  "Local thread operations before a connector narrows them.")
+
+(defun niwa-connector--thread-contract (manifest provides)
+  "Validate MANIFEST's thread action limits against PROVIDES."
+  (let ((actions (gethash "inbox_actions" manifest :absent)))
+    (cond
+     ((eq actions :absent) (and (member "inbox" provides) niwa-connector--thread-actions))
+     ((and (member "inbox" provides) (hash-table-p actions)
+           (cl-loop for key being the hash-keys of actions using (hash-values value)
+                    always (pcase key
+                             ((or "bind" "unsubscribe") (eq value t))
+                             ("hand_back" (and (integerp value) (<= 1 value 240)))
+                             ("subscribe" (member value '("self" "router"))))))
+      (map-pairs actions))
+     (t (error "Invalid connector inbox_actions")))))
 
 (defun niwa-connector-read-package (root)
   "Read and validate the connector manifest at ROOT, without executing it."
@@ -69,6 +88,7 @@
       (error "Settings description must be a readable file inside %s" root))
     (make-niwa-connector-package :name name :version version :root root :command command
                                  :settings settings :provides provides :notice-watch watch
+                                 :inbox-actions (niwa-connector--thread-contract manifest provides)
                                  :manifest-hash (secure-hash 'sha256 bytes))))
 
 (defun niwa-connector--installed-root (name)
@@ -235,6 +255,22 @@ With REGISTRATION, instead serialize first reference creation and removal."
 (defun niwa-connector--key (workspace connection)
   "Return the instance key for CONNECTION in WORKSPACE."
   (cons (niwa-workspace-root workspace) connection))
+
+(defun niwa-connector-local-package (name instance)
+  "Return NAME's package for INSTANCE, or the installed one when stopped."
+  (when-let* ((package (if instance (niwa-connector--instance-package instance)
+                         (ignore-errors (niwa-connector-read-package (niwa-connector--installed-root name)))))
+              ((equal name (niwa-connector-package-name package))))
+    package))
+
+(defun niwa-connector-inbox-actions (workspace connection)
+  "Return local thread limits for WORKSPACE's CONNECTION without starting it."
+  (when-let* ((settings (niwa-workspace-inbox-connection-settings workspace connection))
+              ((not (plist-get settings :removed)))
+              (name (car (plist-get settings :source)))
+              (package (niwa-connector-local-package
+                        name (gethash (niwa-connector--key workspace connection) niwa-connector--instances))))
+    (niwa-connector-package-inbox-actions package)))
 
 (defun niwa-connector--log (instance format-string &rest args)
   "Append FORMAT-STRING with ARGS to INSTANCE's stderr log."

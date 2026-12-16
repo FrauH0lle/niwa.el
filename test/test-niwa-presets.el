@@ -356,7 +356,7 @@
               (niwa-tool-resolve (plist-get metadata :tool-specs)))
              (active
               (mapcar #'niwa-tool-name (plist-get resolved :active))))
-        (should (equal '("ApplyPatch" "Bash" "Delegate" "Eval" "Glob" "Grep" "Monitor" "Notify" "Read"
+        (should (equal '("ApplyPatch" "Bash" "Delegate" "Eval" "Glob" "Grep" "Inbox" "Monitor" "Notify" "Read"
                          "Schedule" "Skill" "ToolSearch" "WriteStdin")
                        (sort active #'string<))))))
 

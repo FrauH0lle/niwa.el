@@ -1753,6 +1753,24 @@ chat for that decision. Work awaiting user input or recovery is not woken
 past the normal holds. The watchdog job itself keeps trying through provider
 failures and issues one failure notice until a run succeeds.
 
+## Inbox
+
+`Inbox` changes routing, not assignments or reply permission. Use the exact
+`connection` and `thread_id` from a stored thread or Router offer. An exact
+thread Read shows applicable actions and input limits; Niwa checks them
+again at execution. The tool is unavailable to child agents and in Plan.
+
+- `bind`: the owner's workspace chat or current Router can attach an existing
+  `task_session` to an unbound thread. Use `Delegate start` for a new task.
+- `hand_back`: the responsible task passes the current `binding.generation`
+  as `generation` and a short reason in `text`. Workspace chat gets the
+  reason. A stale generation cannot release a replacement binding.
+- `subscribe` and `unsubscribe`: a root can change its own
+  [read-only subscription](workspace-providers.md#read-and-reply-authority)
+  without being a delegated task. Only the current Router can subscribe a
+  different session via `task_session`. After a crash an observer may see an
+  event twice.
+
 ## Delegate
 
 `Delegate` hands work from the owner's stable workspace chat to an independent
@@ -1777,11 +1795,8 @@ work is admitted, the sender does not change the tools available to the turn.
 
 **Who has it.** Assignments and reports are limited to the workspace chat
 and its delegated tasks, and fail closed if the coordination record is
-unreadable. In an Inbox workspace, any root can use `subscribe` or
-`unsubscribe` with an exact `connection` and `thread_id` for a bound thread.
-That changes only the caller's [context subscription](workspace-providers.md#read-and-reply-authority),
-not who owns the thread or can stage a reply. After a crash, an observer may
-see an event twice. The tool is unavailable to child agents.
+unreadable. The tool is unavailable to child agents. `threads` lists recent
+threads for the owner. Use [Inbox](#inbox) for routing and subscriptions.
 
 **start** resolves the launch through `niwa-launch-resolve`
 (`niwa-launch-policy.el`).  `niwa-launch-menu` lists, per preset, the

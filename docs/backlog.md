@@ -227,7 +227,7 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   owner and send no mail. Open: wake the requester on `blocked`.
 - **Per-message hand-back** (adopted 2026-12-12; needs a design pass and a new
   ADR): let a task hand back or drop one Inbox message while it keeps the
-  thread binding. Today `Delegate hand_back` releases the whole thread
+  thread binding. Today `Inbox hand_back` releases the whole thread
   binding. This changes the per-thread epoch and binding routing in the Inbox
   (see [Workspace provider connections](workspace-providers.md)). No ADR
   covers thread binding today (ADR 0139 covers admission only), so a new ADR

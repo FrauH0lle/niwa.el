@@ -436,17 +436,18 @@ mail that woke them says otherwise.  A roster is never consulted."
     (cond
      ((eq ids :unknown) "The workspace coordination record is unreadable")
      ((not (member (niwa-session-session-id session) ids))
-      "Delegate is only for the workspace chat and its tasks"))))
+      "This session is neither the workspace chat nor one of its tasks"))))
 
-(defun niwa-coordination-owner-chat-turn-p (session)
-  "Return non-nil for SESSION's local owner turn in the workspace chat."
+(defun niwa-coordination-owner-chat-turn-p (session &optional snapshot)
+  "Return non-nil for SESSION's local owner turn in the workspace chat.
+Use a coordination SNAPSHOT for read-only inspection."
   (let ((buffer (niwa-session-root-buffer session)))
     (and (buffer-live-p buffer)
          (not (buffer-local-value 'niwa-view--pending-guest-attribution buffer))
          (not (buffer-local-value 'niwa-view--turn-guest-attribution buffer))
          (eq 'owner (niwa-coordination-turn-kind session))
          (equal (niwa-session-session-id session)
-                (plist-get (niwa-coordination--read (niwa-session-workspace session)) :chat-id)))))
+                (plist-get (or snapshot (niwa-coordination--read (niwa-session-workspace session))) :chat-id)))))
 
 (defun niwa-coordination-share-warning (target)
   "Return the forwarding warning for sharing TARGET, or nil.

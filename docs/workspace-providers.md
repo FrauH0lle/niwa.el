@@ -207,7 +207,8 @@ task directly. The default, `start_task`, keeps direct routing. A pending
 thread gets one routing mail; later admitted events on it share that decision.
 If the lead event loses admission, another eligible event on that thread can
 take its place. Router mail stays pending without waking a Plan or capped chat.
-The chat can start or bind a task with **Delegate**, or leave the thread
+The chat can start a task with **Delegate**, bind an existing task with
+**Inbox**, or leave the thread
 unassigned. For an event with no thread ID, the chat can start a one-off
 task using the connection and `event_ref`, or decline it. If a turn with
 Router authority completes without a decision, Niwa records **Router declined**.
@@ -219,8 +220,8 @@ include the lead's bounded inline location and revision lookup guidance. Binding
 an existing task routes future events without starting an assignment.
 Workspace chat can show forge text to anyone you share it with.
 
-A responsible task can use **Delegate hand_back** to release its binding with
-a reason. Inbox saves the reason with the release and delivers it to
+A responsible task can use **Inbox hand_back** with the current binding
+generation and a short reason. Inbox saves the reason with the release and delivers it to
 workspace chat even if the client stops before sending it. The next qualifying
 event follows `on_new_thread` again. Neither routing nor handing back a thread
 authorizes a forge reply.
@@ -243,6 +244,8 @@ not settings, credentials or grants. A stopped connector's live capabilities
 are unknown. Read `workspace://inbox/` to find stored receipts, even after a
 connector stops. Follow the connection's `events/` or `threads/` links or
 Grep their summaries. This never acknowledges an event or wakes a session.
+An exact thread Read can also show the [Inbox actions](tools.md#inbox)
+available to this session. These are local routing choices, not reply grants.
 
 Read a stored event or thread to find the running connector's applicable
 view link. Only an explicit Read of that link contacts the provider. Clicking
@@ -277,14 +280,14 @@ the local repository and revision before relying on local files or test results.
 ### Reply and execution boundaries
 
 To follow a bound thread without taking responsibility, choose **Subscribe a
-session** in **Inbox threads**, or use Delegate's `subscribe` action from
+session** in **Inbox threads**, or use the `Inbox subscribe` action from
 the session itself with the exact `connection` and `thread_id`. The session
 receives new admitted events as read-only context, not assignments. It can
 send a private finding with `SendMessage` to the responsible `session:` address
-in the mail, but cannot use `StageReply` for that event. Delegate's
-`unsubscribe` action stops delivery to the calling session. Releasing the
+in the mail, but cannot use `StageReply` for that event. `Inbox unsubscribe`
+stops delivery to the calling session. Releasing the
 binding ends its subscriptions; a later binding starts with none.
-The Router can also settle an offer with Delegate `subscribe`. It subscribes
+The Router can also settle an offer with `Inbox subscribe`. It subscribes
 the Router chat, or the session named in `task_session`, without binding a
 task. Later events that pass the follow-up filter reach subscribers as
 read-only context. The last unsubscribe or a source close ends the
@@ -418,6 +421,21 @@ directory in `connectors/`, separate from harness plugins. The shipped
 settings descriptions are examples of typed fields, defaults, source-identity
 fields, secret metadata, credential destinations, and the Inbox/Outbox policy
 fields. The connector does not receive the Niwa rules or reply ceiling.
+
+An Inbox package may narrow local thread operations with `inbox_actions`.
+Omitting the field means the full default object:
+
+```json
+{"bind":true,"hand_back":240,"subscribe":"router","unsubscribe":true}
+```
+
+In an explicit object, omit a key to disable that action. `hand_back` limits
+the reason to 1–240 characters at most; `subscribe` can be `"self"` to
+exclude selecting another subscriber or `"router"` to allow that input on a
+current offer. Unknown actions and invalid limits invalidate the manifest.
+Niwa checks the running package or, when stopped, the locally installed
+package. A missing or invalid package offers no actions. This contract grants
+no authority and adds no wire requests.
 
 Run the command in the package directory. Exchange one JSON object per line
 on standard input/output; log diagnostics to stderr. Do not write credential

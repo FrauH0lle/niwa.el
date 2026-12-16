@@ -535,7 +535,7 @@ niwa://docs/tools/execution.md."
             (:tool "ApplyPatch") (:discoverable edit) (:tool "Bash")
             (:tool "Eval")
             (:tool "WriteStdin") (:tool "Monitor") (:tool "Notify")
-            (:tool "Schedule") (:tool "Delegate")
+            (:tool "Schedule") (:tool "Delegate") (:tool "Inbox")
             (:tool "ToolSearch")
             (:discoverable util)
             (:discoverable (:tool "ListExecutions"))

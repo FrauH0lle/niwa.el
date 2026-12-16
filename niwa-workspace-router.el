@@ -177,13 +177,23 @@ Return `unknown' when its authority cannot be read."
               (owner (niwa-engine-owner (buffer-local-value 'niwa--current-request buffer))))
     (plist-get (niwa-engine-info owner) :niwa-router-mail)))
 
+(defun niwa-workspace-router--active-lead (session thread)
+  "Return THREAD's current lead if SESSION took it up this turn."
+  (when-let* ((lead (niwa-workspace-router--offered-lead (niwa-session-workspace session) thread))
+              (prefix (niwa-workspace-router--lead-prefix thread lead))
+              ((cl-some (lambda (id) (string-prefix-p prefix id)) (niwa-workspace-router--active-mail session))))
+    lead))
+
 (defun niwa-workspace-router--authorized-lead (session thread)
   "Return THREAD's current lead if SESSION took it up with Router authority."
-  (when (niwa-workspace-router--owner-turn-p session)
-    (when-let* ((lead (niwa-workspace-router--offered-lead (niwa-session-workspace session) thread))
-                (prefix (niwa-workspace-router--lead-prefix thread lead))
-                ((cl-some (lambda (id) (string-prefix-p prefix id)) (niwa-workspace-router--active-mail session))))
-      lead)))
+  (and (niwa-workspace-router--owner-turn-p session)
+       (niwa-workspace-router--active-lead session thread)))
+
+(defun niwa-workspace-router--offer-p (session destination thread)
+  "Whether DESTINATION has a Router offer in THREAD or SESSION's turn."
+  (or (niwa-workspace-router--offered-p thread)
+      (let ((prefix (niwa-workspace-router--mail-prefix (car destination) (cdr destination))))
+        (cl-some (lambda (id) (string-prefix-p prefix id)) (niwa-workspace-router--active-mail session)))))
 
 (defun niwa-workspace-router-authorized-p (session destination)
   "Can SESSION route DESTINATION using mail received in its active turn?"
@@ -193,11 +203,9 @@ Return `unknown' when its authority cannot be read."
 (defun niwa-workspace-router--tool-offer (session destination)
   "Return SESSION's authorized Router thread and lead for DESTINATION.
 Return nil for an ordinary owner bind, never for a stale Router offer."
-  (let* ((prefix (niwa-workspace-router--mail-prefix (car destination) (cdr destination)))
-         (thread (niwa-workspace-inbox-thread-record
-                  (niwa-session-workspace session) (car destination) (cdr destination))))
-    (when (or (niwa-workspace-router--offered-p thread)
-              (cl-some (lambda (id) (string-prefix-p prefix id)) (niwa-workspace-router--active-mail session)))
+  (let ((thread (niwa-workspace-inbox-thread-record
+                 (niwa-session-workspace session) (car destination) (cdr destination))))
+    (when (niwa-workspace-router--offer-p session destination thread)
       (list thread (or (niwa-workspace-router--authorized-lead session thread)
                        (user-error "This Router offer is not current in this turn"))))))
 
@@ -286,8 +294,8 @@ Settle a proven revocation before allowing the mailbox to retire it."
           'stale)))
     (error 'unknown)))
 
-(defun niwa-workspace-router-hand-back (session connection thread reason callback)
-  "Release SESSION's binding for CONNECTION and THREAD with REASON.
+(defun niwa-workspace-router-hand-back (session connection thread generation reason callback)
+  "Release SESSION's binding GENERATION for CONNECTION and THREAD with REASON.
 Call CALLBACK after the chat notice and release are durable."
   (unless (and (stringp reason) (<= 1 (length (string-trim reason)) 240))
     (user-error "Hand-back needs a short reason (up to 240 characters)"))
@@ -299,6 +307,8 @@ Call CALLBACK after the chat notice and release are durable."
     (unless (and owner (eq 'owner (niwa-coordination-turn-kind session))
                  (equal id (plist-get owner :session)))
       (user-error "Only the responsible session can hand back this thread"))
+    (unless (and (integerp generation) (equal generation (plist-get record :epoch)))
+      (user-error "Inbox binding changed; check the current binding generation"))
     (when assignment
       (niwa-coordination-inbox-assignment workspace (plist-get assignment :id) t))
     (let ((notice (list (plist-get record :epoch) id reason)))

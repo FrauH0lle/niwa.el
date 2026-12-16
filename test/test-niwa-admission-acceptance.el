@@ -1441,15 +1441,15 @@ Releasing it offers the held wake."
                     (niwa-test--await 5 "Connector event was not recorded"
                       (niwa-workspace-inbox-find-receipt workspace connection id)))
                   (subscribe (action)
-                    (setq results nil calls `(("Delegate" :action ,action :connection ,connection :thread_id ,thread)))
+                    (setq results nil calls `(("Inbox" :action ,action :connection ,connection :thread_id ,thread)))
                     (let ((marker (format "Please %s to the issue." action)))
                       (niwa-admission-test--owner-send observer marker)
                       (niwa-admission-test--wait-turn observer marker #'prompts)
                       (niwa-test--await 5 "Subscribe/unsubscribe tool returned no result"
-                        (assoc "Delegate" results)))
+                        (assoc "Inbox" results)))
                     (setq calls nil)
                     (should (string-search (format "\"subscribed\":%s" (if (equal action "subscribe") "true" "false"))
-                                           (cdr (assoc "Delegate" results)))))
+                                           (cdr (assoc "Inbox" results)))))
                   (continuation-probe (recipient)
                     (lambda (info)
                       (and (eq recipient (plist-get info :buffer))
@@ -1467,7 +1467,8 @@ Releasing it offers the held wake."
           (niwa-admission-test--wait-turn primary "ISSUE-MENTION" #'prompts)
           (should (niwa-coordination-delegate-denial observer-session))
           (subscribe "subscribe")
-          (should (member "Delegate" (car rosters)))
+          (should (member "Inbox" (car rosters)))
+          (should-not (member "Delegate" (car rosters)))
           (should-not (member "StageReply" (car rosters)))
           (save-window-excursion
             (let ((inbox (niwa-connections--show-inbox workspace connection)))
