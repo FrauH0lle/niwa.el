@@ -724,14 +724,20 @@ changing what was authored, so these never decide a conflict.")
   (mapcar (lambda (path) (list :op 'path-exists-p :path path :optional t))
           (niwa-instruction-store--legacy-paths workspace)))
 
-(defun niwa-instruction-store--refuse-legacy (workspace results)
-  "Refuse WORKSPACE's old layout unless RESULTS prove both old paths absent."
+(defun niwa-instruction-store--refuse-legacy (workspace results &optional snapshot)
+  "Refuse WORKSPACE's old layout unless RESULTS prove both old paths absent.
+For a SNAPSHOT, distinguish probe failure from a confirmed legacy store
+and omit local paths from migration guidance."
   (dolist (path (niwa-instruction-store--legacy-paths workspace))
-    (unless (eq (plist-get (pop results) :status) 'absent)
-      (niwa-diagnostic-user-error
-       (niwa-workspace-root workspace)
-       "Legacy instruction store left untouched at %s; close Niwa and run scripts/migrate-sessions.el on the project"
-       path))))
+    (let ((result (pop results)))
+      (unless (eq (plist-get result :status) 'absent)
+        (when snapshot
+          (niwa-session-control-fs-program-value result)
+          (user-error "Legacy note store; close Niwa and run scripts/migrate-sessions.el on the project"))
+        (niwa-diagnostic-user-error
+         (niwa-workspace-root workspace)
+         "Legacy instruction store left untouched at %s; close Niwa and run scripts/migrate-sessions.el on the project"
+         path)))))
 
 (defun niwa-instruction-store--applicable-p (workspace)
   "Return non-nil when WORKSPACE keeps its instructions in a store.
@@ -825,8 +831,8 @@ or `corrupt'."
       (append (list :hash (secure-hash 'sha256 bytes))
               (niwa-instruction-store--decode bytes workspace)))))
 
-(defun niwa-instruction-store--read (workspace)
-  "Observe WORKSPACE's store.
+(defun niwa-instruction-store--read (workspace &optional snapshot)
+  "Observe WORKSPACE's store, using SNAPSHOT migration guidance if requested.
 Return (:status STATUS :hash HASH :data DATA :reason TEXT).  STATUS is
 `absent', `ok', `unsupported' or `corrupt'; HASH is the SHA-256 of the
 bytes read, the precondition a later write names.  Refuse an old store path."
@@ -837,7 +843,7 @@ bytes read, the precondition a later write names.  Refuse an old store path."
                   (cons (list :op 'read :path (niwa-instruction-store-path workspace)
                               :coding 'no-conversion :optional t)
                         (niwa-instruction-store--legacy-probes workspace)))))
-      (niwa-instruction-store--refuse-legacy workspace legacy)
+      (niwa-instruction-store--refuse-legacy workspace legacy snapshot)
       (niwa-instruction-store--decoded current workspace))))
 
 (defun niwa-instruction-store-note-session-ids (workspace)
@@ -1500,15 +1506,16 @@ An unreadable store signals without clearing or writing."
 (defvar niwa-instruction-store--activating nil
   "Non-nil while a workspace's activation observes its store.")
 
-(defun niwa-instruction-store--current-hash (workspace)
+(defun niwa-instruction-store--current-hash (workspace &optional snapshot)
   "Return the hash of WORKSPACE's store bytes, or nil for an absent store.
+Use SNAPSHOT migration guidance if requested.
 The bytes are hashed on the execution target and never transferred."
   (pcase-let ((`(,hash . ,legacy)
                (niwa-session-control-fs-run-program
                 (cons (list :op 'file-hash :path (niwa-instruction-store-path workspace)
                             :optional t)
                       (niwa-instruction-store--legacy-probes workspace)))))
-    (niwa-instruction-store--refuse-legacy workspace legacy)
+    (niwa-instruction-store--refuse-legacy workspace legacy snapshot)
     (and (eq (plist-get hash :status) 'ok)
          (plist-get (niwa-session-control-fs-program-value hash) :sha256))))
 
@@ -1526,8 +1533,8 @@ write with local edits needs ordinary synchronization, never a read repair."
          (hash (plist-get (plist-get state :store-observation) :hash)))
     (unless (or (not (niwa-instruction-store--applicable-p workspace))
                 (niwa-instruction-store--inhibited-p workspace)
-                (and hash (equal hash (niwa-instruction-store--current-hash workspace))))
-      (let ((observation (niwa-instruction-store--read workspace)))
+                (and hash (equal hash (niwa-instruction-store--current-hash workspace t))))
+      (let ((observation (niwa-instruction-store--read workspace t)))
         (pcase (plist-get observation :status)
           ('absent (when hash (error "Note store disappeared; check workspace storage")))
           ('ok

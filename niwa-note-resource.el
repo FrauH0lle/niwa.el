@@ -104,6 +104,10 @@ Record disclosed paths and whether they supplied code in SOURCES, if given."
         (let ((snapshot
                (condition-case nil
                    (niwa-instruction-store-snapshot workspace)
+                 ((file-error niwa-session-control-fs-busy niwa-session-control-fs-conflict
+                              niwa-session-control-fs-absent)
+                  (signal 'niwa-resource-unavailable
+                          '("Cannot access the note store; check workspace permissions and retry")))
                  (niwa-instruction-store-unreadable
                   (signal 'niwa-resource-unavailable
                           '("Note store unreadable; ask the user to repair it or restore a backup with M-x niwa-load-instructions"))))))

@@ -22,6 +22,7 @@
 (require 'niwa-resource)
 (require 'niwa-resource-capf)
 (require 'niwa-session-artifacts)
+(require 'niwa-session-control-fs)
 (require 'niwa-system)
 (require 'niwa-tool-fs-read)
 (require 'niwa-tool-fs-search)
@@ -349,21 +350,78 @@
               (should (eq 'success (plist-get outcome :status)))
               (should (string-search pattern (plist-get outcome :result))))))))))
 
+(defun niwa-resource-notes-test--store-errors (root address &rest guidance)
+  "Check GUIDANCE for ADDRESS and its collection without revealing ROOT."
+  (dolist (path (list address "workspace://notes/"))
+    (dolist (message (list (niwa-resource-notes-test--call nil "Read" :file_path path)
+                           (niwa-resource-notes-test--call nil "Glob" :pattern "*" :path path)
+                           (niwa-resource-notes-test--call nil "Grep" :pattern "Review" :path path)))
+      (should (string-match-p (concat (regexp-quote path) "\\(?:[ )]\\|\\'\\)") message))
+      (dolist (private (list root ".niwa" "instructions.el"))
+        (should-not (string-search private message)))
+      (dolist (action guidance) (should (string-search action message))))))
+
 (niwa-deftest niwa-resource-workspace-note-corrupt-store
   (:quiet t :doc "Corrupt note stores report only the requested address and a repair action")
   (niwa-resource-notes-test--workspace
     (write-region "not an instruction store" nil (niwa-instruction-store-path workspace) nil 'silent)
     (with-temp-buffer
       (setq-local niwa--session session)
-      (dolist (path (list address "workspace://notes/"))
-        (dolist (message (list (niwa-resource-notes-test--call nil "Read" :file_path path)
-                               (niwa-resource-notes-test--call nil "Glob" :pattern "*" :path path)
-                               (niwa-resource-notes-test--call nil "Grep" :pattern "Review" :path path)))
-          (should (string-match-p (concat (regexp-quote path) "\\(?:[ )]\\|\\'\\)") message))
-          (should (string-search "unreadable" message))
-          (should (string-search "niwa-load-instructions" message))
-          (dolist (private (list root ".niwa" "instructions.eld"))
-            (should-not (string-search private message))))))))
+      (niwa-resource-notes-test--store-errors root address "unreadable" "niwa-load-instructions"))))
+
+(niwa-deftest niwa-resource-workspace-note-access
+  (:quiet t :doc "Store access failure suggests checking permissions, not replacing the store")
+  (niwa-resource-notes-test--workspace
+    (with-temp-buffer
+      (setq-local niwa--session session)
+      (let ((store (niwa-instruction-store-path workspace))
+            (legacy (file-name-concat root ".niwa" "instructions.el"))
+            denied
+            (run (symbol-function 'niwa-session-control-fs-run-program)))
+        (cl-letf (((symbol-function 'niwa-session-control-fs-run-program)
+                   (lambda (operations &rest args)
+                     (if (equal (plist-get (car operations) :path) store)
+                         (mapcar (lambda (op)
+                                   (if (equal (plist-get op :path) denied)
+                                       (list :status 'failed :path denied :diagnostic "Permission denied")
+                                     '(:status absent)))
+                                 operations)
+                       (apply run operations args)))))
+          (setq denied store)
+          (should (string-search store (error-message-string
+                                        (should-error (niwa-instruction-store-observe workspace)
+                                                      :type 'file-error))))
+          (niwa-resource-notes-test--store-errors root address "permissions")
+          (setq denied legacy)
+          (niwa-resource-notes-test--store-errors root address "permissions"))))))
+
+(niwa-deftest niwa-resource-workspace-note-changed
+  (:quiet t :doc "Competing writes and missing stores retain their distinct recovery actions")
+  (niwa-resource-notes-test--workspace
+    (niwa-instruction-store-flush t)
+    (niwa-note-edit "Local change" note)
+    (with-temp-buffer
+      (setq-local niwa--session session)
+      (let ((store (niwa-instruction-store-path workspace)))
+        (write-region "\n" nil store t 'silent)
+        (niwa-resource-notes-test--store-errors root address "synchronize workspace notes")
+        (delete-file store)
+        (niwa-resource-notes-test--store-errors root address "disappeared" "check workspace storage")))))
+
+(niwa-deftest niwa-resource-workspace-note-legacy
+  (:quiet t :doc "Only ordinary store observation names the legacy file during migration")
+  (niwa-resource-notes-test--workspace
+    (niwa-instruction-store-flush t)
+    (let ((legacy (file-name-concat root ".niwa" "instructions.el")))
+      (rename-file (niwa-instruction-store-path workspace) legacy)
+      (should (string-search legacy (error-message-string
+                                     (should-error (niwa-instruction-store-observe workspace)
+                                                   :type 'user-error))))
+      (with-temp-buffer
+        (setq-local niwa--session session)
+        (niwa-resource-notes-test--store-errors root address "close Niwa" "scripts/migrate-sessions.el")
+        (niwa--clear-instruction-state workspace)
+        (niwa-resource-notes-test--store-errors root address "close Niwa" "scripts/migrate-sessions.el")))))
 
 (niwa-deftest niwa-tool-fs-read/notes (:quiet t)
   ,test
