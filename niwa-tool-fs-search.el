@@ -655,7 +655,10 @@ downstream callback errors."
            (if address #'finish callback) name command read-paths nil
            ;; A local copy changes the helper target, not the caller's policy.
            :session (unless niwa-tool-fs-search--local-snapshot session)
-           :client-local (and address (string-prefix-p "niwa://docs/" address))
+           :client-local (and address
+                              (or (string-prefix-p "niwa://docs/" address)
+                                  (and (string-prefix-p "skill://" address)
+                                       (not (file-remote-p (car read-paths))))))
            :owner (niwa-current-origin)
            :teardown-callback niwa-tool-fs-search--teardown
            :timeout niwa-tool-fs-search-timeout)
