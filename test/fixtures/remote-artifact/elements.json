@@ -1,0 +1,8 @@
+{
+  "description": "Structured records in order, not file names.",
+  "bindings": {"$ID":"snt-pipeline", "$TEXT":"b926fb70efe3 artifact://snt-pipeline/elements/box rectangle\n"},
+  "frames": [
+    {"from":"consumer", "frame":{"t":"editing", "reqId":1, "body":{"action":"read", "id":"$ID", "part":"elements"}}},
+    {"from":"origin", "frame":{"t":"editing", "reqId":1, "body":{"result":{"text":"$TEXT", "keys":["box"]}}}}
+  ]
+}

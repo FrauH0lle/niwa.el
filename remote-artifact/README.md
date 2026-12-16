@@ -82,10 +82,13 @@ Tools:
   name by default; only `niwa-collaboration-artifact-room-origin-name`
   explicitly set at the origin discloses one, never a generated workspace or
   machine name.
-- `read_artifact(name, file?, history?)`: the whiteboard or document as
-  hash-prefixed lines, exactly as `shared://ID` shows it at the origin. With
-  `history: true`, its recent contributions instead, as `shared://ID/history`
-  shows them, each with the id `revert` names. For an HTML artifact, one file:
+- `read_artifact(name, file?, history?, part?, element?)`: the whiteboard or
+  document as hash-prefixed lines with links in the room's scope. Use
+  `part: "elements"` for ordered hashes and IDs, `part: "element"` with
+  `element: ID` for a full record, or `part: "images"` for the embedded keys
+  `view_artifact` takes. `history: true` instead reads recent contributions
+  as `artifact://ID/history` shows them, each with the id `revert` names.
+  For an HTML artifact, one file:
   the primary page unless `file` names another, text as is, PNG, JPEG, GIF
   and WebP files as images, other bytes as a note of their size. Any link may
   read.

@@ -1215,6 +1215,13 @@ executes them itself with the editing helper, as `SharedEdit` and
   With `history: true` it returns the recent contributions instead, as
   `artifact://ID/history` shows them: one line per retained contribution with
   the id a revert names, its revision, actor, time and what it changed.
+  Alternatively `part: "elements"` or `"images"` returns `{text, keys}`
+  and `part: "element", element: ID` returns one full hashed record as text.
+  Only `part: "elements"` accepts `search: "elements"` or `"overview"`:
+  `{text, records: [{element, text}]}` carries the index and all records, or
+  the overview and only records abbreviated there. One host view supplies
+  both from the same revision, without fetching images or history. The
+  ordinary 48 MiB limit on base64-encoded room replies applies.
 - `view`: `{result: {png, mime}}`, the board as drawn (`artifact://ID/view.png`),
   or with `image: KEY` that embedded image (`artifact://ID/images/KEY`).
 
@@ -1372,7 +1379,8 @@ of that workspace.
 
 The remote adapter behind the
 [artifact-backend interface](shared-editing.md#durability-and-recovery) maps the local editing
-vocabulary onto the room's allowlist: `artifact://ID` and its `/history` become
+vocabulary onto the room's allowlist: `artifact://ID`, `/history`,
+`/elements/`, `/elements/ID` and `/images/` become
 `read`, `view.png` and `images/KEY` become `view`, and `SharedEdit`'s
 `patch`, `rename`, `background`, `image`, `insert` (the origin resolves
 `LIBRARY/ITEM-ID` in its own libraries) and `revert` pass their arguments
@@ -1380,10 +1388,11 @@ through. A remote whiteboard's origin libraries are read at
 `artifact://ID/library/`, `artifact://ID/library/NAME`, their `sheet.png` and an
 item's `artifact://ID/library/LIBRARY/ITEM-ID/view.png` (the room's `library`),
 so an agent inserts references the origin knows. A local board selects local
-libraries. File and library listings use the alias. Structured overview text
-comes from the origin; do not treat embedded origin IDs as local aliases.
-Discussions and element
-addresses (`/discussions`, `/elements/ID`) stay at the origin; deleting it
+libraries. File and library listings use the alias. The viewing adapter names
+generated links and document image sources by that same alias, including
+in changed and stale lines. It translates image `src` fields back to the
+origin ID on patch, never rewriting authored prose or sending the alias as
+the artifact identity. Discussions and versions stay at the origin; deleting it
 here is refused (detach instead), and turn-settle versions are left to the
 origin's working-stretch versions.
 

@@ -71,7 +71,7 @@ editing runtimes, leases and the workspace registry are private to BODY,
 and every room it started is stopped afterwards."
   (declare (indent 1) (debug t))
   (pcase-let ((`(,root ,workspace ,state ,port) bindings))
-    `(niwa-relay-test--with-stub-relay (,state ,port _server)
+    `(niwa-relay-test--with-stub-relay (,state ,port server)
        (let* ((,root (file-name-as-directory
                       (make-temp-file "niwa-artifact-room-" t)))
               (niwa-user-dir (file-name-as-directory
@@ -85,6 +85,7 @@ and every room it started is stopped afterwards."
               (niwa-collaboration-relay-url
                (format "ws://127.0.0.1:%d" ,port))
               (niwa-collaboration-relay-host-token nil)
+              (niwa-artifact-room-test--settled nil)
               (,workspace (with-temp-buffer
                             (setq default-directory ,root)
                             (niwa-workspace))))
@@ -92,12 +93,21 @@ and every room it started is stopped afterwards."
            (unwind-protect (progn ,@body)
              (niwa-collaboration-artifact-room-stop-all 'test)
              (niwa-artifact-room-test--sockets-closed ,port)
+             ;; Retire relay sockets before pumping final version saves: the
+             ;; stub's peer-left notification can hit a closed host pipe.
+             (niwa-relay-test--stub-relay-stop server)
+             (setq niwa-artifact-room-test--settled
+                   (niwa-relay-test--pump
+                    (lambda ()
+                      (cl-loop for runtime being the hash-values of niwa-shared-editing--runtimes
+                               never (or (plist-get runtime :active) (plist-get runtime :queue))))))
              (niwa-shared-editing-stop)
              (maphash (lambda (_directory held)
                         (when (timerp (plist-get held :timer))
                           (cancel-timer (plist-get held :timer))))
                       niwa-artifact-lease--held)
-             (delete-directory ,root t)))))))
+             (delete-directory ,root t)
+             (should niwa-artifact-room-test--settled)))))))
 
 (defun niwa-artifact-room-test--call (workspace args)
   "Run editing ARGS for WORKSPACE through its queue and return the reply."
@@ -656,7 +666,7 @@ PART defaults to \"overview\", the lines of `artifact://ID'."
   ()
   ,test
   (test)
-  :doc "returns the board's lines exactly as artifact://ID shows them at the origin"
+  :doc "returns the board's lines but advertises only resources in the room"
   (niwa-artifact-room-test--with-origin (root workspace state port)
     (let* ((id (niwa-artifact-room-test--board workspace "Pipeline"))
            (text (plist-get
@@ -667,16 +677,57 @@ PART defaults to \"overview\", the lines of `artifact://ID'."
            (links (niwa-collaboration-artifact-room-share root id))
            (consumer (niwa-artifact-room-test--joined state port links 'view))
            (frames (niwa-artifact-room-test--fixture
-                    "read" `(("$ID" . ,id) ("$TEXT" . ,text)))))
+                    "read" `(("$ID" . ,id)
+                             ("$TEXT" . ,(replace-regexp-in-string " · Discussions .* · History:" " · History:" text))))))
       (unwind-protect
           (progn
             (should (string-match-p "\"id\":\"box\"" text))
+            (should (string-search (concat "artifact://" id "/discussions/") text))
+            (should (string-search (concat "artifact://" id "/versions/") text))
             (niwa-artifact-room-test--send consumer (cdr (assoc "consumer" frames)))
             (niwa-artifact-room-test--await consumer 1)
             (should (equal (list (niwa-artifact-room-test--normal
                                   (cdr (assoc "origin" frames))))
                            (mapcar #'niwa-artifact-room-test--normal
                                    (niwa-artifact-room-test--frames consumer)))))
+        (niwa-artifact-room-test--close consumer)))))
+
+(niwa-deftest niwa-collaboration-artifact-room-structured-read
+  (:doc "A view link serves the room's exact typed reads")
+  (niwa-artifact-room-test--with-origin (root workspace state port)
+    (let* ((id (niwa-artifact-room-test--board workspace "Pipeline"))
+           (links (niwa-collaboration-artifact-room-share root id)))
+      (dolist (part '("elements" "element" "images" "element-search"))
+        (let* ((consumer (niwa-artifact-room-test--joined state port links 'view))
+               (frames (niwa-artifact-room-test--fixture part `(("$ID" . ,id))))
+               (expected (cdr (assoc "origin" frames)))
+               (result (alist-get 'result (alist-get 'body expected))))
+          (unwind-protect
+              (progn
+                (setf (alist-get 'text result)
+                      (string-replace "snt-pipeline" id (alist-get 'text result)))
+                (niwa-artifact-room-test--send consumer (cdr (assoc "consumer" frames)))
+                (niwa-artifact-room-test--await consumer 1)
+                (should (equal (niwa-artifact-room-test--normal expected)
+                               (niwa-artifact-room-test--normal
+                                (car (niwa-artifact-room-test--replies consumer))))))
+            (niwa-artifact-room-test--close consumer)))))))
+
+(niwa-deftest niwa-collaboration-artifact-room-read-limit
+  (:doc "An oversized search returns one error frame and leaves the room usable")
+  (niwa-artifact-room-test--with-origin (root workspace state port)
+    (let* ((id (niwa-artifact-room-test--board workspace "Pipeline"))
+           (links (niwa-collaboration-artifact-room-share root id))
+           (consumer (niwa-artifact-room-test--joined state port links 'view))
+           (search '((action . "read") (part . "elements") (search . "elements"))))
+      (unwind-protect
+          (progn
+            (let ((niwa-collaboration-editing--response-limit 128))
+              (should (equal '((error . "Editing response is too large"))
+                             (niwa-artifact-room-test--request consumer 1 search))))
+            (should (alist-get 'records (alist-get 'result
+                                                   (niwa-artifact-room-test--request consumer 2 search))))
+            (should (= 2 (length (plist-get consumer :texts)))))
         (niwa-artifact-room-test--close consumer)))))
 
 (niwa-deftest niwa-collaboration-artifact-room--read-history
@@ -1486,6 +1537,13 @@ FUNCTION is a step of the editing queue: admission or commit."
                             ((action . "library-fetch") (path . "x"))
                             ((action . "library-view") (part . "list"))
                             ((action . "read") (id . ,other))
+                            ((action . "read") (id . ,other) (part . "elements"))
+                            ((action . "read") (id . ,id) (part . "discussions"))
+                            ((action . "read") (id . ,id) (part . "versions"))
+                            ((action . "read") (id . ,id) (part . "elements") (search . "discussions"))
+                            ((action . "read") (id . ,id) (part . "images") (search . "overview"))
+                            ((action . "read") (id . ,id) (part . "element") (element . "../other"))
+                            ((action . "view") (id . ,other) (image . "known"))
                             ((action . "read") (id . "no-such-item"))
                             ;; Files belong to HTML artifacts only.
                             ((action . "read") (id . ,id) (file . "index.html"))
@@ -2490,7 +2548,12 @@ The stub relay serves one room, so a grant's own relay room is faked."
              (kill-ring nil)
              (offered nil)
              (pick "Invite to a shared artifact")
-             (target nil))
+             (target nil)
+             (invite (lambda ()
+                       (let (notice)
+                         (niwa-test--with-captured-messages notice
+                           (niwa-collaboration-host-manage workspace))
+                         (should (equal notice "niwa: edit invitation copied\n"))))))
         (cl-letf (((symbol-function 'completing-read)
                    (lambda (prompt choices &rest _)
                      (cond ((string-prefix-p "Sharing" prompt)
@@ -2504,9 +2567,9 @@ The stub relay serves one room, so a grant's own relay room is faked."
                   ((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
           (should-not (niwa-collaboration-lobby--find workspace))
           (setq target "Pipeline")
-          (niwa-collaboration-host-manage workspace)
+          (funcall invite)
           (setq target "Roadmap")
-          (niwa-collaboration-host-manage workspace)
+          (funcall invite)
           (let ((rows (niwa-collaboration-invitation-share-list room))
                 (rows2 (niwa-collaboration-invitation-share-list room2)))
             (should (equal '("Eve" "full") (list (plist-get (car rows) :label)
@@ -2515,7 +2578,7 @@ The stub relay serves one room, so a grant's own relay room is faked."
             ;; Equal labels on two artifacts stay apart: each candidate names its artifact.
             (setq pick "Invite to a shared artifact")
             (setq target "Roadmap")
-            (niwa-collaboration-host-manage workspace)
+            (funcall invite)
             (let ((named (seq-filter (lambda (choice) (string-prefix-p "artifact " choice))
                                      offered)))
               (should (= 2 (length named)))

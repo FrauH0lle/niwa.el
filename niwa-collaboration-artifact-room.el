@@ -295,27 +295,42 @@ only later changes are announced."
   "Read ROOM's whiteboard or document as `artifact://ID' shows it.
 With a true `:history' in ARGS, read its recent contributions instead,
 as `artifact://ID/history' shows them, each with the id a revert names.
+Alternatively `:part' selects an element, the ordered elements or the
+image index.  Indexes include `:keys', or for an elements `:search',
+the full `:records' needed to search the same snapshot.
 An HTML artifact's file is read instead, as
 `niwa-collaboration-artifact-room--read-file' does.  AUTHORIZE must
-still permit the read; REPLY receives (:result (:text TEXT)) or (:error
-MESSAGE)."
-  (cond
-   ((eq (plist-get room :artifact-kind) 'html)
-    (niwa-collaboration-artifact-room--read-file room args reply))
-   ((plist-get args :file)
-    (error "Only HTML artifacts have files to read"))
-   (t
-    (niwa-shared-editing-call
-     (plist-get room :workspace)
-     (list :action "view" :id (plist-get room :artifact)
-           :part (if (eq t (plist-get args :history)) "history" "overview"))
-     (lambda (value)
-       (funcall reply
-                (if-let* ((failure (plist-get value :error)))
-                    (list :error failure)
-                  (list :result (list :text (plist-get (plist-get value :result)
-                                                       :text))))))
-     authorize))))
+still permit the read; REPLY receives the result or an error."
+  (let ((part (plist-get args :part))
+        (element (plist-get args :element))
+        (search (plist-get args :search))
+        (history (eq t (plist-get args :history))))
+    (cond
+     ((eq (plist-get room :artifact-kind) 'html)
+      (when (or part element search) (error "An HTML artifact has files, not elements"))
+      (niwa-collaboration-artifact-room--read-file room args reply))
+     ((plist-get args :file)
+      (error "Only HTML artifacts have files to read"))
+     ((or (and part (or history (not (member part '("element" "elements" "images")))))
+          (and search (not (and (equal part "elements") (member search '("overview" "elements")))))
+          (if (equal part "element") (not (niwa-artifact-store-id-p element)) element))
+      (error "Read elements, an element by id, or images"))
+     (t
+      (niwa-shared-editing-call
+       (plist-get room :workspace)
+       (list :action "view" :id (plist-get room :artifact) :room t
+             :part (or search part (if history "history" "overview")) :element element
+             :search (and search t))
+       (lambda (value)
+         (funcall reply
+                  (if-let* ((failure (plist-get value :error)))
+                      (list :error failure)
+                    (let ((result (plist-get value :result)))
+                      (list :result (append (list :text (plist-get result :text))
+                                            (cond (search (list :records (plist-get result :records)))
+                                                  ((member part '("elements" "images"))
+                                                   (list :keys (plist-get result :keys))))))))))
+       authorize)))))
 
 
 ;;
@@ -691,7 +706,8 @@ on the room's own artifact, pinned below, so it cannot change later."
                  (eq room (gethash key niwa-collaboration-artifact-room--rooms)))))
          (reply (lambda (value)
                   (when (eq guest (niwa-collaboration--guest room peer))
-                    (niwa-collaboration-editing--send room peer req-id value t)))))
+                    (niwa-collaboration-editing--send
+                     room peer req-id value (if (equal action "read") 'read t))))))
     (cond
      ((not (and entry (memq (plist-get room :artifact-kind) (plist-get entry :kinds))))
       (error "An artifact link does not permit %s" (if (stringp action) action "that")))

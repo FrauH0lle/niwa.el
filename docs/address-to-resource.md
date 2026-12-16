@@ -54,6 +54,8 @@ resource URI.
 | Workspace notes | `workspace://notes/`, `workspace://notes/UUID` | yes | IDs | yes | no |
 | MCP resource | `mcp://`, `mcp://ENCODED-SERVER`, `mcp://ENCODED-SERVER/ENCODED-URI` | yes | names | catalog | no |
 | Workspace artifacts | `artifact://`, `artifact://ID[/PART]` | yes | IDs | text views | no |
+| Elements and blocks | `artifact://ID/elements/`, `artifact://ID/elements/ELEMENT` | yes | IDs | text | no |
+| Embedded images | `artifact://ID/images/`, `artifact://ID/images/KEY` | yes | keys | no | no |
 | Authored files | `artifact://ID/files[/PATH]` | yes | yes | text | eligible files |
 | Niwa catalogs | `niwa://` | yes | no | no | no |
 | Callable tools | `tools://`, `tools://ENCODED-NAME` | yes | names at root | summaries at root | no |
@@ -707,8 +709,11 @@ Catalog status comes from local metadata; it never probes a link or grants
 access. Glob matches IDs. Grep searches the items' text views and authored files.
 
 Read `artifact://ID` for HTML metadata and a files link, or a whiteboard or
-document overview with hashed lines. Structured parts include `view.png`,
-`history`, `elements/ELEMENT` and `images/KEY`. A board's
+document overview with hashed lines. Read `elements/` for ordered hashes and
+full record links, or Grep it for text even in abbreviated entries. Read
+`images/` for embedded image addresses usable directly as `SharedEdit` image
+sources. Glob matches element IDs or image keys in the respective index.
+Other structured parts include `view.png` and `history`. A board's
 `artifact://ID/library/` selects libraries at its origin, not a global ID.
 See [shared editing](shared-editing.md) for view formats and actions.
 
@@ -729,7 +734,7 @@ resolves a thread or reverts a contribution.
 Preparation and availability checks are synchronous. Local version indexes,
 primary snapshots and HTML discussions come from the protected store.
 The session's editing host answers structured views asynchronously: the
-resolver returns a descriptor naming the components, and Read and Grep fetch
+resolver returns a descriptor naming the components, and Read, Glob and Grep fetch
 the view through `niwa-tool-editing-view` before paging or searching it.
 Text follows the ordinary virtual-text Read bounds. Oversized overview entries
 explicitly point to their full-element address instead of hiding a truncated

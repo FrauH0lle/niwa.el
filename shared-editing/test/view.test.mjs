@@ -119,7 +119,7 @@ test('a board reads as hashed lines; a long stroke pages at its own address', as
   const { text } = await view(state, 'overview');
   const lines = text.trimEnd().split('\n');
   assert.match(lines[0], /^whiteboard "Plan" · revision 1 · 2 elements$/);
-  assert.match(lines[1], /artifact:\/\/board\/elements\/ID · Rendering: artifact:\/\/board\/view\.png/);
+  assert.match(lines[1], /artifact:\/\/board\/elements\/ · Images: artifact:\/\/board\/images\/ · Rendering: artifact:\/\/board\/view\.png/);
   assert.equal(lines.length, 4);
   const box = lineOf(text, 'box');
   assert.equal(box.hash, contentHash(rect('box', 0)));
@@ -188,10 +188,13 @@ test('document images are addresses in text and survive edits that name them', a
   assert.ok(!text.includes('base64'), 'no image data in text');
   const shown = lineOf(text, 'picture');
   const [, key] = /artifact:\/\/doc\/images\/(img-[0-9a-f]{12})/.exec(shown.node.attrs.src);
+  assert.match(text.split('\n')[1], /Elements: artifact:\/\/doc\/elements\/ · Images: artifact:\/\/doc\/images\/ · Discussions \(0\)/);
+  await assert.rejects(handle({ action: 'patch', state, actor: 'Agent', opId: 'other', changes: [
+    { id: 'picture', hash: shown.hash, set: { attrs: { ...shown.node.attrs, src: `artifact://other/images/${key}` } } }] }),
+    /another document/);
   const saved = (await view(state, 'version', {id: 'doc', version: 1})).text;
   assert.ok(saved.includes(key), 'saved image identity');
   assert.doesNotMatch(saved, /base64|artifact:\/\/doc\/images/);
-  assert.match(text.split('\n')[1], /Block: artifact:\/\/doc\/elements\/ID · Discussions \(0\)/);
   const fetched = await view(state, 'image', { image: key });
   assert.deepEqual([fetched.mime, fetched.png], ['image/png', data]);
   let result;

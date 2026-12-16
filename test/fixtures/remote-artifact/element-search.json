@@ -1,0 +1,8 @@
+{
+  "description": "The collection and its full element views for search in one read.",
+  "bindings": {"$ID":"snt-pipeline", "$TEXT":"b926fb70efe3 artifact://snt-pipeline/elements/box rectangle\n", "$ELEMENT":"hash b926fb70efe3\n{\n  \"id\": \"box\",\n  \"type\": \"rectangle\",\n  \"x\": 0,\n  \"y\": 0,\n  \"width\": 120,\n  \"height\": 60,\n  \"index\": \"a0\"\n}\n"},
+  "frames": [
+    {"from":"consumer", "frame":{"t":"editing", "reqId":1, "body":{"action":"read", "id":"$ID", "part":"elements", "search":"elements"}}},
+    {"from":"origin", "frame":{"t":"editing", "reqId":1, "body":{"result":{"text":"$TEXT", "records":[{"element":"box", "text":"$ELEMENT"}]}}}}
+  ]
+}

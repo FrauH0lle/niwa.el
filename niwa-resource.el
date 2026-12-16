@@ -1070,7 +1070,7 @@ Physical resolution is intentionally not performed here."
                               "")))
                  (t "")))
                ((or (and (eq scheme 'artifact)
-                         (member (cdr components) '(("library") ("versions") ("discussions"))))
+                         (member (cdr components) '(("library") ("elements") ("images") ("versions") ("discussions"))))
                     (and (eq scheme 'sessions)
                          (member (cdr components) '(("agents") ("tasks") ("history") ("schedules")
                                                     ("history" "turns")
@@ -1298,8 +1298,8 @@ Each element is (RELATIVE . ACCESSES), ACCESSES being (SESSION . TIME) rows."
 (defun niwa-resource--shared-shape-p (components)
   "Return non-nil when COMPONENTS name an `artifact://' resource.
 Items have `versions/N' and `discussions/ID'.  Structured items also have
-`view.png', `history', `elements/ID' and
-`images/KEY' descendants; an HTML artifact has `files', listing its
+`view.png', `history', `elements/' and `images/' indexes and their
+`elements/ID' and `images/KEY' leaves; an HTML artifact has `files', listing its
 files, and `files/PATH', one file.  A board's `ID/library/' selects its
 origin's libraries, sheets and item previews."
   (cl-flet ((id-p (value)
@@ -1311,7 +1311,7 @@ origin's libraries, sheets and item previews."
     (pcase components
       ('nil t)
       (`(,id) (id-p id))
-      (`(,id ,(or "view.png" "discussions" "history" "versions")) (id-p id))
+      (`(,id ,(or "view.png" "discussions" "history" "versions" "elements" "images")) (id-p id))
       (`(,id "versions" ,n) (and (id-p id) (string-match-p "\\`[1-9][0-9]*\\'" n)))
       (`(,id "discussions" ,thread) (and (id-p id) (id-p thread)))
       (`(,id "library" . ,rest) (and (id-p id) (library-p rest)))
@@ -2228,7 +2228,7 @@ errors before any content or handler is reached."
                        (or (eq operation 'grep)
                            (and (eq operation 'glob)
                                 (or (null components) (equal (cadr components) "files")
-                                    (member (cdr components) '(("versions") ("discussions")))))))
+                                    (member (cdr components) '(("elements") ("images") ("versions") ("discussions")))))))
                   (and (eq operation 'grep) (eq scheme 'workspace) (equal components '("worktrees")))
                   (and (eq operation 'grep) (eq scheme 'sessions) (equal (cadr components) "history"))
                   (and (memq operation '(glob grep))

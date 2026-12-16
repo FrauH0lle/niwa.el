@@ -188,13 +188,16 @@ export const tools = [
         name: nameArgument,
         file: { ...fileArgument, description: `${fileArgument.description} HTML artifacts only.` },
         history: { type: 'boolean', description: 'Read the recent contributions instead of the content.' },
+        part: { type: 'string', enum: ['elements', 'element', 'images'],
+          description: 'List ordered elements or blocks, read one in full by element id, or list embedded image keys.' },
+        element: { type: 'string', description: 'Element or block id for part: element.' },
       },
       required: ['name'],
       additionalProperties: false,
     },
-    async run({ name, file, history }, ctx) {
+    async run({ name, file, history, part, element }, ctx) {
       const result = await onRoom(name, { action: 'read', ...(file === undefined ? {} : { file }),
-        ...(history === true ? { history } : {}) }, ctx);
+        ...(history === true ? { history } : {}), part, element }, ctx);
       if (result.hash === undefined) return result.text;
       see(ctx, name, result.file, result.hash);
       if (typeof result.text === 'string') return result.text;

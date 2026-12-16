@@ -68,11 +68,15 @@ IDs, while exact before/after snapshots stay on the host for reversion."
              (append (plist-get visible :transactions) nil)))))
         visible))))
 
+(defvar niwa-collaboration-editing--response-limit (* 48 1024 1024)
+  "Maximum base64 bytes in one outgoing editing transfer.")
+
 (defun niwa-collaboration-editing--send (room peer req-id value &optional raw)
   "Send bounded VALUE chunks to PEER in ROOM for REQ-ID.
 For a broadcast event to peer zero, REQ-ID is nil.
 VALUE is projected for a browser editor, without content, picture and
-contribution snapshots, unless RAW is non-nil."
+contribution snapshots, unless RAW is non-nil.  For RAW `read', answer
+an oversized artifact read with an error before sending any chunks."
   (let* ((encoded (base64-encode-string
                    (encode-coding-string
                     (niwa-shared-editing--json
@@ -81,7 +85,12 @@ contribution snapshots, unless RAW is non-nil."
                     'utf-8-unix) t))
          (length (length encoded))
          (offset 0))
-    (when (> length (* 48 1024 1024)) (error "Editing response is too large"))
+    (when (and (eq raw 'read) (> length niwa-collaboration-editing--response-limit))
+      (setq encoded (base64-encode-string
+                     (niwa-shared-editing--json '(:error "Editing response is too large")) t)
+            length (length encoded)))
+    (when (> length niwa-collaboration-editing--response-limit)
+      (error "Editing response is too large"))
     (while (< offset length)
       (let ((end (min length (+ offset 65536))))
         (niwa-collaboration--transport-send

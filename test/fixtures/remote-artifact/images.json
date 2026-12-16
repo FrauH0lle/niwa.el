@@ -1,0 +1,8 @@
+{
+  "description": "An empty embedded image index is distinct from an unavailable artifact.",
+  "bindings": {"$ID":"snt-pipeline", "$TEXT":"No images.\n"},
+  "frames": [
+    {"from":"consumer", "frame":{"t":"editing", "reqId":1, "body":{"action":"read", "id":"$ID", "part":"images"}}},
+    {"from":"origin", "frame":{"t":"editing", "reqId":1, "body":{"result":{"text":"$TEXT", "keys":[]}}}}
+  ]
+}

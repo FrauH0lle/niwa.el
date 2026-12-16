@@ -29,7 +29,7 @@ export const nodesOf = (kind, content) => (kind === 'whiteboard' ? content : con
 export const nodeId = (kind, node) => (kind === 'whiteboard' ? node.id : node.attrs?.id);
 
 /* Document images are named by their data, never spelled out in text. */
-const IMAGE = /^artifact:\/\/[a-zA-Z0-9_-]{1,80}\/images\/(img-[0-9a-f]{12})$/;
+const IMAGE = /^artifact:\/\/([a-zA-Z0-9_-]{1,80})\/images\/(img-[0-9a-f]{12})$/;
 const imageKey = (src) => `img-${contentHash(src)}`;
 function mapImages(node, replace) {
   if (Array.isArray(node)) return node.map((n) => mapImages(n, replace));
@@ -70,12 +70,13 @@ export function versionView(revision, inspected, discussions) {
   return readable({revision, ...inspected, content: saved}) + '\n' + discussionsView(discussions);
 }
 /* NODE as the model wrote it, with image addresses restored to their data. */
-export function restoreImages(node, images) {
+export function restoreImages(node, images, id) {
   return mapImages(node, (src) => {
     const match = IMAGE.exec(src);
     if (!match) return src;
-    check(images.has(match[1]), `No image ${match[1]} in this document`);
-    return images.get(match[1]);
+    check(match[1] === id, 'Use the image action for an image from another document');
+    check(images.has(match[2]), `No image ${match[2]} in this document`);
+    return images.get(match[2]);
   });
 }
 
@@ -132,7 +133,9 @@ export function line(id, kind, node, summarize = true) {
   if (summarize && json.length > LINE) json = JSON.stringify({
     id: nodeId(kind, node), type: value.type,
     abbreviated: `Read ${address(id, 'elements', nodeId(kind, node))}`,
-    preview: json.slice(0, 320),
+    // Clip before adding point links, and keep only image keys inside escaped previews.
+    preview: JSON.stringify(kind === 'document'
+      ? mapImages(value, src => IMAGE.exec(src)?.[2] ?? src) : value).slice(0, 320),
   });
   return `${contentHash(node)} ${json}`;
 }
@@ -150,9 +153,10 @@ export function overview(id, state, inspected, discussions) {
     `${kind} ${JSON.stringify(title)} · revision ${state.revision} · ${nodes.length} ${noun}${nodes.length === 1 ? '' : 's'}`
       + (background ? ` · background ${background}` : ''),
     `Lines are HASH ${noun.toUpperCase()}-JSON in ${kind === 'whiteboard' ? 'drawing' : 'document'} order; abbreviated entries are summaries, not replacement JSON. ` +
-      `${noun[0].toUpperCase() + noun.slice(1)}: ${address(id, 'elements', 'ID')}` +
-      (kind === 'whiteboard' ? ` · Rendering: ${address(id, 'view.png')}` : '') +
-      ` · Discussions (${discussions.length}): ${address(id, 'discussions')} · History: ${address(id, 'history')}`,
+      `Elements: ${address(id, 'elements', '')} · Images: ${address(id, 'images', '')}` +
+      (kind === 'whiteboard' ? ` · Rendering: ${address(id, 'view.png')} · Library: ${address(id, 'library', '')}` : '') +
+      (discussions ? ` · Discussions (${discussions.length}): ${address(id, 'discussions', '')} · Versions: ${address(id, 'versions', '')}` : '') +
+      ` · History: ${address(id, 'history')}`,
   ];
   const lines = nodes.map(node => line(id, kind, node));
   return `${[...head, ...lines].join('\n')}\n`;

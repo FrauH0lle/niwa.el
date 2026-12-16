@@ -213,12 +213,147 @@ test(
       assert.ok(read.text.includes(`"id":"${drawn.id}"`), read.text);
       assert.ok(read.text.includes('"id":"mcp_box"'), read.text);
 
+      // The origin id is a real local board here. A misdirected link would
+      // still open, even after revocation, but bypass the attachment.
+      await origin('ArtifactSharing', { id: boardId, operation: 'share', alias: 'guest' });
+      async function tool(name, args) {
+        const reply = await origin(name, args);
+        assert.equal(reply.status, 'success', JSON.stringify(reply));
+        return reply.result;
+      }
+      const open = file_path => tool('Read', { file_path });
+      await tool('SharedCreate', {kind: 'document', title: 'Snapshots'});
+      const doc = JSON.parse((await origin('ReadShared')).result).find(i => i.kind === 'document').id;
+      for (const id of [boardId, 'guest']) {
+        const root = `artifact://${id}`;
+        const overview = await open(root);
+        const link = label => overview.match(new RegExp(`${label}: (artifact://[^\\s]+)`))[1];
+        const index = link('Elements');
+        if (id === boardId) {
+          for (const [label, part] of [['Discussions \\(\\d+\\)', 'discussions/'], ['Versions', 'versions/']]) {
+            assert.equal(link(label), `${root}/${part}`);
+            await open(link(label));
+          }
+        } else {
+          assert.doesNotMatch(overview, /Discussions|Versions|\/(discussions|versions)\//);
+          for (const part of ['discussions/', 'versions/']) {
+            const denied = await origin('Read', {file_path: root + '/' + part});
+            assert.equal(denied.status, 'error');
+            assert.match(denied.result, /Unsupported/);
+          }
+        }
+        for (const [label, part] of Object.entries({Elements: 'elements/', Images: 'images/',
+          Rendering: 'view.png', Library: 'library/', History: 'history'})) {
+          assert.equal(link(label), `${root}/${part}`);
+          if (label === 'Rendering') await tool('SharedEdit', {id: doc, action: 'image', source: link(label)});
+          else await open(link(label));
+        }
+        const [first, second] = (await open(index)).match(/artifact:\/\/[^\s]+/g);
+        assert.deepEqual([first, second], [index + box.id, index + drawn.id]);
+        assert.equal((await tool('Glob', {path: index, pattern: 'mcp_*'})).trim(), first);
+        const hash = (await open(first)).match(/hash ([a-f0-9]{12})/)[1];
+        assert.ok((await tool('Grep', {path: index, pattern: 'rectangle'})).includes(first));
+        if (id === 'guest') {
+          const edit = {id, action: 'patch', changes: [{id: box.id, hash, set: {width: 99}}]};
+          await tool('SharedEdit', edit);
+          assert.match((await origin('SharedEdit', edit)).result, /stale/);
+          const saved = await elements();
+          assert.equal(saved.find(e => e.id === box.id).width, 99);
+          assert.deepEqual(saved.find(e => e.id === drawn.id), drawn);
+          const source = (await open(`artifact://${doc}/images/`)).match(/artifact:\/\/[^\s]+/)[0];
+          const {contribution} = JSON.parse(await tool('SharedEdit', {id, action: 'image', source}));
+          const embedded = (await open(link('Images'))).match(/artifact:\/\/[^\s]+/)[0];
+          assert.ok(embedded.startsWith(link('Images')));
+          await tool('SharedEdit', {id, action: 'revert', transaction: contribution});
+          assert.match(await open(link('Images')), /No images/);
+          const before = await open(`artifact://${doc}`);
+          const refused = await origin('SharedEdit', {id: doc, action: 'image', source: embedded});
+          assert.equal(refused.status, 'error');
+          assert.match(refused.result, /No image/);
+          assert.equal(await open(`artifact://${doc}`), before);
+        }
+      }
+
       // Revoking at the origin cuts the package off, saying why.
       await origin('ArtifactSharing', { id: boardId, operation: 'revoke' });
+      assert.equal((await origin('Read', {file_path: `artifact://guest/elements/${box.id}`})).status, 'error');
       const after = await mcp.call('read_artifact', { name: 'board' });
       assert.equal(after.isError, true, after.text);
       assert.match(after.text, /revoked this artifact link/);
       assert.equal((await elements()).length, 2);
+
+      // Round-trip a document's generated image address. The same bytes
+      // in authored alt text, even JSON-looking prose, are not a link slot.
+      const localImage = (await open(`artifact://${doc}/images/`)).match(/artifact:\/\/[^\s]+/)[0];
+      const alt = `{"src":"${localImage}"}`;
+      await origin('ArtifactSharing', {id: doc, operation: 'share', alias: 'snap'});
+      const remoteImage = localImage.replace(doc, 'snap');
+      assert.equal((await tool('Glob', {path: 'artifact://snap/images/', pattern: 'img-*'})).trim(), remoteImage);
+      const source = (await open('artifact://snap/images/')).match(/artifact:\/\/[^\s]+/)[0];
+      assert.equal(source, remoteImage);
+      const image = {id: 'snap', action: 'image', source, alt};
+      const added = await tool('SharedEdit', image);
+      const line = JSON.parse(added).changed[0];
+      const node = JSON.parse(line.slice(13));
+      assert.equal(node.attrs.src, source);
+      assert.equal(node.attrs.alt, alt);
+      assert.ok((await open('artifact://snap')).includes(line));
+      const block = `artifact://snap/elements/${node.attrs.id}`;
+      assert.ok((await open(block)).includes(`"src": "${source}"`));
+      assert.ok((await tool('Grep', {path: 'artifact://snap/elements/', pattern: source})).includes(block));
+      const patchImage = {id: 'snap', action: 'patch', changes: [{id: node.attrs.id,
+        hash: line.slice(0, 12), set: {attrs: {...node.attrs, alt: 'Updated'}}}]};
+      const updated = await tool('SharedEdit', patchImage);
+      assert.ok(updated.includes(source));
+      const refused = await origin('SharedEdit', patchImage);
+      assert.equal(refused.status, 'error');
+      assert.ok(refused.result.includes(source));
+      assert.ok((await open(block.replace('snap', doc))).includes(`"src": "${localImage}"`));
+      // A nested image link may fit in the preview or straddle its cutoff.
+      for (const [id, pad] of [['list', ''], ['padded', 'x'.repeat(65)]]) {
+        const after = {type: 'bulletList', content: [{type: 'listItem', content: [
+          {type: 'paragraph', attrs: {id: `${id}head`}},
+          {type: 'image', attrs: {id: `${id}pic`, src: source, alt: `chart${pad}`}},
+          {type: 'paragraph', attrs: {id: `${id}tail`}, content: [{type: 'text', text: 'B'.repeat(2000)}]},
+        ]}]};
+        await tool('SharedEdit', {id: 'snap', action: 'patch', changes: [{id, after}]});
+        const row = (await open('artifact://snap')).split('\n').find(s => s.includes(`"id":"${id}"`));
+        const [, hash, json] = row.match(/([a-f0-9]{12}) (\{.*\})$/);
+        const {abbreviated, preview} = JSON.parse(json);
+        assert.equal(abbreviated, `Read artifact://snap/elements/${id}`);
+        const exact = await open(abbreviated.slice(5));
+        assert.ok(exact.includes(`hash ${hash}\n`));
+        assert.ok(exact.includes(`"src": "${source}"`));
+        assert.doesNotMatch(preview, /artifact:|data:/);
+      }
+      const missing = await origin('Read', {file_path: 'artifact://snap/elements/missing'});
+      assert.equal(missing.status, 'error');
+      assert.match(missing.result, /Read artifact:\/\/snap /);
+      const start = `See ${localImage} `;
+      const prose = start + 'λ'.repeat(798 * 4 - start.length - 3) + 'TARGET';
+      await tool('SharedEdit', {id: 'snap', action: 'patch', changes: [{id: 'long', after: {
+        type: 'paragraph', content: [{type: 'text', text: prose}]}}]});
+      const abbreviated = await open('artifact://snap');
+      assert.ok(abbreviated.includes(start), 'the preview preserves authored addresses');
+      const longBlock = abbreviated.match(/Read (artifact:\/\/[^" ]+\/elements\/long)/)[1];
+      assert.equal(longBlock, 'artifact://snap/elements/long');
+      const full = await open(longBlock);
+      assert.ok(full.includes(localImage));
+      assert.match(full, /TAR"\n.*"GET/);
+      assert.equal((await tool('Grep', {path: 'artifact://snap', pattern: 'TARGET'})).trim(), longBlock);
+      const matches = await tool('Grep', {path: 'artifact://snap/elements/', pattern: 'TARGET', output_mode: 'content'});
+      const numbers = [...matches.matchAll(/elements\/long:(\d+):/g)].map(m => Number(m[1]));
+      assert.equal(numbers.length, 2, matches);
+      assert.equal(numbers[1], numbers[0] + 1);
+      const chunk = await tool('Read', {file_path: longBlock, offset: numbers[0], limit: 2});
+      assert.match(chunk, /TAR"\n.*"GET/);
+      const missingSource = await origin('SharedEdit', {...image, source: 'artifact://snap/images/missing'});
+      assert.equal(missingSource.status, 'error');
+      assert.match(missingSource.result, /No image missing/);
+      const before = await open(`artifact://${doc}`);
+      await origin('ArtifactSharing', {id: doc, operation: 'revoke'});
+      assert.equal((await origin('SharedEdit', {...image, id: doc})).status, 'error');
+      assert.equal(await open(`artifact://${doc}`), before);
 
       // An HTML artifact through its edit link: the primary file reads,
       // an edit lands at the origin, and a write after an origin-side

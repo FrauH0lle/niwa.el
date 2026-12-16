@@ -222,7 +222,7 @@ function resolveChanges(id, kind, content, changes) {
     check(after === null || (after && typeof after === 'object' && !Array.isArray(after)),
       `${change.id}: after is an ${noun} object or null`);
     if (after && kind === 'whiteboard') after = { id: change.id, ...after };
-    if (after && kind === 'document') after = restoreImages({ ...after, attrs: { ...after.attrs, id: after.attrs?.id ?? change.id } }, images);
+    if (after && kind === 'document') after = restoreImages({ ...after, attrs: { ...after.attrs, id: after.attrs?.id ?? change.id } }, images, id);
     return { id: change.id, before: current, after: after ?? null,
       ...(Object.hasOwn(change, 'afterId') ? { afterId: change.afterId } : {}) };
   });
@@ -473,16 +473,21 @@ export async function handle(request) {
       check(request.id === undefined || state.id === request.id, 'Invalid item identity');
       const nodes = nodesOf(before.kind, before.content);
       const textView = (at, text) => ({result: search ? {documents: [searchDocument(at, text)]} : {text}});
-      if (part === 'overview') {
-        const result = textView(address(state.id), overview(state.id, state, before, state.discussions || []));
-        if (search) for (const node of nodes) {
-          // A summary has no matching Read range for its omitted content. Name
-          // the existing full-element resource instead, with its own line map.
-          if (line(state.id, before.kind, node).slice(13) !== JSON.stringify(shown(state.id, before.kind, node)))
-            result.result.documents.push(searchDocument(address(state.id, 'elements', nodeId(before.kind, node)),
-              element(state.id, before.kind, node)));
-        }
-        return result;
+      if (part === 'elements' || part === 'overview') {
+        const {id} = state, {kind} = before, base = address(id, 'elements', '');
+        const keys = nodes.map(node => nodeId(kind, node));
+        const index = part === 'elements';
+        const text = index
+          ? nodes.map((node, i) => `${contentHash(node)} ${base}${keys[i]} ${node.type}\n`).join('') || 'No elements.\n'
+          : overview(id, state, before, request.room ? null : state.discussions || []);
+        if (!search) return {result: index ? {text, keys} : {text}};
+        // A summary has no Read range for omitted content. Include its full
+        // record in the same snapshot; the viewing client maps its own lines.
+        const records = nodes.filter(node => index || line(id, kind, node).slice(13) !== JSON.stringify(shown(id, kind, node)))
+          .map(node => ({element: nodeId(kind, node), text: element(id, kind, node)}));
+        if (request.room) return {result: {text, records}};
+        return {result: {documents: [searchDocument(index ? base : address(id), text),
+          ...records.map(record => searchDocument(base + record.element, record.text))]}};
       }
       if (part === 'version') {
         check(Number.isSafeInteger(request.version), 'Invalid saved version');
@@ -500,7 +505,7 @@ export async function handle(request) {
         }
         if (search) return {result: {documents: threads.map(thread =>
           searchDocument(directory + thread.id, discussionsView([thread])))}};
-        return {result: {text: discussionsView(threads, directory), ids: threads.map(d => d.id)}};
+        return {result: {text: discussionsView(threads, directory), keys: threads.map(d => d.id)}};
       }
       if (part === 'history') return textView(address(state.id, part), historyView(state));
       if (part === 'element') {
@@ -512,11 +517,20 @@ export async function handle(request) {
         check(before.kind === 'whiteboard', `A document has no rendering; Read ${address(state.id)}`);
         return { result: { png: await png(boardSVG(before.content, { files: filesOf(doc), background: before.background })), mime: 'image/png' } };
       }
-      if (part === 'image') {
-        const file = before.kind === 'whiteboard' ? filesOf(doc)[request.image]
-          : { dataURL: documentImages(before.content).get(request.image) };
-        check(file?.dataURL, `No image ${request.image} in this ${before.kind}`);
-        const [, mime, data] = /^data:([^;]+);base64,(.*)$/s.exec(file.dataURL) || [];
+      if (part === 'images' || part === 'image') {
+        // The file store can also hold images retained only for undo.
+        const images = before.kind === 'document' ? documentImages(before.content) : new Map();
+        if (before.kind === 'whiteboard') for (const {fileId} of nodes) {
+          const file = fileId && doc.getMap('files').get(fileId);
+          if (file) images.set(fileId, file.dataURL);
+        }
+        if (part === 'images') {
+          const keys = [...images.keys()];
+          return { result: { keys, text: keys.map(key => address(state.id, part, key) + '\n').join('') || 'No images.\n' } };
+        }
+        const src = images.get(request.image);
+        check(src, `No image ${request.image} in this ${before.kind}`);
+        const [, mime, data] = /^data:([^;]+);base64,(.*)$/s.exec(src) || [];
         check(data, 'Unsupported image encoding');
         return { result: { png: data, mime } };
       }

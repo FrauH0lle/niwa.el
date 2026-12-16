@@ -148,9 +148,10 @@
     (pcase action
       ((guard (equal "html" (plist-get origin :kind)))
        (niwa-remote-artifact-test--file-answer origin body))
-      ("read" (list :result (list :text (if (plist-get body :history)
-                                            "contribution c1 revision 2 Host · title \"See artifact://snt-pipeline\""
-                                          niwa-remote-artifact-test--overview))))
+      ("read" (list :result (append (list :text (if (plist-get body :history)
+                                                    "contribution c1 revision 2 Host · title \"See artifact://snt-pipeline\""
+                                                  niwa-remote-artifact-test--overview))
+                                    (when (equal (plist-get body :search) "overview") '(:records [])))))
       ("view" (list :result (list :png "iVBORw0KGgo=" :mime "image/png")))
       ("library"
        (if (member (plist-get body :part) '("sheet" "item"))
@@ -595,6 +596,57 @@ under its origin id."
       (should-not (niwa-artifact-store-ids workspace))
       (should-not (file-exists-p (file-name-concat directory ".niwa" "artifacts"))))))
 
+(niwa-deftest niwa-remote-artifact-requires-structured-result
+  (:doc "An origin answering with its overview cannot serve as a record or index" :quiet t)
+  (niwa-remote-artifact-test--with-session
+    (attach "guest")
+    (dolist (part '("elements/" "elements/box" "images/"))
+      (run "Read" (list :file_path (concat "artifact://guest/" part)) 'error))
+    (run "Grep" '(:path "artifact://guest/elements/" :pattern "rectangle") 'error)
+    (run "Glob" '(:path "artifact://guest/images/" :pattern "*") 'error)))
+
+(niwa-deftest niwa-remote-artifact-cancel-structured
+  (:doc "Cancellation discards a snapshot or source without further requests" :quiet t)
+  (niwa-remote-artifact-test--with-session
+    (attach "guest")
+    (dolist (case '(("Grep" (:path "artifact://guest/elements/" :pattern "text")
+                     (:action "read" :part "elements" :search "elements")
+                     (:text "listing" :records [(:element "one" :text "hash 0123456789ab\ntext")]))
+                    ("SharedEdit" (:action "image" :source "artifact://guest/images/key" :id "guest")
+                     (:action "view" :image "key") (:png "iVBORw0KGgo=" :mime "image/png"))))
+      (let* (requests replies pending
+             (niwa-remote-artifact--transport
+              (lambda (request callback) (push (plist-get request :body) requests) (setq pending callback)))
+             (cancel (niwa-pipeline-run-tool-outcome
+                      (niwa-tool-get (car case)) (lambda (result) (push result replies)) (cadr case))))
+        (niwa-test--await 5 "Snapshot requested" pending)
+        (funcall cancel)
+        (funcall pending (list :reply (list :result (nth 3 case))))
+        (should (equal requests (list (nth 2 case))))
+        (should (equal '(cancelled) (mapcar (lambda (r) (plist-get r :reason)) replies)))))))
+
+(niwa-deftest niwa-remote-artifact-document-sources
+  (:doc "Only the document's own src slots cross the bridge as origin addresses" :quiet t)
+  (niwa-remote-artifact-test--with-session
+    (plist-put origin :kind "document")
+    (attach "private-name")
+    (let* ((source "artifact://private-name/images/img-0123456789ab")
+           (actual "artifact://snt-pipeline/images/img-0123456789ab")
+           (attrs (list :src source :alt actual :imageEdit (list :src source)))
+           (edit (list :id "private-name" :action "patch"
+                       :changes (vector (list :id "block" :after (list :type "image" :attrs attrs))))))
+      (run "SharedEdit" edit)
+      (let* ((body (plist-get (car (plist-get origin :requests)) :body))
+             (node (plist-get (aref (plist-get body :changes) 0) :after)))
+        (should (equal (plist-get node :attrs) (list :src actual :alt actual :imageEdit (list :src actual))))
+        (should-not (string-search "private-name" (prin1-to-string body))))
+      (should (equal source (plist-get attrs :src)))
+      ;; The same spelling as the origin is a different address in this workspace.
+      (setf (plist-get attrs :src) actual)
+      (let ((requests (plist-get origin :requests)))
+        (run "SharedEdit" edit 'error)
+        (should (eq requests (plist-get origin :requests)))))))
+
 (niwa-deftest niwa-remote-artifact--call/cancellation
   (:doc "A cancelled or no longer authorized request discards the origin's reply"
    :quiet t)
@@ -699,6 +751,8 @@ under its origin id."
         (insert " " root)
         (let ((links (all-completions "" (nth 2 (niwa-resource-capf)))))
           (should (member history links))
+          (dolist (part '("elements/" "images/"))
+            (should (member (concat root part) links)))
           (dolist (part '("versions/" "discussions/"))
             (should-not (member (concat root part) links)))))
       (should (string-search "See artifact://snt-pipeline" (text (run "Read" (list :file_path link)))))
@@ -871,7 +925,7 @@ under its origin id."
             (setq link (plist-get (json-parse-string output :object-type 'plist) :link))
             ;; Attaching reads the welcome through the bridge.
             (should (equal "snt-pipeline" (niwa-remote-artifact-attach workspace link)))
-            (should (string-search "3f9a0c12b7 {\"id\":\"box\""
+            (should (string-search "b926fb70efe3 {\"id\":\"box\""
                                    (text (run "Read" '(:file_path "artifact://snt-pipeline")))))
             (should (string-search "d7b24fe8c3bd"
                                    (text (run "SharedEdit"
@@ -882,7 +936,7 @@ under its origin id."
             ;; A stopped bridge starts again on the next request.
             (let ((first niwa-remote-artifact--process))
               (niwa-remote-artifact-stop)
-              (should (string-search "3f9a0c12b7"
+              (should (string-search "b926fb70efe3"
                                      (text (run "Read" '(:file_path "artifact://snt-pipeline")))))
               (should (process-live-p niwa-remote-artifact--process))
               (should-not (eq first niwa-remote-artifact--process)))

@@ -428,8 +428,32 @@ file was read with, none to create it, and the origin refuses it as
 stale when the file changed since.  `write-files' makes several such
 `:changes' at once, all or none.  A key without a value is not sent.")
 
-(defun niwa-remote-artifact--translate (alias args)
+(defun niwa-remote-artifact--origin-changes (alias entry changes)
+  "Copy document CHANGES, naming only ALIAS's image sources by ENTRY's id.
+The origin still checks the id and resolves the key against the live document."
+  (let ((changes (copy-tree changes t))
+        (prefix (concat "artifact://" alias "/images/"))
+        (origin (concat "artifact://" (plist-get entry :id) "/images/")))
+    (cl-labels ((visit (node)
+                  (when (listp node)
+                    ;; A set may omit the node type, but replaces attrs whole.
+                    (when-let* ((attrs (plist-get node :attrs)) ((listp attrs)))
+                      (dolist (slot (list attrs (plist-get attrs :imageEdit)))
+                        (when-let* (((listp slot)) (src (plist-get slot :src))
+                                    ((stringp src)) ((string-prefix-p "artifact://" src)))
+                          (unless (string-prefix-p prefix src)
+                            (error "Use the image action for an image from another document"))
+                          (setf (plist-get slot :src) (concat origin (substring src (length prefix)))))))
+                    (when-let* ((content (plist-get node :content)) ((vectorp content)))
+                      (mapc #'visit content)))))
+      (mapc (lambda (change)
+              (visit (plist-get change :after))
+              (visit (plist-get change :set))) changes))
+    changes))
+
+(defun niwa-remote-artifact--translate (alias entry args)
   "Return how local editing ARGS for the remote artifact ALIAS are served.
+ENTRY identifies the actual origin artifact.
 The result is (:body BODY :shape SHAPE): BODY is the origin request and
 SHAPE (`text', `search', `image', `library', `library-search', `edit' or
 `file') how its reply maps back.  Signal what a remote artifact cannot
@@ -439,7 +463,14 @@ do."
       ("view"
        (let ((text-shape (if (plist-get args :search) 'search 'text)))
          (pcase (plist-get args :part)
-           ("overview" (list :body (list :action "read") :shape text-shape))
+           ((and part (or "overview" "elements" "element" "images"))
+            (list :body (append '(:action "read")
+                                (cond ((and (eq text-shape 'search) (member part '("overview" "elements")))
+                                       (list :part "elements" :search part))
+                                      ((equal part "element")
+                                       (list :part part :element (plist-get args :element)))
+                                      ((not (equal part "overview")) (list :part part))))
+                  :shape text-shape))
            ("history" (list :body (list :action "read" :history t) :shape text-shape))
            ("png" (list :body (list :action "view") :shape 'image))
            ("image" (list :body (list :action "view" :image (plist-get args :image))
@@ -467,7 +498,11 @@ do."
            (let ((body (list :action action)))
              (dolist (key keys)
                (when (plist-member args key)
-                 (setq body (plist-put body key (plist-get args key)))))
+                 (let ((value (plist-get args key)))
+                   (setq body (plist-put body key
+                                         (if (and (eq key :changes) (equal (plist-get entry :kind) "document"))
+                                             (niwa-remote-artifact--origin-changes alias entry value)
+                                           value))))))
              (list :body body :shape 'edit))
          (error "A remote artifact does not support %s"
                 (if (stringp action) action "that")))))))
@@ -507,6 +542,64 @@ joining a split string's chunks so one match can span them."
     (list :address address :text (apply #'concat (nreverse searched))
           :lines (vconcat lines) :spans (vconcat (nreverse spans)))))
 
+(defun niwa-remote-artifact--project (alias entry part text)
+  "Name ENTRY's generated links in PART's TEXT by ALIAS, never authored prose."
+  (let ((from (concat "artifact://" (plist-get entry :id) "/"))
+        (to (concat "artifact://" alias "/"))
+        (case-fold-search nil))
+    (pcase part
+      ((or "elements" "images") (string-replace from to text))
+      ("history" text)
+      (_
+       (when (and (equal part "overview") (string-match "^Lines are HASH [^\n]+" text))
+         (setq text (replace-match (string-replace from to (match-string 0 text)) t t text)))
+       ;; Generated JSON keys are unescaped; quotes in authored strings are escaped.
+       (when (equal (plist-get entry :kind) "document")
+         (setq text (replace-regexp-in-string
+                     (concat "\"src\": ?\"\\(" (regexp-quote from) "\\)images/img-[0-9a-f]\\{12\\}\"")
+                     to text t t 1)))
+       (replace-regexp-in-string
+        (concat "\"\\(?:abbreviated\":\"\\|points\":\"[0-9]+ points; \\)Read \\("
+                (regexp-quote from) "\\)elements/") to text t t 1)))))
+
+(defun niwa-remote-artifact--view-result (alias entry args result)
+  "Map RESULT of a remote view to ALIAS, including Grep's Read ranges.
+ENTRY identifies the origin; ARGS select the exact view at this attachment."
+  (let* ((part (plist-get args :part))
+         (base (concat "artifact://" alias))
+         (elements (concat base "/elements/"))
+         (text (plist-get result :text))
+         (records (plist-get result :records))
+         (record-p (lambda (value) (and (stringp value) (string-match-p "\\`hash [0-9a-f]\\{12\\}\n" value)))))
+    (unless (and (stringp text)
+                 (cond
+                  ((equal part "element") (funcall record-p text))
+                  ((and (plist-get args :search) (member part '("overview" "elements")))
+                   (and (vectorp records)
+                        (cl-every (lambda (record)
+                                    (and (niwa-artifact-store-id-p (plist-get record :element))
+                                         (funcall record-p (plist-get record :text)))) records)))
+                  ((member part '("elements" "images"))
+                   (and (vectorp (plist-get result :keys))
+                        (cl-every #'niwa-artifact-store-id-p (plist-get result :keys))))
+                  (t t)))
+      (error "The origin did not return the requested %s view" part))
+    (setq text (niwa-remote-artifact--project alias entry part text))
+    (if (not (plist-get args :search))
+        (list :text text :keys (plist-get result :keys))
+      (let ((path (pcase part
+                    ("history" (concat base "/history"))
+                    ("element" (concat elements (plist-get args :element)))
+                    ("elements" elements)
+                    (_ base))))
+        (list :documents
+              (vconcat (list (niwa-remote-artifact--search-document path text))
+                       (cl-loop for record across (or records [])
+                                collect (niwa-remote-artifact--search-document
+                                         (concat elements (plist-get record :element))
+                                         (niwa-remote-artifact--project
+                                          alias entry "element" (plist-get record :text))))))))))
+
 (defun niwa-remote-artifact--edit-text (alias entry text)
   "Return the origin's edit result TEXT naming the artifact by ALIAS.
 ENTRY is its attached link.  The origin names its own id and address;
@@ -517,6 +610,10 @@ the model knows the artifact by its alias here."
       (setf (alist-get 'id model) alias))
     (when (alist-get 'address model)
       (setf (alist-get 'address model) (concat "artifact://" alias)))
+    (when-let* ((changed (alist-get 'changed model)))
+      (setf (alist-get 'changed model)
+            (vconcat (mapcar (lambda (line) (niwa-remote-artifact--project alias entry "line" line))
+                             changed))))
     (decode-coding-string (json-serialize model :null-object :null :false-object :false)
                           'utf-8-unix)))
 
@@ -538,15 +635,25 @@ artifact://ID/library/, which here are ALIAS's."
     (cond
      ((plist-get reply :error)
       (cond
-       ((not (equal (plist-get reply :code) "stale")) (list :error (plist-get reply :error)))
+       ((not (equal (plist-get reply :code) "stale"))
+        (let ((message (plist-get reply :error)))
+          (list :error (if (member (plist-get args :part) '("element" "png"))
+                           (string-replace (concat "; Read artifact://" (plist-get entry :id))
+                                           (concat "; Read artifact://" alias) message)
+                         message))))
        ;; A file's refusal carries its current hash, and content when small.
        ((eq shape 'file)
         (append (list :error (plist-get reply :error) :code "stale")
                 (cl-loop for key in '(:file :hash :bytes :text :data)
                          when (plist-member reply key)
                          append (list key (plist-get reply key)))))
-       (t (list :error (plist-get reply :error) :code "stale"
-                :targets (plist-get reply :targets) :revision (plist-get reply :revision)))))
+       (t (let ((targets (copy-tree (plist-get reply :targets) t)))
+            (mapc (lambda (target)
+                    (when-let* (((listp target)) (line (plist-get target :line)))
+                      (setf (plist-get target :line) (niwa-remote-artifact--project alias entry "line" line))))
+                  targets)
+            (list :error (plist-get reply :error) :code "stale"
+                  :targets targets :revision (plist-get reply :revision))))))
      ((eq shape 'file) (list :result result))
      ((and (eq shape 'library) (plist-get result :text))
       (list :result (list :text (funcall library-text))))
@@ -558,14 +665,8 @@ artifact://ID/library/, which here are ALIAS's."
                                (concat library "/" (niwa-resource-encode-component name))
                              (concat library "/"))
                            (funcall library-text))))))
-     ((eq shape 'text) (list :result (list :text (plist-get result :text))))
-     ((eq shape 'search)
-      (list :result
-            (list :documents
-                  (vector (niwa-remote-artifact--search-document
-                           (concat "artifact://" alias
-                                   (if (equal (plist-get args :part) "history") "/history" ""))
-                           (or (plist-get result :text) ""))))))
+     ((memq shape '(text search))
+      (list :result (niwa-remote-artifact--view-result alias entry args result)))
      ((memq shape '(image library))
       (list :result (list :png (plist-get result :png)
                           :mime (or (plist-get result :mime) "image/png"))))
@@ -594,7 +695,7 @@ reply is discarded, though an edit already sent may land at the origin."
          (refuse (lambda (message) (run-at-time 0 nil deliver (list :error message)))))
     (niwa-remote-artifact--remember workspace)
     (condition-case err
-        (let ((plan (niwa-remote-artifact--translate alias args)))
+        (let ((plan (niwa-remote-artifact--translate alias entry args)))
           (cond
            ((null entry) (funcall refuse "This item no longer exists"))
            ((and authorize (not (funcall authorize))) (funcall refuse "Editing authority ended"))

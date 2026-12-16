@@ -469,8 +469,10 @@ whiteboard finds `SharedCreate`. The prompt's resource roster lists
 | --- | --- |
 | `artifact://` | workspace artifacts with kind, title, sharing and attachment status |
 | `artifact://ID` | a header with kind, title, revision and the related addresses, then one line per element in drawing order or per top-level block in document order |
+| `artifact://ID/elements/` | current hash, exact address and type of each element or block in the same order |
 | `artifact://ID/elements/ELEMENT` | one element or block in full, structurally formatted with lossless long-string chunks |
 | `artifact://ID/view.png` | the board rendered, long edge at most 2048 px |
+| `artifact://ID/images/` | one address per distinct embedded image key, excluding files retained only for undo |
 | `artifact://ID/images/KEY` | an embedded image: a board file by its `fileId`, a document image by the key its `src` shows |
 | `artifact://ID/versions/` | local version numbers, time, size and visible originating session |
 | `artifact://ID/versions/N` | saved revision, decoded content and discussions; image keys identify saved content, not links to current assets |
@@ -512,7 +514,10 @@ Read output. An item's overview, or bare `artifact://`, also searches the existi
 full-element resources behind abbreviated entries. Matching joins string-chunk
 display boundaries internally, then maps each hit and its context back to the
 actual Read lines, including all lines touched by a cross-chunk match. Images go through Read's ordinary media
-delivery, so models without image support get its explicit refusal. Glob matches workspace IDs and HTML file names.
+delivery, so models without image support get its explicit refusal. Glob matches
+workspace IDs, HTML file names, element or block IDs under `elements/` and
+image keys under `images/`. Grep on `elements/` searches the listing and the
+full records from one snapshot. Neither the image index nor its entries support Grep.
 ApplyPatch does not edit structured content. Views are computed by the workspace's
 editing host from committed state, without a browser.
 
@@ -532,8 +537,10 @@ background, or reverts a contribution from `artifact://ID/history`. A patch chan
 - Document blocks may give an `afterId` insertion anchor, which may name a
   block inserted earlier in the same patch; insertions sharing an anchor keep
   patch order, each followed by those anchored to it. Their image `src`
-  values may keep the `artifact://ID/images/KEY` form, which the host restores
-  to the image data.
+  values may keep the `artifact://ID/images/KEY` form for that document.
+  The origin checks the document ID and resolves the key against current
+  content. To copy an image from another item, use the `image` action with
+  its readable address as `source`; no intermediate file is needed.
 
 The host compares every given hash, or its absence, with the current target.
 Any mismatch rejects the whole patch and returns each stale target's current

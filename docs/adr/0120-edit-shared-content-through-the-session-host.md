@@ -424,6 +424,15 @@ addresses of their own. SharedEdit names each target by the hash it read and
 can merge fields with `set` and `unset`. Its result reports the revision and
 the stored lines of what changed, not the item.
 
+`elements/` lists ordered hashes and full record addresses. `images/` lists
+current embedded keys separately so image reuse need not export a file or
+expose files retained for undo. Glob selects IDs or keys. Grep on the
+element index reads the records in one bounded snapshot, not one request
+per element: separate requests could mix revisions. A viewing attachment
+projects generated links, including image sources, onto its alias; the
+origin ID may name an unrelated local item. The origin still validates
+the owning document and image key. Neither index grants file patch rights.
+
 The resource family reuses Read's paging, output bound and continuation
 guidance, Grep's search, and ordinary media delivery. The owning view formats
 nested structures across physical lines and marks long strings as ordered

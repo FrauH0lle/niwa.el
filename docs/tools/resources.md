@@ -122,7 +122,11 @@ the base prompt's tool-orchestration section.
 - `artifact://` - workspace HTML, whiteboards and documents, including remote
   aliases. Glob matches IDs. Read `artifact://ID` for a summary or hashed lines,
   `artifact://ID/files` for HTML files and `artifact://ID/library/` for a
-  board's libraries. Grep searches text. Only authored files accept ApplyPatch.
+  board's libraries. Read `artifact://ID/elements/` for ordered hashes and
+  full record links. Grep searches text, including abbreviated records.
+  Reuse a link from `artifact://ID/images/` as a `SharedEdit` image source.
+  Glob matches element IDs and image keys in their respective indexes.
+  Only authored files accept ApplyPatch.
 - `mcp://` - configured servers and known availability. Follow one server
   link for its advertised resources. Glob matches names and Grep searches
   catalog rows without fetching bodies. Read an exact resource for text;
