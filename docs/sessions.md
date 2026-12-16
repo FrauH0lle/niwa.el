@@ -313,7 +313,7 @@ Transport and publication scheduling defer metadata work until it can run safely
 It updates the persisted name and buffer/view presentation, without moving files.
 Save As creates a new identity with the explicitly supplied display name.
 
-The closed sidecar schema is `v0.10.0`, including recovery issues, retained input
+The closed sidecar schema is `v0.11.0`, including recovery issues, retained input
 and pause state, naming input, closed chats (`:chapters`),
 the ids of attached [store artifacts](view.md#artifact-store) (`:attached-artifacts`),
 for an artifact's own conversation, that artifact's id (`:dedicated-artifact`),
@@ -1113,7 +1113,7 @@ confirmation; declining aborts resume, while accepting binds the conversation
 to the opened workspace and discards copied additional roots. The next save
 records the opened workspace's identity. Resume rejects superseded sidecar shapes.
 
-The package release is `0.10.0` and the persisted session format is `v0.10.0`:
+The package release is `0.11.0` and the persisted session format is `v0.11.0`:
 the format is named after the package release that last changed it. The top-level `:authority-mode` and
 execution-target incarnation are
 required by that session format:
@@ -2796,7 +2796,10 @@ unreadable-store warning is shown only once while the failure lasts.
 The standalone [migration script](https://github.com/FrauH0lle/niwa.el/blob/master/scripts/migrate-sessions.el)
 accepts a session directory, a project root, or its `.niwa/sessions`
 directory, and with `--user` the user-level state. The session chain is
-`v0.6.0` → `v0.7.0` → `v0.8.0` → `v0.9.0` → `v0.10.0`.
+`v0.6.0` → `v0.7.0` → `v0.8.0` → `v0.9.0` → `v0.10.0` → `v0.11.0`.
+
+The `v0.11.0` step advances the sidecar version. Its tool identity table is
+empty: frozen permissions and historical calls keep their original names.
 
 The `v0.10.0` step uses a unique settled fork point as the exchange ID only
 when the published index and verified transcript agree on the prompt and
@@ -2866,8 +2869,8 @@ transfer records, publication `manifest`s, the per-session logs and
 records. Published `.data` files keep their names; only the published
 sidecar's bytes change, and its checksum is recomputed. The migrator rejects
 versions outside the chain and does not import per-session artifacts. Before
-opening an older project with 0.10.0, stop Niwa on all clients, back up the
-project state and run the project command locally, even for 0.9.0 projects.
+opening an older project with 0.11.0, stop Niwa on all clients, back up the
+project state and run the project command locally, even for 0.10.0 projects.
 Upgrades from before 0.7.0 also need the user command.
 
 ```bash

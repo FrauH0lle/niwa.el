@@ -192,11 +192,16 @@ Return POLICY itself when no conversion is needed."
       (nconc meta (list :unverified-output-path path))))
   (plist-put data :output-bindings nil))
 
+(defconst niwa-migrate-session--v0.10.0-tool-identities nil
+  "Exact ((OLD-CATEGORY OLD-NAME) . (NEW-CATEGORY NEW-NAME)) mappings.
+Only structured grants migrate, never historical calls or free text.")
+
 (defconst niwa-migrate-session--steps
   '(("v0.6.0" "v0.7.0" identity niwa-migrate-session--v0.6.0-layout)
     ("v0.7.0" "v0.8.0" niwa-migrate-session--v0.7.0-sidecar)
     ("v0.8.0" "v0.9.0" niwa-migrate-session--v0.8.0-sidecar)
-    ("v0.9.0" "v0.10.0" niwa-migrate-session--v0.9.0-sidecar nil niwa-migrate-session--v0.9.0-backfill))
+    ("v0.9.0" "v0.10.0" niwa-migrate-session--v0.9.0-sidecar nil niwa-migrate-session--v0.9.0-backfill)
+    ("v0.10.0" "v0.11.0" identity))
   "Ordered (SOURCE TARGET FUNCTION [LAYOUT BACKFILL]) format steps.
 Each FUNCTION takes one sidecar plist.  An optional LAYOUT converts a
 session's file names: called with a directory it returns the planned renames,

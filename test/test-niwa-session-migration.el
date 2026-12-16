@@ -836,6 +836,26 @@ Each role supplies a name, tool specs and native provider paths."
     (niwa-migrate-session--write file manifest)
     (plist-get data :agent-registry)))
 
+(niwa-deftest niwa-migrate-session-tool-identities (:quiet t)
+  (niwa-migration-test--with-source "v0.10.0"
+    (let ((expected
+           (niwa-migration-test--write-roles
+            source head old session
+            '(("observer" (read (:tool ("niwa" "Read") :description "Read or Eval")
+                           (:discoverable (:tool ("niwa-web" "WebFetch")))
+                           (:inspect tasks) (:tool ("extra" "Read")))
+               (("niwa" "Read") ("extra" "Read")))
+              ("default" nil (("niwa" "Eval") ("niwa" "Outbox")))
+              ("restricted" nil nil)))))
+      (should (eq 'migrated (plist-get (cdar (niwa-migrate-sessions source)) :status)))
+      (let* ((saved (niwa-session-persistence-load-sidecar
+                     (plist-get (niwa-session-publication-read source head) :sidecar)))
+             (snapshot (niwa-migrate-session--snapshot source)))
+        (should (equal "v0.11.0" (plist-get saved :version)))
+        (should (equal expected (plist-get saved :agent-registry)))
+        (should (eq 'current (plist-get (cdar (niwa-migrate-sessions source)) :status)))
+        (should (equal snapshot (niwa-migrate-session--snapshot source)))))))
+
 (niwa-deftest niwa-migrate-session-inspections (:quiet t)
   ,test
   (test)
@@ -908,7 +928,7 @@ Each role supplies a name, tool specs and native provider paths."
                (config (plist-get (car registry) :configuration))
                (specs (plist-get (plist-get config :agent) :tools))
                (native (assq 'gptel-tools (plist-get config :request-locals))))
-          (should (equal "v0.10.0" (plist-get saved :version)))
+          (should (equal "v0.11.0" (plist-get saved :version)))
           (should (= 1 (length registry)))
           (if (equal manifest prior)
               (progn
@@ -1016,7 +1036,7 @@ Each role supplies a name, tool specs and native provider paths."
                                    (file-name-concat backup published))))
             (let ((saved (niwa-migrate-session--read
                           (plist-get (niwa-session-publication-read source head) :sidecar))))
-              (should (equal "v0.10.0" (plist-get saved :version)))
+              (should (equal "v0.11.0" (plist-get saved :version)))
               (should (plist-member saved :latest-late-delivery))
               (should (equal receipt (plist-get saved :latest-late-delivery)))
               (should-not (plist-get saved :messages)))))))))

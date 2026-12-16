@@ -142,5 +142,72 @@ schemas and individual tool replies in order."
                         (if acp (seq-remove (lambda (row) (plist-member row :compactContext)) results)
                           results))))))))
 
+(defun niwa-roster-test--probe (name args route)
+  "Discover NAME and call it with ARGS via ROUTE in the current chat.
+ROUTE is `native' or `eval'.  Return the native wire schema (nil for a
+deferred tool), individual reply and rendered view buffer."
+  (pcase-let* ((address (concat "tools://" (url-hexify-string name)))
+               (short (car (last (split-string name "/"))))
+               (native (eq route 'native))
+               (call (if native (cons short args)
+                       (list "Eval" :expression (prin1-to-string `(niwa-call-tool ,name ,@args)))))
+               (`(,_ ,_ ,_ ,_ (,listing ,contract))
+                (niwa-roster-test--turn
+                 "Check the offered operation."
+                 `(("Read" :file_path "tools://") ("Read" :file_path ,address))))
+               (`(,names ,_ ,_ ,schemas (,reply))
+                (niwa-roster-test--turn "Run the operation." (list call)))
+               (schema (seq-find (lambda (item) (equal short (plist-get item :name))) schemas)))
+    (should (= (if native 1 0) (cl-count short names :test #'equal)))
+    (should (string-search (format "%s %s [%s;" address name (if native "Native" "live Eval")) listing))
+    (should (string-search (if native (format "Native: call %s directly." short)
+                             (format "(niwa-call-tool %S" name)) contract))
+    (list (if (plist-member schema :parameters)
+              (json-parse-string (gptel--json-encode schema) :object-type 'plist)
+            schema)
+          reply (niwa-view--ensure (current-buffer)))))
+
+(defun niwa-roster-test--offer (call &optional origin)
+  "Sample ORIGIN's offer during CALL, using Bash for a turn without Read.
+Return native and deferred names, native and bridge inspections, and
+the promoted subset of the native offer."
+  (let* (observed inspections bridge promotions native deferred
+         (niwa-pipeline-tool-event-hook
+          (cons (lambda (event)
+                  (unless observed
+                    (with-current-buffer (plist-get event :data-buffer)
+                      (let* ((owner (or niwa--agent-invocation niwa--session))
+                             (engine (or niwa--agent-invocation (niwa-engine-owner niwa--current-request)))
+                             (info (niwa-engine-info engine)))
+                        (dolist (family '(tools tasks skills quotas info inbox goal executions agents))
+                          (pcase (niwa-tools-inspection-allowed-p owner engine family)
+                            ('native (push family inspections))
+                            ('eval (push family bridge))))
+                        (setq promotions (mapcar #'cdr (plist-get info :niwa-promoted-tools))
+                              observed t)))))
+                niwa-pipeline-tool-event-hook))
+         (turn (niwa-roster-test--turn
+                "Check available operations."
+                (pcase call
+                  ('Read '(("Read" :file_path "tools://")))
+                  ('Eval '(("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")")))
+                  ('Bash '(("Bash" :command "true" :description "Check shell")))) nil origin))
+         (wire (car turn)) (reply (car (nth 4 turn))) (start 0) (case-fold-search nil))
+    (should observed)
+    (if (eq call 'Bash) (setq native wire)
+      ;; The Eval receipt can repeat the child's entire result.
+      (setq reply (substring reply 0 (string-search niwa-tool-render-data-open reply)))
+      (while (string-match "tools://[^ ]+ \\([^ ]+\\) \\[\\(Native\\|live Eval\\);" reply start)
+        (if (equal (match-string 2 reply) "Native")
+            (push (match-string 1 reply) native)
+          (push (match-string 1 reply) deferred))
+        (setq start (match-end 0)))
+      (ert-info (reply)
+        (should (equal (sort wire #'string<)
+                       (sort (mapcar (lambda (name) (car (last (split-string name "/")))) native) #'string<)))))
+    (setq native (sort native #'string<))
+    (list native (sort deferred #'string<) inspections bridge
+          (seq-intersection native promotions))))
+
 (provide 'niwa-roster-test-support)
 ;;; niwa-roster-test-support.el ends here

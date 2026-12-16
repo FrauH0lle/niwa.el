@@ -644,7 +644,7 @@
       (delete-directory root t))))
 
 (niwa-deftest niwa-history-session-private-inbox-outbox
-  (:doc "Saved history and recorded turn reads keep Inbox and Outbox calls with their owner")
+  (:doc "Saved history and recorded turn reads keep v0.10.0 Inbox and Outbox evidence with its owner")
   (let* ((root (make-temp-file "niwa-history-outbox-" t))
          (workspace (test-niwa-session-persistence--make-workspace root))
          (source (test-niwa-history-search--source workspace "source" ""))
@@ -659,6 +659,7 @@
             (goto-char (point-max))
             (push (concat base (niwa-request-exchange-id (niwa-request-begin session))) links)
             (insert "Discuss StageReply and workspace://outbox/example.\n\n")
+            ;; Keep the recorded direct and child names literal, unlike the live lookup calls below.
             (test-niwa-history-session--tool
              "Read" '(:file_path "workspace://inbox/forge/events/note%3A1") "Stored event")
             (test-niwa-history-session--tool "Read" '(:file_path "workspace://outbox/send%3A1") "Unsent draft")

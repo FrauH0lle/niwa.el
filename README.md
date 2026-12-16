@@ -1528,9 +1528,9 @@ Persisted Lisp data uses the `.eld` extension; `.el` is reserved for code such a
 Version 0.10.0 records verified history and execution output references and
 converts saved inspection permissions. Update custom role, preset and skill
 configuration separately using the [migration table](docs/sessions.md#explicit-session-migration).
-Before opening an existing project with 0.10.0, close Niwa on every client and run the
+Before opening an existing project with 0.11.0, close Niwa on every client and run the
 [migration script](docs/sessions.md#explicit-session-migration) for each project,
-even if it was already migrated to 0.9.0. When upgrading from before 0.7.0, also
+even if it was already migrated to 0.10.0. When upgrading from before 0.7.0, also
 run it with `--user` to rename user-level data files.
 
 **Upgrading an existing workspace.** Run the migration script at the project
