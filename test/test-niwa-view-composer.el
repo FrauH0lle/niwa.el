@@ -162,16 +162,122 @@ Pass VIEW explicitly to composer bounds used inside BODY."
         (set-window-start nil start t)
         (forward-line 3)
         ;; Point's anchor degrades to an earlier container start; the
-        ;; window start resolves exactly.
-        (cl-letf (((symbol-function 'niwa-view--position-render-anchor)
-                   (lambda (pos &rest _) (list 'test pos)))
+        ;; window start resolves exactly and no other row survives.
+        (cl-letf (((symbol-function 'niwa-view--position-render-anchors)
+                   (lambda (positions &rest _)
+                     (mapcar (lambda (pos) (list 'test pos)) positions)))
                   ((symbol-function 'niwa-view--render-anchor-position)
                    (lambda (anchor &optional strict)
-                     (if strict (cadr anchor) above))))
+                     (cond ((not strict) above)
+                           ((= (cadr anchor) start) start)))))
           (niwa-view--call-preserving-window-state #'ignore))
         (should (= start (window-start)))
         (should (= start (window-point)))
         (should (= start (point)))))))
+
+(defun niwa-view-composer-test--source-row (text source &optional type end)
+  "Return TEXT as a view row drawn from data SOURCE to END with view TYPE."
+  (propertize (concat text "\n")
+              'niwa-view-source (cons source (or end (1+ source)))
+              'niwa-view-type (or type 'tool-summary)))
+
+(niwa-deftest niwa-view--lost-start-keeps-surviving-rows
+  (:doc "A start whose row changed identity keeps the rows below it on screen")
+  (niwa-view-test--with-buffers
+    (save-window-excursion
+      (switch-to-buffer view-buf)
+      (delete-other-windows)
+      (let ((inhibit-read-only t) region-start region-end)
+        (goto-char (point-min))
+        (forward-line 1)
+        (dotimes (n 60)
+          (insert (niwa-view-composer-test--source-row
+                   (format "earlier %d" n) (+ 100 n))))
+        (setq region-start (point))
+        ;; The turn as first drawn: its header, a reminder and two calls.
+        (insert (niwa-view-composer-test--source-row "Assistant" 5000 'turn-header)
+                (niwa-view-composer-test--source-row "  reminder" 5100)
+                (niwa-view-composer-test--source-row "  Read a" 5200)
+                (niwa-view-composer-test--source-row "  Read b" 5300)
+                (niwa-view-composer-test--source-row "  Read c" 5400))
+        (setq region-end (point))
+        (dotimes (n 60)
+          (insert (niwa-view-composer-test--source-row
+                   (format "later %d" n) (+ 9000 n))))
+        (set-window-start nil region-start t)
+        (goto-char region-start)
+        (forward-line 3)
+        (let ((caret-text (buffer-substring (point) (line-end-position))))
+          ;; Regrouping moves the reminder into the turn above, so the
+          ;; header starts later in the data and changes identity.  The
+          ;; reminder's range now covers the header's old start.
+          (niwa-view--call-preserving-window-state
+           (lambda ()
+             (delete-region region-start region-end)
+             (goto-char region-start)
+             (insert (niwa-view-composer-test--source-row "  reminder" 5000 nil 5150)
+                     "\n\n"
+                     (niwa-view-composer-test--source-row "Assistant" 5150 'turn-header)
+                     (niwa-view-composer-test--source-row "  Read a" 5200)
+                     (niwa-view-composer-test--source-row "  Read b" 5300)
+                     (niwa-view-composer-test--source-row "  Read c" 5400)))
+           nil (cons region-start region-end))
+          ;; The surviving calls keep their screen rows, as does the caret.
+          (should (equal "  Read a"
+                         (save-excursion
+                           (goto-char (window-start))
+                           (forward-line 2)
+                           (buffer-substring (point) (line-end-position)))))
+          (should (equal caret-text
+                         (buffer-substring (line-beginning-position)
+                                           (line-end-position)))))))))
+
+(niwa-deftest niwa-view--folded-rows-keep-point-on-group
+  (:doc "Rows folded into a group row keep point and start on the group")
+  (pcase-dolist (`(,use-region ,start-on-row)
+                 '((nil nil) (t nil) (nil t)))
+    (niwa-view-test--with-buffers
+      (save-window-excursion
+        (switch-to-buffer view-buf)
+        (delete-other-windows)
+        (let ((inhibit-read-only t) region-start region-end)
+          (goto-char (point-min))
+          (forward-line 1)
+          (dotimes (n 60)
+            (insert (niwa-view-composer-test--source-row
+                     (format "earlier %d" n) (+ 100 n) 'response)))
+          (setq region-start (point))
+          (insert (niwa-view-composer-test--source-row "  Read a" 5200)
+                  (niwa-view-composer-test--source-row "  Read b" 5300)
+                  (niwa-view-composer-test--source-row "  Read c" 5400)
+                  (niwa-view-composer-test--source-row "  Read d" 5500))
+          (setq region-end (point))
+          (insert (niwa-view-composer-test--source-row "Done." 6000 'response))
+          (dotimes (n 60)
+            (insert (niwa-view-composer-test--source-row
+                     (format "later %d" n) (+ 9000 n) 'response)))
+          (set-window-start nil (save-excursion (goto-char region-start)
+                                                (forward-line (if start-on-row 1 -10))
+                                                (point))
+                            t)
+          (goto-char region-start)
+          (forward-line 1)
+          (set-window-point nil (point))
+          ;; Four calls fold into one group row covering their sources.
+          (niwa-view--call-preserving-window-state
+           (lambda ()
+             (delete-region region-start region-end)
+             (goto-char region-start)
+             (insert (niwa-view-composer-test--source-row
+                      "  ✓ 4 calls" 5200 nil 5501)))
+           nil (and use-region (cons region-start region-end)))
+          (should (equal "  ✓ 4 calls"
+                         (buffer-substring (line-beginning-position)
+                                           (line-end-position))))
+          ;; A start on a folded row moves to the group row's start rather
+          ;; than staying at its old offset inside that row.
+          (when start-on-row
+            (should (= (window-start) (line-beginning-position)))))))))
 
 (niwa-deftest niwa-view--history-reader-scrolled
   (:doc "A scrolled transcript window keeps its start as status grows")
@@ -2145,7 +2251,15 @@ Pass VIEW explicitly to composer bounds used inside BODY."
       (should (= (+ run-start 4)
                  (niwa-view--render-anchor-position '(source (40 nil nil) 0 4) t)))
       (should-not
-       (niwa-view--render-anchor-position '(source (40 nil nil) 0 99) t))))
+       (niwa-view--render-anchor-position '(source (40 nil nil) 0 99) t))
+      ;; Identity mode clamps the offset but refuses a containing run.
+      (should (= (+ run-start (1- (length "rendered run")))
+                 (niwa-view--render-anchor-position
+                  '(source (40 nil nil) 0 99) 'identity)))
+      (should (= run-start
+                 (niwa-view--render-anchor-position '(source (45 nil nil) 0 2))))
+      (should-not
+       (niwa-view--render-anchor-position '(source (45 nil nil) 0 2) 'identity))))
 
   :doc "the ordinal selects among runs sharing one source start"
   (with-temp-buffer

@@ -101,54 +101,153 @@ advances over text inserted at END.  Only a POS inside the region needs a
 semantic anchor, counted from START instead of `point-min'.  Make END an
 advancing marker so the anchor finds the region's new end.  Release the
 returned anchor with `niwa-view--release-render-anchor'."
-  (when (and (integer-or-marker-p pos)
-             (>= pos (point-min))
-             (< pos (point-max)))
-    (cond
-     ((and region (< pos (car region))) (list 'marker (copy-marker pos)))
-     ((and region (>= pos (cdr region))) (list 'marker (copy-marker pos t)))
-     (t
-      (or
-       (when-let* ((anchor (niwa-view-zone-position-anchor pos window)))
-         (list 'fragment anchor))
-       (when-let* ((key (get-text-property pos 'niwa-view-pending-key)))
-         (list 'pending key
-               (get-text-property pos 'niwa-view-pending-tool-use-id)
-               (- pos (save-excursion (goto-char pos) (line-beginning-position)))))
-       (when-let* ((identity (niwa-view--render-anchor-identity pos)))
-         (let ((nth 0)
-               (scan (if region (car region) (point-min)))
-               (limit (min (point-max) (1+ pos)))
-               anchor)
-           ;; Count only runs of this section.  A retained-tail render can
-           ;; give a neighboring separator the same source start; it must
-           ;; not shift a group header or its first child's ordinal.
-           (while (<= scan pos)
-             (let ((next (niwa-view--render-anchor-run-end scan limit)))
-               (if (< pos next)
-                   (setq anchor
-                         (append (list 'source identity nth (- pos scan))
-                                 (and region (list (car region) (cdr region)))))
-                 (when (equal identity (niwa-view--render-anchor-identity scan))
-                   (setq nth (1+ nth))))
-               (setq scan next)))
-           anchor)))))))
+  (when (integer-or-marker-p pos)
+    (car (niwa-view--position-render-anchors (list pos) window region))))
+
+(defun niwa-view--position-render-anchors (positions &optional window region)
+  "Return `niwa-view--position-render-anchor' anchors for POSITIONS.
+POSITIONS ascend; the result lists their anchors in the same order, nil
+for a position without one.  WINDOW applies to the first position only;
+WINDOW and REGION are otherwise as in `niwa-view--position-render-anchor'.
+Transcript anchors share one scan of the source runs, so a few nearby
+positions cost about as much as one."
+  (let* ((first (car positions))
+         (anchors
+          (mapcar
+           (lambda (pos)
+             (when (and (>= pos (point-min)) (< pos (point-max)))
+               (cond
+                ((and region (< pos (car region))) (list 'marker (copy-marker pos)))
+                ((and region (>= pos (cdr region))) (list 'marker (copy-marker pos t)))
+                (t
+                 (or
+                  (when-let* ((anchor (niwa-view-zone-position-anchor
+                                       pos (and (eq pos first) window))))
+                    (list 'fragment anchor))
+                  (when-let* ((key (get-text-property pos 'niwa-view-pending-key)))
+                    (list 'pending key
+                          (get-text-property pos 'niwa-view-pending-tool-use-id)
+                          (- pos (save-excursion (goto-char pos)
+                                                 (line-beginning-position)))))
+                  (when-let* ((identity (niwa-view--render-anchor-identity pos)))
+                    (list 'source identity pos)))))))
+           positions))
+         (todo (seq-filter (lambda (anchor) (eq (car-safe anchor) 'source))
+                           anchors)))
+    (when todo
+      (let ((counts (make-hash-table :test #'equal))
+            (scan (if region (car region) (point-min)))
+            (limit (min (point-max) (1+ (nth 2 (car (last todo)))))))
+        ;; Count only runs of each section.  A retained-tail render can
+        ;; give a neighboring separator the same source start; it must
+        ;; not shift a group header or its first child's ordinal.
+        (while (and todo (<= scan (nth 2 (car todo))))
+          (let ((next (niwa-view--render-anchor-run-end scan limit))
+                (identity (niwa-view--render-anchor-identity scan)))
+            (while (and todo (< (nth 2 (car todo)) next))
+              ;; Rewrite the placeholder (source IDENTITY POS) in place.
+              (let* ((anchor (pop todo))
+                     (pos (nth 2 anchor)))
+                (setcdr (cdr anchor)
+                        (append (list (gethash (cadr anchor) counts 0) (- pos scan))
+                                (and region (list (car region) (cdr region)))))))
+            (when identity
+              (puthash identity (1+ (gethash identity counts 0)) counts))
+            (setq scan next)))))
+    ;; An unreached placeholder has no anchor.
+    (mapcar (lambda (anchor)
+              (unless (and (eq (car-safe anchor) 'source) (null (nthcdr 3 anchor)))
+                anchor))
+            anchors)))
 
 (defun niwa-view--release-render-anchor (anchor)
   "Detach any marker ANCHOR holds, after its final resolution."
   (when (eq (car-safe anchor) 'marker)
     (set-marker (cadr anchor) nil)))
 
+(defconst niwa-view--line-anchor-count 4
+  "Lines below a position whose anchors can stand in for its own.")
+
+(defun niwa-view--position-line-render-anchors (pos window region)
+  "Return (ANCHOR . LINES) for POS and the line starts after its line.
+ANCHOR is POS's own anchor.  A redraw can change the identity of the row
+at POS, for example when a row above it moves into another turn, while
+the rows below it survive.  LINES is nil or (COLUMN . ENTRIES): COLUMN is
+POS's offset in its line and each entry is (LINES . ANCHOR) for the line
+LINES below it.  WINDOW and REGION are as in
+`niwa-view--position-render-anchor'.  For a POS inside REGION, only
+lines inside it count: a marker after the region resolves whatever the
+redraw did, so it cannot tell how many lines the region now holds."
+  (when (integer-or-marker-p pos)
+    (setq pos (if (markerp pos) (marker-position pos) pos))
+    (let ((limit (if (and region (<= (car region) pos) (< pos (cdr region)))
+                     (min (cdr region) (point-max))
+                   (point-max)))
+          starts column)
+      (when (< pos (point-max))
+        (save-excursion
+          (goto-char pos)
+          (setq column (- pos (line-beginning-position)))
+          (dotimes (_ niwa-view--line-anchor-count)
+            (when (and (zerop (forward-line 1)) (< (point) limit))
+              (push (point) starts)))))
+      (setq starts (nreverse starts))
+      (let* ((anchors (niwa-view--position-render-anchors
+                       (cons pos starts) window region))
+             (entries (seq-filter
+                       #'cdr (seq-map-indexed (lambda (anchor index)
+                                                (cons (1+ index) anchor))
+                                              (cdr anchors)))))
+        (cons (car anchors) (and entries (cons column entries)))))))
+
+(defun niwa-view--line-render-anchors-position (anchors &optional floor)
+  "Return the position line ANCHORS imply, or nil.
+ANCHORS is the LINES part of `niwa-view--position-line-render-anchors'.
+Each line anchor that resolves exactly implies the original line, the
+same number of lines above it.  Return the line most of them agree on,
+at the original column, so one row that moved cannot outvote the rest;
+nil when none resolves.  When the line lies before FLOOR, return FLOOR:
+rows above the survivors then folded into fewer lines, such as tool rows
+into their group's row, so the count overshoots."
+  (let ((column (car anchors)) (votes nil))
+    (dolist (entry (cdr anchors))
+      (when-let* ((pos (niwa-view--render-anchor-position (cdr entry) t)))
+        (let ((line (save-excursion
+                      (goto-char pos)
+                      (forward-line (- (car entry)))
+                      (point))))
+          (if-let* ((vote (assq line votes)))
+              (setcdr vote (1+ (cdr vote)))
+            (push (cons line 1) votes)))))
+    (when votes
+      (let ((best (car (sort (nreverse votes)
+                             (lambda (a b) (> (cdr a) (cdr b)))))))
+        (if (and floor (< (car best)
+                          (save-excursion (goto-char floor)
+                                          (line-beginning-position))))
+            floor
+          (save-excursion
+            (goto-char (car best))
+            (min (line-end-position) (+ (car best) column))))))))
+
+(defun niwa-view--release-line-render-anchors (anchors)
+  "Detach the markers held by line ANCHORS."
+  (dolist (entry (cdr anchors))
+    (niwa-view--release-render-anchor (cdr entry))))
+
 (defun niwa-view--render-anchor-position (anchor &optional strict)
   "Return the buffer position ANCHOR identifies after a redraw, or nil.
 ANCHOR comes from `niwa-view--position-render-anchor'.  The result
 is clamped into the re-rendered fragment or source run, so a position
 whose content shrank stays inside the same content instead of drifting
-into a neighbor.  With STRICT, return nil instead of clamping a lost offset."
+into a neighbor.  A source anchor whose run is gone resolves to the run
+that now contains its source, if any.  With STRICT `identity', still clamp
+but return nil instead of using that container.  With any other non-nil
+STRICT, also return nil instead of clamping a lost offset."
   (pcase anchor
     (`(marker ,marker) (marker-position marker))
     (`(fragment ,anchor)
-     (niwa-view-zone-anchor-position anchor strict))
+     (niwa-view-zone-anchor-position anchor (not (memq strict '(nil identity)))))
     (`(pending ,key ,id ,offset)
      (let ((pos (text-property-any (point-min) (point-max)
                                    'niwa-view-pending-key key)))
@@ -172,7 +271,7 @@ into a neighbor.  With STRICT, return nil instead of clamping a lost offset."
          (save-excursion
            (goto-char pos)
            (let ((position (+ (line-beginning-position) offset)))
-             (when (or (not strict) (<= position (line-end-position)))
+             (when (or (memq strict '(nil identity)) (<= position (line-end-position)))
                (min (line-end-position) position)))))))
     (`(source ,identity ,nth ,offset . ,region)
      ;; A region anchor counts runs from the replaced region's start and
@@ -188,7 +287,7 @@ into a neighbor.  With STRICT, return nil instead of clamping a lost offset."
             ((equal identity current)
              (if (= count nth)
                  (setq done t
-                       found (and (or (not strict) (< (+ pos offset) next))
+                       found (and (or (memq strict '(nil identity)) (< (+ pos offset) next))
                                   (min (max pos (1- next)) (+ pos offset))))
                (setq count (1+ count))))
             ;; A completed response can absorb its formerly separate live
@@ -201,7 +300,7 @@ into a neighbor.  With STRICT, return nil instead of clamping a lost offset."
                      (cdr (get-text-property pos 'niwa-view-source))))
              (let ((position (+ pos (- (car identity) (car current)) offset)))
                (setq done t
-                     found (and (or (not strict) (< position next))
+                     found (and (or (memq strict '(nil identity)) (< position next))
                                 (min (1- next) position))))))
            (setq pos next)))
        (or found
@@ -507,9 +606,13 @@ POSITIONS-PRESERVED, REGION and FOLLOW-OUTPUT are as in
          (mark-anchor (and old-mark (niwa-view--position-render-anchor old-mark nil region)))
          (active mark-active) (deactivate deactivate-mark)
          (saved (mapcar (lambda (window)
-                          (let ((wp (window-point window)) (ws (window-start window)))
-                            (list window wp ws (niwa-view--position-render-anchor wp nil region)
-                                  (niwa-view--position-render-anchor ws window region))))
+                          (let* ((wp (window-point window)) (ws (window-start window))
+                                 (wp-all (niwa-view--position-line-render-anchors
+                                          wp nil region))
+                                 (ws-all (niwa-view--position-line-render-anchors
+                                          ws window region)))
+                            (list window wp ws (car wp-all) (car ws-all)
+                                  (cdr wp-all) (cdr ws-all))))
                         (car snapshot))))
     (lambda ()
       ;; Restoration can fail too; detach this call's markers anyway.
@@ -522,12 +625,35 @@ POSITIONS-PRESERVED, REGION and FOLLOW-OUTPUT are as in
                                                 old-point))))
               (let (resolved)
                 (dolist (entry saved)
-                  (pcase-let ((`(,window ,wp ,ws ,wp-anchor ,ws-anchor) entry))
+                  (pcase-let ((`(,window ,wp ,ws ,wp-anchor ,ws-anchor ,wp-lines ,ws-lines)
+                               entry))
                     (when (and (window-live-p window) (eq (window-buffer window) buffer))
                       (if positions-preserved
                           (push (list window nil :lost-p nil) resolved)
-                        (let ((point (niwa-view--render-anchor-position wp-anchor))
-                              (start (niwa-view--render-anchor-position ws-anchor t)))
+                        ;; A row whose identity the redraw changed loses its
+                        ;; anchor; the rows below it place it unless they put
+                        ;; it above the run that now holds its content, which
+                        ;; then takes it.
+                        (let ((point
+                               (or (niwa-view--render-anchor-position wp-anchor 'identity)
+                                   (let ((container (niwa-view--render-anchor-position
+                                                     wp-anchor)))
+                                     (or (and wp-lines
+                                              (niwa-view--line-render-anchors-position
+                                               wp-lines container))
+                                         container))))
+                              (start
+                               (or (niwa-view--render-anchor-position ws-anchor t)
+                                   (let* ((floor (niwa-view--render-anchor-position
+                                                  ws-anchor))
+                                          (vote (and ws-lines
+                                                     (niwa-view--line-render-anchors-position
+                                                      ws-lines floor))))
+                                     ;; A window starts at a line start.
+                                     (if (and vote (eql vote floor))
+                                         (save-excursion (goto-char floor)
+                                                         (line-beginning-position))
+                                       vote)))))
                           (set-window-point window (if (= wp old-end) (point-max)
                                                      (min (point-max) (or point wp))))
                           (when (eq window selected) (goto-char (window-point window)))
@@ -555,7 +681,9 @@ POSITIONS-PRESERVED, REGION and FOLLOW-OUTPUT are as in
           (niwa-view--release-render-anchor mark-anchor)
           (dolist (entry saved)
             (niwa-view--release-render-anchor (nth 3 entry))
-            (niwa-view--release-render-anchor (nth 4 entry)))
+            (niwa-view--release-render-anchor (nth 4 entry))
+            (niwa-view--release-line-render-anchors (nth 5 entry))
+            (niwa-view--release-line-render-anchors (nth 6 entry)))
           (set-marker (car region) nil)
           (set-marker (cdr region) nil))))))
 

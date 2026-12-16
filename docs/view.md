@@ -2240,7 +2240,18 @@ tokens are excluded so growth and settlement do not change reader identity. A
 raw position saved across a delete-and-re-render lands in different content
 whenever lengths shift. A transcript anchor whose section no longer exists, such
 as a tool row folded into its group's row, resolves to the start of the
-narrowest rendered run whose source contains it. Other anchors that cannot be
+narrowest rendered run whose source contains it. Before that fallback, point and
+each window start also try the starts of the next four lines below them, saved
+as separate anchors. When the row itself changed identity, for example because
+a turn-end regroup moved a reminder above a reply header, the lines that still
+resolve vote on where the original line now is. The position goes that many
+lines above them, keeping its column. A vote above the run that now holds the
+content is discarded: when tool rows fold into their group's row, the lines in
+between are gone and the count overshoots, so point goes to that run instead
+and a window start to the start of its line. Without a vote, a window start
+never takes the container fallback. Inside a replaced region, only lines in
+the region vote. The position and its line
+anchors share one scan of the source runs. Other anchors that cannot be
 resolved fall back to the clamped raw position, but a position that was in the
 transcript never resolves into the editable composer: it goes to the last
 transcript character instead, so the next keystroke cannot edit the draft.

@@ -164,6 +164,20 @@ finished expansion keeps its displayed height, not just its logical line count.
   the surviving window start, and redisplay scrolled to show point. Point
   now moves to the restored start instead. The anchor's loss itself is not
   yet explained; the guard holds the viewport whatever its cause.
+- **Lost rows follow the rows below them (2026-12-16).** Two live logs caught
+  a turn-end refresh shifting the reader one line. Regrouping moved a system
+  reminder row above the reply header, so the header's source start changed
+  and the window start's anchor no longer resolved. The start kept its raw
+  position, and point fell back to its container and was pulled to the start.
+  The rows a few lines further down kept their identity. Point and window
+  start now also save anchors for the next four line starts. When their own
+  anchor is lost, the surviving lines place them the same number of lines
+  above. Review found that folding tool rows into a group row made that
+  count overshoot above the group, so a vote above the run now containing
+  the content is discarded. Computing the line anchors separately doubled
+  capture cost for writers without a region (21 → 38 ms on a 6000-row
+  synthetic view); one shared scan brings it back to 22 ms. The point guard
+  still applies if nothing below survives either.
 - **Absent zones skip viewport work (2026-11-07).** A matched graphical probe
   found two anchor transactions per stream update: one for the live turn
   and another for an empty status zone. Skipping the absent zone removed
