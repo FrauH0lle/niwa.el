@@ -82,9 +82,12 @@ record holding the request's :id and :connection.")
   "Return WORKSPACE's publication state file."
   (file-name-concat (niwa-workspace-state-dir workspace) "state" "publications.eld"))
 
-(defun niwa-publication-list (workspace)
-  "Return WORKSPACE's publications, newest first."
-  (plist-get (niwa--read-data-file (niwa-publication--file workspace)) :items))
+(defun niwa-publication-list (workspace &optional strict)
+  "Return WORKSPACE's publications, newest first.
+With STRICT, signal if an existing store cannot be read."
+  (let ((file (niwa-publication--file workspace)))
+    (if strict (niwa-workspace-outbox-snapshot file :items)
+      (plist-get (niwa--read-data-file file) :items))))
 
 (defun niwa-publication-find (workspace id)
   "Return publication ID in WORKSPACE, or nil."

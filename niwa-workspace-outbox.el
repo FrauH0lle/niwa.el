@@ -60,6 +60,8 @@
 (declare-function niwa-coordination-workspace-chat-id "niwa-coordination" (workspace))
 (declare-function niwa-coordination--session-buffer "niwa-coordination" (workspace id))
 (declare-function niwa-coordination-mail-seen-p "niwa-coordination" (buffer mail-id))
+(declare-function niwa-coordination-snapshot-file "niwa-coordination" (file &optional missing))
+(autoload 'niwa-coordination-snapshot-file "niwa-coordination")
 (declare-function niwa-collaboration-notify-history-changed
                   "niwa-collaboration" (data-buffer))
 (declare-function niwa-agent-control-mail-committed-p "niwa-agent-control" (session id))
@@ -145,9 +147,20 @@ either must never silently truncate a send record on disk."
   (cl-find send-id (plist-get (niwa-workspace-outbox--read workspace) :sends)
            :key (lambda (s) (plist-get s :id)) :test #'equal))
 
-(defun niwa-workspace-outbox-sends (workspace)
-  "Return WORKSPACE's send records, most recently staged first."
-  (plist-get (niwa-workspace-outbox--read workspace) :sends))
+(defun niwa-workspace-outbox-snapshot (file key)
+  "Inspect records under KEY in FILE, rejecting malformed Outbox stores."
+  (let* ((store (niwa-coordination-snapshot-file file (list key nil)))
+         (items (plist-get store key)))
+    (unless (and (plistp store) (plist-member store key) (proper-list-p items)
+                 (cl-every (lambda (item) (and (plistp item) (stringp (plist-get item :id)))) items))
+      (error "Invalid Outbox store"))
+    items))
+
+(defun niwa-workspace-outbox-sends (workspace &optional strict)
+  "Return WORKSPACE's send records, most recently staged first.
+With STRICT, signal if an existing store cannot be read."
+  (if strict (niwa-workspace-outbox-snapshot (niwa-workspace-outbox--file workspace) :sends)
+    (plist-get (niwa-workspace-outbox--read workspace) :sends)))
 
 ;;; Adapter acceptance evidence (independent of the in-process callback)
 

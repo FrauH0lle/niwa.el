@@ -35,6 +35,10 @@
 (autoload 'niwa-tool-ui--workspace-roots "niwa-tool-ui")
 (autoload 'niwa-tool-ui-workspace-roster "niwa-tool-ui")
 
+;; `niwa-outbox-resource'
+(declare-function niwa-outbox-resource-execute "niwa-outbox-resource" (operation session id))
+(autoload 'niwa-outbox-resource-execute "niwa-outbox-resource")
+
 ;; `niwa-workspace-inbox-resource'
 (declare-function niwa-workspace-inbox-resource-available-p "niwa-workspace-inbox-resource" (session))
 (autoload 'niwa-workspace-inbox-resource-available-p "niwa-workspace-inbox-resource")
@@ -471,12 +475,14 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
      ((member (car components) '("connections" "inbox"))
       (niwa-workspace-inbox-resource-execute operation components session))
      ((equal (car components) "requests") (niwa-workspace-resource--requests session (cadr components) operation))
+     ((equal (car components) "outbox") (niwa-outbox-resource-execute operation session (cadr components)))
      (components (niwa-workspace-resource--worktrees session operation))
      (t
       (format (concat "Workspace: %s\nProject root: %s\nExecution target: %s\n"
                       "Live observation: %s\nworkspace://worktrees/ - Git worktrees\n"
                       "workspace://requests/ - Your private delegated requests\n"
                       "workspace://notes/ - Marked-code notes\n"
+                      "workspace://outbox/ - Outgoing items and receipts\n"
                       "workspace://work/ - Temporary shared working files and handoffs\n"
                       "sessions:// - Workspace roots and mail targets%s")
               (or (niwa-workspace-name workspace) root) root

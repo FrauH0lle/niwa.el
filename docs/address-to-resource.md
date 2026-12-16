@@ -28,6 +28,8 @@ resource URI.
 | Events | `workspace://inbox/NAME/events/`, `workspace://inbox/NAME/events/ID` | yes | IDs | stored text | no |
 | Threads | `workspace://inbox/NAME/threads/`, `workspace://inbox/NAME/threads/ID` | yes | IDs | stored text | no |
 | Private delegated requests | `workspace://requests/`, `workspace://requests/ID` | yes | IDs | assignment and report | no |
+| Outbox | `workspace://outbox/` | list | IDs | visible items | no |
+| Outbox item | `workspace://outbox/ID` | yes | no | visible text | no |
 | Session roster | `sessions://` | yes | IDs | summaries | no |
 | Session metadata | `sessions://current`, `sessions://SID` | yes | no | no | no |
 | Working files | `workspace://work/[PATH]`, `sessions://SID/work/[PATH]`, `sessions://SID/plans/[PATH]` | yes | yes | yes | yes |
@@ -86,6 +88,20 @@ Missing, ambiguous, invalid or oversized evidence shows as unavailable and
 Grep labels the search partial. Before delivering matches, Grep rechecks the
 original participants and Inbox access. An unreadable or malformed request
 store is not an empty listing. No extra body is retained after acknowledgement.
+
+`workspace://outbox/` lists saved outgoing items. Use the returned links:
+each recorded send or publication ID occupies one encoded component, not a
+path through a provider or thread. Glob matches the original IDs. Grep cites
+the same lines as exact Read; neither search accepts file filters. Completion
+offers the collection without scanning stores that also contain private text.
+
+The creating session can inspect its destination, status and staged content,
+including the recorded diff for a draft pull request. Workspace chat can also
+see metadata for a confirmed reply once its chat receipt is published, not the
+reply text. Thread subscriptions do not open drafts or grant staging rights.
+Inspection never approves or delivers. `sending`, `publishing` and `unknown`
+are not confirmation of failure: check the destination rather than retrying.
+See [workspace providers](workspace-providers.md) for review and recovery.
 
 `sessions://` shares the [workspace mail roster](agents.md) and applies the
 caller's Inbox restrictions, including on exact reads. Glob matches session

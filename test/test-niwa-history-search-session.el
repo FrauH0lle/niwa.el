@@ -459,6 +459,69 @@
       (niwa-workspace-clear-registry)
       (delete-directory root t))))
 
+(niwa-deftest niwa-history-session-private-inbox-outbox
+  (:doc "Both saved history views keep recorded Inbox and Outbox calls with their owner")
+  (let* ((root (make-temp-file "niwa-history-outbox-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (source (test-niwa-history-search--source workspace "source" ""))
+         (session (car source)) (buffer (cdr source))
+         (peer (niwa-session-create "other" workspace))
+         (sid (niwa-session-session-id session))
+         (links (list (format "sessions://%s/history/root" sid)
+                      (format "history://saved/%s/segment-0001.chat.org" sid))))
+    (unwind-protect
+        (progn
+          (with-current-buffer buffer
+            (goto-char (point-max))
+            (niwa-request-begin session)
+            (insert "Discuss StageReply and workspace://outbox/example.\n\n")
+            (test-niwa-history-session--tool
+             "Read" '(:file_path "workspace://inbox/forge/events/note%3A1") "Stored event")
+            (test-niwa-history-session--tool "Read" '(:file_path "workspace://outbox/send%3A1") "Unsent draft")
+            (test-niwa-history-session--tool
+             "Glob" '(:path "workspace://%63onnections/" :pattern "*") "Known connection")
+            (test-niwa-history-session--tool
+             "Eval" '(:expression "(lookup)") "Thread matches"
+             '(:kind eval :calls ((:tool "Grep" :args (:path "workspace://%69nbox/forge/threads/" :pattern ".")))))
+            (test-niwa-history-session--tool
+             "ToolCall" '(:expression "(Read :file_path path)") "Publication diff"
+             '(:kind ptc :calls ((:tool "Read" :args (:file_path "workspace://%6Futbox/pub%3A1")))))
+            (test-niwa-history-session--tool
+             "InboxLookup" '(:connection "forge" :event_id "note:1") "Lookup facts")
+            (test-niwa-history-session--tool
+             "StageReply" '(:connection "forge" :event_ref "note:1" :text "Proposed reply" :keep_as_draft t)
+             "Reply receipt")
+            (test-niwa-history-session--tool
+             "StagePullRequest" '(:connection "forge" :thread_id "issue:1" :branch "niwa/fix"
+                                  :title "Fix" :body "Draft description" :tests "Passed")
+             "Publication receipt")
+            (test-niwa-history-session--tool "Read" '(:file_path "workspace://work/outbox/file") "Ordinary evidence")
+            (insert (propertize "Done.\n" 'gptel 'response))
+            (setf (niwa-session-turn-count session) 1)
+            (niwa-session-artifacts-save session buffer t)
+            (niwa-request-end))
+          (dolist (caller (list session peer session))
+            (with-temp-buffer
+              (setq-local niwa--session caller)
+              (dolist (link links)
+                (dolist (text (list (test-niwa-history-session--call t "Read" :file_path link)
+                                    (test-niwa-history-session--call
+                                     t "Grep" :path link :pattern "." :output_mode "content")))
+                  (should (string-search "Discuss StageReply and workspace://outbox/example." text))
+                  (should (string-search "Ordinary evidence" text))
+                  (dolist (item '("Stored event" "Unsent draft" "Known connection" "Thread matches" "send%3A1"
+                                  "Publication diff" "Lookup facts" "Proposed reply" "Reply receipt"
+                                  "Draft description" "Publication receipt"))
+                    (ert-info ((format "Caller %s, path %s" (niwa-session-session-id caller) link))
+                      ;; The shared history://saved projection has no owner.
+                      (if (and (eq caller session) (string-prefix-p "sessions://" link))
+                          (should (string-search item text))
+                        (should-not (string-search item text))))))))))
+      (niwa-execution-teardown-all)
+      (test-niwa-session-persistence--release-and-kill buffer session)
+      (niwa-workspace-clear-registry)
+      (delete-directory root t))))
+
 (niwa-deftest niwa-history-session-copied-lookup
   (:doc "Save As cannot republish a private root lookup from a retained child or the root")
   (niwa-coordination-test--with-workspace

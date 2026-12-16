@@ -23,6 +23,9 @@ the base prompt's tool-orchestration section.
   body or grants permission to reply.
   Read `workspace://requests/` for requests your root made or received. Glob
   matches IDs; Grep searches assignment and report text. Use `Delegate` to act.
+  Read `workspace://outbox/` or Glob for recorded IDs. Read or Grep returned
+  links for your outgoing items or published chat receipts. Inspection does
+  not deliver; an unknown outcome is not permission to retry.
 - `sessions://` - Read the roster, Glob IDs or Grep summaries. Read
   `sessions://current` for your resolved `sessions://SID` handoff link, or
   Read another visible root's link for coordination metadata. Use `session:SID`
@@ -63,6 +66,11 @@ the base prompt's tool-orchestration section.
   path to inspect that transcript, not its result. Other session IDs expose
   only authorized saved root text. Private delegation mail and request tool
   records stay in the receiving or calling session, not a fork or Save As copy.
+  Only the calling session's history shows recorded Read, Glob and Grep calls
+  under `workspace://connections/`, `workspace://inbox/` and `workspace://outbox/`,
+  or `InboxLookup`, `StageReply` and `StagePullRequest` calls. This includes
+  recorded bridge calls. The shared `history://saved` view omits these rows
+  even for the caller; use `sessions://current/history/root` for your own.
   Recorded history lookups can contain that same private text. Read and Grep
   omit those calls outside their proven owner, including in retained child
   transcripts after a copy. Child records have no per-session boundary, so

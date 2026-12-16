@@ -825,7 +825,7 @@ results rewritten in the authored resource domain."
                                  niwa-tool-fs-search--glob-max-output-bytes)))))
       ((and (listp path) (plist-member path :resource-search-documents))
        (when (and (or (memq (plist-get path :scheme) '(mcp info skill))
-                      (string-match-p "\\`workspace://\\(?:connections\\|inbox\\)/" authored))
+                      (string-match-p "\\`workspace://\\(?:connections\\|inbox\\|outbox\\)/" authored))
                   (or (niwa-tool-string-arg args :glob) (niwa-tool-string-arg args :type)))
          (error "Catalogs and Info nodes have no file filters; use Glob for names"))
        (niwa-tool-fs-search--documents callback args path operation))

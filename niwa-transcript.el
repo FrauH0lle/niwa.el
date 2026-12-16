@@ -2411,13 +2411,14 @@ assistant turn."
 (defun niwa-transcript--private-call-p (name args)
   "Whether tool NAME with ARGS can return participant-only evidence."
   (pcase name
-    ("Delegate" t)
+    ((or "Delegate" "InboxLookup" "StageReply" "StagePullRequest") t)
     ((or "Read" "Grep" "Glob")
      (let ((path (plist-get args (if (equal name "Read") :file_path :path)))
            (case-fold-search t))
        (when (and (stringp path) (string-match-p "\\`\\(?:workspace\\|sessions\\|history\\)://" path))
          (let ((target (url-unhex-string path)))
-           (or (string-match-p "\\`workspace://requests\\(?:/\\|\\'\\)" target)
+           (or (string-match-p (rx bos "workspace://" (or "requests" "connections" "inbox" "outbox") (or "/" eos))
+                               target)
                (and (not (equal name "Glob"))
                     (or (string-prefix-p "history://" target t)
                         (string-match-p "\\`\\(?:sessions://[^/]+/\\|workspace://\\)history\\(?:/\\|\\'\\)"

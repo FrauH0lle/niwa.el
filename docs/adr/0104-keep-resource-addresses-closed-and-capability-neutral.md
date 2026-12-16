@@ -189,6 +189,13 @@ All revisions below refine ADR 0104's closed resolver decision.
   ID directly, not the task (which can receive follow-ups). Router and mail
   records already use that ID, so no stored address needs rewriting.
 
+- **Outbox inspection (2026-12-16).** A send can change status without
+  changing identity or audience. Keep the existing send and publication IDs
+  as flat workspace locators. Receipt mail and publication updates already
+  bind those IDs, so no stored references need rewriting. Project the
+  caller's permitted fields before search: a published chat receipt is not
+  the creator's document. Neither view runs delivery or recovery.
+
 - **Workspace handoffs (2026-12-16).** Window focus cannot identify the
   requesting agent's root. Resolve `sessions://current` from the caller and
   return a concrete workspace-relative SID. Git and the [mail roster](0038-list-the-addressable-agent-roster.md)

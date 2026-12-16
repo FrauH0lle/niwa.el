@@ -349,7 +349,7 @@ Resolution waits for the click, so a redraw does no note lookup."
         (line 1))
     (when (string-match (concat "\\`\\(niwa://docs/[^:]+\\.md\\|info://[^:/]+/[^:]+"
                                 "\\|workspace://\\(?:worktrees/\\|notes/[^:]+\\|requests/[^:]+"
-                                "\\|inbox/[^:]*\\|connections/[^:]*\\)"
+                                "\\|outbox/[^:]+\\|inbox/[^:]*\\|connections/[^:]*\\)"
                                 "\\|sessions://[^:]+\\)"
                                 ":\\([1-9][0-9]*\\)\\(?::\\|\\'\\)") address)
       (setq line (string-to-number (match-string 2 address))

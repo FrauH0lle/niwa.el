@@ -15,6 +15,7 @@ Use Glob for filenames and Read for a known contiguous range.
   Under `workspace://connections/` and `workspace://inbox/`, search visible
   metadata and stored receipts, not provider bodies. Omit file filters.
   Search your private assignments and reports at `workspace://requests/`.
+  Search `workspace://outbox/` or a returned item without file filters.
   At `skill://`, `mcp://` or a selected MCP server, search catalog rows, not bodies;
   omit file filters. Agent result addresses do not support Grep.
 - Patterns use ripgrep syntax. For literal parentheses or braces, character
