@@ -2071,20 +2071,19 @@ cover, so the permission step's warning about it is captured here."
           (should attempt-seen)))
       (delete-directory save-path t)))
 
-  :doc "pre-tool skill aliases resolve before permission without replacing authored input"
-  (let* ((root (make-temp-file "niwa-pipeline-skill-alias-" t))
+  :doc "pre-tool skill addresses resolve before permission without replacing authored input"
+  (let* ((root (make-temp-file "niwa-pipeline-skill-exact-" t))
          (skill-dir (file-name-concat root "demo"))
          (skill-file (file-name-concat skill-dir "SKILL.md"))
          (workspace (niwa-workspace--create
                      :type 'test :id root :root root
-                     :name "pipeline-skill-alias"))
+                     :name "pipeline-skill-exact"))
          (skill (niwa-skill--create
                  :name "demo" :raw-name "demo" :source 'project
                  :source-family 'niwa :source-file skill-file
                  :source-dir skill-dir))
          (session (niwa-session--create
                    :workspace workspace :skills (list skill)))
-         (alias "skill://local-niwa/demo")
          (digest (niwa-resource-skill-digest skill-file))
          (exact (format "skill://demo@%s" digest))
          permission-data permission-input permission-attempt
@@ -2111,7 +2110,7 @@ cover, so the permission step's warning about it is captured here."
                           (setq pre-input (plist-get payload :tool-input))
                           (funcall callback
                                    (list :updated-input
-                                         (list :file_path alias))))
+                                         (list :file_path exact))))
                          ('PostToolUse
                           (setq post-input (plist-get payload :tool-input))
                           (funcall callback nil))
@@ -2120,7 +2119,7 @@ cover, so the permission step's warning about it is captured here."
                      (lambda (context next _fail)
                        (setq permission-input (plist-get context :args)
                              permission-attempt
-                             (cdr (assoc alias
+                             (cdr (assoc exact
                                          (plist-get context
                                                     :resource-attempts)))
                              permission-data
@@ -2136,17 +2135,16 @@ cover, so the permission step's warning about it is captured here."
                '(:file_path "plain.txt"))))
           (should (string-prefix-p "prepared" result))
           (should (equal '(:file_path "plain.txt") pre-input))
-          (should (equal (list :file_path alias) permission-input))
-          (should (equal alias handler-input))
-          (should (equal (list :file_path alias) post-input))
+          (should (equal (list :file_path exact) permission-input))
+          (should (equal exact handler-input))
+          (should (equal (list :file_path exact) post-input))
           (should (eq permission-attempt handler-attempt))
-          (should (equal alias (plist-get permission-data :address)))
+          (should (equal exact (plist-get permission-data :address)))
           (should (equal skill-file (plist-get permission-data :source-file)))
-          (should (equal digest (plist-get permission-data :source-key)))
-          (should (equal exact (plist-get permission-data :exact-address))))
+          (should (equal digest (plist-get permission-data :source-key))))
       (delete-directory root t)))
 
-  :doc "unknown and ambiguous skill aliases stop before permission, handler, or post-use"
+  :doc "retired skill aliases stop before permission, handler, or post-use"
   (let* ((first (niwa-skill--create
                  :name "demo" :raw-name "demo" :source 'project
                  :source-family 'niwa

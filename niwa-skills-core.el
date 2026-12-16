@@ -152,7 +152,7 @@ scope/type \\=(`user', `project', `managed', `plugin', `bundled').
 SOURCE-FAMILY is `niwa', `agents', or nil and distinguishes ordinary
 resource roots without changing SOURCE's existing scope meaning.
 USER-INVOCABLE-P and MODEL-INVOCABLE-P gate `$name' dispatch and
-the model-facing skills roster respectively.  CONTEXT is `inline'
+model-side preparation respectively.  CONTEXT is `inline'
 \\=(default) or `fork'.  AGENT names the agent type for fork
 execution; if omitted, the fork inherits from the immediate parent
 invocation.  BRIDGE-TOOLS narrows the nested tools available to a

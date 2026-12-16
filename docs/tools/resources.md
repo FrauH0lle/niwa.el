@@ -33,13 +33,10 @@ the base prompt's tool-orchestration section.
   Writes require ordinary workspace edit authority.
 - `artifact://` - session-owned persisted tool and execution output namespace;
   read available results as evidence.
-- `skill://` - enabled, discoverable skill packages. The Skills section lists
-  readable aliases: `skill://local-niwa/SKILL`, `skill://local-agents/SKILL`,
-  `skill://global-niwa/SKILL`, `skill://global-agents/SKILL`,
-  `skill://bundled/SKILL`, `skill://managed/SKILL` and
-  `skill://plugin/PLUGIN/SKILL`, each with optional descendants. Each resolves
-  to an exact `skill://NAME@SOURCE-KEY` locator; Read bare `skill://` to list
-  both forms.
+- `skill://` - enabled skill descriptions, including dormant and user-only
+  sources. Glob matches names and Grep searches the catalog. Use an exact
+  `skill://NAME@SOURCE-KEY` result to inspect source or search package files.
+  Reading does not prepare or invoke a skill.
 - `agent://` - retained agent results for this session.
 - `notes://` - read-only marked-code notes in this session's workspace. Use
   Read to list display numbers and UUID addresses; Read, Glob and Grep accept

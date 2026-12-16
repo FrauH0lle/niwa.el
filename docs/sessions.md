@@ -23,7 +23,7 @@ changes and resume, without replacing the base preset's `:system` or tools.
 It filters only the `journal`, `active-goal` and `goal-policy` prompt components.
 The session uses ordinary editing tools, with Bash targeted at the Note draft
 and source patches prepared for Note Apply. Its automatic observations
-include project instructions, environment, tools, the skills roster, resource
+include project instructions, environment, tools, the skill catalog pointer, resource
 descriptions and memory. It excludes journal digests, another chat's history,
 unrelated notes, the workspace-wide changed-file reminder, the active Goal and
 Goal policy. Explicit note/ref mentions in the note text expand once at send time; the

@@ -2,18 +2,18 @@
 
 ;;; Commentary:
 
-;; Tests for skill resource listing, aliases, and exact source resolution.
+;; Tests for skill resource listing, search, and exact source resolution.
 
 ;;; Code:
 
+(require 'niwa-execution)
 (require 'niwa-resource)
 (require 'niwa-skills-core)
 (require 'niwa-structs)
 (require 'niwa-pipeline)
-
-
 (require 'niwa-skills-prompt)
 (require 'niwa-tool-fs)
+(require 'niwa-tool-patch-registration)
 (require 'niwa-tool-skills)
 (require 'niwa-tools)
 (require 'helpers
@@ -21,6 +21,116 @@
           (file-name-directory
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
+
+(defun niwa-resource-skill-test--call (name &rest args)
+  "Run tool NAME with ARGS and wait for its result."
+  (let (result)
+    (niwa-pipeline-run-tool (niwa-tool-get name) (lambda (value) (setq result value)) args)
+    (with-timeout (10 (ert-fail (format "%s did not settle" name)))
+      (while (not result) (accept-process-output nil 0.02)))
+    result))
+
+(niwa-deftest niwa-resource-skill-catalog (:quiet t)
+  (let* ((root default-directory)
+         (workspace (niwa-workspace--create :root root :id root :type 'project))
+         (session (niwa-session--create :workspace workspace :working-directory root))
+         (niwa-skills-include-bundled nil)
+         (niwa-skill-dirs '(".niwa/skills/" ".agents/skills/"))
+         (niwa-permission-rules nil)
+         (call #'niwa-resource-skill-test--call))
+    (dolist (entry '((".niwa" "disable-model-invocation: true" "Local")
+                     (".agents" "paths: ['*.el']" "Dormant")))
+      (let ((dir (file-name-concat root (car entry) "skills/demo")))
+        (make-directory dir t)
+        (with-temp-file (file-name-concat dir "SKILL.md")
+          (insert "---\nname: demo\ndescription: " (nth 2 entry) " purpose\n"
+                  (cadr entry) "\n---\n" (nth 2 entry) " secret-body $ARGUMENTS\n"))))
+    (setf (niwa-session-skills session) (niwa-skills-scan root nil workspace))
+    (with-temp-buffer
+      (org-mode)
+      (setq-local niwa--session session)
+      (niwa-tool-fs--register)
+      (niwa-tool-patch-register)
+      (niwa-tool-skills--register)
+      ,test))
+  (test)
+  :doc "cancelling catalog search tears down the snapshot and ignores late hits"
+  (let (deliver cancel directory outcomes)
+    (cl-letf (((symbol-function 'niwa-execution-start-helper)
+               (lambda (callback _name _command _reads _writes &rest options)
+                 (setq deliver callback directory default-directory)
+                 (plist-get options :teardown-callback))))
+      (setq cancel (niwa-pipeline-run-tool-outcome
+                    (niwa-tool-get "Grep") (lambda (value) (push value outcomes))
+                    '(:path "skill://" :pattern "purpose"))))
+    (should (functionp deliver))
+    (should (directory-files-recursively directory "."))
+    (funcall cancel)
+    (should-not (file-exists-p directory))
+    (let ((before (copy-tree outcomes)))
+      (funcall deliver '(:exit-code 1 :output ""))
+      (should (equal before outcomes))))
+  :doc "an empty caller catalog cannot be widened by guessing a local source"
+  (let ((address (string-trim (funcall call "Glob" :pattern "agents:*" :path "skill://"))))
+    (should (string-prefix-p "skill://agents%3Ademo@" address))
+    (setf (niwa-session-skills session) nil)
+    (should (string-search "No discoverable skills" (funcall call "Read" :file_path "skill://")))
+    (dolist (result (list (funcall call "Read" :file_path address)
+                          (funcall call "Glob" :pattern "*" :path address)
+                          (funcall call "Grep" :pattern "purpose" :path address)))
+      (should (string-prefix-p "Error:" result))
+      (should-not (string-search root result))))
+  :doc "discovery never authorizes aliases, wildcard addresses or writes"
+  (let* ((address (string-trim (funcall call "Glob" :pattern "niwa:*" :path "skill://")))
+         (file (concat address "/SKILL.md")))
+    (should (string-prefix-p "skill://niwa%3Ademo@" address))
+    (dolist (guess (list "skill://local-niwa/demo" (concat address "/*")
+                         (concat address "/%2e%2e/SKILL.md")))
+      (should (string-prefix-p "Error:" (funcall call "Read" :file_path guess))))
+    (should (string-search "ApplyPatch" (funcall call "ApplyPatch" :patch
+                                               (concat "*** Begin Patch\n*** Delete File: " file
+                                                       "\n*** End Patch"))))
+    (should (string-search "Local secret-body" (funcall call "Read" :file_path file))))
+  :doc "one exact source per enabled skill, even dormant and user-only guidance"
+  (let ((catalog (funcall call "Read" :file_path "skill://"))
+        (legacy (funcall call "ListSkills" :query "purpose")))
+    (should (string-search "agents:demo" legacy))
+    (should (string-search "$niwa:demo" legacy))
+    (should (= 2 (length (split-string catalog "\n" t))))
+    (should-not (string-search root catalog))
+    (should-not (string-search "secret-body" catalog))
+    (dolist (spec '(("niwa" "Local" "user-only") ("agents" "Dormant" "dormant")))
+      (should (string-match (concat "skill://" (car spec) "%3Ademo@[0-9a-f]\\{64\\}") catalog))
+      (let* ((address (match-string 0 catalog))
+             (line (seq-find (lambda (line) (string-search address line)) (split-string catalog "\n"))))
+        (should (string-search (caddr spec) line))
+        (should (string-search (concat (cadr spec) " purpose") line))
+        (should (string-search (concat (cadr spec) " secret-body $ARGUMENTS")
+                               (funcall call "Read" :file_path address)))))
+    (should (string-search "not model-invocable" (funcall call "Skill" :name "niwa:demo")))
+    (should-not (string-search "agents:demo" (funcall call "ListSkills"))))
+  :doc "search logical names and purposes, not bodies; follow hits into one package"
+  (let* ((address (string-trim (funcall call "Glob" :pattern "agents:*" :path "skill://")))
+         (page (funcall call "Read" :file_path "skill://" :offset 1 :limit 1)))
+    (should (string-prefix-p "skill://agents%3Ademo@" address))
+    (should (string-search address page))
+    (should-not (string-search "Local purpose" page))
+    (should (string-prefix-p "Error:" (funcall call "Grep" :pattern "purpose"
+                                              :path "skill://" :glob "*.md")))
+    (should (equal address (string-trim (funcall call "Glob" :pattern "AGENTS:?emo"
+                                                :path "skill://"))))
+    (should (equal address (string-trim (funcall call "Grep" :pattern "Dormant purpose"
+                                                :path "skill://"))))
+    (should (string-search (concat "skill://:1:" address)
+                           (funcall call "Grep" :pattern "purpose" :path "skill://"
+                                    :output_mode "content" :head_limit 1)))
+    (should (string-search "No matches" (funcall call "Grep" :pattern "secret-body" :path "skill://")))
+    (should (string-search (concat address "/SKILL.md:6:Dormant secret-body")
+                           (funcall call "Grep" :pattern "secret-body" :path address
+                                    :output_mode "content")))
+    (should (string-search "Dormant secret-body"
+                           (funcall call "Read" :file_path
+                                    (string-trim (funcall call "Glob" :pattern "*.md" :path address)))))))
 
 (niwa-deftest niwa-skills--entry-base
   (:quiet t :doc "listed external skill address reads through the pipeline without host grants")
@@ -51,9 +161,7 @@
             (should (string-match "skill://demo@[[:xdigit:]]+" listing))
             (setq address (match-string 0 listing))
             (should-not (string-match-p (regexp-quote external) listing))
-            ;; A skill without a readable alias falls back to its exact address.
-            (should (string-match-p
-                     (regexp-quote address) (niwa-skills-prompt-section session)))
+            (should-not (string-search address (niwa-skills-prompt-section session)))
             (niwa-pipeline-run-tool
              (niwa-tool-get "Read") (lambda (value) (setq result value))
              (list :file_path address))
@@ -64,8 +172,7 @@
              (niwa-tool-get "Read") (lambda (value) (setq result value))
              (list :file_path address))
             (should (string-prefix-p "Error:" result))
-            (should-not (string-match-p "Registered skill contents" result))
-            ))
+            (should-not (string-match-p "Registered skill contents" result))))
       (delete-directory external t)
       (delete-directory root t))))
 
@@ -93,12 +200,6 @@
           (make-directory (file-name-concat skill-dir "templates") t)
           (with-temp-file (file-name-concat skill-dir "templates" "prompt.tmpl")
             (insert "template needle\n"))
-          (dolist (operation '(glob grep))
-            (let ((failure (should-error
-                            (niwa-resource-prepare operation "skill://"
-                                                      (list :session session)))))
-              (should (string-search "Read skill://" (error-message-string failure)))
-              (should (string-search "ListSkills" (error-message-string failure)))))
           (let* ((listing
                   (niwa-resource-execute
                    (niwa-resource-prepare
@@ -160,19 +261,10 @@
            (niwa-resource-execute
             (niwa-resource-prepare
              'read address (list :session session)))
-           :type 'niwa-resource-unavailable)
-          (let ((err
-                 (should-error
-                  (niwa-resource-prepare
-                   'read "skill://local-agents/demo"
-                   (list :session session))
-                  :type 'niwa-resource-error)))
-            (should (string-match-p
-                     "Skill alias does not name an enabled skill"
-                     (error-message-string err)))))
+           :type 'niwa-resource-unavailable))
       (delete-directory root t)))
 
-  :doc "resolves readable aliases once while preserving the authored address"
+  :doc "exact descendants and stale sources never fall back to another package"
   (let* ((root (make-temp-file "niwa-resource-skill-alias-" t))
          (skill-dir (file-name-concat root "demo"))
          (skill-file (file-name-concat skill-dir "SKILL.md"))
@@ -191,7 +283,6 @@
                        :source-dir replacement-dir))
          (session (niwa-session--create
                    :workspace workspace :skills (list skill)))
-         (alias "skill://local-agents/demo")
          (exact (format "skill://demo@%s"
                         (niwa-resource-skill-digest skill-file))))
     (unwind-protect
@@ -203,67 +294,27 @@
           (with-temp-file (file-name-concat skill-dir "templates" "prompt.tmpl")
             (insert "prompt\n"))
           (with-temp-file replacement-file (insert "replacement\n"))
-          (let* ((listing
-                  (niwa-resource-execute
-                   (niwa-resource-prepare
-                    'read "skill://" (list :session session))))
-                 (attempt
-                  (niwa-resource-prepare
-                   'read alias (list :session session)))
-                 (data (gethash attempt niwa-resource--attempt-table))
-                 seen)
-            (should (string-match-p (regexp-quote alias)
-                                    (plist-get listing :result)))
-            (should (string-match-p (regexp-quote exact)
-                                    (plist-get listing :result)))
-            (should (equal exact (plist-get data :exact-address)))
-            (niwa-resource-execute
-             attempt
-             (lambda (path authored)
-               (setq seen (list path authored))))
-            (should (equal (list skill-file alias) seen)))
-          (let* ((descendant (concat alias "/templates/prompt.tmpl"))
-                 (attempt (niwa-resource-prepare
-                           'read descendant (list :session session)))
-                 (data (gethash attempt niwa-resource--attempt-table)))
-            (should (equal (concat exact "/templates/prompt.tmpl")
-                           (plist-get data :exact-address)))
-            (niwa-resource-execute attempt (lambda (_path _authored) t)))
+          (let ((child (concat exact "/templates/prompt.tmpl")))
+            (should (equal (file-name-concat skill-dir "templates/prompt.tmpl")
+                           (niwa-resource-execute
+                            (niwa-resource-prepare 'read child (list :session session))
+                            (lambda (path _address) path)))))
           (let ((attempt
                  (niwa-resource-prepare
-                  'read alias (list :session session))))
+                  'read exact (list :session session))))
             (delete-file skill-file)
             (should-error (niwa-resource-execute attempt)
                           :type 'niwa-resource-unavailable)
             (with-temp-file skill-file (insert "original\n")))
           (let ((attempt
                  (niwa-resource-prepare
-                  'read alias (list :session session))))
+                  'read exact (list :session session))))
             (setf (niwa-session-skills session) (list replacement))
             (should-error (niwa-resource-execute attempt)
                           :type 'niwa-resource-unavailable)))
       (delete-directory root t)))
 
-  :doc "rejects unknown and ambiguous readable aliases during preparation"
-  (let* ((first (niwa-skill--create
-                 :name "demo" :raw-name "demo" :source 'project
-                 :source-family 'agents :source-file "/tmp/first/SKILL.md"
-                 :source-dir "/tmp/first"))
-         (second (niwa-skill--create
-                  :name "agents:demo" :raw-name "demo" :source 'project
-                  :source-family 'agents :source-file "/tmp/second/SKILL.md"
-                  :source-dir "/tmp/second"))
-         (session (niwa-session--create :skills (list first second))))
-    (should-error
-     (niwa-resource-prepare
-      'read "skill://local-agents/missing" (list :session session))
-     :type 'niwa-resource-error)
-    (should-error
-     (niwa-resource-prepare
-      'read "skill://local-agents/demo" (list :session session))
-     :type 'niwa-resource-error))
-
-  :doc "resolves every supported readable origin alias to its own source"
+  :doc "resolves every supported exact origin address to its own source"
   (let* ((root (make-temp-file "niwa-resource-skill-origins-" t))
          (specs '(("local-niwa" project niwa nil)
                   ("local-agents" project agents nil)
@@ -282,7 +333,7 @@
               (make-directory dir t)
               (with-temp-file source-file (insert label "\n"))
               (push (niwa-skill--create
-                     :name (concat label ":demo")
+                     :name (concat (string-replace "/" "-" label) ":demo")
                      :raw-name "demo"
                      :plugin-name (nth 3 spec)
                      :source-file source-file
@@ -292,15 +343,16 @@
                     skills)))
           (let ((session (niwa-session--create :skills skills)))
             (dolist (spec specs)
-              (let* ((alias (format "skill://%s/demo" (car spec)))
+              (let* ((name (string-replace "/" "-" (car spec)))
                      (expected (file-name-concat root (car spec) "SKILL.md"))
-                     seen)
+                     (exact (format "skill://%s%%3Ademo@%s" name (niwa-resource-skill-digest expected)))
+                 seen)
                 (niwa-resource-execute
                  (niwa-resource-prepare
-                  'read alias (list :session session))
+                  'read exact (list :session session))
                  (lambda (path authored)
                    (setq seen (list path authored))))
-                (should (equal (list expected alias) seen))))))
+                (should (equal (list expected exact) seen))))))
       (delete-directory root t))))
 
 (provide 'test-niwa-resource-skill)

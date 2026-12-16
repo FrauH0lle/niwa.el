@@ -1388,8 +1388,7 @@ shell/Elisp insertions; see
 | `niwa-skill-dirs`              | Directories scanned for `SKILL.md` files.                       |
 | `niwa-skills-include-bundled`  | Whether to scan niwa's bundled `skills/` directory.          |
 | `niwa-skills-check-for-modifications` | When non-nil, hot-reload skills on file changes.         |
-| `niwa-skills-listing-budget` | Context fraction reserved for the model-visible skill list.       |
-| `niwa-skills-listing-max-entry-chars` | Maximum characters per skill entry in that listing.      |
+| `niwa-skills-listing-max-entry-chars` | Maximum characters per ListSkills entry. |
 
 ## Conversation Compaction
 

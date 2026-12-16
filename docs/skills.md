@@ -16,14 +16,10 @@ with direct reference, file, and MCP mentions; skill resolution remains in the
 skill modules.
 `niwa-turn.el` owns the canonical terminal transaction shared by
 ordinary responses and direct fork completion.
-`niwa-skills-prompt.el` owns prompt roster rendering, event-shaped reminders,
+`niwa-skills-prompt.el` owns the catalog pointer, event-shaped reminders,
 and path-activation notices. `niwa-skills-ui.el` owns local commands, the
 skills cockpit, command/skill completion, font-lock, and send-dispatch
 composition.
-
-Roster-render telemetry (`skills-roster-advertised`) is emitted only during
-detailed profiling. Rendering can also be requested for prompt sizing or an
-unchanged retained-context observation, so it does not prove a new delivery.
 
 Plugin ownership follows its existing trust boundaries:
 `niwa-plugin-registry.el` owns manifests, discovery, activation state, and
@@ -289,12 +285,11 @@ different same-named skill. Hot reload may change content at the same source,
 and skill addresses retain their client-local origin rather than becoming
 execution-target paths. See [`address-to-resource.md`](address-to-resource.md#skill).
 
-The model-facing roster lists each file-backed skill by name, description and
-its readable alias (for example `skill://local-niwa/NAME`); only a skill without
-an alias shows its exact registered address. `ListSkills` shows the same form.
-Aliases resolve to the exact address, so `Read` on either inspects the source,
-and `Read("skill://")` lists both forms, avoiding host-directory rediscovery for
-known skills. This does not invoke the skill.
+Read `skill://` for one row per enabled file-backed source. Glob matches
+canonical names, including disambiguating prefixes. Grep searches descriptions
+without searching package bodies. Read a returned address to inspect source;
+Glob and Grep there search the selected package. `ListSkills` also shows exact
+addresses for its detailed entries. Origin labels are not aliases.
 The native `Skill` call with `name` set to its canonical name still prepares and invokes it.
 Disabled or stale resources retain the provider's normal validation. To edit
 skill sources, use ordinary filesystem paths rather than `skill://` addresses.
@@ -309,15 +304,6 @@ or grant invocation authority. Synthetic skills without a source file receive
 no invented address. Preparation, expansion hooks, and invocation records keep
 the raw prepared body; the collapsed Skill row and user command Prompt drawer
 also use that raw body, so delivery headers do not inflate their line counts.
-
-Bare `skill://` listings also expose readable origin aliases alongside exact
-addresses: `skill://local-niwa/SKILL`, `skill://local-agents/SKILL`,
-`skill://global-niwa/SKILL`, `skill://global-agents/SKILL`,
-`skill://bundled/SKILL`, `skill://managed/SKILL`, and
-`skill://plugin/PLUGIN/SKILL`, each with optional descendants. An alias resolves
-to the exact current full-hash locator; the exact locator remains the authority,
-while transcripts, errors, and results preserve the alias the model authored.
-There is no unqualified `skill://NAME` alias.
 
 Remote skill directories use TRAMP file notifications when the execution
 target provides either `inotifywait` or `gio`.  Without either program,
@@ -531,7 +517,7 @@ directory containing their `SKILL.md`.  Elisp hooks remain local.
 `description` follows the Agent Skills convention: it should describe both
 what the skill does and when the model should use it.
 
-`paths` gates model-listing visibility only. Explicit `$skill` or
+`paths` gates the default `ListSkills` listing only. Explicit `$skill` or
 model-side invocation by name can still run the skill subject to the
 user/model invocation gates.
 
@@ -543,28 +529,20 @@ applicability determine when guidance ends or is replaced. Missing or changed
 guidance must be retrieved before relying on its omitted details. This policy
 does not rewrite skill authors' instructions or grant additional authority.
 
-The retained current catalog includes enabled model-invocable skills without `paths`
-restrictions. Path-scoped skills remain outside it even after matching file
-activity: optional path notices and ListSkills deliver their discovery facts
-later, without changing the system prefix ahead of conversation history.
+The retained Skills observation says “Read `skill://` for descriptions and
+available instructions.” It changes with availability, not individual entries.
+The catalog includes dormant path-scoped skills and user-only guidance.
+`disable-model-invocation` blocks model preparation, not discovery or reading.
 ListSkills without a query includes active path-scoped skills; a query also
 searches dormant ones. Explicit invocation is independent of path activity.
-Authored configuration changes deliver a fresh retained catalog update.
 
-The model-aware roster budget (`niwa-skills-listing-budget`, default 0.02)
-uses the effective request model's context window and estimates four characters
-per token. It shortens descriptions before omitting entries.
-Its stable usage contract always advertises `ListSkills(query)`, including when
-no names fit. There is no separate budget reminder to repeat that instruction
-or consume a notice before dispatch.
-
-Path activity may expand the shared catalogue, but a notice belongs to the
+A path notice belongs to the
 conversation that observed the path. Each Skill-capable conversation gets its
 own optional notice, even if a sibling already discovered the same skill.
 Per-skill keys preserve matches across multi-file calls. Notices acknowledge
 delivery only after the request payload exists; cancellation allows a later
-matching observation to retry. Path notices never change the shared non-path catalog. Agent delivery cannot
-acknowledge for the root or another agent. Retained catalog observations are
+matching observation to retry. Path notices never change the catalog pointer. Agent delivery cannot
+acknowledge for the root or another agent. Retained Skills observations are
 acknowledged only when their trusted messages are present in the outgoing payload.
 
 The optional notice throttle lasts for a live conversation; changed name,
@@ -850,7 +828,7 @@ steering reports that it is unavailable for an external engine. `/init` uses
 the same engine dispatcher even without a paired view.
 Plan's planning workload and a leading skill's override
 therefore apply to native subscription turns too. Admission captures the
-effective policy before consuming pending skill state, so later skill-roster
+effective policy before consuming pending skill state, so later
 context sizing uses the actual request model. The session's selected provider
 and effort stay unchanged. Switching engines after root history exists starts
 a visibly labelled excerpt continuation from the effective canonical history;
@@ -990,11 +968,9 @@ optional guidance. A notice requires an available native `Skill` tool.
 
 ## Catalog delivery
 
-Canonical names and short purposes arrive as retained current-context updates.
-Purposes use the first sentence/line capped at 160 characters; detailed authored
-descriptions remain searchable through ListSkills, and Skill retrieves bodies.
-A stable system component owns invocation syntax, optionality and guidance
-lifetime, including when the catalog is empty. Catalog changes no longer rewrite
+The catalog pointer replaces earlier Skills observations. A stable system
+component owns invocation syntax, optionality and guidance lifetime, even
+when the catalog is empty. Changes to individual entries do not rewrite
 the system prefix or require a separate persisted skills-delta acknowledgement.
 See [retained instruction context](architecture.md#retained-instruction-context).
 

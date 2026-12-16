@@ -1,9 +1,8 @@
 # Architecture track
 
-Runs the attached improve-codebase-architecture skill unattended. Its files,
-including `HTML-REPORT.md`, are at
-`skill://global-agents/improve-codebase-architecture/`; agents read them there,
-since that skill is user-only and cannot be invoked. Follow it with these
+Runs the attached improve-codebase-architecture guidance unattended. Find its
+global-agents source in `skill://` and read `HTML-REPORT.md` under the exact
+package address. The skill is user-only; do not invoke it. Follow it with these
 overrides. This repository's glossary is `CONTEXT.md` (the skill's
 `GLOSSARY.md`; see `docs/agents/domain.md`).
 

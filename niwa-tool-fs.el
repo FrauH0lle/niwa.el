@@ -137,48 +137,13 @@ addressable locator."
                    path))
            (path (expand-file-name path root)))
       (when (niwa-resource-within-root-p path root)
-        (let* ((parsed (and (not address-prefix)
-                            (niwa-resource-parse-address address)))
-               (scheme (and parsed (plist-get parsed :scheme)))
-               (components (and parsed
-                                (copy-sequence
-                                 (plist-get parsed :components))))
-               (relative (file-relative-name path root))
-               (relative-components
-                (unless (string= relative ".")
-                  (file-name-split relative))))
-          (unless (string= relative ".")
-            (if address-prefix
-                (setq components relative-components)
-              (setq components (append components relative-components))))
-          (if address-prefix
-              (concat address-prefix
-                      (unless (string= relative ".")
-                        (concat "/"
-                                (mapconcat
-                                 #'niwa-resource-encode-component
-                                 components "/"))))
-            (if (eq (plist-get parsed :locator-class) 'alias)
-                (concat (plist-get parsed :canonical)
-                        (when relative-components
-                          (concat
-                           "/"
-                           (mapconcat #'niwa-resource-encode-component
-                                      relative-components "/"))))
-              (concat (symbol-name scheme) "://"
-                      (if (eq scheme 'skill)
-                          (concat (niwa-resource-encode-component
-                                   (plist-get parsed :name))
-                                  "@" (plist-get parsed :source-key)
-                                  (if components
-                                      (concat "/"
-                                              (mapconcat
-                                               #'niwa-resource-encode-component
-                                               components
-                                               "/"))
-                                    ""))
-                        (mapconcat #'niwa-resource-encode-component
-                                   components "/"))))))))))
+        (let ((base (or address-prefix
+                        (plist-get (niwa-resource-parse-address address) :canonical)))
+              (relative (file-relative-name path root)))
+          (if (string= relative ".") base
+            (concat base (unless (string-suffix-p "/" base) "/")
+                    (mapconcat #'niwa-resource-encode-component
+                               (file-name-split relative) "/"))))))))
 
 (defun niwa-tool-fs-strip-system-reminders (result)
   "Return RESULT without a trailing appended system-reminder block."
@@ -188,6 +153,10 @@ addressable locator."
        "\n\n<system-reminder>\n\\(?:.\\|\n\\)*?</system-reminder>\\'"
        "" result t)
     result))
+
+(defun niwa-tool-fs--search-registration (value)
+  "Adapt a bare search canceller VALUE only at the pipeline boundary."
+  (if (functionp value) (list :cancel value) value))
 
 (defun niwa-tool-fs-handler-result (result)
   "Return RESULT as a canonical native handler envelope."
@@ -211,7 +180,8 @@ whole PATH from inside gptel's curl sentinel."
     :name "Glob"
     :description "Find paths matching a glob, with bounded results and search time."
     :prompt-file "prompts/tools/glob.md"
-    :handler #'niwa-tool-fs-search-glob
+    :handler (lambda (callback args)
+               (niwa-tool-fs--search-registration (niwa-tool-fs-search-glob callback args)))
     :args ((pattern string :required
                    "The glob pattern to match files against.")
            (path path-or-resource :optional
@@ -253,7 +223,8 @@ whole PATH from inside gptel's curl sentinel."
     :name "Grep"
     :description "Search file contents using ripgrep."
     :prompt-file "prompts/tools/grep.md"
-    :handler #'niwa-tool-fs-search-grep
+    :handler (lambda (callback args)
+               (niwa-tool-fs--search-registration (niwa-tool-fs-search-grep callback args)))
     :args ((pattern string :required
                    "The regular expression pattern to search for in file contents.")
            (path path-or-resource :optional

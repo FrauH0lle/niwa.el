@@ -2,12 +2,12 @@ Discover enabled model-invocable skills by name or purpose.
 
 ### When to use `ListSkills`
 
-- Finding a useful skill for a task, including one omitted from the roster
+- Finding a useful skill for a task, including a dormant path-scoped skill
 - Recalling the exact name or purpose of an available skill
 
 ### When NOT to use `ListSkills`
 
-- You already know the exact skill name from the roster or the user ->
+- You already know the exact skill name from the catalog or the user ->
   call `Skill` directly
 - Repeating an unchanged query without a change in need or available skills
 

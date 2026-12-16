@@ -138,18 +138,19 @@
 
 ;; `niwa-skills-core'
 (declare-function niwa-skill-description "niwa-skills-core" (skill) t)
+(declare-function niwa-skill-active-p "niwa-skills-core" (skill) t)
+(declare-function niwa-skill-display-name "niwa-skills-core" (skill) t)
+(declare-function niwa-skill-effective-model-invocable-p "niwa-skills-core" (skill) t)
+(declare-function niwa-skill-model-invocable-p "niwa-skills-core" (skill) t)
+(declare-function niwa-skill-path-patterns "niwa-skills-core" (skill) t)
+(declare-function niwa-skill-user-invocable-p "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-name "niwa-skills-core" (skill) t)
-(declare-function niwa-skill-plugin-name "niwa-skills-core" (skill) t)
-(declare-function niwa-skill-raw-name "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-source "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-source-dir "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-source-family "niwa-skills-core" (skill) t)
 (declare-function niwa-skill-source-file "niwa-skills-core" (skill) t)
 (declare-function niwa-skills-skill-enabled-p "niwa-skills-core" (skill))
 (declare-function niwa-skills-source-key "niwa-skills-core" (source-file))
-(declare-function niwa-skills-scan "niwa-skills-core"
-                  (&optional workspace-root dirs workspace))
-(autoload 'niwa-skills-scan "niwa-skills-core")
 
 ;; `niwa-structs'
 (declare-function niwa-agent-path-p "niwa-structs" (path))
@@ -200,16 +201,6 @@
 (defconst niwa-resource--unreserved
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
   "RFC 3986 unreserved bytes.")
-
-(defconst niwa-resource--skill-alias-sources
-  '(("local-niwa" . local-niwa)
-    ("local-agents" . local-agents)
-    ("global-niwa" . global-niwa)
-    ("global-agents" . global-agents)
-    ("bundled" . bundled)
-    ("managed" . managed)
-    ("plugin" . plugin))
-  "Closed readable source names accepted by `skill://' aliases.")
 
 (defconst niwa-resource--memory-alias-keys
   '("local-niwa" "local-agents" "global-niwa" "global-agents")
@@ -496,49 +487,18 @@ Return a plist containing decoded `:fragment', canonical `:raw', and pointer
       (list :fragment fragment :raw canonical :tokens tokens))))
 
 (defun niwa-resource--parse-skill-tail (tail)
-  "Parse the skill-specific TAIL and return its locator fields."
+  "Parse the exact skill locator TAIL or the discovery root."
   (if (string-empty-p tail)
-      (list :components nil :name nil :source-key nil :dynamic-p t)
-    (let* ((slash (string-match "/" tail))
-           (head (if slash (substring tail 0 slash) tail))
-           (alias-source
-            (and (not (string-search "@" head))
-                 (cdr (assoc (niwa-resource--decode-component head)
-                             niwa-resource--skill-alias-sources)))))
-      (if alias-source
-          (let* ((parts (niwa-resource--parse-components tail))
-                 (plugin-p (eq alias-source 'plugin))
-                 (minimum (if plugin-p 3 2)))
-            (when (< (length parts) minimum)
-              (signal 'niwa-resource-error
-                      (list "Skill alias is missing its skill name")))
-            (list :components (nthcdr minimum parts)
-                  :alias-source alias-source
-                  :plugin-name (and plugin-p (cadr parts))
-                  :raw-name (nth (1- minimum) parts)
-                  :canonical-tail
-                  (niwa-resource--canonical-components parts)
-                  :locator-class 'alias
-                  :dynamic-p nil))
-        (let* ((path (and slash (substring tail (1+ slash))))
-               (at (string-match "@" head)))
-          (when (or (null at)
-                    (= at 0)
-                    (= (1+ at) (length head))
-                    (string-match "@" (substring head (1+ at)))
-                    (not (niwa-resource--lowercase-digest-p
-                          (substring head (1+ at)))))
-            (signal
-             'niwa-resource-error
-             (list "Skill address requires a name and lowercase source digest")))
-          (let* ((name (niwa-resource--decode-component
-                        (substring head 0 at)))
-                 (source-key (substring head (1+ at)))
-                 (components (if slash
-                                 (niwa-resource--parse-components path)
-                               nil)))
-            (list :components components :name name :source-key source-key
-                  :dynamic-p nil)))))))
+      (list :dynamic-p t)
+    (let* ((head (car (split-string tail "/")))
+           (at (string-search "@" head))
+           (digest (and at (substring head (1+ at)))))
+      (unless (and at (> at 0) (niwa-resource--lowercase-digest-p digest))
+        (signal 'niwa-resource-error
+                '("Use an exact skill://NAME@SOURCE-KEY from Read skill://")))
+      (let ((parts (niwa-resource--exact-components tail)))
+        (list :name (substring (car parts) 0 (- (1+ (length digest))))
+              :source-key digest :components (cdr parts))))))
 
 (defun niwa-resource--parse-memory-tail (tail)
   "Parse the memory-specific TAIL and return its locator fields."
@@ -629,28 +589,17 @@ digest remains the authority a readable key resolves to."
         alias
       (niwa-resource--memory-root-key root))))
 
-(defun niwa-resource--skill-list (session context)
-  "Return currently discoverable skills for SESSION and CONTEXT."
-  (let* ((workspace (niwa-resource--workspace context session))
-         (workspace-root (and workspace (niwa-workspace-root workspace)))
-         (skills (and session (niwa-session-skills session))))
-    (or skills
-        (niwa-skills-scan workspace-root nil workspace))))
-
-(defun niwa-resource--skill-for-digest (digest session context)
-  "Return the skill whose exact source identity hashes to DIGEST."
+(defun niwa-resource--skill-for-digest (digest session)
+  "Return the enabled source for DIGEST in SESSION's installed catalog."
   (cl-find-if
    (lambda (skill)
-     (let ((source (ignore-errors
-                     (niwa-skill-source-file skill))))
-       (and source
-            (equal digest (niwa-resource-skill-digest source))
-            (or (not (fboundp 'niwa-skills-skill-enabled-p))
-                (niwa-skills-skill-enabled-p skill)))))
-   (niwa-resource--skill-list session context)))
+     (and (niwa-skills-skill-enabled-p skill)
+          (when-let* ((source (niwa-skill-source-file skill)))
+            (equal digest (niwa-resource-skill-digest source)))))
+   (and session (niwa-session-skills session))))
 
-(defun niwa-resource--skill-alias-source (skill)
-  "Return SKILL's readable alias source, or nil when it has none."
+(defun niwa-resource--skill-origin (skill)
+  "Return SKILL's readable origin, or nil when it has none."
   (pcase (niwa-skill-source skill)
     ('project
      (pcase (niwa-skill-source-family skill)
@@ -662,43 +611,6 @@ digest remains the authority a readable key resolves to."
        ('agents 'global-agents)))
     ((or 'bundled 'managed 'plugin)
      (niwa-skill-source skill))))
-
-(defun niwa-resource--skill-alias-address (skill)
-  "Return SKILL's readable alias address, or nil when incomplete."
-  (when-let* ((source (niwa-resource--skill-alias-source skill))
-              (raw-name (niwa-skill-raw-name skill))
-              ((or (not (eq source 'plugin))
-                   (niwa-skill-plugin-name skill))))
-    (concat "skill://" (symbol-name source) "/"
-            (if (eq source 'plugin)
-                (concat
-                 (niwa-resource-encode-component
-                  (niwa-skill-plugin-name skill)) "/")
-              "")
-            (niwa-resource-encode-component raw-name))))
-
-(defun niwa-resource--skill-for-alias (parsed session context)
-  "Resolve PARSED readable skill alias uniquely in SESSION and CONTEXT."
-  (let (matches)
-    (dolist (skill (niwa-resource--skill-list session context))
-      (when (and
-             (eq (plist-get parsed :alias-source)
-                 (niwa-resource--skill-alias-source skill))
-             (equal (plist-get parsed :raw-name)
-                    (niwa-skill-raw-name skill))
-             (equal (plist-get parsed :plugin-name)
-                    (niwa-skill-plugin-name skill))
-             (or (not (fboundp 'niwa-skills-skill-enabled-p))
-                 (niwa-skills-skill-enabled-p skill)))
-        (push skill matches)))
-    (cond
-     ((null matches)
-      (signal 'niwa-resource-error
-              (list "Skill alias does not name an enabled skill; Read skill:// to discover available skills")))
-     ((cdr matches)
-      (signal 'niwa-resource-error
-              (list "Skill alias is ambiguous; Read skill:// and use an exact source address")))
-     (t (car matches)))))
 
 (defun niwa-resource--skill-root (skill)
   "Return SKILL's package root, deriving it from its source when needed."
@@ -728,22 +640,15 @@ digest remains the authority a readable key resolves to."
 The returned plist keeps scheme-specific lookup and path safety inside this
 module.  Function-valued slots are intentionally opaque operations for the
 completion consumer; they do not expose backing roots as candidates.  When
-SCHEME is nil, include metadata for every scheme."
+SCHEME is nil, include roster metadata without resolving skill identities."
   (let* ((session (niwa-resource--session context))
-         (skills (and (memq scheme '(nil skill))
-                      session
+         (skills (and (eq scheme 'skill) session
                       (cl-remove-if-not
                        (lambda (skill)
-                         (let ((source (niwa-skill-source-file skill)))
-                           (and source
-                                (or (null scheme)
-                                    (not (file-remote-p source)))
-                                (or (not (fboundp
-                                          'niwa-skills-skill-enabled-p))
-                                    (niwa-skills-skill-enabled-p skill)))))
-                       (if scheme
-                           (niwa-session-skills session)
-                         (niwa-resource--skill-list session context)))))
+                         (when-let* ((source (niwa-skill-source-file skill)))
+                           (and (not (file-remote-p source))
+                                (niwa-skills-skill-enabled-p skill))))
+                       (niwa-session-skills session))))
          (agents (and (memq scheme '(nil agent history))
                       session
                       (niwa-agent-control-list-agents session)))
@@ -796,8 +701,7 @@ SCHEME is nil, include metadata for every scheme."
                                  (error nil))))
                      (list :skill skill
                            :address address
-                           :alias
-                           (niwa-resource--skill-alias-address skill))))
+                           :origin (niwa-resource--skill-origin skill))))
                  skills))
           :agents
           (mapcar
@@ -925,7 +829,7 @@ yield makes them public under `executions/'."
 ADDRESS may spell components with literal characters or escapes and may end
 a directory with one slash; `:canonical' is the single spelling of its
 identity.  The plist contains decoded `:components', canonical `:canonical', and
-`:locator-class' (`exact', `alias', `session-relative', `workspace-relative',
+`:locator-class' (`exact', `session-relative', `workspace-relative',
 or `dynamic').
 Physical resolution is intentionally not performed here."
   (unless (stringp address)
@@ -1033,8 +937,6 @@ Physical resolution is intentionally not performed here."
               (cond
                ((eq scheme 'skill)
                 (cond
-                 ((plist-get specific :canonical-tail)
-                  (plist-get specific :canonical-tail))
                  ((plist-get specific :name)
                     (concat (niwa-resource-encode-component
                              (plist-get specific :name)) "@"
@@ -1072,9 +974,6 @@ Physical resolution is intentionally not performed here."
               :components components
               :name (plist-get specific :name)
               :source-key (plist-get specific :source-key)
-              :alias-source (plist-get specific :alias-source)
-              :plugin-name (plist-get specific :plugin-name)
-              :raw-name (plist-get specific :raw-name)
               :fragment fragment
               :fragment-p fragment-p
               :pointer (and fragment-data
@@ -1310,6 +1209,22 @@ Items attached to SESSION are marked."
         (setq bytes end)))
     (list :address address :text text :lines (vconcat lines) :spans (vconcat (nreverse spans)))))
 
+(defun niwa-resource--catalog-result (operation address rows empty-message)
+  "Serve OPERATION at ADDRESS over (LINK NAME ...) ROWS, or EMPTY-MESSAGE.
+Glob matches names.  Grep cites Read lines but returns links for file hits."
+  (if (eq operation 'glob) rows
+    (let ((text (mapconcat (lambda (row)
+                             (mapconcat (lambda (field)
+                                          (replace-regexp-in-string "[[:cntrl:]]+" " " field))
+                                        row "\t"))
+                           rows "\n")))
+      (if (eq operation 'grep)
+          (let ((doc (niwa-resource-text-document address text)))
+            (list :resource-search-documents (list (cons "catalog/entries" text))
+                  :resource-search-maps
+                  (list (cons "catalog/entries" (plist-put doc :links (vconcat (mapcar #'car rows)))))))
+        (if rows text empty-message)))))
+
 (defun niwa-resource--mcp-list-result (operation address server-info)
   "Return OPERATION on catalog ADDRESS for SERVER-INFO, or servers if nil."
   (let* ((server (plist-get server-info :name))
@@ -1327,23 +1242,11 @@ Items attached to SESSION are marked."
                               (or (plist-get item :description) "") uri)
                       (list (concat "mcp://" (niwa-resource-encode-component name)) name
                             (symbol-name (or (plist-get item :status) 'unknown))))))
-                items))
-         (text (unless (eq operation 'glob)
-                 (mapconcat (lambda (row)
-                              (mapconcat (lambda (field)
-                                           (replace-regexp-in-string "[[:cntrl:]]+" " " field))
-                                         row "\t"))
-                            rows "\n"))))
-    (cond
-     ((eq operation 'glob) rows)
-     ((eq operation 'grep)
-      (let ((doc (niwa-resource-text-document address text)))
-        (list :resource-search-documents (list (cons "catalog/entries" text))
-              :resource-search-maps
-              (list (cons "catalog/entries" (plist-put doc :links (vconcat (mapcar #'car rows))))))))
-     (rows text)
-     (server (format "No MCP resources advertised by %s" server))
-     (t "No MCP servers configured"))))
+                items)))
+    (niwa-resource--catalog-result
+     operation address rows
+     (if server (format "No MCP resources advertised by %s" server)
+       "No MCP servers configured"))))
 
 (defun niwa-resource--mcp-read (server uri)
   "Read URI from connected MCP SERVER using the mention contract."
@@ -1554,33 +1457,33 @@ context.  Other retained agents and their activity remain untouched."
               (list "Root conversation is unavailable")))
     (niwa-agent-conversation-project-history buffer session)))
 
-(defun niwa-resource--skill-list-result (session context)
-  "Return a canonical listing of discoverable skills."
-  (let ((skills
-         (cl-remove-if-not
-          (lambda (skill)
-            (or (not (fboundp 'niwa-skills-skill-enabled-p))
-                (niwa-skills-skill-enabled-p skill)))
-          (niwa-resource--skill-list session context))))
-    (if skills
-        (let ((alias-counts (make-hash-table :test #'equal))
-              rows)
-          (dolist (skill skills)
-            (when-let* ((alias (niwa-resource--skill-alias-address skill)))
-              (puthash alias (1+ (gethash alias alias-counts 0)) alias-counts)))
-          (dolist (skill skills)
-            (let ((description (or (niwa-skill-description skill) ""))
-                  (alias (niwa-resource--skill-alias-address skill)))
-              (push (cons (niwa-resource--skill-address skill) description)
-                    rows)
-              (when (and alias (= 1 (gethash alias alias-counts)))
-                (push (cons alias description) rows))))
-          (string-join
-           (mapcar (lambda (row) (format "%s\t%s" (car row) (cdr row)))
-                   (sort rows (lambda (left right)
-                                (string-lessp (car left) (car right)))))
-           "\n"))
-      "No discoverable skills")))
+(defun niwa-resource--skill-row (skill)
+  "Describe SKILL on one searchable catalog line."
+  (delq nil
+        (list (niwa-resource--skill-address skill) (niwa-skill-name skill)
+              (when-let* ((origin (niwa-resource--skill-origin skill)))
+                (format "[%s]" origin))
+              (niwa-skill-display-name skill)
+              (when (niwa-skill-path-patterns skill)
+                (if (niwa-skill-active-p skill) "[path-scoped]" "[dormant path-scoped]"))
+              (unless (and (niwa-skill-model-invocable-p skill)
+                           (niwa-skill-effective-model-invocable-p skill))
+                (if (niwa-skill-user-invocable-p skill)
+                    "[user-only]" "[no model invocation]"))
+              (niwa-skill-description skill))))
+
+(defun niwa-resource--skill-list-result (session operation)
+  "Return SESSION's skill catalog for OPERATION."
+  (let ((seen (make-hash-table :test #'equal)) rows)
+    (dolist (skill (and session (niwa-session-skills session)))
+      (when-let* ((file (niwa-skill-source-file skill))
+                  ((niwa-skills-skill-enabled-p skill))
+                  (key (niwa-resource--skill-source-key file))
+                  ((not (gethash key seen))))
+        (puthash key t seen)
+        (push (niwa-resource--skill-row skill) rows)))
+    (niwa-resource--catalog-result operation "skill://" (sort rows :key #'car :lessp #'string<)
+                                   "No discoverable skills")))
 
 (defun niwa-resource--memory-search-roots (roots)
   "Return exact search helper roots for the visible memory ROOTS.
@@ -1656,7 +1559,7 @@ the union index read, which already tolerates missing roots."
                       "\nniwa://quotas/ - Fetch fresh account-wide subscription quotas for all supported backends; append an encoded backend name for one.")))))
       ('skill
        (if (null (plist-get data :source-file))
-           (niwa-resource--skill-list-result session context)
+           (niwa-resource--skill-list-result session operation)
          (signal 'niwa-resource-unavailable
                  (list "Internal resource error: skill file reached discovery execution"))))
       ('agent
@@ -1864,7 +1767,7 @@ before an authorized handler receives a backing path or virtual record."
      ((eq scheme 'skill)
       (unless (plist-get data :dynamic-p)
         (let ((skill (niwa-resource--skill-for-digest
-                      (plist-get data :source-key) session context)))
+                      (plist-get data :source-key) session)))
           (if (not skill)
               (setq data (plist-put data :unavailable-p t))
             (let ((source-file (niwa-skill-source-file skill)))
@@ -1984,11 +1887,6 @@ errors before any content or handler is reached."
       (when (and (eq operation 'apply-patch) (eq scheme 'memory)
                  (niwa-coordination-externally-triggered-p session))
         (signal 'niwa-resource-error '("Memory is read-only in Inbox-triggered tasks")))
-      (when (and (eq scheme 'skill)
-                 (plist-get parsed :dynamic-p)
-                 (not (eq operation 'read)))
-        (signal 'niwa-resource-error
-                (list "Bare skill:// supports Read only; Read skill:// to discover resource addresses, or use ListSkills for model-invocable skills, then search a selected package")))
       ;; A bare directory address names a listing, never a patch endpoint.
       (when (and (null components)
                  (eq operation 'apply-patch))
@@ -2036,33 +1934,9 @@ errors before any content or handler is reached."
        ((eq scheme 'skill)
         (if (plist-get parsed :dynamic-p)
             (setq logical-p t)
-          (let* ((alias-p (eq (plist-get parsed :locator-class) 'alias))
-                 (skill
-                  (if alias-p
-                      (niwa-resource--skill-for-alias
-                       parsed session context)
-                    (niwa-resource--skill-for-digest
-                     (plist-get parsed :source-key) session context))))
-            (if (not skill)
-                (setq data (plist-put data :unavailable-p t))
-              (let* ((source-file (niwa-skill-source-file skill))
-                     (source-key (niwa-resource-skill-digest source-file))
-                     (exact-address
-                      (niwa-resource--skill-address skill components)))
-                (setq root (niwa-resource--skill-root skill)
-                    data (plist-put data :source-key source-key)
-                    data (plist-put
-                          data :source-file
-                          source-file)
-                    data (plist-put
-                          data :exact-address exact-address))
-                (if (memq operation '(glob grep))
-                    (setq physical
-                          (niwa-resource--safe-path root components)
-                          logical-p nil)
-                  (setq physical
-                        (niwa-resource--skill-physical-path
-                         skill root components))))))))
+          (setq data (niwa-resource--refresh-data data)
+                root (plist-get data :root)
+                physical (plist-get data :physical-path))))
        ((memq scheme '(agent history))
         (setq logical-p t)
         (cond

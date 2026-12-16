@@ -26,6 +26,7 @@ resource URI.
 | Session roster | `sessions://` | yes | IDs | summaries | no |
 | Session metadata | `sessions://current`, `sessions://SID` | yes | no | no | no |
 | Working files | `work://`, `work://RELATIVE-PATH`, `work://shared/RELATIVE-PATH` | yes | yes | yes | yes |
+| Skill catalog | `skill://` | yes | names | descriptions | no |
 | Persisted output | `artifact://`, `artifact://HANDLE` | yes | yes | yes | no |
 | Skill package | `skill://NAME@SOURCE-KEY[/RELATIVE-PATH]` | yes | yes | yes | no |
 | Retained agent | `agent://`, `agent://root/PATH[#POINTER]` | yes | no | no | no |
@@ -143,12 +144,7 @@ The address forms have these identity rules:
   persisted output; there is no artifact index or generated ID allocator.
 - `skill://NAME@SOURCE-KEY` uses the full lowercase SHA-256 digest of the
   canonical skill source key. `NAME` labels the source; the digest is the
-  authority. Readable aliases are `skill://local-niwa/SKILL`,
-  `skill://local-agents/SKILL`, `skill://global-niwa/SKILL`,
-  `skill://global-agents/SKILL`, `skill://bundled/SKILL`,
-  `skill://managed/SKILL`, and `skill://plugin/PLUGIN/SKILL`, each with optional
-  descendants. An alias resolves to the exact current full-hash locator without
-  changing the authored address shown in transcripts, errors, or results.
+  authority. Origin labels are metadata, not address aliases.
 - `agent://root/PATH` and `history://root/PATH` name the canonical retained
   agent path without its leading slash. Caller-relative paths and opaque
   storage IDs are rejected. `history://root` names the owning session's main
@@ -351,10 +347,10 @@ content at that source without retargeting the address. Missing, disabled,
 changed, or no-longer-discoverable sources fail as unavailable; package
 descendants remain contained by the selected skill root.
 
-Bare skill listings expose both readable origin aliases and exact full-hash
-addresses. Aliases are conveniences for the currently discovered source: the
-resolver still authorizes the resulting exact source identity, and a missing
-or conflicting origin/name pair does not fall back to another skill.
+Bare `skill://` lists each enabled session source once, including dormant and
+user-only guidance. Glob matches canonical names. Grep searches catalog rows;
+file matches link to packages, while content hits cite the catalog's Read
+lines. No operation on the catalog prepares or invokes a skill.
 
 ### `agent://` and `history://`
 
@@ -708,11 +704,9 @@ text. Completion does not read content, bind a mention, attach context, invoke
 a skill, delegate an agent, make a network request, materialize a session, or
 change durable state. MCP completion uses metadata already held by the current
 connection and never starts or refreshes a connection.
-Where a family has both a readable and a hashed key for the same resource,
-completion offers only the readable one: `skill://` exposes a skill's exact
-`NAME@SOURCE-KEY` locator once the typed tail already contains `@`, or when
-the skill has no unique alias, and `memory://` offers a root's digest key only
-when it has no unique readable key. Both hashed forms remain valid input.
+Skill completion offers only exact `NAME@SOURCE-KEY` locators. `memory://`
+offers a root's digest key only when it has no unique readable key; both
+memory forms remain valid input.
 
 Once a scheme prefix is present, completion constructs only that scheme's
 metadata. Remote backing roots are not enumerated during completion; their

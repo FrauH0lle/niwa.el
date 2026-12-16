@@ -91,8 +91,6 @@
 (declare-function niwa-resource--skill-address
                   "niwa-resource" (skill &optional components))
 (autoload 'niwa-resource--skill-address "niwa-resource")
-(declare-function niwa-resource--skill-alias-address "niwa-resource" (skill))
-(autoload 'niwa-resource--skill-alias-address "niwa-resource")
 
 ;; `niwa-skills-preparation'
 (declare-function niwa-skills-preparation-expand-body
@@ -194,7 +192,7 @@ Root Plan requests use the `planning' workload; a leading user skill
 may override model or effort through the pending request context.
 gptel funcalls the function-valued system prompt before the prompt
 transforms apply this policy to the temp buffer, so any request-time
-consumer of the effective model -- the roster budget included -- must
+consumer of the effective model must
 resolve through this one seam rather than read the buffer's
 `gptel-model' directly.  Once admitted, use the captured effective policy
 even after the pending skill context has been consumed."
@@ -1627,7 +1625,7 @@ CALLBACK is the async tool callback.  ARGS is a plist with optional :query."
 ;;; Shared model listing primitives
 
 (defcustom niwa-skills-listing-max-entry-chars 1536
-  "Maximum characters per skill entry in the model-facing skills roster.
+  "Maximum characters per skill entry in ListSkills results.
 
 Entries longer than this are truncated with an ellipsis so a single
 verbose description cannot starve the rest of the listing.  The
@@ -1678,10 +1676,8 @@ When DORMANT is non-nil, mark the skill as dormant path-scoped."
   (format "- %s%s%s:"
           (niwa-skill-name skill)
           (if dormant " [dormant path-scoped]" "")
-          ;; Prefer the short readable alias; only alias-less skills need the hash.
-          (if-let* ((location (or (niwa-resource--skill-alias-address skill)
-                                  (and (niwa-skill-source-file skill)
-                                       (niwa-resource--skill-address skill)))))
+          (if-let* ((location (and (niwa-skill-source-file skill)
+                                   (niwa-resource--skill-address skill))))
               (format " (%s)" location)
             "")))
 
@@ -1699,7 +1695,7 @@ When DORMANT is non-nil, mark the skill as dormant path-scoped."
   "Return a one-line entry for SKILL.
 
 Format:
-  - name (skill://source/name): description
+  - name (skill://name@source-key): description
 
 `niwa-skills-listing-max-entry-chars' (1,536 by default) caps entries by
 truncation with an ellipsis so a single verbose skill cannot starve

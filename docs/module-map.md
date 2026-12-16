@@ -99,7 +99,7 @@ Data model
   niwa-skills-invoke.el    request context, invocation, fork dispatch, model tools
   niwa-skills-input.el     user token binding, raw dispatch, inline projection
   niwa-skills-plan.el      deterministic user invocation planning and preparation
-  niwa-skills-prompt.el    model-visible roster, reminders, activation
+  niwa-skills-prompt.el    catalog pointer, reminders, activation
   niwa-skills-ui.el        slash commands, cockpit, completion, font-lock
 
 Chat / view

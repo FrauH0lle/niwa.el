@@ -632,12 +632,9 @@ fail explicitly. Bare addresses list only when the family defines discovery.
 Read `niwa://` without a session to find `niwa://docs/`. Glob and Grep can
 search that subtree, not the catalog directory itself.
 
-Skill tools accept exact `skill://NAME@SOURCE-KEY` locators and explicit
-origin aliases for local Niwa, local agents, global Niwa, global agents,
-bundled, managed, and plugin sources. Bare skill listings expose both forms.
-An alias resolves to the exact current full-hash locator for authority while
-transcripts, errors, and results keep the address the model authored; there is
-no unqualified `skill://NAME` alias.
+Read `skill://` for exact `skill://NAME@SOURCE-KEY` addresses. Glob matches
+canonical names and Grep searches the catalog. At a selected address, Read
+inspects source and Glob/Grep search package files. None invokes a skill.
 
 Resource preparation runs after validation and `PreToolUse`, before snapshots
 and tool execution. It resolves the address into a typed attempt without
@@ -688,7 +685,7 @@ it from the receiving conversation's catalog, so an agent sees its own
 specialists. Retained observations use that conversation's admitted engine and
 actual native tool set, including current root Goal attribution; an unrelated
 callback's engine cannot replace the recipient's context.
-It is delivered like the skill catalog: only when it changes, under
+It is delivered like the skill catalog pointer: only when it changes, under
 a budget of `niwa-tools-listing-budget` (default 2%) of the model's context
 window. Tools beyond the budget are counted and left to ToolSearch.
 

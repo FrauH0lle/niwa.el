@@ -183,106 +183,21 @@ consulted; no candidate file is opened."
               (format " - %s" description)
             "")))
 
-(defun niwa-resource-capf--skill-alias-origin (address)
-  "Return the readable source portion of skill alias ADDRESS."
-  (let ((components
-         (split-string
-          (substring address (length "skill://")) "/" t)))
-    (if (equal (car components) "plugin")
-        (string-join (list (car components) (cadr components)) "/")
-      (car components))))
-
-(defun niwa-resource-capf--skill-descendants
-    (tail metadata skill address kind)
-  "Complete package descendants below skill ADDRESS matching TAIL.
-
-KIND labels the readable alias or exact locator."
-  (let ((locator (substring address (length "skill://"))))
-    (when (string-prefix-p (concat locator "/") tail)
-      (niwa-resource-capf--path-entries
-       'skill (niwa-skill-source-dir skill)
-       (substring tail (1+ (length locator))) metadata address
-       (string-trim-left
-        (niwa-resource-capf--skill-annotation skill kind))))))
-
-(defun niwa-resource-capf--skill-aliases (tail metadata aliases)
-  "Return staged readable skill ALIASES matching TAIL."
-  (let (entries)
-    (dolist (entry aliases (nreverse entries))
-      (let* ((skill (plist-get entry :skill))
-             (address (plist-get entry :address))
-             (locator (substring address (length "skill://")))
-             (components (split-string locator "/" nil))
-             (component-count (length components))
-             (stage (length (split-string tail "/" nil))))
-        (cond
-         ((string-prefix-p (concat locator "/") tail)
-          (dolist (descendant
-                   (niwa-resource-capf--skill-descendants
-                    tail metadata skill address
-                    (niwa-resource-capf--skill-alias-origin address)))
-            (push descendant entries)))
-         ((<= stage component-count)
-          (let* ((directory-p (< stage component-count))
-                 (candidate-tail
-                  (concat
-                   (string-join
-                    (butlast components (- component-count stage)) "/")
-                   (and directory-p "/"))))
-            (when (string-prefix-p tail candidate-tail)
-              (push
-               (cons (concat "skill://" candidate-tail)
-                     (if directory-p
-                         (if (= stage 1)
-                             " [skill] aliases"
-                           " [skill] plugin")
-                       (niwa-resource-capf--skill-annotation
-                        skill
-                        (niwa-resource-capf--skill-alias-origin address))))
-               entries)))))))))
-
-(defun niwa-resource-capf--skills (address-tail metadata)
-  "Complete staged skill aliases, exact skills, and bounded descendants.
-
-A skill reachable through a unique readable alias offers its full-hash
-locator only once the typed tail already names one, so the roster is not
-doubled by digests nobody reads."
-  (let ((alias-counts (make-hash-table :test #'equal))
-        (exact-typed-p (string-match-p "@" address-tail))
-        aliases
-        exacts)
-    (dolist (entry (plist-get metadata :skills))
-      (when-let* ((alias (plist-get entry :alias)))
-        (puthash alias (1+ (gethash alias alias-counts 0)) alias-counts)))
-    (dolist (entry (plist-get metadata :skills))
-      (let* ((skill (plist-get entry :skill))
-             (exact (plist-get entry :address))
-             (alias (plist-get entry :alias))
-             (aliased-p (and alias (= 1 (gethash alias alias-counts)))))
-        (when aliased-p
-          (push (list :skill skill :address alias) aliases))
-        (when (or exact-typed-p (not aliased-p))
-          (push (list :skill skill :address exact) exacts))))
-    (setq aliases (nreverse aliases)
-          exacts (nreverse exacts))
-    (append
-     (niwa-resource-capf--skill-aliases address-tail metadata aliases)
-     (let (entries)
-       (dolist (entry exacts (nreverse entries))
-         (let* ((skill (plist-get entry :skill))
-                (address (plist-get entry :address))
-                (locator (substring address (length "skill://"))))
-           (cond
-            ((string-prefix-p (concat locator "/") address-tail)
-             (dolist (descendant
-                      (niwa-resource-capf--skill-descendants
-                       address-tail metadata skill address "exact"))
-               (push descendant entries)))
-            ((string-prefix-p address-tail locator)
-             (push (cons address
-                         (niwa-resource-capf--skill-annotation
-                          skill "exact"))
-                   entries)))))))))
+(defun niwa-resource-capf--skills (tail metadata)
+  "Complete exact skill addresses and package files matching TAIL in METADATA."
+  (cl-loop for entry in (plist-get metadata :skills)
+           for skill = (plist-get entry :skill)
+           for address = (plist-get entry :address)
+           for locator = (substring address (length "skill://"))
+           for annotation = (niwa-resource-capf--skill-annotation
+                             skill (or (plist-get entry :origin) "exact"))
+           append (cond
+                   ((string-prefix-p tail locator) (list (cons address annotation)))
+                   ((string-prefix-p (concat locator "/") tail)
+                    (niwa-resource-capf--path-entries
+                     'skill (niwa-skill-source-dir skill)
+                     (substring tail (1+ (length locator))) metadata address
+                     (string-trim-left annotation))))))
 
 (defun niwa-resource-capf--agents (tail metadata &optional history)
   "Complete agent resource paths for TAIL and METADATA.

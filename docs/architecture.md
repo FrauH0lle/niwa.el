@@ -885,12 +885,10 @@ The system memory-save policy requires Read of `niwa://docs/memory.md` before
 explicit or model-initiated memory mutations. The manual owns root selection,
 frontmatter, index maintenance and forget semantics.
 
-Skill catalogs retain canonical invocation names and a one-line purpose (first
-sentence/line, at most 160 characters). ListSkills still searches full authored
-names/descriptions and returns detailed discovery entries; Skill retrieves the
-body. The context-relative total catalog budget remains a final safeguard.
-Path-scoped discovery is optional and does not promote a skill into the shared
-catalog. Stable skill policy remains available even when that catalog is empty.
+The retained Skills observation points to `skill://` instead of enumerating
+skills. Read lists enabled sources; Grep searches descriptions, including
+dormant and user-only guidance. Skill preparation remains a separate action.
+Stable invocation policy applies even with an empty catalog.
 
 The specialist tool listing names each tool the conversation may call through
 `niwa-call-tool` in live Eval but does not have natively, with its calling shape and one-line summary

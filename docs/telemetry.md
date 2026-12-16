@@ -447,7 +447,7 @@ cancellation releases the fence and leaves the machine retryable.
   class and code but not quotable from telemetry;
 - Agent summary preparation uses that same context-summary span; the parent
   handle stores only provider/model/effort metadata and never summary content;
-- skill-roster advertisement and model/user skill invocation outcomes; and
+- model/user skill invocation outcomes; and
 - profiler environment snapshots, prompt failures, and saved artifacts.
 
 ## Reproducing a Goal run

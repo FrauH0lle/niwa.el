@@ -8,6 +8,9 @@
 
 (require 'seq)
 (require 'niwa-tool-fs-search)
+(require 'niwa-tool-fs)
+(require 'niwa-pipeline)
+(require 'niwa-tools)
 (require 'niwa-structs)
 (require 'niwa-skills-core)
 (require 'niwa-execution)
@@ -558,12 +561,12 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
               (should-not (string-match-p "ignored\\.txt" result))
               (should-not (string-match-p (regexp-quote root) result)))))
       (delete-directory root t)))
-  :doc "globs a readable skill alias and preserves it in result paths"
+  :doc "globs an exact skill address and preserves it in result paths"
   (let* ((root (make-temp-file "niwa-glob-skill-alias-" t))
          (skill-dir (file-name-concat root "demo"))
          (skill-file (file-name-concat skill-dir "SKILL.md"))
          (child (file-name-concat skill-dir "prompt.md"))
-         (address "skill://local-agents/demo")
+         (address (format "skill://demo@%s" (niwa-resource-skill-digest skill-file)))
          (skill (niwa-skill--create
                  :name "demo" :raw-name "demo" :source 'project
                  :source-family 'agents :source-file skill-file
@@ -583,7 +586,7 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
                    #'niwa-tool-fs-search-glob
                    (list :pattern "*.md" :path address))))
             (should (string-match-p
-                     "skill://local-agents/demo/prompt\\.md" result))
+                     (concat address "/prompt\\.md") result))
             (should-not (string-match-p (regexp-quote root) result))))
       (delete-directory root t)))
   :doc "searches every configured memory root and rewrites paths with root identities"
@@ -882,12 +885,12 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
               (should-not (string-match-p "ignored\\.txt" result))
               (should-not (string-match-p (regexp-quote root) result)))))
       (delete-directory root t)))
-  :doc "greps a readable skill alias and preserves it in result paths"
+  :doc "greps an exact skill address and preserves it in result paths"
   (let* ((root (make-temp-file "niwa-grep-skill-alias-" t))
          (skill-dir (file-name-concat root "demo"))
          (skill-file (file-name-concat skill-dir "SKILL.md"))
          (child (file-name-concat skill-dir "prompt.md"))
-         (address "skill://local-agents/demo")
+         (address (format "skill://demo@%s" (niwa-resource-skill-digest skill-file)))
          (skill (niwa-skill--create
                  :name "demo" :raw-name "demo" :source 'project
                  :source-family 'agents :source-file skill-file
@@ -908,7 +911,7 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
                    (list :pattern "needle" :path address
                          :output_mode "content"))))
             (should (string-match-p
-                     "skill://local-agents/demo/prompt\\.md:1:public needle" result))
+                     (concat address "/prompt\\.md:1:public needle") result))
             (should-not (string-match-p (regexp-quote root) result))))
       (delete-directory root t)))
   :doc "runs ripgrep in a remote target and returns target-native paths"
@@ -1441,6 +1444,46 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
               (funcall returned-cancel)
               (should (= 1 cancel-count)))))
       (delete-directory root t))))
+
+(niwa-deftest niwa-tool-fs-search/pipeline-cancel
+  (:quiet t :doc "ordinary and Markdown searches stop pending helpers once and ignore late results")
+  (let* ((root default-directory)
+         (workspace (niwa-workspace--create :root root :id root :type 'project))
+         (niwa-resource--source-dir root)
+         (file (file-name-concat root "docs/a.md"))
+         (hit (list :exit-code 0 :output (concat file "\0")))
+         (niwa-permission-rules nil))
+    (make-directory (file-name-directory file) t)
+    (with-temp-file file (insert "needle\n"))
+    (with-temp-buffer
+      (org-mode)
+      (setq-local niwa--session (niwa-session--create :workspace workspace :working-directory root))
+      (niwa-tool-fs--register)
+      (pcase-dolist (`(,name ,path ,pending . ,advance)
+                     '(("Glob" "." "niwa-glob") ("Grep" "." "niwa-grep")
+                       ("Glob" "niwa://docs/" "niwa-glob")
+                       ("Grep" "niwa://docs/" "niwa-grep-files")
+                       ("Grep" "niwa://docs/" "niwa-grep" t)
+                       ("Grep" "niwa://docs/a.md" "niwa-grep")))
+        (let (launched stopped outcomes cancel)
+          (cl-letf (((symbol-function 'niwa-execution-start-helper)
+                     (lambda (callback helper &rest _)
+                       (push (cons helper callback) launched)
+                       (lambda () (push helper stopped)))))
+            (setq cancel (niwa-pipeline-run-tool-outcome
+                          (niwa-tool-get name) (lambda (value) (push value outcomes))
+                          (list :pattern (if (equal name "Glob") "*.md" "needle") :path path)))
+            (when advance
+              (should (equal (caar launched) "niwa-grep-files"))
+              (funcall (cdar launched) hit))
+            (should (equal (caar launched) pending))
+            (funcall cancel)
+            (funcall cancel)
+            (should (= 1 (cl-count pending stopped :test #'equal)))
+            (funcall (cdar launched) hit)
+            (should (= (length launched) (if advance 2 1)))
+            (should (equal (mapcar (lambda (row) (plist-get row :reason)) outcomes)
+                           '(cancelled)))))))))
 
 (niwa-deftest niwa-tool-fs-search/execution-cancel
   (:doc "execution artifact cancellation forwards once and suppresses late delivery")

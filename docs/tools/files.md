@@ -21,6 +21,7 @@ are not filesystem paths.
 | `sessions://current`, `sessions://SID` | Yes | No | No | Coordination metadata, not transcript access |
 | `work://` | Yes | Yes | Yes | Session working files and workspace shared files |
 | `artifact://` | Yes | Yes | Yes | Persisted tool/execution output |
+| `skill://` | Yes | Names | Catalog | Enabled skill descriptions |
 | Selected `skill://` package | Yes | Yes | Yes | Discovered skill package |
 | `agent://` | Yes | No | No | Latest settled retained-agent results or active-turn status |
 | Bare `history://` | Yes | No | No | Conversation discovery |
@@ -39,7 +40,7 @@ are not filesystem paths.
 
 Read `niwa://docs/` for the index and immediate entries, or Glob `**/*.md`
 there to list manuals recursively. Packaged manuals do not grant tool access.
-Bare `skill://` supports Read only; Glob and Grep require a selected package.
+Bare `skill://` searches metadata only. Select a package to search its files.
 Read a bare family address to list current entries, except memory uses
 `memory://root`. For memory descendants, use the returned
 `memory://ROOT-KEY/RELATIVE-PATH`; root keys may be readable names or hashes.
@@ -93,20 +94,8 @@ direct-file Read and Glob/Grep keep their ordinary contracts.
 
 Skill exact locators have the form `skill://NAME@SOURCE-KEY[/RELATIVE-PATH]`,
 where SOURCE-KEY is the full lowercase SHA-256 source identity from discovery.
-Readable aliases select the current discovered origin:
-
-```text
-skill://local-niwa/SKILL
-skill://local-agents/SKILL
-skill://global-niwa/SKILL
-skill://global-agents/SKILL
-skill://bundled/SKILL
-skill://managed/SKILL
-skill://plugin/PLUGIN/SKILL
-```
-
-Each accepts descendants such as `/README.md`. Results retain the authored
-alias; a missing or ambiguous origin does not fall back to another skill.
+Use the returned address as written. Append `/README.md` for a descendant.
+Reading source does not invoke a skill or prepare its dependencies.
 
 MCP locators encode the entire server name and native resource URI as separate
 URI components: `mcp://ENCODED-SERVER/ENCODED-RESOURCE-URI`. Encode internal

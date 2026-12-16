@@ -71,8 +71,6 @@
                    ("history://root/" . "history://root")
                    ("history://%72oot" . "history://root")
                    ("history://%73aved/session" . "history://saved/session")
-                   ("skill://local%2dniwa/review"
-                    . "skill://local-niwa/review")
                    ("mcp://server/" . "mcp://server")
                    ("shared://library/System Design/sheet.png"
                     . "shared://library/System%20Design/sheet.png")))
@@ -204,24 +202,11 @@
     (should (plist-get empty :fragment-p))
     (should (equal "" (plist-get empty :fragment)))
     (should-not (plist-get empty :pointer)))
-  :doc "parses readable standard and plugin skill aliases"
-  (let ((ordinary
-         (niwa-resource-parse-address
-          "skill://local-agents/demo/templates/prompt.tmpl"))
-        (plugin
-         (niwa-resource-parse-address
-          "skill://plugin/superpowers/brainstorming/references/guide.md")))
-    (should (eq 'alias (plist-get ordinary :locator-class)))
-    (should (eq 'local-agents (plist-get ordinary :alias-source)))
-    (should (equal "demo" (plist-get ordinary :raw-name)))
-    (should (equal '("templates" "prompt.tmpl")
-                   (plist-get ordinary :components)))
-    (should (eq 'alias (plist-get plugin :locator-class)))
-    (should (eq 'plugin (plist-get plugin :alias-source)))
-    (should (equal "superpowers" (plist-get plugin :plugin-name)))
-    (should (equal "brainstorming" (plist-get plugin :raw-name)))
-    (should (equal '("references" "guide.md")
-                   (plist-get plugin :components)))))
+  :doc "rejects legacy skill aliases and wildcards in exact addresses"
+  (dolist (address (list "skill://local-agents/demo/templates/prompt.tmpl"
+                         "skill://plugin/superpowers/brainstorming/references/guide.md"
+                         (concat "skill://demo@" (make-string 64 ?a) "/*.md")))
+    (should-error (niwa-resource-parse-address address) :type 'niwa-resource-error)))
 
 (niwa-deftest niwa-resource-completion-metadata ()
   ,test
@@ -241,7 +226,7 @@
                    (unless (eq root-scheme scheme)
                      (error "Unrelated path root ran"))
                    (funcall resource-root-function root-scheme owner)))
-                ((symbol-function 'niwa-resource--skill-list)
+                ((symbol-function 'niwa-skills-scan)
                  (lambda (&rest _)
                    (error "Skill discovery ran during completion")))
                 ((symbol-function 'niwa-agent-control-list-agents)

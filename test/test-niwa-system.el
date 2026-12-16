@@ -413,11 +413,11 @@
                        :workspace workspace
                        :working-directory root-dir
                        :session session))))
-                (dolist (scheme '("work://" "artifact://" "skill://"
+                (dolist (scheme '("work://" "artifact://"
                                   "memory://" "mcp://" "niwa://"))
                   (should (string-match-p (regexp-quote scheme) roster)))
-                ;; Alias and hash detail lives in the on-demand manual.
-                (should-not (string-search "skill://local-niwa/SKILL" roster))
+                ;; Skills advertise their root once, in their own observation.
+                (should-not (string-search "skill://" roster))
                 (dolist (scheme '("agent://" "history://root"))
                   (should-not (string-match-p (regexp-quote scheme) roster)))))))
       (delete-directory save-path t))))
@@ -553,12 +553,12 @@
       (should (< config-pos memory-pos))
       (should (< memory-pos env-pos))))
 
-  :doc "appends active skills after environment when a session exposes them"
+  :doc "appends skill discovery after environment when a session exposes them"
   (let* ((ws (niwa-workspace-get-or-create
               'project root-dir root-dir "sysproj"))
          (session (niwa-session-create "main" ws))
          (skill (niwa-skill--create
-                 :name "review-spec"
+                 :name "review-spec" :source-file (file-name-concat root-dir "SKILL.md")
                  :description "Review a spec"
                  :active-p t
                  :model-invocable-p t)))
@@ -571,7 +571,8 @@
                       :refresh-buffer (current-buffer)))
              (env-pos (string-match-p "## Environment" prompt))
              (skills-pos (string-match-p "## Skills" prompt)))
-        (should (string-match-p "^- review-spec: Review a spec$" prompt))
+        (should-not (string-search "Review a spec" prompt))
+        (should (string-search "Read `skill://`" prompt))
         (should (string-match-p "native Skill" prompt))
         (should (and env-pos skills-pos))
         (should (< env-pos skills-pos)))))
@@ -582,7 +583,7 @@
               'project root-dir root-dir "sysproj"))
          (session (niwa-session-create "main" ws subdir))
          (skill (niwa-skill--create
-                 :name "review-spec"
+                 :name "review-spec" :source-file (file-name-concat root-dir "SKILL.md")
                  :description "Review a spec"
                  :active-p t
                  :model-invocable-p t)))

@@ -565,9 +565,6 @@ present."
             lines))
     (when session
       (push "- `artifact://` - persisted tool and execution output." lines))
-    (when (plist-get metadata :skills)
-      (push "- `skill://` - skill packages; the Skills section lists their addresses."
-            lines))
     (when retained
       (push "- `agent://` - retained agent results for this session." lines))
     (when (plist-get metadata :notes-p)

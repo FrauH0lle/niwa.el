@@ -6,22 +6,14 @@ Status: accepted. Catalog transport follows [ADR 0115](0115-retain-delivered-con
 
 Skills are discoverable capabilities, with explicit invocation and preparation
 boundaries. A stable system component explains user invocation, optional
-selection, and guidance lifetime. A compact catalog arrives through retained
-current-context updates. It contains enabled, model-invocable skills without
-path restrictions, using canonical names, registered `skill://` source addresses,
-and short purposes. Detailed descriptions remain searchable through ListSkills.
-Read inspects source; Skill prepares and invokes it. Neither discovery nor source
-inspection proves that a skill has been invoked.
-
-The catalog budget defaults to 2% of the effective request model's context
-window, estimated at four characters per token. Purposes use the first sentence
-or line, capped at 160 characters. Descriptions shrink before entries disappear.
-The stable policy advertises ListSkills even when the catalog is empty or cannot
-fit. Display names are UI-only; canonical names include source/plugin prefixes
-when required to disambiguate invocation.
+selection, and guidance lifetime. A retained Skills observation points to
+`skill://`. The searchable catalog includes each enabled source once, with
+its canonical name, description and exact address. Disabled model invocation
+limits preparation, not discovery. Read inspects source; Skill prepares and
+invokes it. Neither discovery nor inspection proves invocation.
 
 Path-scoped skills use optional recipient-local notices and ListSkills. Matching
-file activity affects catalog eligibility, not required workflow or authority.
+file activity affects default ListSkills visibility, not workflow or authority.
 A query can find dormant skills; exact invocation may use one without activating
 its default-listing visibility. Notice acknowledgement occurs only on delivery,
 independently for each conversation. A changed skill fact can rearm a notice;
@@ -57,8 +49,8 @@ files. Exact source addresses enable inspection without host-path rediscovery.
 Keeping changing catalogs out of the system prefix preserves earlier request
 content and updates retained workers. Recipient-local acknowledgements prevent a
 child's observation from suppressing its parent's notice or a cancelled request
-from consuming its own retry. Optional notices can leave context; ListSkills is
-the rediscovery path, while required body fidelity belongs to compaction.
+from consuming its own retry. Optional notices can leave context; the catalog
+supports rediscovery, while required body fidelity belongs to compaction.
 
 Required attachments allow shared authored rules without copying them into every
 leaf skill. Literal provenance and inherited origin constrain this exception to
@@ -66,6 +58,10 @@ recursive interpretation. Structured render metadata keeps the user-facing
 prepared body and dependency names independent of provider reminder wrappers.
 
 ## Decision history
+
+- **A catalog pointer replaces the budgeted retained roster.** Short purposes
+  omitted details and hid dormant and user-only guidance. Searching metadata
+  on demand allows discovery without sending every entry or invoking it.
 
 - **ADR 0008 initially placed the roster at the tail of the system prompt**, with
   no source paths and no section for an empty catalog. This replaced a recurring

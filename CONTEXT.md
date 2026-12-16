@@ -177,8 +177,9 @@ Memory terms below are defined operationally in the [curated-memory](docs/memory
 - **skill execution context** — The location in which a skill command runs: `inline` in the current session context or `fork` in a dedicated sub-agent.
 - **skill mention binding** — The association between one user-written `$skill` token and the exact discovered skill source it names, independent of later same-name lookup.
 - **skill policy override** — Session-preset model and reasoning-effort policy applied to an existing skill invocation without changing or duplicating the skill.
-- **skill roster** — The model-facing list of active skill names and descriptions, including only enough metadata for the model to decide whether to invoke a skill.
-- **skill lookup** — A model-facing search over enabled model-invocable skills, including dormant path-scoped skills that are not present in the active skill roster.
+- **skill catalog** — The enabled sources listed at `skill://`, including dormant path-scoped and user-only guidance. Each description links to an exact source. Reading it does not invoke a skill.
+- **skill roster** — The active model-invocable skills returned by `ListSkills` without a query, not an automatic prompt section.
+- **skill lookup** — A search by purpose or name that can find guidance outside the active skill roster without granting permission to invoke it.
 - **plugin** — A reusable extension bundle discovered from a plugin manifest. A plugin may contribute skills, hooks, and other implemented extension components.
 - **plugin activation** — A workspace-scoped decision that makes a plugin's implemented components active for sessions in that workspace until disabled.
 - **pending plugin hook consent** — A plugin activation state where plugin skills may remain active, but executable plugin hooks are withheld until the user reviews and approves the changed hook surface.

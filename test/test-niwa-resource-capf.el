@@ -129,7 +129,7 @@
       (delete-directory save-path t))))
 
 (niwa-deftest niwa-resource-capf-skills
-  (:doc "stages readable skill aliases before exact bounded candidates")
+  (:doc "offers exact skill sources and bounded descendants")
   (let* ((root (make-temp-file "niwa-resource-capf-skill-" t))
          (skill-dir (file-name-concat root "alpha"))
          (skill-file (file-name-concat skill-dir "SKILL.md"))
@@ -177,12 +177,7 @@
                 (let* ((result (niwa-resource-capf))
                        (candidates
                         (niwa-resource-capf-test--candidates result)))
-                  (should (member "skill://local-niwa/" candidates))
-                  (should (member "skill://plugin/" candidates))
-                  ;; A unique readable alias covers the skill, so the
-                  ;; hashed locator is not offered beside it.
-                  (should-not (member exact candidates))
-                  (should-not (member plugin-exact candidates))
+                  (should (equal (sort candidates #'string<) (list exact plugin-exact)))
                   (dolist (candidate candidates)
                     (should-not (get-text-property
                                  0 'niwa-mention-binding candidate)))))
@@ -194,59 +189,33 @@
                                   (niwa-resource-capf-test--candidates
                                    result)))
                   (should (string-match-p
-                           "\\[exact\\]"
+                           "\\[local-niwa\\]"
                            (niwa-resource-capf-test--annotation
                             result exact)))))
               (with-temp-buffer
                 (setq niwa--session session)
-                (insert "skill://local-niwa/")
-                (let ((result (niwa-resource-capf)))
-                  (should
-                   (member "skill://local-niwa/alpha"
-                           (niwa-resource-capf-test--candidates result)))
-                  (should
-                   (string-match-p
-                    "\\[local-niwa\\].*Alpha skill"
-                    (niwa-resource-capf-test--annotation
-                     result "skill://local-niwa/alpha")))))
-              (with-temp-buffer
-                (setq niwa--session session)
-                (insert "skill://plugin/")
-                (should
-                 (equal '("skill://plugin/demo/")
-                        (niwa-resource-capf-test--candidates
-                         (niwa-resource-capf)))))
-              (with-temp-buffer
-                (setq niwa--session session)
-                (insert "skill://plugin/demo/")
-                (should
-                 (equal '("skill://plugin/demo/beta")
-                        (niwa-resource-capf-test--candidates
-                         (niwa-resource-capf)))))
-              (with-temp-buffer
-                (setq niwa--session session)
-                (insert "skill://local-niwa/alpha/")
+                (insert (concat exact "/"))
                 (let* ((result (niwa-resource-capf))
                        (candidates
                         (niwa-resource-capf-test--candidates result)))
                   (should
-                   (member "skill://local-niwa/alpha/template.txt"
+                   (member (concat exact "/template.txt")
                            candidates))
                   (should
                    (string-match-p
                     "\\[local-niwa\\].*Alpha skill"
                     (niwa-resource-capf-test--annotation
-                     result "skill://local-niwa/alpha/template.txt")))
-                  (should (member "skill://local-niwa/alpha/nested"
+                     result (concat exact "/template.txt"))))
+                  (should (member (concat exact "/nested")
                                   candidates))
                   (should-not
-                   (member "skill://local-niwa/alpha/nested/deep.txt"
+                   (member (concat exact "/nested/deep.txt")
                            candidates))))
               (with-temp-buffer
                 (setq niwa--session session)
-                (insert "skill://plugin/demo/beta/")
+                (insert (concat plugin-exact "/"))
                 (should
-                 (member "skill://plugin/demo/beta/prompt.md"
+                 (member (concat plugin-exact "/prompt.md")
                          (niwa-resource-capf-test--candidates
                           (niwa-resource-capf)))))
               (with-temp-buffer

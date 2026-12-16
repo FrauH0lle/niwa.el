@@ -47,9 +47,8 @@ destination is a non-bare session-owned `work://` descendant outside
 the tree-wide workspace mutation boundary. Shared and memory writes cannot
 borrow that exception. Note conversations use this same session Plan boundary.
 
-Explicit skill-origin aliases resolve to the current exact full-hash locator
-while preserving the authored alias in model-visible output. There is no
-unqualified name alias. `niwa://` is always advertised for Read discovery.
+Skill locators use exact full source digests, not origin or name aliases.
+`niwa://` is always advertised for Read discovery.
 `niwa://docs/` exposes installed Markdown through Read, Glob and Grep without
 a session. Glob and Grep intersect the caller's file selection with installed
 Markdown on the client, even for remote workspaces. This family exposes neither
@@ -74,8 +73,9 @@ execution bytes outrank conflicting fixed raw/gzip evidence, and failed hash
 verification cannot fall back to it. Compressed locally retained execution
 evidence absent from the captured publication remains consumable after TRAMP
 takeover; ordinary portable artifacts gain no fixed-cache fallback.
-Bare `skill://` supports Read discovery only; searches require a selected
-package. Model-facing prepared skills disclose each contribution's exact source
+Bare `skill://` supports Read, name Glob and catalog Grep. Only a selected
+package exposes files.
+Model-facing prepared skills disclose each contribution's exact source
 address without changing raw preparation, hook inputs, or collapsed render
 bodies. Source disclosure identifies content for inspection; it grants no
 authority to read or invoke the skill.
@@ -133,6 +133,11 @@ boundaries. Empty discovery does not create storage, and an address is never a
 substitute for checking a settled operation's result.
 
 ## Decision history
+
+- **Exact skill links replace origin aliases.** Two addresses per source
+  duplicated discovery rows and a readable alias could retarget after refresh.
+  The former Read-only root now supports metadata search so finding guidance
+  by purpose does not require opening every package.
 
 All revisions below refine ADR 0104's closed resolver decision.
 

@@ -412,7 +412,7 @@ per-section inclusion flags and no automatic skills inference: selecting
 The built-ins all receive scoped `AGENTS.md` / `AGENTS.local.md` and
 environment context without inheriting the main coding-assistant role. Worker
 also receives memory; Explorer, verifier, and reviewer do not. Worker and
-Explorer select the active skills roster and expose `Skill` / `ListSkills`;
+Explorer select the skill catalog pointer and expose `Skill` / `ListSkills`;
 verifier and reviewer remain skill-free. Worker, Explorer, and verifier share
 the reporting tone, while reviewer relies on its strict output contract.
 

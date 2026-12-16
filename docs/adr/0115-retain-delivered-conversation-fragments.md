@@ -10,7 +10,7 @@ staging without delivery creates no history. Trusted injection records retain
 complete bodies and reconstruct separate user messages after the current prompt
 or complete tool results.
 
-Named workspace guidance, environment, Goal facts and policy, skill catalogs,
+Named workspace guidance, environment, Goal facts and policy, skill discovery,
 memory indexes, journal discovery, and resource availability are independently
 retained observations. When a selected section changes, deliver its complete
 current contents and explicitly state that other sections remain applicable.
@@ -62,6 +62,10 @@ retires records with their history. Estimates count guidance bodies rather than
 encoded metadata. Provider cache retention and serving remain external limits.
 
 ## Decision history
+
+- **Skills now retains a catalog pointer, not individual descriptions.**
+  On-demand discovery replaces the budgeted roster (ADR 0008); keeping the
+  observation identity lets the pointer supersede previously delivered lists.
 
 - **Ephemeral reminders to retained delivery:** installed lifecycle measurements
   found six changed history boundaries and five cached-token drops across eight
