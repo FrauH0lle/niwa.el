@@ -1593,6 +1593,9 @@ from a private copy the Read releases."
 Saved history returns a canceller while preparation continues asynchronously."
   (let* ((address (plist-get args :file_path))
          (attempt (niwa-tool-fs-resource-attempt address)))
+    ;; MCP fetches text during execution, before the resource callback runs.
+    (when (and attempt (string-prefix-p "mcp://" address t))
+      (niwa-tool-fs-read--virtual-args args))
     (if attempt
         (niwa-resource-execute-async
          attempt callback

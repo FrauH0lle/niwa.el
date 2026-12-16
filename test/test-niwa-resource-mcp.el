@@ -113,6 +113,30 @@
             (test-niwa-resource-mcp--call nil "Grep" :path "mcp://docs/test%3A1" :pattern ".")
             (should-not calls)))))))
 
+(niwa-deftest niwa-resource-mcp-read-options
+  (:doc "Read rejects invalid text options without contacting the MCP server")
+  (with-temp-buffer
+    (niwa-tools-register)
+    (let ((mcp-server-connections (make-hash-table :test #'equal))
+          (link "mcp://docs/db%3Aone") calls)
+      (puthash "docs" 'current mcp-server-connections)
+      (cl-letf (((symbol-function 'mcp-hub-get-servers)
+                 (lambda () '((:name "docs" :status connected))))
+                ((symbol-function 'mcp-read-resource)
+                 (lambda (&rest args)
+                   (push args calls)
+                   '(:contents [(:text "first\nsecond\nthird")]))))
+        (dolist (options '((:pages "1") (:offset -1) (:limit -1) (:max_width 100)
+                           (:char_offset -1) (:char_offset 1 :limit 2)))
+          (apply #'test-niwa-resource-mcp--call nil "Read" :file_path link options))
+        (test-niwa-resource-mcp--call nil "Read" :file_path "MCP://docs/db%3Aone" :pages "1")
+        (should-not calls)
+        (let ((page (test-niwa-resource-mcp--call
+                     t "Read" :file_path link :offset 2 :limit 1)))
+          (should (string-search "second" page))
+          (should-not (string-match-p "first\\|third" page))
+          (should (equal calls '((current "db:one")))))))))
+
 (niwa-deftest niwa-resource-mcp-bounds
   (:doc "Catalog and body pages stay bounded; missing servers never fall back")
   (with-temp-buffer
