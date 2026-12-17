@@ -676,6 +676,7 @@ it read-only instead of corrupting the writer's transcript.
 |------------------------------------------|-------------------------------------------------------|
 | `niwa-sessions-directory`             | Directory for sessions (default `.niwa/sessions/`). |
 | `niwa-session-max-age-days`           | Auto-cleanup age, in days; swept at most daily. `nil` disables. |
+| `niwa-session-migration-backup-max-age-days` | Age, in days, after which migration backups are deleted (default 3). `nil` keeps them. |
 | `niwa-session-checkpoint-interval`    | Seconds between checkpoints while a request runs.      |
 | `niwa-file-history-max-snapshot-bytes` | Maximum size for an individual file snapshot.         |
 | `niwa-view-input-history-size`        | Size of the workspace input history ring.              |

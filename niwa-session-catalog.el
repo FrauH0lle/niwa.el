@@ -128,6 +128,19 @@ session."
           (const :tag "No floor" nil))
   :group 'niwa)
 
+(defcustom niwa-session-migration-backup-max-age-days 3
+  "Auto-cleanup age for session migration backups, in days.
+
+The standalone migration keeps each upgraded session's original in a
+hidden `.migration-backup-*' sibling.  The session sweep deletes backups
+older than this, independently of `niwa-session-max-age-days'.  A
+sessions directory with a `.migration-lock' is skipped: after an
+interrupted migration a backup may hold the only original.  A nil value
+keeps backups."
+  :type '(choice (integer :tag "Days")
+          (const :tag "Disabled" nil))
+  :group 'niwa)
+
 ;;
 ;;; Session listing & resume command
 
@@ -1064,7 +1077,7 @@ no input is pending.  A batch Emacs never sweeps from activity, for the
 same reason it does not sweep at exit.  Return the queued timer, or
 nil when nothing was queued."
   (when (and workspace
-             niwa-session-max-age-days
+             (or niwa-session-max-age-days niwa-session-migration-backup-max-age-days)
              (not noninteractive)
              (niwa-session-persistence--cleanup-due-p workspace))
     (niwa-transport-schedule-idle
@@ -1249,8 +1262,33 @@ confirmation in the Sessions picker.  Return non-nil only when deleted."
   (niwa-session-persistence--delete-saved
    workspace save-path 0))
 
+(defun niwa-session-persistence-cleanup-migration-backups (workspace)
+  "Delete WORKSPACE's migration backups older than the configured age.
+See `niwa-session-migration-backup-max-age-days'.  Return the number deleted."
+  (let ((sessions (niwa-session-artifacts-sessions-dir workspace))
+        (deleted 0))
+    (when (and niwa-session-migration-backup-max-age-days
+               (file-directory-p sessions)
+               (not (file-exists-p (file-name-concat sessions ".migration-lock"))))
+      (let ((cutoff (- (float-time)
+                       (* niwa-session-migration-backup-max-age-days 86400))))
+        (dolist (backup (directory-files sessions t "\\`\\.migration-backup-"))
+          (let ((attributes (file-attributes backup)))
+            (when (and (eq t (file-attribute-type attributes))
+                       (< (float-time (file-attribute-modification-time attributes))
+                          cutoff)
+                       ;; One undeletable backup must not end the sweep.
+                       (condition-case nil
+                           (progn (delete-directory backup t) t)
+                         (error nil)))
+              (cl-incf deleted))))))
+    deleted))
+
 (defun niwa-session-persistence-cleanup-expired (workspace &optional force scan)
   "Delete WORKSPACE sessions older than `niwa-session-max-age-days'.
+Also delete migration backups past
+`niwa-session-migration-backup-max-age-days', even when the session age
+cap is nil.
 
 Scans session directories independently of resume compatibility.  Uses
 `:updated-at' when available, otherwise the sidecar or directory modification
@@ -1272,6 +1310,12 @@ Workspace schedule pins prevent expiry, but not explicit deletion.
 
 Returns the number of sessions deleted, or nil when the cap is nil or the
 workspace was swept too recently."
+  (when (or force (niwa-session-persistence--cleanup-due-p workspace))
+    ;; Without a session sweep, the backup step owns the daily throttle.
+    (unless niwa-session-max-age-days
+      (puthash (niwa-session-persistence--cleanup-key workspace) (float-time)
+               niwa-session-persistence--cleanup-throttle))
+    (niwa-session-persistence-cleanup-migration-backups workspace))
   (when niwa-session-max-age-days
     (let ((ws-key (niwa-session-persistence--cleanup-key workspace)))
       (when (or force (niwa-session-persistence--cleanup-due-p workspace))

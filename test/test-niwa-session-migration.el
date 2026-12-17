@@ -209,6 +209,20 @@
                      (plist-get (niwa-migrate-session--read
                                  (file-name-concat backup "session.meta.eld")) :version)))))
 
+  :doc "a successful install replaces the session's older backups, not others'"
+  (niwa-migration-test--with-source "v0.5.99"
+    (let* ((niwa-migrate-session--steps niwa-migration-test--steps)
+           (parent (file-name-directory (directory-file-name source)))
+           (name (file-name-nondirectory (directory-file-name source)))
+           (old (file-name-concat parent (concat ".migration-backup-" name "-Old123")))
+           (other (file-name-concat parent (concat ".migration-backup-" name "x-Kept12"))))
+      (make-directory (file-name-concat old "session") t)
+      (make-directory (file-name-concat other "session") t)
+      (let ((backup (plist-get (cdar (niwa-migrate-sessions source)) :backup)))
+        (should (file-directory-p backup))
+        (should-not (file-exists-p old))
+        (should (file-directory-p other)))))
+
   :doc "already-current metadata is not rewritten or backed up"
   (niwa-migration-test--with-source niwa-session-codec-format-version
     (let ((before (directory-files root t))
@@ -488,7 +502,13 @@ Return (EXIT-STATUS . OUTPUT)."
         (let ((restored (niwa-migration-test--cli root)))
           (should (zerop (car restored)))
           (should (string-search "old: MIGRATED" (cdr restored))))
-        (should (equal original (niwa-migration-test--tree backup)))
+        ;; The rerun's backup holds the same original and supersedes the
+        ;; interrupted run's.
+        (let ((remaining (directory-files sessions t "\\`\\.migration-backup-old-")))
+          (should (length= remaining 1))
+          (should-not (file-exists-p backup))
+          (should (equal original (niwa-migration-test--tree
+                                   (file-name-concat (car remaining) "session")))))
         (let ((once (niwa-migration-test--tree state))
               (again (niwa-migration-test--cli root)))
           (should (zerop (car again)))

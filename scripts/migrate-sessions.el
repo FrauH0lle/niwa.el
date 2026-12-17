@@ -919,7 +919,8 @@ Only a portable session released without ever publishing returns nil."
 (defun niwa-migrate-session--install (source staged)
   "Replace SOURCE with validated STAGED and return the original's backup path.
 An ordinary failed install restores SOURCE.  Never remove an original backup,
-even when rollback itself fails."
+even when rollback itself fails.  A successful install removes SOURCE's
+older backups: the new one is a later state of the same session."
   (let* ((parent (file-name-directory source))
          (name (file-name-nondirectory source))
          (container (make-temp-file
@@ -938,9 +939,20 @@ even when rollback itself fails."
                 (error "Install failed (%s); rollback failed (%s); original is at %s"
                        (error-message-string err) (error-message-string rollback) backup)))
              (signal (car err) (cdr err))))
+          (niwa-migrate-session--remove-superseded-backups parent name container)
           backup)
       (unless (file-exists-p backup)
         (delete-directory container)))))
+
+(defun niwa-migrate-session--remove-superseded-backups (parent name keep)
+  "Delete NAME's migration backups in PARENT other than container KEEP."
+  (dolist (old (directory-files
+                parent t (concat "\\`\\.migration-backup-" (regexp-quote name)
+                                 "-[[:alnum:]]+\\'")))
+    (unless (or (equal (file-name-as-directory old) (file-name-as-directory keep))
+                (file-symlink-p old)
+                (not (file-directory-p old)))
+      (delete-directory old t))))
 
 (defun niwa-migrate-session--one (source)
   "Migrate one closed SOURCE and return its status plist.

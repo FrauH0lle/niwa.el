@@ -5201,6 +5201,53 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
              niwa-session-persistence--cleanup-throttle)
     (should (niwa-session-persistence--cleanup-due-p workspace))))
 
+(niwa-deftest niwa-session-persistence-cleanup-migration-backups (:quiet t)
+  ,test
+  (test)
+  :doc "deletes only backups past the age limit, never in a locked directory"
+  (cl-destructuring-bind (workspace . tempdir)
+      (test-niwa-session-persistence--make-tempdir-workspace)
+    (unwind-protect
+        (let* ((niwa-session-migration-backup-max-age-days 3)
+               (sessions (niwa-session-artifacts-sessions-dir workspace))
+               (old (file-name-concat sessions ".migration-backup-a-Old123"))
+               (recent (file-name-concat sessions ".migration-backup-b-New123"))
+               (lock (file-name-concat sessions ".migration-lock"))
+               (four-days-ago (time-subtract nil (* 4 86400))))
+          (dolist (dir (list old recent))
+            (make-directory (file-name-concat dir "session") t))
+          (set-file-times old four-days-ago)
+          (make-directory lock)
+          (should (= 0 (niwa-session-persistence-cleanup-migration-backups workspace)))
+          (should (file-directory-p old))
+          (delete-directory lock)
+          (should (= 1 (niwa-session-persistence-cleanup-migration-backups workspace)))
+          (should-not (file-exists-p old))
+          (should (file-directory-p recent))
+          (set-file-times recent four-days-ago)
+          (let ((niwa-session-migration-backup-max-age-days nil))
+            (should (= 0 (niwa-session-persistence-cleanup-migration-backups workspace))))
+          (should (file-directory-p recent)))
+      (delete-directory tempdir t)
+      (niwa-workspace-clear-registry)))
+  :doc "the sweep removes old backups even when session expiry is disabled"
+  (cl-destructuring-bind (workspace . tempdir)
+      (test-niwa-session-persistence--make-tempdir-workspace)
+    (unwind-protect
+        (let* ((niwa-session-max-age-days nil)
+               (niwa-session-migration-backup-max-age-days 3)
+               (niwa-session-persistence--cleanup-throttle
+                (make-hash-table :test #'equal))
+               (old (file-name-concat (niwa-session-artifacts-sessions-dir workspace)
+                                      ".migration-backup-a-Old123")))
+          (make-directory (file-name-concat old "session") t)
+          (set-file-times old (time-subtract nil (* 4 86400)))
+          (should-not (niwa-session-persistence-cleanup-expired workspace))
+          (should-not (file-exists-p old))
+          (should-not (niwa-session-persistence--cleanup-due-p workspace)))
+      (delete-directory tempdir t)
+      (niwa-workspace-clear-registry))))
+
 (niwa-deftest niwa-session-persistence-schedule-cleanup (:quiet t)
   ,test
   (test)
@@ -5252,8 +5299,9 @@ BOOT replaces the fixed fixture boot id, standing in for another boot."
     (should-not (niwa-session-persistence-schedule-cleanup
                  (niwa-workspace--create :type 'file :id "batch")))
     (should (zerop (hash-table-count niwa-session-persistence--cleanups))))
-  :doc "disabled expiry queues nothing"
+  :doc "disabled expiry and backup cleanup queue nothing"
   (let ((niwa-session-max-age-days nil)
+        (niwa-session-migration-backup-max-age-days nil)
         (noninteractive nil))
     (should-not (niwa-session-persistence-schedule-cleanup
                  (niwa-workspace--create :type 'file :id "off")))))

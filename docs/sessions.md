@@ -2992,7 +2992,10 @@ the project is migrated.
 Validation uses a private staging copy and checks metadata and publication
 checksums. A v0.6.0 session is copied and renamed first, so the validation reads
 the current layout. Each upgraded session's original stays in a hidden sibling
-backup; project migration skips those backups. The migrator refuses
+backup; project migration skips those backups. A successful install removes
+that session's older backups, and the session sweep deletes backups older than
+`niwa-session-migration-backup-max-age-days` (default 3) unless the sessions
+directory holds a `.migration-lock`. The migrator refuses
 PID locks, symlinks and special files. A `.migration-lock` serializes runs in the
 same sessions directory (and in `.niwa` or the user directory for the other
 passes); temporary staging parents are named `.migration-stage-*`.
@@ -3703,6 +3706,8 @@ Defined in `niwa-session-persistence.el` unless another module is named:
 - `niwa-sessions-directory` (in `niwa-session-artifacts.el`, default `.niwa/sessions/`)
 - `niwa-session-max-age-days` (in `niwa-session-catalog.el`, default 30)
 - `niwa-session-keep-recent-count` (in `niwa-session-catalog.el`, default 3)
+- `niwa-session-migration-backup-max-age-days` (in `niwa-session-catalog.el`,
+  default 3; nil keeps migration backups)
 - `niwa-file-history-max-snapshot-bytes` (default 1 MiB)
 - `niwa-session-lease-seconds` (in `niwa-session-durability.el`,
   default 90; renewal runs from a timer that cannot fire inside blocking
