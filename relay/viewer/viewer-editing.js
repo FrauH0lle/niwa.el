@@ -332,7 +332,8 @@ window.niwaEditingView = {
           button.title = available ? '' : unavailableReason;
           button.setAttribute('aria-describedby', 'editing-status');
         });
-      summarize('editing', shown.length ? `${shown.length} shared` : 'Shared');
+      summarize('editing', shown.length ? `${shown.length} shared` : 'Shared',
+        false, shown.some(item => item.local));
     }
     function saveDraft(id, draft) {
       try {

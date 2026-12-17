@@ -240,12 +240,14 @@
   // to offer. Key order is display order.
   const summaryParts = {commands: '', agents: '', tasks: '', artifacts: ''};
   const summaryWarnings = {};
-  function summarizeSession(key, text, warning) {
+  let localEditingRecovery = false;
+  function summarizeSession(key, text, warning, localRecovery) {
+    if (key === 'editing') localEditingRecovery = localRecovery;
     summaryParts[key] = text || '';
     summaryWarnings[key] = warning === true;
     const bits = Object.values(summaryParts).filter(Boolean);
-    // Before welcome, opening the phone sheet would select a placeholder section.
-    sessionBox.hidden = state.local === null || bits.length === 0;
+    // Hide placeholders before welcome, but an ended room cannot welcome a local recovery.
+    sessionBox.hidden = bits.length === 0 || (state.local === null && !localEditingRecovery);
     if (roomButton) roomButton.hidden = sessionBox.hidden;
     sessionSummary.textContent = bits.join(' · ');
     sessionSummary.dataset.warning =

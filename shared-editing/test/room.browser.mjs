@@ -1341,13 +1341,14 @@ test(
         beforeEnd.revision,
       );
       await ownerPage.reload();
-      await ownerPage.locator('#session-box').evaluate((e) => (e.open = true));
-      await ownerPage.locator('#editing-box').evaluate((e) => (e.open = true));
       const recoveryButton = ownerPage.locator(`#editing-items [data-item-id="${transferred.id}"]`);
       await frame(ownerPage).locator('#canvas').waitFor({ state: 'visible' });
       await ownerPage.locator('#editing-close').click();
+      await ownerPage.locator('#session-box > summary').click();
       await recoveryButton.waitFor({ state: 'visible' });
       assert.match(await recoveryButton.innerText(), /local recovery/);
+      assert.equal(await ownerPage.locator('#commands-box').isHidden(), true);
+      assert.equal(await ownerPage.locator('#editing-recheck').isDisabled(), true);
       await recoveryButton.click();
       await frame(ownerPage).locator('#canvas').waitFor({ state: 'visible' });
       assert.equal(await frame(ownerPage).locator('[data-tool="rectangle"]').count(), 0);
