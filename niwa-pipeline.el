@@ -1135,7 +1135,7 @@ Missing files are stored as nil; unreadable paths retain a diagnostic gap."
            (or (memq 'eval (niwa-tool-groups tool))
                (and (memq 'edit (niwa-tool-groups tool))
                     (not (niwa-tool-snapshot-p tool)))))
-      (member (niwa-tool-name tool) '("Agent" "SendMessage"))))
+      (member (niwa-tool-name tool) '("agent-start" "send-message"))))
 
 (defun niwa-pipeline--step-capture-coverage (context next _fail)
   "Record untracked filesystem effects from CONTEXT for Rewind, then call NEXT."
@@ -1145,7 +1145,7 @@ Missing files are stored as nil; unreadable paths retain a diagnostic gap."
       (niwa-request-note-untracked-effect
        request
        (niwa-tool-name tool)
-       (if (member (niwa-tool-name tool) '("Agent" "SendMessage"))
+       (if (member (niwa-tool-name tool) '("agent-start" "send-message"))
            "Delegated work can modify files outside parent snapshots"
          "Tool execution can modify files outside exact path snapshots")))
     (funcall next context)))

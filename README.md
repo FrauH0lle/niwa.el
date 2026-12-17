@@ -1009,10 +1009,10 @@ to full records. The view includes an optional task status
 fragment; use `niwa-toggle-tasks` or `TAB`/`RET` on the fragment to show or
 hide completed tasks
 
-**Sub-agents:** `Agent` (start a retained asynchronous child, optionally with
+**Sub-agents:** `agent-start` (start a retained asynchronous child, optionally with
 task-focused generated background),
-`SendMessage` (send mail or continue a retained agent, starting it if idle),
-`WaitAgent` (wait for mail, steering, or timeout), `InterruptAgent` (abort one current turn without removing
+`send-message` (send mail or continue a retained agent, starting it if idle),
+`wait-for-mail` (wait for mail, steering, or timeout), `interrupt-turn` (abort one current turn without removing
 the agent). Read `sessions://` for visible workspace roots and mail targets.
 
 **Coordination:** `schedule` creates, changes or cancels wake-ups and jobs.
@@ -1043,7 +1043,7 @@ across supported backends or `niwa://quotas/BACKEND` for one backend.
 ### Agents
 
 Niwa’s retained sub-agents support delegated work through gptel requests.
-The model-facing `Agent` tool takes a lowercase `task_name`, a complete
+The model-facing `agent-start` tool takes a free-form `task_name`, a complete
 `message`, and an optional named `role`. It starts one retained child
 asynchronously and immediately returns its canonical path (for example
 `/root/spec_review`). Omit the role to inherit the delegator's effective
@@ -1062,8 +1062,8 @@ and conversation remain retained.
 - `reviewer`: structured code review used by `/review`. Inspects diffs and
   surrounding code, then returns prioritized JSON findings.
 
-Every named role gets `SendMessage` and agent inspection. Roles that possess
-`Agent` receive the complete follow-up, wait, and interruption control bundle;
+Every named role gets `send-message` and agent inspection. Roles that possess
+`agent-start` receive the complete follow-up, wait, and interruption control bundle;
 reviewer and verifier remain leaf roles. Prompts show only direct child path
 and role references. Read `sessions://current/agents/` for the retained tree.
 
@@ -1074,7 +1074,7 @@ transcript side window. Each asynchronous child sends one bounded terminal
 RESULT to its spawn parent and then releases its active-turn slot.
 
 If one retained agent's current turn is no longer relevant or appears stuck,
-the model can use `InterruptAgent` with its canonical path. The turn settles as
+the model can use `interrupt-turn` with its canonical path. The turn settles as
 interrupted while the path, conversation, descendants, and future follow-up
 capability remain intact.
 
@@ -1090,7 +1090,7 @@ moving the session directory. Forks receive their own IDs and titles.
 Named model tiers and workload assignments live in the current session preset.
 The global `niwa-model-tiers` and `niwa-model-workloads` values are the
 defaults for presets that omit them. A workload selects a tier or exact gptel
-provider and may override reasoning effort; an `Agent` call or a skill that
+provider and may override reasoning effort; an `agent-start` call or a skill that
 owns a future request can override policy for that invocation. Skill workload
 keys are `$skill-name` symbols.
 
@@ -1199,7 +1199,7 @@ Available events:
 | `PostToolUseFailure`  | after an `Error:` tool result                 | tool name         | add recovery hints or replace result  |
 | `PreCompact`          | before manual or automatic compaction         | `manual` / `auto` | block or add summary instructions     |
 | `PostCompact`         | after compaction completes                    | `manual` / `auto` | log or notify                         |
-| `SubagentStart`       | before an `Agent` request starts              | role              | block or add agent context            |
+| `SubagentStart`       | before an `agent-start` request starts              | role              | block or add agent context            |
 | `SubagentStop`        | after an agent reaches terminal status        | role              | log or notify                         |
 | `Stop`                | after a successful top-level assistant turn   | none              | log, cleanup, or notify               |
 | `StopFailure`         | after an errored or aborted top-level turn    | none              | log, cleanup, or notify               |
@@ -1491,7 +1491,7 @@ above the user prompt.
   gitignore-filtered recursive listings, and supported media files are attached
   through gptel media when the backend supports them.
 - `@agent:name` — asks the main agent to start a child via
-  `Agent(task_name="name", message=…)`.
+  `agent-start(task_name="name", message=…)`.
 - `@mcp:server:uri` — attaches an MCP resource via mcp.el.
 
 Completion at point is provided for valid IDs, file paths, agent names, and

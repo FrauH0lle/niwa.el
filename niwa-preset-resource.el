@@ -76,7 +76,7 @@
 (defun niwa-preset-resource-contract (name context)
   "Explain launch defaults on callable tool NAME in CONTEXT."
   (pcase name
-    ("Agent"
+    ("agent-start"
      (let ((roles (niwa-agents-specs)))
        (concat
         "Omit role for general-purpose delegation. Explicit model and effort override role defaults."
@@ -122,7 +122,7 @@
          (tools (cdr scope))
          (meta (niwa-preset--resolved-metadata preset))
          (agents (plist-member meta :agents))
-         (roles (when (member "Agent" tools)
+         (roles (when (member "agent-start" tools)
                   (cl-loop for (name . _) in (niwa-agents-specs (car scope))
                            when (or (not agents) (memq (intern-soft name) (cadr agents))) collect name)))
          (specs (append (plist-get meta :tool-specs)
@@ -146,7 +146,7 @@
             (niwa-preset-resource--list
              (cl-loop for (action . target) in niwa-action-preset-alist when (eq target preset) collect action))
             (if scope (niwa-preset-resource--list
-                       (cl-loop for action in '("Agent" "Delegate" "schedule")
+                       (cl-loop for action in '("agent-start" "Delegate" "schedule")
                                 when (and (member action tools)
                                           (pcase action
                                             ("Delegate" (niwa-preset-resource--delegate-p caller))

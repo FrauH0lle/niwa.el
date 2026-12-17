@@ -51,7 +51,7 @@ For new code, use the affected check before commit; before landing rerun `eask r
 ## Current session discovery
 
 On current Niwa, read `sessions://` for visible workspace roots and use the
-returned mail target with `SendMessage`. Read `sessions://current/agents/`
+returned mail target with `send-message`. Read `sessions://current/agents/`
 for the caller's agent tree. Neither listing grants access to private
 transcripts. See the [roster decision](../../docs/adr/0038-list-the-addressable-agent-roster.md).
 

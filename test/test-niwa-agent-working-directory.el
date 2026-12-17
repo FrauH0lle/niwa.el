@@ -57,7 +57,7 @@
          (workspace (niwa-workspace-get-or-create 'project root root "cwd"))
          (session (niwa-session-create "main" workspace session-root))
          (parent (generate-new-buffer " *agent-cwd-dispatch-parent*"))
-         (provider (niwa-tool-gptel-tool (niwa-tool-get "Agent")))
+         (provider (niwa-tool-gptel-tool (niwa-tool-get "agent-start")))
          (rules '(("Read" :path "/not-granted/**" :action deny)))
          (grants '((:path "/already-granted.txt" :access read)))
          launches)
@@ -191,7 +191,7 @@
                    (child (niwa-agent-record-conversation-buffer record))
                    (sibling (niwa-agent-record-conversation-buffer
                              (cdr (assoc "/root/sibling" (niwa-session-agent-registry session)))))
-                   (send (niwa-tool-gptel-tool (niwa-tool-get "SendMessage")))
+                   (send (niwa-tool-gptel-tool (niwa-tool-get "send-message")))
                    (before (length launches))
                    result)
               (with-current-buffer parent

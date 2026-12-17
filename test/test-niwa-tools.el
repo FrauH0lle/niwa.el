@@ -1060,15 +1060,15 @@ function returning the states entered by test handlers."
                      (mapcar #'cadar (niwa-tools--search-catalog catalog (car case)))))))
 
   :doc "exact terms narrow separately and deduplicate by identity"
-  (let ((catalog '((("niwa" "Agent") . "Spawn an agent")
-                   (("niwa" "Agent") . "Duplicate summary")
-                   (("niwa" "InterruptAgent") . "Interrupt an agent")
-                   (("mcp" "Agent") . "Remote agent")
+  (let ((catalog '((("niwa" "agent-start") . "Spawn an agent")
+                   (("niwa" "agent-start") . "Duplicate summary")
+                   (("niwa" "interrupt-turn") . "Interrupt an agent")
+                   (("mcp" "agent-start") . "Remote agent")
                    (("niwa" "imenu") . "Symbols"))))
-    (should (equal '(("niwa" "Agent") ("mcp" "Agent"))
-                   (mapcar #'car (niwa-tools--search-catalog catalog "Agent"))))
-    (should (equal '(("niwa" "Agent") ("niwa" "imenu"))
-                   (mapcar #'car (niwa-tools--search-catalog catalog "niwa/agent symbols"))))
+    (should (equal '(("niwa" "agent-start") ("mcp" "agent-start"))
+                   (mapcar #'car (niwa-tools--search-catalog catalog "agent-start"))))
+    (should (equal '(("niwa" "agent-start") ("niwa" "imenu"))
+                   (mapcar #'car (niwa-tools--search-catalog catalog "niwa/agent-start symbols"))))
     (should (equal '("niwa" "imenu")
                    (caar (niwa-tools--search-catalog catalog "imenu e")))))
 
@@ -1700,7 +1700,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
               (gptel--display-reasoning-stream "waiting" info)
               (gptel-curl--stream-insert-response
                (concat
-                "\n#+begin_tool (WaitAgent :timeout_ms 120000)\n"
+                "\n#+begin_tool (wait-for-mail :timeout_ms 120000)\n"
                 (propertize "Timeout elapsed"
                             'gptel '(tool . "wait"))
                 "\n#+end_tool\n")

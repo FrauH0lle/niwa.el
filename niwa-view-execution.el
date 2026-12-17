@@ -233,7 +233,7 @@ Retain only its summary, not the inspector's output payloads."
       (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Agent %s is no longer active" path)))
 
 (defun niwa-view-execution--agent-conversation (path)
-  "Show the Agent call that started PATH in its parent's conversation."
+  "Show the agent-start call that started PATH in its parent's conversation."
   (let ((row (niwa-view-execution--agent-row path)))
     (unless (plist-get row :tool-use-id)
       (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "The call that started %s is not available" path))
@@ -872,7 +872,7 @@ FINISHED keeps the live layout as inert metadata and notice rows."
         (when (plist-get row :tool-use-id)
           (list (list "[Show in conversation]" "[Call]"
                       (niwa-view-execution--callback 'agent-conversation session path)
-                      "RET: show the Agent call that started this agent")))
+                      "RET: show the agent-start call that started this agent")))
         (list (list "[Interrupt]" "[Stop]"
                     (niwa-view-execution--callback 'interrupt session path)
                     "RET: interrupt this agent's current turn")))

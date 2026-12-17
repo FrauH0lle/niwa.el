@@ -171,7 +171,7 @@ If the observed agent settles while its transcript view is open, the view
 renders the final content immediately and updates its header in place. It
 keeps the retained data buffer rather than swapping source buffers mid-display.
 Closing the inspection view preserves data buffers owned by retained agent
-records so a later `SendMessage` can continue them; parent-session teardown
+records so a later `send-message` can continue them; parent-session teardown
 kills every retained conversation buffer from the session registry, whether
 or not it has an open inspection view. Reopening reuses a resident retained
 buffer and otherwise resolves the saved transcript.
@@ -2968,7 +2968,7 @@ pending entries through the Pending Inputs cockpit. These commands do not mark
 raw transcript regions for later submission. A side conversation cannot use
 this root steering route.
 
-Retained-agent buffers refuse native gptel steering: use `SendMessage`
+Retained-agent buffers refuse native gptel steering: use `send-message`
 for their existing retained delivery path. Native gptel
 reject-and-steer confirmation actions likewise direct managed sessions to
 niwa's composer. This keeps raw native steering out
@@ -2983,7 +2983,7 @@ transcript messages without creating extra turns. Steering submitted during
 that injection waits for the following boundary. It never aborts the request.
 Media mentions, such as a dropped or pasted image, steer too: the injected user
 message carries the images in the provider's own format, from a temporary
-context that never becomes the chat buffer's `gptel-context`. Root `WaitAgent`
+context that never becomes the chat buffer's `gptel-context`. Root `wait-for-mail`
 uses the same steering path and wakes the wait at the next possible boundary
 rather than creating a mailbox message.
 
@@ -3158,12 +3158,12 @@ for the [pinned prompt](#status-strip-and-cockpit-routing), so a long task stays
 identifiable after it scrolls away. `[← Parent]` in the tab line closes the view.
 
 Agent activity rows are projections of canonical tool and lifecycle events:
-`Started PATH`, `SendMessage: PATH`,
-`InterruptAgent: PATH`, and `Waiting for agents`. Settled waits render
-`WaitAgent: agents (OUTCOME)`; consecutive wait rows retain only the final outcome and show the
+`Started PATH`, `send-message: PATH`,
+`interrupt-turn: PATH`, and `Waiting for agents`. Settled waits render
+`wait-for-mail: agents (OUTCOME)`; consecutive wait rows retain only the final outcome and show the
 combined count. The view does not infer a second activity state from internal
 storage identities or runtime tables.
-An Agent with `context="summary"` first shows `Preparing summary context...`.
+An agent-start with `context="summary"` first shows `Preparing summary context...`.
 After launch, its handle includes the summary provider/model/effort metadata
 without copying summary content into the parent transcript. In the child view,
 the persisted `Task background` block is a separate initially folded card
@@ -3172,7 +3172,7 @@ before the ordinary Agent Task turn.
 Agent handles use `TAB` to expand or collapse their details.  `RET` on the
 visible agent path, or a mouse click, opens the transcript.  Agent handles
 and activity-row paths are clickable when a transcript entry is available.
-`SendMessage: PATH` starts collapsed and expands to the exact sent message.
+`send-message: PATH` starts collapsed and expands to the exact sent message.
 Its header reports `message queued`, `started`, `waiting for a slot`, or
 `waiting for editor lag` from
 the call's delivery render-data.
@@ -3188,7 +3188,7 @@ canonical grammar. Transcript views do not restore backend/tool objects or
 become live agent buffers themselves.
 
 When `SubagentStart` injects hook context, the parent transcript renders a
-compact audit note on the Agent tool row, and the child transcript renders
+compact audit note on the agent-start tool row, and the child transcript renders
 the full hook-context disclosure on the child's initial prompt.
 
 ## Hook Audit Display

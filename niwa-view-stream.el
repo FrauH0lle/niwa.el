@@ -1919,7 +1919,7 @@ on its canonical child records; it must not decorate the whole envelope."
               (pcase (plist-get event :type)
                 ('started
                  (unless (or entry
-                             (equal (plist-get event :name) "Agent")
+                             (equal (plist-get event :name) "agent-start")
                              (niwa-view--routine-pending-poll-p event))
                    ;; Admission order matches pre-hook order, even when
                    ;; approvals and completions later arrive out of order.
@@ -1983,11 +1983,11 @@ running in the turn's trailing activity run."
                    :call-id (plist-get args :call-id)
                    :name name)
        :state (niwa-view--debug-state data-buf))
-      (unless (or (equal name "Agent")
+      (unless (or (equal name "agent-start")
                   (niwa-view--routine-pending-poll-p args))
         (let ((key (niwa-view--pending-tool-claim-key args))
-              ;; WaitAgent settles as `WaitAgent: agents (...)'.
-              (detail (if (equal name "WaitAgent")
+              ;; wait-for-mail settles as `wait-for-mail: agents (...)'.
+              (detail (if (equal name "wait-for-mail")
                           "agents"
                         (niwa-tool-display-string
                          name (plist-get args :args) (niwa-diagnostic-scope data-buf)))))

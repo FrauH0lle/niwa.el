@@ -16,7 +16,7 @@ the base prompt's tool-orchestration section.
   readiness is neither quota nor permission to launch. No provider is queried.
   Read `niwa://presets/` for new chat defaults and follow an encoded name
   for declarations. Glob matches names and Grep searches catalog rows.
-  See callable `tools://Agent`, `tools://Delegate` and `tools://schedule`
+  See callable `tools://agent-start`, `tools://Delegate` and `tools://schedule`
   contracts for launch defaults. Dynamic presets can make these unknown.
   When authorized, Read `niwa://quotas/BACKEND` for fresh account-wide quotas
   (encode the name as one component). Read `niwa://quotas/` only to query all

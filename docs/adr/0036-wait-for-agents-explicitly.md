@@ -4,7 +4,7 @@ Status: accepted. Incorporates ADR 0044.
 
 ## Current decision
 
-WaitAgent suspends its ordinary asynchronous callback until queued or arriving
+wait-for-mail suspends its ordinary asynchronous callback until queued or arriving
 mail, user input, or timeout releases it. It
 names no target, polls no provider, and spends no extra model turn while waiting.
 Its turn stays active and holds capacity. The result describes the wake-up;
@@ -36,7 +36,7 @@ does not prove sender completion; RESULT identifies terminal settlement.
 
 Explicit waiting lets the caller choose whether it needs another result. A
 caller may settle while descendants continue, but a finished non-root agent
-leaves no running descendants behind. Delegators receive WaitAgent with
+leaves no running descendants behind. Delegators receive wait-for-mail with
 their control bundle; communicating leaves do not. A bounded successful timeout
 prevents a missed notification from parking a turn indefinitely without claiming
 the delegated task failed.

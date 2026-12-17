@@ -67,12 +67,12 @@
       (should (eq t (plist-get (car delivered) :isError)))
       (should (eq 'obsolete-request (plist-get (cadr delivered) :reason)))))
 
-  :doc "cancelling an MCP WaitAgent releases its registration, not the turn"
+  :doc "cancelling an MCP wait-for-mail releases its registration, not the turn"
   (niwa-engine-test--with-session
     (let* (outcomes
            (cancel
             (niwa-mcp-tools-call
-             request buffer (niwa-tool-ensure "WaitAgent")
+             request buffer (niwa-tool-ensure "wait-for-mail")
              '(:timeout_ms 3600000) "wait-cancelled"
              (lambda (_result outcome) (push outcome outcomes)))))
       (should (niwa-agent-control-root-waiting-p session))
@@ -88,7 +88,7 @@
         (should (eq 'cancelled (plist-get (car outcomes) :reason))))
       (let ((successor
              (niwa-mcp-tools-call
-              request buffer (niwa-tool-ensure "WaitAgent")
+              request buffer (niwa-tool-ensure "wait-for-mail")
               '(:timeout_ms 3600000) "wait-successor"
               (lambda (_result outcome) (push outcome outcomes)))))
         (should (niwa-agent-control-root-waiting-p session))
@@ -112,7 +112,7 @@
                     :activity 'running :invocation invocation))
            (root-cancel
             (niwa-mcp-tools-call
-             request buffer (niwa-tool-ensure "WaitAgent")
+             request buffer (niwa-tool-ensure "wait-for-mail")
              nil "wait-root" #'ignore)))
       (unwind-protect
           (progn
@@ -126,7 +126,7 @@
                           default-directory (file-name-as-directory root)))
             (let ((cancel
                    (niwa-mcp-tools-call
-                    invocation child (niwa-tool-ensure "WaitAgent")
+                    invocation child (niwa-tool-ensure "wait-for-mail")
                     nil "wait-child" #'ignore)))
               (should (niwa-agent-record-waiter record))
               (should (eq 'waiting (niwa-agent-record-activity record)))

@@ -97,7 +97,7 @@ fire-count and payload."
               "--eval"
               (prin1-to-string
                '(progn
-                  ;; The Agent tool lives in `niwa-tools'; agent runtime
+                  ;; The agent-start tool lives in `niwa-tools'; agent runtime
                   ;; then loads execution lazily.
                   (require 'niwa)
                   (require 'niwa-tools)
@@ -621,21 +621,21 @@ fire-count and payload."
     (should (equal "1/frozen-model" prompt))
     (should (equal prompt (niwa-agent-system-prompt frozen-agent))))
 
-  :doc "the default role inherits native tools and adds native SendMessage"
+  :doc "the default role inherits native tools and adds native send-message"
   (let* ((read (niwa-tool-gptel-tool (niwa-tool-get "Read" "niwa")))
          (gptel-tools (list read))
          (invocation (niwa-agent-invocation-create (niwa-agent-default)))
          (configuration
           (progn
             (setf (niwa-agent-invocation-tool-catalog invocation)
-                  '((("niwa" "SendMessage") . "Message")))
+                  '((("niwa" "send-message") . "Message")))
             (niwa-agent-exec-freeze-configuration
              "default" invocation
              '(:backend frozen-backend :model frozen-model :effort high))))
          (tools (alist-get 'gptel-tools
                            (niwa-agent-configuration-request-locals
                             configuration))))
-    (should (equal '("Read" "SendMessage") (mapcar #'gptel-tool-name tools)))))
+    (should (equal '("Read" "send-message") (mapcar #'gptel-tool-name tools)))))
 
 
 (niwa-deftest niwa-agent-exec-acknowledge-provider ()

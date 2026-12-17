@@ -4488,7 +4488,7 @@ is inserted beside the header.  CONTINUATION-P suppresses that header."
     (when-let* ((rendering
                  (and render-data
                       (niwa-tool-ui--render-agent
-                       "Agent"
+                       "agent-start"
                        (list :task_name
                              (file-name-nondirectory
                               (or (plist-get render-data :path) "agent"))

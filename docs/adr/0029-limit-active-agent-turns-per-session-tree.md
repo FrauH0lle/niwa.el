@@ -9,7 +9,7 @@ tree, regardless of depth. It defaults to ten and descendants cannot override
 it. A turn holds capacity through waiting and human interactions; settlement
 releases it. Retained idle identities consume no slot.
 
-Agent reserves capacity before publishing a child. SendMessage reserves a slot
+`agent-start` reserves capacity before publishing a child. send-message reserves a slot
 to start an idle non-root target; messaging an active target needs no new slot.
 At capacity, mail remains queued and starts the recipient when a slot frees.
 Settlement, preparation cancellation, and failed-start rollback reoffer queued

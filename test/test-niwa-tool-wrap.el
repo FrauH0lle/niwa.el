@@ -432,7 +432,7 @@ FUNCTION, ARGS, ASYNC, DESCRIPTION, and INCLUDE configure the tool."
         (niwa-agent-extra-tool-specs nil))
     (should (equal '(read (:inspect tools)
                           (:discoverable notes)
-                          (:tool "SendMessage")
+                          (:tool "send-message")
                           (:discoverable (:inspect agents)))
                    (niwa-agent--effective-specs agent)))))
 

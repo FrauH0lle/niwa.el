@@ -2164,7 +2164,7 @@ async function main() {
                '3 commands · Shared');
 
   await deliver({t: 'record', record: {id: 'source-tool', kind: 'tool', toolUseId: 'source-control',
-    presentation: {name: 'Agent', body: 'source launch details', collapsed: true}}});
+    presentation: {name: 'agent-start', body: 'source launch details', collapsed: true}}});
   const locateBefore = first.sent.length;
   backgroundRow.children[1].children.at(-1).children[1].dispatch('click');
   await waitFor(() => first.sent.length > locateBefore, 'sealed background locate');

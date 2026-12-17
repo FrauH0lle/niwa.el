@@ -451,7 +451,7 @@
 (niwa-deftest niwa-compact-evidence-summary-context-evidence ()
   ,test
   (test)
-  :doc "freezes realized parent evidence without the triggering Agent call"
+  :doc "freezes realized parent evidence without the triggering agent-start call"
   (with-temp-buffer
     (org-mode)
     (insert "Parent requirement.\n")
@@ -460,7 +460,7 @@
               "Sibling evidence.\n")
       (put-text-property start (point) 'gptel '(tool . "call_read")))
     (let ((start (point)))
-      (insert "(:name \"Agent\" :args (:task_name \"child\"))\n\n"
+      (insert "(:name \"agent-start\" :args (:task_name \"child\"))\n\n"
               "Triggering tool placeholder.\n")
       (put-text-property start (point) 'gptel '(tool . "call_agent")))
     (let ((evidence

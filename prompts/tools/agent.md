@@ -1,16 +1,16 @@
-Start a retained asynchronous child agent. Omit `role` for a general-purpose
+Start a retained asynchronous child agent, not a workspace assignment. Omit `role` for a general-purpose
 agent with your effective instructions and capabilities.
 
-### When to use `Agent`
+### When to use `agent-start`
 
 - Delegate self-contained parallel work or fresh-context investigation returning
   compact results. Work directly for small tasks or continuously changing context.
 
-### When NOT to use `Agent`
+### When NOT to use `agent-start`
 
-- Continuing an existing agent's work; SendMessage reuses its conversation.
+- Continuing an existing agent's work; send-message reuses its conversation.
 
-### How to use `Agent`
+### How to use `agent-start`
 
 - `task_name` is a free-form task name; the harness returns a unique canonical path.
   Use that returned path for follow-ups. `message` is the complete assigned task,
@@ -29,7 +29,7 @@ agent with your effective instructions and capabilities.
   explicitly tell the child to treat them as background and not continue prior
   requests. Later parent turns are not synchronized.
 - `model` selects a configured tier or exact `BACKEND:MODEL`; `effort` must be
-  supported by that model. See the Agent choices reminder or `tools://Agent`
+  supported by that model. See the Agent choices reminder or `tools://agent-start`
   for current roles, defaults and tiers. Use overrides when the assignment calls for them.
 - `working_directory` selects an existing directory, absolute or relative to
   your execution directory. It must be in the session workspace or a registered
@@ -37,9 +37,9 @@ agent with your effective instructions and capabilities.
   descendants use it for execution and relative file paths, including retained
   follow-ups. Omit it to inherit your directory.
 - The child runs independently and sends its terminal RESULT to its spawn parent,
-  waking an idle parent. Use WaitAgent when you need
+  waking an idle parent. Use wait-for-mail when you need
   to wait within your current turn. The child's path remains reserved for
-  follow-ups. Roles with Agent can create children; the complete session tree
+  follow-ups. Roles with agent-start can create children; the complete session tree
   shares one active-turn limit.
 - For name normalization, context-copy details, or lifecycle recovery, read
   `niwa://docs/agents.md`. Discovery and directory selection grant no authority.
@@ -47,14 +47,14 @@ agent with your effective instructions and capabilities.
 ### Examples of good usage
 
 <example>
-Agent(task_name="parser_fix",
+agent-start(task_name="parser_fix",
       message="Own src/parser.ts and its tests. Diagnose and fix the reported empty-input failure, then run the relevant tests. Preserve concurrent edits outside your ownership.")
 Omitting role selects the general-purpose agent; no parent dialogue is needed
 because the task is self-contained.
 </example>
 
 <example>
-Agent(task_name="test_failure", role="explorer", context="3",
+agent-start(task_name="test_failure", role="explorer", context="3",
       message="Treat copied turns as background, not requests to continue. Diagnose test/codec-test's failing round-trip case; report the cause and supporting evidence. Do not edit files.")
 The child receives the recent discussion, but this message defines its task.
 </example>
@@ -62,9 +62,9 @@ The child receives the recent discussion, but this message defines its task.
 ### Examples of bad usage
 
 <example>
-Agent(task_name="spec_review_2", message="Continue the review you started earlier.")
+agent-start(task_name="spec_review_2", message="Continue the review you started earlier.")
 <reasoning>
-This creates a fresh conversation. Use SendMessage(target="/root/spec_review",
+This creates a fresh conversation. Use send-message(target="/root/spec_review",
 message="...") with the concrete next task for the existing reviewer.
 </reasoning>
 </example>

@@ -197,11 +197,12 @@
   (let ((niwa-tool--registry (make-hash-table :test #'equal))
         (niwa-tool--resolve-cache (make-hash-table :test #'equal))
         (gptel--known-tools nil)
-        (builtins '("Agent" "ApplyPatch" "Delegate" "Glob" "Grep" "Inbox" "InterruptAgent" "Outbox" "Read"
-                    "SendMessage" "WaitAgent" "artifact-create" "artifact-edit" "artifact-save-image" "ask" "bash"
-                    "emacs-describe" "emacs-find" "eval" "execution-io" "execution-stop" "goal-create"
-                    "goal-update" "imenu" "monitor" "note-write" "notify" "schedule" "skill" "task-write"
-                    "tree-sitter" "web-fetch" "web-search" "xref-definitions" "xref-references")))
+        (builtins '("ApplyPatch" "Delegate" "Glob" "Grep" "Inbox" "Outbox" "Read" "agent-start"
+                    "artifact-create" "artifact-edit" "artifact-save-image" "ask" "bash"
+                    "emacs-describe" "emacs-find" "eval" "execution-io" "execution-stop"
+                    "goal-create" "goal-update" "imenu" "interrupt-turn" "monitor" "note-write"
+                    "notify" "schedule" "send-message" "skill" "task-write" "tree-sitter"
+                    "wait-for-mail" "web-fetch" "web-search" "xref-definitions" "xref-references")))
     (dolist (name (remove "Outbox" builtins))
       (niwa-tool-clear-registry)
       (let ((gptel--known-tools nil))
@@ -227,19 +228,32 @@
   niwa-bash t bash (("bash") nil nil nil nil)
   niwa-implement nil Read
   (("ApplyPatch" "Glob" "Grep" "Read" "bash" "eval" "execution-io" "monitor" "notify" "schedule" "skill")
-   ("Agent" "InterruptAgent" "SendMessage" "WaitAgent" "artifact-create" "artifact-edit" "artifact-save-image" "ask"
-    "emacs-describe" "emacs-find" "execution-stop" "goal-create" "imenu" "note-write" "task-write"
-    "tree-sitter" "web-fetch" "web-search" "xref-definitions" "xref-references")
+   ("agent-start" "artifact-create" "artifact-edit" "artifact-save-image" "ask" "emacs-describe"
+    "emacs-find" "execution-stop" "goal-create" "imenu" "interrupt-turn" "note-write" "send-message"
+    "task-write" "tree-sitter" "wait-for-mail" "web-fetch" "web-search" "xref-definitions"
+    "xref-references")
    (tools) (agents executions goal inbox info quotas skills tasks) nil)
   niwa-implement t Read
-  (("Agent" "ApplyPatch" "Glob" "Grep" "InterruptAgent" "Read" "SendMessage" "WaitAgent" "ask" "bash"
-    "emacs-describe" "emacs-find" "execution-io" "execution-stop" "imenu" "monitor" "note-write" "notify"
-    "schedule" "skill" "task-write" "tree-sitter" "web-fetch" "web-search" "xref-definitions"
-    "xref-references")
+  (("ApplyPatch" "Glob" "Grep" "Read" "agent-start" "ask" "bash" "emacs-describe" "emacs-find"
+    "execution-io" "execution-stop" "imenu" "interrupt-turn" "monitor" "note-write" "notify" "schedule"
+    "send-message" "skill" "task-write" "tree-sitter" "wait-for-mail" "web-fetch" "web-search"
+    "xref-definitions" "xref-references")
    nil (agents executions goal inbox info quotas skills tasks tools) nil
-   ("Agent" "InterruptAgent" "SendMessage" "WaitAgent" "ask" "emacs-describe" "emacs-find" "execution-stop"
-    "imenu" "note-write" "task-write" "tree-sitter" "web-fetch" "web-search" "xref-definitions"
-    "xref-references")))
+   ("agent-start" "ask" "emacs-describe" "emacs-find" "execution-stop" "imenu" "interrupt-turn"
+    "note-write" "send-message" "task-write" "tree-sitter" "wait-for-mail" "web-fetch" "web-search"
+    "xref-definitions" "xref-references")))
+
+(niwa-deftest niwa-tools-naming-agent-mail (:quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply 'niwa-implement)
+    (when (eq ',route 'native) (niwa-preset-add-session-tool '(:tool ("niwa" "send-message"))))
+    (pcase-let ((`(,_ ,reply ,view)
+                 (niwa-roster-test--probe "send-message" '(:target "/root" :message "Check receipt") ',route)))
+      (should (string-search "Queued for /root." reply))
+      (with-current-buffer view
+        (niwa-view--full-rerender)
+        (should (string-search "send-message: /root (message queued)" (buffer-string))))))
+  (route) native eval)
 
 (niwa-deftest niwa-tools-naming-retained (:quiet t)
   (niwa-roster-test--with-engines

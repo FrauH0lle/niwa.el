@@ -68,7 +68,7 @@
       (should-not (string-search (niwa-session-session-id niwa--session) matches)))
     (should (string-match (regexp-quote target) listing))
     (let* ((address (match-string 0 listing))
-           (expression (format "(niwa-call-tool \"SendMessage\" :target %S :message \"mail-violet\")" address)))
+           (expression (format "(niwa-call-tool \"send-message\" :target %S :message \"mail-violet\")" address)))
       (should (string-search (concat "Queued for " address)
                              (niwa-cutover-test--turn "Mail the active helper." (list "eval" :expression expression)))))
     (dolist (actor (list task sibling))

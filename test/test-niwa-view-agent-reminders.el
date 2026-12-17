@@ -31,8 +31,8 @@
 		     (concat
 		      "(:name \"ToolCall\" :args (:expression \"(Agent)\"))\n\nStarted.\n"
 		      (niwa-tool-render-data-format
-		       `(:kind ptc :direct-tool "Agent" :outcome completed
-			       :calls ((:id "call_agent/1" :order 1 :tool "Agent"
+		       `(:kind ptc :direct-tool "agent-start" :outcome completed
+			       :calls ((:id "call_agent/1" :order 1 :tool "agent-start"
 					    :args (:task_name "worker") :status success
 					    :result "Started."
 					    :render-data (:kind collaboration-event

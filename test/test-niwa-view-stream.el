@@ -2421,7 +2421,7 @@ turn's later text, live and after reconstruction."
         (with-current-buffer data-buf
           (should-not
            (niwa-view-stream-pre-tool
-            '(:id "call-1" :name "Agent"
+            '(:id "call-1" :name "agent-start"
               :args (:task_name "explore"
                      :message "Inspect the repository."))))))
       (with-current-buffer view-buf
@@ -2551,23 +2551,23 @@ turn's later text, live and after reconstruction."
             (with-current-buffer data-buf (copy-marker (point-max))))
       (setq niwa-view--pending-tool-calls
             (list (list (niwa-view--pending-tool-claim-key
-                         '(:name "Agent"
+                         '(:name "agent-start"
                            :args (:task_name "explore"
                                   :message "Inspect.")))
-                        "Agent" "explorer")))
+                        "agent-start" "explorer")))
       (niwa-view-stream-test--draw-running-rows)
-      (should (string-match-p "● Agent: explorer"
+      (should (string-match-p "● agent-start: explorer"
                               (buffer-substring-no-properties
                                (point-min) (point-max)))))
     (let ((niwa-view-tool-boundary-render-delay 0))
      (with-current-buffer data-buf
       (niwa-view-stream-post-tool
-       '(:name "Agent"
+       '(:name "agent-start"
          :args (:task_name "explore" :message "Inspect.")))))
     (with-current-buffer view-buf
       (let ((text (buffer-substring-no-properties
                    (point-min) (point-max))))
-        (should-not (string-match-p "Agent: explorer" text))
+        (should-not (string-match-p "agent-start: explorer" text))
         (should-not niwa-view--pending-tool-calls))))
 
   :doc "final response render settles without running rows"
@@ -2579,7 +2579,7 @@ turn's later text, live and after reconstruction."
       (setq niwa-view--data-turn-start
             (with-current-buffer data-buf (copy-marker (point-min))))
       (setq niwa-view--pending-tool-calls
-            '(("call-1" "Agent" "explorer")))
+            '(("call-1" "agent-start" "explorer")))
       (niwa-view-stream-test--draw-running-rows))
     (with-current-buffer data-buf
       (niwa-view-stream-render-response (point-min) (point-max)))
@@ -2587,7 +2587,7 @@ turn's later text, live and after reconstruction."
       (let ((text (buffer-substring-no-properties
                    (point-min) (point-max))))
         (should (string-match-p "final answer" text))
-        (should-not (string-match-p "Agent: explorer" text))
+        (should-not (string-match-p "agent-start: explorer" text))
         (should-not (text-property-any (point-min) (point-max)
                                        'niwa-view-pending-tool-live t))
         (should-not niwa-view--pending-tool-calls))))
@@ -3602,7 +3602,7 @@ turn's later text, live and after reconstruction."
                            (niwa-view-composer-draft-text view-buf)))
             (should (looking-at-p "oted")))))))
 
-  :doc "WaitAgent pending redraw shows waiting text and preserves a leading-> draft"
+  :doc "wait-for-mail pending redraw shows waiting text and preserves a leading-> draft"
   (niwa-view-stream-test--with-buffers
     (with-current-buffer view-buf
       (setq niwa-view--in-flight-turn-start
@@ -3614,12 +3614,12 @@ turn's later text, live and after reconstruction."
     (with-current-buffer data-buf
       (let ((niwa-view-tool-boundary-render-delay 0))
         (niwa-view-stream-pre-tool
-         '(:id "wait-1" :name "WaitAgent" :args (:timeout_ms 10000)))))
+         '(:id "wait-1" :name "wait-for-mail" :args (:timeout_ms 10000)))))
     (with-current-buffer view-buf
       (should (equal "> quoted\nsecond line" (niwa-view-composer-draft-text)))
-      ;; The running row reads like the settled `WaitAgent: agents' row.
+      ;; The running row reads like the settled `wait-for-mail: agents' row.
       (should (string-match-p
-               "● WaitAgent: agents"
+               "● wait-for-mail: agents"
                (niwa-view-stream-test--history view-buf)))))
 
   :doc "a running row joins ordinary text that merely reads like one"
@@ -4239,12 +4239,12 @@ turn's later text, live and after reconstruction."
             (with-current-buffer data-buf (copy-marker (point-min)))))
     (with-current-buffer data-buf
       (niwa-view-stream-spinner-hook
-       '(:name "Agent"
+       '(:name "agent-start"
          :args (:task_name "explore" :message "Inspect."))))
     (with-current-buffer view-buf
       (should (string-empty-p (niwa-view-test--rail-text)))
       (should-not niwa-view--spinner-status)
-      (should-not (string-match-p "Calling Agent"
+      (should-not (string-match-p "Calling agent-start"
                                   (buffer-substring-no-properties
                                    (point-min) (point-max))))))
 
@@ -4258,10 +4258,10 @@ turn's later text, live and after reconstruction."
               (with-current-buffer data-buf (copy-marker (point-min)))))
       (with-current-buffer data-buf
         (niwa-view-stream-spinner-hook
-         '(:name "Agent"
+         '(:name "agent-start"
            :args (:task_name "verify" :message "Verify.")))
         (niwa-view-stream-pre-tool
-         '(:id "agent-1" :name "Agent"
+         '(:id "agent-1" :name "agent-start"
            :args (:task_name "verify" :message "Verify."))))
       (with-current-buffer view-buf
         (should (niwa-view-stream-test--rail-activity 'niwa-view-spinner-frame))
@@ -4269,7 +4269,7 @@ turn's later text, live and after reconstruction."
         (let ((text (buffer-substring-no-properties
                      (point-min) (point-max))))
           (should (string-search "Working" (niwa-view-test--rail-text)))
-          (should-not (string-match-p "Calling Agent" text))))))
+          (should-not (string-match-p "Calling agent-start" text))))))
 )
 
 

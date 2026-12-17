@@ -14,6 +14,7 @@
                            "niwa-engine-test-support"))
 (require 'niwa-claude-code)
 (require 'niwa-chat)
+(require 'niwa-collaboration-projection)
 (require 'niwa-execution-target)
 (require 'niwa-pending-inputs)
 (require 'niwa-plan-mode)
@@ -62,7 +63,7 @@
 (defun niwa-session-mail-test--send (buffer address text)
   "Send TEXT from BUFFER to ADDRESS through the registered handler."
   (with-current-buffer buffer
-    (plist-get (funcall (niwa-tool-handler (niwa-tool-get "SendMessage"))
+    (plist-get (funcall (niwa-tool-handler (niwa-tool-get "send-message"))
                         (list :target address :message text))
                :result)))
 
@@ -124,7 +125,7 @@
                                         process-environment))
            (niwa-claude-code-directory (file-name-concat root "claude"))
            (acp--shutdown-grace-period 0)
-           (niwa-preset-extra-tool-specs '((niwa-implement (:tool "SendMessage"))))
+           (niwa-preset-extra-tool-specs '((niwa-implement (:tool "send-message"))))
            (niwa-sessions-directory (file-name-concat root "shared-sessions"))
            (message "MAIL-IN-f1a9 check the result.")
            (reply "MAIL-OUT-421d verified.")
@@ -140,7 +141,7 @@
                       (list :meta
                             `((responseText . "Mail received.")
                               (toolBatches .
-                               [[((name . "SendMessage") (id . "mail-reply")
+                               [[((name . "send-message") (id . "mail-reply")
                                   (args . ((target . ,sender-address) (message . ,reply))))]]))))))))
         (when acp
           (niwa-claude-code-register)
@@ -186,8 +187,14 @@
             (should (member (list :address sender-address :title "Sender" :state "idle") rows)))
           (let ((turn (buffer-local-value 'niwa--current-request recipient)))
             (should turn)
-            (should (equal (format "Queued for %s." address)
-                           (niwa-session-mail-test--send sender address message)))
+            (with-current-buffer sender
+              (let* ((args (list :target address :message message))
+                     (receipt (funcall (niwa-tool-handler (niwa-tool-get "send-message")) args))
+                     (row (niwa-collaboration-tool-presentation
+                           (append (list :name "send-message" :args args) receipt))))
+                (should (equal (format "Queued for %s." address) (plist-get receipt :result)))
+                (should (equal (format "send-message: %s (message queued)" address) (plist-get row :header)))
+                (should-not (string-search message (prin1-to-string row)))))
             (should (eq turn (buffer-local-value 'niwa--current-request recipient))))
           (let ((records (niwa-session-messages session)))
             (should (= (length records) 1))
@@ -515,7 +522,7 @@
                 (gptel--fsm-transition fsm 'ERRS))))
           (when ,abort
             (let* ((view (buffer-local-value 'niwa--view-buffer recipient))
-                   (interrupt (niwa-tool-handler (niwa-tool-get "InterruptAgent")))
+                   (interrupt (niwa-tool-handler (niwa-tool-get "interrupt-turn")))
                    (args (list :target address :reason "Stop the stalled background turn.")))
               (niwa-session-mail-test--bound-job workspace sender "Watchdog" 'unattended)
               (with-current-buffer sender (should-error (funcall interrupt args) :type 'user-error))

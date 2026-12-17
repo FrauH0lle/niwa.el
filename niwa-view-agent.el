@@ -217,7 +217,7 @@ An existing inspection window is reused; close it before changing placement."
 
 (defcustom niwa-view-agent-refresh-delay 0.05
   "Seconds to coalesce live agent handle refreshes.
-Agent tool start/finish hooks can arrive in bursts.  This delay keeps those
+Tool hooks can arrive in bursts.  This delay keeps those
 bursts from repainting the same handle repeatedly while still updating live
 badges promptly."
   :type 'number
@@ -1129,7 +1129,7 @@ buffer whether running or idle."
 (defun niwa-view-agent-active-rows (session)
   "Return status rows for every active agent in SESSION, sorted by path.
 Each row carries :path, :status, :activity, :model-metadata, :depth,
-:parent-path, :started-at and the :tool-use-id of the Agent call that
+:parent-path, :started-at and the :tool-use-id of the agent-start call that
 started it, when known."
   (let (rows)
     (dolist (pair (and session (niwa-session-agent-registry session)))

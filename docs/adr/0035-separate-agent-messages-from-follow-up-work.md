@@ -4,14 +4,14 @@ Status: accepted. Incorporates ADRs 0046, 0047, 0048, 0049, 0050, 0051, and 0052
 
 ## Current decision
 
-SendMessage is the single communication tool for retained agents. It delivers
+send-message is the single communication tool for retained agents. It delivers
 nonempty plain text to an active recipient at its next safe boundary and starts
 an idle recipient's turn. Agent-originated MAIL to `/root` uses the Monitor
 Background event scheduler. Self-mail never starts a turn. The same text shape
-applies to Agent's initial task. Shared files can carry larger referenced
+applies to agent-start's initial task. Shared files can carry larger referenced
 material; there is no structured attachment or dual text/item protocol.
 
-Successful Agent returns the canonical child path. SendMessage confirms the
+Successful agent-start returns the canonical child path. send-message confirms the
 recipient path and delivery outcome so the caller can distinguish success from
 failure without resending. At capacity it queues the message and reports that
 the agent starts when a slot frees. The original call retains target and text.
@@ -19,7 +19,7 @@ Invalid targets and dispatch/delivery failures remain tool errors. Observation
 and control tools retain their own result shapes.
 
 Unread mail is durable root-session state and is delivered FIFO before the
-recipient's next sample, independently of WaitAgent. A communication record
+recipient's next sample, independently of wait-for-mail. A communication record
 carries type, sender/recipient paths, and payload. Once delivered it lives in
 conversation history rather than the unread queue. There are no model-facing
 message IDs, replay controls, or acknowledgements.
@@ -51,7 +51,7 @@ starts while one of its settlements is running: settlement marks its agent idle
 before the RESULT commits, so a new turn could race its rollback or publication.
 Mail meanwhile waits for the offer that follows every settlement, whether it
 committed, rolled back, or failed. A delivery retry that runs after the agent's
-next turn started leaves that turn's buffer state alone. An active WaitAgent
+next turn started leaves that turn's buffer state alone. An active wait-for-mail
 resumes through its existing callback rather than starting another turn.
 
 Wakes use current session permissions and sticky Plan state, not authority from
@@ -79,14 +79,14 @@ opaque turn IDs.
 
 The harness owns delivery and activation; callers need not distinguish an idle
 recipient from one about to finish its final response.
-[WaitAgent](0036-wait-for-agents-explicitly.md) owns waiting within a turn.
+[wait-for-mail](0036-wait-for-agents-explicitly.md) owns waiting within a turn.
 Separating wake-up summaries from content avoids duplicate mail in tool output
 and history. Root notification reuses the Background event wake path (its prompt
 and heading are hidden in the view; the turn starts with report notices).
-Every SendMessage holder can wake retained agents, including communicating leaf
+Every send-message holder can wake retained agents, including communicating leaf
 roles. Capacity bounds concurrent turns; there is no separate message-loop guard.
 A stable spawn parent owns automatic results even when another peer starts work;
-that peer needs an explicit SendMessage for a direct reply.
+that peer needs an explicit send-message for a direct reply.
 
 Bounded previews avoid copying large outputs into every parent's context.
 Interrupted results preserve the invariant that every settled child turn notifies

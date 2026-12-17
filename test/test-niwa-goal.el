@@ -1363,7 +1363,7 @@
             ('budget (niwa-goal-set-budget "50"))))
         (should (eq (nth 2 case)
                     (niwa-turn-end-requested-p (gptel-fsm-info fsm))))
-        ;; A turn waiting in WaitAgent is woken to reach its boundary.
+        ;; A turn waiting in wait-for-mail is woken to reach its boundary.
         (should (equal (and (nth 2 case) t)
                        (and woken (string-match-p "Stop here" woken) t)))))))
 

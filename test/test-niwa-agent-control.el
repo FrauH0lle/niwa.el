@@ -3251,7 +3251,7 @@
       (should (plist-get (car (niwa-agent-record-mailbox child)) :wake))
       (should (= 1 (length offered)))))
 
-  :doc "marks before releasing WaitAgent and does not reoffer consumed mail"
+  :doc "marks before releasing wait-for-mail and does not reoffer consumed mail"
   (let* ((session (niwa-agent-control-test--session))
          (niwa--agent-invocation
           (niwa-agent-invocation--create
@@ -3798,7 +3798,7 @@
 (niwa-deftest niwa-agent-control-wake-root-user ()
   ,test
   (test)
-  :doc "wakes WaitAgent without creating a mailbox message"
+  :doc "wakes wait-for-mail without creating a mailbox message"
   (let ((session (niwa-agent-control-test--session))
         reason)
     (cl-letf (((symbol-function 'run-at-time)

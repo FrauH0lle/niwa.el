@@ -4389,7 +4389,7 @@
         (render-tool
          (insert-tool
           "call-agent"
-          "(:name \"Agent\" :args (:task_name \"timer_patch_review\" :message \"Review timer patch\"))"
+          "(:name \"agent-start\" :args (:task_name \"timer_patch_review\" :message \"Review timer patch\"))"
           "{\"path\":\"/root/timer_patch_review\"}"
           '(:kind collaboration-event :event started
             :path "/root/timer_patch_review"
@@ -4402,7 +4402,7 @@
         (render-tool
          (insert-tool
           "call-message"
-          "(:name \"SendMessage\" :args (:target \"/root/timer_patch_review\" :message \"Detailed finding\"))"
+          "(:name \"send-message\" :args (:target \"/root/timer_patch_review\" :message \"Detailed finding\"))"
           "Message queued"
           '(:kind collaboration-event :event interacted
             :path "/root/timer_patch_review"))))
@@ -4442,7 +4442,7 @@
                                 (niwa-view-transcript-tail) t))
         (goto-char (point-min))
         (search-forward
-         "SendMessage: /root/timer_patch_review (message queued)")
+         "send-message: /root/timer_patch_review (message queued)")
         (goto-char (match-beginning 0))
         (niwa-view-toggle-section)
         (should (search-forward "Detailed finding"
@@ -4453,7 +4453,7 @@
           (should (= 1 (niwa-view-test--count-substring
                         "ListAgents" visible)))
           (should (= 1 (niwa-view-test--count-substring
-                        "SendMessage: /root/timer_patch_review (message queued)"
+                        "send-message: /root/timer_patch_review (message queued)"
                         visible)))))))
 
   :doc "an intervening visible tool ends the coalescing run"
@@ -6159,7 +6159,7 @@
            (niwa-view-test--insert-data data-buf "Plan ready.\n" 'response))
           ('tool
            (niwa-view-test--insert-data
-            data-buf "(:name \"WaitAgent\" :args nil)\n\nMailbox activity\n"
+            data-buf "(:name \"wait-for-mail\" :args nil)\n\nMailbox activity\n"
             '(tool . "wait-mail")))
           ('mailbox
            (niwa-view-test--insert-data
@@ -6190,7 +6190,7 @@
           (should (string-search
                    (pcase placement
                      ('response "Plan ready.")
-                     ('tool "WaitAgent")
+                     ('tool "wait-for-mail")
                      ('mailbox "Agent /root/reviewer finished"))
                    (niwa-view-render-test--view-text))))))))
 
@@ -7749,7 +7749,7 @@
       (with-current-buffer data-buf
         (setq-local niwa--session session)))
     (with-current-buffer data-buf
-      (insert "(:name \"Agent\" :args (:task_name \"explore\" :message \"Inspect.\"))\n\nlaunch\n"))
+      (insert "(:name \"agent-start\" :args (:task_name \"explore\" :message \"Inspect.\"))\n\nlaunch\n"))
     (with-current-buffer view-buf
       (let* ((stale-source (cons 1 (with-current-buffer data-buf (point-max))))
              (start nil))
@@ -7837,7 +7837,7 @@
     (let ((niwa-view-mailbox-collapse-line-threshold 1))
       (niwa-view-test--insert-data
        data-buf
-       "(:name \"Agent\" :args (:task_name \"explorer\" :message \"Skim niwa-queue.el\"))\n\n{\"path\":\"/root/explorer\"}\n"
+       "(:name \"agent-start\" :args (:task_name \"explorer\" :message \"Skim niwa-queue.el\"))\n\n{\"path\":\"/root/explorer\"}\n"
        '(tool . "call_agent"))
       (niwa-view-test--insert-data
        data-buf

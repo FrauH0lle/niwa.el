@@ -33,11 +33,11 @@ The user selected the partner's model and reasoning effort:
     (quit (user-error "Partner selection cancelled"))))
 ```
 
-Launch the partner with the `Agent` tool: omit `role`, pass the selected
+Launch the partner with the `agent-start` tool: omit `role`, pass the selected
 `:model` as `model`, and pass `:effort` as `effort` unless it is `nil`, in
 which case omit `effort`. Give the partner the instructions and working
 principles below in its `message`. Tell it that you are its partner and that
-it reaches you with `SendMessage` without a target.
+it reaches you with `send-message` without a target.
 
 ## Instructions
 

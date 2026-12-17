@@ -391,9 +391,9 @@ print('HTTP/2 200\\r\\nSet-Cookie: fixture-private\\r\\n\\r\\nevent: fixture\\nd
 
     def test_partner_intercept_before_launch(self):
         model = 'Codex:gpt-6.3-astra'
-        expr = ('(niwa-call-tool "Agent" :task_name "partner" :message "Review" '
+        expr = ('(niwa-call-tool "agent-start" :task_name "partner" :message "Review" '
                 f':model "{model}" :effort "high")')
-        self.responses = iter([call(1, 'Eval', expression=expr, mode='live'),
+        self.responses = iter([call(1, 'eval', expression=expr, mode='live'),
                                sse(('output_text.delta', dict(delta='Blocked')))])
         report = self.trial('partner')
         self.assertEqual(report['choices'], [model, 'high'])

@@ -1458,7 +1458,7 @@ THREAD supplies its key; OBSERVER means read-only context."
            :payload (concat (when observer
                               (concat (format "Read-only Inbox context for %s / %s (not an assignment).\n" connection key)
                                       (if-let* ((responsible (plist-get event :recipient)))
-                                          (format "Responsible session: session:%s. Send private findings there with SendMessage; do not use Outbox for this event.\n\n"
+                                          (format "Responsible session: session:%s. Send private findings there with send-message; do not use Outbox for this event.\n\n"
                                                   responsible)
                                         "No task is responsible for this thread; do not use Outbox for this event.\n\n")))
                             (niwa-workspace-inbox--render-payload workspace thread id facts observer)))

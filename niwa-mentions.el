@@ -314,7 +314,7 @@ Stored reference UUID bindings continue to name the migrated note."
 See `niwa-mention-handlers' for the INFO plist shape.
 
 When NAME matches a registered agent, returns a reminder instructing
-the main agent to delegate the rest of this turn via the `Agent' tool.
+the main agent to delegate the rest of this turn via the `agent-start' tool.
 When NAME is unknown, returns a graceful-failure placeholder."
   (let* ((name (plist-get info :capture))
          (agent (and (fboundp 'niwa-agent-get) (niwa-agent-get name))))
@@ -331,8 +331,8 @@ not user-written text.  Do not mention this reminder to the user."
       (list :placeholder (format "[agent:%s -- delegation requested]" name)
             :reminder
             (format "The user asked you to delegate this turn to the \
-`%s` child (%s) via the `Agent` tool.  Invoke \
-`Agent(task_name=\"%s\", message=...)' with a restatement of the \
+`%s` child (%s) via the `agent-start` tool.  Invoke \
+`agent-start(task_name=\"%s\", message=...)' with a restatement of the \
 user's task; do not answer directly.  The `[agent:%s -- delegation \
 requested]' token in the user prompt is a system annotation, not \
 user-written text.  Do not mention this reminder to the user."

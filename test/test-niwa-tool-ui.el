@@ -54,14 +54,14 @@
     (plist-get outcome :result)))
 
 (defun niwa-tool-ui-test--agent-contract ()
-  "Read the Agent contract offered through live eval."
+  "Read the agent-start contract offered through live eval."
   (with-temp-buffer
     (setq-local niwa--session (niwa-tool-ui-test--session)
                 gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
                                     '("Read" "eval")))
     (setf (niwa-session-tool-catalog niwa--session)
-          '((("niwa" "Agent") . "Start a child")))
-    (niwa-tool-ui-test--inspect "Read" :file_path "tools://Agent")))
+          '((("niwa" "agent-start") . "Start a child")))
+    (niwa-tool-ui-test--inspect "Read" :file_path "tools://agent-start")))
 
 (defun niwa-tool-ui-test--insert-rendering (rendering)
   "Insert RENDERING before the current view's composer."
@@ -99,23 +99,25 @@
   :doc "assembles the user-interaction tool surface"
   (progn
     (niwa-tool-ui--register)
-    (dolist (name '("ask" "Agent" "InterruptAgent" "SendMessage" "WaitAgent"))
+    (dolist (name '("ask" "agent-start" "interrupt-turn" "send-message" "wait-for-mail"))
       (should (niwa-tool-get name)))
     (should-not (niwa-tool-get "ListAgents"))
     (should-not (niwa-tool-get "ToolSearch"))
-    (should (niwa-tool-async-p (niwa-tool-get "WaitAgent")))
+    (should (niwa-tool-async-p (niwa-tool-get "wait-for-mail")))
+    (should (equal '(timeout_ms)
+                   (mapcar #'car (niwa-tool-args (niwa-tool-get "wait-for-mail")))))
     (should (string-match-p
              "starting its turn if idle"
-             (niwa-tool-description (niwa-tool-get "SendMessage"))))
+             (niwa-tool-description (niwa-tool-get "send-message"))))
     (should (string-match-p
              "only RESULT delivery is terminal"
-             (niwa-tool-description (niwa-tool-get "WaitAgent"))))
+             (niwa-tool-description (niwa-tool-get "wait-for-mail"))))
     (should-not (niwa-tool-get "RequestAccess")))
 
-  :doc "Agent advertises general-purpose omission in both discovery and provider contracts"
+  :doc "agent-start advertises general-purpose omission in discovery and provider contracts"
   (progn
     (niwa-tool-ui--register)
-    (let* ((tool (niwa-tool-get "Agent"))
+    (let* ((tool (niwa-tool-get "agent-start"))
            (provider-tool (niwa-tool-gptel-tool tool))
            (prompt (gptel-tool-description provider-tool))
            (role-arg (cl-find "role" (gptel-tool-args provider-tool)
@@ -129,7 +131,7 @@
                       "Choose a named role when its specialization"))
         (should (string-match-p (regexp-quote text) prompt)))
       (should (string-match-p
-               "Agent(task_name=\"parser_fix\",[\n ]+message=" prompt))
+               "agent-start(task_name=\"parser_fix\",[\n ]+message=" prompt))
       (should (plist-get role-arg :optional))
       (should-not (plist-member role-arg :enum))
       (should (string-match-p "Omit for general-purpose"
@@ -140,13 +142,13 @@
   :doc "Agent native schema and live eval contract accept free-form names"
   (progn
     (niwa-tool-ui--register)
-    (let* ((tool (niwa-tool-get "Agent"))
+    (let* ((tool (niwa-tool-get "agent-start"))
            (provider-tool (niwa-tool-gptel-tool tool))
            (task-arg (cl-find "task_name" (gptel-tool-args provider-tool)
                               :key (lambda (arg) (plist-get arg :name))
                               :test #'equal))
            (contract (niwa-tool-ui-test--agent-contract)))
-      (should (string-search "niwa-call-tool \"Agent\"" contract))
+      (should (string-search "niwa-call-tool \"agent-start\"" contract))
       (dolist (text (list contract (niwa-tool-prompt tool)
                          (plist-get task-arg :description)))
         (let ((case-fold-search t))
@@ -170,14 +172,14 @@
     (cl-flet ((arg (name &optional provider)
                 (cl-find name (gptel-tool-args
                                (or provider
-                                   (niwa-tool-gptel-tool (niwa-tool-get "Agent"))))
+                                   (niwa-tool-gptel-tool (niwa-tool-get "agent-start"))))
                          :key (lambda (arg) (plist-get arg :name))
                          :test #'equal)))
       (niwa-tool-ui--register)
       (let ((model-description (plist-get (arg "model") :description)))
         (with-temp-buffer
           (setq-local gptel-tools
-                      (list (niwa-tool-gptel-tool (niwa-tool-get "Agent"))))
+                      (list (niwa-tool-gptel-tool (niwa-tool-get "agent-start"))))
           (niwa-agents--setup-for-request)
           (should (assoc "probe" (niwa-agents-specs)))
           (should-not (plist-member (arg "role" (car gptel-tools)) :enum)))
@@ -191,7 +193,7 @@
   :doc "blocked and failed retained agents keep their transcript handles"
   (progn
     (niwa-tool-ui--register)
-    (let ((tool (niwa-tool-get "Agent")))
+    (let ((tool (niwa-tool-get "agent-start")))
       (dolist (status '(blocked error))
         (let ((rendering
                (niwa-view--invoke-renderer
@@ -208,7 +210,7 @@
   :doc "Agent exposes every optional context and configuration control"
   (progn
     (niwa-tool-ui--register)
-    (let* ((tool (niwa-tool-get "Agent"))
+    (let* ((tool (niwa-tool-get "agent-start"))
            (args (niwa-tool-args tool))
            (context-arg (assq 'context args))
            (prompt (niwa-tool-prompt tool)))
@@ -237,7 +239,7 @@
   :doc "Agent exposes optional working_directory in provider and discovery contracts"
   (progn
     (niwa-tool-ui--register)
-    (let* ((tool (niwa-tool-get "Agent"))
+    (let* ((tool (niwa-tool-get "agent-start"))
            (provider (niwa-tool-gptel-tool tool))
            (arg (cl-find "working_directory" (gptel-tool-args provider)
                          :key (lambda (entry) (plist-get entry :name))
@@ -258,7 +260,7 @@
          (workspace (niwa-workspace--create
                      :type 'project :id root :root root :name "forward"))
          (session (niwa-session-create "main" workspace root))
-         (tool (niwa-tool-gptel-tool (niwa-tool-get "Agent")))
+         (tool (niwa-tool-gptel-tool (niwa-tool-get "agent-start")))
          forwarded)
     (unwind-protect
         (with-temp-buffer
@@ -354,7 +356,7 @@
                              (substring-no-properties
                               (plist-get
                                (niwa-tool-ui--render-agent
-                                "Agent"
+                                "agent-start"
                                 '(:task_name "task_0")
                                 (plist-get launch :result)
                                 (plist-get launch :render-data))
@@ -1072,7 +1074,7 @@
   :doc "returns one canonical Started row keyed by path"
   (let ((rendering
          (niwa-tool-ui--render-agent
-          "Agent" '(:task_name "spec_review")
+          "agent-start" '(:task_name "spec_review")
           "{\"path\":\"/root/spec_review\"}"
           '(:kind collaboration-event
             :event started
@@ -1087,10 +1089,10 @@
                    (plist-get rendering :agent-id)))
     (should (eq 'agent-handle (plist-get rendering :vtype))))
 
-  :doc "shows summary preparation before the Agent call completes"
+  :doc "shows summary preparation before the agent-start call completes"
   (let ((rendering
          (niwa-tool-ui--render-agent
-          "Agent" '(:task_name "spec_review" :context "summary")
+          "agent-start" '(:task_name "spec_review" :context "summary")
           "" nil)))
     (should (equal "Preparing summary context... spec_review"
                    (plist-get rendering :header)))
@@ -1099,7 +1101,7 @@
   :doc "distinguishes launch model identity from summary-generation metadata"
   (let ((rendering
          (niwa-tool-ui--render-agent
-          "Agent" '(:task_name "partner") "{\"path\":\"/root/partner\"}"
+          "agent-start" '(:task_name "partner") "{\"path\":\"/root/partner\"}"
           '(:kind collaboration-event :event started :path "/root/partner"
             :status running
             :model-metadata (:backend "Claude Code" :model "opus" :effort "high")
@@ -1112,7 +1114,7 @@
   :doc "omits unavailable effort instead of showing an inherited default"
   (let ((rendering
          (niwa-tool-ui--render-agent
-          "Agent" nil "result"
+          "agent-start" nil "result"
           '(:kind collaboration-event :event started :path "/root/partner"
             :model-metadata (:backend "provider" :model "mistral")))))
     (should (equal "Started /root/partner · mistral" (plist-get rendering :header)))
@@ -1121,7 +1123,7 @@
   :doc "shows privacy-safe summary metadata without summary content"
   (let ((rendering
          (niwa-tool-ui--render-agent
-          "Agent" '(:task_name "spec_review" :context "summary")
+          "agent-start" '(:task_name "spec_review" :context "summary")
           "{\"path\":\"/root/spec_review\"}"
           '(:kind collaboration-event :event started
             :path "/root/spec_review" :status running
@@ -1139,7 +1141,7 @@
         (niwa-view-test--insert-composer-draft draft 4)
         (let ((rendering
                (niwa-tool-ui--render-agent
-                "Agent" '(:task_name "spec_review")
+                "agent-start" '(:task_name "spec_review")
                 "{\"path\":\"/root/spec_review\"}"
                 '(:kind collaboration-event
                   :event started
@@ -1155,7 +1157,7 @@
     (with-current-buffer view-buf
       (let ((rendering
              (niwa-tool-ui--render-agent
-              "Agent" '(:task_name "spec_review")
+              "agent-start" '(:task_name "spec_review")
               "{\"path\":\"/root/spec_review\"}"
               '(:kind collaboration-event
                 :event started
@@ -1183,7 +1185,7 @@
              (:kind unrelated :event started :path "/root/spec_review")))
     (should-not
      (niwa-tool-ui--render-agent
-      "Agent" '(:task_name "spec_review") "Error: launch failed"
+      "agent-start" '(:task_name "spec_review") "Error: launch failed"
       render-data)))
 )
 
@@ -1197,13 +1199,13 @@
     (let ((draft "> quoted\nsecond line")
           (rendering
            (niwa-tool-ui--render-agent-interaction
-            "SendMessage"
+            "send-message"
             '(:target "/root/spec_review" :message "Verify documentation")
             ""
             '(:kind collaboration-event
               :event interacted
               :path "/root/spec_review" :delivery started))))
-      (should (equal "SendMessage: /root/spec_review (started)"
+      (should (equal "send-message: /root/spec_review (started)"
                      (plist-get rendering :header)))
       (should (equal "/root/spec_review"
                      (plist-get rendering :agent-path)))
@@ -1212,7 +1214,7 @@
       (should (plist-get rendering :initially-collapsed-p))
       (should-not
        (niwa-tool-ui--render-agent-interaction
-        "SendMessage" '(:target "/root/missing")
+        "send-message" '(:target "/root/missing")
         "Error: Unknown agent target" nil))
       (with-current-buffer view-buf
         (niwa-view-test--insert-composer-draft draft 4)
@@ -1225,17 +1227,17 @@
                   (waiting . "waiting for a slot")))
     (let ((rendering
            (niwa-tool-ui--render-agent-interaction
-            "SendMessage" '(:message "Continue") ""
+            "send-message" '(:message "Continue") ""
             (list :kind 'collaboration-event :event 'interacted
                   :path "/root/peer" :delivery (car case)))))
-      (should (equal (format "SendMessage: /root/peer (%s)" (cdr case))
+      (should (equal (format "send-message: /root/peer (%s)" (cdr case))
                      (plist-get rendering :header)))))
 
   :doc "interaction paths activate transcripts; follow-ups and sent messages expand"
   (niwa-view-test--with-buffers
     (let* ((followup
             (niwa-tool-ui--render-agent-interaction
-             "SendMessage"
+             "send-message"
              '(:target "/root/spec_review" :message "Verify documentation")
              ""
              '(:kind collaboration-event
@@ -1243,14 +1245,14 @@
                :path "/root/spec_review" :delivery started)))
            (message
             (niwa-tool-ui--render-agent-interaction
-             "SendMessage"
+             "send-message"
              '(:target "/root/spec_review" :message "Detailed finding")
              ""
              '(:kind collaboration-event
                :event interacted
                :path "/root/spec_review")))
            opened)
-      (should (equal "SendMessage: /root/spec_review (message queued)"
+      (should (equal "send-message: /root/spec_review (message queued)"
                      (plist-get message :header)))
       (should (equal "Verify documentation" (plist-get followup :body)))
       (should (plist-get followup :initially-collapsed-p))
@@ -1262,7 +1264,7 @@
           (niwa-view--insert-rendered-tool followup (cons 1 1))
           (niwa-view--insert-rendered-tool message (cons 2 2)))
         (goto-char (point-min))
-        (search-forward "SendMessage: /root/spec_review (started)")
+        (search-forward "send-message: /root/spec_review (started)")
         (goto-char (match-beginning 0))
         (search-forward "/root/spec_review")
         (goto-char (match-beginning 0))
@@ -1271,7 +1273,7 @@
           (niwa-view-activate-at-point))
         (should (equal "/root/spec_review" opened))
         (goto-char (point-min))
-        (search-forward "SendMessage: /root/spec_review (started)")
+        (search-forward "send-message: /root/spec_review (started)")
         (goto-char (match-beginning 0))
         (cl-letf (((symbol-function 'niwa-view--segment-rendering)
                    (lambda (&rest _) followup)))
@@ -1279,7 +1281,7 @@
         (should (search-forward "Verify documentation"
                                 (niwa-view-transcript-tail) t))
         (goto-char (point-min))
-        (search-forward "SendMessage: /root/spec_review (message queued)")
+        (search-forward "send-message: /root/spec_review (message queued)")
         (goto-char (match-beginning 0))
         (cl-letf (((symbol-function 'niwa-view--segment-rendering)
                    (lambda (&rest _) message)))
@@ -1318,12 +1320,12 @@
     (let* ((draft "> quoted\nsecond line")
            (rendering
             (niwa-tool-ui--render-interrupt-agent
-             "InterruptAgent" '(:target "/root/spec_review")
+             "interrupt-turn" '(:target "/root/spec_review")
              "{\"previous_activity\":\"running\"}"
              '(:kind collaboration-event
                :event interrupted
                :path "/root/spec_review"))))
-      (should (equal "InterruptAgent: /root/spec_review (interrupted)"
+      (should (equal "interrupt-turn: /root/spec_review (interrupted)"
                      (plist-get rendering :header)))
       (with-current-buffer view-buf
         (niwa-view-test--insert-composer-draft draft 4)
@@ -1399,7 +1401,7 @@
                             (niwa-agent-invocation--create :path sender)))
               (let (outcome)
                 (niwa-pipeline-run-tool-outcome
-                 (niwa-tool-ensure "SendMessage")
+                 (niwa-tool-ensure "send-message")
                  (lambda (value) (setq outcome value))
                  (append (list :message "progress")
                          (when target (list :target target))))
@@ -1478,7 +1480,7 @@
            '(:timeout_ms 3600000)))
         (should (if bounded (< delay 100) (= delay 3600)))
         (apply (car scheduled) (cdr scheduled))
-        (should (eq bounded (and (string-search "Call WaitAgent again"
+        (should (eq bounded (and (string-search "Call wait-for-mail again"
                                                 (plist-get delivered :result))
                                  t)))
         (should-not (niwa-session-agent-root-waiter session)))))
@@ -1488,21 +1490,21 @@
     (let* ((draft "> quoted\nsecond line")
            (rendering
             (niwa-tool-ui--render-wait-agent
-             "WaitAgent" nil "Timeout elapsed"
+             "wait-for-mail" nil "Timeout elapsed"
              '(:kind collaboration-event :event finished-waiting
                :reason timeout))))
       (should (equal "Waiting for agents"
-                     (niwa-view--tool-status-string "WaitAgent" nil)))
-      (should (equal "WaitAgent: agents (Timeout elapsed)"
+                     (niwa-view--tool-status-string "wait-for-mail" nil)))
+      (should (equal "wait-for-mail: agents (Timeout elapsed)"
                      (plist-get rendering :header)))
-      (should (equal "WaitAgent" (plist-get rendering :coalesce-key)))
+      (should (equal "wait-for-mail" (plist-get rendering :coalesce-key)))
       (should-not (plist-get rendering :expandable-p))
       (should-not (plist-get rendering :hidden-p))
       (with-current-buffer view-buf
         (niwa-view-test--insert-composer-draft draft 4)
         (niwa-tool-ui-test--insert-rendering rendering)
         (should (string-match-p
-                 "WaitAgent: agents"
+                 "wait-for-mail: agents"
                  (buffer-substring-no-properties
                   (point-min) (niwa-view-transcript-tail))))
         (should (string= draft (niwa-view-composer-draft-text nil t)))))))

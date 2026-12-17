@@ -24,7 +24,7 @@ After seeing the trace output, provide a brief interpretation covering:
    Did each agent get the right number of turns?
 2. **Result deliveries**: Which agents received terminal RESULT envelopes,
    and when?
-3. **Message delivery**: Were any SendMessage MAIL envelopes visible?
+3. **Message delivery**: Were any send-message MAIL envelopes visible?
 4. **Anomalies**: Any missing responses, unexpected agent counts,
    or mismatched token counts?
 5. **Timing**: How long did the full flow take? Any suspiciously

@@ -775,7 +775,7 @@
   (niwa-engine-test--with-claude-session
     (setq-local niwa-context-components '(tools)
                 niwa-model-tiers '((quick))
-                gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Agent"))))
+                gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "agent-start"))))
     (niwa-agents-set-specs '(("checker" :description "Validate outputs")))
     (cl-flet ((send (id)
                 (let ((history (list :id id :state 'ready)))
@@ -791,7 +791,7 @@
                     text))))
       (let* ((first (send "native"))
              (context (list :buffer buffer :engine request :session session))
-             (page (cdar (niwa-tools-resource-entries context "Agent"))))
+             (page (cdar (niwa-tools-resource-entries context "agent-start"))))
         (should (string-search "Validate outputs" first))
         (should (string-search "quick: Claude Code:sonnet" first))
         (should (string-search (substring page (should (string-search "Omit role" page))) first)))

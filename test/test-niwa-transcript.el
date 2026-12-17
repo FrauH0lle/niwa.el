@@ -822,14 +822,14 @@
     (with-current-buffer data-buf
       (let (first-start first-end second-start second-end)
         (setq first-start (point))
-        (insert "#+begin_tool (Agent :task_name \"review\")\n"
-                "(:name \"Agent\" :args (:task_name \"review\" :message \"Review.\"))\n\n"
+        (insert "#+begin_tool (agent-start :task_name \"review\")\n"
+                "(:name \"agent-start\" :args (:task_name \"review\" :message \"Review.\"))\n\n"
                 "reviewer body\n"
                 "#+end_tool\n")
         (setq first-end (point))
         (setq second-start (point))
-        (insert "#+begin_tool (Agent :task_name \"verify\")\n"
-                "(:name \"Agent\" :args (:task_name \"verify\" :message \"Verify.\"))\n\n"
+        (insert "#+begin_tool (agent-start :task_name \"verify\")\n"
+                "(:name \"agent-start\" :args (:task_name \"verify\" :message \"Verify.\"))\n\n"
                 "verifier body\n"
                 "#+end_tool\n")
         (setq second-end (point))

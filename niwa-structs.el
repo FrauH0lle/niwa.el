@@ -170,7 +170,7 @@ workspace."
   agent-registry    ; alist: canonical path -> retained `niwa-agent-record'
   agent-reservations ; transient alist of unpublished agent records
   (agent-root-activity 'idle) ; root roster activity: running or idle
-  agent-root-waiter ; transient async WaitAgent callback and timer
+  agent-root-waiter ; transient async wait-for-mail callback and timer
   (agent-turn-capacity 10) ; maximum active non-root turns in this session tree
   pending-steering ; durable unsent steering; restored for explicit review
   pending-follow-ups ; durable FIFO of prompts awaiting separate root turns
@@ -588,7 +588,7 @@ Return the copied entry with a stable session-local identity and category."
   (setf (niwa-session-agent-reservations session) reservations))
 
 (defun niwa-session--set-agent-root-waiter (session waiter)
-  "Store transient root WaitAgent WAITER on SESSION."
+  "Store transient root wait-for-mail WAITER on SESSION."
   (setf (niwa-session-agent-root-waiter session) waiter))
 
 (defun niwa-session--set-messages (session messages)

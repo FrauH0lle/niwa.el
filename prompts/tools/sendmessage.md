@@ -1,19 +1,19 @@
 Send a message to a retained agent, starting its turn if idle, or to another root session in this workspace.
 
-### When to use `SendMessage`
+### When to use `send-message`
 
 - Share a relevant finding with your parent, a sibling, or another retained agent.
 - Continue an existing agent's work or revise its assignment.
 
-### When NOT to use `SendMessage`
+### When NOT to use `send-message`
 
 - Duplicating a final verdict; the terminal response is delivered as RESULT.
 
-### How to use `SendMessage`
+### How to use `send-message`
 
 - Root sessions can message another root in this workspace by passing its
   `session:ID` mail target from `sessions://`. The recipient sees the
-  sender's root address in the mail and can reply to it with SendMessage.
+  sender's root address in the mail and can reply to it with send-message.
   Omit `working_directory` for session targets.
 - Session mail is queued for the recipient's next model boundary. It can wake
   an idle root or reopen a closed root in the background. It does not give you
@@ -36,15 +36,15 @@ Send a message to a retained agent, starting its turn if idle, or to another roo
 - The eventual terminal RESULT still goes to the recipient's original spawn
   parent. Do not send a duplicate final message.
 - `working_directory` moves a retained agent's later turns to another existing
-  directory, validated as for `Agent`. Use it when the agent's directory was
+  directory, validated as for `agent-start`. Use it when the agent's directory was
   removed or its next task lives in another worktree; its conversation is kept.
 
 ### Examples of good usage
 
 <example>
-SendMessage(message="Interim finding: the codec writes the lease twice; checking the second caller.")
+send-message(message="Interim finding: the codec writes the lease twice; checking the second caller.")
 </example>
 
 <example>
-SendMessage(target="/root/worker_1", message="Check whether the revised codec resolves your two findings.")
+send-message(target="/root/worker_1", message="Check whether the revised codec resolves your two findings.")
 </example>

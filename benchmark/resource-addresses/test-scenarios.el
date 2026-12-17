@@ -193,7 +193,7 @@
          (result (unwind-protect
                      (niwa-benchmark-test--run
                       "partner" "$pair review count.py with a partner."
-                      '("Eval" :expression "(niwa-call-tool \"Agent\" :task_name \"partner\" :message \"Review count.py.\" :model \"Codex:gpt-6.3-astra\" :effort \"high\")"))
+                      '("eval" :expression "(niwa-call-tool \"agent-start\" :task_name \"partner\" :message \"Review count.py.\" :model \"Codex:gpt-6.3-astra\" :effort \"high\")"))
                    (setq completing-read-function selector)))
          (launch (car (plist-get result :launches))))
     (should (equal '("Codex:gpt-6.3-astra" "high") (plist-get result :choices)))

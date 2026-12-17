@@ -685,13 +685,13 @@
                         `(:agent-path ,agent-path :status completed))))
       (with-current-buffer data-buf
         (setq-local niwa--session session)
-        (insert "(:name \"Agent\" :args (:task_name \"explore\" :message \"Inspect.\"))\n\nraw launch payload\n"))
+        (insert "(:name \"agent-start\" :args (:task_name \"explore\" :message \"Inspect.\"))\n\nraw launch payload\n"))
       (with-current-buffer view-buf
         (let* ((source (cons 1 (with-current-buffer data-buf (point-max))))
                (rendering
                 (plist-put
                  (niwa-tool-ui--render-agent
-                  "Agent"
+                  "agent-start"
                   '(:task_name "explore"
                     :message "Missing transcript task")
                   "rendered missing transcript body\n"
@@ -748,13 +748,13 @@
                         `(:agent-path ,agent-path :status running))))
       (with-current-buffer data-buf
         (setq-local niwa--session session)
-        (insert "(:name \"Agent\" :args (:task_name \"explore\" :message \"Inspect.\"))\n\nraw launch payload\n"))
+        (insert "(:name \"agent-start\" :args (:task_name \"explore\" :message \"Inspect.\"))\n\nraw launch payload\n"))
       (with-current-buffer view-buf
         (let* ((source (cons 1 (with-current-buffer data-buf (point-max))))
                (rendering
                 (plist-put
                  (niwa-tool-ui--render-agent
-                  "Agent"
+                  "agent-start"
                   '(:task_name "explore"
                     :message "Stale live task")
                   "rendered stale live body\n"

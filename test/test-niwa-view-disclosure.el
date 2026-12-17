@@ -504,7 +504,7 @@ The current buffer is the owning view."
   :doc "prompt summaries expand and collapse through their renderer"
   (niwa-view-test--with-buffers
    (with-current-buffer data-buf
-     (insert "(:name \"Agent\" :args (:task_name \"explore\" :message \"Inspect.\"))\n\nraw launch payload\n"))
+     (insert "(:name \"agent-start\" :args (:task_name \"explore\" :message \"Inspect.\"))\n\nraw launch payload\n"))
    (with-current-buffer view-buf
      (let* ((source (cons 1 (with-current-buffer data-buf (point-max))))
             (rendering '(:header "Agent: explorer -- Find calls"

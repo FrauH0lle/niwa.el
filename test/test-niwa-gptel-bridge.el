@@ -467,7 +467,7 @@
         (cl-letf (((symbol-function 'read-string) #'ert-fail))
           (should
            (equal
-            (list 'user-error "niwa [/workspace/steering/]: Use SendMessage to steer a retained agent")
+            (list 'user-error "niwa [/workspace/steering/]: Use send-message to steer a retained agent")
             (should-error (niwa-gptel-bridge--steer-advice #'ert-fail)
                           :type 'user-error))))))
     (should-not (niwa-session-pending-steering session)))

@@ -2,7 +2,7 @@
 
 Status: accepted
 
-`Agent` derives a unique canonical path from the free-form task name and reserves
+`agent-start` derives a unique canonical path from the free-form task name and reserves
 it with one agent-turn capacity slot atomically before publishing a child.
 Collisions with retained or preparing identities select a numbered sibling
 rather than failing; see [ADR 0034](0034-address-agents-by-canonical-task-path.md).

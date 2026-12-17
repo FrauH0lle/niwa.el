@@ -1,17 +1,17 @@
 Interrupt a retained agent's turn or, from the watchdog, a watched workspace session's turn.
 
-### When to use `InterruptAgent`
+### When to use `interrupt-turn`
 
 - The current assignment is obsolete, rests on a disproved assumption, or needs
   to release its active-turn slot.
 
-### When NOT to use `InterruptAgent`
+### When NOT to use `interrupt-turn`
 
-- Redirecting useful work; SendMessage delivers a revised task at a safe boundary.
+- Redirecting useful work; send-message delivers a revised task at a safe boundary.
 - Stopping work merely because it exceeded an estimate; activity and results give
   evidence that elapsed time alone cannot supply.
 
-### How to use `InterruptAgent`
+### How to use `interrupt-turn`
 
 - For a retained agent, use a canonical or relative descendant path. `/root`, the caller
   itself, malformed/unknown paths, and opaque internal IDs are rejected.
@@ -33,13 +33,13 @@ Interrupt a retained agent's turn or, from the watchdog, a watched workspace ses
 ### Examples of good usage
 
 <example>
-InterruptAgent(target="/root/spec_review") after the reviewed design is withdrawn
+interrupt-turn(target="/root/spec_review") after the reviewed design is withdrawn
 </example>
 
 ### Examples of bad usage
 
 <example>
-InterruptAgent(target="/root")
+interrupt-turn(target="/root")
 <reasoning>
 The caller cannot interrupt itself; a different live workspace root needs its session address.
 </reasoning>

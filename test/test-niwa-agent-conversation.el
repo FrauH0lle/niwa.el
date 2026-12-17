@@ -211,7 +211,7 @@
   (progn
     (niwa-tool-ui--register)
     (let* ((buffer (generate-new-buffer " *agent-conversation-roster*"))
-           (registered (niwa-tool-gptel-tool (niwa-tool-get "Agent")))
+           (registered (niwa-tool-gptel-tool (niwa-tool-get "agent-start")))
            (frozen-tools (list registered))
            (agent (niwa-agent--create :name "default"))
            (invocation (niwa-agent-invocation-create agent))
@@ -1245,9 +1245,9 @@
       (with-current-buffer data-buf
         (dolist (name '("first" "second"))
           (insert (propertize "Requesting a child.\n" 'gptel 'response))
-          (insert "#+begin_tool Agent\n")
+          (insert "#+begin_tool agent-start\n")
           (let ((start (point)))
-            (insert "(:name \"Agent\" :args (:task_name \"worker\"))\n\nChild started.\n")
+            (insert "(:name \"agent-start\" :args (:task_name \"worker\"))\n\nChild started.\n")
             (insert (niwa-tool-render-data-format
                      (list :kind 'collaboration-event :event 'started
                            :path (concat "/root/" name) :agent-id name

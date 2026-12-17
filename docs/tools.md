@@ -385,8 +385,8 @@ as the same authorized attempt Read receives. The key is not part of the
 provider schema. `artifact-edit`'s `source` is the one such argument.
 
 After native checks, the `capture-coverage` step records a turn’s mutating `eval`
-tools (bash, eval), `edit` tools without `:snapshot-p`, and Agent and
-SendMessage as untracked effects. The session keeps them per turn in the
+tools (bash, eval), `edit` tools without `:snapshot-p`, and agent-start and
+send-message as untracked effects. The session keeps them per turn in the
 optional `:untracked-effects` field (absent means none); Rewind lists them as
 known coverage gaps. It has no reader for former directive attempts.
 
@@ -673,12 +673,12 @@ adds that group to its catalog. Before extras and request restrictions:
 
 | Preset | Native tools | Deferred tools via live eval |
 | --- | --- | --- |
-| `niwa-implement` | Read, bash, execution-io, monitor, Glob, Grep, ApplyPatch, eval, skill, notify, schedule, Delegate, Inbox | Permitted specialists, including execution-stop and Agent |
+| `niwa-implement` | Read, bash, execution-io, monitor, Glob, Grep, ApplyPatch, eval, skill, notify, schedule, Delegate, Inbox | Permitted specialists, including execution-stop and agent-start |
 | `niwa-lean` | Read, bash, ApplyPatch, eval | execution-io and execution-stop |
 | `niwa-bash` | bash, eval | Read, execution-io and execution-stop |
 
 Both lean presets include deferred execution inspection. Named roles with bash
-also get native execution-io. Every named role gets native SendMessage, and a
+also get native execution-io. Every named role gets native send-message, and a
 default agent gets it natively when its inherited catalog permits it, so
 reporting to a parent needs no lookup. Other capabilities, including configured
 wrapped tools, remain discoverable.
@@ -786,8 +786,8 @@ their backend-specific meaning. Discovery no longer invokes this writer.
 ### Interaction tool ownership
 
 `niwa-tool-ui.el` assembles the user-interaction tool surface and owns the
-Agent, InterruptAgent, SendMessage, and
-WaitAgent adapters. The `ask` questionnaire lives in `niwa-tool-ask-ui.el`; its
+agent-start, interrupt-turn, send-message, and
+wait-for-mail adapters. The `ask` questionnaire lives in `niwa-tool-ask-ui.el`; its
 handler, renderer, and schema live in `niwa-tool-ask.el`.
 
 `ask` displays its questions together in the interaction zone, one of them open
@@ -833,14 +833,14 @@ point in an open question, `C-v`/`M-v`
 page an overflowing sample; otherwise they scroll the window. See
 [ADR 0113](adr/0113-show-ask-samples-inline.md).
 
-Agent's required inputs are `task_name` and `message`. `role` and `model` are
-strings without dynamic enums. See `tools://Agent` for current choices or omit
+agent-start's required inputs are `task_name` and `message`. `role` and `model` are
+strings without dynamic enums. See `tools://agent-start` for current choices or omit
 `role` for general-purpose delegation. Its optional `role`,
 `context`, `model`, and `effort` inputs are validated before reservation:
 context accepts `all`, `none`, `summary`, or positive decimal strings; model
 selectors use the shared tier/provider parser; and effort support is delegated
 to the resolved gptel model. `summary` freezes the realized parent evidence,
-omits the triggering Agent tool segment, and makes one handoff-summary request
+omits the triggering agent-start tool segment, and makes one handoff-summary request
 focused on the hook-accepted task. A valid request reserves path and capacity
 while its ordinary task hooks and optional summary prepare asynchronously. The
 path is not published until the labelled background, authoritative task,
@@ -1015,14 +1015,14 @@ Wrapped tools (gptel/MCP) have `render-data` = nil unless they declare a
 `:render-transform`; their renderer can use transform metadata when
 present or parse the result string directly.
 
-Agent tool calls and direct asynchronous workflows use `:kind
+agent-start tool calls and direct asynchronous workflows use `:kind
 collaboration-event` render-data. A `started` event renders the retained
 transcript handle; the registry-backed aggregate status uses distinct
 `Running`, `Waiting`, and `Blocked` rows. Canonical tool and lifecycle events
 are the only sources for `Started PATH`,
-`SendMessage: PATH`, `InterruptAgent: PATH`, and `Waiting for agents`.
-Settled `WaitAgent` calls render `WaitAgent: agents (OUTCOME)`; consecutive
-waits coalesce into the final row with a count. `SendMessage: PATH` starts
+`send-message: PATH`, `interrupt-turn: PATH`, and `Waiting for agents`.
+Settled `wait-for-mail` calls render `wait-for-mail: agents (OUTCOME)`; consecutive
+waits coalesce into the final row with a count. `send-message: PATH` starts
 collapsed and expands to its exact message. Its `:delivery` render-data field
 selects `message queued`, `started`, `waiting for a slot`, or
 `waiting for editor lag` in the header.
@@ -1295,7 +1295,7 @@ holds); a failed save means no wake, and a wake that cannot start leaves the
 mail unread for the next turn. After a restart the result is still delivered
 but no longer wakes. Agent-owned
 completion is captured by the retained invocation instead: it does not wake
-`WaitAgent`, and once the provider has produced its terminal response the
+`wait-for-mail`, and once the provider has produced its terminal response the
 harness settles the turn directly in either arrival order. Each captured completion
 is published to the spawn parent as a separate `EXECUTION` record alongside the
 unchanged agent `RESULT`. This starts no model request. Passive progress/view
@@ -1615,7 +1615,7 @@ clock repeats fires once, at its first occurrence. Fire times are stored as
 absolute seconds, so a later zone change does not move a computed run.
 
 A polling wake-up can run cheaper: `create` also takes an optional `model` (a
-tier or `BACKEND:MODEL`, as for `Agent`) and `effort`. Both are
+tier or `BACKEND:MODEL`, as for `agent-start`) and `effort`. Both are
 checked at creation against the model that would run, so an unavailable model
 or an unsupported effort is a tool error, never a silent fallback. The result
 shows the resolved `BACKEND:MODEL` and effort where they differ from the

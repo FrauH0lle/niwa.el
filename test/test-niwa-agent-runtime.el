@@ -852,7 +852,7 @@
   "Return the delegator's specialists.
 They are communication, built-in, configured and MCP tools; the MCP
 identity is the one its wrapper registered."
-  (list '("niwa" "SendMessage") '("niwa" "imenu")
+  (list '("niwa" "send-message") '("niwa" "imenu")
         '("user-tools" "ConfiguredProbe")
         test-niwa-agent-runtime--mcp-identity))
 
@@ -864,7 +864,7 @@ identity is the one its wrapper registered."
 
 (defun test-niwa-agent-runtime--catalog-names ()
   "Return the Eval names of the delegator's specialists."
-  (list "SendMessage" "imenu" "user-tools/ConfiguredProbe"
+  (list "send-message" "imenu" "user-tools/ConfiguredProbe"
         (test-niwa-agent-runtime--mcp-name)))
 
 (defvar test-niwa-agent-runtime--backend nil
@@ -876,7 +876,7 @@ identity is the one its wrapper registered."
 (defun test-niwa-agent-runtime--register-catalog-tools ()
   "Register the delegator fixture's direct and specialist tools."
   (dolist (name '("Read" "eval"
-                  "SendMessage" "xref-definitions" "imenu"))
+                  "send-message" "xref-definitions" "imenu"))
     (niwa-tool-ensure name))
   ;; A user-configured tool registered in its own category.
   (niwa-tool-register
@@ -993,7 +993,7 @@ freezing and buffer configuration are the real ones."
       (ert-info ((format "discover %s" name))
         (should (assoc name index))
         (let ((contract (cdr (assoc name (niwa-tools-resource-entries context name)))))
-          (if (or native (and (equal name "SendMessage")
+          (if (or native (and (equal name "send-message")
                               (buffer-local-value 'niwa--agent-invocation buffer)))
               (should (string-search (concat "Native: call " name) contract))
             (should (string-search (format "(niwa-call-tool %S" name) contract))))))))
@@ -1033,8 +1033,8 @@ freezing and buffer configuration are the real ones."
                   (niwa-agent-default) "/root/helper")))
       (test-niwa-agent-runtime--should-discover
        child (test-niwa-agent-runtime--catalog-names))
-      ;; A permitted SendMessage is native as well, so reporting needs no search.
-      (should (test-niwa-agent-runtime--native-p child "SendMessage"))
+      ;; A permitted send-message is native as well, so reporting needs no search.
+      (should (test-niwa-agent-runtime--native-p child "send-message"))
       ;; The inherited catalog is frozen with the agent, not read live.
       (push (cons (list "niwa" "xref-definitions") "late")
             (niwa-session-tool-catalog niwa--session))
@@ -1094,7 +1094,7 @@ freezing and buffer configuration are the real ones."
       (test-niwa-agent-runtime--catalog-identities)
     (let ((child (test-niwa-agent-runtime--spawn
                   (test-niwa-agent-runtime--named-role) "/root/named")))
-      (should (test-niwa-agent-runtime--native-p child "SendMessage"))
+      (should (test-niwa-agent-runtime--native-p child "send-message"))
       (test-niwa-agent-runtime--should-discover
        child '("imenu") 'native)
       (test-niwa-agent-runtime--should-not-discover
@@ -1109,8 +1109,8 @@ freezing and buffer configuration are the real ones."
            (grandchild (with-current-buffer named
                          (test-niwa-agent-runtime--spawn
                           (niwa-agent-default) "/root/named/helper"))))
-      ;; The named delegator's native SendMessage is inherited natively.
-      (should (test-niwa-agent-runtime--native-p grandchild "SendMessage"))
+      ;; The named delegator's native send-message is inherited natively.
+      (should (test-niwa-agent-runtime--native-p grandchild "send-message"))
       (test-niwa-agent-runtime--should-discover
        grandchild '("imenu") 'native)
       (test-niwa-agent-runtime--should-not-discover
@@ -1123,7 +1123,7 @@ freezing and buffer configuration are the real ones."
       (test-niwa-agent-runtime--with-delegator
           (test-niwa-agent-runtime--catalog-identities)
         (let ((allowed (and (eq restricted 'some)
-                            (list "SendMessage"
+                            (list "send-message"
                                   (test-niwa-agent-runtime--mcp-name)))))
         ;; A skill's allowed-tools restricts the request, not the catalog.
         (setq-local niwa--current-request
@@ -1131,9 +1131,9 @@ freezing and buffer configuration are the real ones."
         (let ((child (test-niwa-agent-runtime--spawn
                       (niwa-agent-default) "/root/helper")))
           (test-niwa-agent-runtime--should-discover child allowed)
-          ;; A restricted request grants no native SendMessage either.
+          ;; A restricted request grants no native send-message either.
           (should (eq (eq restricted 'some)
-                      (and (test-niwa-agent-runtime--native-p child "SendMessage")
+                      (and (test-niwa-agent-runtime--native-p child "send-message")
                            t)))
           (test-niwa-agent-runtime--should-not-discover
            child (cl-set-difference (test-niwa-agent-runtime--catalog-names)
@@ -1147,7 +1147,7 @@ freezing and buffer configuration are the real ones."
       (test-niwa-agent-runtime--with-delegator
           (if (eq shape 'empty-sibling)
               (test-niwa-agent-runtime--catalog-identities)
-            (list '("niwa" "SendMessage")))
+            (list '("niwa" "send-message")))
         (let* ((sibling
                 (niwa-agent-invocation--create
                  :path "/root/sibling"
@@ -1165,7 +1165,7 @@ freezing and buffer configuration are the real ones."
           (if (eq shape 'empty-sibling)
               (test-niwa-agent-runtime--should-discover
                child (test-niwa-agent-runtime--catalog-names))
-            (test-niwa-agent-runtime--should-discover child '("SendMessage"))
+            (test-niwa-agent-runtime--should-discover child '("send-message"))
             (test-niwa-agent-runtime--should-not-discover
              child (cons "xref-definitions"
                          (cdr (test-niwa-agent-runtime--catalog-names)))))))))
@@ -1175,7 +1175,7 @@ freezing and buffer configuration are the real ones."
       (test-niwa-agent-runtime--catalog-identities)
     (let* ((child (test-niwa-agent-runtime--spawn
                    (niwa-agent-default) "/root/helper"))
-           (allowed (list "SendMessage" (test-niwa-agent-runtime--mcp-name)))
+           (allowed (list "send-message" (test-niwa-agent-runtime--mcp-name)))
            (sibling
             (niwa-agent-invocation--create
              :path "/root/sibling"

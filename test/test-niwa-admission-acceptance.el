@@ -1541,7 +1541,7 @@ Releasing it offers the held wake."
           (with-current-buffer observer (niwa-preset-add-session-tool '(:tool "Outbox")))
           (setq calls `(("Outbox" :operation "reply" :connection ,connection :event_ref "continuation" :text "Do not post")
                         ("eval" :mode "live"
-                         :expression ,(format "(niwa-call-tool \"SendMessage\" :target %S :message \"PRIVATE-FINDING\")"
+                         :expression ,(format "(niwa-call-tool \"send-message\" :target %S :message \"PRIVATE-FINDING\")"
                                                address)))
                 results nil acp-probe-buffer observer
                 gptel-probe (continuation-probe observer))

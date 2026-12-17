@@ -681,7 +681,7 @@ buffer locals. It also records the session's baseline `:model-provider` and
 explicit `:reasoning-effort`, independently of implementation overrides.
 Legacy mode and grant fields are ignored.
 Other gptel buffer-local settings are request-time state only; niwa does not
-persist them as Org properties. An Agent `summary` selection is persisted only
+persist them as Org properties. An agent-start `summary` selection is persisted only
 in the child transcript as a labelled `<task-background>` block before the
 authoritative Agent Task. The parent sidecar and tool result retain only
 provider/model/effort metadata, not the generated summary text.
@@ -3140,7 +3140,7 @@ children and worktrees are kept; forks after the boundary become detached from
 the Source's visible history.
 
 Every settled model turn, including the first, owns a durable pre-turn
-checkpoint. The review groups untracked bash, eval, Agent and SendMessage effects
+checkpoint. The review groups untracked bash, eval, agent-start and send-message effects
 by tool and shows capture gaps separately. Gaps don't block conversation
 Rewind. The superseded head stays published for conversation-only Redo.
 

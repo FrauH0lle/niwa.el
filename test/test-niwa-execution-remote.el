@@ -392,7 +392,7 @@ target filesystem, bash and Eval use their production paths in BUFFER."
                          'provider-request)))
               (let ((result
                      (test-niwa-execution-remote--run-tool
-                      session "Agent"
+                      session "agent-start"
                       '(:task_name "cwd acceptance"
                         :message "Inspect the selected directory."
                         :working_directory "agent-cwd") buffer)))

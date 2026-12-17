@@ -26,7 +26,7 @@
        (setf (niwa-session-agent-turn-capacity session) (if nested 2 1))
        (setq-local gptel-system-prompt "Retained child held-tool fixture"
                    gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
-                                       '("Agent" "WaitAgent" "Read")))
+                                       '("agent-start" "wait-for-mail" "Read")))
        (unwind-protect
            (cl-letf (((symbol-function 'niwa-tool-fs-read)
                       (lambda (callback args)
@@ -42,9 +42,9 @@
                                          (fixtureSessionId . ,(niwa-current-origin))
                                          (responseText . ,(if parent "Parent complete" "Child complete"))
                                          (toolBatches . ,(if branch
-                                                             `[[((name . "Agent") (id . "spawn")
+                                                             `[[((name . "agent-start") (id . "spawn")
                                                                  (args . ((task_name . ,(if parent "reader" "helper")) (message . "Read the evidence."))))]
-                                                               [((name . "WaitAgent") (id . "wait") (args . ((timeout_ms . 10000))))]]
+                                                               [((name . "wait-for-mail") (id . "wait") (args . ((timeout_ms . 10000))))]]
                                                            `[[((name . "Read") (id . "read") (args . ((file_path . ,file))))]])))))))))
              (niwa--insert-user-turn "Delegate a read and wait for its result")
              (niwa--send-request "Delegate a read and wait for its result")

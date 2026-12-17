@@ -1645,7 +1645,7 @@ when one of them changes."
 
 (defun niwa-view--tool-status-string (tool-name args)
   "Build a short status string for TOOL-NAME with ARGS."
-  (if (equal tool-name "WaitAgent")
+  (if (equal tool-name "wait-for-mail")
       "Waiting for agents"
     (let ((primary-arg (niwa-tool-display-string
                         tool-name args (niwa-diagnostic-scope niwa--data-buffer))))

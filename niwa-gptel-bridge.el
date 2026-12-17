@@ -78,7 +78,7 @@ Unrelated gptel requests pass ARGS to ORIG-FN unchanged."
       (with-current-buffer buffer
         (when (bound-and-true-p niwa--agent-invocation)
           (niwa-diagnostic-user-error (niwa-diagnostic-scope buffer)
-                                         "Use SendMessage to steer a retained agent"))
+                                         "Use send-message to steer a retained agent"))
         (unless (buffer-live-p niwa--view-buffer)
           (niwa-diagnostic-user-error (niwa-diagnostic-scope buffer)
                                          "Open the niwa session view to steer"))

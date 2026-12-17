@@ -178,7 +178,7 @@
                            "List symbols"))))
 
   :doc "keeps multiline details out of the table cell"
-  (let* ((item '(:state active :name "Agent" :category "niwa"
+  (let* ((item '(:state active :name "agent-start" :category "niwa"
                  :description "Launch agents.\n\nForeground details."))
          (entry (niwa-tools-list--entry item))
          (cells (niwa-test-tabulated-row-cells entry)))

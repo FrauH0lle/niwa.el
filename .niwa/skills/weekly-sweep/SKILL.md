@@ -107,10 +107,10 @@ The architecture track runs this skill unattended, with the overrides in
   before it expires. The wake timer is a yielded bash `sleep` whose
   completion wakes the coordinator.
 - Agents that serve repeated requests (reviewer, proxy user, second opinion)
-  end their turn between requests: an agent waiting in `WaitAgent` holds an
+  end their turn between requests: an agent waiting in `wait-for-mail` holds an
   active-turn slot. Send the next request only once
   `sessions://current/agents/` shows it idle;
-  mail to a running agent can be dropped. Every `WaitAgent` uses a timeout of
+  mail to a running agent can be dropped. Every `wait-for-mail` uses a timeout of
   20 minutes or less.
 - Live `eval` belongs to the coordinator and returns only scalars or short
   strings. Backend objects carry credentials; never return or print them.
@@ -171,7 +171,7 @@ The architecture track runs this skill unattended, with the overrides in
    whichever role it has: OpenAI's cyber-policy filter stopped a GPT review
    mid-way.
    There is no fixed implementation model: pick each from the configured
-   backends (`BACKEND:MODEL` in `Agent`) by task.
+   backends (`BACKEND:MODEL` in `agent-start`) by task.
    Each brief states the problem in one sentence, a size estimate, owned
    files, the worktree path, the track file's address, the ledger address,
    and the compact result to return. Workers stop and report when the work

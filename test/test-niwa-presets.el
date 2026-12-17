@@ -52,11 +52,11 @@
 ;;; FSM handler chain builder
 
 (defun niwa-presets-test--payload-agent ()
-  "Return both the dry-run and MCP Agent contracts."
+  "Return both the dry-run and MCP agent-start contracts."
   (require 'niwa-mcp-tools)
   (let* ((data (plist-get (gptel-fsm-info (gptel-request "probe" :dry-run t))
                           :data))
-         (agent (cl-find "Agent" (append (plist-get data :tools) nil)
+         (agent (cl-find "agent-start" (append (plist-get data :tools) nil)
                          :key (lambda (tool)
                                 (or (plist-get tool :name)
                                     (plist-get (plist-get tool :function) :name)))
@@ -69,7 +69,7 @@
       (dolist (key '(:role :model))
         (should (equal "string" (plist-get (plist-get props key) :type)))
         (should-not (plist-member (plist-get props key) :enum))))
-    (let ((mcp (cl-find "Agent" (niwa-mcp-tools-schemas gptel-tools)
+    (let ((mcp (cl-find "agent-start" (niwa-mcp-tools-schemas gptel-tools)
                         :key (lambda (entry) (plist-get entry :name)) :test #'equal)))
       (should (equal (gptel--json-encode (plist-get mcp :inputSchema))
                      (gptel--json-encode parameters)))
@@ -387,8 +387,8 @@
            (active (mapcar #'niwa-tool-name (plist-get resolved :active)))
            (deferred
             (mapcar #'niwa-tool-name (plist-get resolved :discoverable))))
-      (dolist (name '("task-write" "Agent"
-                      "InterruptAgent" "SendMessage" "WaitAgent"
+      (dolist (name '("task-write" "agent-start"
+                      "interrupt-turn" "send-message" "wait-for-mail"
                       "artifact-create" "artifact-edit"))
         (should (member name deferred))
         (should-not (member name active)))
@@ -418,7 +418,7 @@
     (niwa--define-presets)
     (with-temp-buffer
       (niwa-agents--setup-for-request 'niwa-implement)
-      (let ((validation-tool (niwa-tool-get "Agent")))
+      (let ((validation-tool (niwa-tool-get "agent-start")))
         (dolist (role '("worker" "explorer" "reviewer" "verifier"))
           (should (assoc role (niwa-agents-specs)))
           (should-not
@@ -437,7 +437,7 @@
       ;; A preset offers Agent with a short description.
       (setq-local gptel-tools
                   (plist-get (niwa-tool-resolve-gptel
-                              '((:tool "Agent" :description "Short agent.")))
+                              '((:tool "agent-start" :description "Short agent.")))
                              :active))
       (dotimes (_ 2)
         (niwa-agents--setup-for-request 'niwa-implement))
@@ -1061,7 +1061,7 @@
                      (alist-get 'review niwa-model-workloads)))
       (should (eq 'test-child
                   (niwa-session-preset-name niwa--session)))))
-  :doc "direct Agent schemas stay identical across different rosters and tiers"
+  :doc "direct agent-start schemas stay identical across different rosters and tiers"
   (let ((gptel--known-backends nil)
         (gptel-use-tools t)
         (niwa-agent--registry
@@ -1072,22 +1072,22 @@
                  '("alpha" "beta")))
         ;; A native Agent extra lands after the preset's own tools.
         (niwa-preset-extra-tool-specs
-         '((test-session-a (:tool "Agent") (:tool "Glob"))))
+         '((test-session-a (:tool "agent-start") (:tool "Glob"))))
         schema
         (buffer-a (generate-new-buffer " *preset-agent-a*"))
         (buffer-b (generate-new-buffer " *preset-agent-b*"))
         (agent-count (lambda ()
-                       (cl-count (niwa-tool-get "Agent") gptel-tools
+                       (cl-count (niwa-tool-get "agent-start") gptel-tools
                                  :key #'niwa-tool-for-gptel))))
     (unwind-protect
         (let ((gptel-backend (gptel-make-openai "Preset probe" :key "unused"))
               (gptel-model 'gpt-4o-mini))
           (niwa-tools-register)
           (niwa-define-preset test-session-a
-            :tools ((:tool "Read") (:tool "Agent"))
+            :tools ((:tool "Read") (:tool "agent-start"))
             :agents (alpha beta))
           (niwa-define-preset test-session-b
-            :tools ((:tool "Read") (:tool "Agent"))
+            :tools ((:tool "Read") (:tool "agent-start"))
             :agents ())
           (niwa-preset-apply 'test-session-a buffer-a)
           (with-current-buffer buffer-a

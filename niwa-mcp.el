@@ -34,7 +34,7 @@ for their idle limit; this keeps well below the shortest practical one.")
 (defcustom niwa-mcp-client-idle-timeout 1800
   "Seconds an MCP client waits for a silent tool call before aborting it.
 A client that requests no progress notifications cannot be kept waiting, so a
-long WaitAgent call through it returns before this limit and asks the agent
+long wait-for-mail call through it returns before this limit and asks the agent
 to wait again.  The default matches Claude Code's
 CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT default."
   :type 'natnum

@@ -535,7 +535,7 @@ Check request-scoped Plan mode only when REQUEST is supplied."
   "End the current buffer's root turn charged to GOAL at its tool boundary.
 The turn settles normally instead of sampling the model again, so a user
 control takes effect after the running tools rather than after an arbitrarily
-long turn.  A turn waiting in WaitAgent reaches that boundary only when the
+long turn.  A turn waiting in wait-for-mail reaches that boundary only when the
 wait returns, so MESSAGE is also delivered as steering to wake it.  REASON
 names the control for telemetry."
   (when-let* ((request niwa--current-request)

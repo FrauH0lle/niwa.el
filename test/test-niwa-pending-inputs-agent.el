@@ -234,7 +234,7 @@ ON-SAVE can deliver a report inside the real settlement transaction."
 (niwa-deftest niwa-pending-agent-active-wait ()
   ,test
   (test)
-  :doc "WaitAgent consumes mail in its active request without a parallel turn"
+  :doc "wait-for-mail consumes mail in its active request without a parallel turn"
   (niwa-pending-agent-test--with-root
     (let (wakes)
       (with-current-buffer data-buf

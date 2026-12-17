@@ -3,7 +3,7 @@
 ;;; Commentary:
 
 ;; Assembles the user-interaction tool surface and owns the small adapters for
-;; Agent, InterruptAgent, SendMessage, and WaitAgent.
+;; agent-start, interrupt-turn, send-message, and wait-for-mail.
 ;; Ask lives in a focused tool module; generic, bash, and Eval prompts live in
 ;; the permission-prompt module.
 
@@ -77,7 +77,7 @@
 
 
 ;;
-;;; Agent tool
+;;; agent-start tool
 
 (defun niwa-tool-ui--deliver-result (callback value &rest args)
   "Deliver VALUE to CALLBACK as a canonical tool result."
@@ -132,7 +132,7 @@
                   callback (format "Error: %s" (plist-get outcome :error))))
                 ('aborted
                  (niwa-tool-ui--deliver-result
-                  callback "Error: Agent preparation aborted"))))
+                  callback "Error: agent-start preparation aborted"))))
             :role role
             :context context
             :model model
@@ -234,9 +234,9 @@ OBSERVE-SIDECAR receives catalog data before admission, never proof of access."
   (let* ((id (match-string 1 address))
          (workspace (niwa-session-workspace session)))
     (unless (and (stringp message) (not (string-empty-p message)))
-      (user-error "SendMessage message must be non-empty plain text"))
+      (user-error "Tool send-message message must be non-empty plain text"))
     (when directory
-      (user-error "SendMessage working_directory needs a retained agent target"))
+      (user-error "Tool send-message working_directory needs a retained agent target"))
     (when (equal id (niwa-session-session-id session))
       (user-error "Use a retained path to message your own session tree"))
     (let* ((recipient
@@ -263,7 +263,7 @@ OBSERVE-SIDECAR receives catalog data before admission, never proof of access."
       (list :result (format "Queued for %s." address)))))
 
 (defun niwa-tool-ui--send-message (args)
-  "Deliver the SendMessage described by ARGS."
+  "Deliver the send-message described by ARGS."
   (let ((target (niwa-tool-ui--optional-string args :target))
         (message (plist-get args :message))
         (directory (niwa-tool-ui--optional-string args :working_directory)))
@@ -289,7 +289,7 @@ OBSERVE-SIDECAR receives catalog data before admission, never proof of access."
                     :delivery delivery))))))
 
 (defun niwa-tool-ui--wait-summary (reason)
-  "Return the model-visible WaitAgent summary for REASON."
+  "Return the model-visible wait-for-mail summary for REASON."
   (pcase reason
     ('mailbox "Mailbox activity")
     ('user "User steering received")
@@ -297,7 +297,7 @@ OBSERVE-SIDECAR receives catalog data before admission, never proof of access."
     (_ "Wait finished")))
 
 (defun niwa-tool-ui--wait-agent (callback args)
-  "Suspend WaitAgent ARGS and report the wake reason through CALLBACK.
+  "Suspend wait-for-mail ARGS and report the wake reason through CALLBACK.
 When the owning turn's MCP client accepts no progress notifications, the wait
 ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
   (let* ((requested (or (plist-get args :timeout_ms)
@@ -315,7 +315,7 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
                      callback
                      (list :result
                            (if (and cut (eq reason 'timeout))
-                               "Still waiting: the MCP client's idle limit ended this call. Call WaitAgent again to keep waiting."
+                               "Still waiting: the MCP client's idle limit ended this call. Call wait-for-mail again to keep waiting."
                              (niwa-tool-ui--wait-summary reason))
                            :render-data
                            (list :kind 'collaboration-event
@@ -337,7 +337,7 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
 ;;; Renderers
 
 (defun niwa-tool-ui--render-agent (_name args result render-data)
-  "Return Agent rendering for RESULT and RENDER-DATA."
+  "Return agent-start rendering for RESULT and RENDER-DATA."
   (cond
    ((and (equal (plist-get args :context) "summary")
          (or (null result) (equal result ""))
@@ -382,11 +382,15 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
 (defun niwa-tool-ui--render-agent-interaction
     (name args result render-data)
   "Render an agent interaction RESULT from RENDER-DATA."
-  (when (and (stringp result)
-             (stringp (plist-get render-data :path)))
+  (cond
+   ((and (stringp result) (stringp (plist-get args :target))
+         (string-prefix-p "session:" (plist-get args :target)))
+    (list :header (format "%s: %s (message queued)" name (plist-get args :target))
+          :body result :initially-collapsed-p t))
+   ((and (stringp result) (stringp (plist-get render-data :path)))
     (let ((path (plist-get render-data :path)))
       (list :header (format "%s: %s (%s)"
-                            (or name "SendMessage") path
+                            (or name "send-message") path
                             (pcase (plist-get render-data :delivery)
                               ('started "started")
                               ('waiting "waiting for a slot")
@@ -395,7 +399,7 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
             :body (or (plist-get args :message) "")
             :body-mode nil
             :agent-path path
-            :initially-collapsed-p t))))
+            :initially-collapsed-p t)))))
 
 (defun niwa-tool-ui--render-interrupt-agent
     (name _args result render-data)
@@ -404,18 +408,18 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
              (eq (plist-get render-data :event) 'interrupted)
              (stringp (plist-get render-data :path)))
     (list :header (format "%s: %s (interrupted)"
-                          (or name "InterruptAgent")
+                          (or name "interrupt-turn")
                           (plist-get render-data :path))
           :expandable-p nil)))
 
 (defun niwa-tool-ui--render-wait-agent
     (name _args result render-data)
-  "Render completed WaitAgent RESULT from RENDER-DATA."
+  "Render completed wait-for-mail RESULT from RENDER-DATA."
   (when (and (stringp result)
              (eq (plist-get render-data :event) 'finished-waiting))
-    (list :header (format "%s: agents (%s)" (or name "WaitAgent") result)
+    (list :header (format "%s: agents (%s)" (or name "wait-for-mail") result)
           :expandable-p nil
-          :coalesce-key "WaitAgent")))
+          :coalesce-key "wait-for-mail")))
 
 
 ;;
@@ -426,7 +430,7 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
   (require 'niwa-tool-ask)
   (niwa-tool-ask-register)
   (niwa-define-tool
-    :name "Agent"
+    :name "agent-start"
     :description "Start a retained asynchronous child agent; omit role for general-purpose delegation with inherited capabilities."
     :prompt-file "prompts/tools/agent.md"
     :handler #'niwa-tool-ui--agent
@@ -451,17 +455,17 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
     :read-only-p t
     :renderer #'niwa-tool-ui--render-agent)
   (niwa-define-tool
-    :name "InterruptAgent"
-    :description "Interrupt a retained agent or an unattended workspace session."
+    :name "interrupt-turn"
+    :description "Stop one retained turn without removing the agent. Only the watchdog can stop a watched workspace session."
     :prompt-file "prompts/tools/interruptagent.md"
     :handler #'niwa-tool-ui--interrupt-agent
-    :args ((target string :required "Agent path or workspace session:ID address.")
+    :args ((target string :required "Retained agent path, or session:ID from the watchdog only.")
            (reason string :optional "Required for session targets; committed as mail before interrupting."))
     :groups (agents)
     :read-only-p t
     :renderer '((success . niwa-tool-ui--render-interrupt-agent)))
   (niwa-define-tool
-    :name "SendMessage"
+    :name "send-message"
     :description "Send a message to a retained agent, starting its turn if idle, or to another root session in this workspace."
     :prompt-file "prompts/tools/sendmessage.md"
     :handler #'niwa-tool-ui--send-message
@@ -470,13 +474,13 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
            (message string :required
                     "Message body to deliver.")
            (working_directory string :optional
-                              "Existing directory for the retained agent's later turns, validated like Agent's. Use it when the agent's directory was removed or its next task lives in another worktree."))
+                              "Existing directory for the retained agent's later turns, validated like agent-start's. Use it when the agent's directory was removed or its next task lives in another worktree."))
     :read-only-p t
     :groups (agents)
     :renderer '((success . niwa-tool-ui--render-agent-interaction)))
   (niwa-define-tool
-    :name "WaitAgent"
-    :description "Wait for mailbox activity, user steering, or timeout; only RESULT delivery is terminal."
+    :name "wait-for-mail"
+    :description "Wait for mailbox activity, user steering, or timeout, not a named child; only RESULT delivery is terminal."
     :prompt-file "prompts/tools/waitagent.md"
     :handler #'niwa-tool-ui--wait-agent
     :args ((timeout_ms integer :optional

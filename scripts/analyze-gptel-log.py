@@ -55,11 +55,11 @@ def extract_tool_calls(msg: dict) -> list:
 
         detail = ""
         if isinstance(args, dict):
-            if name == "Agent":
+            if name == "agent-start":
                 task = args.get("task_name", "?")
                 role = args.get("role")
                 detail = f" task={task}" + (f" role={role}" if role else "")
-            elif name == "SendMessage":
+            elif name == "send-message":
                 detail = f" target={args.get('target', '?')}"
             elif name == "TaskCreate":
                 title = args.get("title", "?")
@@ -145,11 +145,11 @@ def _extract_responses_api_calls(items: list) -> list:
 
         detail = ""
         if isinstance(args, dict):
-            if name == "Agent":
+            if name == "agent-start":
                 task = args.get("task_name", "?")
                 role = args.get("role")
                 detail = f" task={task}" + (f" role={role}" if role else "")
-            elif name == "SendMessage":
+            elif name == "send-message":
                 detail = f" target={args.get('target', '?')}"
             elif name == "TaskCreate":
                 detail = f' "{str(args.get("title", "?"))[:40]}"'

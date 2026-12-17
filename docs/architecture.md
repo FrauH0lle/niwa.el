@@ -379,7 +379,7 @@ process filter or sentinel can run inside one. A plain timer armed there either
 fires inside TRAMP's own wait, nested in the remote command, or is discarded
 with the binding. Continuations armed from that context use
 `niwa-transport-run-at-time`: pipeline yields, live eval tool dispatch,
-WaitAgent timeouts, stream-bridge flushes, and child process settlement and
+wait-for-mail timeouts, stream-bridge flushes, and child process settlement and
 retirement. Inside a TRAMP handler frame it holds the timer and arms it when
 the outermost frame returns. The continuation neither disappears nor runs
 nested inside the remote command. A held timer cancelled before arming still
@@ -468,9 +468,9 @@ terminal response, agent control settles the turn directly. The agent's final
 answer remains its `RESULT`; captured completions are separate `EXECUTION`
 records committed to the spawn parent's mailbox in the same settlement.
 Agent execution completion is invocation-local until settlement, does not
-wake `WaitAgent` early, and launches no model request. Ordinary mailbox
+wake `wait-for-mail` early, and launches no model request. Ordinary mailbox
 messages are delivered before the next model sample or wake an explicit
-`WaitAgent`.
+`wait-for-mail`.
 
 `niwa-background-list.el` is the user-facing projection of that private
 registry, listed beside active agents. The execution module returns immutable all-owner snapshots and

@@ -4,14 +4,14 @@ Status: accepted
 
 ## Current decision
 
-`Agent` requires `task_name` and `message`, with optional `role`, `context`,
+`agent-start` requires `task_name` and `message`, with optional `role`, `context`,
 `model`, and `effort`. Omitted or `none` context isolates the child. `all` and
 positive decimal values copy an immutable selection of effective parent dialogue;
 `summary` supplies task-focused generated background without a verbatim tail.
 Selection never reconstructs raw turns replaced by compaction.
 
 The snapshot includes already-realized material from the active parent turn,
-excludes the triggering Agent call, and never waits for sibling work or later
+excludes the triggering `agent-start` call, and never waits for sibling work or later
 parent material. Summary preparation reserves the child path and capacity slot
 without publishing an addressable identity. It runs ordinary task hooks once
 and focuses generation on the hook-accepted task. Failure or cancellation

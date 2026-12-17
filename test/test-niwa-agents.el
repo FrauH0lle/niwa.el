@@ -218,9 +218,9 @@
   (test)
   :doc "checks resolved active tools rather than raw spec spelling"
   (should (niwa-agent--specs-contain-tool-p
-           '((:tool "Agent")) "Agent"))
+           '((:tool "agent-start")) "agent-start"))
   (should-not (niwa-agent--specs-contain-tool-p
-               '((:tool "Read")) "Agent")))
+               '((:tool "Read")) "agent-start")))
 
 (niwa-deftest niwa-agent-invocation-create
   (:before-each (test-niwa-agents--restore-builtins))
@@ -264,19 +264,19 @@
           '((explorer (:tool "eval"))))
          (specs (niwa-agent--declared-specs
                  (niwa-agent-get "explorer"))))
-    (should (member '(:discoverable (:tool "Agent")) specs))
+    (should (member '(:discoverable (:tool "agent-start")) specs))
     (should (member '(:tool "eval") specs))
-    (should-not (member '(:tool "SendMessage") specs))))
+    (should-not (member '(:tool "send-message") specs))))
 
 (niwa-deftest niwa-agent-default-native-tools
   (:before-each (test-niwa-agents--restore-builtins))
   ,test
   (test)
-  :doc "makes a permitted SendMessage native once, keeping inherited tools first"
+  :doc "makes a permitted send-message native once, keeping inherited tools first"
   (let* ((read (niwa-tool-gptel-tool (niwa-tool-get "Read" "niwa")))
-         (catalog '((("niwa" "SendMessage") . "s") (("niwa" "imenu") . "i")))
+         (catalog '((("niwa" "send-message") . "s") (("niwa" "imenu") . "i")))
          (tools (niwa-agent-default-native-tools catalog (list read))))
-    (should (equal '("Read" "SendMessage") (mapcar #'gptel-tool-name tools)))
+    (should (equal '("Read" "send-message") (mapcar #'gptel-tool-name tools)))
     (should (equal tools (niwa-agent-default-native-tools catalog tools))))
   :doc "adds nothing the inherited catalog does not permit"
   (let ((read (niwa-tool-gptel-tool (niwa-tool-get "Read" "niwa"))))
@@ -356,7 +356,7 @@
           (niwa-agent--create
            :name "freeze_test"
            :description "Frozen role"
-           :tools '((:tool "Agent"))
+           :tools '((:tool "agent-start"))
            :system-prompt (lambda () prompt)
            :reminders (list (niwa-reminders-make-pending-events))))
          (frozen (niwa-agent-freeze agent)))
@@ -367,7 +367,7 @@
     (should (niwa-agent-frozen-p frozen))
     (should (equal "Initial instructions."
                    (niwa-agent-system-prompt frozen)))
-    (should (member '(:tool "Agent")
+    (should (member '(:tool "agent-start")
                     (niwa-agent--effective-specs frozen)))
     (should (member '(:tool "Read")
                     (niwa-agent--effective-specs frozen)))
@@ -398,10 +398,10 @@
   ,test
   (test)
   :doc "worker and explorer orchestrate while reviewer and verifier are leaves"
-  (let ((control '("Agent" "WaitAgent" "InterruptAgent")))
+  (let ((control '("agent-start" "wait-for-mail" "interrupt-turn")))
     (dolist (name '("worker" "explorer" "reviewer" "verifier"))
       (let ((tools (test-niwa-agents--resolved-tool-names name)))
-        (should (member "SendMessage" tools))
+        (should (member "send-message" tools))
         (if (member name '("worker" "explorer"))
             (dolist (tool control)
               (should (member tool tools)))
@@ -420,8 +420,8 @@
                       (niwa-agent--effective-specs (niwa-agent-get name))))
            (active (mapcar #'niwa-tool-name (plist-get resolved :active)))
            (catalog (mapcar #'niwa-tool-name (plist-get resolved :discoverable))))
-      (should (member "SendMessage" active))
-      (should-not (member "SendMessage" catalog))
+      (should (member "send-message" active))
+      (should-not (member "send-message" catalog))
       (should (member '(:discoverable (:inspect agents)) (plist-get resolved :inspections)))
       (should-not (member '(:inspect agents) (plist-get resolved :inspections)))
       (if (member name '("worker" "verifier"))
@@ -454,8 +454,8 @@
                    (niwa-agent-get "explorer")))
                  :active))
     (unless (member (niwa-tool-name tool)
-                    '("Agent" "WaitAgent"
-                      "InterruptAgent" "SendMessage"))
+                    '("agent-start" "wait-for-mail"
+                      "interrupt-turn" "send-message"))
       (should (niwa-tool-read-only-p tool))))
 
   :doc "custom roles with Agent receive the complete control bundle"
@@ -463,7 +463,7 @@
       (progn
         (niwa-define-agent delegator-test
           :description "Capability bundle test."
-          :tools ((:tool "Agent"))
+          :tools ((:tool "agent-start"))
           :system-components
           '((role :text "Delegate.")
             workspace-config
@@ -471,8 +471,8 @@
         (let ((tools
                (test-niwa-agents--resolved-tool-names
                 "delegator-test")))
-          (dolist (tool '("Agent" "WaitAgent"
-                          "InterruptAgent" "SendMessage"))
+          (dolist (tool '("agent-start" "wait-for-mail"
+                          "interrupt-turn" "send-message"))
             (should (member tool tools)))
           (should (member '(:discoverable (:inspect agents))
                           (niwa-agent-invocation-tool-inspections

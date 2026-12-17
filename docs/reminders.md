@@ -229,7 +229,7 @@ updates only on change. Read `tools://` and follow a link for the current
 contract and route. No generic availability reminder repeats each turn.
 
 With the `tools` component, **Agent Choices** is a separate retained observation
-when Agent is callable natively or via live eval. It matches `tools://Agent`
+when agent-start is callable natively or via live eval. It matches `tools://agent-start`
 on first availability, replaces the whole list on change (including removals),
 and returns after context loss. Losing access clears previously delivered
 choices; an empty role list still allows general-purpose delegation.

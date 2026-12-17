@@ -5,13 +5,13 @@ when there is something to hand off or a reusable lesson, and the current
 request permits shared-file writes. Routine tasks need no ceremonial note. Standalone Plan
 permits session-owned plan edits but excludes shared and memory writes. Explorer, verifier, and
 reviewer report observations and hypotheses through existing results or an
-available SendMessage; they receive no file, shared-file or memory write
+available send-message; they receive no file, shared-file or memory write
 authority. Like Plan, they may create workspace review notes with `note-write` but
 cannot edit, send or close existing notes. Reviewer lessons
 stay within its existing JSON response schema. Only the main prompt receives
 the recent journal map; all roles may use permitted journal reads on demand.
 
-The model-facing `Agent` tool starts a retained child asynchronously. It
+The model-facing `agent-start` tool starts a retained child asynchronously. It
 accepts a free-form `task_name`, a complete `message`, and optional `role`,
 `context`, `model`, `effort`, and `working_directory` controls, then returns the committed canonical
 path after preparation and provider dispatch succeed.
@@ -60,7 +60,7 @@ to unrelated directories, and paths naming another execution target are rejected
 Subdirectories of a registered checkout are accepted. Validation happens before
 reservation for an explicit argument and again before each provider turn.
 Missing or no-longer-related directories fail rather than silently falling back;
-the failure names the agent and the missing directory. `SendMessage` accepts the
+the failure names the agent and the missing directory. `send-message` accepts the
 same `working_directory` argument to move a retained agent, for example after
 its worktree was removed: it is validated before delivery, a rejected value
 delivers nothing, a failed delivery leaves the agent where it was, and the new
@@ -112,16 +112,16 @@ each invocation applies its own visibility. A later ordinary follow-up can
 therefore use the role's tools without retaining the preceding Plan turn's
 restriction. Skill capability restrictions still bound the frozen membership.
 Every agent receives a retained tool listing of its own callable specialists.
-Named roles get native SendMessage; a default child inherits its delegator's
-native tools and gets native SendMessage only when its inherited catalog permits
-SendMessage, so a request restriction never grants it.
+Named roles get native send-message; a default child inherits its delegator's
+native tools and gets native send-message only when its inherited catalog permits
+send-message, so a request restriction never grants it.
 
 `context` defaults to `none`, so the complete initial `message` is the
 child's sole assigned task and no parent dialogue is copied. Explicit `all`
 copies the complete effective parent conversation, and a positive decimal
 string such as `"3"` copies the anchored summary plus the three most recent
 live turns. Explicit `summary` freezes the realized parent transcript without
-the triggering Agent tool segment, runs one central handoff-summary request
+the triggering agent-start tool segment, runs one central handoff-summary request
 focused on the hook-accepted task, and stores the result as a labelled advisory
 `Task background` block before that authoritative task. The copy modes retain
 gptel's user/response/tool span properties,
@@ -160,7 +160,7 @@ attempt for each model sample. Backoff keeps the child active and its capacity
 slot reserved; the parent continues waiting and receives exactly one final
 `RESULT`. Recovery replays the prepared sample, not the invocation or completed
 tools, and retains the frozen model, effort, request identity and sample count.
-Attempt-local provisional output is discarded before replay. `InterruptAgent`,
+Attempt-local provisional output is discarded before replay. `interrupt-turn`,
 deadline expiry, buffer death and teardown cancel backoff, including when no
 transport is registered. Root abort does not automatically interrupt an
 independently retained child. Provider-reported usage from physical attempts
@@ -212,7 +212,7 @@ When a `running` turn stays quiet longer than `niwa-agent-stall-report-minutes`
 (default 20, nil disables), its parent receives one waking `MAIL` from
 `/watchdog` naming the agent, its quiet time and its last tool. One timer per
 session tree checks while a non-root turn is active; fresh progress re-arms the
-report. Agents in `waiting` (`WaitAgent`) or blocked on permission or the user
+report. Agents in `waiting` (`wait-for-mail`) or blocked on permission or the user
 are not reported. The report only informs; it never interrupts the agent.
 
 `sessions://` instead lists the visible roots of the current workspace,
@@ -227,7 +227,7 @@ and `last_user_at` (Unix seconds), where available.
 Read `sessions://SID` to inspect one root without resuming it. In handoffs use
 the resolved link returned by `sessions://current`, not the caller-relative spelling.
 
-From a root, pass a different root's `session:SID` to `SendMessage` to commit
+From a root, pass a different root's `session:SID` to `send-message` to commit
 mail to its mailbox. The recipient can reply to the sender's root address from the
 delivery. A busy root reads the mail at its next model boundary; an idle
 root can wake in the background. A closed root can be resumed for delivery
@@ -240,7 +240,7 @@ No transcript access or tool authority crosses the session boundary.
 Plan sessions can send and receive mail without changing
 either session's permissions. Session targets do not accept `working_directory`.
 
-The watchdog root can `InterruptAgent` a different `session:ID` only while it
+The watchdog root can `interrupt-turn` a different `session:ID` only while it
 is within the job's current scope, has a live background turn and is writable
 here. A nonblank `reason` is
 committed as mail before the stop and does not wake a replacement turn. User
@@ -248,24 +248,24 @@ turns, recent user activity, drafts, pending decisions and repeated interrupts
 from the same caller within `niwa-watchdog-window` are refused. Interrupting a
 Delegate task aborts its request; the workspace chat owns any reassignment.
 
-`SendMessage` continues an idle retained conversation or delivers mail to a
+`send-message` continues an idle retained conversation or delivers mail to a
 running invocation at its next safe request boundary; later terminal results
 still go to the original spawn parent. Its collapsed disclosure contains the
 exact message and reports whether it was queued, started, or is waiting for a
 slot. Agent mail to `/root` can start an idle Background event turn; self-mail
-does not activate a turn. `WaitAgent` suspends its ordinary
+does not activate a turn. `wait-for-mail` suspends its ordinary
 asynchronous tool callback until mail, user steering, or its bounded successful
 timeout wakes it. A `MAIL` wake-up is not sender completion; only the canonical
 `RESULT` is terminal.
 The wait registration is released before its callback resumes. A disconnected
 or erroring callback cannot leave the recipient stuck waiting or remove a new
 wait started by the callback. The triggering mail remains queued until ordinary
-conversation delivery acknowledges it; another WaitAgent observes that mail
+conversation delivery acknowledges it; another wait-for-mail observes that mail
 immediately even when the previous callback failed.
 Cancelling an individual tool call (including MCP timeout or disconnect, and a
 live `eval` that wraps the wait) also releases that call's wait, timer and
 waiting activity, without cancelling the surrounding turn or a later wait.
-`InterruptAgent` aborts one retained non-root agent's current turn by canonical
+`interrupt-turn` aborts one retained non-root agent's current turn by canonical
 path, returns its previous activity, and leaves its identity, conversation,
 mailbox, descendants, and future follow-up capability intact.
 The user can do the same from the view's background-work panel or cockpit
@@ -313,11 +313,11 @@ restored before each request, independently of transcript compaction; no
 every-turn reminder repeats it. Direct tool rosters and native tool checks
 remain in force. Role names do not impose extra hidden reminder policy.
 
-Every named role receives `SendMessage` and `(:discoverable (:inspect agents))`.
+Every named role receives `send-message` and `(:discoverable (:inspect agents))`.
 Native `(:inspect tools)` lets roles without eval, including explorer and
 reviewer, use eligible specialists directly. Possession of
-`Agent` grants transitive delegation authority and automatically supplies the
-complete `Agent`, `WaitAgent`, and `InterruptAgent` control
+`agent-start` grants transitive delegation authority and automatically supplies the
+complete `agent-start`, `wait-for-mail`, and `interrupt-turn` control
 bundle. Worker and explorer therefore orchestrate recursively; reviewer and
 verifier are communicating leaves without those control tools; their messages
 can still wake retained agents. The complete
@@ -331,14 +331,14 @@ worker share one Emacs event loop, so a process-wide lag gate
 (`niwa-admission.el`) also delays new work while that loop stalls. The
 telemetry heartbeat feeds it: once heartbeat delays over 1 s add up to at
 least 10 s in the last minute, the gate closes; it reopens after a full
-minute at no more than 3 s per minute. While closed, a new `Agent` spawn waits
+minute at no more than 3 s per minute. While closed, a new `agent-start` spawn waits
 before reserving its path, mail does not start an idle agent, and a background
 root turn (Inbox, Router, schedule and agent-report wakes) is refused with
 reason `lag`. Nothing is dropped: each waiter starts once when the gate
 reopens, or after at most five minutes. Root user turns, follow-ups and
 running turns are never delayed, and the per-tree capacity still applies; a
 spawn the tree has no slot for fails at once as before. A delayed spawn's
-`Agent` result adds `delayed_by_editor_lag_seconds`, SendMessage reports
+`agent-start` result adds `delayed_by_editor_lag_seconds`, send-message reports
 `waiting for editor lag`, the agent tree marks an idle agent with waiting mail
 `delayed_by=editor lag`, and the echo area announces each lag episode once.
 `niwa-admission-lag-gate` nil disables the gate; it is also inert while
@@ -363,7 +363,7 @@ invocation time. Registered buffer-locally via `niwa-agents--specs` per
 request (no caching). Each invocation gets a cloned reminder list with
 independent `last-fired`.
 
-An optional `:max-turns` caps one Agent call's model samples. Every sample of
+An optional `:max-turns` caps one agent-start call's model samples. Every sample of
 the tool loop counts as one turn, however many tools it calls. At 80% the agent
 receives a one-shot warning to wrap up. The sample that reaches the cap tells
 the agent to answer now and ends its turn at the next tool boundary. If the
@@ -400,7 +400,7 @@ hook rules for fork skill invocations. Within an agent definition, `Stop`
 means "when this sub-agent stops" and is normalized to `SubagentStop`;
 top-level `Stop` remains reserved for the main assistant turn.
 `SubagentStart :additional-context` is auditable in both transcript
-surfaces: the parent Agent tool row records that hook context was supplied,
+surfaces: the parent agent-start tool row records that hook context was supplied,
 and the child transcript stores the full hook context on the initial
 prompt.
 
@@ -425,7 +425,7 @@ sequenceDiagram
     participant P as Spawn parent
     participant H as Agent runtime
     participant C as Retained child
-    P->>H: Agent request
+    P->>H: agent-start request
     H->>H: Reserve path and prepare the accepted task
     Note over P,H: Setup failure releases the reservation and returns an error
     H->>C: Persist transcript and start request
@@ -444,7 +444,7 @@ invocation keeps only its latest few activity items. Settlement drops the
 retained buffer's last request payload and audit decoding memo: an idle agent
 otherwise kept about as much Lisp data alive as its transcript, and a
 continuation builds a fresh request. A caller that needs to wait within its
-current turn invokes `WaitAgent`; a caller may instead finish while descendants
+current turn invokes `wait-for-mail`; a caller may instead finish while descendants
 keep running. An ordinary terminal result to `/root` can then start a Background
 event turn, and one to an idle non-root parent starts that parent's next turn.
 A non-root agent has finished once its spawn parent has consumed its terminal
@@ -490,7 +490,7 @@ See [agent activity, results and history](address-to-resource.md#agent-activity-
 
 ## Interrupting retained agent turns
 
-`InterruptAgent(target)` resolves only canonical or relative retained paths. It
+`interrupt-turn(target)` resolves only canonical or relative retained paths. It
 rejects `/root`, the caller itself, malformed paths, unknown paths, and opaque
 storage ids. An idle target is a successful no-op. An active target's provider
 request or requestless wait is aborted, its transcript is finalized as
@@ -508,7 +508,7 @@ owning buffer still closes the connection immediately.
 
 Interruption never recurses. Descendant turns continue, and the target's path,
 conversation buffer, mailbox, and registry record remain retained. A later
-`SendMessage` therefore continues the same conversation. An interrupt request
+`send-message` therefore continues the same conversation. An interrupt request
 clears existing wake marks without discarding unread mail; messages sent after
 the request can wake the agent again. Interrupt-versus-
 settlement races use the ordinary exactly-once settlement gate: whichever
@@ -519,9 +519,9 @@ An interrupt that arrives while a follow-up turn is still starting, before its
 provider request exists, is held on the agent and stops that turn as soon as it
 has started; a start that fails drops it.
 
-## Inter-agent messaging (SendMessage)
+## Inter-agent messaging (send-message)
 
-`SendMessage(message, target?)` defaults to the caller's immediate spawn parent;
+`send-message(message, target?)` defaults to the caller's immediate spawn parent;
 root has no parent and must supply a target. Explicit targets resolve canonical
 or relative retained paths tree-wide. An idle non-root recipient starts a turn with the message as its
 task. For an active recipient, or at capacity, it queues one canonical `MAIL`
@@ -529,16 +529,16 @@ record containing type, sender path, recipient path, and payload. Agent mail to
 `/root` can wake the idle root; self-mail never starts a turn.
 Successful sends confirm the recipient path and whether the message was queued,
 started a turn, or is waiting for a slot or for editor lag to ease. A collapsed
-`SendMessage: PATH` disclosure reports `message queued`, `started`, or
+`send-message: PATH` disclosure reports `message queued`, `started`, or
 `waiting for a slot` (or `waiting for editor lag`); its path opens the retained transcript and its body holds
 the sent message. Canonical `MAIL` payloads are retained in full without a
 mailbox body cap. Since delivery may cross a root-turn boundary,
 an agent should put its final verdict in its terminal response rather than
-treating `SendMessage` as its completion channel.
+treating `send-message` as its completion channel.
 
 Mailbox append is an acknowledged durable mutation. Once the session has a
 storage path, niwa rolls back a failed append and reports the send as
-failed; it releases a matching `WaitAgent` only after the root session snapshot
+failed; it releases a matching `wait-for-mail` only after the root session snapshot
 has committed. Idle-root wake eligibility likewise follows durable publication.
 
 Before a recipient's next model sample, its retained unread queue drains in
@@ -574,7 +574,7 @@ same holds apply: pending interactions or a held follow-up drain prevent the
 wake. An unsent composer draft does not: it lives in its own buffer, never
 enters the woken turn, and stays as typed. A Send during the woken turn steers
 it like any Send during a running turn; `C-c TAB` queues a separate follow-up
-instead. Active `WaitAgent` delivery is unchanged and does not
+instead. Active `wait-for-mail` delivery is unchanged and does not
 create a second root turn.
 
 Wake marks are runtime-only; unread mail remains durable. Restarted sessions
@@ -587,7 +587,7 @@ interruption clears marks when requested, so later MAIL or RESULT can start new
 work. In particular, a child's result arriving after its parent's interruption
 wakes that parent again.
 
-`WaitAgent(timeout_ms?)` is a wake primitive over the caller's mailbox, not a
+`wait-for-mail(timeout_ms?)` is a wake primitive over the caller's mailbox, not a
 message transport. Its ordinary asynchronous callback stays pending without a
 model sample and without releasing the caller's active-turn slot. Existing or
 new mail releases it immediately. New root user
@@ -600,8 +600,8 @@ contains only the wake reason. Over MCP, the server sends progress notifications
 for pending calls whose client supplied a progress token, so clients that abort
 silent calls keep waiting. When the client supplied none, a single wait ends
 before `niwa-mcp-client-idle-timeout` (default 1800 seconds) and asks the
-agent to call `WaitAgent` again. The view renders `Waiting for agents` while the
-tool is pending. Settled waits render `WaitAgent: agents (OUTCOME)`;
+agent to call `wait-for-mail` again. The view renders `Waiting for agents` while the
+tool is pending. Settled waits render `wait-for-mail: agents (OUTCOME)`;
 consecutive calls coalesce into the final row with a count while every
 canonical call remains in the transcript.
 
@@ -614,7 +614,7 @@ answer as `RESULT`, and each completion the agent could not read (arrived after
 its answer or still unread) as a separate `EXECUTION` record to the spawn parent,
 attributed to the agent. These records commit together; workflow result
 handlers consume only the `RESULT`. A child's bash completion does not wake
-`WaitAgent` before settlement or itself start a model request; the ordinary
+`wait-for-mail` before settlement or itself start a model request; the ordinary
 terminal `RESULT` to a root spawn parent can wake the root.
 
 The root's own completions differ: a root `EXECUTION` record from a command
@@ -623,7 +623,7 @@ from the [monitor](tools.md#monitor) tool, also start an idle root turn, as
 described under terminal delivery in [tools](tools.md). A stopped execution's
 record, and records whose result `execution-io` or `execution-stop` already
 returned, are delivered without waking. Like any root mail they release an
-active root `WaitAgent`. A `MONITOR` record carries its `execution_id` and
+active root `wait-for-mail`. A `MONITOR` record carries its `execution_id` and
 the monitor's `description`; the model receives it as
 `<agent-message type="MONITOR" sender="/root" recipient="/root"
 execution_id="..." description="...">` with the description XML-escaped (a
@@ -639,7 +639,7 @@ restart unread records reach the model at its next turn without waking it.
 A due wake-up created through [schedule](tools.md#schedule) is a root
 `WAKE_UP` record from `/root` to `/root` whose body is the note and whose
 opening tag carries `schedule_id`, `scheduled_at`, `fired_at` and, when late,
-`overdue_by`. It wakes an idle root and releases an active root `WaitAgent`
+`overdue_by`. It wakes an idle root and releases an active root `wait-for-mail`
 like the records above, and its wake mark is likewise runtime-only. Only the
 root owns wake-ups; a child agent asks the root to schedule one.
 
@@ -746,7 +746,7 @@ own structural type. Follow-ups and agent compaction therefore absorb it
 naturally without replaying or regenerating it.
 
 Resume validates the registry, configuration and transcript locations without
-loading idle conversations. The first SendMessage activation, history resource read, or
+loading idle conversations. The first send-message activation, history resource read, or
 Emacs transcript inspection hydrates only the selected identity through the same
 verified artifact resolver. Unread mail and pending hook context remain in the
 registry until their ordinary delivery boundary. Active abandoned turns still
@@ -857,9 +857,9 @@ the user leaves Plan. `eval` and other edit tools remain unavailable; note
 conversations also use Plan.
 
 A caller with Plan authority cannot direct a turn that lacks it.
-SendMessage to an active agent requires the target's current
-turn to be Plan read-only; SendMessage to `/root` is always accepted.
-SendMessage to an idle agent starts a stamped turn, immediately or when capacity
+send-message to an active agent requires the target's current
+turn to be Plan read-only; send-message to `/root` is always accepted.
+send-message to an idle agent starts a stamped turn, immediately or when capacity
 frees. Any activation reading unread Plan-sender mail retains its stamp. See
 [Plan mode](plan-mode.md#tool-boundary).
 
@@ -944,13 +944,13 @@ visible.
 workload map. A tier can select a concrete gptel provider and reasoning effort;
 a workload can select a tier or exact provider and override effort. Resolution
 starts from the session backend/model/effort, then applies tier and workload
-values, followed by explicit Agent policy or the policy of a skill that owns
-the child request. Explicit Agent `model` and `effort` values have final
+values, followed by explicit agent-start policy or the policy of a skill that owns
+the child request. Explicit agent-start `model` and `effort` values have final
 precedence. Skill-specific preset entries use `$skill-name` symbols in the
 same workload map. Agent buffers receive a deep-copied snapshot of the maps,
 so nested agents keep the policy in effect when they were launched.
 
-The **Agent Choices** reminder and `Read tools://Agent` show the same caller's
+The **Agent Choices** reminder and `Read tools://agent-start` show the same caller's
 general-purpose default, named roles with descriptions, and tiers, resolved to
 model and effort. These are passive previews, not provider readiness checks.
 Changing choices updates the reminder, not the gptel or Claude Code tool schema

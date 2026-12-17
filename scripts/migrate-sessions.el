@@ -193,7 +193,11 @@ Return POLICY itself when no conversion is needed."
   (plist-put data :output-bindings nil))
 
 (defconst niwa-migrate-session--v0.10.0-tool-identities
-  '((("niwa-web" "WebFetch") . ("niwa" "web-fetch"))
+  '((("niwa" "Agent") . ("niwa" "agent-start"))
+    (("niwa" "InterruptAgent") . ("niwa" "interrupt-turn"))
+    (("niwa" "SendMessage") . ("niwa" "send-message"))
+    (("niwa" "WaitAgent") . ("niwa" "wait-for-mail"))
+    (("niwa-web" "WebFetch") . ("niwa" "web-fetch"))
     (("niwa-web" "WebSearch") . ("niwa" "web-search"))
     (("niwa" "EmacsDescribe") . ("niwa" "emacs-describe"))
     (("niwa" "EmacsFind") . ("niwa" "emacs-find"))

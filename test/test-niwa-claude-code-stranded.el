@@ -53,16 +53,16 @@
       (write-region "EVIDENCE" nil file nil 'silent)
       (setq-local gptel-system-prompt "Liveness fixture"
                   gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
-                                      '("Agent" "WaitAgent" "Read")))
+                                      '("agent-start" "wait-for-mail" "Read")))
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-tool-fs-read)
                      (lambda (callback args) (setq held (cons callback args)) nil))
                     ((symbol-function 'niwa-claude-code-launch)
                      (niwa-stranded-test--launch
                       `(("/root"
-                         . [[((name . "Agent") (id . "spawn")
+                         . [[((name . "agent-start") (id . "spawn")
                               (args . ((task_name . "reader") (message . "Read twice."))))]
-                            [((name . "WaitAgent") (id . "wait") (args . ((timeout_ms . 30000))))]])
+                            [((name . "wait-for-mail") (id . "wait") (args . ((timeout_ms . 30000))))]])
                         ("/root/reader"
                          . [,(niwa-stranded-test--read file "read-1") ,(niwa-stranded-test--read file "read-2")])))))
             (niwa--insert-user-turn "Delegate two reads")
@@ -125,7 +125,7 @@
       (write-region "EVIDENCE" nil file nil 'silent)
       (setq-local gptel-system-prompt "Stall fixture"
                   gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
-                                      '("Agent" "WaitAgent" "Read")))
+                                      '("agent-start" "wait-for-mail" "Read")))
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-tool-fs-read)
                      (lambda (callback args) (setq held (cons callback args)) nil))
@@ -136,9 +136,9 @@
                     ((symbol-function 'niwa-claude-code-launch)
                      (niwa-stranded-test--launch
                       `(("/root"
-                         . [[((name . "Agent") (id . "spawn")
+                         . [[((name . "agent-start") (id . "spawn")
                               (args . ((task_name . "reader") (message . "Read."))))]
-                            [((name . "WaitAgent") (id . "wait") (args . ((timeout_ms . 30000))))]])
+                            [((name . "wait-for-mail") (id . "wait") (args . ((timeout_ms . 30000))))]])
                         ("/root/reader" . [,(niwa-stranded-test--read file)])))))
             (niwa--insert-user-turn "Delegate a read")
             (niwa--send-request "Delegate a read")
@@ -219,7 +219,7 @@
       (write-region "EVIDENCE" nil file nil 'silent)
       (setq-local gptel-system-prompt "Stranded descendant fixture"
                   gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
-                                      '("Agent" "WaitAgent" "Read")))
+                                      '("agent-start" "wait-for-mail" "Read")))
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-tool-fs-read)
                      (lambda (callback args) (setq held (cons callback args)) nil))
@@ -237,12 +237,12 @@
                     ((symbol-function 'niwa-claude-code-launch)
                      (niwa-stranded-test--launch
                       `(("/root"
-                         . [[((name . "Agent") (id . "spawn")
+                         . [[((name . "agent-start") (id . "spawn")
                               (args . ((task_name . "lead") (message . "Delegate and finish."))))]
-                            [((name . "WaitAgent") (id . "wait") (args . ((timeout_ms . 30000))))]])
+                            [((name . "wait-for-mail") (id . "wait") (args . ((timeout_ms . 30000))))]])
                         ;; The lead finishes without waiting for its helper.
                         ("/root/lead"
-                         . [[((name . "Agent") (id . "spawn")
+                         . [[((name . "agent-start") (id . "spawn")
                               (args . ((task_name . "helper") (message . "Read forever."))))]])
                         ("/root/lead/helper" . [,(niwa-stranded-test--read file)])))))
             (niwa--insert-user-turn "Delegate to a lead")

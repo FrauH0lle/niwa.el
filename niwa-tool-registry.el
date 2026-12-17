@@ -112,7 +112,7 @@ created as a side effect of registration and handles serialization."
   "Hash-table mapping (CATEGORY NAME) lists to `niwa-tool' structs.")
 
 (defconst niwa-tool--builtin-registrars
-  '(("Agent" "InterruptAgent" "SendMessage" "WaitAgent"
+  '(("agent-start" "interrupt-turn" "send-message" "wait-for-mail"
      niwa-tool-ui niwa-tool-ui--register)
     ("ask" niwa-tool-ask niwa-tool-ask-register)
     ("bash" "eval" "monitor" "execution-stop" "execution-io"

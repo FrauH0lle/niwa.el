@@ -795,9 +795,9 @@ For SELECTED, avoid querying visibility of unrelated tools."
       (if (cdr route) 'native 'eval))))
 
 (defun niwa-tools-agent-choices (engine)
-  "Return current launch choices only when ENGINE can call Agent."
-  (when (assoc "Agent" (niwa-tools--resource-routes engine))
-    (niwa-preset-resource-contract "Agent" nil)))
+  "Return current launch choices only when ENGINE can call agent-start."
+  (when (assoc "agent-start" (niwa-tools--resource-routes engine))
+    (niwa-preset-resource-contract "agent-start" nil)))
 
 (defun niwa-tools-resource-entries (context &optional selected)
   "Return callable names and summaries for CONTEXT, or SELECTED's contract.
@@ -811,7 +811,7 @@ Prefer the actual offered native schema to the live eval route."
           (cl-loop for (name . provider) in (niwa-tools--resource-routes engine)
                    when (or (null selected) (equal name selected))
                    collect (let ((entry (niwa-tools--resource-entry name provider selected)))
-                             (when (member selected '("Agent" "Delegate" "schedule"))
+                             (when (member selected '("agent-start" "Delegate" "schedule"))
                                (setcdr entry (concat (cdr entry) "\n"
                                                      (niwa-preset-resource-contract name context))))
                              entry)))))))

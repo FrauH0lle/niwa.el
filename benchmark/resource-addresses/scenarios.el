@@ -153,7 +153,7 @@
   (let ((roles (mapcar (lambda (role) (or (assoc role (niwa-agents-specs)) (error "Missing %s" role)))
                        '("reviewer" "explorer"))))
     (niwa-agents-set-specs roles)
-    (let* ((previous (niwa-preset-resource-contract "Agent" nil))
+    (let* ((previous (niwa-preset-resource-contract "agent-start" nil))
            (record (niwa-benchmark--record session "/root/reviewer" (niwa-agent-get "reviewer") 'running))
            (metadata (niwa-agent-control-record-model-metadata record)))
       (goto-char (point-max))
@@ -161,7 +161,7 @@
       (dolist (remaining (list (cdr roles) nil))
         (niwa-agents-set-specs remaining)
         ;; Current harness: full choice replacements, not the baseline's deltas.
-        (let ((current (niwa-preset-resource-contract "Agent" nil)))
+        (let ((current (niwa-preset-resource-contract "agent-start" nil)))
           (when (equal current previous) (error "No roster change"))
           (insert current "\n")
           (setq previous current)))

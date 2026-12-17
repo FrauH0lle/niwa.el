@@ -31,14 +31,14 @@
 (niwa-deftest niwa-view-render-insets ()
   ,test
   (test)
-  :doc "SendMessage and other UI tools align body text with their parent label"
-  (dolist (name '("SendMessage" "ask"))
+  :doc "send-message and other UI tools align body text with their parent label"
+  (dolist (name '("send-message" "ask"))
     (dolist (indent '("" "  " "    " "┌ "))
       (niwa-view-test--with-buffers
         (niwa-tool-ui--register)
         (with-current-buffer view-buf
           (let* ((body "First payload line with enough text to wrap.\n  Authored indent.")
-                 (message-p (equal name "SendMessage"))
+                 (message-p (equal name "send-message"))
                  (args (if message-p (list :message body) '(:questions [(:question "Test?")])))
                  (data (when message-p
                          '(:kind collaboration-event :event interacted :path "/root/test")))
@@ -186,7 +186,7 @@
   (test)
   :doc "collapsed cards retain a visible terminator before any following tool"
   (dolist (tag '("agent-message" "agent-result"))
-    (dolist (name '("Read" "ask" "SendMessage" "Grep" "bash"))
+    (dolist (name '("Read" "ask" "send-message" "Grep" "bash"))
       (dolist (following-indent '("" "  " "┌ "))
         (niwa-view-test--with-buffers
           (niwa-tool-ui--register)
@@ -205,7 +205,7 @@
                                   :message "test" :pattern "test" :command "true")
                           :result "content"
                           :render-data
-                          (when (equal name "SendMessage")
+                          (when (equal name "send-message")
                             '(:kind collaboration-event :event interacted
                               :path "/root/following"))))
                    (inhibit-read-only t))

@@ -80,12 +80,12 @@
 
 (niwa-deftest niwa-tool-render-data-direct-call-eval
   (:doc "selects the one child of a settled direct Eval and leaves other Eval rows alone")
-  (let* ((data '(:kind eval :direct-tool "Agent"
-                 :calls ((:id "e/1" :tool "Agent" :status success
+  (let* ((data '(:kind eval :direct-tool "agent-start"
+                 :calls ((:id "e/1" :tool "agent-start" :status success
                           :args (:task_name "x") :render-data (:kind agent)))))
          (original (copy-tree data))
          (child (niwa-tool-render-data-direct-call "eval" data)))
-    (should (equal "Agent" (plist-get child :tool)))
+    (should (equal "agent-start" (plist-get child :tool)))
     (should (equal original data))
     (dolist (change '((:state . running) (:direct-tool . nil)
                       (:direct-tool . "Read") (:status . error)
@@ -1135,7 +1135,7 @@
               "tool-id-42")))
     (with-temp-buffer
       (let ((tool-prop '(tool . "tool-id-42")))
-        (insert (propertize "(:name \"Agent\" :args nil)\nlaunch text\n"
+        (insert (propertize "(:name \"agent-start\" :args nil)\nlaunch text\n"
                             'gptel tool-prop))
         (insert (propertize b1 'gptel tool-prop)))
       (let ((bounds (niwa-tool-render-data-find-agent-block
@@ -1183,12 +1183,12 @@
        '(:kind ptc
          :calls ((:id "outer/1" :tool "ToolCall"
                   :render-data
-                  (:kind ptc :calls ((:id "outer/1/2" :tool "Agent"
+                  (:kind ptc :calls ((:id "outer/1/2" :tool "agent-start"
                                      :render-data (:status running)))))
                  (:id "outer/3" :tool "Read"
                   :render-data
-                  (:kind ptc :calls ((:id "outer/3/1" :tool "Agent"))))
-                 (:id "outer/4/1" :tool "Agent")))
+                  (:kind ptc :calls ((:id "outer/3/1" :tool "agent-start"))))
+                 (:id "outer/4/1" :tool "agent-start")))
        "outer")
       'gptel '(tool . "outer")))
     (let ((location (niwa-tool-render-data--nested-call-location
@@ -1300,7 +1300,7 @@
                       (:id "outer/2" :tool "ToolCall" :status success
                        :render-data
                        (:kind ptc :outcome completed
-                        :calls ((:id "outer/2/1" :tool "Agent" :status success
+                        :calls ((:id "outer/2/1" :tool "agent-start" :status success
                                  :render-data (:status running :keep child))
                                 (:id "outer/2/2" :tool "Read" :status error
                                  :render-data (:keep sibling))))))))
@@ -1338,7 +1338,7 @@
   (with-temp-buffer
     (insert (propertize
              (niwa-tool-render-data-format
-              '(:kind ptc :calls ((:id "outer/1" :tool "Agent"))) "outer")
+              '(:kind ptc :calls ((:id "outer/1" :tool "agent-start"))) "outer")
              'gptel '(tool . "outer")))
     (should (niwa-tool-render-data-update
              (current-buffer) "outer/1" '(:status completed)))

@@ -40,7 +40,7 @@ Assign work to a new or existing workspace task session or report back to its re
 ### When NOT to use `Delegate`
 
 - To inspect an assignment or report, Read its `address` or search `workspace://requests/`.
-- Quick lookups or work for the current turn: do it yourself or use Agent.
+- Quick lookups or work for the current turn: do it yourself or use agent-start.
 - A new commit after a finished report is not a new assignment.
 
 ### How to use `Delegate`

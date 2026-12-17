@@ -3,7 +3,7 @@
 ;;; Commentary:
 
 ;; Declarative definitions for the specialised sub-agents that niwa spawns
-;; through the Agent tool: `worker' (implementation), `explorer' (read-only
+;; through the agent-start tool: `worker' (implementation), `explorer' (read-only
 ;; investigation), `verifier' (adversarial read-only verification), and
 ;; `reviewer' (structured code review).  Uses the `niwa-define-agent' macro
 ;; to bundle tool groups, prompt files, turn limits, and reminders.
@@ -200,14 +200,14 @@ native promotion.  Inspection grants are tracked separately."
   :type '(alist :key-type symbol :value-type (repeat sexp)))
 
 (defconst niwa-agent--communication-tool-specs
-  '((:tool "SendMessage") (:discoverable (:inspect agents)))
+  '((:tool "send-message") (:discoverable (:inspect agents)))
   "Tools available to every named role.
-SendMessage is native because agents routinely report to their parent.")
+send-message is native because agents routinely report to their parent.")
 
 (defconst niwa-agent--control-tool-specs
-  '((:discoverable (:tool "WaitAgent"))
-    (:discoverable (:tool "InterruptAgent")))
-  "Tools added to every named role that possesses Agent.")
+  '((:discoverable (:tool "wait-for-mail"))
+    (:discoverable (:tool "interrupt-turn")))
+  "Tools added to every named role that possesses agent-start.")
 
 (defun niwa-agent-default-native-tools (catalog tools)
   "Return inherited native TOOLS plus native communication tools in CATALOG.
@@ -279,7 +279,7 @@ Freezing these explicit specs preserves membership on later invocations."
        (append base
                '((:inspect tools) (:discoverable notes))
                niwa-agent--communication-tool-specs
-               (when (niwa-agent--specs-contain-tool-p base "Agent")
+               (when (niwa-agent--specs-contain-tool-p base "agent-start")
                  niwa-agent--control-tool-specs))
        :test #'equal)))))
 
@@ -567,7 +567,7 @@ limit without any per-agent declaration.
 The agent's `:tools' spec is resolved; the `:discoverable' portion seeds the
 invocation's `tool-catalog' for live eval or native promotion.  Read
 exposes the resulting callable contracts at tools://."
-  (niwa-tool-ensure "SendMessage")
+  (niwa-tool-ensure "send-message")
   (niwa-tool-ensure "eval")
   (let* ((reminders (niwa-reminders-clone-list
                      (niwa-agent-reminders agent)))
@@ -637,7 +637,7 @@ delegation authority."
           (:discoverable (:inspect skills))
           (:discoverable (:tool "task-write"))
           (:discoverable (:inspect tasks))
-          (:discoverable (:tool "Agent")))
+          (:discoverable (:tool "agent-start")))
   :system-components
   '((role :file "agents/worker.md")
     task-policy
@@ -668,7 +668,7 @@ modifies files."
           (:discoverable (:inspect skills))
           (:discoverable (:tool "task-write"))
           (:discoverable (:inspect tasks))
-          (:discoverable (:tool "Agent")))
+          (:discoverable (:tool "agent-start")))
   :system-components
   '((role :file "agents/explorer.md")
     task-policy

@@ -12,7 +12,7 @@ current input and records in the hidden injection row. Deduplication
 commits ride the deferred reminder commit channel, so a request that
 dies before injection never marks content as shown.
 
-Root `WaitAgent` steering has no new gptel request on which that transform can
+Root `wait-for-mail` steering has no new gptel request on which that transform can
 run. At its delivery boundary, `niwa-mentions-expand-user-input` therefore
 applies the same expansion to the prepared steering text before the
 suspended request re-enters `WAIT`; the returned reminder items are staged on
@@ -170,7 +170,7 @@ schema, send-time binding, and dispatch branches.
   mention is rejected with an explanatory placeholder. Missing and unreadable
   files are rejected.
 - **@agent:name** — asks main agent to delegate via
-  `Agent(task_name="NAME", message=...)` (the name is validated against
+  `agent-start(task_name="NAME", message=...)` (the name is validated against
   `niwa-agent--registry` before the reminder is created). This delegation
   mention is distinct from read-only inspection at `sessions://SID/agents/`.
 - **@mcp:server:uri** — attaches an MCP resource via mcp.el

@@ -709,7 +709,7 @@ Ordinarily, queued prompts retain their original bound text. Queueing performs
 no body preparation and runs no prompt hook. When an entry becomes the next
 turn, it is planned, prepared, and submitted independently; the entry leaves
 the queue only at the request or fork dispatch boundary. If a prepared
-WaitAgent steering attempt loses its waiter race, its already-approved outcome
+wait-for-mail steering attempt loses its waiter race, its already-approved outcome
 is queued instead, owns its accepted hook context while queued, and drains
 without repeating preparation or `UserPromptSubmit`. Editing or clearing the
 queue restores that context to the session.

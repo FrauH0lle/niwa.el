@@ -53,7 +53,7 @@
   (if (not restrictions) "unknown"
     (pcase-let ((`(,tools ,menu) restrictions))
       (string-join
-       (list (if (member "Agent" tools) "Agent listed" "Agent restricted")
+       (list (if (member "agent-start" tools) "agent-start listed" "agent-start restricted")
              (if (member "schedule" tools) "schedule listed" "schedule restricted")
              (cond ((null menu) "Delegate restricted")
                    ((cl-some (lambda (entry) (member selector (cdr entry))) menu)

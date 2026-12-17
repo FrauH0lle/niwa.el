@@ -1056,6 +1056,27 @@ Each role supplies a name, tool specs, native provider paths and optional settle
               (alist-get 'gptel-tools (plist-get config :request-locals)) '(("niwa" "note-write")))
         (should (equal expected (plist-get saved :agent-registry)))))))
 
+(niwa-deftest niwa-migrate-session-agent-tools (:quiet t)
+  (niwa-migration-test--with-source "v0.10.0"
+    (niwa-migration-test--write-roles
+     source head old session
+     '(("worker" ((:tool "SendMessage") (:discoverable Agent)
+                  (:discoverable (:tool ("niwa" "InterruptAgent")))
+                  (:discoverable (:tool WaitAgent :description "WaitAgent")))
+        (("niwa" "SendMessage")))))
+    (should (niwa-migrate-session-copy source destination))
+    (let* ((saved (niwa-session-persistence-load-sidecar
+                   (plist-get (niwa-session-publication-read destination head) :sidecar)))
+           (restored (niwa-session-codec-deserialize saved (niwa-session-workspace session)))
+           (again (niwa-session-codec-serialize (plist-get restored :session)))
+           (config (plist-get (car (plist-get again :agent-registry)) :configuration)))
+      (should-not (plist-get restored :agent-registry-repaired-p))
+      (should (equal '(("niwa" "send-message")) (alist-get 'gptel-tools (plist-get config :request-locals))))
+      (should (equal '((:tool ("niwa" "send-message")) (:discoverable (:tool ("niwa" "agent-start")))
+                       (:discoverable (:tool ("niwa" "interrupt-turn")))
+                       (:discoverable (:tool ("niwa" "wait-for-mail") :description "WaitAgent")))
+                     (plist-get (plist-get config :agent) :tools))))))
+
 (niwa-deftest niwa-migrate-session-inspections (:quiet t)
   ,test
   (test)

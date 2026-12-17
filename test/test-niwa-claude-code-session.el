@@ -346,7 +346,7 @@
     (niwa-tools-register)
     (niwa--define-presets)
     (setq-local niwa-preset-extra-tool-specs
-                '((niwa-implement (:tool "Agent"))))
+                '((niwa-implement (:tool "agent-start"))))
     (niwa-preset-apply 'niwa-implement)
     (let ((previous gptel-tools) offered)
       (niwa-tools-register)
@@ -369,10 +369,10 @@
         (should (member "Inbox" names))
         (should (equal (remove "Inbox" (remove "Delegate" names)) (mapcar #'gptel-tool-name offered))))
       (should (cl-every #'niwa-tool-for-gptel offered))
-      (let ((agent (cl-find "Agent" gptel-tools :key #'gptel-tool-name :test #'equal)))
+      (let ((agent (cl-find "agent-start" gptel-tools :key #'gptel-tool-name :test #'equal)))
         (should agent)
         (should (niwa-agents-specs))
-        (should (eq agent (niwa-tool-gptel-tool (niwa-tool-get "Agent" "niwa")))))
+        (should (eq agent (niwa-tool-gptel-tool (niwa-tool-get "agent-start" "niwa")))))
       (should (eq 'niwa-implement (niwa-session-preset-name session)))))
 
   :doc "a raw request-only tool spec is not replaced by the session preset"
@@ -616,7 +616,7 @@
     (let ((file (file-name-concat root "child-evidence.txt"))
           record invocation outcome launches)
       (setq-local gptel-system-prompt "ROOT PRIVATE INSTRUCTIONS")
-      (dolist (name '("Read" "SendMessage"))
+      (dolist (name '("Read" "send-message"))
         (niwa-tool-ensure name))
       (write-region "child evidence\n" nil file nil 'silent)
       (unwind-protect
@@ -731,7 +731,7 @@
             (oversized (equal acknowledge "oversized"))
             (delivered (or (eq acknowledge t) (member acknowledge '("initial" "initial-large" "oversized"))))
             record outcome)
-        (dolist (name '("Read" "SendMessage")) (niwa-tool-ensure name))
+        (dolist (name '("Read" "send-message")) (niwa-tool-ensure name))
         (write-region "mail fixture\n" nil file nil 'silent)
         (unwind-protect
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
@@ -739,7 +739,7 @@
                         (lambda (_system mcp _model _effort &optional id hook)
                           (list :meta `((hookCommand . ,hook)
                                         (hookAcknowledgement . ,(or acknowledge :false))
-                                        (afterHookTool . ((name . "SendMessage")
+                                        (afterHookTool . ((name . "send-message")
                                                           (args . ((target . "/root/reader")
                                                                    (message . "Late mail remains.")))))
                                         (responseText . "Child completed")
@@ -747,7 +747,7 @@
                                         (toolBatches . ,(vector
                                                          (vconcat
                                                           (unless initial
-                                                            (vector `((name . "SendMessage") (id . "queue-mail")
+                                                            (vector `((name . "send-message") (id . "queue-mail")
                                                                       (args . ((target . "/root/reader")
                                                                                (message . ,mail))))))
                                                           (vector `((name . "Read") (id . "mail-read")
@@ -756,7 +756,7 @@
                session "reader" "Inspect the assigned file."
                (lambda (value) (setq outcome value record (plist-get value :record)))
                :agent (niwa-agent--create :name "reader" :description "Read evidence"
-                                            :tools '(Read SendMessage) :system-prompt "Child instructions")
+                                            :tools '(Read send-message) :system-prompt "Child instructions")
                :on-invocation
                (lambda (_invocation)
                  (when initial

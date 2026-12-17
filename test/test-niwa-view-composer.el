@@ -5151,7 +5151,7 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
                         (car (niwa-session-pending-follow-ups session))
                         :input))))))
 
-  :doc "plain input during WaitAgent is injected before its resumed sample"
+  :doc "plain input during wait-for-mail is injected before its resumed sample"
   (niwa-view-test--with-buffers
     (let* ((ws (niwa-workspace--create
                 :type 'file :id "vq"
@@ -5197,7 +5197,7 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
                       (car (niwa-session-pending-steering session))
                       :input)))))
 
-  :doc "WaitAgent steering honors UserPromptSubmit rewrites and context"
+  :doc "wait-for-mail steering honors UserPromptSubmit rewrites and context"
   (let* ((root (make-temp-file "niwa-wait-steering-hook-" t))
          (workspace (niwa-workspace-get-or-create
                      'project "wait-steering-hook" root "wait-steering-hook"))
@@ -5243,7 +5243,7 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
             (should (plist-get entry :hook-audits))))
       (delete-directory root t)))
 
-  :doc "WaitAgent steering consumes inline skill text and transcript metadata"
+  :doc "wait-for-mail steering consumes inline skill text and transcript metadata"
   (niwa-view-test--with-source-skills
       '(("alpha" "inline" "ALPHA STEERING BODY"))
     (let* ((fsm (gptel-make-fsm
@@ -5258,7 +5258,7 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
                  (lambda (&rest _) 'fake-timer))
                 ((symbol-function 'gptel-send)
                  (lambda (&rest _)
-                   (error "WaitAgent steering must not start a request"))))
+                   (error "Steering during wait-for-mail must not start a request"))))
         (niwa-agent-control-wait
          session (lambda (reason) (setq wake-reason reason)) 10000)
         (with-current-buffer view-buf
@@ -5276,7 +5276,7 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
                                 (plist-get message :transcript-payload))))
       (should-not (niwa-session-invoked-skills session))))
 
-  :doc "a WaitAgent ending during preparation leaves steering queued"
+  :doc "a wait-for-mail ending during preparation leaves steering queued"
   (niwa-view-test--with-buffers
     (let* ((workspace (niwa-workspace--create
                        :type 'file :id "steering-race" :root (niwa-test--placeholder-root)

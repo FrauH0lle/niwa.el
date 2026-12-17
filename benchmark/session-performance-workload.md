@@ -52,7 +52,7 @@ Constraints:
 
    After the command is approved and completes, inspect its diff against the
    documented behavior in docs/. Remain read-only, run no tests, and do not
-   spawn child agents. Do not call SendMessage or send interim updates. Return
+   spawn child agents. Do not call send-message or send interim updates. Return
    exactly one final result containing concise actionable findings or an
    explicit statement that there are no findings.
 
@@ -62,7 +62,7 @@ Constraints:
    Review the current commit against its parent for repository standards.
    Read AGENTS.md and the directly relevant maintained documentation. Remain
    read-only, run no Bash commands or tests, and do not spawn child agents. Do
-   not call SendMessage or send interim updates. Return exactly one final result
+   not call send-message or send interim updates. Return exactly one final result
    containing concise actionable findings or an explicit statement that there
    are no findings.
 
@@ -75,7 +75,7 @@ Constraints:
    "After permission resolves, also verify that the retained-agent rendering
    regression covers adjacent Agent, ListAgents, and SendMessage disclosures."
 
-5. Continue with the fixture workload. Do not call ListAgents or WaitAgent
+5. Continue with the fixture workload. Do not call ListAgents or wait-for-mail
    again until after all five ApplyPatch operations, both Bash test calls, and the
    XrefReferences call have completed.
 

@@ -9,7 +9,7 @@ allowed-tools:
   - "bash(npx @emacs-eask/cli clean elc)"
   - "bash(git diff*)"
   - "bash(git status*)"
-  - Agent
+  - agent-start
 ---
 
 # Green Loop

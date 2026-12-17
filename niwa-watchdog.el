@@ -48,12 +48,12 @@ Treat error on an idle root as an infrastructure failure. An awaiting request wh
 closed or unreachable may have failed to restore; idle with success but no report is stalled.
 Busy without changes for two windows is suspect. Never infer absence from an incomplete roster.
 For a busy, changing root with a request older than four windows, read only its assignment
-and about 40 recent lines of its saved history. Judge repetition and relevance. Get an Agent
-second opinion at balanced tier before interrupting for drift or looping; otherwise don't interrupt.
+and about 40 recent lines of its saved history. Judge repetition and relevance. Get a child
+second opinion via agent-start at balanced tier before interrupting for drift or looping; otherwise don't interrupt.
 Unknown, lost or reported-but-undelivered requests: escalate, never repair or resend reports.
 Use workspace://work/watchdog-ledger.md: one line per task with its state, step and time.
 Never intervene more than once per task per window. Start by observing, then nudge with
-SendMessage to session:ID. If still stuck and live, InterruptAgent with a reason; this aborts
+send-message to session:ID. If still stuck and live, interrupt-turn with a reason; this aborts
 delegated work. Mail the workspace chat with the request/task ID and reason so it can reassign
 or drop. If still unresolved, call notify once and leave the task alone until its state changes.
 For API errors retry by mail, one per window, doubling back-off up to two hours. Call notify once

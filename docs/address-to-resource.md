@@ -905,7 +905,7 @@ Read the relevant **callable** contract to see what the action would use:
 
 | Contract | Starting policy | What can change it |
 | --- | --- | --- |
-| `tools://Agent` | Caller policy | Role workload, explicit tier and effort. Retained agents keep their setup. |
+| `tools://agent-start` | Caller policy | Role workload, explicit tier and effort. Retained agents keep their setup. |
 | `tools://Delegate` | Destination preset and task or worker baseline | Destination workload and menu. An explicit model skips the baseline; explicit effort wins. Follow-ups keep the task's setup. |
 | `tools://schedule` | New workspace jobs store the caller selection and default to the unattended preset | Explicit choices at creation, stored settings on change. Bound targets keep their setup. Session wakes follow the conversation unless eligible wakes agree on an override. |
 

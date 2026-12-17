@@ -132,7 +132,7 @@ JSON shape:
 ## Matching
 
 `matcher` is event-specific.  For tool events it matches the niwa tool
-name (`bash`, `Read`, `ApplyPatch`, `Agent`, MCP names when wrapped).
+name (`bash`, `Read`, `ApplyPatch`, `agent-start`, MCP names when wrapped).
 For agent events it matches agent role.  For compaction it matches
 `manual` or `auto`.
 
@@ -445,7 +445,7 @@ prompt share one combined disclosure, preserving contribution order in the
 expanded details. Pending context is cleared at the transcript commit boundary,
 before request startup, so a later dispatch error cannot duplicate context that
 is already stored.  An error before transcript insertion leaves it pending for
-retry.  If a prepared WaitAgent steering attempt loses its waiter race, niwa
+retry.  If a prepared wait-for-mail steering attempt loses its waiter race, niwa
 transfers the approved context into the queued prompt. Earlier FIFO entries
 cannot consume it, draining does not rerun `UserPromptSubmit`, and editing or
 clearing the queue restores the context for the next user submission.
@@ -542,9 +542,9 @@ retained-agent compaction do not rerun it. A blocking decision stops the Agent
 tool without leaving an addressable identity or partial conversation.
 `:additional-context` is appended to the sub-agent prompt inside a
 `<hook-context>` block. This hook is awaited before the atomic spawn commits;
-after commit the Agent tool returns the retained canonical path immediately.
+after commit the agent-start tool returns the retained canonical path immediately.
 Its hook audit surface is split across parent and child:
-the parent Agent tool row records that the spawned agent received hook
+the parent agent-start tool row records that the spawned agent received hook
 context, while the child transcript attaches the full hook context to the
 child's initial prompt.
 

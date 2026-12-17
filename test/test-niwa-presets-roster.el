@@ -82,7 +82,7 @@
           ('niwa-lean (should (equal (sort names #'string<) '("ApplyPatch" "Read" "bash"))))
           (_ (should (member "skill" names))
              (should (member "imenu" names))
-             (should-not (member "Agent" names))))))))
+             (should-not (member "agent-start" names))))))))
 
 (defun niwa-roster-test--closed (root session buffer)
   "Install a hook and bridge restriction in ROOT for SESSION and BUFFER."
@@ -229,7 +229,7 @@ hooks:
       (should (equal (sort names #'string<)
                      '("ApplyPatch" "Glob" "Grep" "Read" "bash" "eval" "execution-io" "monitor" "notify"
                        "schedule" "skill")))
-      (should (string-search "tools://Agent Agent [live eval" result))
+      (should (string-search "tools://agent-start agent-start [live eval" result))
       (should (string-search "TaskList is not available" result))
       (niwa-roster-test--actions schemas "schedule" ["create" "change" "cancel"]
                                  "sessions://current/schedules/" "workspace://schedules/")
@@ -246,7 +246,7 @@ hooks:
     (pcase-let ((`(,_ ,_ ,_ ,_ (,mail ,wait ,stdin ,stop ,write ,tasks))
                  (niwa-roster-test--turn
                   "Check coordination and record the next task."
-                  '(("Read" :file_path "tools://SendMessage") ("Read" :file_path "tools://WaitAgent")
+                  '(("Read" :file_path "tools://send-message") ("Read" :file_path "tools://wait-for-mail")
                     ("Read" :file_path "tools://execution-io") ("Read" :file_path "tools://execution-stop")
                     ("eval" :expression "(niwa-call-tool \"task-write\" :tasks [(:subject \"Check receipts\")])")
                     ("Read" :file_path "sessions://current/tasks/")))))
@@ -273,12 +273,12 @@ hooks:
         (pcase-let ((`(,_ ,input ,result ,_)
                      (niwa-roster-test--turn
                       "$pair review count.py with a partner."
-                      '(("Read" :file_path "tools://Agent") ("skill" :name "pair")
+                      '(("Read" :file_path "tools://agent-start") ("skill" :name "pair")
                         ("eval" :expression "(niwa-call-tool \"skill\" :name \"pair\")")))))
           (should (equal questions '("Partner effort: " "Partner model: ")))
           (dolist (marker '("Partner selection" "Claude Code:sonnet" ":effort high" "review count.py"))
             (should (string-search marker input)))
-          (should (string-search "Agent [live eval" result))
+          (should (string-search "agent-start [live eval" result))
           (should (string-search "already attached" result))
           (should (string-search "skill is not available" result)))))))
 

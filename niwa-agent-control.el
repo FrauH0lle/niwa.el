@@ -6,7 +6,7 @@
 ;; settlement transaction for asynchronous agent turns.  Provider execution
 ;; remains in `niwa-agent-runtime'; this module gives it durable identities,
 ;; tree-wide capacity, canonical RESULT/MAIL/USER records, retained mailboxes,
-;; turn-local interruption, and the WaitAgent suspension and wake lifecycle.
+;; turn-local interruption, and the wait-for-mail suspension and wake lifecycle.
 ;;
 ;; The runtime reports each terminal event to `niwa-agent-control-settle',
 ;; which settles the turn exactly once: it queues behind a held publication
@@ -241,13 +241,13 @@
   "Maximum number of characters in an inline RESULT payload.")
 
 (defconst niwa-agent-control--wait-default-ms 30000
-  "Default WaitAgent timeout in milliseconds.")
+  "Default wait-for-mail timeout in milliseconds.")
 
 (defconst niwa-agent-control--wait-min-ms 10000
-  "Minimum WaitAgent timeout in milliseconds.")
+  "Minimum wait-for-mail timeout in milliseconds.")
 
 (defconst niwa-agent-control--wait-max-ms 3600000
-  "Maximum WaitAgent timeout in milliseconds.")
+  "Maximum wait-for-mail timeout in milliseconds.")
 
 (defconst niwa-agent-control--active-activities
   '(starting running waiting permission-blocked interaction-blocked)
@@ -269,7 +269,7 @@ Code nested inside a settlement, timers included, sees the binding.")
 
 (cl-defstruct (niwa-agent-waiter
                (:constructor niwa-agent-waiter--create))
-  "One suspended ordinary asynchronous WaitAgent tool call."
+  "One suspended ordinary asynchronous wait-for-mail tool call."
   callback
   release
   started-at
@@ -357,7 +357,7 @@ own authority."
                                (niwa-agent-record-invocation record)))
                     (niwa-agent-invocation-plan-read-only invocation))))
     (user-error
-     "SendMessage cannot reach %s from Plan: its running turn is not bound \
+     "Tool send-message cannot reach %s from Plan: its running turn is not bound \
 by Plan limits.  Message it once it is idle to start a read-only turn"
      path)))
 
@@ -481,7 +481,7 @@ blockers compose and stale releases cannot alter a later follow-up."
 (defcustom niwa-agent-stall-report-minutes 20
   "Minutes a running agent turn may stay quiet before its parent is told.
 Quiet time is measured from the latest tool call or streamed model output.
-Waits the agent chose (WaitAgent) or that await the user are not reported.
+Waits the agent chose (wait-for-mail) or that await the user are not reported.
 nil disables the report.  The report only informs: nothing is interrupted."
   :type '(choice (const :tag "Disabled" nil) number)
   :group 'niwa)
@@ -503,7 +503,7 @@ INVOCATION supplies its last tool."
   (let ((last (cl-find-if (lambda (item) (plist-get item :tool-name))
                           (niwa-agent-invocation-activity invocation)
                           :from-end t)))
-    (format "[Automated notice from the stall watch; /watchdog is not an agent and cannot be messaged.]  Agent %s has made no tool call or streamed output for %s (threshold %s).  %s  It is still running; nothing was interrupted.  Read sessions://current/agents/ for activity or address %s with SendMessage or InterruptAgent."
+    (format "[Automated notice from the stall watch; /watchdog is not an agent and cannot be messaged.]  Agent %s has made no tool call or streamed output for %s (threshold %s).  %s  It is still running; nothing was interrupted.  Read sessions://current/agents/ for activity or address %s with send-message or interrupt-turn."
             path (niwa-agent-control--stall-minutes quiet)
             (niwa-agent-control--stall-minutes (* 60 niwa-agent-stall-report-minutes))
             (if last
@@ -844,11 +844,11 @@ Return the caller path when suspended, and nil after an immediate release."
           path))))))
 
 (defun niwa-agent-control-root-waiting-p (session)
-  "Return non-nil when SESSION's root has an active WaitAgent callback."
+  "Return non-nil when SESSION's root has an active wait-for-mail callback."
   (and (niwa-agent-control--waiter session "/root") t))
 
 (defun niwa-agent-control-wake-root-user (session)
-  "Wake SESSION's root WaitAgent for pending user steering."
+  "Wake SESSION's root wait-for-mail for pending user steering."
   (niwa-agent-control--wake session "/root" 'user))
 
 (defun niwa-agent-control--notification-blocked-p (session)
@@ -1206,15 +1206,15 @@ capacity.  Otherwise MESSAGE is queued as canonical MAIL: an active agent
 reads it at its next boundary, the root may wake for it, and an idle agent
 starts once a slot frees.  PARENT-TOOL-USE-ID identifies the calling tool
 row of a started turn.  WORKING-DIRECTORY moves the retained agent's later
-turns to another existing directory, validated as for `Agent'; a running
+turns to another existing directory, validated as for `agent-start'; a running
 turn keeps its directory.  Return (:path PATH :delivery DELIVERY), DELIVERY
 being `started', `queued', or `waiting' for a slot."
   (unless (and (stringp message) (not (string-empty-p message)))
-    (user-error "SendMessage message must be non-empty plain text"))
+    (user-error "Tool send-message message must be non-empty plain text"))
   (let* ((sender (niwa-agent-control-current-path session))
          (target (or target
                      (if (equal sender "/root")
-                         (user-error "Root SendMessage requires a target")
+                         (user-error "Root send-message requires a target")
                        (niwa-agent-record-parent-path
                         (niwa-agent-control--record-at-path session sender)))))
          (recipient
@@ -1226,7 +1226,7 @@ being `started', `queued', or `waiting' for a slot."
     (niwa-agent-control--assert-plan-steering session recipient record)
     (when working-directory
       (unless (and record (not (equal recipient "/root")))
-        (user-error "SendMessage working_directory needs a retained agent target"))
+        (user-error "Tool send-message working_directory needs a retained agent target"))
       ;; Resolve before any delivery so a rejected directory changes nothing.
       (setf (niwa-agent-record-working-directory record)
             (niwa-agent-directory-resolve session working-directory)))
@@ -2235,7 +2235,7 @@ PARENT-TOOL-USE-ID and PLAN-READ-ONLY are as in
   (when-let* ((directory (niwa-agent-record-working-directory record))
               ((not (file-directory-p directory))))
     (user-error "Agent %s's working directory no longer exists: %s; \
-pass SendMessage working_directory to move it"
+pass send-message working_directory to move it"
                 (niwa-agent-record-path record) directory))
   (let ((buffer (niwa-agent-persistence-ensure-conversation
                  session record (niwa-session-root-buffer session))))
@@ -2520,9 +2520,9 @@ cannot start leaves its mail unread for a later turn without retrying."
          (path (niwa-agent-control-resolve-path
                 session caller-path target)))
     (when (equal path "/root")
-      (user-error "InterruptAgent cannot target /root"))
+      (user-error "Tool interrupt-turn cannot target /root"))
     (when (equal path caller-path)
-      (user-error "InterruptAgent cannot target the caller"))
+      (user-error "Tool interrupt-turn cannot target the caller"))
     (let* ((record (niwa-agent-control--record-at-path session path))
            (activity (niwa-agent-record-activity record)))
       ;; An idle agent waiting for a slot stops waiting too.
@@ -2535,7 +2535,7 @@ cannot start leaves its mail unread for a later turn without retrying."
 (defun niwa-agent-control-interrupt-user (session path)
   "Interrupt PATH's current turn in SESSION on the user's behalf.
 Return non-nil when an active turn was interrupted; an idle agent is left
-alone.  The agent stays retained, as after `InterruptAgent'."
+alone.  The agent stays retained, as after `interrupt-turn'."
   (when (equal path "/root")
     (user-error "Use the session's own cancel command for /root"))
   (let ((record (or (cdr (assoc path (niwa-session-agent-registry session)))

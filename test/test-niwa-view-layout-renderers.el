@@ -34,7 +34,7 @@
   :doc "uses the canonical path supplied by render-data"
   (let ((rendering
          (niwa-tool-ui--render-agent
-          "Agent"
+          "agent-start"
           '(:task_name "explore")
           "launch status"
           '(:kind collaboration-event

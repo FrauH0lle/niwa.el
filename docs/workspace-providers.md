@@ -276,7 +276,7 @@ To follow a bound thread without taking responsibility, choose **Subscribe a
 session** in **Inbox threads**, or use the `Inbox subscribe` action from
 the session itself with the exact `connection` and `thread_id`. The session
 receives new admitted events as read-only context, not assignments. It can
-send a private finding with `SendMessage` to the responsible `session:` address
+send a private finding with `send-message` to the responsible `session:` address
 in the mail, but cannot stage a reply to that event. `Inbox unsubscribe`
 stops delivery to the calling session. Releasing the
 binding ends its subscriptions; a later binding starts with none.

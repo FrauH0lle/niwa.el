@@ -96,7 +96,7 @@ ordinary targets are touched by that patch. This is target selection, not
 confinement. Resource-address completion remains side-effect free. See
 [`address-to-resource.md`](address-to-resource.md#execution-target-and-plan-mode).
 
-Plan can delegate. `Agent` and the other agent tools stay available, so the
+Plan can delegate. `agent-start` and the other agent tools stay available, so the
 planner can run independent investigations in parallel or ask an agent to
 critique a draft plan passed in its message. The Plan reminder says so; when
 to delegate is the model's call. Each agent turn started under Plan carries an
@@ -107,8 +107,8 @@ Plan is bound the same way. A later follow-up from an ordinary turn starts an
 ordinary turn. Skill preparation keeps the caller's Plan stamp too.
 
 A Plan caller cannot steer an agent turn that runs outside Plan limits.
-SendMessage to a running agent is accepted only when the target's current turn
-is itself Plan read-only; SendMessage to `/root` is also accepted. Otherwise
+send-message to a running agent is accepted only when the target's current turn
+is itself Plan read-only; send-message to `/root` is also accepted. Otherwise
 the call fails and suggests sending once the agent is idle, which starts a
 Plan read-only turn. Unread Plan-sender mail stamps any non-root activation
 that will read it, including a later direct assignment or deferred activation

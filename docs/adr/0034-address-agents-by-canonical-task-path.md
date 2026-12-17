@@ -6,7 +6,7 @@ Status: accepted. Incorporates ADR 0045.
 
 ## Current decision
 
-Agent accepts a free-form `task_name` and derives its lowercase ASCII path
+`agent-start` accepts a free-form `task_name` and derives its lowercase ASCII path
 segment inside the reservation transaction. Characters outside `[a-z0-9_-]`
 become hyphens, boundary hyphens are trimmed, and the base is capped at 40
 characters, preferring the last hyphen boundary. An empty result becomes `agent`,
@@ -20,7 +20,7 @@ registry. Failed unpublished spawns release it;
 forks and Rewind clear retained ownership under
 [ADR 0062](0062-do-not-clone-live-agents-into-session-forks.md).
 
-Agent optionally accepts `working_directory`, an existing absolute directory or
+`agent-start` optionally accepts `working_directory`, an existing absolute directory or
 one relative to its parent's effective directory. Retained identity owns the
 canonical selection independently of the root session's directory, and children
 inherit it by default. Without a selection anywhere in the ancestor chain, the
@@ -70,7 +70,7 @@ One address vocabulary exposes topology without requiring storage identities
 or a second lookup scheme. Task labels are creation inputs, not control targets;
 normalization and collision handling belong to the harness. Opaque invocation IDs
 remain internal persistence identities. Control-specific restrictions still
-apply, such as InterruptAgent refusing the root and caller.
+apply, such as interrupt-turn refusing the root and caller.
 
 ## Decision history
 
