@@ -1199,7 +1199,7 @@ this collapses both shapes to the delivered text."
     (let ((content (funcall (niwa-reminder-content reminder) session)))
       (dolist (text '("eval is unavailable"
                       "session-owned sessions://current/work/ and sessions://current/plans/ descendants"
-                      "requests carrying inherited Plan limits permit ApplyPatch only"
+                      "requests carrying inherited Plan limits permit apply-patch only"
                       "Agents you start inherit these Plan limits"
                       "critique of a draft plan"
                       "bash is limited"

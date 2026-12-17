@@ -65,7 +65,7 @@ Memory terms below are defined operationally in the [curated-memory](docs/memory
 - **revoke** — Ending an artifact's sharing at its origin: its credentials are rotated or removed, and every holder of its links loses access at once. _Avoid_: unshare, detach
 - **detach** — Forgetting a remote artifact where it was attached. It affects nobody else and leaves the origin's sharing in place. _Avoid_: revoke, unshare
 - **side conversation** — A transient conversation started from an immutable snapshot of the parent’s model-visible context. It proceeds independently, with the session’s tool access; its effects remain after its transcript is discarded.
-- **patch proposal** — One ordered set of Add, Update, Delete, and Move operations submitted to ApplyPatch. A valid proposal applies as one rollback-backed transaction.
+- **patch proposal** — One ordered set of Add, Update, Delete, and Move operations submitted to apply-patch. A valid proposal applies as one rollback-backed transaction.
 - **ask questionnaire** — The staged user interaction for a model-authored set of multiple-choice questions, presented as one form and settled by a single submission carrying one answer per question. Cancelling it settles the tool call rather than ending the execution. _Avoid_: Ask prompt, confirmation screen, review screen
 - **option sample** — A model-authored artifact attached to one answer option so the user can compare concrete output before choosing. It is neither an interaction kind nor a truncated result. _Avoid_: preview
 - **session fork** — A child session whose inherited conversation ends at a selected assistant response. It copies session settings independently and starts with fresh live workflow ownership.

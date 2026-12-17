@@ -163,7 +163,7 @@
         (should-not (string-search link (niwa-resource-agents-test--call t "grep" :path alias :pattern "needle")))
         (dolist (name '("glob" "grep"))
           (niwa-resource-agents-test--call nil name :path (concat link "root/a") :pattern "needle"))
-        (niwa-resource-agents-test--call nil "ApplyPatch" :patch
+        (niwa-resource-agents-test--call nil "apply-patch" :patch
                                          (concat "*** Begin Patch\n*** Delete File: " link "root/a\n*** End Patch"))
         (should (string-search "needle" (niwa-resource-agents-test--call t "read" :file_path (string-trim names))))))))
 

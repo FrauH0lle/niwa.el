@@ -7,7 +7,7 @@ Main and worker guidance asks for attributed factual lessons in
 creating and update relevant existing files, using Markdown with one topic per
 note and freely chosen filenames, a descriptive first heading and source/task
 attribution in prose. There is no note header, lifecycle label, kind/status or
-managed/unmanaged distinction. ApplyPatch treats shared files as ordinary authored
+managed/unmanaged distinction. apply-patch treats shared files as ordinary authored
 content: it neither inserts nor validates frontmatter. Existing header-shaped
 text has no lifecycle meaning and needs no migration. Keep actionable work in the
 tracker/backlog, not only in temporary notes. Normal edit permissions and
@@ -43,7 +43,7 @@ Prior completed review, rejection or reversal outcomes do not start an additiona
 seven-day reconsideration timer; rejection evidence remains available to later
 reviews. A review leaves notes that open sessions are using for later. A note is in use while a
 session whose buffer is live, or one of its sub-agents, named that file in a
-`workspace://work/` read, glob, grep or ApplyPatch within a separate 24-hour access
+`workspace://work/` read, glob, grep or apply-patch within a separate 24-hour access
 window. Folder
 listings and searches do not count, and neither does another session merely
 running a turn. This evidence lives in the editor that ran the tool and is not

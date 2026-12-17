@@ -17,7 +17,7 @@ class ProjectHookPolicyTests(unittest.TestCase):
         self.assertEqual(1, len(config["hooks"]["PreToolUse"]))
         for event, groups in config["hooks"].items():
             for group in groups:
-                self.assertEqual("ApplyPatch", group["matcher"])
+                self.assertEqual("apply-patch", group["matcher"])
                 self.assertEqual(1, len(group["hooks"]))
                 for handler in group["hooks"]:
                     with self.subTest(event=event, command=handler["command"]):

@@ -26,7 +26,7 @@ removing a duplicate; do not impose a directory taxonomy. If durable knowledge
 needs promotion to memory, report it for `$learn` rather than silently deleting
 its only working copy.
 
-Use ordinary ApplyPatch permissions, review and conflict checks. Re-read and
+Use ordinary apply-patch permissions, review and conflict checks. Re-read and
 reassess files that change during cleanup. Do not use bash deletion, recursively
 remove directories, delete session plans, or edit journal records. When it is
 unclear whether a file is still in active use, leave it and report why.

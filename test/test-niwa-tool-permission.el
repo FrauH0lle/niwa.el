@@ -19,7 +19,7 @@
          (niwa-protected-paths (list (cons protected 'read-only)))
          (niwa-hooks-enabled nil)
          (paths (list ordinary protected))
-         (tool (niwa-tool--create :name "ApplyPatch"
+         (tool (niwa-tool--create :name "apply-patch"
                                   :get-paths (lambda (_) paths)))
          (context (list :tool tool))
          passed failure)

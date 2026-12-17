@@ -35,7 +35,7 @@ write refused because the file changed).
 ## HTML file writes
 
 An HTML artifact has one write, which every consumer uses, the package's
-file tools and a niwa consumer's `ApplyPatch` alike: replace or create a
+file tools and a niwa consumer's `apply-patch` alike: replace or create a
 whole file if its SHA-256 still matches. The request body is
 
 ```json
@@ -55,7 +55,7 @@ Success is `{"result": {"file", "hash", "bytes", "created"}}`, `hash` being
 the new content's. A mismatch writes nothing and answers `{"error", "code":
 "stale", "file", "hash"}` with the current hash (null for an absent file)
 and, under 256 KiB, the current `bytes` and `text` or `data` as `read`
-gives them. A consumer applying hunks (`ApplyPatch`) reads the file, applies
+gives them. A consumer applying hunks (`apply-patch`) reads the file, applies
 them to that content and writes the result with the hash it read; on a
 stale answer it may reapply them to the returned content. `delete-file`
 takes `file` and `hash` (required) and answers `{"result": {"file",

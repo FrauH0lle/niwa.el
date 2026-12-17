@@ -14,9 +14,9 @@
 (autoload 'niwa-tool-patch-parse "niwa-tool-patch")
 
 (defun niwa-tool-patch-register ()
-  "Register the ApplyPatch tool."
+  "Register the apply-patch tool."
   (niwa-define-tool
-    :name "ApplyPatch"
+    :name "apply-patch"
     :description "Apply one patch that may add, update, delete, or move files."
     :summary "Apply a multi-file patch."
     :prompt-file "prompts/tools/applypatch.md"

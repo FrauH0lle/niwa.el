@@ -805,7 +805,7 @@ prompt transform and from WAIT-time handlers that run before injection."
             (draft (niwa-plan-mode-draft-root session)))
        (concat
         (when draft
-          (format (concat "Private Plan draft: `%s`. Use bash and ApplyPatch in this copy for experiments; "
+          (format (concat "Private Plan draft: `%s`. Use bash and apply-patch in this copy for experiments; "
                           "return a plan, not an implementation. The copy contains saved bytes only and is not a sandbox; "
                           "do not use commands to reach the original checkout or external services. "
                           "Acceptance carries the plan and conversation, not project edits. ")
@@ -814,8 +814,8 @@ prompt transform and from WAIT-time handlers that run before injection."
             "Plan mode remains active. Follow the earlier contract; if unavailable, read `niwa://docs/plan-mode.md` (Proposal guidance). Finish with one <proposed_plan>...</proposed_plan> block replacing the prior proposal."
           (concat
            (if draft
-               "eval is unavailable. Keep ApplyPatch experiments and session-owned sessions://current/plans/ plan documents in separate patches. "
-             "Plan mode is active: inspect and discuss, not implement. bash is limited to read-only-classified commands; eval is unavailable. Standalone/sticky Plan and requests carrying inherited Plan limits permit ApplyPatch only for session-owned sessions://current/work/ and sessions://current/plans/ descendants. ")
+               "eval is unavailable. Keep apply-patch experiments and session-owned sessions://current/plans/ plan documents in separate patches. "
+             "Plan mode is active: inspect and discuss, not implement. bash is limited to read-only-classified commands; eval is unavailable. Standalone/sticky Plan and requests carrying inherited Plan limits permit apply-patch only for session-owned sessions://current/work/ and sessions://current/plans/ descendants. ")
            "Agents you start inherit these Plan limits. Delegate independent investigation or critique of a draft plan supplied in the task when useful. An implementation request means produce or revise the plan. Explore available evidence before asking about genuine user preferences it cannot resolve. Every new <proposed_plan> block replaces the previous proposal completely. Do not ask whether you should proceed with implementation. Finish with exactly one line-oriented block:\n\n"
           "<proposed_plan>\n"
           "# Concrete Plan Title\n\n"
@@ -856,7 +856,7 @@ Reuse the normal reminder and avoid duplicating an already staged entry."
 
 (defun niwa-reminders-make-user-revised-patch (summary)
   "Create the one-shot `user-revised-patch' reminder for SUMMARY.
-SUMMARY names the changes the user revised during an ApplyPatch review."
+SUMMARY names the changes the user revised during an apply-patch review."
   (niwa-reminder-create
    :type 'user-revised-patch
    :recipe (list 'user-revised-patch summary)
@@ -864,7 +864,7 @@ SUMMARY names the changes the user revised during an ApplyPatch review."
    :content
    (lambda (_session)
      (format
-      "During the last ApplyPatch review the user revised the proposal \
+      "During the last apply-patch review the user revised the proposal \
 before approving it: %s. Those revisions are deliberate user decisions \
 and the applied content is authoritative. Do not revert them or reapply \
 your original version of those changes unless the user asks."

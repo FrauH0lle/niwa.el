@@ -566,7 +566,7 @@ which locates the client-side profiler output.
 
 The maintained
 [controlled session performance workload](https://github.com/FrauH0lle/niwa.el/blob/master/benchmark/session-performance-workload.md)
-exercises the native ApplyPatch tool, retained
+exercises the native apply-patch tool, retained
 agent coordination, focused bash tests, and an ignored-file-safe Elisp Xref
 search.  It defines normal, profiler-only, and full-debug runs from equivalent
 repository state.  Use profiler-only results for performance comparisons;

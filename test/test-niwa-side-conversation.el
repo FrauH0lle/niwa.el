@@ -874,7 +874,7 @@
                  (equal
                   '("read" "glob" "grep" "xref-references"
                     "xref-definitions" "imenu" "tree-sitter" "web-search"
-                    "web-fetch" "ApplyPatch" "bash"
+                    "web-fetch" "apply-patch" "bash"
                     "execution-io" "execution-stop")
                   (mapcar #'gptel-tool-name gptel-tools)))
                 (let ((fsm (gptel-make-fsm

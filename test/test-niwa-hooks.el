@@ -2564,11 +2564,17 @@ Return the words the hook scripts logged to ROOT's log file."
 
 (ert-deftest niwa-hooks-matcher-matches-p ()
   "Match wildcard, exact alternatives, regex, and symbols."
+  (let ((case-fold-search t))
+    (dolist (matcher '("Other|apply-patch" "^apply-patch$"))
+      (should (niwa-hooks-matcher-matches-p matcher "apply-patch"))
+      (should-not (niwa-hooks-matcher-matches-p matcher "Apply-Patch"))
+      (should-not (niwa-hooks-matcher-matches-p matcher "ApplyPatch"))))
   (dolist (case '((nil "bash" t)
                   ("*" "bash" t)
                   ("bash|read" "read" t)
                   ("bash|read" "Edit" nil)
-                  ("B.*" "bash" t)
+                  ("b.*" "bash" t)
+                  ("B.*" "bash" nil)
                   (bash "bash" t)
                   ;; An unusable regexp matches nothing rather than
                   ;; signalling out of the event that consulted it.

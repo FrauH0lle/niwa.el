@@ -169,19 +169,19 @@ artifacts schema, notes and gone, and SENT collects outgoing frames."
                      workspace "schema" "schema.html" "<p>schema</p>"))
             (room (list :room-id "discussion" :session session :data-buffer data-buf :transport 'transport
                         :guests (make-hash-table :test #'eql)
-                        :records (list (list :id "tool-1" :kind "tool" :name "ApplyPatch"
+                        :records (list (list :id "tool-1" :kind "tool" :name "apply-patch"
                                              :artifact "schema/schema.html"
                                              :artifact-path schema)
-                                       (list :id "tool-2" :kind "tool" :name "ApplyPatch"
+                                       (list :id "tool-2" :kind "tool" :name "apply-patch"
                                              :artifact "notes/notes.md"
                                              :artifact-path (niwa-test--discussion-store
                                                              workspace "notes" "notes.md" "n"))
-                                       (list :id "tool-3" :kind "tool" :name "ApplyPatch"
+                                       (list :id "tool-3" :kind "tool" :name "apply-patch"
                                              :artifact "gone/gone.html"
                                              :artifact-path (niwa-test--discussion-store
                                                              workspace "gone" "gone.html")
                                              :missing t)
-                                       (list :id "tool-4" :kind "tool" :name "ApplyPatch"
+                                       (list :id "tool-4" :kind "tool" :name "apply-patch"
                                              :artifact "schema/extra.html"
                                              :artifact-path (file-name-concat
                                                              (file-name-directory schema)

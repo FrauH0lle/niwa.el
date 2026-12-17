@@ -737,7 +737,7 @@ Return (EXIT-STATUS . OUTPUT)."
                                 (should (string-match (concat (regexp-quote turns) "[[:xdigit:]]+") listing))
                                 (setq link (match-string 0 listing)))
                               (niwa-migration-test--tool
-                               "ApplyPatch" :patch
+                               "apply-patch" :patch
                                (format "*** Begin Patch\n*** Add File: %s\n+See %s\n*** End Patch" handoff link)))
                           (should-not (equal sid (niwa-session-session-id peer)))
                           (niwa-migration-test--follow peer handoff link)
@@ -856,6 +856,26 @@ Each role supplies a name, tool specs, native provider paths and optional settle
               '(read (:tool ("niwa" "read")) (:group Probe) (:tool ("niwa" "read") :description "Probe")
                      (:discoverable (:tool ("niwa" "read"))) (:discoverable (:tool ("niwa" "later"))))
               (alist-get 'gptel-tools (plist-get config :request-locals)) '(("niwa" "read")))
+        (should (equal expected (plist-get saved :agent-registry)))))))
+
+(niwa-deftest niwa-migrate-session-patch-grants (:quiet t)
+  (niwa-migration-test--with-source "v0.10.0"
+    (setf (niwa-session-file-snapshots session)
+          '((1 ("/project/ApplyPatch.el" :backup-name "after" :pre-backup-name "before" :version 1))))
+    (let* ((expected (niwa-migration-test--write-roles
+                      source head old session
+                      '(("editor" ((:tool "ApplyPatch" :description "ApplyPatch") (:discoverable edit))
+                         (("niwa" "ApplyPatch")))
+                        ("foreign" ((:tool "ApplyPatch")) (("extra" "ApplyPatch"))))))
+           (editor (plist-get (cl-find "editor" expected :key (lambda (entry) (plist-get entry :role))
+                                       :test #'equal) :configuration)))
+      (setf (plist-get (plist-get editor :agent) :tools)
+            '((:tool ("niwa" "apply-patch") :description "ApplyPatch") (:discoverable edit))
+            (alist-get 'gptel-tools (plist-get editor :request-locals)) '(("niwa" "apply-patch")))
+      (should (niwa-migrate-session-copy source destination))
+      (let ((saved (niwa-session-persistence-load-sidecar
+                    (plist-get (niwa-session-publication-read destination head) :sidecar))))
+        (should (equal (niwa-session-file-snapshots session) (plist-get saved :file-snapshots)))
         (should (equal expected (plist-get saved :agent-registry)))))))
 
 (niwa-deftest niwa-migrate-session-execution-tools (:quiet t)

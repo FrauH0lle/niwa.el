@@ -10,7 +10,7 @@ Niwa exposes one closed resolver for `skill://`,
 serializes a canonical locator; it grants no authority. Preparation validates
 an opaque attempt and logical authority facts before permission. Authorized
 execution consumes that attempt without reparsing or exposing private backing
-paths. Existing Read, Glob, Grep and ApplyPatch retain operation-specific
+paths. Existing Read, Glob, Grep and apply-patch retain operation-specific
 capabilities. The [resource manual](../address-to-resource.md) owns address
 syntax, supported operations, selectors, completion and failure behavior.
 
@@ -65,7 +65,7 @@ source content subject to ordinary Read authority, not an unchecked copy of the
 stored anchor. Unopened sources use operation-owned buffers, shared per file
 within the operation, without visiting source or initializing conversations.
 Discovery advertises capability without loading note contents or observing the
-store. Note actions, not ApplyPatch, own mutation.
+store. Note actions, not apply-patch, own mutation.
 
 Workspace connection and Inbox resources share the stored lookup audience.
 Search rechecks the caller and visible projection before delayed delivery.
@@ -85,7 +85,7 @@ then one connected server's advertised resources. Glob matches names and
 Grep searches those catalog rows. Only an exact Read or an `@mcp` attachment
 requests a body, on the selected server's current connection.
 
-Standalone and sticky Plan permit ApplyPatch only when every source and
+Standalone and sticky Plan permit apply-patch only when every source and
 destination is a non-bare session-owned working file or draft plan. This permits durable plans and private notes while preserving
 the tree-wide workspace mutation boundary. Shared and memory writes cannot
 borrow that exception. Note conversations use this same session Plan boundary.
@@ -506,7 +506,7 @@ All revisions below refine ADR 0104's closed resolver decision.
   into the result, and a zero-file result rendered as one file. Successful
   empty discovery replaced those failures; result counts now travel separately
   from explanatory text in render data. Explicit missing selections still fail.
-- **Memory writes.** Explicit memory-root descendants gained ApplyPatch through
+- **Memory writes.** Explicit memory-root descendants gained apply-patch through
   the same native transaction and filesystem authority policy. They did not
   gain the session-only Plan exception. No separate measurement explaining the
   timing of this extension was recorded.

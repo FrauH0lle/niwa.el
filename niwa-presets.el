@@ -534,7 +534,7 @@ Paths are absolute or relative to the working directory. Each hunk's old \
 lines must match the file unambiguously; include enough unchanged context. \
 Move a file with `*** Update File: old-path` followed by `*** Move to: \
 new-path`. Manual: niwa://docs/tools/applypatch.md."
-  "Short ApplyPatch description for the lean presets.")
+  "Short apply-patch description for the lean presets.")
 
 (defconst niwa-preset--lean-eval
   "Evaluate one Emacs Lisp form. In `live` mode (default), \
@@ -565,7 +565,7 @@ niwa://docs/tools/execution.md."
     :context-components t
     :tools ((:tool ("niwa" "read")) (:tool ("niwa" "glob")) (:tool ("niwa" "grep"))
             (:discoverable read)
-            (:tool "ApplyPatch") (:discoverable edit) (:tool "bash")
+            (:tool ("niwa" "apply-patch")) (:discoverable edit) (:tool "bash")
             (:tool ("niwa" "eval"))
             (:tool "execution-io") (:tool "monitor") (:tool "notify")
             (:tool "schedule") (:tool "Delegate") (:tool "Inbox")
@@ -586,11 +586,11 @@ niwa://docs/tools/execution.md."
   ;; tools with short descriptions, and only workspace and environment
   ;; observations.  They change no default until measurements show a gain.
   (niwa-define-preset niwa-lean
-    :description "Lean: read, bash, ApplyPatch and eval with a short prompt"
+    :description "Lean: read, bash, apply-patch and eval with a short prompt"
     :context-components '(workspace-config environment)
     :tools `((:tool ("niwa" "read") :description ,niwa-preset--lean-read)
              (:tool "bash" :description ,niwa-preset--lean-bash)
-             (:tool "ApplyPatch" :description ,niwa-preset--lean-applypatch)
+             (:tool ("niwa" "apply-patch") :description ,niwa-preset--lean-applypatch)
              (:tool ("niwa" "eval") :description ,niwa-preset--lean-eval)
              ,@niwa-preset--lean-execution-tools)
     :agents nil

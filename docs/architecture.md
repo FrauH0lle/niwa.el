@@ -175,7 +175,7 @@ lines for the old run's lines before it and the last new lines for the old
 run's lines after it, covering the remaining middle. If fewer than one middle
 line remains, it covers the whole replacement instead. An instruction covering
 the entire old run covers the entire new run. This shared
-path serves diff application, ApplyPatch, and outdated-instruction restoration,
+path serves diff application, apply-patch, and outdated-instruction restoration,
 avoiding character-minimal insertion drift and excluding unchanged hunk context.
 Session rewind's transcript-only replacement remains separate: its display
 hooks are intentionally inhibited, and its transcript presentation is rebuilt.
@@ -246,9 +246,9 @@ the explicitly mentioned notes, with mention syntax in captured text made
 inert. It never forks or reads another chat's history. The conversation then
 runs through ordinary admission, tools, Plan mode, and
 settlement; the conversation link is its session id, not a copied transcript.
-Ordinary-path ApplyPatch proposals from that session become the note's
+Ordinary-path apply-patch proposals from that session become the note's
 prepared change instead of writes; resource-address patches keep ordinary
-ApplyPatch behavior. See
+apply-patch behavior. See
 [note conversations](sessions.md#note-conversations).
 
 Old saved sessions may still contain former directive turns. They resume as
@@ -410,7 +410,7 @@ pending retry is therefore not activated a second time on the section's
 temporary list. Otherwise that copy could fire there and leave the suspended
 original marked triggered, which Emacs skips forever.
 
-Replacing a remote file with `niwa--write-file-atomically` (ApplyPatch,
+Replacing a remote file with `niwa--write-file-atomically` (apply-patch,
 skill and plugin files, persisted state) is one pinned control program: the
 temporary file, mode and rename happen beside the destination on the target,
 where TRAMP's file operations needed about twenty round trips. A symlinked
@@ -623,7 +623,7 @@ Agent policy or request-owning skill policy. Skill preset entries use
 `$skill-name` workload symbols and are consumed before request realization.
 
 The [preset rosters](tools.md#discovery-and-stable-native-tools) include two
-lean choices. `niwa-lean` offers read, bash, ApplyPatch and eval with a short
+lean choices. `niwa-lean` offers read, bash, apply-patch and eval with a short
 role prompt (`prompts/system/lean.md`). `niwa-bash` offers bash and eval with
 a short autonomous-task prompt (`prompts/system/bash.md`). To use it for
 Delegate, include it in `niwa-launch-menu` and set
@@ -913,7 +913,7 @@ agent's snapshot.
 
 Filesystem-shaped tools consume one closed set of resource-address families.
 `read` supports every family. The [operation matrix](address-to-resource.md#supported-families)
-defines where `glob`, `grep` and `ApplyPatch` apply. Addresses serialize
+defines where `glob`, `grep` and `apply-patch` apply. Addresses serialize
 canonical resource locators and do not replace target-native paths or mentions.
 Read `niwa://` to discover `niwa://docs/`, a sessionless, read-only view of
 packaged Markdown. Search starts at that subtree and excludes Elisp source.
@@ -928,7 +928,7 @@ Journal resources belong to the explicit workspace target and expose only
 validated published records; private capture state is excluded.
 Freshness and persistence remain owned by each family, while completion and
 atomic mention bindings preserve locator identity without side effects.
-Standalone/sticky Plan mode keeps session-only `ApplyPatch` available across the
+Standalone/sticky Plan mode keeps session-only `apply-patch` available across the
 root and retained-agent tree. Any ordinary, shared, memory, or bare endpoint,
 including mixed and ordinary-only proposals, is rejected before local
 materialization. Other file-edit tools and `eval` remain unavailable; `note-write`

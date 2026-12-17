@@ -122,7 +122,7 @@
     (should (string-search "Validate the evidence" main))
     (should (string-match-p "Resource addresses" main))
     (should (string-match-p "read`, `glob`, `grep" main))
-    (should (string-match-p "permitted `ApplyPatch`" main))
+    (should (string-match-p "permitted `apply-patch`" main))
     (should (string-match-p "not an attachment, skill invocation, or delegation"
                            main))
     (should (string-match-p "user-composer syntax and[[:space:]]+do not execute"

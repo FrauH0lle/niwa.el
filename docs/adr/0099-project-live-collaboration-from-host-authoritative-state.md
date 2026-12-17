@@ -301,7 +301,7 @@ The following changes belong to ADR 0099 unless another ID is named.
   transport reconnect so a network blip does not strand subscriptions.
 - **Artifacts, 2026-09-01:** guests needed to inspect model-created HTML and
   Markdown. Relay-side file hosting was rejected because it added content trust,
-  storage, quotas, and independently leaking URLs. Selected-only ApplyPatch
+  storage, quotas, and independently leaking URLs. Selected-only apply-patch
   records establish what actually applied, while the host serves bounded bytes
   on demand. Artifacts then lived in the session; ADR 0124 moved them into a
   workspace store that sessions attach to.

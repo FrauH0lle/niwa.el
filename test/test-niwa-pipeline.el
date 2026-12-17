@@ -886,7 +886,7 @@ cover, so the permission step's warning about it is captured here."
                    :file-snapshots (make-hash-table :test #'equal)))
          (niwa--current-request request)
          (tool (niwa-tool--create
-                :name "ApplyPatch" :snapshot-p t
+                :name "apply-patch" :snapshot-p t
                 :get-paths (lambda (_args)
                              (list path-a path-b missing))))
          next-called)
@@ -1498,13 +1498,13 @@ cover, so the permission step's warning about it is captured here."
      (when (file-directory-p save-path) (delete-directory save-path t))))
   ,test
   (test)
-  :doc "Rejects malformed ApplyPatch resources before permission, handler, or post-use"
+  :doc "Rejects malformed apply-patch resources before permission, handler, or post-use"
   (let ((permission-called nil)
         (handler-called nil)
         (post-called nil)
         result
         (tool (niwa-tool--create
-               :name "ApplyPatch" :category "niwa"
+               :name "apply-patch" :category "niwa"
                :handler (lambda (_args)
                           (setq handler-called t)
                           '(:result "unexpected"))
@@ -1557,7 +1557,7 @@ cover, so the permission step's warning about it is captured here."
                  "\n"))
          (original-parse (symbol-function 'niwa-tool-patch-parse))
          (tool (niwa-tool--create
-                :name "ApplyPatch" :category "niwa"
+                :name "apply-patch" :category "niwa"
                 :handler (lambda (_args) '(:result "prepared"))
                 :args '((patch string :required "Patch"))
                 :read-only-p nil
@@ -1591,7 +1591,7 @@ cover, so the permission step's warning about it is captured here."
         (should (eq parsed-proposal
                     (plist-get prepared-context :patch-proposal)))))
 
-  :doc "The actual ApplyPatch handler consumes the pipeline proposal once"
+  :doc "The actual apply-patch handler consumes the pipeline proposal once"
   (let* ((parse-count 0)
          (prepare-count 0)
          (prepared nil)
@@ -1607,7 +1607,7 @@ cover, so the permission step's warning about it is captured here."
                    "+created"
                    "*** End Patch")
                  "\n"))
-         (tool (niwa-tool-ensure "ApplyPatch"))
+         (tool (niwa-tool-ensure "apply-patch"))
          (original-parse (symbol-function 'niwa-tool-patch-parse))
          (original-prepare
           (symbol-function 'niwa-tool-patch-prepare-resources))
@@ -1647,7 +1647,7 @@ cover, so the permission step's warning about it is captured here."
                      (buffer-string))))))
 
   :doc "A malformed mixed proposal leaves both ordinary and local targets unchanged"
-  (let ((tool (niwa-tool-ensure "ApplyPatch")) result)
+  (let ((tool (niwa-tool-ensure "apply-patch")) result)
     (cl-letf (((symbol-function 'niwa-hooks-run-event)
                (lambda (_event _payload callback &rest _)
                  (funcall callback nil))))
@@ -1675,7 +1675,7 @@ cover, so the permission step's warning about it is captured here."
                    (buffer-string)))))
 
   :doc "Plan permits add update delete and move within session-owned working files"
-  (let* ((tool (niwa-tool-ensure "ApplyPatch"))
+  (let* ((tool (niwa-tool-ensure "apply-patch"))
          (local-root (file-name-concat save-path "local"))
          (update-path (file-name-concat local-root "notes" "update.txt"))
          (delete-path (file-name-concat local-root "notes" "delete.txt"))
@@ -1744,7 +1744,7 @@ cover, so the permission step's warning about it is captured here."
           (let ((niwa--current-request (and (eq mode 'inherited) (niwa-request--create :plan-read-only t)))
                 result)
             (niwa-pipeline-run-tool
-             (niwa-tool-ensure "ApplyPatch") (lambda (value) (setq result value))
+             (niwa-tool-ensure "apply-patch") (lambda (value) (setq result value))
              (list :patch (format "*** Begin Patch\n*** Add File: sessions://current/work/notes/new.txt\n+partial\n*** Update File: sessions://current/plans/current.md\n*** Move to: %s\n*** End Patch" target)))
             (should (string-search reason result))
             (should (equal "intact\n" (with-temp-buffer (insert-file-contents source) (buffer-string))))
@@ -1753,7 +1753,7 @@ cover, so the permission step's warning about it is captured here."
             (should-not (file-exists-p (file-name-concat root ".niwa/journal"))))))))
 
   :doc "Plan denies ordinary mixed malformed and non-local proposals before materialization"
-  (let* ((tool (niwa-tool-ensure "ApplyPatch"))
+  (let* ((tool (niwa-tool-ensure "apply-patch"))
          (patches
           (list
            (string-join

@@ -15,7 +15,7 @@ browser's conversation-only Rewind skips working file reads. Redo republishes
 conversation history, not checkout files: publication does not prove what the
 user chose to transfer or save.
 
-Use the checked local ApplyPatch operation's before and after bytes and mode,
+Use the checked local apply-patch operation's before and after bytes and mode,
 not a file observed at the end of a turn. Within a turn, known operations must
 form a contiguous chain. User-revised patches, breaks in that chain, and
 legacy turn snapshots have no single attributable result. Their paths are

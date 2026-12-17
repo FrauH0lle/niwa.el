@@ -74,7 +74,7 @@ draft after reopen; an invalid binding stops execution rather than redirecting
 it to the checkout. The checkout remains the identity of the Note and the
 destination for reviewed changes. The draft is not a shell or live Lisp sandbox.
 
-A supported ApplyPatch update edits the private file and publishes a waiting
+A supported apply-patch update edits the private file and publishes a waiting
 record from its checkpoint and edited bytes, without changing the checkout or
 holding the turn open. Publication failure leaves the draft edit intact.
 Batch siblings can share the waiting record. Apply

@@ -2,7 +2,7 @@
 
 Resource addresses are the model-facing way to name Niwa-owned content
 through the existing filesystem-shaped tools. They are consumed by `read`,
-`glob`, `grep`, and `ApplyPatch` only where the operation matrix below allows
+`glob`, `grep`, and `apply-patch` only where the operation matrix below allows
 it; they do not add another model tool or replace ordinary target-native paths.
 
 ## Vocabulary
@@ -25,7 +25,7 @@ catalog directory; search individual catalogs, not the directory itself.
 glob on a collection matches entries, not the contents of individual links.
 Support depends on kind, lifecycle, audience and [inspection grants](tools.md#inspection-grants).
 
-| Address family | Canonical forms | read | glob | grep | ApplyPatch |
+| Address family | Canonical forms | read | glob | grep | apply-patch |
 | --- | --- |:---:|:---:|:---:|:---:|
 | Current workspace | `workspace://` | yes | no | no | no |
 | Workspace working files | `workspace://work/`, `workspace://work/PATH` | yes | yes | yes | permitted files |
@@ -327,20 +327,20 @@ follows the ordinary tool-failure path.
 The authored address is retained in errors, render headings, listings, search
 results, truncation guidance, and persisted tool arguments. Backing paths,
 helper roots, virtual loaders, and mutation mappings remain behind the opaque
-attempt. One mixed ordinary/local `ApplyPatch` remains one atomic transaction.
+attempt. One mixed ordinary/local `apply-patch` remains one atomic transaction.
 An address never broadens roots or authorizes another tool.
 
 ## Family contracts
 
 ### Working files and plans
 
-Use read, glob, grep and ApplyPatch separately on each collection. Read of
+Use read, glob, grep and apply-patch separately on each collection. Read of
 `workspace://work/` discovers shared files; `sessions://current/work/` lists
 private files, excluding plans. `sessions://current/plans/` shows draft,
 acceptance and execution status. Visible coordination peers may inspect plans,
 not edit them or read private work. Editing a draft does not propose, accept
 or launch it. Use `draft.md` for edits. Hash-bound managed snapshots and
-accepted archives are immutable through ApplyPatch.
+accepted archives are immutable through apply-patch.
 
 An unused collection is empty; discovery creates no storage. A missing owner
 is an error. Collection links carry a trailing slash.
@@ -387,7 +387,7 @@ discover and read them with read, glob, and grep; an agent handing off work
 provides the note's address to the receiving agent.
 
 Shared Markdown notes (`.md`, case-insensitive) are ordinary authored files.
-ApplyPatch neither adds nor validates note headers. One setting,
+apply-patch neither adds nor validates note headers. One setting,
 `niwa-working-note-max-age-days` (default 14, nil disables disposal), controls
 modification-age readiness for every note and attachment.
 See the [note-authoring contract](memory-notes.md#shared-working-note-lifecycle).
@@ -402,7 +402,7 @@ Age-ready empty folders can be pruned,
 but the shared root remains. These safety outcomes appear in capture/application
 observations, not as current guarantees from an age-readiness listing.
 See [Shared working-note lifecycle](memory-notes.md#shared-working-note-lifecycle).
-`$clean-work [focus]` is an explicit cleanup through ApplyPatch; `$learn`
+`$clean-work [focus]` is an explicit cleanup through apply-patch; `$learn`
 handles requested promotion.
 
 The physical session directory remains named `local/` to describe its ownership.
@@ -622,7 +622,7 @@ reads. Eligible roots are configured relative to the workspace and must stay
 inside it, including their indexes. The restriction persists when a task
 resumes, delegates, or forks; Save As and Rewind also preserve it. An Inbox
 follow-up does not change the origin of an owner-started task.
-Journal discovery, exact journal access, ApplyPatch to `memory://`, memory
+Journal discovery, exact journal access, apply-patch to `memory://`, memory
 review, and saves through the memory cockpit are refused from an
 Inbox-triggered task. Separate workspace consolidation can
 still extract reusable findings.
@@ -632,7 +632,7 @@ live eval can still read files available to their execution environment. Use
 deployment isolation to keep personal or global data out of reach. Read-only
 project memory can still inform a task's external replies.
 
-Memory reads are fresh against the configured roots. ApplyPatch accepts only
+Memory reads are fresh against the configured roots. apply-patch accepts only
 explicit `memory://ROOT-KEY/RELATIVE-PATH` file descendants; neither the union nor
 a root-only address is writable. Add, Update, Move and Delete use the same
 transaction and conflict checks as ordinary patches. Native write checks inspect
@@ -650,7 +650,7 @@ The workspace owns `.niwa/journal/` on its execution target. Root read lists
 validated published records within the ordinary recall age limit, newest first; an exact filename reads the full
 public Markdown with ordinary read pagination. Timestamp colons use canonical
 `%3A` encoding in addresses. Private `.niwa/state/journal/`, nested names, traversal, malformed
-records, and symlink escapes are excluded. ApplyPatch is unsupported.
+records, and symlink escapes are excluded. apply-patch is unsupported.
 Completed consolidation reviews are public records alongside digests; their
 metadata names examined digest IDs, focus, reference checks, and proposal IDs.
 Private proposal bodies and captured memory before-state are not public entries.
@@ -714,7 +714,7 @@ conflict with a changed store, synchronize before retrying.
 Discovery advertises only the family and its capabilities, never note contents.
 Completion offers its prefix without loading notes or observing their store;
 read and glob discover individual UUID addresses. Reading never sends a note,
-starts a conversation or imports conversation history. ApplyPatch is unsupported
+starts a conversation or imports conversation history. apply-patch is unsupported
 for all sessions; note mutation belongs to dedicated note actions.
 
 ### `artifact://`
@@ -871,7 +871,7 @@ apply below `docs/`.
 
 The documentation catalog exposes no package source files, generated source index, compression
 layer, registry, or aliases beyond the relative documentation paths. It cannot
-be used with ApplyPatch.
+be used with apply-patch.
 
 Read `niwa://models/` for registered backends, then a backend for its models.
 Completion and glob list the same immediate entries. glob matches the decoded
@@ -969,9 +969,9 @@ their client pathname is not reinterpreted as a target-native workspace path.
 MCP authority remains with the configured connection. No address changes the
 session's target or turns a local path into cross-target authority.
 
-Standalone/sticky Plan mode keeps session-only `ApplyPatch` available, including
+Standalone/sticky Plan mode keeps session-only `apply-patch` available, including
 calls from retained agents, so plans and other durable local artifacts can be
-updated through the ordinary `ApplyPatch` path. Before materialization, the
+updated through the ordinary `apply-patch` path. Before materialization, the
 pipeline denies any proposal with an ordinary, shared, memory, or bare endpoint:
 mixed local/ordinary and ordinary-only proposals are denied tree-wide, and no
 local directory or ordinary target is touched by those proposals. Private Plan

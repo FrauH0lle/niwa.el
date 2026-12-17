@@ -1045,7 +1045,7 @@ Expanding a group rebuilds its rows from the folded run alone:
 containing property run, so the segment beginning where the run ended is
 dropped instead of being summarized as one more reasoning occurrence.
 
-Ordinary ApplyPatch runs without an approval card and its diff starts folded.
+Ordinary apply-patch runs without an approval card and its diff starts folded.
 Historical rows marked as reviewed still open on a short preview; folding and
 re-expanding them shows the complete diff. [Note Apply](sessions.md#note-conversations)
 remains a separate review of prepared changes.
@@ -1187,7 +1187,7 @@ in the paired transcript window. Repeated presses cycle through pending
 cards. Settlement returns to the invoking composer's draft offset if the
 user is still in the transcript window visiting that card.
 Use `:body-properties-owned` only when the producer supplies complete per-span
-`read-only` and stickiness properties, as ApplyPatch does for inline feedback.
+`read-only` and stickiness properties, as apply-patch does for inline feedback.
 A descriptor whose UI holds live editable state supplies `:body` as a
 function returning fresh text and recreates its buffer markers in
 `:after-render`; a registration-time snapshot would be redrawn verbatim by
@@ -1924,9 +1924,9 @@ room, unless a turn is still running there, which refuses the deletion. One
 that cannot be deleted yet, because another client holds it or journal
 capture is pending, stays as an ordinary session and expires like one.
 
-The model uses ApplyPatch to write file-based artifacts. For whiteboards
+The model uses apply-patch to write file-based artifacts. For whiteboards
 and documents in the same store, it uses artifact-create and artifact-edit.
-After a settled ApplyPatch, `niwa-tool-patch-apply` reports its writes to
+After a settled apply-patch, `niwa-tool-patch-apply` reports its writes to
 the store:
 
 - a write into a new id directory creates the artifact; the host writes its
@@ -1937,7 +1937,7 @@ the store:
   one at once;
 - any write attaches the writing session.
 
-ApplyPatch matches hunks against current content, so a write planned on an
+apply-patch matches hunks against current content, so a write planned on an
 older copy fails and the model rereads; that is the store's concurrency
 check, without a lease. bash can write an artifact's files too, but records no
 version until a supported save does. Only the primary file, the

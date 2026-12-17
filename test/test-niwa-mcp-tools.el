@@ -192,7 +192,7 @@
             (setf (niwa-agent-invocation-plan-read-only invocation) t)
             (setq delivered nil)
             (niwa-mcp-tools-call
-             invocation child (niwa-tool-ensure "ApplyPatch")
+             invocation child (niwa-tool-ensure "apply-patch")
              (list :patch
                    (format "*** Begin Patch\n*** Update File: %s\n@@\n-child-owned evidence\n+unauthorized\n*** End Patch"
                            path))

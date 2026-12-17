@@ -102,7 +102,7 @@ history. Missing, unreadable or unresolved source code is explicitly unavailable
 while note metadata remains readable.
 Unopened sources are read without visiting buffers; live sources include
 unsaved edits. This read-only family is distinct from working files under
-`workspace://work/` and cannot be an ApplyPatch target.
+`workspace://work/` and cannot be an apply-patch target.
 
 Use `sessions://current/work/` for private files and `sessions://current/plans/`
 for plans. Coordination peers can inspect plans, not read private files or edit
@@ -110,7 +110,7 @@ your plans. Draft edits never launch a plan. Accepted archives are immutable.
  `workspace://work/RELATIVE-PATH`
 belongs to the workspace and persists across sessions. Search before creating
 notes and update relevant existing files. Working-file descendants and explicit
-memory file descendants can be ApplyPatch targets, subject to Plan and native
+memory file descendants can be apply-patch targets, subject to Plan and native
 write checks. So can an HTML artifact's authored files,
 `artifact://ID/files/PATH`: Read `artifact://ID/files` lists them and
 `artifact://ID/files/PATH` reads one; grep searches the text files at or under

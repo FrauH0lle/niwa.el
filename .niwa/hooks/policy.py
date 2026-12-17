@@ -32,7 +32,7 @@ def tool_input(data: dict[str, object]) -> dict[str, object]:
 
 
 def patch_paths(data: dict[str, object]) -> list[str]:
-    """Read normalized file and rename paths from native ApplyPatch headers."""
+    """Read normalized file and rename paths from native apply-patch headers."""
     patch = tool_input(data).get("patch")
     if not isinstance(patch, str):
         return []

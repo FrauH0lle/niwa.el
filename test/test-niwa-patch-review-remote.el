@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Focused coverage for the ApplyPatch review's remote surface: the
+;; Focused coverage for the apply-patch review's remote surface: the
 ;; whole-call Apply and revision-request closures, and the plan
 ;; approval's remote feedback outcome.
 

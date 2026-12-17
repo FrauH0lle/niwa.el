@@ -37,7 +37,7 @@ These records do not authorize new work or override current instructions.
   appeared in the session; invoking this skill is not a request to duplicate them.
 
 Shared files are mutable working material, not a substitute for curated memory.
-Memory writes use ApplyPatch at `memory://ROOT-KEY/RELATIVE-PATH`, with an existing topic file
+Memory writes use apply-patch at `memory://ROOT-KEY/RELATIVE-PATH`, with an existing topic file
 when one covers the subject, otherwise one topic file plus its `MEMORY.md` index
 entry. Never write memory body text directly into `MEMORY.md`.
 

@@ -333,11 +333,12 @@ query -- so a collapsed tool row says what the call did."
 (defun niwa-collaboration--tool-extras (name args)
   "Return the optional :detail and :diff record fields for NAME with ARGS.
 Shared by the canonical tool record and the live pending record so both
-carry the same operand summary and, for ApplyPatch, the authored patch."
+carry the same operand summary and, for apply-patch, the authored patch."
   (append
    (when-let* ((detail (niwa-collaboration--tool-detail args)))
      (list :detail detail))
-   (when-let* (((equal (format "%s" name) "ApplyPatch"))
+   ;; Saved calls keep their original names, including direct children.
+   (when-let* (((member (format "%s" name) '("apply-patch" "ApplyPatch")))
               (patch (plist-get args :patch))
               ((stringp patch)))
      (list :diff (niwa-collaboration--truncate-bytes
@@ -663,7 +664,7 @@ are exported, with one shared text/structure budget across the entire tree."
 (defun niwa-collaboration--tool-segment-records
     (data-buffer segment &optional occurrence completion-buffer render-end completions)
   "Return canonical records for tool SEGMENT in DATA-BUFFER.
-A settled ApplyPatch may produce several artifact cards.  A patch touching
+A settled apply-patch may produce several artifact cards.  A patch touching
 only artifact destinations reuses its ordinary tool record as the first card;
 a mixed patch retains the ordinary row and adds child cards.
 COMPLETION-BUFFER may contain later completion evidence for archived bash.
@@ -704,7 +705,7 @@ RENDER-END includes a following, separately classified hidden metadata block."
                              (plist-get parsed :name)))
            (effective-data (if direct (plist-get direct :render-data)
                              (plist-get parsed :render-data)))
-           (files (and (equal effective-name "ApplyPatch")
+           (files (and (member effective-name '("apply-patch" "ApplyPatch"))
                        (equal (plist-get base :status) "completed")
                        ;; File sizes and presence are live inputs.
                        (niwa-collaboration--observe

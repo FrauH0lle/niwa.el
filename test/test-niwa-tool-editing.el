@@ -266,7 +266,7 @@
         (should (string-search "page" (text (run "read" (list :file_path link :offset 2 :limit 1 :char_offset 6)))))
         (dolist (n '("0" "01" "3" "1/files"))
           (run "read" (list :file_path (concat root n)) 'error))
-        (run "ApplyPatch" (list :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" link)) 'error)
+        (run "apply-patch" (list :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" link)) 'error)
         (should (string-search "saved-page" (text (run "read" (list :file_path link)))))
         (should (equal "today" (with-temp-buffer (insert-file-contents file) (buffer-string))))
         (let ((index (file-name-concat (niwa-artifact-store-bookkeeping-directory workspace "site")
@@ -341,7 +341,7 @@
       (should (string-search "Private β" (text (run "read" (list :file_path version)))))
       (should (equal '(cancelled cancelled cancelled) (mapcar (lambda (r) (plist-get r :reason)) responses)))
       (run "glob" (list :path history :pattern "*") 'error)
-      (run "ApplyPatch" (list :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" history)) 'error)
+      (run "apply-patch" (list :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" history)) 'error)
       (let* ((other (file-name-concat directory "unrelated"))
              (niwa--session (niwa-session--create :session-id "other" :working-directory other
                                                   :workspace (niwa-workspace--create :root other))))
@@ -448,7 +448,7 @@
           (should (plist-get (run "read" (list :file_path png)) :media))))
       (dolist (path (list root name item (concat root "sheet.png") (concat name "/sheet.png")
                           (concat (plist-get board :address) "/view.png")))
-        (run "ApplyPatch" (list :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" path)) 'error)
+        (run "apply-patch" (list :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" path)) 'error)
         (let* ((other (file-name-concat directory "unrelated"))
                (niwa--session (niwa-session--create :session-id "other" :working-directory other
                                                    :workspace (niwa-workspace--create :root other))))
@@ -579,7 +579,7 @@
           (should (equal label (string-trim (text (run "glob" (list :path elements :pattern "*-label"))))))
           (should (string-search label (text (run "grep" (list :path elements :pattern "Billing API")))))
           (run "glob" (list :path first :pattern "*") 'error)
-          (run "ApplyPatch" (list :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" first)) 'error))
+          (run "apply-patch" (list :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" first)) 'error))
         (should (string-search "Billing API" (text (run "grep" (list :pattern "Billing" :path address
                                                                       :output_mode "content")))))
         (should (string-search address (text (run "grep" (list :pattern "Billing" :path "artifact://")))))
@@ -815,7 +815,7 @@ fetched independently of read.  `call' runs a tool and returns its outcome."
           (verify root "LATER-DISCUSSION-NEEDLE")
           (verify thread "LATER-DISCUSSION-NEEDLE")
           (run "read" (list :file_path (concat root "missing")) 'error)
-          (run "ApplyPatch" (list :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" thread)) 'error)
+          (run "apply-patch" (list :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" thread)) 'error)
           (should (equal listing (text (run "read" (list :file_path root))))))
         (run "artifact-edit" (list :artifact address :action "rename" :title "SHORT-HISTORY-NEEDLE"))
         (run "artifact-edit" (list :artifact address :action "patch"
@@ -968,7 +968,7 @@ fetched independently of read.  `call' runs a tool and returns its outcome."
       (should (string-search source (text (run "read" (list :file_path images)))))
       (dolist (path (list images source))
         (run "grep" (list :pattern "." :path path) 'error)
-        (run "ApplyPatch" (list :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" path)) 'error))
+        (run "apply-patch" (list :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" path)) 'error))
       (should (equal file-id (niwa-tool-editing-test--file-id copied)))
       (should-not (equal file-id (niwa-tool-editing-test--file-id snapshot)))
       ;; Bytes retained for undo are no longer embedded in the current board.

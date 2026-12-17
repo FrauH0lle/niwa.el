@@ -9,7 +9,7 @@
 ;; the workspace under its origin id or a chosen name (its alias).  From then on
 ;; it is served by the remote adapter behind `niwa-artifact-backend': it
 ;; is listed in Project artifacts, attaches to sessions, and agents read and
-;; edit it with unchanged `artifact://' addresses, artifact-edit and ApplyPatch.
+;; edit it with unchanged `artifact://' addresses, artifact-edit and apply-patch.
 ;; Every read and edit goes live to the origin, which executes it; nothing
 ;; about the artifact is written into the local store and nothing is cached.
 ;;
@@ -34,7 +34,7 @@
 ;;
 ;; The origin vocabulary each local editing action maps to is
 ;; `niwa-remote-artifact--translate'.  An HTML artifact's files have
-;; their own actions there, which ApplyPatch uses for the addresses
+;; their own actions there, which apply-patch uses for the addresses
 ;; artifact://ALIAS/files/PATH: read a file with its hash, list the files,
 ;; and write or delete one only if its hash still matches.
 

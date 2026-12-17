@@ -1,6 +1,6 @@
 Execute bash commands for builds, tests, version control, and system operations.
 
-Prefer read, grep, glob, and ApplyPatch for ordinary text operations and review.
+Prefer read, grep, glob, and apply-patch for ordinary text operations and review.
 Communicate directly in responses, not through shell output.
 
 - Commands start in the session working directory. Quote shell arguments

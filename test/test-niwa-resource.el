@@ -409,7 +409,7 @@
                                  (cadr (should-error (niwa-resource-prepare 'read "artifact://board/nope" context)))))
           (should (string-search "glob does not support artifact://"
                                  (cadr (should-error (niwa-resource-prepare 'glob "artifact://board" context)))))
-          (should (string-search "ApplyPatch does not support artifact://"
+          (should (string-search "apply-patch does not support artifact://"
                                  (cadr (should-error (niwa-resource-prepare 'apply-patch "artifact://board" context))))))
       (delete-directory save-path t))))
 
@@ -432,7 +432,7 @@
 (niwa-deftest niwa-resource-apply-patch-preparation ()
   ,test
   (test)
-  :doc "prepares a new local ApplyPatch target without materializing its root"
+  :doc "prepares a new local apply-patch target without materializing its root"
   (let* ((save-path (make-temp-file "niwa-resource-patch-" t))
          (session (niwa-session--create :session-id "owner" :save-path save-path))
          (address "sessions://owner/work/notes/new.txt")
@@ -691,7 +691,7 @@
               (call nil "read" :file_path "niwa://docs/index.md/")
               (call nil "glob" :pattern "*" :path "niwa://")
               (call nil "grep" :pattern "needle" :path "niwa://docs/*.md")
-              (call nil "ApplyPatch" :patch (concat "*** Begin Patch\n"
+              (call nil "apply-patch" :patch (concat "*** Begin Patch\n"
                                                   "*** Delete File: niwa://docs/index.md\n"
                                                   "*** End Patch"))
               (should (file-exists-p "docs/index.md")))

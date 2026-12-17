@@ -1114,7 +1114,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
    :after-each (niwa-tool-clear-registry))
   ,test
   (test)
-  :doc "keeps ApplyPatch while removing other native edit schemas from a root Plan request"
+  :doc "keeps apply-patch while removing other native edit schemas from a root Plan request"
   (let* ((session (niwa-tools-test--make-session))
          (buf+fsm (niwa-tools-test--make-fsm-with-ctx session))
          (buf (car buf+fsm))
@@ -1122,13 +1122,13 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
          (tools (mapcar (lambda (name)
                           (niwa-tool-gptel-tool
                            (niwa-tool-get name "niwa")))
-                        '("read" "ApplyPatch" "eval" "bash"))))
+                        '("read" "apply-patch" "eval" "bash"))))
     (unwind-protect
         (progn
           (setf (niwa-session-plan-mode session) t)
           (plist-put (gptel-fsm-info fsm) :tools tools)
           (niwa-tools--handle-plan-tool-filter fsm)
-          (should (equal '("read" "ApplyPatch" "bash")
+          (should (equal '("read" "apply-patch" "bash")
                          (mapcar #'gptel-tool-name
                                  (plist-get (gptel-fsm-info fsm) :tools))))
           (let* ((payload (append
@@ -1188,7 +1188,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
   :doc "parent Plan hides Eval and promotes notes only with the retained role's grant"
   (dolist (grant '(nil (:inspect tools)))
     (let* ((session (niwa-tools-test--make-session))
-           (specs (append '((:tool "read") (:tool "ApplyPatch") (:tool "eval")
+           (specs (append '((:tool "read") (:tool "apply-patch") (:tool "eval")
                             (:tool "bash") (:discoverable notes))
                           (when grant (list grant))))
            (agent (niwa-agent--create :name "worker" :frozen-p t :tools specs))
@@ -1196,7 +1196,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
            (buf+fsm (niwa-tools-test--make-fsm-with-ctx invocation))
            (fsm (cdr buf+fsm))
            (info (gptel-fsm-info fsm))
-           (expected (append '("read" "ApplyPatch" "bash") (when grant '("note-write")))))
+           (expected (append '("read" "apply-patch" "bash") (when grant '("note-write")))))
       (unwind-protect
           (progn
             (setf (niwa-session-plan-mode session) t
@@ -1208,7 +1208,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
                                             (plist-get (plist-get info :data) :tools)))))
         (kill-buffer (car buf+fsm)))))
 
-  :doc "keeps ApplyPatch for a standalone plan-read-only request"
+  :doc "keeps apply-patch for a standalone plan-read-only request"
   (let* ((session (niwa-tools-test--make-session))
          (buf+fsm (niwa-tools-test--make-fsm-with-ctx session))
          (buf (car buf+fsm))
@@ -1216,7 +1216,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
          (tools (mapcar (lambda (name)
                           (niwa-tool-gptel-tool
                            (niwa-tool-get name "niwa")))
-                        '("read" "ApplyPatch" "eval" "bash"))))
+                        '("read" "apply-patch" "eval" "bash"))))
     (unwind-protect
         (progn
           (with-current-buffer buf
@@ -1224,7 +1224,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
                         (niwa-request--create :plan-read-only t)))
           (plist-put (gptel-fsm-info fsm) :tools tools)
           (niwa-tools--handle-plan-tool-filter fsm)
-          (should (equal '("read" "ApplyPatch" "bash")
+          (should (equal '("read" "apply-patch" "bash")
                          (mapcar #'gptel-tool-name
                                  (plist-get (gptel-fsm-info fsm) :tools)))))
       (kill-buffer buf))))
@@ -1260,7 +1260,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
           (setq visible (niwa-tools-visibility (cdr owner)))
           (should (funcall visible "read"))
           (should (funcall visible "monitor"))
-          (should (funcall visible "ApplyPatch"))
+          (should (funcall visible "apply-patch"))
           (should-not (funcall visible "eval"))
           (should-not (funcall visible "goal-create"))
           (should-not (funcall visible "goal-update")))
@@ -1340,15 +1340,15 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
   (let* ((session (niwa-tools-test--make-session))
          (owner (niwa-tools-test--native-owner session))
          (gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-get name "niwa")))
-                              '("read" "ApplyPatch" "eval" "goal-create" "goal-update"))))
+                              '("read" "apply-patch" "eval" "goal-create" "goal-update"))))
     (unwind-protect
         (progn
           ;; goal-create can enable goal-update before the native turn ends.
-          (should (equal '("read" "ApplyPatch" "eval" "goal-create" "goal-update")
+          (should (equal '("read" "apply-patch" "eval" "goal-create" "goal-update")
                          (mapcar #'niwa-tool-name (niwa-tools-native-roster (cdr owner)))))
           (should (niwa-tool-p (car (niwa-tools-native-roster (cdr owner)))))
           (setf (niwa-session-plan-mode session) t)
-          (should (equal '("read" "ApplyPatch")
+          (should (equal '("read" "apply-patch")
                          (mapcar #'niwa-tool-name (niwa-tools-native-roster (cdr owner)))))
           (let ((gptel-tools (list (niwa-tools-test--make-fake-gptel-tool "Unregistered"))))
             (should-error (niwa-tools-native-roster (cdr owner))))

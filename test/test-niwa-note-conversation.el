@@ -185,7 +185,7 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
              (effect (file-name-concat fixture "outside"))
              (command (format "make --no-print-directory && printf effect > %s"
                               (shell-quote-argument effect)))
-             (tools `((:name "ApplyPatch" :args (:patch ,patch) :id "patch")
+             (tools `((:name "apply-patch" :args (:patch ,patch) :id "patch")
                       (:name "bash" :args (:command ,command :description "Build note fixture") :id "build")))
              (acp--shutdown-grace-period 0)
              (niwa-claude-code-directory (file-name-concat fixture "claude"))
@@ -204,7 +204,7 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
                    (niwa-engine-test--claude-launch
                     (lambda (&rest _)
                       `(:meta ((responseText . "Built the draft")
-                               (toolBatches . [[((name . "ApplyPatch") (id . "patch")
+                               (toolBatches . [[((name . "apply-patch") (id . "patch")
                                                  (args . ((patch . ,patch))))]
                                                [((name . "bash") (id . "build")
                                                  (args . ((command . ,command)

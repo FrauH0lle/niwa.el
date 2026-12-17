@@ -44,7 +44,7 @@ Markdown files (`.md`, case-insensitive) below `workspace://work/` are notes. Ot
 files, including JSON reports, scripts and plain-text files, are attachments.
 Both expire as described below; only readable UTF-8 Markdown enters model review.
 
-There is **no note header**. ApplyPatch treats shared files as ordinary authored
+There is **no note header**. apply-patch treats shared files as ordinary authored
 content: it neither inserts nor validates frontmatter on creates, updates or
 moves. There is no managed/unmanaged distinction, kind/status classification,
 attribution field or creation timestamp in the lifecycle. Old header-shaped text

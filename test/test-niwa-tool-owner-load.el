@@ -173,7 +173,7 @@
                (let* ((directory (make-temp-file "niwa-cold-patch-paths-" t))
                       (default-directory (file-name-as-directory directory))
                       (tool (niwa-tool--create
-                             :name "ApplyPatch"
+                             :name "apply-patch"
                              :get-paths #'niwa-tool-patch--get-paths)))
                  (unwind-protect
                      (unless

@@ -228,7 +228,7 @@
               (should (string-search address (call t "grep" :path "niwa://models/" :pattern "Delegate restricted")))
               (should (string-search address (call t "glob" :path "niwa://models/co-test/" :pattern "*")))
               (call nil "read" :file_path "niwa://models/co-test/absent")
-              (call nil "ApplyPatch" :patch (concat "*** Begin Patch\n*** Delete File: " address "\n*** End Patch"))
+              (call nil "apply-patch" :patch (concat "*** Begin Patch\n*** Delete File: " address "\n*** End Patch"))
               (should-not effects)
               (should-not payloads))))))))
 

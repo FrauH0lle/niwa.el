@@ -31,7 +31,7 @@ Constraints:
 - Do not use the network.
 - Do not install or update dependencies.
 - Use exactly two retained agents beneath root, as described.
-- Use ApplyPatch exactly five times for the fixture. Do not manipulate the
+- Use apply-patch exactly five times for the fixture. Do not manipulate the
   fixture through Bash.
 - Run exactly the two specified root Bash calls and no other root tests or
   builds.
@@ -67,7 +67,7 @@ Constraints:
    are no findings.
 
 3. Immediately call ListAgents. Do not wait for either agent and do not poll
-   them yet. Continue with the fixture ApplyPatch workload while
+   them yet. Continue with the fixture apply-patch workload while
    `spec_review` is waiting for Bash approval.
 
 4. Immediately send this message to `/root/spec_review`:
@@ -76,10 +76,10 @@ Constraints:
    regression covers adjacent Agent, ListAgents, and SendMessage disclosures."
 
 5. Continue with the fixture workload. Do not call ListAgents or wait-for-mail
-   again until after all five ApplyPatch operations, both Bash test calls, and the
+   again until after all five apply-patch operations, both Bash test calls, and the
    XrefReferences call have completed.
 
-6. Create `.scratch/niwa-performance-measurement.md` with ApplyPatch, replacing
+6. Create `.scratch/niwa-performance-measurement.md` with apply-patch, replacing
    any existing contents with exactly:
 
    # Niwa performance measurement
@@ -104,14 +104,14 @@ Constraints:
 
    Initial state remains stable.
 
-7. Perform ApplyPatch operation 2: replace the thirteen baseline-item lines with
+7. Perform apply-patch operation 2: replace the thirteen baseline-item lines with
    exactly these three lines:
 
    - retained item alpha
    - retained item beta
    - retained item gamma
 
-8. Perform ApplyPatch operation 3: append exactly this block:
+8. Perform apply-patch operation 3: append exactly this block:
 
    ## Added observations
 
@@ -140,7 +140,7 @@ Constraints:
    - observation 23
    - observation 24
 
-9. Perform ApplyPatch operation 4: replace:
+9. Perform apply-patch operation 4: replace:
 
    Initial state remains stable.
 
@@ -149,7 +149,7 @@ Constraints:
    The retained-agent metadata changed while adjacent collaboration results
    remained independently expandable.
 
-10. Perform ApplyPatch operation 5: replace:
+10. Perform apply-patch operation 5: replace:
 
     - observation 24
 

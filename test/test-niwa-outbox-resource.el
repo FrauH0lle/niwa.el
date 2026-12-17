@@ -92,7 +92,7 @@
           (should (equal link (string-trim (niwa-outbox-resource-test--call t "grep" :pattern "tail" :path path)))))
         (niwa-outbox-resource-test--call nil "glob" :pattern "*" :path link)
         (niwa-outbox-resource-test--call nil "grep" :pattern "tail" :path root :type "elisp")
-        (niwa-outbox-resource-test--call nil "ApplyPatch" :patch
+        (niwa-outbox-resource-test--call nil "apply-patch" :patch
                                          (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" link))
         (dolist (bad '("a/b" "a/" "*" "%2E%2E" "%xy" "a?q" "a#b"))
           (niwa-outbox-resource-test--call nil "read" :file_path (concat root bad)))

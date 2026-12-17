@@ -555,14 +555,14 @@ test(
       assert.equal(await reloadButton.isHidden(), true);
       const address = 'artifact://landing/files/index.html';
       assert.match((await origin('Read', {file_path: address})).result, /Hello, world/);
-      await origin('ApplyPatch', {patch: `*** Begin Patch\n*** Update File: ${address}\n@@\n-<h1>Hello, world</h1>\n+<h1>Authored</h1>\n*** End Patch`});
+      await origin('apply-patch', {patch: `*** Begin Patch\n*** Update File: ${address}\n@@\n-<h1>Hello, world</h1>\n+<h1>Authored</h1>\n*** End Patch`});
       assert.equal((await origin('HtmlFile', {id: 'landing', file: 'index.html'})).text,
         html.replace('Hello', 'Authored'));
       await until(async () => (await heading()) === 'Authored');
       const remote = 'artifact://outside/files/index.html';
       const patch = `*** Begin Patch\n*** Update File: ${remote}\n@@\n-<h1>Authored</h1>\n+<h1>Attached</h1>\n*** End Patch`;
       assert.match((await origin('Read', { file_path: remote })).result, /Authored/);
-      assert.equal((await origin('ApplyPatch', { patch })).status, 'success');
+      assert.equal((await origin('apply-patch', { patch })).status, 'success');
       assert.equal((await origin('HtmlFile', { id: 'landing', file: 'index.html' })).text,
         html.replace('Hello', 'Attached'));
       await until(async () => (await heading()) === 'Attached');
@@ -612,7 +612,7 @@ test(
         + `content.\nCurrent content of index.html:\n${changed}`);
       assert.equal((await origin('HtmlFile', { id: 'landing', file: 'index.html' })).text, changed);
       await origin('ArtifactSharing', { id: 'landing', operation: 'revoke' });
-      for (const result of [await origin('Read', { file_path: remote }), await origin('ApplyPatch', { patch })]) {
+      for (const result of [await origin('Read', { file_path: remote }), await origin('apply-patch', { patch })]) {
         assert.equal(result.status, 'error');
         assert.ok(!JSON.stringify(result).includes(site.edit));
         assert.match(result.result, /revoked|unavailable/i);

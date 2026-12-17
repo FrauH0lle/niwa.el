@@ -187,7 +187,7 @@ Independent native grants are not subject to bridge restrictions."
 (defun niwa-tools-visibility (&optional owner)
   "Return a predicate of tool names visible to OWNER's next model sample.
 OWNER is a native gptel FSM or an external turn owner.  Plan sessions and
-requests carrying inherited Plan limits hide editing tools except ApplyPatch;
+requests carrying inherited Plan limits hide editing tools except apply-patch;
 Goal tools follow availability.
 monitor, notify, schedule, Delegate and Inbox are root-only, never for an agent
 invocation.
@@ -249,7 +249,7 @@ Without OWNER, use the current conversation, including before admission."
            (not (and plan-read-only-p
                      (when-let* ((registered (or (niwa-tool-for-call name)
                                                 (niwa-tool-get name))))
-                       (and (not (equal name "ApplyPatch"))
+                       (and (not (equal name "apply-patch"))
                             (or (member name '("eval" "Delegate"))
                                 (memq 'edit (niwa-tool-groups registered)))))))))))
 

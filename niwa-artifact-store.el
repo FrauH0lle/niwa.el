@@ -11,7 +11,7 @@
 ;; The two name each other; while they agree the session is hidden from session
 ;; lists, kept from expiry, and deleted with the artifact.
 ;;
-;; A settled ApplyPatch reports its writes here.  A write into a new id
+;; A settled apply-patch reports its writes here.  A write into a new id
 ;; directory creates the artifact; a turn that wrote its primary file records
 ;; one version when it settles.  Versions are capped by count and bytes, the
 ;; latest always kept.
@@ -929,7 +929,7 @@ and leaves the old name."
                                         "Could not rename an artifact conversation: %S" err)))))
 
 (defun niwa-artifact-store-note-writes (session changes &optional request)
-  "Record settled ApplyPatch CHANGES of SESSION that land in the store.
+  "Record settled apply-patch CHANGES of SESSION that land in the store.
 A write into a new id directory creates the artifact, and any write
 attaches SESSION.  A write of an artifact's primary file is versioned once
 REQUEST settles, so a turn's many small patches leave one version and the

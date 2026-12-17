@@ -1229,7 +1229,7 @@ FUNCTION is a step of the editing queue: admission or commit."
                                                niwa-artifact-room-test--page-hash)
             (accept-process-output nil 0.2)
             (should-not (funcall events))
-            ;; A write at the origin, as its own ApplyPatch makes, reaches it.
+            ;; A write at the origin, as its own apply-patch makes, reaches it.
             (niwa-artifact-store-write-file workspace "landing" "site.css" "h1 {}" nil)
             (should (niwa-relay-test--pump (lambda () (funcall events))))
             (accept-process-output nil 0.2)

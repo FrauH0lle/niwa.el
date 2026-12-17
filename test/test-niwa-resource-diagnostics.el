@@ -89,7 +89,7 @@
                 (should-not (string-prefix-p "Error:" text))
                 (should-not (string-search root text))
                 (when (and (eq operation 'read) (equal address "workspace://work/"))
-                  (should (string-search "ApplyPatch" text)))
+                  (should (equal "1\tNo shared working files yet." text)))
                 (when (memq operation '(glob grep))
                   (should (equal 0 (plist-get (plist-get result :render-data) :count)))
                   (should (string-search
@@ -145,7 +145,7 @@
   :doc "unsupported operations retain their cause without claiming the address is malformed"
   (let ((failure (should-error
                   (niwa-resource-prepare 'apply-patch "sessions://owner/executions/output/report.txt" nil))))
-    (should (string-search "ApplyPatch" (cadr failure)))
+    (should (string-search "apply-patch" (cadr failure)))
     (should (string-search "sessions://owner/executions/output/report.txt" (cadr failure)))
     (should-not (string-search "Invalid resource address" (cadr failure))))
   :doc "a trailing slash names the directory and diagnostics use its canonical spelling"

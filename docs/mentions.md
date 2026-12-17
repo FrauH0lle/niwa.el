@@ -47,7 +47,7 @@ files and `sessions://current/plans/` for plans. `workspace://work/...`
 belongs to the workspace across sessions. These remain tool targets;
 `@file` and `@mcp` attach,
 user `$skill` invokes or attaches, authored `!$skill` requires instruction
-context, and `@agent` delegates. Standalone/sticky Plan mode permits `ApplyPatch`
+context, and `@agent` delegates. Standalone/sticky Plan mode permits `apply-patch`
 only on session-owned descendants. An ordinary, shared, memory, or bare endpoint is
 denied before the namespace can be materialized. Private Plan and Note drafts
 have separate workflows; see [the tool boundaries](address-to-resource.md#execution-target-and-plan-mode).

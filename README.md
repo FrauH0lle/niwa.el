@@ -321,7 +321,7 @@ revert changes you applied from it. A failure before
 publishing removes the incomplete draft. Niwa warns when common build files
 refer to the original checkout or appear to depend on its Git history.
 
-Source-file ApplyPatch updates to existing checkpointed files write the draft
+Source-file apply-patch updates to existing checkpointed files write the draft
 and wait as **change ready** without writing source or keeping the AI's turn open.
 `C-c C-a` applies the waiting
 change as one source undo step. `C-u C-c C-a` opens the existing detailed patch
@@ -355,7 +355,7 @@ Continue in the ordinary composer to request a revised change, or use
 changed again; generated conflict markers never go into the source. Merging
 uses local `git merge-file` on temporary copies, also outside Git repositories.
 Missing local Git gives a clear refusal. Resource-address patches keep their
-ordinary ApplyPatch behavior rather than becoming prepared source changes.
+ordinary apply-patch behavior rather than becoming prepared source changes.
 
 Use **revert** in the note menu, or `C-c C-b` at the note or in its conversation,
 to reverse one applied turn without Rewind. Choose a turn if several changed
@@ -994,7 +994,7 @@ Read `tools://` to see what the current request permits. Follow a returned
 link for arguments and the native or live eval calling route. Discovery does
 not add tools. See [presets and inspection grants](docs/tools.md#discovery-and-stable-native-tools).
 
-**File operations:** `read`, `ApplyPatch`, `glob`, `grep`.
+**File operations:** `read`, `apply-patch`, `glob`, `grep`.
 `read` also supports PNG/JPG/GIF/WEBP/PDF media when the active backend can
 accept native media, and can render selected PDF pages through Poppler.
 
@@ -1147,7 +1147,7 @@ the readable agent summary.
 
 ### Applying patches
 
-`ApplyPatch` validates its baseline and applies changes as one rollback-backed
+`apply-patch` validates its baseline and applies changes as one rollback-backed
 transaction. A suggested Note change is still reviewed separately before Apply.
 
 ### Tool access
@@ -1230,7 +1230,7 @@ Example project `.niwa/hooks.el`:
              :timeout 5
              :fail-closed t)))))
  (PostToolUse
-  ((:matcher "ApplyPatch"
+  ((:matcher "apply-patch"
     :hooks ((:type command
              :command ".niwa/hooks/format-changed-file.sh"
              :timeout 30))))))

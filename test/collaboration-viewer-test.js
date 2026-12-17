@@ -1714,8 +1714,8 @@ async function main() {
     {id: 'tool', kind: 'tool', revision: 0, name: 'Bash', status: 'completed',
      summary: 'Bash', detail: 'head -5 notes.txt', result: 'large',
      truncated: true},
-    {id: 'patch', kind: 'tool', revision: 0, name: 'ApplyPatch',
-     status: 'completed', summary: 'ApplyPatch', detail: 'parser.el',
+    {id: 'patch', kind: 'tool', revision: 0, name: 'apply-patch',
+     status: 'completed', summary: 'apply-patch', detail: 'parser.el',
      result: 'Applied patch: 1 changes',
      diff: '@@ -1 +1 @@\n-old\n+new'},
   ]});
@@ -1734,7 +1734,7 @@ async function main() {
   assert.match(textOf(nodes.filter.children[0]), /^Main chat/);
   assert.equal(nodes.filter.children[0].attributes['aria-pressed'], 'true');
 
-  // ApplyPatch tool row: the authored patch renders as a diff pane and the
+  // apply-patch tool row: the authored patch renders as a diff pane and the
   // result summary stays a plain line.
   const patchTurn = findByRecordId(nodes.transcript, 'patch');
   const patchFlat = JSON.stringify(patchTurn,
@@ -2258,8 +2258,8 @@ async function main() {
 
   // Routed artifact frames likewise reach the artifact controller.
   await deliver({t: 'record', record: {
-    id: 'art-1', kind: 'tool', revision: 0, name: 'ApplyPatch',
-    status: 'completed', summary: 'ApplyPatch',
+    id: 'art-1', kind: 'tool', revision: 0, name: 'apply-patch',
+    status: 'completed', summary: 'apply-patch',
     artifact: 'mockup.html', title: 'Architecture review', size: 20,
   }});
   assert.equal(nodes['artifacts-box'].hidden, false);

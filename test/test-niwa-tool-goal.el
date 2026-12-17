@@ -553,9 +553,9 @@ and `verify-callback' delivers the verifier outcome."
                         :parent-session parent :buffer (current-buffer)
                         :tool-catalog '((("niwa" "grep") . "search")))))
             (setq-local niwa--session parent niwa--agent-invocation child
-                        gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-get "ApplyPatch"))))
+                        gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-get "apply-patch"))))
             (with-current-buffer (plist-get (gptel-fsm-info fsm) :buffer)
-              (should (equal '("ApplyPatch" "grep") (niwa-tools--eval-roster child)))
+              (should (equal '("apply-patch" "grep") (niwa-tools--eval-roster child)))
               (should (equal '("read" "glob") (niwa-tools--eval-roster parent)))
               (should (equal '("read" "goal-create" "glob")
                              (niwa-tools--eval-roster parent :include-hidden t)))

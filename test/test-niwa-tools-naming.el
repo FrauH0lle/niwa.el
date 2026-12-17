@@ -54,6 +54,68 @@
   "proof-check" "niwa-extra" native
   "proof-check" "niwa-extra" eval)
 
+(niwa-deftest niwa-tools-naming-patch (:quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply 'niwa-implement)
+    (let ((niwa-hooks-require-project-trust nil)
+          (policy (file-name-concat root ".niwa/hooks/policy.py")))
+      (make-directory (file-name-directory policy) t)
+      (dolist (path '(".niwa/hooks.json" ".niwa/hooks/policy.py"))
+        (copy-file (file-name-concat (file-name-directory (locate-library "niwa")) path)
+                   (file-name-concat root path)))
+      (pcase-let ((`(,schema ,reply ,view)
+                   (niwa-roster-test--probe
+                    "apply-patch" '(:patch "*** Begin Patch\n*** Add File: source.txt\n+safe\n*** End Patch") 'native)))
+        (should-not (niwa-tool-ensure "ApplyPatch"))
+        (should-error (gptel-get-tool "ApplyPatch"))
+        (should (string-search "sessions://current/plans/" (plist-get schema :description)))
+        (should (string-search "Applied patch: 1 change" reply))
+        (should (equal "safe\n" (niwa-test--read-file (file-name-concat root "source.txt"))))
+        (with-current-buffer view
+          (niwa-view--full-rerender)
+          (should (string-search "apply-patch: 1 file" (buffer-string))))
+        (let* ((add "*** Begin Patch\n*** Add File: sessions://current/work/check.md\n+verified\n*** End Patch")
+               (calls `(("eval" :expression ,(prin1-to-string `(niwa-call-tool "apply-patch" :patch ,add)))
+                        ("read" :file_path "sessions://current/work/check.md")))
+               (replies (nth 4 (niwa-roster-test--turn "Write a working note and read it." calls))))
+          (should (string-search "Applied patch: 1 change" (car replies)))
+          (should (string-search "verified" (cadr replies))))
+        (let* ((move "*** Begin Patch\n*** Update File: source.txt\n*** Move to: generated.elc\n*** End Patch")
+               (calls `(("apply-patch" :patch ,move)
+                        ("eval" :expression ,(prin1-to-string `(niwa-call-tool "apply-patch" :patch ,move)))))
+               (replies (nth 4 (niwa-roster-test--turn "Try the generated destination." calls))))
+          (should (= 2 (length replies)))
+          (dolist (result replies)
+            (should (string-search "generated .elc files must not be edited" result)))
+          (should-not (file-exists-p (file-name-concat root "generated.elc")))
+          (with-current-buffer view
+            (niwa-view--full-rerender)
+            (goto-char (niwa-view-transcript-tail))
+            (search-backward "apply-patch")
+            (niwa-view-toggle-section)
+            (should (search-forward "generated .elc files must not be edited" (niwa-view-transcript-tail) t))))
+        (with-temp-file policy (insert "raise SystemExit(1)\n"))
+        ;; A failed guard stops the turn, so there may be no next sample.
+        (let (outcome)
+          (niwa-pipeline-run-tool-outcome
+           (niwa-tool-ensure "apply-patch") (lambda (value) (setq outcome value))
+           '(:patch "*** Begin Patch\n*** Delete File: source.txt\n*** End Patch"))
+          (niwa-test--await 10 "Guard did not settle" outcome)
+          (should (string-search "blocked by PreToolUse: Hook exited with status 1" (plist-get outcome :result))))
+        (should (equal "safe\n" (niwa-test--read-file (file-name-concat root "source.txt"))))
+        (let ((path (niwa-session-save-path session)))
+          (test-niwa-session-persistence--release-and-kill buffer session)
+          (setq buffer (niwa-session-persistence-restore path nil nil workspace)
+                session (buffer-local-value 'niwa--session buffer))
+          (with-current-buffer (niwa-view--ensure buffer)
+            (niwa-view--full-rerender)
+            (goto-char (point-min))
+            (search-forward "apply-patch: 1 file")
+            (search-forward "apply-patch: 1 file")
+            (search-forward "apply-patch")
+            (niwa-view-toggle-section)
+            (should (search-forward "generated .elc files must not be edited" (niwa-view-transcript-tail) t))))))))
+
 (niwa-deftest niwa-tools-naming-refusals (:quiet t)
   (niwa-roster-test--with-engines
     (let ((niwa-hooks-require-project-trust nil) events effects)
@@ -197,7 +259,7 @@
   (let ((niwa-tool--registry (make-hash-table :test #'equal))
         (niwa-tool--resolve-cache (make-hash-table :test #'equal))
         (gptel--known-tools nil)
-        (builtins '("ApplyPatch" "Delegate" "Inbox" "Outbox" "agent-start" "artifact-create"
+        (builtins '("Delegate" "Inbox" "Outbox" "agent-start" "apply-patch" "artifact-create"
                     "artifact-edit" "artifact-save-image" "ask" "bash" "emacs-describe" "emacs-find"
                     "eval" "execution-io" "execution-stop" "glob" "goal-create" "goal-update" "grep"
                     "imenu" "interrupt-turn" "monitor" "note-write" "notify" "read" "schedule"
@@ -221,13 +283,13 @@
     (should (equal (niwa-roster-test--offer ',call) ',expected)))
   (preset plan call expected)
   niwa-lean nil read
-  (("ApplyPatch" "bash" "eval" "read") ("execution-io" "execution-stop") nil (executions) nil)
+  (("apply-patch" "bash" "eval" "read") ("execution-io" "execution-stop") nil (executions) nil)
   niwa-bash nil Eval
   (("bash" "eval") ("execution-io" "execution-stop" "read") nil (executions) nil)
-  niwa-lean t read (("ApplyPatch" "bash" "read") nil nil nil nil)
+  niwa-lean t read (("apply-patch" "bash" "read") nil nil nil nil)
   niwa-bash t bash (("bash") nil nil nil nil)
   niwa-implement nil read
-  (("ApplyPatch" "bash" "eval" "execution-io" "glob" "grep" "monitor" "notify" "read" "schedule"
+  (("apply-patch" "bash" "eval" "execution-io" "glob" "grep" "monitor" "notify" "read" "schedule"
     "skill")
    ("agent-start" "artifact-create" "artifact-edit" "artifact-save-image" "ask" "emacs-describe"
     "emacs-find" "execution-stop" "goal-create" "imenu" "interrupt-turn" "note-write" "send-message"
@@ -235,7 +297,7 @@
     "xref-references")
    (tools) (agents executions goal inbox info quotas skills tasks) nil)
   niwa-implement t read
-  (("ApplyPatch" "agent-start" "ask" "bash" "emacs-describe" "emacs-find" "execution-io"
+  (("agent-start" "apply-patch" "ask" "bash" "emacs-describe" "emacs-find" "execution-io"
     "execution-stop" "glob" "grep" "imenu" "interrupt-turn" "monitor" "note-write" "notify" "read"
     "schedule" "send-message" "skill" "task-write" "tree-sitter" "wait-for-mail" "web-fetch"
     "web-search" "xref-definitions" "xref-references")
@@ -302,7 +364,7 @@
     (niwa-preset-add-session-tool 'code)
     (niwa-preset-add-session-tool '(:tool ("niwa" "Outbox")))
     (should (equal (niwa-roster-test--offer 'read)
-                   '(("ApplyPatch" "Outbox" "bash" "eval" "imenu" "read" "tree-sitter"
+                   '(("Outbox" "apply-patch" "bash" "eval" "imenu" "read" "tree-sitter"
                       "xref-definitions" "xref-references") ("execution-io" "execution-stop") nil (executions) nil)))))
 
 (provide 'test-niwa-tools-naming)

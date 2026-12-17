@@ -673,7 +673,7 @@ NOTE identifies the applying suggestion; WORKSPACE survives source deletion."
 ;;;###autoload
 (defun niwa-note-apply-change (&optional note review)
   "Apply NOTE's prepared change as one undo step, refusing newer source edits.
-With prefix argument REVIEW, open the existing detailed ApplyPatch review.
+With prefix argument REVIEW, open the existing detailed apply-patch review.
 Confirming a partial selection drops the rest of this waiting change."
   (interactive (list nil current-prefix-arg))
   (setq note (niwa-note-change--note note))

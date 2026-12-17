@@ -3175,9 +3175,9 @@
             (should (= (window-start) (line-beginning-position))))))))
 
   :doc "an audited child keeps its expansion and cursor when promoted out of a group"
-  (dolist (name '("read" "ApplyPatch"))
+  (dolist (name '("read" "apply-patch"))
     (niwa-view-test--with-buffers
-      (when (equal name "ApplyPatch")
+      (when (equal name "apply-patch")
         (niwa-tool-register
          (niwa-tool--create :name name :category "niwa"
                               :renderer #'niwa-tool-patch--render)))
@@ -3189,7 +3189,7 @@
 "
           (format "(:name %S :args (:file_path \"f%d.el\"))\n\ncontent %d\n"
                   (if (= i 4) name "read") i i)
-          (when (and (= i 4) (equal name "ApplyPatch"))
+          (when (and (= i 4) (equal name "apply-patch"))
             (niwa-tool-render-data-format
              '(:kind patch :applied 1 :total 1
                      :files ((:path "f4.el" :kind update :added 1 :deleted 0
@@ -3204,10 +3204,10 @@
          (with-current-buffer data-buf (copy-marker (point-min))))
         (niwa-view-render-live-update data-buf)
         (goto-char (point-min))
-        (search-forward (if (equal name "read") "read 5 files" "ApplyPatch"))
+        (search-forward (if (equal name "read") "read 5 files" "apply-patch"))
         (niwa-view-toggle-section)
         (goto-char (point-min))
-        (search-forward (if (equal name "read") "f4.el" "ApplyPatch:"))
+        (search-forward (if (equal name "read") "f4.el" "apply-patch:"))
         (niwa-view-toggle-section)
         (goto-char (point-min))
         (search-forward "content 4")
@@ -9363,7 +9363,7 @@
   :doc "the initial expansion shows the preview body, not the full body"
   (with-temp-buffer
     (niwa-view-mode)
-    (let ((rendering '(:header "ApplyPatch: 1 file · 5 changes"
+    (let ((rendering '(:header "apply-patch: 1 file · 5 changes"
                        :body "FULL BODY"
                        :preview-body "PREVIEW BODY"
                        :expandable-p t
@@ -9376,7 +9376,7 @@
   :doc "a collapsed rendering ignores the preview body"
   (with-temp-buffer
     (niwa-view-mode)
-    (let ((rendering '(:header "ApplyPatch: 1 file · 5 changes"
+    (let ((rendering '(:header "apply-patch: 1 file · 5 changes"
                        :body "FULL BODY"
                        :preview-body "PREVIEW BODY"
                        :expandable-p t

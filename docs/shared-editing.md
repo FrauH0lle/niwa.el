@@ -526,7 +526,7 @@ delivery, so models without image support get its explicit refusal. glob matches
 workspace IDs, HTML file names, element or block IDs under `elements/` and
 image keys under `images/`. grep on `elements/` searches the listing and the
 full records from one snapshot. Neither the image index nor its entries support grep.
-ApplyPatch does not edit structured content. Views are computed by the workspace's
+apply-patch does not edit structured content. Views are computed by the workspace's
 editing host from committed state, without a browser.
 
 Creating or editing an item attaches it to the model's session. When a turn

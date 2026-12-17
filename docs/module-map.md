@@ -168,7 +168,7 @@ Chat / view
   niwa-collaboration-agent.el  browser agent roster and transcript fetch
   niwa-collaboration-background.el native-ordered work frames, scoped stop and source lookup
   niwa-collaboration-goal.el   read-only durable Goal status and accounting
-  niwa-collaboration-artifact-projection.el ApplyPatch artifact projection
+  niwa-collaboration-artifact-projection.el apply-patch artifact projection
   niwa-collaboration-artifact.el browser artifact fetch and notifications
   niwa-collaboration-artifact-history.el bounded read-only HTML discussion answers from canonical history
   niwa-collaboration-files.el  browser project files: list, read, upload, trash
@@ -304,8 +304,8 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-fs.el          filesystem tool registration and shared path/resource primitives
   niwa-tool-fs-read.el     Read text/media decoding and bounded output
   niwa-tool-fs-search.el   glob/grep execution and resource-output privacy
-  niwa-tool-patch-registration.el ApplyPatch catalog and callback autoloads
-  niwa-tool-patch.el       ApplyPatch parsing, matching, proposal baselines and rendering
+  niwa-tool-patch-registration.el apply-patch catalog and callback autoloads
+  niwa-tool-patch.el       apply-patch parsing, matching, proposal baselines and rendering
   niwa-tool-note.el        note-write catalog and handler autoloads
   niwa-tool-code.el        xref-references, xref-definitions, imenu, tree-sitter
   niwa-tool-exec-registration.el bash/eval/execution-control catalog and callback autoloads

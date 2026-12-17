@@ -123,7 +123,7 @@
     (dolist (target (list "niwa://quotas/" link))
       (niwa-quota-test--call nil "glob" :pattern "*" :path target)
       (niwa-quota-test--call nil "grep" :pattern "quota" :path target)
-      (niwa-quota-test--call nil "ApplyPatch" :patch
+      (niwa-quota-test--call nil "apply-patch" :patch
                              (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" target)))
     (dolist (target '("*" "%2E%2E" "Claude/" "Claude/model" "Claude?query" "#selector"
                       "%FF" "unknown" "A%252FB%20%23%CE%B2%25"))

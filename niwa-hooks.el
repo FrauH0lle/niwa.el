@@ -1266,7 +1266,8 @@ lines, categories, or reordered text in a listing.  For display only."
 
 (defun niwa-hooks-matcher-matches-p (matcher target)
   "Return non-nil when MATCHER matches TARGET."
-  (let ((target (or target "")))
+  (let ((target (or target ""))
+        (case-fold-search nil))
     (cond
      ((or (null matcher)
           (and (stringp matcher) (string-empty-p matcher))

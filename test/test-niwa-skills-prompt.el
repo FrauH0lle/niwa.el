@@ -162,7 +162,7 @@
     (should (niwa-skill-active-p skill)))
 
   :doc "activates on every path a file-writing tool declares at once"
-  ;; ApplyPatch is the only tool that writes a file, and it declares its
+  ;; apply-patch is the only tool that writes a file, and it declares its
   ;; paths together rather than one at a time, so a path-scoped skill
   ;; never woke up on an edit -- only on the reads around it.
   (let* ((user-dir (make-temp-file "niwa-skills-state-" t))
@@ -181,7 +181,7 @@
                        :name "docs" :path-patterns '("*.md") :active-p nil
                        :model-invocable-p t))
          (fake-tool (niwa-tool--create
-                     :name "ApplyPatch"
+                     :name "apply-patch"
                      :handler #'ignore
                      :get-paths #'niwa-tool-patch--get-paths)))
     (unwind-protect
@@ -197,7 +197,7 @@
                           (niwa-request--create :id "request-1"
                                                    :session session))
               (niwa-skills--post-tool-activate
-               (list :tool-name "ApplyPatch"
+               (list :tool-name "apply-patch"
                      :tool-input (list :patch
                                  (concat "*** Begin Patch\n"
                                          "*** Add File: lib/foo.el\n"

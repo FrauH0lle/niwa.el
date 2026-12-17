@@ -214,7 +214,7 @@
               (let ((niwa-protected-paths (list (cons physical 'inaccessible)))
                     failure)
                 (niwa-tool-permission-step
-                 (list :tool (niwa-tool-ensure "ApplyPatch") :session session
+                 (list :tool (niwa-tool-ensure "apply-patch") :session session
                        :patch-proposal proposal)
                  (lambda (_) (ert-fail "Protected patch unexpectedly advanced"))
                  (lambda (reason &rest _) (setq failure reason)))

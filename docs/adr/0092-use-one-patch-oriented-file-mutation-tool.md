@@ -2,18 +2,17 @@
 
 Status: accepted
 
-The ApplyPatch review decision is superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+The apply-patch review decision is superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
 
 ## Current decision
 
-ApplyPatch is the single model-facing file mutation tool. One payload describes
-a multi-file change set using Add, Update, Delete and Move operations. The user
-reviews one hierarchy of files and changes, with individual selections and
-feedback, before a rollback-backed transaction applies the accepted changes.
-The [tool reference](../tools/applypatch.md) owns matching and operation syntax;
-the [review manual](https://github.com/FrauH0lle/niwa.el/blob/bd8b4a552d912201a5669f5b225cd834c613e21d/docs/preview.md) owns interaction and result behavior.
+`apply-patch` is the single model-facing text file mutation tool. One payload
+describes a multi-file change set using Add, Update, Delete and Move operations.
+Ordinary calls run without a per-call prompt. The pipeline checks both ends
+of a move before applying the changes in one rollback-backed transaction.
+The [tool reference](../tools/applypatch.md) owns matching and operation syntax.
 
-`niwa-change` owns the shared file/buffer transaction used by ApplyPatch,
+`niwa-change` owns the shared file/buffer transaction used by apply-patch,
 note changes, Rewind and memory consolidation. Consumers
 may supply expected-before snapshots and current target ownership. Recovery
 restores only this transaction's exact intended after-state; intervening disk
@@ -52,6 +51,10 @@ private absolute host paths. The browser diff continues to use authored operands
 ## Decision history
 
 ADR 0092 replaced the separate Edit, Write and MkDir model tools with ApplyPatch.
+The tool became `apply-patch` across native calls, the `eval` bridge and hooks.
+Keeping an alias would let a call bypass an exact hook matcher. Historical
+calls retain their recorded names; only structured grants migrate.
+
 The original rollback restored snapshots unconditionally. Tests reproduced a
 buffer synchronization hook writing an intervening edit and then failing;
 unconditional recovery would erase that work. Exact-after-state checks replaced

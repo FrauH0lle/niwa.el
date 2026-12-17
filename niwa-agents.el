@@ -226,10 +226,10 @@ becomes native here too, but only when the inherited catalog permits it."
    :test #'eq :from-end t))
 
 (defun niwa-agent--specs-contain-tool-p (specs name)
-  "Return non-nil when resolved SPECS contain a tool named NAME."
+  "Return non-nil when resolved SPECS contain the exact call NAME."
   (when-let* ((resolved (ignore-errors (niwa-tool-resolve specs))))
     (cl-some (lambda (tool)
-               (equal name (niwa-tool-name tool)))
+               (equal name (niwa-tool-call-name tool)))
              (append (plist-get resolved :active)
                      (plist-get resolved :discoverable)))))
 
@@ -624,7 +624,7 @@ Returns a cons (NAME . PLIST) suitable for the request-local role roster."
 delegation authority."
   :tools ((:tool ("niwa" "read")) (:tool ("niwa" "glob")) (:tool ("niwa" "grep"))
           (:discoverable read)
-          (:tool "ApplyPatch") (:discoverable edit) (:tool "bash")
+          (:tool ("niwa" "apply-patch")) (:discoverable edit) (:tool "bash")
           (:tool ("niwa" "eval"))
           (:tool "execution-io")
           (:discoverable code)

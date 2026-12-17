@@ -26,7 +26,7 @@
       (niwa-preset-apply preset)
       (let* ((edit (not (eq preset 'niwa-bash))) (full (eq preset 'niwa-implement))
              (calls `(("bash" :command "printf native-proof" :description "Check fixture output")
-                      ,@(when edit '(("ApplyPatch" :patch "*** Begin Patch\n*** Add File: proof.txt\n+written\n*** End Patch")
+                      ,@(when edit '(("apply-patch" :patch "*** Begin Patch\n*** Add File: proof.txt\n+written\n*** End Patch")
                                      ("read" :file_path "proof.txt")))
                       ,@(when full '(("glob" :pattern "*.txt") ("grep" :pattern "written" :output_mode "content")
                                      ("monitor" :command "true" :description "Watch local completion" :timeout_ms 1000)
@@ -51,7 +51,7 @@
                       (if bash '(("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://\")"))
                         '(("read" :file_path "tools://"))))))
           (should (equal (sort names #'string<)
-                         (if bash '("bash" "eval") '("ApplyPatch" "bash" "eval" "read"))))
+                         (if bash '("bash" "eval") '("apply-patch" "bash" "eval" "read"))))
           (should (string-search "tools://execution-io execution-io [live eval" result))
           (should-not (string-search "tools://skill" result))
           (let ((description (plist-get (cl-find "eval" schemas :key (lambda (s) (plist-get s :name))
@@ -79,7 +79,7 @@
         (when (eq preset 'niwa-bash) (should-not (string-search "tools://" result)))
         (pcase preset
           ('niwa-bash (should (equal names '("bash"))))
-          ('niwa-lean (should (equal (sort names #'string<) '("ApplyPatch" "bash" "read"))))
+          ('niwa-lean (should (equal (sort names #'string<) '("apply-patch" "bash" "read"))))
           (_ (should (member "skill" names))
              (should (member "imenu" names))
              (should-not (member "agent-start" names))))))))
@@ -227,7 +227,7 @@ hooks:
                     ("schedule" :action "list")
                     ("read" :file_path "sessions://current/schedules/")))))
       (should (equal (sort names #'string<)
-                     '("ApplyPatch" "bash" "eval" "execution-io" "glob" "grep" "monitor" "notify"
+                     '("apply-patch" "bash" "eval" "execution-io" "glob" "grep" "monitor" "notify"
                        "read" "schedule" "skill")))
       (should (string-search "tools://agent-start agent-start [live eval" result))
       (should (string-search "TaskList is not available" result))

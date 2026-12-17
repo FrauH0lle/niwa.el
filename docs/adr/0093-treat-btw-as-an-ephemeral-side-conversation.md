@@ -30,7 +30,7 @@ rotate niwa segments, archive the side's tool rows, or publish reminders.
 
 Conversation ephemerality does not imply effect ephemerality. Inherently
 read-only tools and analyzer-proven read-only Bash run under the inherited
-sandbox and absolute denies. ApplyPatch and other mutation-capable operations
+sandbox and absolute denies. apply-patch and other mutation-capable operations
 cross an invocation-only approval boundary in Ask and Edits, including sides
 opened from Plan. Full Access bypasses ordinary asks, but not explicit denies
 or integrity checks; side approvals cannot create durable permission rules.

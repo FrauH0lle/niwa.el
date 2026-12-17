@@ -257,8 +257,8 @@
                       :status "completed" :summary "bash" :result "done"
                       :permission "secret" :execution-target "/target")
                 (list :id "artifact" :kind "tool" :revision 0
-                      :name "ApplyPatch"
-                      :status "completed" :summary "ApplyPatch" :result "ok"
+                      :name "apply-patch"
+                      :status "completed" :summary "apply-patch" :result "ok"
                       :artifact "mockup.html" :size 11
                       :artifact-path "/home/secret/artifacts/mockup.html")))
          (payload (mapcar #'niwa-collaboration--json-record records)))
@@ -365,9 +365,9 @@
                    "tool")))
       (should (string-prefix-p "  1\t" (plist-get record :result)))
       (should (equal "/tmp/a.el" (plist-get record :detail))))
-    ;; ApplyPatch carries the authored patch as a dedicated diff field.
+    ;; apply-patch carries the authored patch as a dedicated diff field.
     (let ((record (niwa-collaboration--tool-record
-                   '(:name "ApplyPatch"
+                   '(:name "apply-patch"
                      :args (:patch "@@ -1 +1 @@\n-old\n+new")
                      :result "Applied patch: 1 changes")
                    "tool")))
@@ -376,7 +376,7 @@
                      (cdr (assoc "diff"
                                  (niwa-collaboration--json-record
                                   record))))))
-    ;; Settled selected ApplyPatch render data is the artifact authority.
+    ;; Settled selected apply-patch render data is the artifact authority.
     (let* ((save-path (make-temp-file "niwa-collab-tool-artifact-" t))
            (workspace (niwa-workspace--create :type 'project :id "w"
                                                  :root save-path :name "w"))
@@ -391,7 +391,7 @@
             (write-region "<h1>hi</h1>" nil path nil 'silent)
             (cl-letf (((symbol-function 'niwa-view--tool-call-parse)
                        (lambda (_buffer _start _end)
-                         `(:name "ApplyPatch" :args (:patch "patch")
+                         `(:name "apply-patch" :args (:patch "patch")
                            :result "Applied patch: 1 changes"
                            :render-data
                            (:kind patch :files
@@ -451,10 +451,10 @@
           (niwa-collaboration--publish room)
           (should (equal id (plist-get (car (plist-get room :records)) :id)))
           (should-not invalidated)
-          ;; ApplyPatch can settle several target-native paths, so the small
+          ;; apply-patch can settle several target-native paths, so the small
           ;; qualified-path stat cache is cleared wholesale.
           (niwa-collaboration--post-tool
-           '(:name "ApplyPatch" :args (:patch "patch")
+           '(:name "apply-patch" :args (:patch "patch")
              :result ""))
           (should invalidated))))))
 

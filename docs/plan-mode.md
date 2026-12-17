@@ -27,8 +27,8 @@ include unsaved edits, Niwa stores, or source Git metadata. Unsupported files
 such as symlinks stop copying instead of silently pointing into your checkout.
 Inspect the omitted inputs before relying on a build in the copy.
 
-Use bash and ApplyPatch to run experiments there and return a plan. Ordinary
-ApplyPatch paths must resolve inside the draft. Keep a proposal to draft files
+Use bash and apply-patch to run experiments there and return a plan. Ordinary
+apply-patch paths must resolve inside the draft. Keep a proposal to draft files
 or to session-owned `sessions://current/work/` and `sessions://current/plans/` files, not both. The draft is **not a
 sandbox**: commands capable of naming outside paths or services can still have
 effects there. Opening and resuming show the draft's cwd. An unavailable or
@@ -87,9 +87,9 @@ bash runs directly with the draft as its working directory and retains the
 deployment's access. See [Private Plan experiments](#private-plan-experiments)
 and [Tool execution and access](permissions.md).
 
-Plan requests expose `ApplyPatch` for session-only `sessions://current/work/` and `sessions://current/plans/` descendants,
+Plan requests expose `apply-patch` for session-only `sessions://current/work/` and `sessions://current/plans/` descendants,
 including retained agents, so durable plans and notes can be updated through
-the ordinary `ApplyPatch` path. Before materialization, the pipeline denies any
+the ordinary `apply-patch` path. Before materialization, the pipeline denies any
 proposal with an ordinary, shared, memory, or bare endpoint tree-wide; this includes
 mixed local/ordinary and ordinary-only proposals, and neither local nor
 ordinary targets are touched by that patch. This is target selection, not

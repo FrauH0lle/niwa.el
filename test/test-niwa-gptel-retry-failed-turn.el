@@ -149,8 +149,8 @@
              (patch (format "*** Begin Patch\n*** Update File: %s\n@@\n-before\n+after\n*** End Patch"
                             path)))
       (write-region "before\n" nil path nil 'silent)
-      (unless (niwa-tool-get "ApplyPatch") (niwa-tool-patch-register))
-      (let ((apply-patch (gptel-tool-function (niwa-tool-gptel-tool (niwa-tool-get "ApplyPatch")))))
+      (unless (niwa-tool-get "apply-patch") (niwa-tool-patch-register))
+      (let ((apply-patch (gptel-tool-function (niwa-tool-gptel-tool (niwa-tool-get "apply-patch")))))
         (plist-put (gptel-fsm-info fsm) :tools
                    (list (gptel-make-tool :name "Once" :description "Count effects" :async t
                                           :function (lambda (notify)

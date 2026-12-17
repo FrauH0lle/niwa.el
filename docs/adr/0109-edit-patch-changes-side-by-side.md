@@ -2,7 +2,7 @@
 
 Status: accepted
 
-The ApplyPatch review decision is superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
+The apply-patch review decision is superseded by [ADR 0139](0139-run-admitted-work-with-deployment-access.md).
 
 ## Current decision
 

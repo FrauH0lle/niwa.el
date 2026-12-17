@@ -211,10 +211,10 @@ Like TRAMP, return cached data unless `remote-file-name-inhibit-cache' is t."
       (should (equal '("nested/payload.json" "nested/payload.txt")
                      (sort (copy-sequence (plist-get captured-root :attachments)) #'string<)))))
   :doc "empty discovery creates no shared directory or state"
-  (progn
-    (should (string-search "No shared working files" (plist-get
-                                                    (niwa-resource-execute
-                                                     (niwa-resource-prepare 'read "workspace://work/" (list :session session))) :result)))
+  (let ((listing (plist-get (niwa-resource-execute
+                             (niwa-resource-prepare 'read "workspace://work/" (list :session session))) :result)))
+    (should (string-search "No shared working files" listing))
+    (should-not (string-search "apply-patch" listing))
     (should-not (file-exists-p (file-name-concat root ".niwa")))))
 
 (niwa-deftest niwa-memory-notes-capture/age

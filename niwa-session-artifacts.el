@@ -2494,7 +2494,7 @@ ACCEPTED, when supplied, is a completed transaction's exact after snapshot."
                                      (equal (plist-get capture :backup-name)
                                             (niwa-session-artifacts--file-history-backup-name
                                              (plist-get (cdr pair) :bytes)))))
-                           "Turn snapshot does not match the checked ApplyPatch images"))))
+                           "Turn snapshot does not match the checked apply-patch images"))))
           ;; Other consumers still need the working-tree observations, not the
           ;; operation's before/after.  An omitted no-net snapshot must still
           ;; block Rewind from stepping past a recorded edit of this path.

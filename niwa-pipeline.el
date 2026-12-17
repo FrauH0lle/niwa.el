@@ -893,7 +893,7 @@ target path signals for the pipeline runner to handle."
     ("read" 'read)
     ("glob" 'glob)
     ("grep" 'grep)
-    ("ApplyPatch" 'apply-patch)))
+    ("apply-patch" 'apply-patch)))
 
 (defun niwa-pipeline--step-prepare-resources (context next _fail)
   "Prepare addressed operands after normalization and before permission.

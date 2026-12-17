@@ -255,7 +255,7 @@
         (niwa-resource-notes-test--call nil "read" :file_path guess))
       (niwa-session-artifacts-assert-new-mutation-authority session)
       (dolist (path (list "workspace://notes/" address))
-        (niwa-resource-notes-test--call nil "ApplyPatch" :patch
+        (niwa-resource-notes-test--call nil "apply-patch" :patch
                                         (concat "*** Begin Patch\n*** Delete File: " path "\n*** End Patch")))
       (should (string-search "Review this" (niwa-resource-notes-test--call t "read" :file_path address)))))
   :doc "a rendered collection link opens the retained note document in its caller's workspace"

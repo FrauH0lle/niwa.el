@@ -1,6 +1,6 @@
 # Resource addresses
 
-read, glob, grep and, where noted, ApplyPatch accept these address families.
+read, glob, grep and, where noted, apply-patch accept these address families.
 An inspection-only read covers only the offered addresses, not files or all
 linked records. See [inspection grants](../tools.md#inspection-grants).
 The context reminder lists only the families available in the session; this
@@ -52,7 +52,7 @@ the base prompt's tool-orchestration section.
 - `sessions://current/work/` - private files. `sessions://current/plans/` lists
   drafts, acceptance and execution state. Authorized peers can inspect plans
   via `sessions://SID/plans/`, not edit them or read private files. Use read,
-  glob and grep; ApplyPatch can edit your own drafts, not managed snapshots.
+  glob and grep; apply-patch can edit your own drafts, not managed snapshots.
   Editing does not propose, accept or launch a plan.
 - `workspace://work/` shares working notes and
   handoffs between the main agent, subagents, and later sessions in the same
@@ -116,7 +116,7 @@ the base prompt's tool-orchestration section.
 - `memory://` - curated indexes by source in precedence order. Read one source
   at `memory://ROOT-KEY/` or its original `MEMORY.md`. Follow the returned
   `memory://ROOT-KEY/RELATIVE-PATH` even when names repeat. Only explicit
-  files with normal edit permission support ApplyPatch. Curated searches
+  files with normal edit permission support apply-patch. Curated searches
   never include the journal. Inbox-triggered sessions and their derivatives
   see only project-local memory, read-only, without journal access.
 - `memory://journal/` - published workspace digests; use read, glob, or grep.
@@ -139,7 +139,7 @@ the base prompt's tool-orchestration section.
   items, follow `artifact://ID/versions/` or `artifact://ID/discussions/` for
   saved content or discussion threads. glob matches version numbers and
   discussion IDs. Reading does not restore, reply, resolve or revert.
-  Only authored files accept ApplyPatch.
+  Only authored files accept apply-patch.
 - `mcp://` - configured servers and known availability. Follow one server
   link for its advertised resources. glob matches names and grep searches
   catalog rows without fetching bodies. Read an exact resource for text;

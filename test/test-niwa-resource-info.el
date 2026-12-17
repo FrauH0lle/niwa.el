@@ -108,7 +108,7 @@
     (test-niwa-info--call nil "grep" :path address :pattern "needle" :type "md")
     (test-niwa-info--call nil "glob" :path address :pattern "*")
     (test-niwa-info--call nil "glob" :path base :pattern "../*")
-    (test-niwa-info--call nil "ApplyPatch" :patch
+    (test-niwa-info--call nil "apply-patch" :patch
                           (concat "*** Begin Patch\n*** Delete File: " address "\n*** End Patch"))
     (should (file-exists-p (concat manual ".info"))))
   :doc "direct guesses cannot reach an uninstalled manual through a link or a directory suffix"

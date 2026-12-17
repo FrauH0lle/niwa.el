@@ -131,7 +131,7 @@
           (should (string-search "Second entry" hit))
           (should (string-search "Second entry" (test-niwa-attachment--call t "read" :file_path second :offset 2 :limit 1)))
           (should (string-search second (test-niwa-attachment--call t "grep" :path second :pattern "Ω")))
-          (test-niwa-attachment--call nil "ApplyPatch" :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" second))
+          (test-niwa-attachment--call nil "apply-patch" :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" second))
           (test-niwa-attachment--call nil "read" :file_path (concat second "/extra"))
           (cl-letf (((symbol-function 'niwa--run-session-start-hooks) #'ignore)
                     ((symbol-function 'niwa-model-apply-session-policy) #'ignore))

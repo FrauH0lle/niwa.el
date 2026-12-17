@@ -975,7 +975,7 @@ under its origin id."
 (defmacro niwa-remote-artifact-test--with-html (&rest body)
   "Run BODY as `niwa-remote-artifact-test--with-session' does, with an HTML origin.
 The origin's landing page is attached as \"landing\"; BODY also sees
-the local functions `patch', running an ApplyPatch of its operation
+the local functions `patch', running an apply-patch of its operation
 lines, `file', the origin's current text of a file, and `sent', the
 body of the last request that reached the origin."
   (declare (indent 0))
@@ -986,7 +986,7 @@ body of the last request that reached the origin."
                                     (cons "site.css" "h1 { color: red; }\n")))
      (attach "landing")
      (cl-labels ((patch (status &rest lines)
-                   (run "ApplyPatch"
+                   (run "apply-patch"
                         (list :patch (string-join (append '("*** Begin Patch") lines
                                                           '("*** End Patch"))
                                                   "\n"))
@@ -1008,7 +1008,7 @@ body of the last request that reached the origin."
       (should (= sent (length (plist-get origin :requests)))))))
 
 (niwa-deftest niwa-tool-patch-handler/remote-update
-  (:doc "ApplyPatch updates a remote HTML file: hunks apply to the fetched content, sent with its hash"
+  (:doc "apply-patch updates a remote HTML file: hunks apply to the fetched content, sent with its hash"
    :quiet t)
   (niwa-remote-artifact-test--with-html
     (let ((read-hash (niwa-remote-artifact-test--hash (file "index.html"))))
@@ -1245,7 +1245,7 @@ EDIT maps the file's text to the text another writer leaves there."
     (should-not (string-search "Mine" (file "index.html")))))
 
 (niwa-deftest niwa-tool-patch-handler/remote-assets
-  (:doc "ApplyPatch creates, deletes and moves a remote HTML artifact's files in one write, all or nothing"
+  (:doc "apply-patch creates, deletes and moves a remote HTML artifact's files in one write, all or nothing"
    :quiet t)
   (niwa-remote-artifact-test--with-html
     ;; A new file is written without a hash, so it is only ever created.
@@ -1358,19 +1358,19 @@ EDIT maps the file's text to the text another writer leaves there."
    :quiet t)
   (niwa-remote-artifact-test--with-html
     (let ((remote "*** Begin Patch\n*** Update File: artifact://landing/files/index.html\n@@\n-<h1>Hello</h1>\n+<h1>Hi</h1>\n*** End Patch"))
-      (run "ApplyPatch" (list :patch remote))
+      (run "apply-patch" (list :patch remote))
       (should (equal "<!doctype html>\n<h1>Hi</h1>\n" (file "index.html")))
       ;; Plan mode refuses it like any change outside session working files,
       ;; before the patch reaches the origin.
       (setf (niwa-session-plan-mode session) t)
       (let ((sent (length (plist-get origin :requests))))
         (should (string-search "Plan patches must target session-owned work"
-                               (text (run "ApplyPatch" (list :patch remote) 'error))))
+                               (text (run "apply-patch" (list :patch remote) 'error))))
         (should (= sent (length (plist-get origin :requests)))))
       (setf (niwa-session-plan-mode session) nil)
       ;; One patch cannot mix remote files with local ones.
       (should (string-search "cannot change other files"
-                             (text (run "ApplyPatch"
+                             (text (run "apply-patch"
                                         (list :patch (concat "*** Begin Patch\n"
                                                              "*** Add File: local.txt\n+x\n"
                                                              "*** Delete File: artifact://landing/files/site.css\n"
@@ -1380,7 +1380,7 @@ EDIT maps the file's text to the text another writer leaves there."
       (should (file "site.css"))
       ;; A local HTML artifact is patched at its path, not this address.
       (should (string-search "artifact://"
-                             (text (run "ApplyPatch"
+                             (text (run "apply-patch"
                                         (list :patch (concat "*** Begin Patch\n"
                                                              "*** Add File: artifact://local/files/a.html\n+x\n"
                                                              "*** End Patch"))
@@ -1388,7 +1388,7 @@ EDIT maps the file's text to the text another writer leaves there."
 
 
 (niwa-deftest niwa-collaboration--handle-artifact-get/remote
-  (:doc "The browser viewer opens a remote HTML artifact and its projected ApplyPatch cards from the origin"
+  (:doc "The browser viewer opens a remote HTML artifact and its projected apply-patch cards from the origin"
    :quiet t)
   (niwa-remote-artifact-test--with-html
     (let* ((guests (make-hash-table :test #'eql))
@@ -1427,7 +1427,7 @@ EDIT maps the file's text to the text another writer leaves there."
           (should (string-search "origin" (plist-get (fetch 1 '(:reqId 2 :id "artifact:landing"
                                                                 :version 1))
                                                      :error)))
-          ;; An ApplyPatch of one of its files projects a card the viewer opens.
+          ;; An apply-patch of one of its files projects a card the viewer opens.
           (let* ((render-data (plist-get (patch 'success "*** Update File: artifact://landing/files/site.css"
                                                 "@@" "-h1 { color: red; }" "+h1 { color: blue; }")
                                          :render-data))
@@ -1446,7 +1446,7 @@ EDIT maps the file's text to the text another writer leaves there."
             (should (plist-member card :artifactRevision))
             (should-not (plist-get card :artifactRevision))
             (setf (plist-get room :records)
-                  (list (append (list :id "tool-1" :kind "tool" :name "ApplyPatch") card)))
+                  (list (append (list :id "tool-1" :kind "tool" :name "apply-patch") card)))
           (should (equal (list :name "landing/site.css" :mime "text/css"
                                :content "h1 { color: blue; }\n")
                          (fetch 2 '(:reqId 3 :id "tool-1"))))
@@ -1457,8 +1457,8 @@ EDIT maps the file's text to the text another writer leaves there."
             (unwind-protect
                 (with-current-buffer live
                   (insert "Site\n\n" (propertize "Updating." 'gptel 'response)
-                          "\n\n#+begin_tool (ApplyPatch)\n"
-                          (propertize (concat "(:name \"ApplyPatch\" :args (:patch \"patch\"))\n\nApplied."
+                          "\n\n#+begin_tool (apply-patch)\n"
+                          (propertize (concat "(:name \"apply-patch\" :args (:patch \"patch\"))\n\nApplied."
                                               (niwa-tool-render-data-format saved "patch"))
                                       'gptel '(tool . "patch")) "\n#+end_tool\n\n")
                   (niwa-session-artifacts-rotate-segment chat live "Done")

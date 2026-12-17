@@ -42,7 +42,7 @@ within the line range. If it appears more than once, supply occurrence (1-based)
 Text defaults to empty. Tags replace the whole tag list; [] clears.
 For other actions pass the open note's workspace://notes/UUID address as note.
 Use close to mark a note complete. Read-only callers can only create notes.
-On create, prepared_change captures an ApplyPatch-format suggestion
+On create, prepared_change captures an apply-patch-format suggestion
 without writing source; the user
 applies it. Hard path denials still apply, but preparation needs no approval.
 A batch failure reports completed operations; do not repeat those on retry.
@@ -63,7 +63,7 @@ Send operations run together after the other operations and do not open a view."
                                 :text (:type string)
                                 :tags (:type array :items (:type string))
                                 :prepared_change
-                                (:type string :description "Create only: an ApplyPatch-format suggestion, using ordinary source paths in this workspace. It waits for the user to apply; source is unchanged.")))))
+                                (:type string :description "Create only: an apply-patch-format suggestion, using ordinary source paths in this workspace. It waits for the user to apply; source is unchanged.")))))
     :groups (notes)))
 
 (provide 'niwa-tool-note)

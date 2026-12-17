@@ -180,7 +180,7 @@ sample boundaries; see [Agents](agents.md) for their sample accounting.
 
 - **Plan-mode workflow:** the first delivered `plan-mode` reminder
   describes read-only project inspection, unavailable eval, session-only
-  ApplyPatch in standalone/sticky Plan, including note conversations.
+  apply-patch in standalone/sticky Plan, including note conversations.
   It retains exploration-first behavior,
   replacement semantics, exact proposal tags, and the preferred
   proposal shape. Subsequent turns, including continuation after compaction,
@@ -324,7 +324,7 @@ or restore. If all selected sections are absent, all are delivered again. Explic
   partial.
 - **User-revised patch:** the one-shot `user-revised-patch` reminder
   repeats the applied-content-is-authoritative directive on the turn
-  after a user-edited ApplyPatch review.
+  after a user-edited apply-patch review.
 - **Compaction availability**, **token usage**,
   **path-scoped skill activation**,
   **max-turns warning**, **edited files**: state
@@ -388,7 +388,7 @@ The edit-diagnostics state machine is its own owner,
 `niwa-edit-diagnostics.el`: the patch tool drives it, and the
 reminder module only delivers what it queues through the generic
 turn-event channel. Diagnostics are observed only after a successful
-`ApplyPatch`. Before the first edit of a visited file in a request,
+`apply-patch`. Before the first edit of a visited file in a request,
 niwa captures that file's current Flymake and Flycheck diagnostics
 as its baseline. After the edit, an unmodified stale buffer is safely
 reverted, active checkers are started, and the tool callback waits on

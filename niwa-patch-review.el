@@ -1,8 +1,8 @@
-;;; niwa-patch-review.el -- Staged ApplyPatch review UI -*- lexical-binding: t -*-
+;;; niwa-patch-review.el -- Staged apply-patch review UI -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
-;; Interactive staged review for ApplyPatch proposals: fold and
+;; Interactive staged review for apply-patch proposals: fold and
 ;; selection state per file and hunk, inline diff rendering with a
 ;; line-number gutter, side-by-side editing, feedback at hunk, file, and
 ;; patch scope, and final settlement through the patch engine in
@@ -114,16 +114,16 @@
 
 (defface niwa-patch-review-apply-button
   '((t :inherit success :box (:line-width (1 . -1))))
-  "Face for the primary ApplyPatch review action."
+  "Face for the primary apply-patch review action."
   :group 'niwa)
 
 (defface niwa-patch-review-reject-button
   '((t :inherit shadow :box (:line-width (1 . -1))))
-  "Face for the ApplyPatch reject-all action."
+  "Face for the apply-patch reject-all action."
   :group 'niwa)
 
 (defvar-keymap niwa-patch-review-map
-  :doc "Base keymap covering the whole ApplyPatch review body.
+  :doc "Base keymap covering the whole apply-patch review body.
 Feedback anywhere outside a file or hunk targets the whole patch."
   "n" #'niwa-patch-review-next-row
   "p" #'niwa-patch-review-previous-row
@@ -133,7 +133,7 @@ Feedback anywhere outside a file or hunk targets the whole patch."
   "C-c C-k" #'niwa-patch-review-reject)
 
 (defvar-keymap niwa-patch-review-row-map
-  :doc "Keymap for file and hunk rows and their content in an ApplyPatch review."
+  :doc "Keymap for file and hunk rows and their content in an apply-patch review."
   :parent niwa-patch-review-map
   "TAB" #'niwa-patch-review-toggle-fold
   "RET" #'niwa-patch-review-visit
@@ -141,19 +141,19 @@ Feedback anywhere outside a file or hunk targets the whole patch."
   "SPC" #'niwa-patch-review-toggle-selection)
 
 (defvar-keymap niwa-patch-review-submit-map
-  :doc "Keymap for the primary ApplyPatch review action."
+  :doc "Keymap for the primary apply-patch review action."
   :parent niwa-patch-review-map
   "RET" #'niwa-patch-review-submit
   "<return>" #'niwa-patch-review-submit)
 
 (defvar-keymap niwa-patch-review-reject-map
-  :doc "Keymap for the ApplyPatch reject-all action."
+  :doc "Keymap for the apply-patch reject-all action."
   :parent niwa-patch-review-map
   "RET" #'niwa-patch-review-reject
   "<return>" #'niwa-patch-review-reject)
 
 (defvar-keymap niwa-patch-review-feedback-map
-  :doc "Keymap for an inline ApplyPatch feedback field."
+  :doc "Keymap for an inline apply-patch feedback field."
   "C-c C-c" #'niwa-patch-review-confirm-feedback
   "C-c C-k" #'niwa-patch-review-cancel-feedback)
 
@@ -323,7 +323,7 @@ OPERATION owns TARGET and is retained as interaction metadata."
                        (?- (when old (cl-incf old)))
                        (_ (when old (cl-incf old))
                           (when new (cl-incf new)))))))))
-          (ins (format "ApplyPatch · %d %s · %d/%d %s · "
+          (ins (format "apply-patch · %d %s · %d/%d %s · "
                        file-count (if (= file-count 1) "file" "files")
                        (plist-get stats :selected) (plist-get stats :total)
                        (if (= (plist-get stats :total) 1) "change" "changes"))
@@ -703,7 +703,7 @@ same reason."
                  (niwa-patch-review--sync-drafts proposal)
                  (if (eq (plist-get proposal :state) 'submitting)
                      (propertize
-                      "\nApplyPatch · Applying patch and refreshing diagnostics...\n"
+                      "\napply-patch · Applying patch and refreshing diagnostics...\n"
                       'font-lock-face 'shadow)
                    (niwa-patch-review--body proposal)))
                :after-render
@@ -1369,7 +1369,7 @@ refuses it later, leaves the review open with the conflict shown."
                       (list :result "Error: Patch rejected" :status 'error)))
                    (overlay (plist-get proposal :overlay)))
               (overlay-put overlay 'niwa--remote
-                           '(:body "ApplyPatch is being applied."
+                           '(:body "apply-patch is being applied."
                              :body-kind "text"))
               (niwa-patch-review--render proposal)
               (niwa--prompt-announce overlay)

@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Public note actions and ApplyPatch in real note sessions and source files.
+;; Public note actions and apply-patch in real note sessions and source files.
 
 ;;; Code:
 
@@ -185,7 +185,7 @@
                                          :key (lambda (item) (plist-get item :path)) :test #'equal) :bytes)))
       (with-current-buffer view-buf
         (goto-char (point-min))
-        (search-forward "ApplyPatch ·")
+        (search-forward "apply-patch ·")
         (let ((review (get-char-property (1- (point)) 'niwa-patch-proposal)))
           (niwa-patch-review-submit)
           (should (string-search "waiting change changed" (plist-get review :conflict)))
@@ -232,7 +232,7 @@
       (niwa-note-apply-change note t)
       (with-current-buffer view-buf
         (goto-char (point-min))
-        (search-forward "ApplyPatch ·")
+        (search-forward "apply-patch ·")
         (niwa-patch-review-submit))
       (should (equal "before\nnew\nafter\ncheckout only\n" (niwa-test--read-file file)))
       (should (equal "before\nnew\nafter\n" (niwa-test--read-file draft)))
@@ -255,7 +255,7 @@
         (niwa-note-apply-change note t)
         (with-current-buffer view-buf
           (goto-char (point-min))
-          (search-forward "ApplyPatch ·")
+          (search-forward "apply-patch ·")
           (niwa-patch-review-submit))
         (should (equal final (niwa-test--read-file file)))
         (should (plist-get (car (read-from-string
@@ -314,7 +314,7 @@
       (should-not (overlay-get note 'niwa-note-prepared-change)))))
 
 (niwa-deftest niwa-note-apply-change/restored-draft
-  (:quiet t :doc "native draft ApplyPatch publishes a checked review that still applies after resuming")
+  (:quiet t :doc "native draft apply-patch publishes a checked review that still applies after resuming")
   (niwa-note-change-test--with-draft
       (let* ((uuid (overlay-get note 'niwa-uuid))
              (id (niwa-session-session-id session))
@@ -338,7 +338,7 @@
           (should (equal draft (niwa-note-draft-session-root restored)))
           (with-current-buffer (buffer-local-value 'niwa--view-buffer data)
             (goto-char (point-min))
-            (search-forward "ApplyPatch ·")
+            (search-forward "apply-patch ·")
             (niwa-patch-review-submit))
           (should (equal "before\nnew\nafter\n" (niwa-test--read-file file)))
           (should (assoc file (cdr (assq 0 (niwa-session-file-snapshots restored)))))))))
@@ -380,7 +380,7 @@
       (niwa-note-apply-change note t)
       (with-current-buffer view-buf
         (goto-char (point-min))
-        (search-forward "ApplyPatch ·")
+        (search-forward "apply-patch ·")
         (niwa-patch-review-submit))
       (should (equal (concat "before\nnew\nafter\n" tail) (niwa-test--read-file file)))
       (niwa-note-revert-change note 0)
@@ -1336,7 +1336,7 @@ runpy.run_path(%s, run_name='__main__')
         (search-forward "M two.txt")
         (niwa-patch-review-toggle-selection)
         (goto-char (point-min))
-        (search-forward "ApplyPatch ·")
+        (search-forward "apply-patch ·")
         (niwa-patch-review-submit))
       (should (equal "before\nnew\nafter\n" (niwa-test--read-file file)))
       (should (equal "two old\n" (niwa-test--read-file two)))
@@ -1360,18 +1360,18 @@ runpy.run_path(%s, run_name='__main__')
       (when (eq timing 'before) (niwa-note-apply-change note t))
       (with-current-buffer view-buf
         (goto-char (point-min))
-        (search-forward "ApplyPatch ·")
+        (search-forward "apply-patch ·")
         (niwa-patch-review-submit))
       (when (eq timing 'during)
         (should (equal "before\nold\nafter\nsaved user edit\n" (niwa-test--read-file file)))
         (with-current-buffer view-buf
           (goto-char (point-min))
-          (search-forward "ApplyPatch ·")
+          (search-forward "apply-patch ·")
           (niwa-patch-review-reject))
         (niwa-note-apply-change note t)
         (with-current-buffer view-buf
           (goto-char (point-min))
-          (search-forward "ApplyPatch ·")
+          (search-forward "apply-patch ·")
           (niwa-patch-review-submit)))
       (should (equal "before\nnew\nafter\nsaved user edit\n" (niwa-test--read-file file)))
       (niwa-note-revert-change note 0)
@@ -1390,7 +1390,7 @@ runpy.run_path(%s, run_name='__main__')
     (niwa-note-apply-change note t)
     (with-current-buffer view-buf
       (goto-char (point-min))
-      (search-forward "ApplyPatch ·")
+      (search-forward "apply-patch ·")
       (niwa-patch-review-submit))
     (should (equal (encode-coding-string "before\nn\u00e9w\nafter\nsaved\n" 'utf-8-dos)
                    (niwa-session-artifacts-read-file-raw file))))
@@ -1404,7 +1404,7 @@ runpy.run_path(%s, run_name='__main__')
       (niwa-note-apply-change note t))
     (with-current-buffer view-buf
       (goto-char (point-min))
-      (search-forward "ApplyPatch ·")
+      (search-forward "apply-patch ·")
       (niwa-patch-review-submit))
     (should (equal "before\nold\nafter\n" (niwa-test--read-file file)))
     (with-current-buffer source
@@ -1426,7 +1426,7 @@ runpy.run_path(%s, run_name='__main__')
         (search-forward "M source.txt")
         (niwa-patch-review-toggle-selection)
         (goto-char (point-min))
-        (search-forward "ApplyPatch ·")
+        (search-forward "apply-patch ·")
         (niwa-patch-review-submit))
       (should (equal "two new\n" (niwa-test--read-file two)))
       (should (equal "before\nhuman\nafter\n" (niwa-test--read-file file))))))
@@ -1435,12 +1435,12 @@ runpy.run_path(%s, run_name='__main__')
   (:quiet t)
   ,test
   (test)
-  :doc "successive draft ApplyPatch results stay readable while Apply uses the final draft"
+  :doc "successive draft apply-patch results stay readable while Apply uses the final draft"
   (niwa-note-change-test--with-draft
     (with-current-buffer data-buf
       (insert "*** Improve this note\n")
       (dolist (edit '(("old" . "first proposal") ("first proposal" . "second proposal")))
-        (let* ((tool (niwa-tool-ensure "ApplyPatch"))
+        (let* ((tool (niwa-tool-ensure "apply-patch"))
                (provider (niwa-tool-gptel-tool tool))
                (args (list :patch (format "*** Begin Patch\n*** Update File: source.txt\n@@\n-%s\n+%s\n*** End Patch"
                                           (car edit) (cdr edit))))
@@ -1453,11 +1453,11 @@ runpy.run_path(%s, run_name='__main__')
            (list (list provider args answer))
            (list :buffer data-buf :position (point-marker) :callback #'gptel--insert-response
                  :tools (list provider)
-                 :tool-use (list (list :id (cdr edit) :name "ApplyPatch" :args args :result answer)))))))
+                 :tool-use (list (list :id (cdr edit) :name "apply-patch" :args args :result answer)))))))
     (with-current-buffer view-buf
       (niwa-view--full-rerender)
       (goto-char (point-min))
-      (while (search-forward "✓ ApplyPatch" nil t)
+      (while (search-forward "✓ apply-patch" nil t)
         (let ((row (match-beginning 0)))
           (when (get-text-property row 'niwa-view-collapsed)
             (goto-char row)

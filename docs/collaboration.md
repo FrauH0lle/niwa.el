@@ -1303,7 +1303,7 @@ deletes the artifact or creates another one.
 
 A committed file change fires the store's change notification
 (`niwa-artifact-store-changed-functions`), so origin session rooms, the
-lobby and their viewers refresh their listings as after a local `ApplyPatch`.
+lobby and their viewers refresh their listings as after a local `apply-patch`.
 The room's consumers get a change event for it, as below.
 
 Consumers cannot list, save or restore versions; versions stay the origin's
@@ -1351,7 +1351,7 @@ machine awake under the lobby's rule (`shared artifact active`).
 Another niwa consumes an artifact link as a **remote artifact**: the
 whiteboard, document or HTML artifact is listed with the workspace's own
 artifacts and agents use it through the same `artifact://` addresses,
-`artifact-edit` and `ApplyPatch`, while every read and edit goes live to the
+`artifact-edit` and `apply-patch`, while every read and edit goes live to the
 origin. Nothing about it is written into the local artifact store and nothing
 is cached.
 
@@ -1400,7 +1400,7 @@ origin's working-stretch versions.
 A remote HTML artifact's files have addresses of their own,
 `artifact://ID/files/PATH`, never local paths: Read `artifact://ID/files` lists
 them and `artifact://ID/files/PATH` reads one (the room's `files` and `read`
-with `file`). `ApplyPatch` takes them as operands. It reads each file it
+with `file`). `apply-patch` takes them as operands. It reads each file it
 updates, deletes or moves with its hash, applies the hunks to that content and
 sends every result in one `write-files` with the hash it read; an added file
 or a move's destination goes without a hash, so it is only created, and a
@@ -1417,7 +1417,7 @@ Artifact operands identify remote content, not local paths. An active Plan
 draft cannot patch them.
 
 The browser viewer opens a remote HTML artifact from its store listing row
-(`artifact:ID`), and an `ApplyPatch` of one of its files projects a card;
+(`artifact:ID`), and an `apply-patch` of one of its files projects a card;
 either fetch reads the file from the origin when a guest opens it, the primary
 file for the listing row. The card's size is that of the bytes the patch
 wrote, known without asking the origin. Versions of a remote artifact are not
@@ -2181,7 +2181,7 @@ Each response is capped at 50,000 output bytes and repeated requests from one
 guest are throttled. View-only guests can use the link.
 Nested open and closed choices survive record updates, reconnect snapshots
 and agent transcript refreshes; the composer draft stays untouched. Direct
-ApplyPatch calls keep artifact cards and diff presentation.
+apply-patch calls keep artifact cards and diff presentation.
 
 ## Artifact viewing
 
@@ -2198,7 +2198,7 @@ Cards, attached-item chips and the artifact panel display the store title;
 a secondary file adds its relative filename so files stay distinguishable.
 Browser history retains that title, while downloads keep the actual filename.
 File stats and title metadata are memoized against per-publish-tick target round
-trips and invalidated when ApplyPatch settles or the store changes. A deleted artifact still
+trips and invalidated when apply-patch settles or the store changes. A deleted artifact still
 projects, marked missing, so it reads as deleted rather than as a gap
 in the log. The sidebar combines live and archived artifact records with
 the store artifacts attached to the room's session (last record per name

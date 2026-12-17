@@ -11,7 +11,7 @@ A workspace lobby is the project's view, so a full or owner link can browse,
 read, upload and remove the project's files from the browser, and a room's
 full link can add a prompt's attachments to the project. These are direct
 changes by the link holder. They do not go through the model, its permission
-checks, or ApplyPatch review. A view link sees no project files at all.
+checks, or apply-patch review. A view link sees no project files at all.
 
 Uploads land in any listed folder of the project, not in a confined drop
 folder such as `workspace://work/`. An upload creates a new file and never

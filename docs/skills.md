@@ -201,7 +201,7 @@ Bundled skills currently include:
 - `frontend` — guidance for complete frontend implementations across mobile
   and desktop.
 - `clean-work` — user-only housekeeping for confirmed obsolete shared working
-  material, using ApplyPatch.
+  material, using apply-patch.
 - `schedule` — `$schedule [workspace] [timing] prompt`: instructs the model to
   use the `schedule` tool for a wake-up or, with `workspace`, a workspace
   schedule, and to chain one-shot wake-ups when there is no fixed interval.
@@ -981,7 +981,7 @@ See [retained instruction context](architecture.md#retained-instruction-context)
 The bundled `$clean-work [focus]` workflow reviews `workspace://work/` for confirmed
 duplicates, superseded drafts and completed handoffs. It preserves unresolved
 work and files that may still be in active use, prefers deletion when only
-future usefulness is doubtful, checks surviving sources, and uses ApplyPatch.
+future usefulness is doubtful, checks surviving sources, and uses apply-patch.
 It does not expire files by age or reorganize folders.
 It is an explicit, conservative cleanup within a conversation. Automatic
 cleanup belongs to memory consolidation, which extracts lasting knowledge from

@@ -362,7 +362,7 @@
               (niwa-tool-resolve (plist-get metadata :tool-specs)))
              (active
               (mapcar #'niwa-tool-name (plist-get resolved :active))))
-        (should (equal '("ApplyPatch" "Delegate" "Inbox" "bash" "eval" "execution-io" "glob" "grep"
+        (should (equal '("Delegate" "Inbox" "apply-patch" "bash" "eval" "execution-io" "glob" "grep"
                          "monitor" "notify" "read" "schedule" "skill")
                        (sort active #'string<))))))
 
@@ -465,7 +465,7 @@
         (gptel--known-presets nil))
     (niwa-tools-register)
     (niwa--define-presets)
-    (pcase-dolist (`(,preset . ,names) '((niwa-lean "read" "bash" "ApplyPatch" "eval")
+    (pcase-dolist (`(,preset . ,names) '((niwa-lean "read" "bash" "apply-patch" "eval")
                                          (niwa-bash "bash" "eval")))
       (with-temp-buffer
         (niwa-preset--refresh-tools preset)
@@ -516,7 +516,7 @@
     (with-temp-buffer
       (niwa-preset--refresh-tools 'niwa-lean)
       (niwa-preset--setup-extras 'niwa-lean)
-      (should (equal '("read" "bash" "ApplyPatch" "eval" "glob")
+      (should (equal '("read" "bash" "apply-patch" "eval" "glob")
                      (mapcar #'gptel-tool-name gptel-tools)))
       ;; The preset's short description wins over the extra's registered one.
       (should (string-search "Manual: niwa://docs/tools/execution.md"

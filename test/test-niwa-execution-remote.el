@@ -414,7 +414,7 @@ target filesystem, bash and Eval use their production paths in BUFFER."
                                          result))
                   (should-not (string-search "root-marker" result))))
               (test-niwa-execution-remote--run-tool
-               session "ApplyPatch"
+               session "apply-patch"
                '(:patch "*** Begin Patch\n*** Add File: cwd-patch.txt\n+child patch\n*** End Patch")
                agent-buffer)
               (should (file-exists-p (file-name-concat child "cwd-patch.txt")))
@@ -1425,7 +1425,7 @@ connection charges for, so the program path is proved here too."
       (should (string-match-p (regexp-quote native-file) grep)))
     (let ((result
            (test-niwa-execution-remote--run-tool
-            session "ApplyPatch"
+            session "apply-patch"
             (list
              :patch
              (string-join

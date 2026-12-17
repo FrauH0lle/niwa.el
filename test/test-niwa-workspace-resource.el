@@ -409,7 +409,7 @@
           (dolist (address (append addresses (list (concat link "/tasks/") (concat link "/tasks/1")
                                                    (concat link "/goal"))))
             (niwa-resource-workspace-test--call
-             nil "ApplyPatch" :patch (concat "*** Begin Patch\n*** Delete File: " address "\n*** End Patch"))
+             nil "apply-patch" :patch (concat "*** Begin Patch\n*** Delete File: " address "\n*** End Patch"))
             (should (equal path (niwa-session-save-path niwa--session)))
             (should-not (niwa-session-save-path other))))))))
 

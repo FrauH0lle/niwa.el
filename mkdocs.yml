@@ -36,7 +36,7 @@ nav:
       - Decision records: adr/README.md
   - Tool reference:
       - Files and search: tools/files.md
-      - ApplyPatch: tools/applypatch.md
+      - apply-patch: tools/applypatch.md
       - Execution: tools/execution.md
       - Resource addresses: tools/resources.md
       - Eval specialists: tools/eval.md

@@ -200,7 +200,7 @@ Use THREAD if supplied, else the fixture's default thread."
     (write-region "READ-MARKER" nil source nil 'silent)
     (write-region "BRIDGE-MARKER" nil bridge nil 'silent)
     `(("read" :file_path ,source)
-      ("ApplyPatch" :patch ,(format "*** Begin Patch\n*** Add File: %s\n+PATCH-MARKER\n*** End Patch\n" patch))
+      ("apply-patch" :patch ,(format "*** Begin Patch\n*** Add File: %s\n+PATCH-MARKER\n*** End Patch\n" patch))
       ("bash" :command "printf BASH-MARKER" :description "Print inert acceptance marker")
       ("eval" :mode "live"
        :expression ,(format "(concat \"LIVE-MARKER \" (niwa-call-tool \"read\" :file_path %S))" bridge)))))
@@ -239,11 +239,11 @@ Use THREAD if supplied, else the fixture's default thread."
                 (should (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection "repeat") :phase)))))
             (should (= 1 (length rosters)))
             (let ((names (sort (car rosters) #'string<)))
-              (dolist (name '("read" "ApplyPatch" "bash" "eval"))
+              (dolist (name '("read" "apply-patch" "bash" "eval"))
                 (should (member name names)))
               (if baseline (should (equal baseline names)) (setq baseline names)))
             (should (= 4 (length results)))
-            (dolist (pair '(("read" . "READ-MARKER") ("ApplyPatch" . "Applied patch: 1 change")
+            (dolist (pair '(("read" . "READ-MARKER") ("apply-patch" . "Applied patch: 1 change")
                             ("bash" . "BASH-MARKER")
                             ("eval" . "LIVE-MARKER")))
               (should (string-search (cdr pair) (cdr (assoc (car pair) results)))))
@@ -297,7 +297,7 @@ Use THREAD if supplied, else the fixture's default thread."
                         ("read" :file_path ,evidence)
                         ("read" :file_path "memory://journal/")
                         ("grep" :pattern "JOURNAL-ONLY" :path "memory://journal/" :output_mode "content")
-                        ("ApplyPatch" :patch
+                        ("apply-patch" :patch
                          "*** Begin Patch\n*** Add File: memory://local-niwa/added.md\n+NEW-TOPIC\n*** End Patch")))
           (let* ((marker (format "MEMORY-PROBE-%s" origin))
                  (buffer
@@ -329,8 +329,8 @@ Use THREAD if supplied, else the fixture's default thread."
             (let* ((first-prompt (cl-find-if (lambda (payload) (string-search marker payload))
                                              (if acp-p (prompts) (reverse (prompts)))))
                    (reads (mapconcat (lambda (pair) (format "%s" (cdr pair)))
-                                     (assoc-delete-all "ApplyPatch" (copy-sequence results)) "\n"))
-                   (patch-result (format "%s" (cdr (assoc "ApplyPatch" results))))
+                                     (assoc-delete-all "apply-patch" (copy-sequence results)) "\n"))
+                   (patch-result (format "%s" (cdr (assoc "apply-patch" results))))
                    (glob-result (cdr (assoc "glob" results))))
               (should (string-search "PROJECT-INDEX" first-prompt))
               (should (string-search "PROJECT-TOPIC" reads))

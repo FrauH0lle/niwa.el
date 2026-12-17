@@ -219,7 +219,7 @@
                         "." "%2E%2e" "%00" "%FF" "%xx" "uri%"))
           (test-niwa-resource-mcp--call nil "read" :file_path (concat "mcp://docs/" tail)))
         (test-niwa-resource-mcp--call
-         nil "ApplyPatch" :patch "*** Begin Patch\n*** Delete File: mcp://docs/uri\n*** End Patch")
+         nil "apply-patch" :patch "*** Begin Patch\n*** Delete File: mcp://docs/uri\n*** End Patch")
         (test-niwa-resource-mcp--call nil "grep" :path "mcp://" :pattern "." :glob "*")
         (test-niwa-resource-mcp--call nil "grep" :path "mcp://docs" :pattern "." :type "md")
         (should-not calls)))))

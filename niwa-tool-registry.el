@@ -63,7 +63,7 @@ other consumers invoke renderers with this variable nil.")
 Parallel struct alongside `gptel-tool'.  `niwa-tool' holds behavioral
 metadata (permissions, groups, read-only status).  The `gptel-tool' is
 created as a side effect of registration and handles serialization."
-  name              ; string: "read", "ApplyPatch", "bash"
+  name              ; string: "read", "apply-patch", "bash"
   handler           ; function: the actual tool implementation
   description       ; string: short LLM-facing schema description
   summary           ; string: searchable catalog summary
@@ -121,7 +121,7 @@ created as a side effect of registration and handles serialization."
      niwa-tool-introspect niwa-tool-introspect--register)
     ("glob" "grep" "read"
      niwa-tool-fs niwa-tool-fs--register)
-    ("ApplyPatch" niwa-tool-patch-registration niwa-tool-patch-register)
+    ("apply-patch" niwa-tool-patch-registration niwa-tool-patch-register)
     ("artifact-create" "artifact-edit" "artifact-save-image"
      niwa-tool-editing niwa-tool-editing--register)
     ("goal-create" "goal-update" niwa-tool-goal niwa-tool-goal--register)
@@ -268,7 +268,7 @@ inside gptel's curl process sentinel, and gptel calls
 `gptel--fsm-transition' outside its own `with-demoted-errors' guard, so an
 error escaping here kills the sentinel before it advances the request and
 the turn then waits forever for a tool result that is never dispatched.  A
-`display-arg' slot is caller-supplied and parses model output -- ApplyPatch
+`display-arg' slot is caller-supplied and parses model output -- apply-patch
 parses the patch itself -- which is exactly the kind of code that signals on
 input nobody anticipated.  Losing the label is an acceptable outcome, and
 one this function already documents; losing the turn is not."

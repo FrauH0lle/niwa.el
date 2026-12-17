@@ -505,7 +505,7 @@ malformed returns are surfaced once per tool via `niwa--warn-once';
 callers treat a nil return as \"use the generic tool renderer\".
 
 The renderer receives RENDER-DATA as-is (possibly nil): data-driven
-renderers like the ApplyPatch summary can check for their kind
+renderers like the apply-patch summary can check for their kind
 and opt out; output-driven renderers (grep, bash, read, ...) work
 straight off ARGS and RESULT without needing render-data.
 NAME is needed when no registered tool exists for a historical row."

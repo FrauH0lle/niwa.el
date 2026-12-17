@@ -32,14 +32,14 @@ This project's artifact store:
 
 ## Rules
 
-- Start a new artifact with ApplyPatch: Add File at
+- Start a new artifact with apply-patch: Add File at
   `<store>/<id>/<name>`, where `<id>` is a new directory named for what the
   artifact shows (`checkout-flow/`, not `test/`; letters, digits, `-` and
   `_`) and `<name>` its file (`index.html`, `notes.md`). An existing
   directory means the id is taken, even by another file name: list the
   store first, then pick another id, or update that artifact if it is the
   one you meant.
-- Update an existing artifact with ApplyPatch on its file. Another session
+- Update an existing artifact with apply-patch on its file. Another session
   may have changed it since you read it; a failed hunk means reread and
   patch again. Writing an artifact attaches it to this session, and a
   successful write also publishes its card to a live collaboration room.

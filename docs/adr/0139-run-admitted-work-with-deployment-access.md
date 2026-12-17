@@ -19,6 +19,6 @@ delivery. Never infer that an interrupted send is safe to repeat. A comment
 approval cannot authorize a draft pull request, even through the same tool.
 
 Keep Plan, Note Apply, Rewind, and opt-in `PreToolUse` review as workflow
-controls, not isolation. ApplyPatch and `schedule` no longer prompt for per-call
+controls, not isolation. apply-patch and `schedule` no longer prompt for per-call
 approval. Rewind offers snapshot differences as review
 candidates, not as a guarantee that every effect can be undone.

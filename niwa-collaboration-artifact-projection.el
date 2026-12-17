@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Maps settled ApplyPatch render data onto artifact cards for writes into
+;; Maps settled apply-patch render data onto artifact cards for writes into
 ;; the workspace artifact store.  This is
 ;; the path-domain and file-stat leaf used by collaboration projection; file
 ;; bytes remain host-only until an authenticated guest requests a published
@@ -71,7 +71,7 @@ SIZE is nil for a missing file; REVISION is its
 `niwa-collaboration--artifact-revision'.
 Projection runs on every coalesced publish tick, so a remote session
 would otherwise pay one target round trip per artifact per tick.  The
-small cache is cleared when ApplyPatch settles and whenever the artifact
+small cache is cleared when apply-patch settles and whenever the artifact
 store changes.")
 
 (defvar niwa-collaboration--artifact-metadata (make-hash-table :test #'equal)
@@ -118,9 +118,9 @@ without target I/O on streaming projection ticks."
           (format "%s · %s" title file))))))
 
 (defun niwa-collaboration--remote-artifact-field (session file)
-  "Return the card of settled ApplyPatch FILE in a remote artifact, or nil.
+  "Return the card of settled apply-patch FILE in a remote artifact, or nil.
 FILE's path is artifact://ALIAS/files/PATH of an artifact SESSION's
-workspace has attached.  Its size is that of the bytes ApplyPatch wrote,
+workspace has attached.  Its size is that of the bytes apply-patch wrote,
 which FILE records."
   (pcase-let* ((path (or (plist-get file :move-path) (plist-get file :path)))
                (`(,alias . ,relative) (niwa-resource-remote-file path))
@@ -140,9 +140,9 @@ which FILE records."
                   (list :title (format "%s · %s" title relative))))))))
 
 (defun niwa-collaboration--artifact-field (session file base-directory)
-  "Return artifact fields for settled ApplyPatch FILE, or nil.
+  "Return artifact fields for settled apply-patch FILE, or nil.
 SESSION supplies the artifact root and execution target.  BASE-DIRECTORY is
-the directory against which ApplyPatch resolved relative paths.  Move records
+the directory against which apply-patch resolved relative paths.  Move records
 publish their destination; deletes publish no new card, while an older card
 for the deleted path will re-project as missing."
   (if (plist-get file :binding)
@@ -150,7 +150,7 @@ for the deleted path will re-project as missing."
     (niwa-collaboration--local-artifact-field session file base-directory)))
 
 (defun niwa-collaboration--local-artifact-field (session file base-directory)
-  "Return artifact fields for settled ApplyPatch FILE in the local store.
+  "Return artifact fields for settled apply-patch FILE in the local store.
 See `niwa-collaboration--artifact-field' for SESSION and BASE-DIRECTORY."
   (let ((session-target (niwa-session-execution-target session)))
     (when-let* (((not (eq (plist-get file :kind) 'delete)))
@@ -183,7 +183,7 @@ See `niwa-collaboration--artifact-field' for SESSION and BASE-DIRECTORY."
                   (list :size (car stat) :artifactRevision (cdr stat))))))))
 
 (defun niwa-collaboration--artifact-fields (render-data)
-  "Return artifact field plists from settled ApplyPatch RENDER-DATA.
+  "Return artifact field plists from settled apply-patch RENDER-DATA.
 Runs in the projected transcript buffer so `default-directory' matches the
 path base used by the tool.  Persisted render data contains selected applied
 files only, making it authoritative over the authored patch arguments."

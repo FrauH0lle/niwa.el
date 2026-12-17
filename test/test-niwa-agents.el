@@ -410,7 +410,7 @@
 
   :doc "worker has independent broad implementation capabilities"
   (let ((tools (test-niwa-agents--resolved-tool-names "worker")))
-    (dolist (tool '("read" "ApplyPatch" "bash" "eval"
+    (dolist (tool '("read" "apply-patch" "bash" "eval"
                     "xref-definitions" "skill" "task-write"))
       (should (member tool tools))))
 

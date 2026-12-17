@@ -443,7 +443,7 @@
           (write-region "<h1>root</h1>" nil root-artifact-path nil 'silent)
           (setq canonical
                 (list (list :id "agent-artifact" :kind "tool" :revision 0
-                            :name "ApplyPatch" :artifact "agent.html"
+                            :name "apply-patch" :artifact "agent.html"
                             :artifact-path artifact-path)))
           (setq now 1012.0 sent nil)
           (niwa-collaboration--handle-fetch-agent

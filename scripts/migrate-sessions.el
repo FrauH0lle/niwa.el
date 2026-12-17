@@ -212,6 +212,7 @@ Return POLICY itself when no conversion is needed."
     (("niwa" "SharedEdit") . ("niwa" "artifact-edit"))
     (("niwa" "SharedSaveImage") . ("niwa" "artifact-save-image"))
     (("niwa" "Eval") . ("niwa" "eval"))
+    (("niwa" "ApplyPatch") . ("niwa" "apply-patch"))
     (("niwa" "Bash") . ("niwa" "bash"))
     (("niwa" "Monitor") . ("niwa" "monitor"))
     (("niwa" "WriteStdin") . ("niwa" "execution-io"))

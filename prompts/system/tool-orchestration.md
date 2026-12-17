@@ -13,7 +13,7 @@ Batch independent tool calls; sequence dependencies, conflicting mutations, and
 approval boundaries. Inspect results before acting on them.
 
 Resource addresses in context updates name tool targets. Pass them directly to
-`read`, `glob`, `grep`, or permitted `ApplyPatch`, subject to each tool's rules.
+`read`, `glob`, `grep`, or permitted `apply-patch`, subject to each tool's rules.
 
 An address is a tool target, not an attachment, skill invocation, or delegation.
 Emitted `@`/`$` forms are user-composer syntax and

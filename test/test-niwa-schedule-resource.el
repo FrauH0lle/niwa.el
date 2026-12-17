@@ -576,7 +576,7 @@
             (niwa-session-artifacts-assert-new-mutation-authority niwa--session)
             (dolist (address (list job run wake))
               (niwa-schedule-resource-test--call
-               nil "ApplyPatch" :patch (concat "*** Begin Patch\n*** Delete File: " address "\n*** End Patch")))
+               nil "apply-patch" :patch (concat "*** Begin Patch\n*** Delete File: " address "\n*** End Patch")))
             (should (equal before (snapshot)))
             (should-not payloads)))))))
 

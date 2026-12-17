@@ -172,7 +172,7 @@
             (let ((address (concat index tail)))
               (test-niwa-history-session--call nil "glob" :pattern "*" :path address)
               (test-niwa-history-session--call
-               nil "ApplyPatch" :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" address))))
+               nil "apply-patch" :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" address))))
           (dolist (tail '("segment-0001.chat.org" "root#" "root?x" "root/*" "root/%2F" "root/../x"
                           "root/check/turns/id"))
             (test-niwa-history-session--call nil "read" :file_path (concat index tail)))
@@ -225,7 +225,7 @@
               (should (string-search address (test-niwa-history-session--call t "read" :file_path manual))))
             (dolist (guess (list (concat address sid) (concat address "#x")))
               (test-niwa-history-session--call nil "read" :file_path guess))
-            (test-niwa-history-session--call nil "ApplyPatch" :patch
+            (test-niwa-history-session--call nil "apply-patch" :patch
                                              "*** Begin Patch\n*** Delete File: workspace://history/\n*** End Patch"))
           (should (string-search link (test-niwa-history-session--call t "read" :file_path index)))
           (let ((page (test-niwa-history-session--call t "read" :file_path link :offset 2 :limit 1)))
@@ -1347,7 +1347,7 @@
                     (test-niwa-history-session--call nil "read" :file_path invalid))
                   (test-niwa-history-session--call nil "glob" :pattern "*" :path link)
                   (test-niwa-history-session--call
-                   nil "ApplyPatch" :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" link))
+                   nil "apply-patch" :patch (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" link))
                   (let ((first (test-niwa-history-session--call t "grep" :path path :pattern "Repeated"
                                                                 :output_mode "content" :head_limit 1)))
                     (should (= 1 (test-niwa-history-session--count "Repeated answer" first))))

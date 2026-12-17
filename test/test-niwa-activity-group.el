@@ -187,8 +187,8 @@
                   (car (niwa-activity-group-partition
                         (list (niwa-activity-group-test--tool "bash" 'failed)
                               (niwa-activity-group-test--tool "bash")
-                              (niwa-activity-group-test--tool "ApplyPatch" 'failed)
-                              (niwa-activity-group-test--tool "ApplyPatch")
+                              (niwa-activity-group-test--tool "apply-patch" 'failed)
+                              (niwa-activity-group-test--tool "apply-patch")
                               (niwa-activity-group-test--tool "grep" 'failed)
                               (niwa-activity-group-test--tool "read"))
                         nil))
@@ -196,7 +196,7 @@
         (part (lambda (summary text)
                 (get-text-property (string-search text summary)
                                    'niwa-activity-group-part summary))))
-    (should (equal (concat "6 calls: ran 2 commands (1 failed), ApplyPatch ×2 (1 failed), "
+    (should (equal (concat "6 calls: ran 2 commands (1 failed), apply-patch ×2 (1 failed), "
                            "searched 1 pattern (1 failed), read 1 file")
                    summary))
     (should-not (string-search "failed:" summary))

@@ -1,4 +1,4 @@
-;;; test-niwa-tool-patch.el --- Tests for ApplyPatch -*- lexical-binding: t -*-
+;;; test-niwa-tool-patch.el --- Tests for apply-patch -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
@@ -720,7 +720,7 @@
   :doc "Registers one reviewed aggregate edit tool with one patch argument"
   (progn
     (niwa-tool-patch-register)
-    (let ((tool (niwa-tool-get "ApplyPatch")))
+    (let ((tool (niwa-tool-get "apply-patch")))
       (should tool)
       (should (equal '(edit reviewed-edit) (niwa-tool-groups tool)))
       (should (niwa-tool-snapshot-p tool))
@@ -1501,14 +1501,14 @@
 (niwa-deftest niwa-tool-patch--render
   (:doc "Produces one collapsible aggregate with per-file diff blocks") ,test (test)
   (let ((rendered (niwa-tool-patch--render
-                   "ApplyPatch" nil nil
+                   "apply-patch" nil nil
                    '(:kind patch
                      :applied 3 :total 3 :comments 0
                      :files ((:path "a" :kind update :added 1 :deleted 1
                               :diff "@@\n-x\n+y")
                              (:path "b" :kind add :added 2 :deleted 0
                               :diff "+one\n+two"))))))
-    (should (equal "ApplyPatch: 2 files · 3 changes (+3 -1)"
+    (should (equal "apply-patch: 2 files · 3 changes (+3 -1)"
                    (plist-get rendered :header)))
     (should (string-search "M a · +1 −1" (plist-get rendered :body)))
     (should (string-search "A b · +2 −0" (plist-get rendered :body)))
@@ -1523,29 +1523,29 @@
 
   :doc "Reports partial application and sent comments"
   (let ((rendered (niwa-tool-patch--render
-                   "ApplyPatch" nil nil
+                   "apply-patch" nil nil
                    '(:kind patch
                      :applied 1 :total 3 :comments 2
                      :files ((:path "a" :kind update :added 1 :deleted 1
                               :diff "@@\n-x\n+y"))))))
-    (should (equal "ApplyPatch: 1 file · 1/3 changes · 2 comments sent (+1 -1)"
+    (should (equal "apply-patch: 1 file · 1/3 changes · 2 comments sent (+1 -1)"
                    (plist-get rendered :header))))
 
   :doc "Labels a comment-only settlement as a revision request"
   (let ((rendered (niwa-tool-patch--render
-                   "ApplyPatch" nil nil
+                   "apply-patch" nil nil
                    '(:kind patch :applied 0 :total 2 :comments 1
                      :files nil
                      :notes ("Rejected: a.el hunk 1"
                              "Feedback: a.el hunk 1: why")))))
-    (should (equal "ApplyPatch: revision requested · 1 comment sent"
+    (should (equal "apply-patch: revision requested · 1 comment sent"
                    (plist-get rendered :header)))
     (should (equal "Rejected: a.el hunk 1\nFeedback: a.el hunk 1: why"
                    (plist-get rendered :body))))
 
   :doc "A reviewed applied patch opens on a leading-changes preview"
   (let ((rendered (niwa-tool-patch--render
-                   "ApplyPatch" nil nil
+                   "apply-patch" nil nil
                    '(:kind patch :reviewed t
                      :applied 3 :total 3 :comments 0
                      :files ((:path "a" :kind update :added 2 :deleted 1
@@ -1569,7 +1569,7 @@
              (:kind patch :reviewed t :applied 0 :total 1 :comments 1
               :files nil :notes ("Rejected: a hunk 1"))))
     (let ((rendered (niwa-tool-patch--render
-                     "ApplyPatch" nil nil render-data)))
+                     "apply-patch" nil nil render-data)))
       (should (plist-get rendered :initially-collapsed-p))
       (should-not (plist-get rendered :preview-body)))))
 

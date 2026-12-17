@@ -72,7 +72,7 @@ children inherit it unless they select another directory. Conversation Fork and
 Worktree Fork still start with no retained agents under
 [ADR 0062](adr/0062-do-not-clone-live-agents-into-session-forks.md). Fresh agents
 there inherit the forked session's directory. The directory applies consistently
-to bash and eval, ordinary relative read/glob/grep/ApplyPatch paths, and
+to bash and eval, ordinary relative read/glob/grep/apply-patch paths, and
 environment observations. Workspace instruction discovery
 in an external linked checkout uses that checkout's root. Logical resource
 addresses such as `sessions://current/work/` retain their own roots.
@@ -843,10 +843,10 @@ turn routes, makes no call, or uses `notify`.
 The retained-agent tree shares the root session's `sessions://current/work/` namespace,
 with session-owned `sessions://current/plans/` and workspace-owned `workspace://work/`
 for notes, findings and handoffs across sessions. In Plan outside a verified
-draft, ApplyPatch stays available to retained agents only for session-owned
+draft, apply-patch stays available to retained agents only for session-owned
 `sessions://current/work/` and `sessions://current/plans/` descendants. It rejects ordinary, shared, memory, or bare endpoints,
 including mixed proposals, before materialization. A verified draft supplies
-a working directory for bash and ApplyPatch, not OS confinement.
+a working directory for bash and apply-patch, not OS confinement.
 
 Every agent turn started under Plan carries immutable Plan read-only
 authority: a spawn or follow-up made while sticky Plan is active stamps the

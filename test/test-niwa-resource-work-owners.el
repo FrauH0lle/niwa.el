@@ -36,7 +36,7 @@
           (address "workspace://work/%CE%B2%23%25.md"))
       (with-current-buffer author
         (should (string-search "workspace://work/" (niwa-work-test--call t "read" :file_path "workspace://")))
-        (niwa-work-test--call t "ApplyPatch" :patch
+        (niwa-work-test--call t "apply-patch" :patch
                               (format "*** Begin Patch\n*** Add File: %s\n+# Here\n+handoff text\n*** End Patch" address))
         (let ((save (niwa-session-save-path niwa--session)))
           (kill-buffer author)
@@ -58,9 +58,9 @@
            (address (concat root "/work/secret.md")))
       (with-current-buffer author
         (should (string-search (concat root "/work/") (niwa-work-test--call t "read" :file_path "sessions://current")))
-        (niwa-work-test--call t "ApplyPatch" :patch
+        (niwa-work-test--call t "apply-patch" :patch
                               "*** Begin Patch\n*** Add File: sessions://current/work/secret.md\n+secret\n*** End Patch")
-        (niwa-work-test--call t "ApplyPatch" :patch
+        (niwa-work-test--call t "apply-patch" :patch
                               "*** Begin Patch\n*** Add File: sessions://current/plans/draft.md\n+secret plan\n*** End Patch")
         (dolist (result (list (niwa-work-test--call t "read" :file_path "sessions://current/work/")
                               (niwa-work-test--call t "glob" :path "sessions://current/work/" :pattern "*.md")
@@ -72,7 +72,7 @@
         (niwa-work-test--call nil "read" :file_path address)
         (niwa-work-test--call nil "glob" :path (concat root "/work/") :pattern "*")
         (niwa-work-test--call nil "grep" :path address :pattern "secret")
-        (niwa-work-test--call nil "ApplyPatch" :patch
+        (niwa-work-test--call nil "apply-patch" :patch
                               (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" address)))
       (with-current-buffer author
         (should (string-search "secret" (niwa-work-test--call t "read" :file_path address)))))))
@@ -88,7 +88,7 @@
            (draft (concat plans "draft.md"))
            archive)
       (with-current-buffer author
-        (niwa-work-test--call t "ApplyPatch" :patch
+        (niwa-work-test--call t "apply-patch" :patch
                               "*** Begin Patch\n*** Add File: sessions://current/plans/draft.md\n+draft text\n*** End Patch")
         (should-not (niwa-session-plan-metadata owner))
         (should-not (niwa-session-goal owner))
@@ -96,7 +96,7 @@
         (niwa-plan-accept "archived choice" owner author)
         (setq archive (concat plans (file-name-nondirectory
                                      (plist-get (niwa-session-plan-metadata owner) :accepted-path))))
-        (niwa-work-test--call nil "ApplyPatch" :patch
+        (niwa-work-test--call nil "apply-patch" :patch
                               (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" archive))
         (niwa-work-test--call nil "read" :file_path (concat root "/work/plans/draft.md")))
       (with-current-buffer peer
@@ -107,7 +107,7 @@
         (should (string-search "archived choice" (niwa-work-test--call t "read" :file_path archive)))
         (should (string-search archive (niwa-work-test--call t "grep" :path plans :pattern "archived")))
         (should (string-search draft (niwa-work-test--call t "glob" :path plans :pattern "*.md")))
-        (niwa-work-test--call nil "ApplyPatch" :patch
+        (niwa-work-test--call nil "apply-patch" :patch
                               (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" draft))
         (should (string-search "draft text" (niwa-work-test--call t "read" :file_path draft)))
         (niwa-coordination-register-task workspace (niwa-session-session-id niwa--session) t)
@@ -151,7 +151,7 @@
            (owner (buffer-local-value 'niwa--session author))
            (plans (format "sessions://%s/plans/" (niwa-session-session-id owner))))
       (with-current-buffer author
-        (niwa-work-test--call t "ApplyPatch" :patch
+        (niwa-work-test--call t "apply-patch" :patch
                               "*** Begin Patch\n*** Add File: sessions://current/work/private/note.md\n+secret\n*** End Patch")
         (let ((local (file-name-concat (niwa-session-save-path owner) "local")))
           (make-symbolic-link (file-name-concat local "private") (file-name-concat local "plans"))
@@ -166,11 +166,11 @@
     (with-current-buffer (niwa--chat-buffer "Owner" t workspace)
       (let ((draft "sessions://current/plans/draft.md")
             (current "sessions://current/plans/current.md"))
-        (niwa-work-test--call t "ApplyPatch" :patch
+        (niwa-work-test--call t "apply-patch" :patch
                               (format "*** Begin Patch\n*** Add File: %s\n+old\n*** End Patch" draft))
         (niwa--ensure-chat-preset (current-buffer))
         (should (niwa-session-artifacts-save niwa--session (current-buffer) nil t))
-        (niwa-work-test--call t "ApplyPatch" :patch
+        (niwa-work-test--call t "apply-patch" :patch
                               (format "*** Begin Patch\n*** Update File: %s\n@@\n-old\n+revised\n*** End Patch" draft))
         (should (string-search "revised" (niwa-work-test--call t "read" :file_path draft)))
         (should-not (niwa-session-plan-metadata niwa--session))
@@ -192,7 +192,7 @@
                                       (format "*** Add File: %s\n+shadow" link)
                                       (format "*** Update File: %s\n*** Move to: sessions://current/plans/shadow.md" link)
                                       (format "*** Update File: %s\n*** Move to: %s" draft link)))
-                  (let ((result (niwa-work-test--call nil "ApplyPatch" :patch
+                  (let ((result (niwa-work-test--call nil "apply-patch" :patch
                                                       (format "*** Begin Patch\n%s\n*** End Patch" change))))
                     (should (string-search "immutable" result))
                     (should (string-search draft result))))
@@ -215,7 +215,7 @@
            (root (format "sessions://%s" (niwa-session-session-id owner)))
            (plans (concat root "/plans/")))
       (with-current-buffer author
-        (niwa-work-test--call t "ApplyPatch" :patch
+        (niwa-work-test--call t "apply-patch" :patch
                               "*** Begin Patch\n*** Add File: sessions://current/plans/draft.md\n+secret\n*** End Patch"))
       (with-current-buffer (niwa--chat-buffer "Peer" t workspace)
         (should (string-search "secret" (niwa-work-test--call t "read" :file_path (concat plans "draft.md"))))
@@ -238,7 +238,7 @@
            (plans (format "sessions://%s/plans/" (niwa-session-session-id owner)))
            (start (symbol-function 'niwa-execution-start-helper)))
       (with-current-buffer author
-        (niwa-work-test--call t "ApplyPatch" :patch
+        (niwa-work-test--call t "apply-patch" :patch
                               "*** Begin Patch\n*** Add File: sessions://current/plans/draft.md\n+secret match\n*** End Patch"))
       (with-current-buffer (niwa--chat-buffer "Peer" t workspace)
         (dolist (action '(deliver cancel replace revoke))
@@ -276,7 +276,7 @@
         (with-current-buffer (niwa--chat-buffer "Author" t project)
           (puthash (niwa-execution-target-identity (niwa-session-execution-target niwa--session))
                    t niwa-session-durability--disclosed-targets)
-          (niwa-work-test--call t "ApplyPatch" :patch
+          (niwa-work-test--call t "apply-patch" :patch
                                 (format "*** Begin Patch\n*** Add File: %s\n+remote note\n*** End Patch" link)))
         (should (file-regular-p (file-name-concat native ".niwa/shared/share.md")))
         (with-current-buffer (niwa--chat-buffer "Reader" t project)
@@ -284,12 +284,34 @@
         (with-current-buffer (niwa--chat-buffer "Local" t workspace)
           (niwa-work-test--call nil "read" :file_path link))))))
 
+(niwa-deftest niwa-resource-work-plan-patch (:quiet t)
+  (niwa-coordination-test--with-workspace
+    (let ((peer (niwa--chat-buffer "Peer" t workspace)))
+      (with-current-buffer (niwa--chat-buffer "Owner" t workspace)
+        (let ((foreign (format "sessions://%s/work/file.md"
+                               (niwa-session-session-id (buffer-local-value 'niwa--session peer)))))
+          (should (string-search "does not support"
+                                 (niwa-work-test--call nil "apply-patch" :patch
+                                                       "*** Begin Patch\n*** Delete File: sessions://current/tasks/1\n*** End Patch")))
+          (dolist (mode '(sticky inherited))
+            (setf (niwa-session-plan-mode niwa--session) (eq mode 'sticky))
+            (let ((niwa--current-request (and (eq mode 'inherited)
+                                              (niwa-request--create :session niwa--session :plan-read-only t))))
+              (dolist (target (list "source.el" "workspace://work/file.md" foreign
+                                    (format "sessions://current/work/%s.md" mode)
+                                    (format "sessions://current/plans/%s.md" mode)))
+                (let ((allowed (string-prefix-p "sessions://current/" target)))
+                  (niwa-work-test--call allowed "apply-patch" :patch
+                                        (format "*** Begin Patch\n*** Add File: %s\n+draft\n*** End Patch" target))
+                  (when allowed
+                    (should (string-search "draft" (niwa-work-test--call t "read" :file_path target)))))))))))))
+
 (niwa-deftest niwa-resource-work-mixed
   (:quiet t :doc "Sticky and inherited Plan reject both directions of a mixed move atomically")
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa--chat-buffer "Owner" t workspace)
       (let ((private "sessions://current/work/file.md") (shared "workspace://work/share.md"))
-        (niwa-work-test--call t "ApplyPatch" :patch
+        (niwa-work-test--call t "apply-patch" :patch
                               (format "*** Begin Patch\n*** Add File: %s\n+private\n*** Add File: %s\n+shared\n*** End Patch"
                                       private shared))
         (dolist (mode '(sticky inherited))
@@ -300,7 +322,7 @@
                 (should (string-search
                          "Plan patches"
                          (niwa-work-test--call
-                          nil "ApplyPatch" :patch
+                          nil "apply-patch" :patch
                           (format "*** Begin Patch\n*** Add File: sessions://current/plans/new.md\n+partial\n*** Update File: %s\n*** Move to: %s\n*** End Patch" source dest))))
                 (niwa-work-test--call nil "read" :file_path dest)))
             (should (string-search "private" (niwa-work-test--call t "read" :file_path private)))
@@ -313,7 +335,7 @@
     (with-current-buffer (niwa--chat-buffer "Owner" t workspace)
       (let* ((dir (format "sessions://%s/plans/notes" (niwa-session-session-id niwa--session)))
              (file (concat dir "/a%23b.md")))
-        (niwa-work-test--call t "ApplyPatch" :patch
+        (niwa-work-test--call t "apply-patch" :patch
                               (format "*** Begin Patch\n*** Add File: %s\n+first\n+second\n+third\n*** End Patch" file))
         (let ((text (niwa-work-test--call t "read" :file_path file :offset 2 :limit 1)))
           (should (string-search "second" text))
@@ -332,14 +354,14 @@
              (plain (file-name-concat (niwa-workspace-root workspace) "plain.txt"))
              (patch (format "*** Begin Patch\n*** Update File: plain.txt\n@@\n-old\n+new\n*** Update File: %s\n@@\n-old\n+new\n*** End Patch" work))
              visiting written)
-        (niwa-work-test--call t "ApplyPatch" :patch
+        (niwa-work-test--call t "apply-patch" :patch
                               (format "*** Begin Patch\n*** Add File: plain.txt\n+old\n*** Add File: %s\n+old\n*** End Patch" work))
         (let ((private (file-name-concat (niwa-session-save-path niwa--session) "local/edit.txt")))
           (unwind-protect
               (progn
                 (setq visiting (find-file-noselect private))
                 (with-current-buffer visiting (insert "unsaved"))
-                (should (string-search "unsaved" (niwa-work-test--call nil "ApplyPatch" :patch patch)))
+                (should (string-search "unsaved" (niwa-work-test--call nil "apply-patch" :patch patch)))
                 (should (equal "old\n" (niwa-test--read-file plain)))
                 (with-current-buffer visiting
                   (should (string-search "unsaved" (buffer-string)))
@@ -348,7 +370,7 @@
                             (lambda (&rest _)
                               (setq written (mapcar #'niwa-test--read-file (list plain private)))
                               (error "Test sync failure")) nil t))
-                (niwa-work-test--call nil "ApplyPatch" :patch patch)
+                (niwa-work-test--call nil "apply-patch" :patch patch)
                 (should (equal '("new\n" "new\n") written))
                 (should (equal '("old\n" "old\n") (mapcar #'niwa-test--read-file (list plain private)))))
             (when (buffer-live-p visiting)

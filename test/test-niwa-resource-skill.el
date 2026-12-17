@@ -217,7 +217,7 @@
     (dolist (guess (list "skill://local-niwa/demo" (concat address "/*")
                          (concat address "/%2e%2e/SKILL.md")))
       (should (string-prefix-p "Error:" (funcall call "read" :file_path guess))))
-    (should (string-search "ApplyPatch" (funcall call "ApplyPatch" :patch
+    (should (string-search "apply-patch" (funcall call "apply-patch" :patch
                                                (concat "*** Begin Patch\n*** Delete File: " file
                                                        "\n*** End Patch"))))
     (should (string-search "Local secret-body" (funcall call "read" :file_path file))))

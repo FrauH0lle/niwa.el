@@ -333,6 +333,29 @@
       (should (string-search (concat "Incomplete:\nprepared change not attached to " label) report))
       (should-not (overlay-get note 'niwa-note-prepared-change)))))
 
+(niwa-deftest niwa-tool-note-write/patch-authority (:quiet t)
+  (niwa-tool-note-test--workspace
+    (let ((niwa-tool--registry (make-hash-table :test #'equal))
+          (niwa-tool--resolve-cache (make-hash-table :test #'equal))
+          (gptel--known-tools nil))
+      (niwa-tool-ensure "apply-patch")
+      (niwa-define-tool :name "apply-patch" :category "extra" :description "Not a file writer."
+                        :read-only-p t :handler #'ignore)
+      (dolist (category '(nil "extra" "niwa"))
+        (with-current-buffer data-buf
+          (setq-local niwa--agent-invocation
+                      (niwa-agent-invocation--create
+                       :path "/root/review" :parent-session session
+                       :agent (niwa-agent--create :name "review" :frozen-p t
+                                                  :tools (when category `((:tool (,category "apply-patch"))))))))
+        (let* ((id (niwa-tool-note-test--create data-buf file))
+               (outcome (niwa-tool-note-test--write
+                         data-buf (vector (list :action "edit" :note (concat "workspace://notes/" id)
+                                                :text "Changed")))))
+          (if (equal category "niwa")
+              (should (eq 'success (plist-get outcome :status)))
+            (should (string-search "Read-only" (plist-get outcome :result)))))))))
+
 (niwa-deftest niwa-tool-note-write/guards (:quiet t)
   ,test
   (test)

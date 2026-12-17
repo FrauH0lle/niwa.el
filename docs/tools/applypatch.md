@@ -1,7 +1,12 @@
-# ApplyPatch matching and multi-file changes
+# `apply-patch` matching and multi-file changes
 
 The description contains the ordinary patch grammar and Plan-mode boundaries.
 This manual explains disambiguation and less common operations.
+
+Use the same name for a native call and a permitted live bridge call:
+`(niwa-call-tool "apply-patch" :patch PATCH)`. A failed endpoint check rejects
+the whole patch. Use the dedicated actions for tasks, notes and structured
+artifacts, not patch hunks against their addresses.
 
 ## Ordinary update
 
@@ -9,7 +14,7 @@ Pass the patch as one string. Use Update for an existing file and Add only for a
 new file; include the actual old content and unique context:
 
 ```text
-ApplyPatch(patch="*** Begin Patch
+apply-patch(patch="*** Begin Patch
 *** Update File: config.py
 @@
  API_HOST = 'localhost'
@@ -41,7 +46,7 @@ When context matches multiple locations, enlarge the hunk or add one anchor:
   It does not let you replace part of the anchor line itself.
 
 ```text
-ApplyPatch(patch="*** Begin Patch
+apply-patch(patch="*** Begin Patch
 *** Update File: src/config.py
 @@ def load_config
 -    data = json.load(open(path))

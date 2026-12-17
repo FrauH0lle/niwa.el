@@ -63,7 +63,7 @@ Lisp shape:
             (:type elisp
              :function my-niwa-bash-policy)))))
  (PostToolUse
-  ((:matcher "ApplyPatch"
+  ((:matcher "apply-patch"
     :hooks ((:type command
              :command ".niwa/hooks/format-changed-file"
              :timeout 30))))))
@@ -132,9 +132,15 @@ JSON shape:
 ## Matching
 
 `matcher` is event-specific.  For tool events it matches the niwa tool
-name (`bash`, `read`, `ApplyPatch`, `agent-start`, MCP names when wrapped).
+name (`bash`, `read`, `apply-patch`, `agent-start`, MCP names when wrapped).
 For agent events it matches agent role.  For compaction it matches
 `manual` or `auto`.
+
+When upgrading, replace `ApplyPatch` with `apply-patch` in your own hook
+matchers (including alternatives and regexps) and command checks of the tool
+name. Check user, project and plugin hooks before allowing edits: a stale
+matcher skips the command even when `failClosed` is set. Session migration
+does not rewrite hook files, Lisp configuration or custom role specs.
 
 Matcher rules:
 

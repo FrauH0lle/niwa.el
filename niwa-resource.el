@@ -1858,7 +1858,7 @@ the union index read, which already tolerates missing roots."
               (exists (and root (file-directory-p root)))
               (shared (eq (plist-get data :working) 'shared))
               (empty (if shared
-                         "No shared working files yet. Create a file under workspace://work/ using ApplyPatch when workspace writes are permitted."
+                         "No shared working files yet."
                        (format "No working files found under %s" address))))
          (if (eq operation 'read)
              (cond
@@ -2079,7 +2079,7 @@ answer must not admit a path that has since been swapped."
           (setq symlink-p t)))
       (and lexical-p
            (not symlink-p)
-           ;; ApplyPatch may be the first operation that creates the target.
+           ;; apply-patch may be the first operation that creates the target.
            ;; Keep lexical containment as the authority while it is absent,
            ;; and prove canonical containment whenever both sides exist.
            (or (not (and (file-directory-p root) (file-exists-p path)))
@@ -2338,7 +2338,7 @@ errors before any content or handler is reached."
                                 (niwa-resource-shared-file-p components)))))
         (signal 'niwa-resource-error
                 (list (format "%s does not support %s:// resources"
-                              (if (eq operation 'apply-patch) "ApplyPatch"
+                              (if (eq operation 'apply-patch) "apply-patch"
                                 (symbol-name operation)) scheme))))
       (when (eq scheme 'memory)
         (niwa-resource--check-memory-access session components operation))

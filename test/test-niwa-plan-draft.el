@@ -101,7 +101,7 @@
                 (should (eq (plist-get result :status) 'success))
                 (should (string-search (directory-file-name draft) (plist-get result :result)))))
             (let ((result (test-niwa-plan-draft--tool
-                           "ApplyPatch" :patch (concat "*** Begin Patch\n*** Add File: experiment.txt\n"
+                           "apply-patch" :patch (concat "*** Begin Patch\n*** Add File: experiment.txt\n"
                                                         "+Draft only\n*** End Patch"))))
               (ert-info ((format "Patch result: %S" result))
                 (should (eq (plist-get result :status) 'success))))
@@ -110,7 +110,7 @@
                                           "read" :file_path original) :status) 'success))
               (should-not (eq (plist-get
                                (test-niwa-plan-draft--tool
-                                "ApplyPatch" :patch
+                                "apply-patch" :patch
                                 (format (concat "*** Begin Patch\n*** Add File: not-applied.txt\n"
                                                 "+Draft only\n*** Update File: %s\n@@\n-dirty seed\n+Unexpected\n"
                                                 "*** End Patch") original))

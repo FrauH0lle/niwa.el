@@ -105,7 +105,7 @@
           (dolist (item '("Native: read, schedule, Delegate" "Roles: reviewer, verifier, explorer, worker"
                           "Context: workspace-config" "tools://Delegate" "tools://agent-start" "tools://schedule"))
             (should (string-search item full)))
-          (should-not (string-search "ApplyPatch" full)))
+          (should-not (string-search "apply-patch" full)))
         (niwa-resource-tools-test--admit "read")
         (let ((restricted (page)))
           (should (string-search "Native: read\n" restricted))
@@ -478,14 +478,14 @@
 (niwa-deftest niwa-resource-tools-operations
   (:doc "Reject invalid locators and unsupported operations; keep reads bounded")
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
-    (niwa-resource-tools-test--admit "read" "glob" "grep" "ApplyPatch")
+    (niwa-resource-tools-test--admit "read" "glob" "grep" "apply-patch")
     (dolist (address '("tools://read/" "tools://plugin/Find" "tools://%2E%2E%2FRead"
                        "tools://read#1" "tools://read?x" "tools://%FF" "tools://Re*"))
       (niwa-resource-tools-test--call nil "read" :file_path address))
     (dolist (op '("glob" "grep"))
       (niwa-resource-tools-test--call nil op :path "tools://read" :pattern "read"))
     (niwa-resource-tools-test--call
-     nil "ApplyPatch" :patch "*** Begin Patch\n*** Delete File: tools://read\n*** End Patch")
+     nil "apply-patch" :patch "*** Begin Patch\n*** Delete File: tools://read\n*** End Patch")
     (let ((page (niwa-resource-tools-test--call t "read" :file_path "tools://" :offset 2 :limit 1)))
       (should (string-search "tools://read" page))
       (should-not (string-search "tools://glob" page)))))

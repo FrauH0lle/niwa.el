@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Prepare complete changes from captured memory and commit through ApplyPatch.
+;; Prepare complete changes from captured memory and commit through apply-patch.
 
 ;;; Code:
 

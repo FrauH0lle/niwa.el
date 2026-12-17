@@ -120,7 +120,7 @@
           (should (string-search (concat link ":4:Branch #3") hit))
           (should-not (string-search "Branch #2" hit)))
         (should-not (string-search link (niwa-requests-test--call chat "glob" :path path :pattern "*Branch*")))
-        (niwa-requests-test--call chat '("ApplyPatch") :patch
+        (niwa-requests-test--call chat '("apply-patch") :patch
                                   (concat "*** Begin Patch\n*** Delete File: " path "\n*** End Patch")))
       (dolist (tail '("/" "?id=1" "#summary" "/.." "/foo" "%2F" "*" "%FF"))
         (niwa-requests-test--call chat '("read") :file_path (concat link tail)))

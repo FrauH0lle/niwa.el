@@ -34,8 +34,8 @@ when a discussion message reaches it (from its room, or as the dedicated session
 it duplicates the artifact, or when the user adds it (cockpit `a`, the room's
 **Attach**).
 
-**HTML, Markdown and images** change in discrete model writes with ApplyPatch.
-ApplyPatch matches its hunks against current content, so a write planned on an
+**HTML, Markdown and images** change in discrete model writes with apply-patch.
+apply-patch matches its hunks against current content, so a write planned on an
 older copy fails and the model rereads: the concurrency check, without a
 lease. A write into a new id directory creates the artifact; a turn that
 wrote its primary file records one version when it settles.
@@ -62,7 +62,7 @@ survive.
 versions per artifact (configurable; Claude publishes no such cap). The
 oldest go first; the latest always stays. Version publication compares the
 previous index under the target mutation lock and retries concurrent changes.
-ApplyPatch versions use the committed bytes from that write.
+apply-patch versions use the committed bytes from that write.
 `artifact://ID/versions/` lists these snapshots in the local workspace,
 linking writers only through the caller's visible sessions. Opening a number
 reads the saved primary file or decoded item, not the live asset tree.
@@ -75,7 +75,7 @@ leases therefore live outside it, under `.niwa/leases/`. The store's
 bookkeeping -- metadata, item state, discussions, versions -- lives in the
 separate `.state/` subtree. That subtree and the leases are read-only to model
 tools by default, so edits cannot bypass leases, versions and validation.
-Authored files remain writable with ApplyPatch and confined shell commands.
+Authored files remain writable with apply-patch and confined shell commands.
 
 **Dedicated session.** Each artifact may have one dedicated session, created
 on first use for conversation started outside any chat; the two name each
@@ -101,7 +101,7 @@ full, so it needs no approval. It starts like any new session. The lobby
 shows the store in an **Artifacts** tab, visible to view links unlike
 **Files**. `artifact://` lists the workspace catalog including remote aliases.
 Sharing does not create an artifact or change its address. Only authored files
-accept ApplyPatch. A remote edit and any resulting card remain bound to the
+accept apply-patch. A remote edit and any resulting card remain bound to the
 same attachment; an alias alone is not proof of origin.
 
 ## Rationale
@@ -149,7 +149,7 @@ whole directory their literal part names (`.niwa/artifacts`,
 deeper is covered by native tool checks but not by the Bash sandbox.
 
 Versions are recorded once per turn, for files as for whiteboards and
-documents. Recording one per ApplyPatch let a turn of twenty small patches
+documents. Recording one per apply-patch let a turn of twenty small patches
 push out every earlier version, including the state before the turn.
 
 ## Consequences
@@ -208,7 +208,7 @@ or a private storage path to identify a deliverable.
   replacing duplicate's destination parent similarly redirected its copy.
   Restore now writes the primary file and records the same captured bytes under
   the store mutation lock. Duplicate reads and writes use the existing pinned
-  filesystem program, as do version reads without supplied ApplyPatch bytes.
+  filesystem program, as do version reads without supplied apply-patch bytes.
   Authored writes use its inline writer: staging temporary payloads by pathname
   inside a mutable authored directory would reopen the race. A second probe
   redirected the inline writer's own temporary pathname, so that writer now

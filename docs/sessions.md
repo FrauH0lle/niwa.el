@@ -39,14 +39,14 @@ The hint above the composer shows `C-c C-z close`, adding
 `C-c C-a apply · C-c C-g merge` while a prepared change waits. Closing preserves
 the draft. Requests for revisions use the ordinary composer.
 
-Ordinary filesystem and TRAMP source patches from ApplyPatch become prepared
+Ordinary filesystem and TRAMP source patches from apply-patch become prepared
 changes, not writes or pending provider callbacks. Their preparation-time base
 and proposal persist on the workspace note record. A batch proposal attaches only
 to the notes whose code it changes; auxiliary files travel with that proposal.
 If none of the session's noted code is touched, it attaches to all session notes
 so work such as extraction into a new file remains available. The latest proposal
 replaces those notes' waiting change; the ordinary tool transcript retains earlier proposals.
-Resource-address patches keep the normal ApplyPatch path.
+Resource-address patches keep the normal apply-patch path.
 
 User apply and confirmed manual merge record the actual application-time pair
 in the originating session's existing `:file-snapshots` history, keyed by the turn that

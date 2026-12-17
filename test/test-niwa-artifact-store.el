@@ -3,7 +3,7 @@
 ;;; Commentary:
 
 ;; Tests the store layout, metadata, versions with their caps, duplicate,
-;; delete, attachment, the bookkeeping of settled ApplyPatch writes, and the
+;; delete, attachment, the bookkeeping of settled apply-patch writes, and the
 ;; file operations of an HTML artifact: path, size, hash and atomicity rules.
 
 ;;; Code:
@@ -45,7 +45,7 @@
     path))
 
 (defun niwa-artifact-store-test--note (session path)
-  "Report a settled ApplyPatch write of PATH for SESSION."
+  "Report a settled apply-patch write of PATH for SESSION."
   (niwa-artifact-store-note-writes
    session (list (list :action 'write :path path))))
 

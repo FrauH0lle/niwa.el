@@ -26,7 +26,7 @@ an omitted label is refused before execution rather than left to prompt advice.
 
 Tools with meaningful advanced behavior point to packaged Markdown and name
 the cases that need it. read, glob, and grep share
-[`tools/files.md`](tools/files.md); ApplyPatch uses
+[`tools/files.md`](tools/files.md); apply-patch uses
 [`tools/applypatch.md`](tools/applypatch.md); bash uses
 [`tools/execution.md`](tools/execution.md); the eval specialist call shape is in
 [`tools/eval.md`](tools/eval.md) and the address families in
@@ -79,9 +79,9 @@ require the user's request; this is a model contract, not a permission
 card. A model send starts or reopens the isolated note conversation without
 changing the user's windows, focus or composer draft.
 
-Creation can attach an ApplyPatch-format `prepared_change`. This captures a
+Creation can attach an apply-patch-format `prepared_change`. This captures a
 suggestion without writing source, including in Plan. It uses readable ordinary
-workspace paths, respects ApplyPatch hard denials and protected-path authority,
+workspace paths, respects apply-patch hard denials and protected-path authority,
 and waits for the user's apply command; ask rules do not prompt for preparation.
 An invalid or forbidden suggestion refuses that create operation. Apply uses
 the normal prepared-change stale checks and transaction.
@@ -373,7 +373,7 @@ Every registration builds its own provider schema. Changes to a registered
 schema never carry into a later registration or alter the authored `:args`.
 
 `:snapshot-p` is an explicit declaration for file-mutating tools whose
-before-state participates in the final patch. `ApplyPatch` declares it and
+before-state participates in the final patch. `apply-patch` declares it and
 uses `:get-paths` so native checks and snapshots cover every affected path.
 
 A `path-or-resource` argument may declare `:access read`, for a tool that
@@ -656,9 +656,9 @@ authored address. Malformed or unsupported addresses stop before execution.
 Authored addresses remain in model-visible errors, headings, search results,
 truncation notices, and persisted tool arguments. Backing paths and helper
 roots stay private. Directory-backed searches use the requested search roots;
-catalog searches use private snapshots of authorized summaries. Mixed local and ordinary ApplyPatch targets
+catalog searches use private snapshots of authorized summaries. Mixed local and ordinary apply-patch targets
 remain one atomic transaction outside standalone or sticky Plan mode.
-Standalone or sticky Plan mode keeps session-only `ApplyPatch` available, including proposals from
+Standalone or sticky Plan mode keeps session-only `apply-patch` available, including proposals from
 retained agents, but rejects any ordinary, shared, memory, or bare endpoint before
 local materialization. Mixed local/ordinary and ordinary-only proposals
 therefore fail before either side is touched. Note conversations use the same
@@ -673,8 +673,8 @@ adds that group to its catalog. Before extras and request restrictions:
 
 | Preset | Native tools | Deferred tools via live eval |
 | --- | --- | --- |
-| `niwa-implement` | read, bash, execution-io, monitor, glob, grep, ApplyPatch, eval, skill, notify, schedule, Delegate, Inbox | Permitted specialists, including execution-stop and agent-start |
-| `niwa-lean` | read, bash, ApplyPatch, eval | execution-io and execution-stop |
+| `niwa-implement` | read, bash, execution-io, monitor, glob, grep, apply-patch, eval, skill, notify, schedule, Delegate, Inbox | Permitted specialists, including execution-stop and agent-start |
+| `niwa-lean` | read, bash, apply-patch, eval | execution-io and execution-stop |
 | `niwa-bash` | bash, eval | read, execution-io and execution-stop |
 
 Both lean presets include deferred execution inspection. Named roles with bash
@@ -1030,7 +1030,7 @@ Render-data lookup/patching searches opening delimiters and decodes the complete
 payload rather than stopping at the first closing marker or matching the whole
 hidden block with one regexp; live agent metadata
 and multiline payloads can be large enough to overflow Emacs regexp
-limits. ApplyPatch uses `:kind patch` render-data for one persisted aggregate
+limits. apply-patch uses `:kind patch` render-data for one persisted aggregate
 whose body contains structured per-file diff blocks.
 
 ## Tool result persistence
@@ -1059,7 +1059,7 @@ output.
 
 Per-tool character limits are: grep 20k, bash/eval 30k,
 glob 30k, ask 30k, `xref-definitions`, `xref-references` and `imenu` 20k, `tree-sitter` 30k,
-web-fetch 50k. read/ApplyPatch: nil (self-bounded or short). Agent
+web-fetch 50k. read/apply-patch: nil (self-bounded or short). Agent
 `RESULT` mailbox records inline at most a 32,768-character preview of the final response;
 the retained agent resource keeps the complete latest settled payload and
 terminal outcome.

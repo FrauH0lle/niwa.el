@@ -304,7 +304,7 @@
               (should (string-search link (niwa-inbox-resource-test--call t "read" :file_path parent)))
               (dolist (tool '("glob" "grep"))
                 (niwa-inbox-resource-test--call nil tool :path link :pattern "text"))
-              (niwa-inbox-resource-test--call nil "ApplyPatch" :patch
+              (niwa-inbox-resource-test--call nil "apply-patch" :patch
                                               (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" link))
               (niwa-inbox-resource-test--call nil "read" :file_path link :pages "1")
               (dolist (suffix '("/" "/more" "?extra" "#fragment"))
@@ -799,7 +799,7 @@
             (let* ((line (string-to-number (match-string 1 hit)))
                    (read (niwa-inbox-resource-test--call t "read" :file_path path :offset line :limit 1)))
               (should (string-search query read))))
-          (niwa-inbox-resource-test--call nil "ApplyPatch" :patch
+          (niwa-inbox-resource-test--call nil "apply-patch" :patch
                                           (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" path)))
         (dolist (tool '("glob" "grep"))
           (should-not (string-search "hidden" (niwa-inbox-resource-test--call
@@ -878,7 +878,7 @@
                     (should (eq (and (string-search hidden text) t) (and (eq path root) (eq buffer chat)))))
                   (should (equal link (string-trim (niwa-inbox-resource-test--call t "glob" :pattern "ro*" :path path))))
                   (should (equal link (string-trim (niwa-inbox-resource-test--call t "grep" :pattern "team/repo" :path path))))
-                  (niwa-inbox-resource-test--call nil "ApplyPatch" :patch
+                  (niwa-inbox-resource-test--call nil "apply-patch" :patch
                                                   (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" path)))))
             (with-current-buffer chat
               (let ((text (niwa-inbox-resource-test--call t "read" :file_path hidden)))

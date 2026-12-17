@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Tests `niwa-pin' and the read, ApplyPatch, grep and resource opens that
+;; Tests `niwa-pin' and the read, apply-patch, grep and resource opens that
 ;; rely on it.  A component swapped for a symlink after authorization, or a
 ;; dangling link resolved after it, is refused instead of followed into a
 ;; protected tree; a workspace link is authorized on the file it reaches.
@@ -206,7 +206,7 @@ holds DECOY-KEY and is inaccessible; WS/a/key holds PLAIN."
             (ssh (plist-get trees :ssh))
             (session (plist-get trees :session)))
        (test-niwa-pin--run
-        session "ApplyPatch"
+        session "apply-patch"
         (list :patch (test-niwa-pin--patch "Add" (file-name-concat ws "a/new")))
         (test-niwa-pin--swap (file-name-concat ws "a") ssh))
        (should-not (file-exists-p (file-name-concat ssh "new")))
@@ -214,7 +214,7 @@ holds DECOY-KEY and is inaccessible; WS/a/key holds PLAIN."
        (delete-file (file-name-concat ws "a"))
        (rename-file (file-name-concat ws "a.real") (file-name-concat ws "a"))
        (test-niwa-pin--run
-        session "ApplyPatch"
+        session "apply-patch"
         (list :patch (test-niwa-pin--patch "Add" (file-name-concat ws "a/new"))))
        (should (file-exists-p (file-name-concat ws "a/new"))))))
   :doc "an Add below a dangling link that resolves after authorization writes nothing there"
@@ -226,14 +226,14 @@ holds DECOY-KEY and is inaccessible; WS/a/key holds PLAIN."
             (later (file-name-concat ws "later")))
        (make-symbolic-link later (file-name-concat ws "d"))
        (test-niwa-pin--run
-        session "ApplyPatch"
+        session "apply-patch"
         (list :patch (test-niwa-pin--patch "Add" (file-name-concat ws "d/new")))
         (lambda () (make-symbolic-link ssh later)))
        (should-not (file-exists-p (file-name-concat ssh "new")))
        ;; Negative control: nothing intervenes, so the directory is created.
        (delete-file later)
        (test-niwa-pin--run
-        session "ApplyPatch"
+        session "apply-patch"
         (list :patch (test-niwa-pin--patch "Add" (file-name-concat ws "d/new"))))
        (should (file-exists-p (file-name-concat later "new")))
        (should-not (file-symlink-p later)))))
@@ -266,14 +266,14 @@ while True:
         (file-modes decoy)))
 
 (defun test-niwa-pin--patch-burst (session ws prefix count)
-  "Run COUNT ApplyPatch Adds and Updates in SESSION of PREFIX files below WS/a."
+  "Run COUNT apply-patch Adds and Updates in SESSION of PREFIX files below WS/a."
   (dotimes (i count)
     (let ((added (file-name-concat ws (format "a/%s-add-%d" prefix i)))
           (updated (file-name-concat ws (format "a/%s-up-%d" prefix i))))
-      (test-niwa-pin--run session "ApplyPatch"
+      (test-niwa-pin--run session "apply-patch"
                              (list :patch (test-niwa-pin--patch "Add" added "+INJECTED\n")))
       (write-region "LINE\n" nil updated nil 'silent)
-      (test-niwa-pin--run session "ApplyPatch"
+      (test-niwa-pin--run session "apply-patch"
                              (list :patch (test-niwa-pin--patch
                                            "Update" updated "@@\n-LINE\n+INJECTED\n"))))))
 

@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; The one owner of a checked file change, shared by ApplyPatch, note
+;; The one owner of a checked file change, shared by apply-patch, note
 ;; changes and memory decisions.  Snapshots contain :path, :exists,
 ;; literal :bytes, and :mode, read through a pin that refuses any symlink
 ;; component.

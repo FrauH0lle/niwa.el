@@ -158,7 +158,7 @@
           (test-niwa-output--call nil "read" :file_path (concat base "alias"))
           (should-error (niwa-resource-visit-path (concat base "alias") (list :session session))
                         :type 'niwa-resource-error)
-          (test-niwa-output--call nil "ApplyPatch" :patch
+          (test-niwa-output--call nil "apply-patch" :patch
                                   (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" link))
           (should (file-exists-p file))
           (should (string-search base (test-niwa-output--call t "read" :file_path "sessions://current/executions/")))

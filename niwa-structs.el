@@ -77,7 +77,7 @@ One workspace per project, shared by all sessions for that project."
   "Cached state of a tracked file within a workspace.
 
 Stored inside a `niwa-file-cache' on the workspace; updated by
-read/ApplyPatch tool handlers and polled by external-change detection.
+read/apply-patch tool handlers and polled by external-change detection.
 
 PATH is the absolute filesystem path.  CONTENT is the full file
 content as captured at the last read or write, or nil for a

@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; ApplyPatch must preserve authored shared-note bytes without a note schema.
+;; apply-patch must preserve authored shared-note bytes without a note schema.
 
 ;;; Code:
 

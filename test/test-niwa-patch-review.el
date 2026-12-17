@@ -1,8 +1,8 @@
-;;; test-niwa-patch-review.el --- Tests for the ApplyPatch review UI -*- lexical-binding: t -*-
+;;; test-niwa-patch-review.el --- Tests for the apply-patch review UI -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
-;; Integration tests for the staged ApplyPatch review interface.
+;; Integration tests for the staged apply-patch review interface.
 
 ;;; Code:
 
@@ -105,7 +105,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
               (let ((text (buffer-substring-no-properties
                            (point-min) (niwa-view-transcript-tail))))
                 (should (string-search
-                         "ApplyPatch · 2 files · 3/3 changes · +3 −3" text))
+                         "apply-patch · 2 files · 3/3 changes · +3 −3" text))
                 (should (string-search "M one.txt" text))
                 (should (string-search "M two.txt" text))
                 ;; Every file starts folded.
@@ -134,11 +134,11 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
               (search-forward "@@ a")
               (niwa-patch-review-toggle-selection)
               (should (string-search
-                       "ApplyPatch · 2 files · 2/3 changes · +2 −2"
+                       "apply-patch · 2 files · 2/3 changes · +2 −2"
                        (buffer-substring-no-properties
                         (point-min) (niwa-view-transcript-tail))))
               (goto-char (point-min))
-              (search-forward "ApplyPatch ·")
+              (search-forward "apply-patch ·")
               (niwa-patch-review-submit))
             (should (equal "a\nold1\nmiddle\nnew2\nz\n"
                            (niwa-test--read-file one)))
@@ -184,7 +184,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
                (list :patch patch)))
             (with-current-buffer view-buf
               (goto-char (point-min))
-              (search-forward "ApplyPatch ·")
+              (search-forward "apply-patch ·")
               (should (get-text-property (1- (point)) 'read-only))
               (goto-char (point-min))
               (search-forward "M one.txt")
@@ -274,7 +274,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
               (niwa-patch-review-confirm-feedback)
               ;; Patch-level feedback from the header.
               (goto-char (point-min))
-              (search-forward "ApplyPatch ·")
+              (search-forward "apply-patch ·")
               (niwa-patch-review-feedback)
               (insert "Overall: split this into two patches.")
               (niwa-patch-review-confirm-feedback)
@@ -287,7 +287,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
                 (should (string-search "Overall: split this into two patches."
                                        text)))
               (goto-char (point-min))
-              (search-forward "ApplyPatch ·")
+              (search-forward "apply-patch ·")
               (niwa-patch-review-submit))
             (should (equal "first\nold1\nsecond\nold2\n"
                            (niwa-test--read-file path)))
@@ -334,7 +334,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
                 (should (string-search "Keys: TAB fold" text))
                 (should-not (string-search "f feedback" text)))
               (goto-char (point-min))
-              (search-forward "ApplyPatch ·")
+              (search-forward "apply-patch ·")
               (should-error (niwa-patch-review-feedback) :type 'user-error)
               (niwa-patch-review-submit))
             (should committed))
@@ -396,7 +396,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
                      (next-single-property-change (point-min)
                                                   'niwa-patch-hunk))))
               (goto-char (point-min))
-              (search-forward "ApplyPatch ·")
+              (search-forward "apply-patch ·")
               (niwa-patch-review-submit))
             (should (file-exists-p delete-path))
             (should (equal "added\n"
@@ -460,7 +460,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
                        (buffer-substring-no-properties
                         (point-min) (niwa-view-transcript-tail))))
               (goto-char (point-min))
-              (search-forward "ApplyPatch ·")
+              (search-forward "apply-patch ·")
               (niwa-patch-review-submit))
             (should (equal "first\nnew1\nsecond\nnew2\n"
                            (niwa-test--read-file path))))
@@ -560,7 +560,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
                 (should (string-search "+ │ user edited" text))
                 (should (string-search "· edited" text)))
               (goto-char (point-min))
-              (search-forward "ApplyPatch ·")
+              (search-forward "apply-patch ·")
               (niwa-patch-review-submit))
             (should (equal "user edited\n"
                            (niwa-test--read-file path)))
@@ -609,7 +609,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
                               (buffer-substring-no-properties
                                (point-min) (niwa-view-transcript-tail))))
               (goto-char (point-min))
-              (search-forward "ApplyPatch ·")
+              (search-forward "apply-patch ·")
               (niwa-patch-review-submit))
             (should (equal "model\n"
                            (niwa-test--read-file path)))
@@ -650,7 +650,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
             (should-not niwa-patch-review--edit-session)
             (with-current-buffer view-buf
               (goto-char (point-min))
-              (search-forward "ApplyPatch ·")
+              (search-forward "apply-patch ·")
               (niwa-patch-review-submit))
             (should (equal "model\n"
                            (niwa-test--read-file path)))
@@ -724,7 +724,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
               (plist-put (nth 1 hunks) :selected t))
             (with-current-buffer view-buf
               (goto-char (point-min))
-              (search-forward "ApplyPatch ·")
+              (search-forward "apply-patch ·")
               (niwa-patch-review-submit))
             (should (equal (concat "head\nEDITED\nmiddle\nmiddle\nmiddle\n"
                                    "tail\nSECOND\nend\n")
@@ -832,7 +832,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
                 (should (string-search "+ │ user content" text))
                 (should (string-search "· edited" text)))
               (goto-char (point-min))
-              (search-forward "ApplyPatch ·")
+              (search-forward "apply-patch ·")
               (niwa-patch-review-submit))
             (should (equal "user content\n"
                            (niwa-test--read-file path)))
@@ -922,7 +922,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
                       view-buf "A fresh.txt" "")))
             (with-current-buffer view-buf
               (goto-char (point-min))
-              (search-forward "ApplyPatch ·")
+              (search-forward "apply-patch ·")
               (niwa-patch-review-submit))
             (should (equal "model content\n"
                            (niwa-test--read-file path)))
@@ -1015,7 +1015,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
                 (should (string-search "- │ obsolete" text))
                 (should (string-search "· edited" text)))
               (goto-char (point-min))
-              (search-forward "ApplyPatch ·")
+              (search-forward "apply-patch ·")
               (niwa-patch-review-submit))
             (should (equal "keep me\n"
                            (niwa-test--read-file path)))
@@ -1196,7 +1196,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
                                 (niwa-patch-review-edit))))
                 (with-current-buffer view-buf
                   (goto-char (point-min))
-                  (search-forward "ApplyPatch ·")
+                  (search-forward "apply-patch ·")
                   (niwa-patch-review-submit))
                 (with-current-buffer editable
                   (erase-buffer)
@@ -1351,7 +1351,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
                (list :patch patch)))
             (with-current-buffer view-buf
               (goto-char (point-min))
-              (search-forward "ApplyPatch ·")
+              (search-forward "apply-patch ·")
               (niwa-patch-review-submit))
             (should-not (file-exists-p path))
             (should-not (string-search "revised by the user"
@@ -1401,7 +1401,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
             (with-temp-file two (insert "external change\n"))
             (with-current-buffer view-buf
               (goto-char (point-min))
-              (search-forward "ApplyPatch ·")
+              (search-forward "apply-patch ·")
               (niwa-patch-review-submit)
               (should-not result)
               (should (string-search
@@ -1499,7 +1499,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
                   (niwa-request--create :session niwa--session)))
             (with-current-buffer view-buf
               (goto-char (point-min))
-              (search-forward "ApplyPatch ·")
+              (search-forward "apply-patch ·")
               (niwa-patch-review-submit)
               (should-not result)
               (should
@@ -1508,7 +1508,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
                 (buffer-substring-no-properties
                  (point-min) (niwa-view-transcript-tail))))
               (goto-char (point-min))
-              (search-forward "ApplyPatch ·")
+              (search-forward "apply-patch ·")
               (niwa-patch-review-submit))
             (should result)
             (should (equal "new\n"
@@ -1550,7 +1550,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
                  (list :patch patch)))
               (with-current-buffer view-buf
                 (goto-char (point-min))
-                (search-forward "ApplyPatch ·")
+                (search-forward "apply-patch ·")
                 (setq proposal
                       (get-text-property (match-beginning 0)
                                          'niwa-patch-proposal))
@@ -1787,7 +1787,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
 (niwa-deftest niwa-patch-review--body
   (:doc "Builds the aggregate review summary") ,test (test)
   (should (string-search
-           "ApplyPatch · 1 file"
+           "apply-patch · 1 file"
            (niwa-patch-review--body
             '(:operations ((:kind add :rel-path "a" :content "x\n"
                             :selected t))))))

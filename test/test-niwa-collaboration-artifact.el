@@ -61,7 +61,7 @@
       (delete-directory root t))))
 
 (niwa-deftest niwa-collaboration--artifact-fields
-  (:doc "projects selected ApplyPatch render data inside the artifact store")
+  (:doc "projects selected apply-patch render data inside the artifact store")
   (let* ((save-path (make-temp-file "niwa-collab-artifacts-" t))
          (workspace (niwa-workspace--create :type 'project :id "w"
                                                :root save-path :name "w"))
@@ -97,7 +97,7 @@
           (should-not (niwa-collaboration--artifact-fields
                        `(:kind media :files ((:kind add :path ,path)))))
           ;; The stat is memoized against per-tick target round trips,
-          ;; and a settling ApplyPatch drops the entry so the card follows.
+          ;; and a settling apply-patch drops the entry so the card follows.
           (write-region "<h1>hello again</h1>" nil path nil 'silent)
           (let ((fields (car (niwa-collaboration--artifact-fields
                               `(:kind patch :files ((:kind update :path ,path)))))))
@@ -156,7 +156,7 @@
 
 
 (niwa-deftest niwa-collaboration--tool-segment-records
-  (:doc "expands selected ApplyPatch files into stable artifact cards")
+  (:doc "expands selected apply-patch files into stable artifact cards")
   (let* ((save-path (make-temp-file "niwa-collab-patch-artifacts-" t))
          (workspace (niwa-workspace--create :type 'project :id "w"
                                                :root save-path :name "w"))
@@ -176,7 +176,7 @@
           (cl-letf (((symbol-function 'niwa-view--tool-call-parse)
                      (lambda (_buffer _start _end) parsed)))
             (setq parsed
-                  `(:name "ApplyPatch" :args (:patch "patch")
+                  `(:name "apply-patch" :args (:patch "patch")
                     :result "Applied patch: 2 changes"
                     :render-data
                     (:kind patch :files
@@ -195,7 +195,7 @@
               (should (= 1 (length
                             (niwa-collaboration--tool-records records)))))
             (setq parsed
-                  `(:name "ApplyPatch" :args (:patch "patch")
+                  `(:name "apply-patch" :args (:patch "patch")
                     :result "Applied patch: 2 changes"
                     :render-data
                     (:kind patch :files
@@ -208,7 +208,7 @@
               (should (equal "a/one.html"
                              (plist-get (cadr records) :artifact))))
             (setq parsed
-                  `(:name "ApplyPatch" :args (:patch "patch")
+                  `(:name "apply-patch" :args (:patch "patch")
                     :result "Error: patch failed"
                     :render-data
                     (:kind patch :files ((:kind add :added 1 :deleted 0 :diff "" :path ,one)))))
@@ -637,9 +637,9 @@ as (PEER . FRAME), guest 1 reads and guest 2 writes in both rooms."
          (logo (file-name-concat dir "mockup" "logo.png"))
          (room (list :session session :guests guests :transport 'transport
                      :records
-                     (list (list :id "tool-1" :kind "tool" :name "ApplyPatch"
+                     (list (list :id "tool-1" :kind "tool" :name "apply-patch"
                                  :artifact "mockup/index.html" :artifact-path path)
-                           (list :id "tool-2" :kind "tool" :name "ApplyPatch"
+                           (list :id "tool-2" :kind "tool" :name "apply-patch"
                                  :artifact "mockup/logo.png" :artifact-path logo))))
          sent)
     (puthash 1 (list :name "viewer" :writable nil :ready t) guests)
@@ -693,10 +693,10 @@ as (PEER . FRAME), guest 1 reads and guest 2 writes in both rooms."
          (content (make-string 1000 ?x))
          (room (list :session session :guests guests :transport 'transport
                      :records
-                     (list (list :id "tool-1" :kind "tool" :name "ApplyPatch"
+                     (list (list :id "tool-1" :kind "tool" :name "apply-patch"
                                  :artifact "mockup.html"
                                  :artifact-path path)
-                           (list :id "tool-2" :kind "tool" :name "ApplyPatch"
+                           (list :id "tool-2" :kind "tool" :name "apply-patch"
                                  :artifact "escape"
                                  :artifact-path "/etc/passwd")
                            (list :id "tool-3" :kind "tool" :name "bash"))))
@@ -718,7 +718,7 @@ as (PEER . FRAME), guest 1 reads and guest 2 writes in both rooms."
           (make-symbolic-link outside escape)
           (setf (plist-get room :records)
                 (append (plist-get room :records)
-                        (list (list :id "tool-4" :kind "tool" :name "ApplyPatch"
+                        (list (list :id "tool-4" :kind "tool" :name "apply-patch"
                                     :artifact "escape.txt"
                                     :artifact-path escape))))
           ;; An id outside the published set, a tool record without an

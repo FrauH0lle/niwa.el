@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Exercise attribution through real ApplyPatch writes and published Rewind.
+;; Exercise attribution through real apply-patch writes and published Rewind.
 
 ;;; Code:
 
@@ -133,8 +133,8 @@
 
 (defun niwa-test-rewind-chat--patch (engine path old new)
   "Apply PATH's OLD to NEW line replacement via ENGINE's real adapter."
-  (unless (niwa-tool-get "ApplyPatch") (niwa-tool-patch-register))
-  (let* ((tool (niwa-tool-get "ApplyPatch"))
+  (unless (niwa-tool-get "apply-patch") (niwa-tool-patch-register))
+  (let* ((tool (niwa-tool-get "apply-patch"))
          (patch (format "*** Begin Patch\n*** Update File: %s\n@@\n-%s\n+%s\n*** End Patch"
                         path old new))
          (deadline (+ (float-time) 10)) reply)
@@ -347,7 +347,7 @@ With REOPEN, reload the settled conversation from its published head."
   (niwa-test-rewind-chat--run 'gptel 'between t)
   :doc "holds the same interleaving through ACP's admitted tool adapter"
   (niwa-test-rewind-chat--run 'acp 'between)
-  :doc "refuses a stale ApplyPatch plan when a human saves immediately before commit"
+  :doc "refuses a stale apply-patch plan when a human saves immediately before commit"
   (niwa-test-rewind-chat--run 'gptel 'before-commit)
   :doc "does not attribute a human save after commit but before the tool callback"
   (niwa-test-rewind-chat--run 'gptel 'after-commit)

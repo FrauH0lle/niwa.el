@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Implements the ApplyPatch tool.  One Codex-style patch proposal may add,
+;; Implements the apply-patch tool.  One Codex-style patch proposal may add,
 ;; update, delete, or move multiple files.  Parsing and filesystem validation
 ;; happen before any write; selected changes are then committed as one
 ;; rollback-backed transaction.
@@ -1242,9 +1242,9 @@ CHANGES supplies the immutable planning preimages and owner."
                  ((plist-get change :user-revision) "User revised this patch during review")
                  ((not (and (plist-get before :exists) (plist-get after :exists)
                             (equal (plist-get before :mode) (plist-get after :mode))))
-                  "ApplyPatch did not update an existing file in place")
+                  "apply-patch did not update an existing file in place")
                  ((and previous (not (niwa-change-same-p (cdr previous) before)))
-                  "Unattributed changes between ApplyPatch operations")
+                  "Unattributed changes between apply-patch operations")
                  ((niwa-change-same-p before after) previous)
                  (t (cons (if previous (car previous) before) after)))))))))
 
@@ -1593,7 +1593,7 @@ Line counts include selected changes only.  The plist carries
 
 (defface niwa-patch-review-added
   '((t :inherit diff-added :extend t))
-  "Face for added lines in an ApplyPatch review.
+  "Face for added lines in an apply-patch review.
 Foreground comes from the theme's `diff-added'.  `niwa--derive-theme-faces'
 keeps that face's background when it is visible and blends one from its
 colour otherwise, so themes that style diffs with foreground colours
@@ -1602,7 +1602,7 @@ only still get a whole-line tint."
 
 (defface niwa-patch-review-removed
   '((t :inherit diff-removed :extend t))
-  "Face for removed lines in an ApplyPatch review.
+  "Face for removed lines in an apply-patch review.
 Derived like `niwa-patch-review-added', from `diff-removed'."
   :group 'niwa)
 
@@ -1700,7 +1700,7 @@ file buttons, rewritten links, or inline images."
       (remhash draft niwa-tool-patch--draft-edits))))
 
 (defun niwa-tool-patch-handler (callback args)
-  "Handle an ApplyPatch call with CALLBACK and ARGS.
+  "Handle an apply-patch call with CALLBACK and ARGS.
 A patch of a remote artifact's files first reads them from the origin.
 Applied without review, a write refused because a file changed meanwhile
 is retried once on the current content, where a hunk that no longer
@@ -1896,7 +1896,7 @@ their file headings and a trailing count of everything omitted."
 
 (defun niwa-tool-patch--render
     (name _args _result render-data)
-  "Render an ApplyPatch result named NAME from RENDER-DATA.
+  "Render an apply-patch result named NAME from RENDER-DATA.
 A reviewed, applied patch renders initially expanded on a preview of
 its first changes; collapsing and re-expanding shows the complete
 diff."
@@ -1913,7 +1913,7 @@ diff."
       (append
        (list :header
              (concat
-              (or name "ApplyPatch") ": "
+              (or name "apply-patch") ": "
               (if (zerop applied)
                   "revision requested"
                 (format "%d %s · %s"
