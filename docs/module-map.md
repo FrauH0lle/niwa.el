@@ -320,9 +320,9 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-task.el        task-write + overlay
   niwa-tool-goal.el        goal-create/goal-update tools and root-request authority checks
   niwa-tool-schedule.el    schedule tool: root-only wake-ups and workspace schedules
-  niwa-tool-delegate.el    Delegate tool: root-only start and report over workspace coordination
-  niwa-tool-inbox.el       Inbox tool: thread binding, hand-back and subscriptions
-  niwa-tool-outbox.el      Outbox replies and draft pull requests for responsible sessions
+  niwa-tool-delegate.el    delegate tool: root-only start and report over workspace coordination
+  niwa-tool-inbox.el       inbox tool: thread binding, hand-back and subscriptions
+  niwa-tool-outbox.el      outbox replies and draft pull requests for responsible sessions
   niwa-tool-editing.el     artifact-create, artifact-edit, artifact-save-image, artifact:// views
   niwa-tool-skills.el      Skill preparation tool
   niwa-tool-introspect.el  emacs-describe/emacs-find introspection

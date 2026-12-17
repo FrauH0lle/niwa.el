@@ -27,7 +27,7 @@ Interrupt a retained agent's turn or, from the watchdog, a watched workspace ses
   current scope and give a nonblank `reason`. It is stored as mail before stopping the turn;
   this mail does not start a replacement turn. Closed or leased-away sessions,
   user turns, recent user activity and repeated interrupts are refused.
-  Stopping a Delegate task aborts its request; tell the workspace chat so it
+  Stopping a `delegate` task aborts its request; tell the workspace chat so it
   can reassign or drop the work rather than asking the stopped task to report.
 
 ### Examples of good usage

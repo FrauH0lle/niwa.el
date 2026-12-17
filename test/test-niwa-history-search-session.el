@@ -698,6 +698,13 @@
             (test-niwa-history-session--tool
              "ToolCall" '(:expression "(propose)") "Nested private publication"
              '(:kind ptc :calls ((:tool "Outbox" :args (:operation "pull_request" :body "Secret")))))
+            (test-niwa-history-session--tool "inbox" '(:action "bind" :thread "workspace://inbox/x/threads/y")
+                                             "Current private binding")
+            (test-niwa-history-session--tool "delegate" '(:action "report" :summary "Current private report")
+                                             "Current private report")
+            (test-niwa-history-session--tool
+             "eval" '(:expression "(stage)") "Current private reply"
+             '(:kind eval :calls ((:tool "outbox" :args (:operation "reply" :text "Secret")))))
             (test-niwa-history-session--tool "read" '(:file_path "workspace://work/outbox/file") "Ordinary evidence")
             (insert (propertize "Done.\n" 'gptel 'response))
             (setf (niwa-session-turn-count session) 1)
@@ -730,6 +737,7 @@
                                   "issue:42" "Private hand-back reason" "Thread handed back"
                                   "Nested private subscription" "Nested private binding"
                                   "Draft description" "Publication receipt" "New private draft" "Private staging response"
+                                  "Current private binding" "Current private report" "Current private reply"
                                   "Nested private response" "Nested private publication"))
                     (ert-info ((format "Caller %s, path %s" (niwa-session-session-id caller) link))
                       (if (eq caller session)

@@ -100,7 +100,7 @@
       (dolist (field '("Alpine" "mr:2" "bind(task_session)")) (should (string-search field record))))
     (should-not (niwa-workspace-inbox-thread-binding workspace "route" "mr:2"))
     (niwa-cutover-test--turn "Bind it to the task."
-                            (list "Inbox" :action "bind" :connection "route" :thread_id "mr:2" :task_session task))
+                            (list "inbox" :action "bind" :thread link :task_session task))
     (should (equal task (plist-get (niwa-workspace-inbox-thread-binding workspace "route" "mr:2") :session)))))
 
 (niwa-deftest niwa-coordination-cutover-assignment
@@ -113,7 +113,7 @@
           (let* ((chat (niwa-coordination-chat workspace))
                  (owner (buffer-local-value 'niwa--session chat))
                  (sibling (niwa--chat-buffer "Bystander" t workspace))
-                 (request (json-parse-string (niwa-cutover-test--call chat "Delegate" :action "start"
+                 (request (json-parse-string (niwa-cutover-test--call chat "delegate" :action "start"
                                                                      :assignment "Check private-cobalt.")
                                              :object-type 'plist))
                  (id (plist-get request :request_id))
@@ -153,7 +153,7 @@
             (should-not (niwa-agent-control-session-mail-record owner mail))
             (should (= 1 (length payloads)))
             (setq niwa-coordination-test--answers '("Received."))
-            (niwa-cutover-test--call task "Delegate" :action "report" :summary "verified-indigo")
+            (niwa-cutover-test--call task "delegate" :action "report" :summary "verified-indigo")
             (niwa-test--await 10 "Report not delivered" (and (= 2 (length payloads)) (not (niwa-turn-busy-p chat))))
             (should (string-search "verified-indigo" (car payloads)))
             (niwa-cutover-test--history chat sibling link)))))))
@@ -274,14 +274,14 @@
                      (niwa-roster-test--turn
                       "Check available coordination routes."
                       '(("eval" :expression "(niwa-call-tool \"schedule\" :action \"cancel\" :id \"w-missing\")")
-                        ("eval" :expression "(niwa-call-tool \"Delegate\" :action \"report\" :summary \"none\")")))))
+                        ("eval" :expression "(niwa-call-tool \"delegate\" :action \"report\" :summary \"none\")")))))
           (should (member "eval" names))
           (if (eq preset 'niwa-implement)
-              (dolist (name '("schedule" "Delegate" "read")) (should (member name names)))
-            (should-not (member "Delegate" names))
+              (dolist (name '("schedule" "delegate" "read")) (should (member name names)))
+            (should-not (member "delegate" names))
             (should-not (member "schedule" names))
             (should (string-search "schedule is not available" result))
-            (should (string-search "Delegate is not available" result))))))))
+            (should (string-search "delegate is not available" result))))))))
 
 (provide 'test-niwa-coordination-cutover)
 ;;; test-niwa-coordination-cutover.el ends here

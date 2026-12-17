@@ -79,6 +79,8 @@
                  (task (niwa-workspace-inbox-route workspace connection "issue:7"))
                  (dir (buffer-local-value 'default-directory buffer))
                  (branch (niwa-pub-test--git dir "branch" "--show-current"))
+                 (issue (format "workspace://inbox/%s/threads/issue%%3A7" connection))
+                 (pr (format "workspace://inbox/%s/threads/pr%%3A2" connection))
                  result)
             ;; The task owns a fresh worktree on a branch Outbox accepts; the
             ;; unrelated issue's task works elsewhere.
@@ -87,20 +89,40 @@
             (should-not (equal dir (buffer-local-value 'default-directory (task-buffer "issue:9"))))
             (niwa-pub-test--commit dir "hello.py" "VERSION = 1\n" "add version")
             (with-current-buffer buffer
-              (dolist (input '((:operation "pull_request" :thread_id "issue:7" :branch "niwa/wrong" :update_of "pub:1")
-                               (:operation "reply" :event_ref "start" :text "Not supported")))
+              (let (contract)
+                (niwa-pipeline-run-tool-outcome
+                 (niwa-tool-ensure "read") (lambda (value) (setq contract (plist-get value :result)))
+                 (list :file_path (concat "workspace://connections/" connection)))
+                (niwa-test--await 5 "Missing connection contract" contract)
+                (should (string-search "pull_request" contract))
+                (should (string-search "\"thread\"" contract))
+                (should-not (string-search "thread_id" contract)))
+              (dolist (input `((:operation "pull_request" :thread ,issue :branch "niwa/wrong" :update_of "pub:1")
+                               (:operation "reply" :connection ,connection :event_ref "start" :text "Not supported")))
                 (let (refusal)
                   (niwa-pipeline-run-tool-outcome
-                   (niwa-tool-ensure "Outbox") (lambda (r) (setq refusal r))
-                   (append input (list :connection connection)))
+                   (niwa-tool-ensure "outbox") (lambda (r) (setq refusal r))
+                   input)
                   (niwa-test--await 5 "Missing Outbox refusal" refusal)
                   (should (eq 'error (plist-get refusal :status)))
                   (should (string-search "Outbox:" (plist-get refusal :result)))))
+              (dolist (extra `((:thread ,issue :connection ,connection) (:thread ,issue :event_ref "start")
+                               (:thread ,issue :thread_id "issue:7") (:connection ,connection :thread_id "issue:7")
+                               (:thread ,(format "workspace://inbox/%s/threads/issue%%3A9" connection))
+                               (:thread ,(concat issue "/diff"))))
+                (let (refusal)
+                  (niwa-pipeline-run-tool-outcome
+                   (niwa-tool-ensure "outbox") (lambda (r) (setq refusal r))
+                   (append (list :operation "pull_request" :branch branch :title "Wrong" :body "Draft" :tests "ok") extra))
+                  (niwa-test--await 5 "Missing target refusal" refusal)
+                  (should (eq 'error (plist-get refusal :status)))))
+              (should-not (niwa-publication-list workspace))
               (niwa-pipeline-run-tool-outcome
-               (niwa-tool-ensure "Outbox") (lambda (r) (setq result r))
-               (list :operation "pull_request" :connection connection :thread_id "issue:7" :branch branch
+               (niwa-tool-ensure "outbox") (lambda (r) (setq result r))
+               (list :operation "pull_request" :thread issue :branch branch
                      :title "Add version" :body "Adds VERSION." :tests "ok"))
               (niwa-test--await 5 "Missing Outbox response" result)
+              (should (string-search issue (plist-get result :result)))
               (should (eq 'success (plist-get result :status))))
             (let* ((id (plist-get (json-parse-string (plist-get result :result) :object-type 'plist)
                                   :publication_id))
@@ -110,12 +132,13 @@
               (should-error (niwa-publication-publish workspace id) :type 'user-error)
               (niwa-publication-approve workspace id hash)
               (should (eq 'published (niwa-publication-publish workspace id)))
+              (should (string-search pr (niwa-publication-receipt-text (niwa-publication-find workspace id))))
               (niwa-pub-test--commit dir "hello.py" "VERSION = 2\n" "update version")
               (with-current-buffer buffer
                 (setq result nil)
                 (niwa-pipeline-run-tool-outcome
-                 (niwa-tool-ensure "Outbox") (lambda (r) (setq result r))
-                 (list :operation "pull_request" :connection connection :thread_id "pr:2" :update_of id
+                 (niwa-tool-ensure "outbox") (lambda (r) (setq result r))
+                 (list :operation "pull_request" :thread pr :update_of id
                        :title "Review fix" :body "Second revision." :tests "ok"))
                 (niwa-test--await 5 "Missing update response" result)
                 (should (eq 'success (plist-get result :status))))

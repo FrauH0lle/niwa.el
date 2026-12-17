@@ -1017,9 +1017,9 @@ the agent). Read `sessions://` for visible workspace roots and mail targets.
 
 **Coordination:** `schedule` creates, changes or cancels wake-ups and jobs.
 Read `sessions://current/schedules/` or `workspace://schedules/` to list them.
-Use `Delegate` for assignments, follow-ups and reports; inspect shared requests
+Use `delegate` for assignments, follow-ups and reports; inspect shared requests
 at `workspace://requests/`. Find stored threads at `workspace://inbox/`,
-use `Inbox` for routing and subscriptions, and stage replies with `Outbox`.
+use `inbox` for routing and subscriptions, and stage replies with `outbox`.
 
 **Execution:** `bash` for shell commands, `monitor` for stdout events, and
 `eval` for Lisp in the running editor or a new batch process. Live eval can

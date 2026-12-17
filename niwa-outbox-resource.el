@@ -62,7 +62,9 @@
 (defun niwa-outbox-resource--text (record observation)
   "Return the saved item or receipt for RECORD at OBSERVATION."
   (format "%s\n%s\nThread: %s%s" (niwa-outbox-resource--summary record) observation
-          (plist-get record :thread-id)
+          (if-let* ((connection (plist-get record :connection)) (thread (plist-get record :thread-id)))
+              (niwa-resource-inbox-address connection "threads" thread)
+            "unavailable")
           (cond ((plist-get record :repository) (niwa-outbox-resource--publication record))
                 ((plist-get record :text) (concat "\n\n" (plist-get record :text)))
                 (t ""))))

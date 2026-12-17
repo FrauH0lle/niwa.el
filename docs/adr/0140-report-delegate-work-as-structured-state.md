@@ -6,7 +6,7 @@ messages) govern neighbouring channels, not this one.
 
 ## Current decision
 
-A task answers an assignment with `Delegate report`, giving a `state`, a
+A task answers an assignment with `delegate report`, giving a `state`, a
 `summary` and an optional single `question`.
 
 - `ready`, `failed` and `dropped` are final. The report is delivered to the

@@ -73,10 +73,13 @@ Capabilities describe the connector, not the caller's authority. Only an
 explicit Read of a connector-declared view requests fresh content. A fetch
 flag alone does not define a view. Niwa rechecks visibility and view
 applicability before delivery.
-Routing and reply decisions remain separate explicit operations. `Inbox`
-owns thread actions; `Delegate` owns assignments and reports. Connector
+Routing and reply decisions remain separate explicit operations. `inbox`
+owns thread actions; `delegate` owns assignments and reports. They share the
+exact `workspace://inbox/CONNECTION/threads/ID` link with `outbox` pull
+requests. Event-backed replies and threadless Router starts use `connection`
+and `event_ref` instead. Connector
 manifests may narrow local actions and inputs, never widen caller authority.
-`Outbox` stages operations named and described by the connector, one per
+`outbox` stages operations named and described by the connector, one per
 supported effect. `workspace://outbox/` only shows
 permitted records. Reading an uncertain outcome never retries delivery.
 
@@ -334,6 +337,11 @@ All revisions below refine ADR 0104's closed resolver decision.
   Records and bound mentions already carry UUIDs. Derive links from those
   identities, not display numbers or historical text. Inspect a read-only
   snapshot because ordinary store observation can install overlays or write.
+
+- **Thread identity (2026-12-17).** Reassembling a connection and opaque ID
+  risks crossing connections or decoding an escape twice. Carry the stored
+  thread link from mail and inspection through actions as `thread`. This
+  changes neither the connector protocol nor the binding and approval checks.
 
 - **Inbox actions (2026-12-16).** Subscribing to context does not require
   delegation authority. Separate thread actions from assignments, keep

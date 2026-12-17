@@ -129,7 +129,7 @@
   (niwa-tool-notify-register)
   (niwa-tool-editing--register)
   (niwa-tool-introspect--register)
-  (niwa-tool-ensure "Inbox")
+  (niwa-tool-ensure "inbox")
   (niwa-tool-outbox--register))
 
 (defun niwa-tools-active-count (&optional buffer)
@@ -189,7 +189,7 @@ Independent native grants are not subject to bridge restrictions."
 OWNER is a native gptel FSM or an external turn owner.  Plan sessions and
 requests carrying inherited Plan limits hide editing tools except apply-patch;
 Goal tools follow availability.
-monitor, notify, schedule, Delegate and Inbox are root-only, never for an agent
+monitor, notify, schedule, delegate and inbox are root-only, never for an agent
 invocation.
 ask is hidden from an unattended root and its agents: one whose turn was not
 started by the user and whose owner has never taken it over with a turn.
@@ -231,11 +231,11 @@ Without OWNER, use the current conversation, including before admission."
     (lambda (name)
       (and (or (niwa-tools-promotion-valid-p owner name)
                (and (equal name "read") (plist-get (niwa-tools-limited-read owner) :native)))
-           (not (and invocation (member name '("monitor" "notify" "schedule" "Delegate" "Inbox"))))
+           (not (and invocation (member name '("monitor" "notify" "schedule" "delegate" "inbox"))))
            (not (and unattended-p (equal name "ask")))
-           (or (not (equal name "Delegate"))
+           (or (not (equal name "delegate"))
                (and session (not (niwa-coordination-delegate-denial session))))
-           (or (not (equal name "Inbox"))
+           (or (not (equal name "inbox"))
                (and session (featurep 'niwa-workspace-inbox)
                     (not plan-read-only-p) (not (niwa-session-audit-session session))
                     (niwa-workspace-inbox-configured-p (niwa-session-workspace session))))
@@ -250,7 +250,7 @@ Without OWNER, use the current conversation, including before admission."
                      (when-let* ((registered (or (niwa-tool-for-call name)
                                                 (niwa-tool-get name))))
                        (and (not (equal name "apply-patch"))
-                            (or (member name '("eval" "Delegate"))
+                            (or (member name '("eval" "delegate"))
                                 (memq 'edit (niwa-tool-groups registered)))))))))))
 
 (defun niwa-tools-native-roster (owner)
@@ -811,7 +811,7 @@ Prefer the actual offered native schema to the live eval route."
           (cl-loop for (name . provider) in (niwa-tools--resource-routes engine)
                    when (or (null selected) (equal name selected))
                    collect (let ((entry (niwa-tools--resource-entry name provider selected)))
-                             (when (member selected '("agent-start" "Delegate" "schedule"))
+                             (when (member selected '("agent-start" "delegate" "schedule"))
                                (setcdr entry (concat (cdr entry) "\n"
                                                      (niwa-preset-resource-contract name context))))
                              entry)))))))

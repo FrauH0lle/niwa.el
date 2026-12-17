@@ -984,6 +984,23 @@ Each role supplies a name, tool specs, native provider paths and optional settle
       (should (equal '(("niwa" "artifact-create") ("niwa" "artifact-save-image") ("extra" "SharedEdit"))
                      (alist-get 'gptel-tools (plist-get config :request-locals)))))))
 
+(niwa-deftest niwa-migrate-session-thread-tools (:quiet t)
+  (niwa-migration-test--with-source "v0.10.0"
+    (niwa-migration-test--write-roles
+     source head old session
+     '(("observer" ((:inspect inbox) (:discoverable (:tool ("niwa" "Inbox")))
+                    (:tool "Delegate") (:tool ("extra" "Outbox")))
+        (("niwa" "Delegate") ("niwa" "Outbox") ("extra" "Outbox")))))
+    (should (niwa-migrate-session-copy source destination))
+    (let* ((saved (niwa-session-persistence-load-sidecar
+                   (plist-get (niwa-session-publication-read destination head) :sidecar)))
+           (config (plist-get (car (plist-get saved :agent-registry)) :configuration)))
+      (should (equal '((:inspect inbox) (:discoverable (:tool ("niwa" "inbox")))
+                       (:tool ("niwa" "delegate")) (:tool ("extra" "Outbox")))
+                     (plist-get (plist-get config :agent) :tools)))
+      (should (equal '(("niwa" "delegate") ("niwa" "outbox") ("extra" "Outbox"))
+                     (alist-get 'gptel-tools (plist-get config :request-locals)))))))
+
 (niwa-deftest niwa-migrate-session-editor-tools (:quiet t)
   (niwa-migration-test--with-source "v0.10.0"
     (niwa-migration-test--write-roles

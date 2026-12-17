@@ -854,14 +854,14 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                (with-current-buffer (niwa-session-root-buffer chat)
                  (let (result)
                    (niwa-pipeline-run-tool-outcome
-                    (niwa-tool-ensure "Inbox") (lambda (reply) (setq result reply))
-                    (list :action "subscribe" :connection connection :thread_id thread :task_session id))
+                    (niwa-tool-ensure "inbox") (lambda (reply) (setq result reply))
+                    (list :action "subscribe" :thread (format "workspace://inbox/%s/threads/thread" connection) :task_session id))
                    (should (eq 'success (plist-get result :status)))
                    (should (string-search "\"subscribed\":true" (plist-get result :result)))
                    ;; Using the same offer twice must not fall through to ordinary binding.
                    (niwa-pipeline-run-tool-outcome
-                    (niwa-tool-ensure "Inbox") (lambda (reply) (setq result reply))
-                    (list :action "bind" :connection connection :thread_id thread :task_session task))
+                    (niwa-tool-ensure "inbox") (lambda (reply) (setq result reply))
+                    (list :action "bind" :thread (format "workspace://inbox/%s/threads/thread" connection) :task_session task))
                    (should (string-search "not current" (plist-get result :result)))))
                (should-not (niwa-workspace-inbox-route workspace connection thread))
                ;; The chosen session gets the lead the Router chat already read.
@@ -990,7 +990,7 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                    (let (result)
                      (with-current-buffer (niwa-session-root-buffer chat)
                        (niwa-pipeline-run-tool-outcome
-                        (niwa-tool-ensure "Delegate") (lambda (reply) (setq result reply))
+                        (niwa-tool-ensure "delegate") (lambda (reply) (setq result reply))
                         (list :action "start" :connection connection :event_ref "a"
                               :assignment "Do the one-off task.")))
                      (should (eq 'success (plist-get result :status)))
@@ -1323,7 +1323,7 @@ random component, never by event-id alone.")
       (with-current-buffer buffer
         ;; Eagerly active, not merely discoverable: an Inbox-dispatched task
         ;; must not need ToolSearch to find its own reply tool.
-        (should (cl-some (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
+        (should (cl-some (lambda (tool) (equal "outbox" (gptel-tool-name tool)))
                          gptel-tools))))))
 
 ;;; Source-close rule: unconditional precedence, no turn/launch
@@ -1426,9 +1426,9 @@ unconditional, not merely a property of an already-bound thread.")
       ;; this process.
       (with-current-buffer buffer
         (setq-local niwa-preset-extra-tool-specs nil)
-        (setq-local gptel-tools (cl-remove-if (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
+        (setq-local gptel-tools (cl-remove-if (lambda (tool) (equal "outbox" (gptel-tool-name tool)))
                                                gptel-tools))
-        (should-not (cl-some (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
+        (should-not (cl-some (lambda (tool) (equal "outbox" (gptel-tool-name tool)))
                              gptel-tools)))
       (niwa-workspace-inbox-submit
        workspace connection
@@ -1436,7 +1436,7 @@ unconditional, not merely a property of an already-bound thread.")
        #'ignore)
       (niwa-inbox-test--await-mail workspace connection "ev-regrant2")
       (with-current-buffer buffer
-        (should (cl-some (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
+        (should (cl-some (lambda (tool) (equal "outbox" (gptel-tool-name tool)))
                          gptel-tools))))))
 
 (niwa-deftest niwa-workspace-inbox-session-start/regrants-before-any-inbox-event
@@ -1461,12 +1461,12 @@ at all before the grant must already be in place.")
         ;; generic session-start machinery an ordinary catalog resume
         ;; triggers -- no Inbox submit, no `--resolve-session' call.
         (setq-local niwa-preset-extra-tool-specs nil)
-        (setq-local gptel-tools (cl-remove-if (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
+        (setq-local gptel-tools (cl-remove-if (lambda (tool) (equal "outbox" (gptel-tool-name tool)))
                                                gptel-tools))
-        (should-not (cl-some (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
+        (should-not (cl-some (lambda (tool) (equal "outbox" (gptel-tool-name tool)))
                              gptel-tools))
         (run-hooks 'niwa-session-start-hook)
-        (should (cl-some (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
+        (should (cl-some (lambda (tool) (equal "outbox" (gptel-tool-name tool)))
                          gptel-tools))
         ;; Drain the resume hook's deferred Inbox reconciliation in its own workspace.
         (let (drained)
@@ -1488,10 +1488,10 @@ granted Outbox merely because its own session once was responsible --
       (niwa-workspace-inbox-release workspace connection "th-released-grant")
       (with-current-buffer buffer
         (setq-local niwa-preset-extra-tool-specs nil)
-        (setq-local gptel-tools (cl-remove-if (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
+        (setq-local gptel-tools (cl-remove-if (lambda (tool) (equal "outbox" (gptel-tool-name tool)))
                                                gptel-tools))
         (run-hooks 'niwa-session-start-hook)
-        (should-not (cl-some (lambda (tool) (equal "Outbox" (gptel-tool-name tool)))
+        (should-not (cl-some (lambda (tool) (equal "outbox" (gptel-tool-name tool)))
                              gptel-tools))))))
 
 ;;; Release

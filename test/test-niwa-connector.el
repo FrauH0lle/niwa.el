@@ -957,7 +957,8 @@ Return its exit status; a connector refusal exits with 73."
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
            (session (buffer-local-value 'niwa--session chat))
-           (connection "route") (thread (if (eq action 'start) "mr:2" "issue:2")) acknowledgements result wakes)
+           (connection "route") (thread (if (eq action 'start) "mr:2" "issue:2"))
+           address acknowledgements result wakes)
       (niwa-connector-install niwa-recording-test--root)
       (when (eq action 'start)
         (niwa-recording-test--start
@@ -990,7 +991,7 @@ Return its exit status; a connector refusal exits with 73."
                         (niwa-test--await 5 "Router read did not settle" outcome)
                         (should (eq 'success (plist-get outcome :status)))
                         (let ((text (plist-get outcome :result)))
-                          (and (string-match "Inbox actions: \\(.*\\)" text) (match-string 1 text))))))
+                          (and (string-match "inbox actions: \\(.*\\)" text) (match-string 1 text))))))
                   (pending () (cl-remove-if-not (lambda (mail) (plist-get (plist-get mail :meta) :router))
                                                 (niwa-agent-control-context-mailbox session))))
         (cl-letf (((symbol-function 'niwa-pending-inputs--run-event-wake)
@@ -1005,6 +1006,10 @@ Return its exit status; a connector refusal exits with 73."
             (niwa-test--await 5 "Router mail not queued"
               (niwa-agent-control-wake-pending-p session))
             (should (= 1 (length (pending))))
+            (setq address (plist-get (json-parse-string (cadr (split-string (plist-get (car (pending)) :payload) "\n"))
+                                                       :object-type 'plist) :thread))
+            (should (equal address (if (eq action 'start) "workspace://inbox/route/threads/mr%3A2"
+                                     "workspace://inbox/route/threads/issue%3A2")))
             (when (eq action 'start)
               (should (string-search "search.el new 19 +wrong" (plist-get (car (pending)) :payload))))
             (should-not acknowledgements)
@@ -1035,11 +1040,12 @@ Return its exit status; a connector refusal exits with 73."
               (setf (plist-get (niwa-engine-info owner) :tools) gptel-tools)
               (should (equal "bind(task_session); subscribe([task_session])" (choices)))
               (niwa-pipeline-run-tool-outcome
-               (niwa-tool-ensure (if existing "Inbox" "Delegate"))
+               (niwa-tool-ensure (if existing "inbox" "delegate"))
                (lambda (reply) (setq result reply))
-               `(:action ,(symbol-name action) :connection ,connection :thread_id ,thread
+               `(:action ,(symbol-name action) :thread ,address
                          ,@(if existing (list :task_session existing) '(:assignment "Investigate search.")))))
             (should (eq 'success (plist-get result :status)))
+            (should (equal address (plist-get (json-parse-string (plist-get result :result) :object-type 'plist) :thread)))
             (niwa-test--await 5 "Router did not settle assignment" (eq 'router-routed (stored "first")))
             (niwa-workspace-router-complete-turn owner)
             (should-not (cl-some #'niwa-tools--router-mail-p (niwa-tools--mailbox-new-messages session chat)))
@@ -1061,6 +1067,7 @@ Return its exit status; a connector refusal exits with 73."
                 (should (cl-some (lambda (mail)
                                    (let ((text (plist-get mail :payload)))
                                      (and (string-search "Investigate search." text)
+                                          (string-search (concat "Thread: " address "\n") text)
                                           (string-search "search.el new 19 +wrong" text)
                                           (string-search "workspace://inbox/route/threads/mr%3A2/diff" text)
                                           (not (string-search "InboxLookup" text)))))
@@ -1075,12 +1082,12 @@ Return its exit status; a connector refusal exits with 73."
                   (should (string-search "Current review evidence" (plist-get result :result)))))
               (setq result nil)
               (with-current-buffer (niwa-session-root-buffer worker)
-                (niwa-pipeline-run-tool-outcome (niwa-tool-ensure "Inbox")
+                (niwa-pipeline-run-tool-outcome (niwa-tool-ensure "inbox")
                  (lambda (reply) (setq result reply))
-                 `(:action "hand_back" :connection ,connection :thread_id ,thread :generation 1 :text "Needs another owner.")))
+                 `(:action "hand_back" :thread ,address :generation 1 :text "Needs another owner.")))
               (niwa-test--await 5 "Hand-back did not settle" result)
               (should (eq 'success (plist-get result :status)))
-              (should (equal "Thread handed back" (plist-get result :result)))
+              (should (equal (concat "Thread handed back: " address) (plist-get result :result)))
               (should-not (niwa-workspace-inbox-route workspace connection thread))
               (should (cl-some (lambda (mail) (string-search "Needs another owner." (plist-get mail :payload)))
                                (niwa-agent-control-context-mailbox session)))))

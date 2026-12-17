@@ -2411,7 +2411,7 @@ assistant turn."
 (defun niwa-transcript--private-call-p (name args)
   "Whether tool NAME with ARGS can return participant-only evidence."
   (pcase name
-    ((or "Delegate" "Inbox" "InboxLookup" "Outbox" "StageReply" "StagePullRequest") t)
+    ((or "delegate" "inbox" "outbox" "Delegate" "Inbox" "InboxLookup" "Outbox" "StageReply" "StagePullRequest") t)
     ((or "read" "grep" "glob" "Read" "Grep" "Glob")
      (let ((path (plist-get args (if (member name '("read" "Read")) :file_path :path)))
            (case-fold-search t))

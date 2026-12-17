@@ -580,6 +580,18 @@ Return a plist containing decoded `:fragment', canonical `:raw', and pointer
   (or (plist-get context :session)
       (and (boundp 'niwa--session) niwa--session)))
 
+(defun niwa-resource-inbox-address (connection kind id)
+  "Return the exact Inbox link for CONNECTION, KIND and ID."
+  (concat "workspace://inbox/" (niwa-resource-encode-component connection) "/" kind "/"
+          (niwa-resource-encode-component id)))
+
+(defun niwa-resource-thread-destination (address)
+  "Return the (CONNECTION . ID) destination of an exact Inbox thread ADDRESS."
+  (let ((locator (niwa-resource-parse-address address)))
+    (pcase (and (eq 'workspace (plist-get locator :scheme)) (plist-get locator :components))
+      (`("inbox" ,connection "threads" ,id) (cons connection id))
+      (_ (user-error "Expected a workspace://inbox/CONNECTION/threads/ID address")))))
+
 (defun niwa-resource-request-address (id)
   "Return the private workspace request address for ID."
   (concat "workspace://requests/" (niwa-resource-encode-component id)))

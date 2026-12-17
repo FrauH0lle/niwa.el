@@ -673,7 +673,7 @@ adds that group to its catalog. Before extras and request restrictions:
 
 | Preset | Native tools | Deferred tools via live eval |
 | --- | --- | --- |
-| `niwa-implement` | read, bash, execution-io, monitor, glob, grep, apply-patch, eval, skill, notify, schedule, Delegate, Inbox | Permitted specialists, including execution-stop and agent-start |
+| `niwa-implement` | read, bash, execution-io, monitor, glob, grep, apply-patch, eval, skill, notify, schedule, delegate, inbox | Permitted specialists, including execution-stop and agent-start |
 | `niwa-lean` | read, bash, apply-patch, eval | execution-io and execution-stop |
 | `niwa-bash` | bash, eval | read, execution-io and execution-stop |
 
@@ -1790,7 +1790,7 @@ to discard queued ticks and stop its active local tick. Owner-started turns and
 the saved session are left intact.
 
 The job appears in Standing jobs. It skips a quiet workspace rather than
-starting a model turn. By default it checks unattended Delegate, workspace
+starting a model turn. By default it checks unattended `delegate`, workspace
 schedule and Inbox tasks, plus infrastructure errors in the workspace chat.
 An unreadable saved chat outcome holds the check for retry rather than
 counting as quiet. A queued tick held by an unreadable job does not block
@@ -1803,21 +1803,22 @@ owner steering is consumed or an accepted follow-up is withdrawn.
 
 For stalled work it can nudge by mail, interrupt with a recorded reason,
 then notify you and leave it alone until its state changes. The watchdog does
-not reassign work: an interrupted Delegate task goes back to the workspace
+not reassign work: an interrupted `delegate` task goes back to the workspace
 chat for that decision. Work awaiting user input or recovery is not woken
 past the normal holds. The watchdog job itself keeps trying through provider
 failures and issues one failure notice until a run succeeds.
 
-## Inbox
+## inbox
 
-`Inbox` changes routing, not assignments or reply permission. Use the exact
-`connection` and `thread_id` from a stored thread or Router offer. A complete
-ordinary thread read can suggest applicable actions and input limits for a
+`inbox` changes routing, not assignments or reply permission. Use the exact
+`workspace://inbox/CONNECTION/threads/ID` link from a stored thread or Router
+offer as `thread`. A complete ordinary thread read can suggest applicable
+actions and input limits for a
 native or live eval call. Reading is optional; Niwa checks access and thread
 state at execution. The tool is unavailable to child agents and in Plan.
 
 - `bind`: the owner's workspace chat or current Router can attach an existing
-  `task_session` to an unbound thread. Use `Delegate start` for a new task.
+  `task_session` to an unbound thread. Use `delegate start` for a new task.
 - `hand_back`: the responsible task passes the current `binding.generation`
   as `generation` and a short reason in `text`. Workspace chat gets the
   reason. A stale generation cannot release a replacement binding.
@@ -1827,9 +1828,9 @@ state at execution. The tool is unavailable to child agents and in Plan.
   different session via `task_session`. After a crash an observer may see an
   event twice.
 
-## Delegate
+## delegate
 
-`Delegate` hands work from the owner's stable workspace chat to an independent
+`delegate` hands work from the owner's stable workspace chat to an independent
 root session and brings back one addressed report.  Open the chat with
 `M-x niwa-coordination-workspace-chat` (it is created once and keeps its
 address); `M-x niwa-coordination-status` lists requests with buttons that open
@@ -1852,7 +1853,11 @@ work is admitted, the sender does not change the tools available to the turn.
 **Who has it.** Assignments and reports are limited to the workspace chat
 and its delegated tasks, and fail closed if the coordination record is
 unreadable. The tool is unavailable to child agents. Find stored threads at
-`workspace://inbox/`. Use [Inbox](#inbox) for routing and subscriptions.
+`workspace://inbox/`. For a new task, pass the returned link as `thread`,
+for example `workspace://inbox/forge/threads/issue%3A7`. Only a threadless
+Router offer takes `connection` and `event_ref` instead. For follow-ups,
+use `task_session` alone as the destination. Use [inbox](#inbox) for routing
+and subscriptions.
 
 **start** resolves the launch through `niwa-launch-resolve`
 (`niwa-launch-policy.el`).  `niwa-launch-menu` lists, per preset, the

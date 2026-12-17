@@ -117,7 +117,8 @@
                                                    :working-directory (file-name-as-directory dir)))
           (niwa-tool-outbox--handle
            (lambda (r) (setq result r))
-           (list :operation "pull_request" :connection connection :thread_id "issue:1" :branch "niwa/feature"
+           (list :operation "pull_request" :thread (format "workspace://inbox/%s/threads/issue%%3A1" connection)
+                 :branch "niwa/feature"
                  :title "Add version" :body "b" :tests "ok")))
         (let ((parsed (json-parse-string (plist-get result :result) :object-type 'plist)))
           (should (eq t (plist-get parsed :staged)))

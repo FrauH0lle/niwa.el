@@ -109,7 +109,7 @@ Check revisions and diff omissions before combining pages. See
 [Inbox lookup](workspace-providers.md#look-up-an-inbox-event-or-thread).
 
 `workspace://requests/` lists the calling root's outgoing and incoming
-assignments. `Delegate` returns the same exact address to both roots. glob
+assignments. `delegate` returns the same exact address to both roots. glob
 matches request IDs; grep cites lines of the exact read, including the latest
 report and any open question. The recipient cannot read the assignment text
 before consuming its request mail. Inspection never wakes a session, marks
@@ -906,7 +906,7 @@ Read the relevant **callable** contract to see what the action would use:
 | Contract | Starting policy | What can change it |
 | --- | --- | --- |
 | `tools://agent-start` | Caller policy | Role workload, explicit tier and effort. Retained agents keep their setup. |
-| `tools://Delegate` | Destination preset and task or worker baseline | Destination workload and menu. An explicit model skips the baseline; explicit effort wins. Follow-ups keep the task's setup. |
+| `tools://delegate` | Destination preset and task or worker baseline | Destination workload and menu. An explicit model skips the baseline; explicit effort wins. Follow-ups keep the task's setup. |
 | `tools://schedule` | New workspace jobs store the caller selection and default to the unattended preset | Explicit choices at creation, stored settings on change. Bound targets keep their setup. Session wakes follow the conversation unless eligible wakes agree on an override. |
 
 ## Mentions and addresses

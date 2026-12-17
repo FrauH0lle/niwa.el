@@ -568,7 +568,7 @@ niwa://docs/tools/execution.md."
             (:tool ("niwa" "apply-patch")) (:discoverable edit) (:tool "bash")
             (:tool ("niwa" "eval"))
             (:tool "execution-io") (:tool "monitor") (:tool "notify")
-            (:tool "schedule") (:tool "Delegate") (:tool "Inbox")
+            (:tool "schedule") (:tool "delegate") (:tool "inbox")
             (:inspect tools)
             (:discoverable util)
             (:discoverable (:inspect executions))

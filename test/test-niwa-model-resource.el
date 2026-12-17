@@ -189,7 +189,7 @@
       (setq-local gptel-tools nil niwa--session (niwa-session--create))
       (setq session niwa--session)
       (should-not (niwa-session-root-buffer session))
-      (should (string-search "agent-start restricted; schedule restricted; Delegate restricted"
+      (should (string-search "agent-start restricted; schedule restricted; delegate restricted"
                              (niwa-model-resource-test--page address session))))
     ;; The spool fixture would rebind this session as the current caller.
     (let ((attempt (niwa-resource-prepare 'read address (list :session session))))
@@ -218,14 +218,14 @@
                       ((symbol-function 'niwa-auth-codex-ready-p) #'blocked))
               (let ((page (call t "read" :file_path address)))
                 (should (string-search "agent-start listed" page))
-                (should (string-search "Delegate menu: listed" page))
+                (should (string-search "delegate menu: listed" page))
                 (should (string-search "not permission or quota" page))
                 (should-not (string-search "CREDENTIAL" page)))
-              (should (string-search "Delegate menu: excluded"
+              (should (string-search "delegate menu: excluded"
                                      (call t "read" :file_path "niwa://models/co-test/co-other")))
               (setf (niwa-session-plan-mode niwa--session) t)
-              (should (string-search "Delegate restricted" (call t "read" :file_path address)))
-              (should (string-search address (call t "grep" :path "niwa://models/" :pattern "Delegate restricted")))
+              (should (string-search "delegate restricted" (call t "read" :file_path address)))
+              (should (string-search address (call t "grep" :path "niwa://models/" :pattern "delegate restricted")))
               (should (string-search address (call t "glob" :path "niwa://models/co-test/" :pattern "*")))
               (call nil "read" :file_path "niwa://models/co-test/absent")
               (call nil "apply-patch" :patch (concat "*** Begin Patch\n*** Delete File: " address "\n*** End Patch"))

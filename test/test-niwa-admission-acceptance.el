@@ -534,7 +534,7 @@ Use THREAD if supplied, else the fixture's default thread."
            (marker "PRIVATE-SHARED-REPORT")
            (niwa-pre-tool-use-functions
             (list (lambda (event)
-                    (when (equal "Delegate" (plist-get event :tool-name)) (setq calls nil))
+                    (when (equal "delegate" (plist-get event :tool-name)) (setq calls nil))
                     nil)))
            frames room observer-error)
       (niwa-admission-test--wait-turn issue "Bind a separate issue." #'prompts)
@@ -559,7 +559,7 @@ Use THREAD if supplied, else the fixture's default thread."
                 (should (eq t (plist-get (cdr welcome) :readOnly)))
                 (should-not (plist-get (cdr welcome) :commands)))
               (should-not (string-search marker (format "%S" frames)))
-              (setq calls `(("Delegate" :action "report" :summary ,marker)))
+              (setq calls `(("delegate" :action "report" :summary ,marker)))
               (let* ((request (niwa-coordination-delegate session "Run and report privately."))
                      (id (plist-get request :id))
                      (task-id (plist-get request :recipient-id))
@@ -1316,7 +1316,7 @@ The first Outbox stops because the session lacks the current guidance
 state; it says STOP, by default that no guidance is set.  Only the next model
 response, after that context is delivered, stages."
   (let ((outcomes (cl-loop for (name . result) in (reverse results)
-                           when (equal name "Outbox") collect (format "%s" result))))
+                           when (equal name "outbox") collect (format "%s" result))))
     (should (= 2 (length outcomes)))
     (should (string-search "Nothing was staged" (nth 0 outcomes)))
     (should (string-search (or stop "No public reply guidance") (nth 0 outcomes)))
@@ -1327,7 +1327,7 @@ response, after that context is delivered, stages."
   (niwa-admission-test--with-engine engine
     (let* ((connection "no-reply-setting")
            (adapter (niwa-recording-test--start workspace connection))
-           (stage `("Outbox" :operation "reply" :connection ,connection :event_ref "draft-event" :text "EXACT-DRAFT-MARKER"
+           (stage `("outbox" :operation "reply" :connection ,connection :event_ref "draft-event" :text "EXACT-DRAFT-MARKER"
                     ,@(when explicit-draft '(:keep_as_draft t)))))
       (niwa-workspace-inbox-write-settings
        workspace connection (append '(:source ("recording") :inbox (:start_rules ((:name "alice" :when (:author "alice")))))
@@ -1362,9 +1362,9 @@ response, after that context is delivered, stages."
       (niwa-test--await 5 "Unmatched thread receipt did not commit"
         (eq 'no-match (plist-get (niwa-workspace-inbox-find-receipt workspace connection "seed") :outcome)))
       (setq calls `(("read" :file_path ,(format "workspace://inbox/%s/threads/" connection))
-                    ("Delegate" :action "start" :connection ,connection :thread_id "nonexistent"
+                    ("delegate" :action "start" :thread ,(format "workspace://inbox/%s/threads/nonexistent" connection)
                      :assignment "Do not launch for unknown threads")
-                    ("Delegate" :action "start" :connection ,connection :thread_id "thread"
+                    ("delegate" :action "start" :thread ,(format "workspace://inbox/%s/threads/thread" connection)
                     :assignment "INVESTIGATE-BROKEN-SEARCH")))
       (cl-letf (((symbol-function 'niwa-coordination-launch-task)
                  (lambda (&rest args)
@@ -1376,7 +1376,7 @@ response, after that context is delivered, stages."
         (let ((listing (cdr (assoc "read" results))))
           (should (string-search "Broken search" listing))
           (should (string-search (format "workspace://inbox/%s/threads/thread" connection) listing)))
-        (should (cl-some (lambda (entry) (string-search "known pair" (format "%s" (cdr entry)))) results))
+        (should (cl-some (lambda (entry) (string-search "known thread" (format "%s" (cdr entry)))) results))
         (let* ((tasks (plist-get (niwa-coordination--read workspace) :tasks))
                (id (niwa-workspace-inbox-route workspace connection "thread")))
           (should id)
@@ -1483,15 +1483,15 @@ Releasing it offers the held wake."
                     (niwa-test--await 5 "Connector event was not recorded"
                       (niwa-workspace-inbox-find-receipt workspace connection id)))
                   (subscribe (action)
-                    (setq results nil calls `(("Inbox" :action ,action :connection ,connection :thread_id ,thread)))
+                    (setq results nil calls `(("inbox" :action ,action :thread ,(format "workspace://inbox/%s/threads/issue%%3A7" connection))))
                     (let ((marker (format "Please %s to the issue." action)))
                       (niwa-admission-test--owner-send observer marker)
                       (niwa-admission-test--wait-turn observer marker #'prompts)
                       (niwa-test--await 5 "Subscribe/unsubscribe tool returned no result"
-                        (assoc "Inbox" results)))
+                        (assoc "inbox" results)))
                     (setq calls nil)
                     (should (string-search (format "\"subscribed\":%s" (if (equal action "subscribe") "true" "false"))
-                                           (cdr (assoc "Inbox" results)))))
+                                           (cdr (assoc "inbox" results)))))
                   (continuation-probe (recipient)
                     (lambda (info)
                       (and (eq recipient (plist-get info :buffer))
@@ -1509,9 +1509,9 @@ Releasing it offers the held wake."
           (niwa-admission-test--wait-turn primary "ISSUE-MENTION" #'prompts)
           (should (niwa-coordination-delegate-denial observer-session))
           (subscribe "subscribe")
-          (should (member "Inbox" (car rosters)))
-          (should-not (member "Delegate" (car rosters)))
-          (should-not (member "Outbox" (car rosters)))
+          (should (member "inbox" (car rosters)))
+          (should-not (member "delegate" (car rosters)))
+          (should-not (member "outbox" (car rosters)))
           (save-window-excursion
             (let ((inbox (niwa-connections--show-inbox workspace connection)))
               (with-current-buffer inbox
@@ -1529,7 +1529,8 @@ Releasing it offers the held wake."
           (niwa-admission-test--wait-turn observer "ISSUE-REFERENCE" #'prompts)
           (should (cl-some (lambda (payload)
                              (cl-every (lambda (text) (string-search text payload))
-                                       (list "Read-only Inbox context" "not an assignment" address url "REFERENCE-DETAILS")))
+                                       (list "Read-only Inbox context" "not an assignment" address url "REFERENCE-DETAILS"
+                                             (format "workspace://inbox/%s/threads/issue%%3A7" connection))))
                            (prompts)))
           (should (= 1 (niwa-admission-test--mail-count observer connection "reference")))
           ;; An observer may read the live lead, but not a later unclaimed event ahead of it.
@@ -1538,8 +1539,8 @@ Releasing it offers the held wake."
           (should (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection "reference") :phase)))
           (niwa-admission-test--hold primary t)
           ;; Even an existing tool grant for another thread cannot authorize this reply.
-          (with-current-buffer observer (niwa-preset-add-session-tool '(:tool "Outbox")))
-          (setq calls `(("Outbox" :operation "reply" :connection ,connection :event_ref "continuation" :text "Do not post")
+          (with-current-buffer observer (niwa-preset-add-session-tool '(:tool "outbox")))
+          (setq calls `(("outbox" :operation "reply" :connection ,connection :event_ref "continuation" :text "Do not post")
                         ("eval" :mode "live"
                          :expression ,(format "(niwa-call-tool \"send-message\" :target %S :message \"PRIVATE-FINDING\")"
                                                address)))
@@ -1548,8 +1549,8 @@ Releasing it offers the held wake."
           (offer "continuation" "ISSUE-CONTINUATION")
           (niwa-admission-test--wait-turn observer "ISSUE-CONTINUATION" #'prompts)
           (niwa-test--await 5 "Observer continuation turn did not return both tool results"
-            (and (assoc "Outbox" results) (assoc "eval" results)))
-          (should (string-search "no inbox event" (format "%s" (cdr (assoc "Outbox" results)))))
+            (and (assoc "outbox" results) (assoc "eval" results)))
+          (should (string-search "no inbox event" (format "%s" (cdr (assoc "outbox" results)))))
           (should (string-search address (format "%s" (cdr (assoc "eval" results)))))
           (should-not (niwa-workspace-outbox-sends workspace))
           (niwa-test--await 5 "Private finding did not reach the primary mailbox"
@@ -1564,15 +1565,15 @@ Releasing it offers the held wake."
           (niwa-test--await 5 "Primary continuation was not published"
             (niwa-agent-control-session-mail-record
              primary-session (niwa-admission-test--mail-id workspace connection "continuation")))
-          (setq calls `((("Outbox" :operation "reply" :connection ,connection :event_ref "continuation" :text "Primary draft" :keep_as_draft t))
-                        (("Outbox" :operation "reply" :connection ,connection :event_ref "continuation" :text "Primary draft" :keep_as_draft t)))
+          (setq calls `((("outbox" :operation "reply" :connection ,connection :event_ref "continuation" :text "Primary draft" :keep_as_draft t))
+                        (("outbox" :operation "reply" :connection ,connection :event_ref "continuation" :text "Primary draft" :keep_as_draft t)))
                 results nil acp-probe-buffer primary
                 gptel-probe (continuation-probe primary)
                 gptel-probe-fsm nil)
           (niwa-admission-test--hold primary nil)
           (niwa-admission-test--wait-turn primary "PRIVATE-FINDING" #'prompts)
           (niwa-test--await 5 "Primary continuation turn did not return Outbox"
-            (= 2 (cl-count "Outbox" results :key #'car :test #'equal)))
+            (= 2 (cl-count "outbox" results :key #'car :test #'equal)))
           (should (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection "continuation") :phase)))
           (niwa-admission-test--retried-stage results "draft-only")
           (setq calls nil gptel-probe nil gptel-probe-fsm nil acp-probe-buffer nil)
@@ -1847,7 +1848,7 @@ Each stop injects the current guidance state exactly once as a reminder."
     (let* ((connection "guided")
            (adapter (niwa-recording-test--start workspace connection))
            (rules '(:start_rules ((:name "alice" :when (:author "alice")))))
-           (stage `("Outbox" :operation "reply" :connection ,connection :event_ref "guided-event" :text "GUIDED-REPLY"))
+           (stage `("outbox" :operation "reply" :connection ,connection :event_ref "guided-event" :text "GUIDED-REPLY"))
            (later (if (eq mode 'kept) (list stage) (list (list stage) (list stage))))
            (cleared "No public reply guidance is set for guided; any earlier guidance no longer applies.")
            (launch (symbol-function 'niwa-claude-code-launch)))
@@ -1918,12 +1919,12 @@ Each stop injects the current guidance state exactly once as a reminder."
              (should (buffer-live-p buffer))
              (niwa-admission-test--owner-send buffer "Reply now.")
              (niwa-admission-test--wait-turn buffer "Reply now." #'prompts)
-             (should (= 1 (cl-count "Outbox" results :key #'car :test #'equal)))
-             (should (string-search "draft-only" (cdr (assoc "Outbox" results))))
+             (should (= 1 (cl-count "outbox" results :key #'car :test #'equal)))
+             (should (string-search "draft-only" (cdr (assoc "outbox" results))))
              (should-not (niwa-admission-test--guidance-reminders buffer connection)))
             (_
              ;; The first call staged; the guidance stop did not fire.
-             (should (string-search "draft-only" (cdr (assoc "Outbox" results))))))
+             (should (string-search "draft-only" (cdr (assoc "outbox" results))))))
           (pcase-let ((`(,record) (niwa-workspace-outbox-sends workspace)))
             (should (equal "GUIDED-REPLY" (plist-get record :text))))
           (should-not (niwa-recording-test--posts adapter)))))))
@@ -1962,17 +1963,17 @@ both before it saw the stop.  Its next response, after the stop, stages."
            (adapter (niwa-recording-test--start workspace connection)))
       (niwa-workspace-inbox-write-settings
        workspace connection '(:source ("recording") :inbox (:start_rules ((:name "alice" :when (:author "alice"))))))
-      (setq calls `((("Outbox" :operation "reply" :connection ,connection :event_ref "batch-event" :text "SAME-BATCH-ONE")
-                     ("Outbox" :operation "reply" :connection ,connection :event_ref "batch-event" :text "SAME-BATCH-TWO"))
-                    (("Outbox" :operation "reply" :connection ,connection :event_ref "batch-event" :text "AFTER-GUIDANCE"))))
+      (setq calls `((("outbox" :operation "reply" :connection ,connection :event_ref "batch-event" :text "SAME-BATCH-ONE")
+                     ("outbox" :operation "reply" :connection ,connection :event_ref "batch-event" :text "SAME-BATCH-TWO"))
+                    (("outbox" :operation "reply" :connection ,connection :event_ref "batch-event" :text "AFTER-GUIDANCE"))))
       (let* ((receipt (niwa-admission-test--submit workspace connection "batch-event" "alice" "Reply in batches." 'claimed))
              (buffer (niwa-coordination--live-buffer (plist-get receipt :recipient))))
         (niwa-admission-test--wait-turn buffer "Reply in batches." #'prompts)
         (niwa-test--await 10 "The second model response did not return Outbox"
-          (= 3 (cl-count "Outbox" results :key #'car :test #'equal)))
+          (= 3 (cl-count "outbox" results :key #'car :test #'equal)))
         ;; RESULTS is newest first; the first batch finishes before the second starts.
         (let ((outcomes (cl-loop for (name . result) in (reverse results)
-                                 when (equal name "Outbox") collect (format "%s" result))))
+                                 when (equal name "outbox") collect (format "%s" result))))
           (should (string-search "Nothing was staged" (nth 0 outcomes)))
           (should (string-search "Nothing was staged" (nth 1 outcomes)))
           (should (string-search "draft-only" (nth 2 outcomes))))

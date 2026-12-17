@@ -665,7 +665,7 @@ Notify SETTLED of the outcome if supplied."
                         :recipient-id task-id :launch launch :status 'launching
                         :assignment (concat assignment
                                             "\n\nWhen finished, send one report to the requester with "
-                                            "the Delegate tool's report action.")
+                                            "the delegate tool's report action.")
                         :origin (or origin (list :kind 'owner))))))))))
     (unless (niwa-coordination--dispatch-assignment workspace request settled)
       (niwa-coordination--set-status workspace id 'failed :from '(launching))
@@ -915,6 +915,8 @@ instead, whether or not it was externally triggered."
                   (session destination id assignment launch-request origin))
 (autoload 'niwa-workspace-router-start "niwa-workspace-router")
 
+(autoload 'niwa-resource-inbox-address "niwa-resource")
+
 (defun niwa-coordination-delegate (session assignment &optional launch-request task-id destination)
   "Send ASSIGNMENT on behalf of SESSION to an independent root.
 Without TASK-ID, start a new root with the launch LAUNCH-REQUEST allows
@@ -934,7 +936,10 @@ Return the stored request record."
         (user-error "Only the owner chat or thread's Router can bind an Inbox thread"))
       (require 'niwa-workspace-inbox)
       (if (stringp (cdr destination))
-          (niwa-workspace-inbox-check-owner-destination workspace (car destination) (cdr destination))
+          (progn
+            (niwa-workspace-inbox-check-owner-destination workspace (car destination) (cdr destination))
+            (setq assignment (concat assignment "\n\nThread: "
+                                     (niwa-resource-inbox-address (car destination) "threads" (cdr destination)) "\n")))
         (unless (niwa-workspace-router-authorized-p session destination)
           (user-error "This one-off Router offer is not current in this turn"))))
     (if task-id

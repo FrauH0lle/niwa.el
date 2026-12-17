@@ -1,7 +1,7 @@
 ;;; niwa-tool-inbox.el --- Route Inbox threads -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; Decide routes locally.  Assignments stay with Delegate and a route
+;; Decide routes locally.  Assignments stay with `delegate' and a route
 ;; never grants permission to reply.
 
 ;;; Code:
@@ -14,6 +14,10 @@
 
 ;; `niwa-connector'
 (autoload 'niwa-connector-inbox-actions "niwa-connector")
+
+;; `niwa-resource'
+(autoload 'niwa-resource-inbox-address "niwa-resource")
+(autoload 'niwa-resource-thread-destination "niwa-resource")
 
 ;; `niwa-workspace-inbox'
 (declare-function niwa-workspace-inbox-bind-owner-task "niwa-workspace-inbox"
@@ -33,14 +37,14 @@
   "Apply the thread action in ARGS and answer CALLBACK."
   (let* ((session (bound-and-true-p niwa--session))
          (action (plist-get args :action))
-         (connection (plist-get args :connection))
-         (thread (plist-get args :thread_id))
+         (destination (niwa-resource-thread-destination (plist-get args :thread)))
+         (connection (car destination))
+         (thread (cdr destination))
          (task (plist-get args :task_session))
          (generation (plist-get args :generation))
          (text (plist-get args :text)))
-    (unless (and (stringp connection) (stringp thread) (not (string-empty-p thread))
-                 (cl-loop for (key _ . rest) on args by #'cddr
-                          always (and (memq key '(:action :connection :thread_id :task_session :generation :text))
+    (unless (and (cl-loop for (key _ . rest) on args by #'cddr
+                          always (and (memq key '(:action :thread :task_session :generation :text))
                                       (not (plist-member rest key))))
                  (or (not task) (and (stringp task) (not (string-empty-p task))
                                      (member action '("bind" "subscribe"))))
@@ -56,7 +60,6 @@
     (require 'niwa-workspace-router)
     (let* ((workspace (niwa-session-workspace session))
            (limit (cdr (assoc action (niwa-connector-inbox-actions workspace connection))))
-           (destination (cons connection thread))
            (self (niwa-session-session-id session))
            (_ (unless limit (user-error "Unsupported Inbox action for this connection")))
            (result
@@ -69,7 +72,7 @@
                  (unless (niwa-coordination-owner-chat-turn-p session)
                    (user-error "Only the owner's chat or current Router can bind a thread"))
                  (niwa-workspace-inbox-bind-owner-task workspace connection thread task))
-               (list :task_session task :connection connection :thread_id thread))
+               (list :task_session task))
               ("hand_back"
                (unless (<= (length text) limit)
                  (user-error "Hand-back needs a reason of at most %d characters" limit))
@@ -89,19 +92,23 @@
                        :responsible_session (and responsible (concat "session:" responsible)))))
               (_ (user-error "Unknown Inbox action")))))
       (unless (eq result :async)
-        (funcall callback (list :result (json-serialize result :null-object nil)))))))
+        (funcall callback (list :result (json-serialize
+                                         (plist-put result :thread (niwa-resource-inbox-address connection "threads" thread))
+                                         :null-object nil)))))))
 
 (defun niwa-tool-inbox--register ()
   "Register the Inbox tool."
   (niwa-define-tool
-   :name "Inbox"
+   :name "inbox"
    :description "Route an Inbox thread or change your read-only subscription."
    :prompt-file "prompts/tools/inbox.md"
+   :display-arg (lambda (args)
+                  (format "%s %s" (plist-get args :action)
+                          (string-remove-prefix "workspace://inbox/" (or (plist-get args :thread) ""))))
    :handler #'niwa-tool-inbox--handle
    :async-p t
    :args ((action string :required "Thread action.")
-          (connection string :required "Inbox connection name.")
-          (thread_id string :required "Exact thread ID on this connection.")
+          (thread string :required "Exact workspace://inbox/CONNECTION/threads/ID link from mail or a stored thread.")
           (task_session string :optional "Existing task to bind or session to subscribe on a Router offer.")
           (generation integer :optional "For hand_back: current binding generation.")
           (text string :optional "For hand_back: a short reason."))

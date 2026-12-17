@@ -196,7 +196,7 @@
           (should-not (file-exists-p marker)))
         (with-current-buffer chat
           (let ((receipt (niwa-outbox-resource-test--read link)))
-            (dolist (field (list link "sent" "receipt" connection "ticket"))
+            (dolist (field (list link "sent" "receipt" (format "workspace://inbox/%s/threads/ticket" connection)))
               (should (string-search field receipt)))
             (should-not (string-search "Never-copy" receipt)))
           (should (string-search link (niwa-outbox-resource-test--call t "glob" :pattern "*" :path root)))
@@ -223,14 +223,14 @@
           (start (symbol-function 'niwa-execution-start-helper)))
       (niwa-coordination-chat workspace)
       (niwa-workspace-outbox--write
-       workspace '(:sends ((:id "send:test" :session-id "writer" :thread-id "thread"
+       workspace '(:sends ((:id "send:test" :session-id "writer" :connection "route" :thread-id "thread"
                             :text "Private reply" :status sent :chat-receipt t))))
       (dolist (creator '(nil t))
         (with-temp-buffer
           (setq-local niwa--session (niwa-session-create "Caller" workspace))
           (setf (niwa-session-session-id niwa--session)
                 (if creator "writer" (niwa-coordination-workspace-chat-id workspace)))
-          (let ((pattern (if creator "Private reply" "Thread: thread")) pending outcome)
+          (let ((pattern (if creator "Private reply" "Thread: workspace://inbox/route/threads/thread")) pending outcome)
             (should (string-search pattern (niwa-outbox-resource-test--read link)))
             (cl-letf (((symbol-function 'niwa-execution-start-helper)
                        (lambda (deliver &rest args)

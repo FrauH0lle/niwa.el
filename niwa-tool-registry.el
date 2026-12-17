@@ -126,8 +126,8 @@ created as a side effect of registration and handles serialization."
      niwa-tool-editing niwa-tool-editing--register)
     ("goal-create" "goal-update" niwa-tool-goal niwa-tool-goal--register)
     ("schedule" niwa-tool-schedule niwa-tool-schedule--register)
-    ("Delegate" niwa-tool-delegate niwa-tool-delegate--register)
-    ("Inbox" niwa-tool-inbox niwa-tool-inbox--register)
+    ("delegate" niwa-tool-delegate niwa-tool-delegate--register)
+    ("inbox" niwa-tool-inbox niwa-tool-inbox--register)
     ("imenu" "tree-sitter" "xref-definitions" "xref-references"
      niwa-tool-code niwa-tool-code--register)
     ("skill" niwa-tool-skills niwa-tool-skills--register)

@@ -1178,7 +1178,7 @@ apart use `niwa-workspace-inbox-session-status' directly."
               ((buffer-live-p buffer)))
     (with-current-buffer buffer
       (niwa-preset-add-session-tool '(:inspect inbox))
-      (niwa-preset-add-session-tool '(:tool "Outbox")))))
+      (niwa-preset-add-session-tool '(:tool "outbox")))))
 
 (defun niwa-workspace-inbox--mail-id (connection event-id epoch &optional revision)
   "Return the mailbox identity of CONNECTION's EVENT-ID at EPOCH and REVISION."
@@ -1402,6 +1402,7 @@ a store or writer claim retry."
       (format "\n\nReferenced comment (context only): %s\n%s"
               url (substring body 0 (min 1200 (length body)))))))
 
+(autoload 'niwa-resource-inbox-address "niwa-resource")
 (autoload 'niwa-workspace-inbox-resource-review-link "niwa-workspace-inbox-resource")
 
 (defun niwa-workspace-inbox-review-context (workspace thread facts)
@@ -1455,12 +1456,14 @@ THREAD supplies its key; OBSERVER means read-only context."
                          (when observer
                            (list :subscription (niwa-workspace-inbox--event-subscription
                                                 event (niwa-session-session-id session)))))
-           :payload (concat (when observer
-                              (concat (format "Read-only Inbox context for %s / %s (not an assignment).\n" connection key)
+           :payload (concat (when (stringp key)
+                              (concat "Thread: " (niwa-resource-inbox-address connection "threads" key) "\n"))
+                            (when observer
+                              (concat "Read-only Inbox context (not an assignment).\n"
                                       (if-let* ((responsible (plist-get event :recipient)))
-                                          (format "Responsible session: session:%s. Send private findings there with send-message; do not use Outbox for this event.\n\n"
+                                          (format "Responsible session: session:%s. Send private findings there with send-message; do not use outbox for this event.\n\n"
                                                   responsible)
-                                        "No task is responsible for this thread; do not use Outbox for this event.\n\n")))
+                                        "No task is responsible for this thread; do not use outbox for this event.\n\n")))
                             (niwa-workspace-inbox--render-payload workspace thread id facts observer)))
      (lambda (ok _error)
        (when ok (niwa-workspace-inbox-reconcile workspace connection key))))))

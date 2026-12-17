@@ -109,8 +109,9 @@ pull request intake. It watches for a future merge, not past merges.
 ## Read and reply authority
 
 In workspace chat, ask Niwa to investigate a thread already seen by the Inbox.
-Find it under `workspace://inbox/` and pass the exact connection and thread
-ID to `Delegate start`. Later qualifying follow-ups go to that
+Find it under `workspace://inbox/` and pass its exact link as `thread` to
+`delegate start`. For example, copy `workspace://inbox/forge/threads/issue%3A7`
+without decoding it. Later qualifying follow-ups go to that
 same task even without another mention. Niwa does not infer a binding from
 assignment text. For GitHub issue and PR comments, a known same-thread
 `#issuecomment-N` reference can add the referenced text and URL as context.
@@ -207,8 +208,8 @@ task directly. The default, `start_task`, keeps direct routing. A pending
 thread gets one routing mail; later admitted events on it share that decision.
 If the lead event loses admission, another eligible event on that thread can
 take its place. Router mail stays pending without waking a Plan or capped chat.
-The chat can start a task with **Delegate**, bind an existing task with
-**Inbox**, or leave the thread
+The chat can pass the offered `thread` link to `delegate` to start a task,
+or to `inbox` to bind an existing task, or leave the thread
 unassigned. For an event with no thread ID, the chat can start a one-off
 task using the connection and `event_ref`, or decline it. If a turn with
 Router authority completes without a decision, Niwa records **Router declined**.
@@ -220,7 +221,7 @@ include the lead's bounded inline location and revision lookup guidance. Binding
 an existing task routes future events without starting an assignment.
 Workspace chat can show forge text to anyone you share it with.
 
-A responsible task can use **Inbox hand_back** with the current binding
+A responsible task can use `inbox hand_back` with `thread`, the current binding
 generation and a short reason. Inbox saves the reason with the release and delivers it to
 workspace chat even if the client stops before sending it. The next qualifying
 event follows `on_new_thread` again. Neither routing nor handing back a thread
@@ -273,14 +274,14 @@ the local repository and revision before relying on local files or test results.
 ### Reply and execution boundaries
 
 To follow a bound thread without taking responsibility, choose **Subscribe a
-session** in **Inbox threads**, or use the `Inbox subscribe` action from
-the session itself with the exact `connection` and `thread_id`. The session
+session** in **Inbox threads**, or use the `inbox subscribe` action from
+the session itself with the exact `thread` link. The session
 receives new admitted events as read-only context, not assignments. It can
 send a private finding with `send-message` to the responsible `session:` address
-in the mail, but cannot stage a reply to that event. `Inbox unsubscribe`
+in the mail, but cannot stage a reply to that event. `inbox unsubscribe`
 stops delivery to the calling session. Releasing the
 binding ends its subscriptions; a later binding starts with none.
-The Router can also settle an offer with `Inbox subscribe`. It subscribes
+The Router can also settle an offer with `inbox subscribe`. It subscribes
 the Router chat, or the session named in `task_session`, without binding a
 task. Later events that pass the follow-up filter reach subscribers as
 read-only context. The last unsubscribe or a source close ends the
@@ -308,7 +309,7 @@ acknowledging a pending copy.
 - The reply ceiling starts at **Draft only**. **Reviewed** requires approval
   of the exact text and thread. **Allow** is a standing grant to send staged
   replies to their bound thread. A tool result or internal report does not
-  authorize a post. The responsible session calls `Outbox` with `operation:
+  authorize a post. The responsible session calls `outbox` with `operation:
   "reply"`, `connection` and `event_ref` from Inbox mail, and the exact `text`.
   Use `keep_as_draft: true` to keep it private even under **Allow**. The forge
   controls who can see a posted reply.
@@ -359,8 +360,8 @@ acknowledging a pending copy.
 
 A connection whose connector announces `can_publish`, `publish_repository`
 and `publish_base` can open one kind of outward change: a **draft** pull
-request. The responsible session calls `Outbox` with `operation: "pull_request"`,
-`connection`, `thread_id`, the `niwa/…` branch checked out in its own checkout
+request. The responsible session calls `outbox` with `operation: "pull_request"`,
+the `thread` link from mail or a stored thread, the `niwa/…` branch in its checkout
 (`branch`), `title`, `body` and its test report (`tests`). For an update, pass
 the earlier `publication_id` as `update_of` instead of `branch`.
 Niwa itself reads the checkout (never through a shell): it resolves the base
@@ -451,7 +452,8 @@ Declare at most one operation per supported effect. The inputs are exact:
 - `reply` requires `event_ref` and `text` as nonblank strings. In place of
   `"string"` for `text`, a positive integer limits its character count. To
   allow private drafts, also declare `"keep_as_draft":"optional_boolean"`.
-- `pull_request` requires `thread_id`, `title`, `body` and `tests` as nonblank
+- `pull_request` requires the connector field `thread_id` (Niwa derives it
+  from the model’s `thread` link), `title`, `body` and `tests` as nonblank
   strings. For creation only declare `"branch":"string"`. To support updates,
   declare both `branch` and `update_of` as `"one_of"`; supply exactly one.
 
@@ -459,7 +461,7 @@ Omitted operations are unavailable. Unknown effects or extra fields invalidate
 the manifest. Refresh installed packages with the new manifest before use.
 Niwa checks the running package (installed copy if stopped) at staging and
 the sender again before delivery. This can only narrow policy, never grant it.
-Replace `StageReply` and `StagePullRequest` calls with the respective `Outbox`
+Replace `StageReply` and `StagePullRequest` calls with the respective `outbox`
 operations above. Saved calls keep their original names and are not replayed.
 
 Run the command in the package directory. Exchange one JSON object per line

@@ -16,7 +16,7 @@ the base prompt's tool-orchestration section.
   readiness is neither quota nor permission to launch. No provider is queried.
   Read `niwa://presets/` for new chat defaults and follow an encoded name
   for declarations. glob matches names and grep searches catalog rows.
-  See callable `tools://agent-start`, `tools://Delegate` and `tools://schedule`
+  See callable `tools://agent-start`, `tools://delegate` and `tools://schedule`
   contracts for launch defaults. Dynamic presets can make these unknown.
   When authorized, Read `niwa://quotas/BACKEND` for fresh account-wide quotas
   (encode the name as one component). Read `niwa://quotas/` only to query all
@@ -28,11 +28,13 @@ the base prompt's tool-orchestration section.
   `workspace://worktrees/` for native paths, HEADs and live session links.
   Under `workspace://connections/` and `workspace://inbox/`, Read visible
   records, glob names or IDs, or grep stored summaries without file filters.
-  Follow returned event and thread links. Only read of an advertised view
+  Copy a returned `workspace://inbox/CONNECTION/threads/ID` link as `thread`
+  for `inbox`, a new `delegate` start or an `outbox` pull request. Replies
+  require `connection` and `event_ref` from mail. Only read of an advertised view
   fetches current content. Check review revisions and partial diffs. Neither
   discovery nor retrieval grants permission to reply.
   Read `workspace://requests/` for requests your root made or received. glob
-  matches IDs; grep searches assignment and report text. Use `Delegate` to act.
+  matches IDs; grep searches assignment and report text. Use `delegate` to act.
   Read `workspace://outbox/` or glob for recorded IDs. Read or grep returned
   links for your outgoing items or published chat receipts. Inspection does
   not deliver; an unknown outcome is not permission to retry.
@@ -97,7 +99,7 @@ the base prompt's tool-orchestration section.
   records stay in the receiving or calling session, not a fork or Save As copy.
   Only the calling session's history shows recorded read, glob and grep calls
   under `workspace://connections/`, `workspace://inbox/` and `workspace://outbox/`,
-  or `Inbox` and `Outbox` calls (including historical `InboxLookup`,
+  or `inbox` and `outbox` calls (including historical `InboxLookup`,
   `StageReply` and `StagePullRequest` records). This includes
   recorded bridge calls. Workspace search applies the same caller checks.
   Recorded history lookups can contain that same private text. read and grep

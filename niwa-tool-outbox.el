@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Provides the `Outbox' model tool.  Only the responsible session for an
+;; Provides the `outbox' model tool.  Only the responsible session for an
 ;; event's thread may call it; workspace delivery derives permission from durable
 ;; settings at stage and delivery time, never from a model-supplied value.
 ;;
@@ -50,6 +50,9 @@
 ;; `niwa-publication'
 (declare-function niwa-publication-stage "niwa-publication"
                   (workspace connection session-id thread-id directory args))
+
+(autoload 'niwa-resource-thread-destination "niwa-resource")
+(autoload 'niwa-resource-inbox-address "niwa-resource")
 
 ;; `niwa-structs'
 (defvar niwa--session)
@@ -162,7 +165,7 @@ blocks enter the transcript only at the next model input boundary."
                    (list :result
                          (json-serialize
                           (list :staged :false :status "guidance_changed"
-                                :message (concat "Nothing was staged. Wait for the next model response before calling Outbox again. Revise the text if needed under the current guidance:\n\n"
+                                :message (concat "Nothing was staged. Wait for the next model response before calling outbox again. Revise the text if needed under the current guidance:\n\n"
                                                  guidance)))))
         ;; Stage the send: permission derived from durable settings at stage time.
         (let* ((record (niwa-workspace-outbox-stage
@@ -182,6 +185,7 @@ blocks enter the transcript only at the next model input boundary."
                            (json-serialize
                             (list :staged t
                                   :status (symbol-name (plist-get final-record :status))
+                                  :thread (niwa-resource-inbox-address connection "threads" thread-id)
                                   :send_id send-id)
                             :null-object nil)))))))
     nil))
@@ -189,7 +193,8 @@ blocks enter the transcript only at the next model input boundary."
 (defun niwa-tool-outbox--pull-request (session connection callback args)
   "Stage SESSION's draft pull request on CONNECTION with ARGS and notify CALLBACK."
   (require 'niwa-publication)
-  (let ((record (niwa-publication-stage
+  (let ((thread (niwa-resource-inbox-address connection "threads" (plist-get args :thread_id)))
+        (record (niwa-publication-stage
                  (niwa-session-workspace session) connection
                  (niwa-session-session-id session) (plist-get args :thread_id)
                  (niwa-session-working-directory session)
@@ -199,10 +204,10 @@ blocks enter the transcript only at the next model input boundary."
     (funcall callback
              (list :result (json-serialize
                             (if (eq 'pending (plist-get record :status))
-                                (list :staged t :publication_id (plist-get record :id)
+                                (list :staged t :thread thread :publication_id (plist-get record :id)
                                       :status "awaiting owner review"
                                       :message "Nothing is published until the owner approves this exact request.")
-                              (list :staged t :publication_id (plist-get record :id)
+                              (list :staged t :thread thread :publication_id (plist-get record :id)
                                     :status (symbol-name (plist-get record :status))
                                     :message "The owner allows draft pull requests on this connection, so this exact request was approved automatically. The status shows how far it got.")))))
     nil))
@@ -211,8 +216,13 @@ blocks enter the transcript only at the next model input boundary."
   "Stage the connector operation in ARGS and return its result via CALLBACK."
   (let* ((session (or (bound-and-true-p niwa--session) (user-error "Outbox requires an active session")))
          (operation (plist-get args :operation))
-         (connection (plist-get args :connection))
+         (thread (plist-get args :thread))
+         (destination (and thread (niwa-resource-thread-destination thread)))
+         (connection (or (car destination) (plist-get args :connection)))
          (workspace (niwa-session-workspace session)))
+    (when (or (plist-member args :thread_id)
+              (and thread (or (plist-get args :connection) (plist-get args :event_ref))))
+      (user-error "Outbox: use thread for pull requests or connection and event_ref for replies"))
     (unless (and (stringp connection) (not (string-blank-p connection)))
       (user-error "Outbox: connection is required"))
     (require 'niwa-workspace-inbox)
@@ -220,25 +230,41 @@ blocks enter the transcript only at the next model input boundary."
       (pcase (gethash "effect" action)
         ("reply" (niwa-tool-outbox--reply session connection action callback args))
         ("pull_request"
+         (unless destination (user-error "Outbox: thread is required"))
+         ;; Keep the connector contract and its duplicate-input check intact.
+         (setq args (cl-loop for (key value) on args by #'cddr
+                             append (if (eq key :thread) (list :thread_id (cdr destination))
+                                      (list key value))))
          (unless (equal (niwa-session-session-id session)
                         (niwa-workspace-inbox-route workspace connection (plist-get args :thread_id)))
            (user-error "Outbox: not responsible for this thread"))
          (niwa-connector-check-outbox action args)
          (niwa-tool-outbox--pull-request session connection callback args))))))
 
+(defun niwa-tool-outbox--render (name args result _data)
+  "Show NAME's operation in ARGS and recorded RESULT, never the reply text."
+  (when-let* ((record (and (stringp result)
+                           (condition-case nil (json-parse-string result :object-type 'plist)
+                             (json-error nil))))
+              (status (plist-get record :status)))
+    (list :header (format "%s: %s · %s · %s" name (plist-get args :operation) status
+                          (or (plist-get record :thread) (plist-get args :connection)))
+          :body result :initially-collapsed-p t)))
+
 (defun niwa-tool-outbox--register ()
   "Register the Outbox tool."
   (niwa-define-tool
-   :name "Outbox"
-   :description "Stage one operation for a thread you are responsible for. Read workspace://connections/NAME for operation names and inputs. Reply effect: exact text may post immediately under policy unless keep_as_draft is true. Follow the owner's public reply guidance; if missing or changed, nothing is staged until your next response. Only reply when the reader can review, use, decide or unblock something. Lead with the outcome and link unless guidance says otherwise. Pull request effect: commit and test on niwa/<name> first; supply thread_id, branch, title, body and tests. Owner approval of the exact diff is separate unless draft PRs are allowed. For fixes commit on the same branch and pass update_of instead of branch."
+   :name "outbox"
+   :description "Stage a reply (may post immediately) or draft pull request for your thread. Read workspace://connections/NAME for operation names and inputs. Reply: use connection and event_ref from mail. Set keep_as_draft to true to prevent posting. Follow the owner's public reply guidance; if missing or changed, nothing is staged until your next response. Only reply when the reader can review, use, decide or unblock something. Lead with the outcome and link unless guidance says otherwise. Pull request: commit and test on niwa/<name> first; supply thread, branch, title, body and tests. Owner approval of the exact diff is separate unless draft PRs are allowed. For fixes commit on the same branch and pass update_of instead of branch. Inspect uncertain sends at workspace://outbox/; do not retry them."
    :handler #'niwa-tool-outbox--handle
+   :renderer '((success . niwa-tool-outbox--render))
    :async-p t
    :args ((operation string :required "Exact operation name from workspace://connections/NAME.")
-          (connection string :required "The connection shown in Inbox mail.")
+          (connection string :optional "Reply: the connection shown in Inbox mail.")
           (event_ref string :optional "Reply: source event ID on that connection.")
           (text string :optional "Reply: exact text to stage.")
           (keep_as_draft boolean :optional "Reply: keep private even if posting is allowed.")
-          (thread_id string :optional "Pull request: the thread you are responsible for, e.g. issue:1.")
+          (thread string :optional "Pull request: exact workspace://inbox/CONNECTION/threads/ID link. Omit connection and event_ref.")
           (branch string :optional "Pull request: checked-out niwa/<name> branch. Omit for updates.")
           (update_of string :optional "Update: earlier publication_id to continue on its branch.")
           (title string :optional "Pull request: one line. For updates, a review label only.")

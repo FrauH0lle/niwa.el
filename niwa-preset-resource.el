@@ -68,7 +68,7 @@
     "\nTeam: unknown (dynamic or unavailable preset)"))
 
 (defun niwa-preset-resource--delegate-p (context)
-  "Whether CONTEXT is a root with a Delegate route in this workspace."
+  "Whether CONTEXT is a root with a delegate route in this workspace."
   (and (not (plist-get context :invocation))
        (plist-get context :session)
        (not (niwa-coordination-delegate-denial (plist-get context :session)))))
@@ -102,8 +102,8 @@
                        " Session: follows the conversation at wake unless eligible wake-ups agree on an override.")
                (niwa-workspace-schedule-default-preset)
                (plist-get (niwa-launch-workload-preview nil 'caller) :summary))))
-    ("Delegate"
-     (if (not (niwa-preset-resource--delegate-p context)) "Delegate restricted to workspace chat and task roots."
+    ("delegate"
+     (if (not (niwa-preset-resource--delegate-p context)) "delegate restricted to workspace chat and task roots."
        (concat "Prospective starts only; availability checked at launch. Follow-ups keep the task's setup.\n"
                (plist-get (niwa-launch-preview 'task) :summary) "\n"
                (plist-get (niwa-launch-preview 'worker) :summary)
@@ -146,10 +146,10 @@
             (niwa-preset-resource--list
              (cl-loop for (action . target) in niwa-action-preset-alist when (eq target preset) collect action))
             (if scope (niwa-preset-resource--list
-                       (cl-loop for action in '("agent-start" "Delegate" "schedule")
+                       (cl-loop for action in '("agent-start" "delegate" "schedule")
                                 when (and (member action tools)
                                           (pcase action
-                                            ("Delegate" (niwa-preset-resource--delegate-p caller))
+                                            ("delegate" (niwa-preset-resource--delegate-p caller))
                                             ("schedule" (not (plist-get caller :invocation)))
                                             (_ t)))
                                 collect (concat "tools://" action)))

@@ -82,16 +82,16 @@
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa-coordination-chat workspace)
       (niwa--ensure-chat-preset (current-buffer))
-      (niwa-resource-tools-test--admit "read" "glob" "grep" "Delegate")
+      (niwa-resource-tools-test--admit "read" "glob" "grep" "delegate")
       (let ((marker (niwa-coordination--initialization-marker workspace))
             (niwa-coordination--ids-memo nil))
         (delete-file marker)
-        (should (string-search "tools://Delegate" (niwa-resource-tools-test--call t "read" :file_path "tools://")))
-        (should (string-search "Native: call Delegate" (niwa-resource-tools-test--call
-                                                       t "read" :file_path "tools://Delegate")))
+        (should (string-search "tools://delegate" (niwa-resource-tools-test--call t "read" :file_path "tools://")))
+        (should (string-search "Native: call delegate" (niwa-resource-tools-test--call
+                                                       t "read" :file_path "tools://delegate")))
         (dolist (op '("glob" "grep"))
-          (should (string-search "tools://Delegate" (niwa-resource-tools-test--call
-                                                     t op :path "tools://" :pattern "Delegate"))))
+          (should (string-search "tools://delegate" (niwa-resource-tools-test--call
+                                                     t op :path "tools://" :pattern "delegate"))))
         (should-not (file-exists-p marker))
         (should-not payloads)))))
 
@@ -99,11 +99,11 @@
   (:doc "Direct preset guesses show only caller-visible native tools, roles and actions")
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa-coordination-chat workspace)
-      (niwa-resource-tools-test--admit "read" "agent-start" "Delegate" "schedule")
+      (niwa-resource-tools-test--admit "read" "agent-start" "delegate" "schedule")
       (cl-flet ((page () (niwa-resource-tools-test--call t "read" :file_path "niwa://presets/niwa-implement")))
         (let ((full (page)))
-          (dolist (item '("Native: read, schedule, Delegate" "Roles: reviewer, verifier, explorer, worker"
-                          "Context: workspace-config" "tools://Delegate" "tools://agent-start" "tools://schedule"))
+          (dolist (item '("Native: read, schedule, delegate" "Roles: reviewer, verifier, explorer, worker"
+                          "Context: workspace-config" "tools://delegate" "tools://agent-start" "tools://schedule"))
             (should (string-search item full)))
           (should-not (string-search "apply-patch" full)))
         (niwa-resource-tools-test--admit "read")
@@ -124,7 +124,7 @@
   (:doc "Delegate follows the destination menu and team, not the current role or tier")
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa-coordination-chat workspace)
-      (niwa-resource-tools-test--admit "read" "Delegate")
+      (niwa-resource-tools-test--admit "read" "delegate")
       (let ((niwa-launch-default-preset 'dest)
             (niwa-launch-menu '((dest "co-test:co-main" "co-test:co-other")))
             (niwa-model-defaults '((task :provider "co-test:co-main")
@@ -135,7 +135,7 @@
         (niwa-define-preset dest :parents (parent-team)
           :model-workloads ((audit :tier "fast") (check)))
         (cl-flet ((read-page (url) (niwa-resource-tools-test--call t "read" :file_path url)))
-          (let ((contract (read-page "tools://Delegate")))
+          (let ((contract (read-page "tools://delegate")))
             (should (string-match "niwa://presets/dest" contract))
             (let ((page (read-page (match-string 0 contract))))
               (should (string-search "Tier fast: co-test:co-main" page))
@@ -155,11 +155,11 @@
           (let ((launch (niwa-launch-resolve '(:preset alternative :workload audit))))
             (should (string-search (format "alternative (explicit menu) Workers by workload: audit: %s"
                                            (plist-get launch :provider))
-                                   (read-page "tools://Delegate"))))
+                                   (read-page "tools://delegate"))))
           (setq niwa-launch-menu nil)
-          (should (string-search "implicit" (read-page "tools://Delegate")))
+          (should (string-search "implicit" (read-page "tools://delegate")))
           (setq niwa-launch-menu '((dest "co-test:co-other")))
-          (should (string-search "excluded" (read-page "tools://Delegate")))
+          (should (string-search "excluded" (read-page "tools://delegate")))
           (should-error (niwa-launch-resolve nil) :type 'niwa-launch-rejected)
           (should-not payloads))))))
 
@@ -186,7 +186,7 @@
   (:doc "Read never calls a model's effort predicate; actual launches still validate")
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa-coordination-chat workspace)
-      (niwa-resource-tools-test--admit "read" "Delegate")
+      (niwa-resource-tools-test--admit "read" "delegate")
       (let ((niwa-launch-default-preset 'dest)
             (niwa-launch-menu '((dest "co-test:co-other")))
             (niwa-model-defaults '((default :provider "co-test:co-other" :effort high)))
@@ -196,7 +196,7 @@
           :model-workloads ((audit :tier "fast")))
         (cl-letf (((get 'co-other :reasoning-effort) (list 'satisfies (lambda (x) (push x effects)))))
           (cl-flet ((page (url) (niwa-resource-tools-test--call t "read" :file_path url)))
-            (dolist (url '("niwa://presets/" "niwa://presets/dest" "tools://Delegate"))
+            (dolist (url '("niwa://presets/" "niwa://presets/dest" "tools://delegate"))
               (let ((text (page url)))
                 (should-not effects)
                 (should (string-search "co-test:co-other (unknown effort" text))))
@@ -204,7 +204,7 @@
             (should (equal effects '(high)))
             (put 'co-other :reasoning-effort '(member high low))
             (should (string-search "Workload audit: tier fast" (page "niwa://presets/dest")))
-            (should (string-search "audit: co-test:co-other (high effort; tier fast)" (page "tools://Delegate")))
+            (should (string-search "audit: co-test:co-other (high effort; tier fast)" (page "tools://delegate")))
             (should-not payloads)))))))
 
 (niwa-deftest niwa-resource-tools-agent-choices
@@ -469,7 +469,7 @@
       (read-tools nil "emacs-find")
       (setq-local gptel--known-backends nil)
       (gptel-make-openai "Restricted" :models '(base))
-      (should (string-search "agent-start restricted; schedule restricted; Delegate restricted"
+      (should (string-search "agent-start restricted; schedule restricted; delegate restricted"
                              (niwa-resource-tools-test--call t "read" :file_path "niwa://models/Restricted/base")))
       (setf (plist-get (niwa-request-context niwa--current-request) :tools) nil)
       (should (string-search "No callable tools" (read-tools t "")))

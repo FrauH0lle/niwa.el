@@ -79,7 +79,7 @@
   :doc "registers actions and editor queries without standalone inspection tools"
   (let ((gptel--known-tools nil))
     (niwa-tools-register)
-    (dolist (name '("read" "bash" "skill" "Inbox" "Outbox" "emacs-describe" "emacs-find"
+    (dolist (name '("read" "bash" "skill" "inbox" "outbox" "emacs-describe" "emacs-find"
                     "imenu" "tree-sitter" "xref-definitions" "xref-references"))
       (should (eq (niwa-tool-gptel-tool (niwa-tool-get name "niwa"))
                   (gptel-get-tool (list "niwa" name)))))

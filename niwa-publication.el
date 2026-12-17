@@ -378,14 +378,17 @@ and the approval stays usable.  Any other blocker ends the request."
             ((plist-get (plist-get settled :approver) :standing)
              (niwa-publication--standing-failed workspace id (plist-get settled :status)))))))
 
+(autoload 'niwa-resource-inbox-address "niwa-resource")
+
 (defun niwa-publication-receipt-text (record)
   "Return a one-line receipt for published RECORD."
   (let ((receipt (plist-get record :receipt)))
-    (format "Draft pull request %s on %s: branch %s at %s%s"
+    (format "Draft pull request %s on %s: branch %s at %s%s  %s"
             (or (plist-get receipt :url) (plist-get receipt :remote-id))
             (plist-get record :repository) (plist-get record :branch)
             (substring (plist-get record :head-sha) 0 12)
-            (if (plist-get (plist-get record :approver) :standing) " (sent under Allow)" ""))))
+            (if (plist-get (plist-get record :approver) :standing) " (sent under Allow)" "")
+            (niwa-resource-inbox-address (plist-get record :connection) "threads" (plist-get receipt :thread-id)))))
 
 (defun niwa-publication--announce (workspace record)
   "Notify WORKSPACE's owner, bind the PR thread and run the hook for RECORD.

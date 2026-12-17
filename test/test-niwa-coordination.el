@@ -519,7 +519,7 @@
       (setf (niwa-session-plan-mode session) t)
       ;; Hidden from the roster, denied by permission, refused by the handler.
       (with-current-buffer chat
-        (should-not (funcall (niwa-tools-visibility nil) "Delegate")))
+        (should-not (funcall (niwa-tools-visibility nil) "delegate")))
       (should-error (niwa-coordination-test--tool
                      chat '(:action "start" :assignment "x"))
                     :type 'error)
@@ -800,7 +800,7 @@
            (plain (niwa--chat-buffer "Plain" t workspace (niwa-workspace-root workspace))))
       (cl-flet ((offered (buffer)
                   (with-current-buffer buffer
-                    (and (funcall (niwa-tools-visibility nil) "Delegate") t))))
+                    (and (funcall (niwa-tools-visibility nil) "delegate") t))))
         ;; The owner chat and a task asking another task are authorised.
         (should (offered chat))
         (should (offered task))
@@ -1437,7 +1437,7 @@ Return the segment number it ends in."
            (niwa-collaboration--rooms (niwa-test-room-registry room)))
       (cl-flet ((offered ()
                   (with-current-buffer chat
-                    (and (funcall (niwa-tools-visibility nil) "Delegate") t))))
+                    (and (funcall (niwa-tools-visibility nil) "delegate") t))))
         (should (offered))
         (let ((legacy (niwa-view-enqueue-external-follow-up
                        chat "Legacy guest assignment." :guest-name "Guest" :guest-id "gid-1")))

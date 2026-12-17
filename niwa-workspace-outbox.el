@@ -403,6 +403,8 @@ session and is copied to no chat."
      (niwa-diagnostic-warning (niwa-diagnostic-scope workspace) 'niwa
                               (format "Outbox receipts are pending: %s" (error-message-string err)) :warning))))
 
+(autoload 'niwa-resource-inbox-address "niwa-resource")
+
 (defun niwa-workspace-outbox--observer-copy (workspace send subscription target)
   "Publish SEND for SUBSCRIPTION in WORKSPACE on TARGET, or leave it pending."
   (pcase (and target (niwa-workspace-inbox-session-status workspace (car subscription) target))
@@ -418,8 +420,9 @@ session and is copied to no chat."
                                     :thread-id (plist-get send :thread-id)
                                     :epoch (plist-get send :thread-epoch)
                                     :subscription (cdr subscription))
-                        :payload (format "Sent public reply on %s / %s (read-only context):\n\n%s"
-                                         (plist-get send :connection) (plist-get send :thread-id)
+                        :payload (format "Sent public reply on %s (read-only context):\n\n%s"
+                                         (niwa-resource-inbox-address (plist-get send :connection) "threads"
+                                                                      (plist-get send :thread-id))
                                          (plist-get send :text))) nil))
        t))))
 

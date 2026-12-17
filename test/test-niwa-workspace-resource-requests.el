@@ -27,7 +27,7 @@
       (niwa-test--await 10 "Tool did not settle" outcome)
       (ert-info ((format "%s %S: %S" name args outcome))
         (should (eq (stringp name) (eq 'success (plist-get outcome :status))))
-        (if (equal name "Delegate")
+        (if (equal name "delegate")
             (json-parse-string (plist-get outcome :result) :object-type 'plist)
           (plist-get outcome :result))))))
 
@@ -35,7 +35,7 @@
   (:doc "The two roots open the same launched assignment without sending or consuming mail" :quiet t)
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
-           (request (niwa-requests-test--call chat "Delegate" :action "start"
+           (request (niwa-requests-test--call chat "delegate" :action "start"
                                               :assignment "Check revision β#42.\nUse case A."))
            (id (plist-get request :request_id))
            (task (niwa-coordination--live-buffer (plist-get request :task_session)))
@@ -61,7 +61,7 @@
     (let* ((chat (niwa-coordination-chat workspace))
            (first (niwa-coordination-test--delegate (buffer-local-value 'niwa--session chat) "Check A"))
            (sender (niwa-coordination--live-buffer (plist-get first :recipient-id)))
-           (request (niwa-requests-test--call sender "Delegate" :action "start" :assignment "Nested-only"))
+           (request (niwa-requests-test--call sender "delegate" :action "start" :assignment "Nested-only"))
            (id (plist-get request :request_id))
            (task (niwa-coordination--live-buffer (plist-get request :task_session)))
            (directory "workspace://requests/")
@@ -95,13 +95,13 @@
                         (should (eq (equal status "awaiting (blocked)") (and (string-search "Which build?" text) t)))))
                     (should (= 2 (length payloads)))))
         (inspect "awaiting" "Nested-only")
-        (niwa-requests-test--call task "Delegate" :action "report" :state "progress" :summary "Half done")
+        (niwa-requests-test--call task "delegate" :action "report" :state "progress" :summary "Half done")
         (inspect "awaiting (progress)" "Half done")
-        (niwa-requests-test--call task "Delegate" :action "report" :state "blocked"
+        (niwa-requests-test--call task "delegate" :action "report" :state "blocked"
                                   :summary "Need input" :question "Which build?")
         (inspect "awaiting (blocked)" "Need input")
         (should-not (mail sender "report"))
-        (niwa-requests-test--call task "Delegate" :action "report" :summary "Final evidence")
+        (niwa-requests-test--call task "delegate" :action "report" :summary "Final evidence")
         (niwa-test--await 5 "Missing final report" (mail sender "report"))
         (should (equal "Final evidence" (plist-get (mail sender "report") :payload)))
         (inspect "delivered (ready)" "Final evidence")
@@ -183,24 +183,24 @@
   (:doc "Receipt retires replay, not evidence; a queued follow-up cannot bypass model admission" :quiet t)
   (niwa-coordination-test--with-workspace
     (let ((chat (niwa-coordination-chat workspace)))
-      (niwa-requests-test--call chat '("Delegate") :action "start" :assignment "Not launched"
+      (niwa-requests-test--call chat '("delegate") :action "start" :assignment "Not launched"
                                 :model "co-test:co-nope")
       (should-not payloads)
-      (let* ((request (niwa-requests-test--call chat "Delegate" :action "start" :assignment "First brief"))
+      (let* ((request (niwa-requests-test--call chat "delegate" :action "start" :assignment "First brief"))
              (link (plist-get request :address))
              (task-id (plist-get request :task_session))
              (task (niwa-coordination--live-buffer task-id))
              (session (buffer-local-value 'niwa--session chat)))
         (niwa-test--await 5 "Missing task turn" (= 1 (length payloads)))
-        (niwa-requests-test--call task "Delegate" :action "report" :state "failed" :summary "Test failure")
+        (niwa-requests-test--call task "delegate" :action "report" :state "failed" :summary "Test failure")
         (niwa-test--await 5 "Report never reached requester" (= 2 (length payloads)))
         (should (string-search "Failed: Test failure" (car payloads)))
         (should-not (niwa-agent-control-session-mail-record
                      session (concat "report:" (plist-get request :request_id))))
         (niwa-coordination-replay session)
-        (niwa-requests-test--call chat '("Delegate") :action "start" :task_session task-id
+        (niwa-requests-test--call chat '("delegate") :action "start" :task_session task-id
                                   :assignment "Wrong setup" :model "co-test:co-other")
-        (let* ((next (niwa-requests-test--call chat "Delegate" :action "start" :task_session task-id
+        (let* ((next (niwa-requests-test--call chat "delegate" :action "start" :task_session task-id
                                                :assignment "Pending second brief"))
                (second (plist-get next :address))
                (mail-id (concat "request:" (plist-get next :request_id)))
@@ -224,11 +224,11 @@
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
            (third (niwa--chat-buffer "Bystander" t workspace))
-           (request (niwa-requests-test--call chat "Delegate" :action "start" :assignment "Review 739"))
+           (request (niwa-requests-test--call chat "delegate" :action "start" :assignment "Review 739"))
            (expr (format "(niwa-call-tool \"read\" :file_path %S)" (plist-get request :address)))
            (task (niwa-coordination--live-buffer (plist-get request :task_session))))
       (niwa-test--await 5 "Missing task turn" (= 1 (length payloads)))
-      (niwa-requests-test--call task "Delegate" :action "report" :state "dropped" :summary "Already reviewed")
+      (niwa-requests-test--call task "delegate" :action "report" :state "dropped" :summary "Already reviewed")
       (niwa-test--await 5 "Missing requester turn" (= 2 (length payloads)))
       (let (kill-buffer-query-functions) (kill-buffer chat))
       (let ((sid (plist-get request :requester_session))
@@ -255,7 +255,7 @@
   (:doc "An Inbox-restricted caller cannot read another root's otherwise hidden evidence" :quiet t)
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
-           (request (niwa-requests-test--call chat "Delegate" :action "start" :assignment "Review 739"))
+           (request (niwa-requests-test--call chat "delegate" :action "start" :assignment "Review 739"))
            (link (plist-get request :address))
            (task (niwa-coordination--live-buffer (plist-get request :task_session))))
       (niwa-test--await 5 "Missing task turn" (= 1 (length payloads)))
@@ -269,7 +269,7 @@
   (:doc "Pending grep hits require the original participants and evidence authority at delivery" :quiet t)
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa-coordination-chat workspace)
-      (let* ((request (niwa-requests-test--call (current-buffer) "Delegate" :action "start"
+      (let* ((request (niwa-requests-test--call (current-buffer) "delegate" :action "start"
                                                 :assignment "ORIGINAL-742"))
              (id (plist-get request :request_id))
              (link (plist-get request :address))
@@ -306,7 +306,7 @@
   (:doc "Discovery skips transcript bodies; oversized live evidence stays unavailable" :quiet t)
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
-           (request (niwa-requests-test--call chat "Delegate" :action "start" :assignment "Review 739"))
+           (request (niwa-requests-test--call chat "delegate" :action "start" :assignment "Review 739"))
            (directory "workspace://requests/")
            (link (plist-get request :address))
            (task (niwa-coordination--live-buffer (plist-get request :task_session)))
@@ -340,7 +340,7 @@
   (:doc "A colliding unread ID cannot override a consumed delivery" :quiet t)
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
-           (request (niwa-requests-test--call chat "Delegate" :action "start" :assignment "Review 739"))
+           (request (niwa-requests-test--call chat "delegate" :action "start" :assignment "Review 739"))
            (link (plist-get request :address))
            (id (plist-get request :request_id))
            (sid (plist-get request :task_session))
@@ -359,7 +359,7 @@
   (:doc "Missing, ambiguous and mismatched receipts cannot authorize other transcript text" :quiet t)
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
-           (request (niwa-requests-test--call chat "Delegate" :action "start" :assignment "Review 739"))
+           (request (niwa-requests-test--call chat "delegate" :action "start" :assignment "Review 739"))
            (link (plist-get request :address))
            (task (niwa-coordination--live-buffer (plist-get request :task_session))))
       (niwa-test--await 5 "Missing task turn" (= 1 (length payloads)))
@@ -378,11 +378,11 @@
   (:doc "A trusted receipt cannot justify stripping report text in place of a newline" :quiet t)
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
-           (request (niwa-requests-test--call chat "Delegate" :action "start" :assignment "Score"))
+           (request (niwa-requests-test--call chat "delegate" :action "start" :assignment "Score"))
            (link (plist-get request :address))
            (task (niwa-coordination--live-buffer (plist-get request :task_session))))
       (niwa-test--await 5 "Missing task turn" (= 1 (length payloads)))
-      (niwa-requests-test--call task "Delegate" :action "report" :summary "-42 points")
+      (niwa-requests-test--call task "delegate" :action "report" :summary "-42 points")
       (niwa-test--await 5 "Missing requester turn" (= 2 (length payloads)))
       (with-current-buffer chat
         (let ((inhibit-read-only t) (original (buffer-string)))
@@ -425,14 +425,14 @@
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
            (third (niwa--chat-buffer "Bystander" t workspace))
-           (request (niwa-requests-test--call chat "Delegate" :action "start" :assignment "Brief739"))
+           (request (niwa-requests-test--call chat "delegate" :action "start" :assignment "Brief739"))
            (task (niwa-coordination--live-buffer (plist-get request :task_session)))
            (file (niwa-coordination--file workspace)))
       (niwa-test--await 5 "Missing task turn" (= 1 (length payloads)))
-      (niwa-requests-test--call task "Delegate" :action "report" :state "progress" :summary "Working739")
+      (niwa-requests-test--call task "delegate" :action "report" :state "progress" :summary "Working739")
       ;; The raw route already exposes current progress, but never a consumed assignment.
       (should-not (string-search "Brief739" (niwa-requests-test--call third "read" :file_path file)))
-      (niwa-requests-test--call task "Delegate" :action "report" :summary "Report739")
+      (niwa-requests-test--call task "delegate" :action "report" :summary "Report739")
       (niwa-test--await 5 "Missing requester turn" (= 2 (length payloads)))
       (should (string-search "delivered (ready)" (niwa-requests-test--call chat "read" :file_path
                                                                            (plist-get request :address))))
@@ -449,7 +449,7 @@
   (:doc "Inspection leaves legacy coordination unmarked; the next write initializes it" :quiet t)
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
-           (request (niwa-requests-test--call chat "Delegate" :action "start" :assignment "Review 739"))
+           (request (niwa-requests-test--call chat "delegate" :action "start" :assignment "Review 739"))
            (link (plist-get request :address))
            (marker (niwa-coordination--initialization-marker workspace)))
       (niwa-test--await 5 "Missing task turn" (= 1 (length payloads)))
@@ -471,7 +471,7 @@
                                    (niwa-requests-test--call third "glob" :pattern "*" :path directory)))))
         (empty-listing)
         (should-not (file-exists-p (niwa-coordination--file workspace)))
-        (niwa-requests-test--call (niwa-coordination-chat workspace) "Delegate" :action "start" :assignment "Review")
+        (niwa-requests-test--call (niwa-coordination-chat workspace) "delegate" :action "start" :assignment "Review")
         (empty-listing)))))
 
 (niwa-deftest niwa-workspace-resource-request-malformed

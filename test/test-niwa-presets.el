@@ -362,8 +362,8 @@
               (niwa-tool-resolve (plist-get metadata :tool-specs)))
              (active
               (mapcar #'niwa-tool-name (plist-get resolved :active))))
-        (should (equal '("Delegate" "Inbox" "apply-patch" "bash" "eval" "execution-io" "glob" "grep"
-                         "monitor" "notify" "read" "schedule" "skill")
+        (should (equal '("apply-patch" "bash" "delegate" "eval" "execution-io" "glob" "grep"
+                         "inbox" "monitor" "notify" "read" "schedule" "skill")
                        (sort active #'string<))))))
 
   :doc "offers schedule in the implementation preset's native roster"

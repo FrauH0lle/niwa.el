@@ -259,22 +259,23 @@
   (let ((niwa-tool--registry (make-hash-table :test #'equal))
         (niwa-tool--resolve-cache (make-hash-table :test #'equal))
         (gptel--known-tools nil)
-        (builtins '("Delegate" "Inbox" "Outbox" "agent-start" "apply-patch" "artifact-create"
-                    "artifact-edit" "artifact-save-image" "ask" "bash" "emacs-describe" "emacs-find"
+        (builtins '("agent-start" "apply-patch" "artifact-create"
+                    "artifact-edit" "artifact-save-image" "ask" "bash" "delegate" "emacs-describe" "emacs-find"
                     "eval" "execution-io" "execution-stop" "glob" "goal-create" "goal-update" "grep"
-                    "imenu" "interrupt-turn" "monitor" "note-write" "notify" "read" "schedule"
+                    "imenu" "inbox" "interrupt-turn" "monitor" "note-write" "notify" "outbox" "read" "schedule"
                     "send-message" "skill" "task-write" "tree-sitter" "wait-for-mail" "web-fetch"
                     "web-search" "xref-definitions" "xref-references")))
-    (dolist (name (remove "Outbox" builtins))
+    (dolist (name (remove "outbox" builtins))
       (niwa-tool-clear-registry)
       (let ((gptel--known-tools nil))
         (should (equal name (niwa-tool-call-name (niwa-tool-ensure (car (last (split-string name "/")))))))))
     (niwa-tool-clear-registry)
     (niwa-tools-register)
     (should (equal builtins (sort (mapcar #'niwa-tool-call-name (niwa-tool-all)) #'string<)))
-    (dolist (old-name '("Eval" "Skill" "SharedCreate" "SharedEdit" "SharedSaveImage"))
+    (dolist (old-name '("Eval" "Skill" "SharedCreate" "SharedEdit" "SharedSaveImage"
+                        "Delegate" "Inbox" "Outbox" "StageReply" "StagePullRequest"))
       (should-not (niwa-tool-for-call old-name)))
-    (should-not (niwa-tool-groups (niwa-tool-for-call "Outbox")))))
+    (should-not (niwa-tool-groups (niwa-tool-for-call "outbox")))))
 
 (niwa-deftest niwa-tools-naming-offers (:quiet t)
   (niwa-roster-test--with-engines
@@ -362,9 +363,9 @@
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-lean)
     (niwa-preset-add-session-tool 'code)
-    (niwa-preset-add-session-tool '(:tool ("niwa" "Outbox")))
+    (niwa-preset-add-session-tool '(:tool ("niwa" "outbox")))
     (should (equal (niwa-roster-test--offer 'read)
-                   '(("Outbox" "apply-patch" "bash" "eval" "imenu" "read" "tree-sitter"
+                   '(("apply-patch" "bash" "eval" "imenu" "outbox" "read" "tree-sitter"
                       "xref-definitions" "xref-references") ("execution-io" "execution-stop") nil (executions) nil)))))
 
 (provide 'test-niwa-tools-naming)

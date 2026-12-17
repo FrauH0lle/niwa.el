@@ -14,6 +14,7 @@
 (require 'niwa-launch-policy)
 
 (autoload 'niwa-resource-request-address "niwa-resource")
+(autoload 'niwa-resource-thread-destination "niwa-resource")
 
 (declare-function niwa-current-origin "niwa-tools" ())
 (declare-function niwa-plan-read-only-p "niwa-agents" ())
@@ -55,26 +56,28 @@
 
 (defun niwa-tool-delegate--destination (session args)
   "Validate the explicit Inbox destination in ARGS for SESSION."
-  (let ((connection (plist-get args :connection)) (thread (plist-get args :thread_id))
+  (let ((connection (plist-get args :connection)) (thread (plist-get args :thread))
         (ref (plist-get args :event_ref)))
+    (when (plist-member args :thread_id)
+      (user-error "Use thread with an exact Inbox address"))
     (when (or connection thread ref)
+      (unless (and (equal (plist-get args :action) "start") (not (and thread (or connection ref))))
+        (user-error "Only start accepts a destination: thread or connection with event_ref"))
       (require 'niwa-workspace-router)
-      (if ref
+      (if (not thread)
           (let ((destination (cons connection (cons 'event ref))))
-            (unless (and (equal (plist-get args :action) "start") (not thread)
-                         (stringp connection) (stringp ref)
+            (unless (and (stringp connection) (stringp ref)
                          (niwa-workspace-router-authorized-p session destination))
-              (user-error "Delegate event_ref needs a current one-off Router offer and no thread_id"))
+              (user-error "Use connection and event_ref from a current one-off Router offer"))
             destination)
-        (unless (and (stringp connection) (stringp thread))
-          (user-error "Delegate needs both connection and thread_id"))
-        (unless (or (niwa-coordination-owner-chat-turn-p session)
-                    (niwa-workspace-router-authorized-p session (cons connection thread)))
-          (user-error "Only the workspace owner's chat or thread's Router can select an Inbox thread"))
-        (unless (niwa-workspace-inbox-known-thread-p
-                 (niwa-session-workspace session) connection thread)
-          (user-error "Delegate needs a known pair of connection and thread_id; Read workspace://inbox/"))
-        (cons connection thread)))))
+        (let ((destination (niwa-resource-thread-destination thread)))
+          (unless (or (niwa-coordination-owner-chat-turn-p session)
+                      (niwa-workspace-router-authorized-p session destination))
+            (user-error "Only the workspace owner's chat or thread's Router can select an Inbox thread"))
+          (unless (niwa-workspace-inbox-known-thread-p
+                   (niwa-session-workspace session) (car destination) (cdr destination))
+            (user-error "Choose a known thread from workspace://inbox/"))
+          destination)))))
 
 (defun niwa-tool-delegate--handle (callback args)
   "Handle coordination ARGS; answer CALLBACK."
@@ -88,6 +91,7 @@
   (let* ((session (or (bound-and-true-p niwa--session)
                       (error "Delegate needs a niwa session")))
          (name (lambda (key) (niwa-tool-delegate--arg args key)))
+         (destination (niwa-tool-delegate--destination session args))
          (result
           (pcase (plist-get args :action)
             ("start"
@@ -96,8 +100,7 @@
                session (or (funcall name :assignment)
                            (user-error "Delegate start needs an assignment"))
                (niwa-tool-delegate--launch-request args)
-               (funcall name :task_session)
-               (niwa-tool-delegate--destination session args))))
+               (funcall name :task_session) destination)))
             ("report"
              (niwa-tool-delegate--request-json
               (apply #'niwa-coordination-report session
@@ -108,15 +111,23 @@
                      ;; Omitted keeps the open question; "" or null clears it.
                      (when (plist-member args :question) (list (plist-get args :question))))))
             (action (user-error "Unknown Delegate action: %S" action)))))
+    (when (plist-get args :thread)
+      (setq result (plist-put result :thread (plist-get args :thread))))
     (funcall callback (list :result (json-serialize result :null-object nil)))
     nil))
 
 (defun niwa-tool-delegate--register ()
   "Register the Delegate tool."
   (niwa-define-tool
-   :name "Delegate"
+   :name "delegate"
    :description "Assign work to a new or existing workspace task session or report back to its requester."
    :prompt-file "prompts/tools/delegate.md"
+   :display-arg (lambda (args)
+                  (if (equal (plist-get args :action) "report")
+                      (concat "report " (or (plist-get args :state) "ready"))
+                    (concat "start " (string-remove-prefix "workspace://inbox/"
+                                                           (or (plist-get args :thread) (plist-get args :task_session)
+                                                               (plist-get args :event_ref) "")))))
    :handler #'niwa-tool-delegate--handle
    :async-p t
    :args ((action string :required "What to do."
@@ -132,9 +143,9 @@
           (effort string :optional "For start: reasoning effort.")
           (task_session string :optional
                         "For start: task to follow up with.")
-          (connection string :optional "For start: Inbox connection.")
-          (thread_id string :optional "For start: known thread ID on that connection.")
-          (event_ref string :optional "For start: event reference from a Router offer with no thread_id.")
+          (thread string :optional "New start: known workspace://inbox/CONNECTION/threads/ID link.")
+          (connection string :optional "Threadless Router start only: connection from the offer.")
+          (event_ref string :optional "Threadless Router start only: event reference from the same offer.")
           (state string :optional
                  "For report: progress, ready, blocked, failed or dropped; default ready."
                  :enum ["progress" "ready" "blocked" "failed" "dropped"])

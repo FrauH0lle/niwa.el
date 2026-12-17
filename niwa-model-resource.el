@@ -43,7 +43,7 @@
               (scope (niwa-tools-resource-scope context)))
     (let ((tools (cdr scope)))
       (list tools
-            (when (and (eq owner session) (member "Delegate" tools)
+            (when (and (eq owner session) (member "delegate" tools)
                        (not (niwa-coordination-delegate-denial session)))
               (require 'niwa-launch-policy)
               (or niwa-launch-menu (list (cons nil (niwa-launch-allowed-providers)))))))))
@@ -55,10 +55,10 @@
       (string-join
        (list (if (member "agent-start" tools) "agent-start listed" "agent-start restricted")
              (if (member "schedule" tools) "schedule listed" "schedule restricted")
-             (cond ((null menu) "Delegate restricted")
+             (cond ((null menu) "delegate restricted")
                    ((cl-some (lambda (entry) (member selector (cdr entry))) menu)
-                    "Delegate menu: listed (destination preset must match)")
-                   (t "Delegate menu: excluded"))) "; "))))
+                    "delegate menu: listed (destination preset must match)")
+                   (t "delegate menu: excluded"))) "; "))))
 
 (defun niwa-model-resource--summary (backend model session restrictions)
   "Describe MODEL on BACKEND with SESSION's readiness and RESTRICTIONS."

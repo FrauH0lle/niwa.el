@@ -20,16 +20,11 @@
        (eq session (niwa-tools--current-context))
        (niwa-tools-inspection-allowed-p session niwa-tools--current-engine 'inbox)))
 
-(defun niwa-workspace-inbox-resource--link (connection kind id)
-  "Return the exact receipt link for CONNECTION, KIND and ID."
-  (concat "workspace://inbox/" (niwa-resource-encode-component connection) "/" kind "/"
-          (niwa-resource-encode-component id)))
-
 (defun niwa-workspace-inbox-resource-review-link (workspace thread)
   "Return the review link advertised for WORKSPACE's THREAD, without fetching."
   (when-let* ((id (plist-get thread :thread-id))
               (view (niwa-connector-inbox-view workspace thread nil)))
-    (concat (niwa-workspace-inbox-resource--link (plist-get thread :connection) "threads" id)
+    (concat (niwa-resource-inbox-address (plist-get thread :connection) "threads" id)
             "/" (niwa-resource-encode-component view))))
 
 (defun niwa-workspace-inbox-resource--routing (thread)
@@ -54,10 +49,10 @@
                           (unless event (list :title (plist-get latest :title) :url (plist-get latest :url)))
                           (unless id (list :event_ref (plist-get event :event-id))))
                   :null-object nil)
-                 (when (and event id) (niwa-workspace-inbox-resource--link connection "threads" id))
+                 (when id (niwa-resource-inbox-address connection "threads" id))
                  (when events
                    (mapconcat (lambda (item)
-                                (concat (niwa-workspace-inbox-resource--link
+                                (concat (niwa-resource-inbox-address
                                          connection "events" (plist-get item :event_id))
                                         "  " (plist-get item :summary))) events "\n"))))
      "\n")))
@@ -71,7 +66,7 @@
                            name "Stored Inbox")))
    ((not kind)
     (cl-loop for name in '("events" "threads")
-             collect (list (niwa-workspace-inbox-resource--link connection name "") name "Stored")))
+             collect (list (niwa-resource-inbox-address connection name "") name "Stored")))
    (t
     (cl-loop for thread in threads
              for key = (plist-get thread :thread-id)
@@ -80,7 +75,7 @@
              when (or (not threaded) (stringp key))
              append (cl-loop for event in (if threaded (list (car (last events))) (reverse events))
                              for id = (if threaded key (plist-get event :event-id))
-                             collect (list (niwa-workspace-inbox-resource--link connection kind id) id
+                             collect (list (niwa-resource-inbox-address connection kind id) id
                                            (or (plist-get event :title) "")
                                            (or (plist-get event :author_login) "")
                                            (symbol-name (niwa-workspace-inbox-event-status event))
@@ -93,7 +88,7 @@
 LIMITED renders the lookup summary instead of the ordinary record."
   (let* ((kind (nth 2 components)) (id (nth 3 components)) (requested (nth 4 components))
          (event (and (equal kind "events") (niwa-workspace-inbox--event-in thread id)))
-         (link (niwa-workspace-inbox-resource--link (cadr components) kind id))
+         (link (niwa-resource-inbox-address (cadr components) kind id))
          (view (niwa-connector-inbox-view (niwa-session-workspace session) thread event))
          (child (and view (concat link "/" (niwa-resource-encode-component view)))))
     (cond
@@ -118,7 +113,7 @@ LIMITED renders the lookup summary instead of the ordinary record."
 
 (defun niwa-workspace-inbox-resource--actions (session snapshot thread)
   "Describe SESSION's choices on THREAD using coordination SNAPSHOT, not grants."
-  (when-let* ((route (niwa-tools-resource-route "Inbox"))
+  (when-let* ((route (niwa-tools-resource-route "inbox"))
               (connection (plist-get thread :connection))
               (actions (niwa-connector-inbox-actions (niwa-session-workspace session) connection)))
     (let* ((id (niwa-session-session-id session))
@@ -144,7 +139,7 @@ LIMITED renders the lookup summary instead of the ordinary record."
                  (if offer router (or owner (niwa-workspace-inbox--observed-p thread))))
         (push (if (and router (equal subscribe "router")) "subscribe([task_session])" "subscribe") choices))
       (when (and observing (assoc "unsubscribe" actions)) (push "unsubscribe" choices))
-      (when choices (concat "Inbox actions: " (string-join (nreverse choices) "; ")
+      (when choices (concat "inbox actions: " (string-join (nreverse choices) "; ")
                             (when (eq route 'eval) " via live eval"))))))
 
 (defun niwa-workspace-inbox-resource--inbox (operation components threads session snapshot limited)
@@ -176,6 +171,16 @@ Pass the call's LIMITED grant to exact records."
            when (and pattern (stringp value) (string-match-p (concat "\\`" pattern "\\'") value))
            collect (concat key "=" (niwa-connector-redact value))))
 
+(defun niwa-workspace-inbox-resource--operation (pair)
+  "Describe connector PAIR using the model's destination field."
+  (let* ((action (cdr pair)) (inputs (gethash "inputs" action)))
+    (when (equal (gethash "effect" action) "pull_request")
+      (setq action (copy-hash-table action) inputs (copy-hash-table inputs))
+      (remhash "thread_id" inputs)
+      (puthash "thread" "workspace://inbox/CONNECTION/threads/ID" inputs)
+      (puthash "inputs" inputs action))
+    (concat (car pair) " " (json-serialize action))))
+
 (defun niwa-workspace-inbox-resource--capabilities (workspace name connector)
   "Describe CONNECTOR for NAME in WORKSPACE without starting or probing it."
   (let* ((instance (gethash (niwa-connector--key workspace name) niwa-connector--instances))
@@ -190,7 +195,7 @@ Pass the call's LIMITED grant to exact records."
           (concat "Declared: " (if provides (string-join provides ", ") "unknown"))
           (concat "Outbox operations (not grants): "
                   (if-let* ((actions (and package (niwa-connector-package-outbox-actions package))))
-                      (mapconcat (lambda (pair) (concat (car pair) " " (json-serialize (cdr pair)))) actions "; ")
+                      (mapconcat #'niwa-workspace-inbox-resource--operation actions "; ")
                     "none"))
           (concat "Live capabilities (not grants): "
                   (if live

@@ -365,9 +365,9 @@
         (should (equal names (mapcar #'gptel-tool-name gptel-tools)))
         (should (cl-every #'niwa-tool-for-gptel gptel-tools))
         ;; No workspace chat role or saved Inbox here.
-        (should (member "Delegate" names))
-        (should (member "Inbox" names))
-        (should (equal (remove "Inbox" (remove "Delegate" names)) (mapcar #'gptel-tool-name offered))))
+        (should (member "delegate" names))
+        (should (member "inbox" names))
+        (should (equal (remove "inbox" (remove "delegate" names)) (mapcar #'gptel-tool-name offered))))
       (should (cl-every #'niwa-tool-for-gptel offered))
       (let ((agent (cl-find "agent-start" gptel-tools :key #'gptel-tool-name :test #'equal)))
         (should agent)
