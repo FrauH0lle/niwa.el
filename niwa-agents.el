@@ -635,7 +635,7 @@ delegation authority."
           (:discoverable (:tool "Ask"))
           (:discoverable (:tool ("niwa" "skill")))
           (:discoverable (:inspect skills))
-          (:discoverable (:tool "TaskWrite"))
+          (:discoverable (:tool "task-write"))
           (:discoverable (:inspect tasks))
           (:discoverable (:tool "Agent")))
   :system-components
@@ -666,7 +666,7 @@ modifies files."
           (:discoverable (:tool "Ask"))
           (:discoverable (:tool ("niwa" "skill")))
           (:discoverable (:inspect skills))
-          (:discoverable (:tool "TaskWrite"))
+          (:discoverable (:tool "task-write"))
           (:discoverable (:inspect tasks))
           (:discoverable (:tool "Agent")))
   :system-components

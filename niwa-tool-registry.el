@@ -131,7 +131,7 @@ created as a side effect of registration and handles serialization."
     ("imenu" "tree-sitter" "xref-definitions" "xref-references"
      niwa-tool-code niwa-tool-code--register)
     ("skill" niwa-tool-skills niwa-tool-skills--register)
-    ("TaskWrite" niwa-tool-task niwa-tool-task--register)
+    ("task-write" niwa-tool-task niwa-tool-task--register)
     ("NoteWrite" niwa-tool-note niwa-tool-note-register)
     ("Notify" niwa-tool-notify niwa-tool-notify-register)
     ("web-fetch" "web-search"

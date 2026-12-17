@@ -206,7 +206,8 @@ Return POLICY itself when no conversion is needed."
     (("niwa" "Monitor") . ("niwa" "monitor"))
     (("niwa" "WriteStdin") . ("niwa" "execution-io"))
     (("niwa" "StopExecution") . ("niwa" "execution-stop"))
-    (("niwa" "Skill") . ("niwa" "skill")))
+    (("niwa" "Skill") . ("niwa" "skill"))
+    (("niwa" "TaskWrite") . ("niwa" "task-write")))
   "Exact ((OLD-CATEGORY OLD-NAME) . (NEW-CATEGORY NEW-NAME)) mappings.
 Only structured grants migrate, never historical calls or free text.")
 

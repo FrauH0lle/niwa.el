@@ -16,7 +16,7 @@ belongs in its prompt component or tool contract, not another recurring copy.
 Plan guidance includes authority limits and the proposal skeleton on its first
 delivery, then references the retained contract and the recoverable
 [Plan manual](plan-mode.md#proposal-guidance). The task nudge supplies stale task rows and ownership recovery,
-leaving TaskWrite field/status syntax to that tool's contract.
+leaving `task-write` field/status syntax to that tool's contract.
 
 ## Delivery and history
 

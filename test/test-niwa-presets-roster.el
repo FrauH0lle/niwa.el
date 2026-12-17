@@ -248,7 +248,7 @@ hooks:
                   "Check coordination and record the next task."
                   '(("Read" :file_path "tools://SendMessage") ("Read" :file_path "tools://WaitAgent")
                     ("Read" :file_path "tools://execution-io") ("Read" :file_path "tools://execution-stop")
-                    ("eval" :expression "(niwa-call-tool \"TaskWrite\" :tasks [(:subject \"Check receipts\")])")
+                    ("eval" :expression "(niwa-call-tool \"task-write\" :tasks [(:subject \"Check receipts\")])")
                     ("Read" :file_path "sessions://current/tasks/")))))
       (should (string-match-p "sessions://[^[:alnum:]]" mail))
       (should (string-search "sessions://current/agents/" wait))

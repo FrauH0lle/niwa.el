@@ -32,11 +32,8 @@
 
 (defun test-niwa-tool-task--make-session ()
   "Return a fresh session struct for task-tool cases."
-  (let ((ws (niwa-workspace--create
-             :type 'project
-             :id "/tmp/tasktest/"
-             :root "/tmp/tasktest/"
-             :name "tasktest")))
+  (let* ((root (file-name-as-directory (make-temp-file "tasktest-" t)))
+         (ws (niwa-workspace--create :type 'project :id root :root root :name "tasktest")))
     (niwa-session-create "main" ws)))
 
 (defun test-niwa-tool-task--register-agent (session path)
@@ -108,12 +105,12 @@
 ;;; Registration and status parsing
 
 (niwa-deftest niwa-tool-task--register
-    (:doc "Resolving TaskWrite registers only the task action"
+    (:doc "Resolving task-write registers only the task action"
      :before-each (niwa-tool-clear-registry)
      :after-each (niwa-tool-clear-registry))
   (progn
-    (niwa-tool-ensure "TaskWrite")
-    (should (equal '("TaskWrite") (mapcar #'niwa-tool-name (niwa-tool-all))))))
+    (niwa-tool-ensure "task-write")
+    (should (equal '("task-write") (mapcar #'niwa-tool-name (niwa-tool-all))))))
 
 (niwa-deftest niwa-tool-task--parse-status
   (:doc "`niwa-tool-task--parse-status' maps strings and symbols to status symbols")
@@ -248,9 +245,9 @@
 
   :doc "an empty description leaves no detail line on create or update"
   (test-niwa-tool-task--with-session session
-    (test-niwa-tool-task--call t "TaskWrite" :tasks [(:subject "A" :description "")
+    (test-niwa-tool-task--call t "task-write" :tasks [(:subject "A" :description "")
                                                     (:subject "B" :description "old")])
-    (test-niwa-tool-task--call t "TaskWrite" :tasks [(:id 2 :description "")])
+    (test-niwa-tool-task--call t "task-write" :tasks [(:id 2 :description "")])
     (dolist (id '(1 2))
       (let ((text (test-niwa-tool-task--call t "Read" :file_path
                                              (format "sessions://current/tasks/%d" id))))
@@ -1297,8 +1294,8 @@
   :doc "renders multi-task creates with a count and id range"
   (let* ((result "Created 3 tasks:\n#1 [pending] first\n#2 [in_progress] second\n#3 [pending] third")
          (rendering
-          (niwa-tool-task--render-mutation "TaskWrite" nil result nil)))
-    (should (equal "TaskWrite: 3 created · #1–#3"
+          (niwa-tool-task--render-mutation "task-write" nil result nil)))
+    (should (equal "task-write: 3 created · #1–#3"
                    (plist-get rendering :header)))
     (should (equal result (plist-get rendering :body)))
     (should-not (plist-get rendering :body-mode))
@@ -1309,8 +1306,8 @@
   :doc "renders single-task creates with the created task id"
   (let* ((result "Created 1 task:\n#7 [pending] only")
          (rendering
-          (niwa-tool-task--render-mutation "TaskWrite" nil result nil)))
-    (should (equal "TaskWrite: 1 created · #7"
+          (niwa-tool-task--render-mutation "task-write" nil result nil)))
+    (should (equal "task-write: 1 created · #7"
                    (plist-get rendering :header)))
     (should (equal result (plist-get rendering :body)))
     (should (plist-get rendering :initially-collapsed-p)))
@@ -1318,24 +1315,24 @@
   :doc "renders a mixed batch with both counts"
   (let* ((result "Created 1 task:\n#5 [pending] new\nUpdated 2 tasks:\n#2 [completed] a\n#4 [in_progress] b\nStatus note for Main: busy")
          (rendering
-          (niwa-tool-task--render-mutation "TaskWrite" nil result nil)))
-    (should (equal "TaskWrite: 1 created · #5 · 2 updated · #2–#4"
+          (niwa-tool-task--render-mutation "task-write" nil result nil)))
+    (should (equal "task-write: 1 created · #5 · 2 updated · #2–#4"
                    (plist-get rendering :header)))
     (should (equal result (plist-get rendering :body)))
     (should (plist-get rendering :initially-collapsed-p)))
 
   :doc "renders a note-only write as a compact event"
   (let ((rendering (niwa-tool-task--render-mutation
-                    "TaskWrite" nil "Status note for Main: busy" nil)))
-    (should (equal "TaskWrite: Status note for Main: busy"
+                    "task-write" nil "Status note for Main: busy" nil)))
+    (should (equal "task-write: Status note for Main: busy"
                    (plist-get rendering :header)))
     (should (eq nil (plist-get rendering :expandable-p))))
 
   :doc "uses the first result line and error status for errors"
   (let* ((result "Error: No task with id 99")
          (rendering
-          (niwa-tool-task--render-mutation "TaskWrite" nil result nil)))
-    (should (equal "TaskWrite: Error: No task with id 99"
+          (niwa-tool-task--render-mutation "task-write" nil result nil)))
+    (should (equal "task-write: Error: No task with id 99"
                    (plist-get rendering :header)))
     (should (eq 'error (plist-get rendering :status)))
     (should (equal result (plist-get rendering :body)))
@@ -1658,7 +1655,7 @@
     (let ((tasks "sessions://current/tasks/"))
       (should (string-search "No tasks" (test-niwa-tool-task--call t "Read" :file_path tasks)))
       (test-niwa-tool-task--call
-       t "TaskWrite" :tasks [(:subject "done1" :status "completed")
+       t "task-write" :tasks [(:subject "done1" :status "completed")
                              (:subject "pending1" :owner "agent-x" :description "details here")
                              (:subject "done2" :status "completed")])
       (let ((all (test-niwa-tool-task--call t "Read" :file_path tasks))

@@ -72,7 +72,8 @@ the base prompt's tool-orchestration section.
   Reading does not prepare or invoke a skill.
 - `sessions://SID/tasks/` - Glob task IDs or Grep summaries. For one status use
   a pattern like `^sessions://[^ ]+  #\d+ \[pending\]`. Read or Grep a returned
-  task link for details. Read `sessions://SID/goal` for usage and budget.
+  task link for details. `task-write` takes integer IDs in your own session,
+  never a peer's task link. Read `sessions://SID/goal` for usage and budget.
   Use `current` for your session. Saved progress is historical, not live.
 - `sessions://SID/agents/` - Read or Grep live activity; Glob paths like
   `root/review/*`. Only your own session links to results. Read

@@ -868,7 +868,11 @@ frees. Any activation reading unread Plan-sender mail retains its stamp. See
 Read `sessions://current/tasks/` for the list or follow a visible session's
 [progress links](address-to-resource.md) to coordinate across roots. Each row
 links to that session's task ID. A saved list describes the checkpoint.
-Reading a task gives no authority to edit it.
+Reading a task gives no authority to edit it. To change a known local task,
+call `task-write` directly, for example with `tasks=[{"id":17,"status":"completed"}]`.
+Omitted fields stay unchanged. `blockedBy` and `metadata` replace their whole
+fields; `blockedBy=[]` clears dependencies. Before retrying an uncertain create,
+check the list to avoid duplicates.
 
 Tasks are tracked per caller (`/root` and each retained agent path). Agent-owned
 tasks and status notes use the retained agent's canonical path for automatic
@@ -880,7 +884,7 @@ Task IDs are allocated across the entire session, including completed tasks,
 not separately per caller. Omit `id` to create work; an existing ID always means
 an update. An agent may update tasks and notes owned by itself or descendants,
 not another retained agent. Root may manage every owner; Main and non-path
-buckets stay shared labels. A foreign-agent update rejects the entire TaskWrite
+buckets stay shared labels. A foreign-agent update rejects the entire `task-write`
 batch before any task or note changes. Explicit creation for another owner and
 reassignment by an authorized writer remain allowed attribution changes, not
 agent dispatch. Once transferred, a task is protected by its new owner.
@@ -904,9 +908,10 @@ so each count is stated once rather than per owner. An owner holding a
 single open task renders inline behind a dim owner label with the
 `/root/` prefix stripped; an owner holding several renders under one dim
 header placed at its best-ordered task, which keeps that owner's rows
-adjacent. A running agent-owned row shows its `activeForm` in place of
-its subject. `TAB` or `RET` on the fragment toggles completed task
-details, which render in a single `done` section, each row keeping its
+adjacent. A running agent-owned row shows `metadata.activity` in place of
+its subject when supplied. The other recognized keys are `activeForm`,
+`active-form` and `active_form`, in that order. `TAB` or `RET` on the fragment
+toggles completed task details in a single `done` section, each row keeping its
 owner attribution. The fragment caps itself against the live window
 height; when rows are omitted, it keeps a stable prefix with open rows
 ahead of completed rows and reserves one final count row such as
@@ -924,9 +929,9 @@ root caller's work, and fires at most once per stale interval (eight turns by
 default), not on every request after the first stale write.
 
 Each owner group can also carry a short status note through the top-level
-`note`/`noteOwner` arguments of `TaskWrite`, which may carry only a note.
-`TaskWrite` validates every task entry and the note owner before changing
-anything, so an invalid entry or unknown note owner rejects the whole call;
+`note`/`noteOwner` arguments of `task-write`, which may carry only a note.
+These are not marked-code notes. `task-write` validates each entry and the note
+owner before changing anything. An invalid entry or unknown owner rejects the call;
 no task is created or updated. Notes render under the owner's header, or under
 its single inline row; the main session's note opens the panel, having
 no header to hang from. A note is dropped from view when that owner has

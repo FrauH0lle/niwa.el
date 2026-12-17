@@ -1003,7 +1003,7 @@ accept native media, and can render selected PDF pages through Poppler.
 **User interaction:** `Ask` (ask the user a question with optional file/line
 navigation)
 
-**Tasks:** `TaskWrite` (create or update tasks in one batch and set owner status
+**Tasks:** `task-write` (create or update tasks in one batch and set owner status
 notes). Read `sessions://current/tasks/` for statuses, dependencies and links
 to full records. The view includes an optional task status
 fragment; use `niwa-toggle-tasks` or `TAB`/`RET` on the fragment to show or

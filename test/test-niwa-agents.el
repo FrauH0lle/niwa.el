@@ -411,7 +411,7 @@
   :doc "worker has independent broad implementation capabilities"
   (let ((tools (test-niwa-agents--resolved-tool-names "worker")))
     (dolist (tool '("Read" "ApplyPatch" "bash" "eval"
-                    "xref-definitions" "skill" "TaskWrite"))
+                    "xref-definitions" "skill" "task-write"))
       (should (member tool tools))))
 
   :doc "every named role reports natively; worker and verifier also evaluate natively"

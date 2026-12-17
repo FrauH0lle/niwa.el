@@ -56,7 +56,9 @@ session-wide and never imply ownership: an agent may update its own or its
 descendants' tasks and notes, while root may manage the whole tree. Main and
 non-path buckets remain shared labels. Explicit creation for another owner and
 transfer by an authorized writer remain attribution changes, not dispatch.
-TaskWrite validates existing ownership before applying any part of a batch.
+`task-write` validates existing ownership before applying any part of a batch.
+Exact task reads use the same ownership rule for update hints, but only in the
+caller's live session: a peer may have the same task number.
 Successful terminal settlement closes the owner's open
 tasks even though the conversation is retained idle; failed turns leave work
 open for recovery. The root task reminder identifies child-owned work and is

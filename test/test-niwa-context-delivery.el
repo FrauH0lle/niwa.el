@@ -468,7 +468,7 @@
                 (niwa-goal--create :id "root-goal" :objective "ROOT-ONLY-OBJECTIVE"
                                      :status 'active :tokens-used 100 :turns-run 1))
           (setf (niwa-session-tool-catalog session)
-                '((("niwa" "TaskWrite") . "Track a plan")))
+                '((("niwa" "task-write") . "Track a plan")))
           (setq-local niwa--session session)
           ;; Freezing in the root's buffer resolves the delegator, as dispatch does.
           (let ((agent (niwa-agent-freeze (niwa-agent-default))))
@@ -496,7 +496,7 @@
               (should (string-search "<env>" body))
               (should-not (string-search "ROOT-ONLY-OBJECTIVE" body))
               (should (string-search "imenu" tools))
-              (should-not (string-search "TaskWrite" tools)))))
+              (should-not (string-search "task-write" tools)))))
       (delete-directory root t)))
 
   :doc "unacknowledged root path instructions reach the root request"

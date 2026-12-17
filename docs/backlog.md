@@ -484,7 +484,7 @@ already allow this without engine changes.
 ### Task transition events
 
 Consider a task transition event when notifications or tracker synchronization
-need to observe every completion. A hook matching `TaskWrite` misses automatic
+need to observe every completion. A hook matching `task-write` misses automatic
 completion by `niwa-tool-task-finalize-owner` in `niwa-tool-task.el`.
 When that integration is needed, observe one completion transition in
 `niwa-tool-task.el` covering creation as completed, update to completed, and

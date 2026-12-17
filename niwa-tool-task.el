@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; TaskWrite, task descriptions, and the session task status fragment.
+;; task-write, task descriptions, and the session task status fragment.
 ;; Tasks live on `niwa-session'
 ;; with IDs, status, optional owner, and dependency information.
 
@@ -186,15 +186,18 @@ An explicitly empty string targets the main session owner."
       (unless (string-empty-p trimmed)
         trimmed)))))
 
-(defun niwa-tool-task--check-owner (session owner)
-  "Check the caller may change OWNER's tasks or notes in SESSION.
+(defun niwa-tool-task-owner-allowed-p (caller owner)
+  "Return whether CALLER (an agent path or nil at root) may manage OWNER.
 Root may manage all owners.  Retained agents may manage their own and
 descendants' tasks, but not another retained agent's.  Main and non-path
 buckets remain shared labels, not retained agent identities."
-  (when-let* ((caller (niwa-tool-task--current-agent-owner session)))
-    (when (and (niwa-agent-path-p owner)
-               (not (equal caller owner))
-               (not (string-prefix-p (concat caller "/") owner)))
+  (or (not caller) (not (niwa-agent-path-p owner))
+      (equal caller owner) (string-prefix-p (concat caller "/") owner)))
+
+(defun niwa-tool-task--check-owner (session owner)
+  "Check the caller may change OWNER's tasks or notes in SESSION."
+  (let ((caller (niwa-tool-task--current-agent-owner session)))
+    (unless (niwa-tool-task-owner-allowed-p caller owner)
       (error "Tasks owned by %s cannot be changed by %s; omit id to create your own task or ask the owner or its parent to update it"
              owner caller))))
 
@@ -1028,7 +1031,7 @@ any task changes."
     (cons created (nreverse updated))))
 
 (defun niwa-tool-task--handle-write (args)
-  "Handler for TaskWrite.  ARGS has optional :tasks, :note and :noteOwner."
+  "Handler for task-write.  ARGS has optional :tasks, :note and :noteOwner."
   (let* ((session (niwa-tool-task--session))
          (specs (and (niwa-tool-task--argument-value-present-p args :tasks)
                      (niwa-tool-task--tasks-arg args)))
@@ -1036,7 +1039,7 @@ any task changes."
           (niwa-tool-task--prepare-note-arg
            session args niwa-tool-task--note-owner-keys)))
     (unless (or specs prepared-note)
-      (error "TaskWrite needs tasks or a note"))
+      (error "Supply tasks or a status note"))
     (let* ((changes (niwa-tool-task--apply-specs session specs))
            (created (car changes))
            (updated (cdr changes))
@@ -1114,11 +1117,11 @@ any task changes."
     (format "#%d" (car ids))))
 
 (defun niwa-tool-task--render-mutation (name _args result _render-data)
-  "Return collapsible TaskWrite renderer for NAME and RESULT.
+  "Return collapsible task-write renderer for NAME and RESULT.
 The header counts created and updated tasks; a note-only write shows its
 feedback line."
   (when (stringp result)
-    (let* ((tool-name (or name "TaskWrite"))
+    (let* ((tool-name (or name "task-write"))
            (status (niwa-tool-task--result-status result))
            (created (niwa-tool-task--section-ids result "Created"))
            (updated (niwa-tool-task--section-ids result "Updated"))
@@ -1144,16 +1147,16 @@ feedback line."
 ;;; Registration
 
 (defun niwa-tool-task--register ()
-  "Register TaskWrite."
+  "Register task-write."
 
   (niwa-define-tool
-    :name "TaskWrite"
+    :name "task-write"
     :description "Create or update session tasks in one batch, and set an owner's status note."
     :summary "Track a plan or checklist: create or update tasks with status, owners, and dependencies."
     :prompt-file "prompts/tools/taskwrite.md"
     :handler #'niwa-tool-task--handle-write
     :args ((tasks array :optional
-                  "Task objects. An object with id updates that task, changing only the fields it names; one without id creates a task and needs subject. Fields: id (integer), subject (string), description (string; empty clears), status (\"pending\"|\"in_progress\"|\"completed\"), owner (canonical agent path or bucket string; empty unassigns; use subjects/descriptions for workstream names), blockedBy (array of task IDs), metadata (object; activity fields supply a running task's display text)."
+                  "New tasks default to pending and the caller as owner. Status: pending, in_progress or completed. Owner: retained agent path or bucket; empty selects Main. Empty description clears it. Use metadata.activity for an in_progress agent task's display text."
                   :items (:type object
                           :properties (:id (:type integer)
                                        :subject (:type string)

@@ -172,8 +172,10 @@ Glob matches decimal task IDs. Grep on the list searches one summary per task,
 not descriptions. To select a status without matching the subject, anchor the
 status field, e.g. `^sessions://[^ ]+  #\d+ \[in_progress\]` (`pending` and
 `completed` also work). Follow a task link for the full record or Grep there.
-Only `TaskWrite`, `CreateGoal` and `UpdateGoal` perform the corresponding
-model edits, subject to their own permissions.
+A complete, ordinary read of an open task in your own live session can suggest
+`task-write` with its ID and just the changed fields. A session link selects
+what to inspect, never where to write. Only `task-write`, `CreateGoal` and
+`UpdateGoal` perform the corresponding model edits under their own permissions.
 
 ### Schedules
 

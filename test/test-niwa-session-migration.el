@@ -965,6 +965,30 @@ Each role supplies a name, tool specs and native provider paths."
       (should (equal (niwa-migrate-session--hash chat)
                      (niwa-migrate-session--hash (file-name-concat destination (plist-get (cdr entry) :published))))))))
 
+(niwa-deftest niwa-migrate-session-task-write (:quiet t)
+  (niwa-migration-test--with-source "v0.10.0"
+    (niwa-migration-test--write-roles
+     source head old session
+     '(("worker" ((:discoverable (:tool "TaskWrite")) (:discoverable (:inspect tasks))))
+       ("writer" ((:tool ("niwa" "TaskWrite") :description "TaskWrite") tasks) (("niwa" "TaskWrite")))
+       ("observer" ((:inspect tasks)))))
+    (should (niwa-migrate-session-copy source destination))
+    (let* ((saved (niwa-session-persistence-load-sidecar
+                   (plist-get (niwa-session-publication-read destination head) :sidecar)))
+           (restored (niwa-session-codec-deserialize saved (niwa-session-workspace session)))
+           (registry (niwa-session-agent-registry (plist-get restored :session))))
+      (should-not (plist-get restored :agent-registry-repaired-p))
+      (cl-flet ((config (path) (niwa-agent-record-configuration (cdr (assoc path registry)))))
+        (should (equal (niwa-agent-tools (niwa-agent-configuration-agent (config "/root/worker")))
+                       '((:discoverable (:tool ("niwa" "task-write"))) (:discoverable (:inspect tasks)))))
+        (should (equal (niwa-agent-tools (niwa-agent-configuration-agent (config "/root/observer")))
+                       '((:inspect tasks))))
+        (let ((writer (config "/root/writer")))
+          (should (equal (niwa-agent-tools (niwa-agent-configuration-agent writer))
+                         '((:tool ("niwa" "task-write") :description "TaskWrite") tasks)))
+          (should (equal (mapcar #'gptel-tool-name (alist-get 'gptel-tools (niwa-agent-configuration-request-locals writer)))
+                         '("task-write"))))))))
+
 (niwa-deftest niwa-migrate-session-inspections (:quiet t)
   ,test
   (test)

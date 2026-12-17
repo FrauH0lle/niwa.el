@@ -1391,7 +1391,7 @@ INTERVAL defaults to 8 turns.  Child-owned work is labelled as such."
                                 stale-after))))))
    :content (lambda (session)
               (format
-               "Stale open tasks: update your work with TaskWrite. Child-owned tasks (owner=/root/...) require reconciling their RESULT or following up with the owner before changing status. Successful child completion closes its tasks automatically; failure/interruption leaves them open for recovery.\n\n%s"
+               "Stale open tasks: update your work with task-write. Child-owned tasks (owner=/root/...) require reconciling their RESULT or following up with the owner before changing status. Successful child completion closes its tasks automatically; failure/interruption leaves them open for recovery.\n\n%s"
                ;; Keep canonical owner paths and unabbreviated subjects
                ;; independent of panel rendering.
                (niwa-tool-task-format-active-for-llm session)))

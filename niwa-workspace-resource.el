@@ -56,6 +56,7 @@
 (declare-function niwa-tool-task-format-for-llm "niwa-tool-task" (tasks))
 (autoload 'niwa-tool-task-details "niwa-tool-task")
 (autoload 'niwa-tool-task-format-for-llm "niwa-tool-task")
+(autoload 'niwa-tool-task-owner-allowed-p "niwa-tool-task")
 
 ;; `niwa-tool-ui'
 (declare-function niwa-tool-ui--workspace-roots "niwa-tool-ui" (workspace &optional limit))
@@ -221,18 +222,29 @@ During COMPLETION offer eligible live routes without projecting progress."
                          ((string-prefix-p (concat link "/") token)
                           (niwa-workspace-resource--progress-links session context (list :live-root peer) link t))))))))
 
-(defun niwa-workspace-resource--tasks (tasks link number operation stamp)
-  "Run OPERATION on TASKS at LINK or NUMBER with observation STAMP."
-  (let ((rows (unless number
+(defun niwa-workspace-resource--task-hint (task caller)
+  "Suggest a sparse update to TASK for the receiving CALLER."
+  (when-let* (((eq caller (niwa-tools--current-context)))
+              ((not (eq (niwa-task-status task) 'completed)))
+              ((niwa-tool-task-owner-allowed-p
+                (and (niwa-agent-invocation-p caller) (niwa-agent-invocation-require-path caller))
+                (niwa-task-owner task)))
+              (route (niwa-tools-resource-route "task-write"))
+              (action (cond ((niwa-tools-resource-route "Read") "tools://task-write")
+                            ((eq route 'native) "task-write"))))
+    (format "Update: %s with id %d and only changed fields." action (niwa-task-id task))))
+
+(defun niwa-workspace-resource--tasks (tasks link number operation stamp caller)
+  "Run OPERATION on TASKS at LINK or NUMBER with STAMP for local CALLER or nil."
+  (let ((task (and number (cl-find (string-to-number number) tasks :key #'niwa-task-id)))
+        (rows (unless number
                 (cl-loop for task in tasks for id = (number-to-string (niwa-task-id task))
                          collect (list (concat link id) id)))))
     (if (eq operation 'glob) (list :rows rows)
       (let* ((body
               (cond
-               (number
-                (if-let* ((task (cl-find (string-to-number number) tasks :key #'niwa-task-id)))
-                    (niwa-tool-task-details task)
-                  (signal 'niwa-resource-unavailable (list (concat "Task unavailable; Read " link)))))
+               (task (niwa-tool-task-details task))
+               (number (signal 'niwa-resource-unavailable (list (concat "Task unavailable; Read " link))))
                (rows
                 (string-join (cl-loop for task in tasks for row in rows
                                       collect (concat (car row) "  " (replace-regexp-in-string
@@ -247,7 +259,9 @@ During COMPLETION offer eligible live routes without projecting progress."
               (when rows (setq doc (plist-put doc :links (vconcat (list link) (mapcar #'car rows)))))
               (list :resource-search-documents (list (cons name text))
                     :resource-search-maps (list (cons name doc))))
-          text)))))
+          (if (and task caller (eq operation 'read))
+              (list :result text :read-hint (lambda () (niwa-workspace-resource--task-hint task caller)))
+            text))))))
 
 (defun niwa-workspace-resource--allows-progress (session context family)
   "Keep FAMILY inspection within the calling SESSION's tool CONTEXT."
@@ -296,8 +310,10 @@ During COMPLETION offer eligible live routes without projecting progress."
           (let* ((request (and live (buffer-local-value 'niwa--current-request (niwa-session-root-buffer source))))
                  (info (and request (niwa-engine-info (niwa-engine-owner request)))))
             (concat stamp "\n" (niwa-tool-goal-observation progress info (and (eq session source) session))))
-        (let ((result (niwa-workspace-resource--tasks progress (concat link "/tasks/")
-                                                      (nth 2 components) operation stamp)))
+        (let* ((caller (and (eq session source) (not (plist-get context :limited-read))
+                            (plist-get context :engine) (or (plist-get context :invocation) session)))
+               (result (niwa-workspace-resource--tasks progress (concat link "/tasks/")
+                                                      (nth 2 components) operation stamp caller)))
           (if (not (eq operation 'grep)) result
             (plist-put result :resource-search-visible-p
                        (lambda ()

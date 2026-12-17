@@ -387,7 +387,7 @@
            (active (mapcar #'niwa-tool-name (plist-get resolved :active)))
            (deferred
             (mapcar #'niwa-tool-name (plist-get resolved :discoverable))))
-      (dolist (name '("TaskWrite" "Agent"
+      (dolist (name '("task-write" "Agent"
                       "InterruptAgent" "SendMessage" "WaitAgent"
                       "SharedCreate" "SharedEdit"))
         (should (member name deferred))
@@ -1271,7 +1271,7 @@
   :doc "task-capable agents retain inspection and updates"
   (dolist (name '("worker" "explorer"))
     (let ((tools (niwa-agent-tools (niwa-agent-get name))))
-      (should (member '(:discoverable (:tool "TaskWrite")) tools))
+      (should (member '(:discoverable (:tool "task-write")) tools))
       (should (member '(:discoverable (:inspect tasks)) tools))))
 
   :doc "planner agent is no longer a first-class built-in agent"
