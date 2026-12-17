@@ -255,15 +255,16 @@
   (:doc "An Inbox-restricted caller cannot read another root's otherwise hidden evidence" :quiet t)
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
-           (request (niwa-requests-test--call chat "delegate" :action "start" :assignment "Review 739"))
+           (request (niwa-requests-test--call chat "delegate" :action "start" :assignment "Review private-739"))
            (link (plist-get request :address))
            (task (niwa-coordination--live-buffer (plist-get request :task_session))))
       (niwa-test--await 5 "Missing task turn" (= 1 (length payloads)))
-      (should (string-search "Review 739" (niwa-requests-test--call chat "read" :file_path link)))
+      (should (string-search "Review private-739" (niwa-requests-test--call chat "read" :file_path link)))
+      (should (string-search link (niwa-requests-test--call chat "grep" :pattern "private-739" :path link)))
       (niwa-coordination-set-external-origin (buffer-local-value 'niwa--session chat) t)
       (should (string-search "Assignment: unavailable" (niwa-requests-test--call chat "read" :file_path link)))
-      (should-not (string-search link (niwa-requests-test--call chat "grep" :pattern "739" :path link)))
-      (should (string-search "Review 739" (niwa-requests-test--call task "read" :file_path link))))))
+      (should-not (string-search link (niwa-requests-test--call chat "grep" :pattern "private-739" :path link)))
+      (should (string-search "Review private-739" (niwa-requests-test--call task "read" :file_path link))))))
 
 (niwa-deftest niwa-workspace-resource-request-delivery
   (:doc "Pending grep hits require the original participants and evidence authority at delivery" :quiet t)
