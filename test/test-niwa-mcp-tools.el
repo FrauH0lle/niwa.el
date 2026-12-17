@@ -282,7 +282,7 @@
             (plist-put (niwa-engine-info request)
                        :tokens-full '(:input 20 :output 5)))
       (niwa-mcp-tools-call
-       request buffer (niwa-tool-ensure "CreateGoal")
+       request buffer (niwa-tool-ensure "goal-create")
        '(:objective "Fix the fixture" :token_budget 100) "toolu_goal"
        (lambda (result outcome) (setq delivered (list result outcome))))
       (niwa-test--await 3 "Goal creation did not finish" delivered)

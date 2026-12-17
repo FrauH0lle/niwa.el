@@ -146,11 +146,11 @@
   (let ((niwa-tool--registry (make-hash-table :test #'equal))
         (niwa-tool--resolve-cache (make-hash-table :test #'equal))
         (gptel--known-tools nil)
-        (builtins '("Agent" "ApplyPatch" "Ask" "CreateGoal" "Delegate" "Glob" "Grep" "Inbox" "InterruptAgent"
-                    "NoteWrite" "Notify" "Outbox" "Read" "Schedule" "SendMessage" "SharedCreate" "SharedEdit"
-                    "SharedSaveImage" "UpdateGoal" "WaitAgent" "bash" "emacs-describe" "emacs-find" "eval"
-                    "execution-io" "execution-stop" "imenu" "monitor" "skill" "task-write" "tree-sitter"
-                    "web-fetch" "web-search" "xref-definitions" "xref-references")))
+        (builtins '("Agent" "ApplyPatch" "Ask" "Delegate" "Glob" "Grep" "Inbox" "InterruptAgent" "NoteWrite"
+                    "Notify" "Outbox" "Read" "Schedule" "SendMessage" "SharedCreate" "SharedEdit"
+                    "SharedSaveImage" "WaitAgent" "bash" "emacs-describe" "emacs-find" "eval" "execution-io"
+                    "execution-stop" "goal-create" "goal-update" "imenu" "monitor" "skill" "task-write"
+                    "tree-sitter" "web-fetch" "web-search" "xref-definitions" "xref-references")))
     (dolist (name (remove "Outbox" builtins))
       (niwa-tool-clear-registry)
       (let ((gptel--known-tools nil))
@@ -176,8 +176,8 @@
   niwa-bash t bash (("bash") nil nil nil nil)
   niwa-implement nil Read
   (("ApplyPatch" "Glob" "Grep" "Notify" "Read" "Schedule" "bash" "eval" "execution-io" "monitor" "skill")
-   ("Agent" "Ask" "CreateGoal" "InterruptAgent" "NoteWrite" "SendMessage" "SharedCreate" "SharedEdit"
-    "SharedSaveImage" "WaitAgent" "emacs-describe" "emacs-find" "execution-stop" "imenu" "task-write"
+   ("Agent" "Ask" "InterruptAgent" "NoteWrite" "SendMessage" "SharedCreate" "SharedEdit" "SharedSaveImage"
+    "WaitAgent" "emacs-describe" "emacs-find" "execution-stop" "goal-create" "imenu" "task-write"
     "tree-sitter" "web-fetch" "web-search" "xref-definitions" "xref-references")
    (tools) (agents executions goal inbox info quotas skills tasks) nil)
   niwa-implement t Read

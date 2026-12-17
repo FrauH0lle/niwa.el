@@ -950,7 +950,7 @@
     (setf (niwa-session-goal session) goal)
     (should-error (niwa-tool-goal-update 'complete nil session "old"))
     (should-error (niwa-tool-goal-update 'blocked "  " session "goal-1"))
-    (should (equal "Goal status changed to blocked"
+    (should (equal "Goal blocked"
                    (niwa-tool-goal-update
                     "blocked" " Need a credential. " session "goal-1")))
     (should (eq 'blocked (niwa-goal-status goal)))
@@ -1460,7 +1460,7 @@
           (niwa-goal-settle-turn request-fsm)
           (should (= 25 (niwa-goal-tokens-used goal)))
           (should (= 5 (niwa-goal-turns-run goal)))
-          (should (equal "Goal status changed to complete"
+          (should (equal "Goal complete"
                          (niwa-tool-goal-update
                           'complete nil session "goal-2"))))
       (kill-buffer buffer))))

@@ -3,15 +3,15 @@
 A Goal is a durable objective whose active session automatically starts another
 ordinary root turn whenever the session becomes idle: when a root turn settles,
 and when the last interaction or queued follow-up holding an idle session
-clears. The model can create a Goal through `CreateGoal` on an explicit user or
+clears. The model can create a Goal through `goal-create` on an explicit user or
 trusted instruction request. Authorized roots inspect `sessions://current/goal`
 or another visible session's `sessions://SID/goal` without taking control.
 The owning root declares only
-`complete` or genuinely `blocked` through `UpdateGoal`;
+`complete` or genuinely `blocked` through `goal-update`;
 user/system controls handle pause and budget limits, while runtime failures
 pause rather than making claims about task feasibility. Planning, approval,
 model routing, and prose-verdict parsing are not Goal phases. The one
-independent check is at the completion claim: `UpdateGoal(complete)` runs the
+independent check is at the completion claim: `goal-update(complete)` runs the
 `verifier` agent in a separate request, using the `goal-review` workload
 (default tier: `strong`), with the exact objective and any
 accepted plan but no implementer claims, and completes the Goal only on its

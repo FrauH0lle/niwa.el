@@ -318,7 +318,7 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-ask-ui.el      Ask form state, controllers, and presentation
   niwa-tool-ui.el          Agent/InterruptAgent/SendMessage assembly
   niwa-tool-task.el        task-write + overlay
-  niwa-tool-goal.el        CreateGoal/UpdateGoal tools and root-request authority checks
+  niwa-tool-goal.el        goal-create/goal-update tools and root-request authority checks
   niwa-tool-schedule.el    Schedule tool: root-only wake-ups and workspace schedules
   niwa-tool-delegate.el    Delegate tool: root-only start and report over workspace coordination
   niwa-tool-inbox.el       Inbox tool: thread binding, hand-back and subscriptions

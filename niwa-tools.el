@@ -258,9 +258,9 @@ Without OWNER, use the current conversation, including before admission."
 An external engine fixes its roster for the whole turn, so both Goal mutators
 stay offered while either is visible: creating or completing a Goal can enable
 the other before the turn ends.  Calls still face current authority.  Capture
-OWNER's Goal attribution first; UpdateGoal visibility depends on it."
+OWNER's Goal attribution first; goal-update visibility depends on it."
   (let* ((visible (niwa-tools-visibility owner))
-         (mutators '("CreateGoal" "UpdateGoal"))
+         (mutators niwa-tool-goal-names)
          (goal-p (cl-some visible mutators)))
     (cl-loop for tool in (niwa-tools--native-with-catalog gptel-tools owner visible)
              for name = (gptel-tool-name tool)
@@ -291,7 +291,7 @@ that copy while authorization and dispatch keep using TOOLS."
               (member (gptel-tool-name tool) niwa-tool-goal-names))
             tools)
            :key #'gptel-tool-name :test #'equal)))
-    ;; Goal creation can activate UpdateGoal within this same request.  Keep
+    ;; Goal creation can activate goal-update within this same request.  Keep
     ;; the offered Goal schemas so a previous WAIT's filtering is reversible.
     (when goal-tools
       (plist-put info :niwa-goal-tools goal-tools)

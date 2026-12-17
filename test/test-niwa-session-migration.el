@@ -989,6 +989,27 @@ Each role supplies a name, tool specs and native provider paths."
           (should (equal (mapcar #'gptel-tool-name (alist-get 'gptel-tools (niwa-agent-configuration-request-locals writer)))
                          '("task-write"))))))))
 
+(niwa-deftest niwa-migrate-session-goal-controls (:quiet t)
+  (niwa-migration-test--with-source "v0.10.0"
+    (niwa-migration-test--write-roles
+     source head old session
+     '(("creator" (CreateGoal) (("niwa" "CreateGoal")))
+       ("updater" ((:discoverable (:tool ("niwa" "UpdateGoal")))))))
+    (should (niwa-migrate-session-copy source destination))
+    (let ((saved (niwa-session-persistence-load-sidecar
+                  (plist-get (niwa-session-publication-read destination head) :sidecar))))
+      (should (equal '("creator" "updater")
+                     (sort (mapcar (lambda (entry) (plist-get entry :role))
+                                   (plist-get saved :agent-registry)) #'string<)))
+      (dolist (entry (plist-get saved :agent-registry))
+        (let* ((config (plist-get entry :configuration))
+               (create (equal "creator" (plist-get entry :role))))
+          (should (equal (plist-get (plist-get config :agent) :tools)
+                         (if create '((:tool ("niwa" "goal-create")))
+                           '((:discoverable (:tool ("niwa" "goal-update")))))))
+          (should (equal (alist-get 'gptel-tools (plist-get config :request-locals))
+                         (when create '(("niwa" "goal-create"))))))))))
+
 (niwa-deftest niwa-migrate-session-inspections (:quiet t)
   ,test
   (test)

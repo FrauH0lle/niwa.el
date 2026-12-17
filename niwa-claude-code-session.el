@@ -193,7 +193,7 @@ TRIGGER names the initiator of an automatic root turn."
                               :niwa-readiness-runtime (niwa-readiness-runtime-key)
                               :niwa-native-before-history (copy-tree history)
                               :external-history t :niwa-native-isolated isolated)))
-          ;; UpdateGoal visibility depends on the request's Goal attribution.
+          ;; goal-update visibility depends on the request's Goal attribution.
           (niwa-goal-capture-request request)
           ;; Resolve the selected preset's current tools, extras and
           ;; role choices before freezing the external turn's roster.

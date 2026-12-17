@@ -124,7 +124,7 @@ created as a side effect of registration and handles serialization."
     ("ApplyPatch" niwa-tool-patch-registration niwa-tool-patch-register)
     ("SharedCreate" "SharedEdit" "SharedSaveImage"
      niwa-tool-editing niwa-tool-editing--register)
-    ("CreateGoal" "UpdateGoal" niwa-tool-goal niwa-tool-goal--register)
+    ("goal-create" "goal-update" niwa-tool-goal niwa-tool-goal--register)
     ("Schedule" niwa-tool-schedule niwa-tool-schedule--register)
     ("Delegate" niwa-tool-delegate niwa-tool-delegate--register)
     ("Inbox" niwa-tool-inbox niwa-tool-inbox--register)

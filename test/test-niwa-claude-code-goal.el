@@ -323,7 +323,7 @@
            (roots 0) (verifiers 0) decisions verifier-prompts goal)
       (niwa-tools-register)
       (setq-local gptel-system-prompt "Completion fixture"
-                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "UpdateGoal"))))
+                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "goal-update"))))
       (niwa-chat-install-request-hooks)
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
@@ -352,7 +352,7 @@
                                        `((responseText . ,(if (= verifiers 1)
                                                               "The acceptance check is missing.\nVERDICT: FAIL"
                                                             "The acceptance check passed.\nVERDICT: PASS")))
-                                     `((toolBatches . [[((name . "UpdateGoal")
+                                     `((toolBatches . [[((name . "goal-update")
                                                          (id . ,(format "complete-%d" roots))
                                                          (args . ((status . "complete")
                                                                   (summary . "Untrusted implementer assertion"))))]]))))))))))

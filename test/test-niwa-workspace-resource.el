@@ -515,6 +515,7 @@
               (should (string-search "\"goal\":null" (inspect)))
               (setf (niwa-session-goal owner) goal)
               (let ((text (inspect)))
+                (should-not (string-search "goal-update" text))
                 (dolist (field '("\"objective\":\"Publish β\"" "\"status\":\"active\"" "\"token_budget\":100"
                                  "\"tokens_used\":50" "\"remaining_tokens\":50" "\"time_used_seconds\":9" "\"turns_run\":2"))
                   (should (string-search field text))))
@@ -533,6 +534,28 @@
               (should-not (niwa-session-goal niwa--session))
               (should-not (niwa-session-save-path owner))))
         (with-current-buffer peer (setq-local niwa--current-request nil))))))
+
+(niwa-deftest niwa-resource-session-goal-attribution
+  (:doc "An active observation loses its hint when the request loses attribution" :quiet t)
+  (niwa-coordination-test--with-workspace
+    (with-current-buffer (niwa--chat-buffer "Caller" t workspace)
+      (niwa--ensure-chat-preset (current-buffer))
+      (let* ((gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
+                                  '("Read" "goal-update")))
+             (info (list :buffer (current-buffer) :niwa-goal-id "g" :tools gptel-tools))
+             (fsm (gptel-make-fsm :info info))
+             (niwa-tools--current-engine fsm)
+             (niwa--current-request (niwa-request--create :session niwa--session :fsm fsm)))
+        (setf (niwa-session-goal niwa--session)
+              (niwa-goal--create :id "g" :objective "Publish" :status 'active
+                                 :tokens-used 0 :time-used-seconds 0 :turns-run 0)
+              (niwa-session-tool-inspections niwa--session) '((:inspect goal)))
+        (cl-labels ((inspect () (niwa-resource-workspace-test--call t "Read" :file_path "sessions://current/goal")))
+          (should (string-search "tools://goal-update" (inspect)))
+          (setf (plist-get info :niwa-goal-id) nil)
+          (let ((text (inspect)))
+            (should (string-search "Publish" text))
+            (should-not (string-search "goal-update" text))))))))
 
 (niwa-deftest niwa-resource-session-progress-saved
   (:doc "A checkpoint stays historical, never a fallback for an unavailable live peer" :quiet t)
@@ -570,6 +593,7 @@
           (dolist (address (list tasks goal))
             (should (string-search address (niwa-resource-workspace-test--call t "Read" :file_path link)))
             (let ((text (niwa-resource-workspace-test--call t "Read" :file_path address)))
+              (should-not (string-search "goal-update" text))
               (dolist (field (list "saved" "revision" "Checkpoint" saved
                                    (if (equal address tasks) "blockedBy=[1]" "\"status\":\"active\"")))
                 (should (string-search field text)))))
@@ -672,8 +696,8 @@
               (niwa-tools-offered-providers (niwa-tools-native-roster fsm)))
         (niwa-resource-workspace-test--call t "Read" :file_path tasks)
         (niwa-resource-workspace-test--call t "Read" :file_path goal)
-        (niwa-resource-workspace-test--call nil "CreateGoal" :objective "Not authorized")
-        (niwa-resource-workspace-test--call nil "UpdateGoal" :status "complete")
+        (niwa-resource-workspace-test--call nil "goal-create" :objective "Not authorized")
+        (niwa-resource-workspace-test--call nil "goal-update" :status "complete")
         (should-not (niwa-session-goal niwa--session))
         (setf (niwa-request-bridge-tools niwa--current-request) '("Read"))
         (let ((text (niwa-resource-workspace-test--call t "Read" :file_path "sessions://current")))

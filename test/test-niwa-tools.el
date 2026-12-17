@@ -1140,14 +1140,14 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
             (should (equal "Read" (plist-get (car payload) :name)))))
       (kill-buffer buf)))
 
-  :doc "exposes UpdateGoal only to a root request attributed to an active Goal"
+  :doc "exposes goal-update only to a root request attributed to an active Goal"
   (let* ((session (niwa-tools-test--make-session))
          (goal (niwa-goal--create :id "g1" :status 'active))
          (buf+fsm (niwa-tools-test--make-fsm-with-ctx session))
          (buf (car buf+fsm))
          (fsm (cdr buf+fsm))
          (update (niwa-tool-gptel-tool
-                  (niwa-tool-get "UpdateGoal" "niwa"))))
+                  (niwa-tool-get "goal-update" "niwa"))))
     (unwind-protect
         (progn
           (setf (niwa-session-goal session) goal)
@@ -1157,7 +1157,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
           (should-not (plist-get (gptel-fsm-info fsm) :tools))
           (plist-put (gptel-fsm-info fsm) :niwa-goal-id "g1")
           (niwa-tools--handle-plan-tool-filter fsm)
-          (should (equal '("UpdateGoal")
+          (should (equal '("goal-update")
                          (mapcar #'gptel-tool-name
                                  (plist-get (gptel-fsm-info fsm) :tools))))
           (setf (niwa-goal-status goal) 'paused)
@@ -1165,7 +1165,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
           (should-not (plist-get (gptel-fsm-info fsm) :tools)))
       (kill-buffer buf)))
 
-  :doc "hides UpdateGoal from a retained-agent buffer without an FSM marker"
+  :doc "hides goal-update from a retained-agent buffer without an FSM marker"
   (let* ((session (niwa-tools-test--make-session))
          (goal (niwa-goal--create :id "g1" :status 'active))
          (invocation (niwa-agent-invocation--create
@@ -1174,7 +1174,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
          (buf (car buf+fsm))
          (fsm (cdr buf+fsm))
          (update (niwa-tool-gptel-tool
-                  (niwa-tool-get "UpdateGoal" "niwa"))))
+                  (niwa-tool-get "goal-update" "niwa"))))
     (unwind-protect
         (progn
           (setf (niwa-session-goal session) goal)
@@ -1254,16 +1254,16 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
         (let ((visible (niwa-tools-visibility (cdr owner))))
           (should (funcall visible "eval"))
           (should (funcall visible "monitor"))
-          (should (funcall visible "CreateGoal"))
-          (should-not (funcall visible "UpdateGoal"))
+          (should (funcall visible "goal-create"))
+          (should-not (funcall visible "goal-update"))
           (setf (niwa-session-plan-mode session) t)
           (setq visible (niwa-tools-visibility (cdr owner)))
           (should (funcall visible "Read"))
           (should (funcall visible "monitor"))
           (should (funcall visible "ApplyPatch"))
           (should-not (funcall visible "eval"))
-          (should-not (funcall visible "CreateGoal"))
-          (should-not (funcall visible "UpdateGoal")))
+          (should-not (funcall visible "goal-create"))
+          (should-not (funcall visible "goal-update")))
       (kill-buffer (car owner))))
 
   :doc "hides inherited monitor tools from native and external agent owners"
@@ -1340,11 +1340,11 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
   (let* ((session (niwa-tools-test--make-session))
          (owner (niwa-tools-test--native-owner session))
          (gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-get name "niwa")))
-                              '("Read" "ApplyPatch" "eval" "CreateGoal" "UpdateGoal"))))
+                              '("Read" "ApplyPatch" "eval" "goal-create" "goal-update"))))
     (unwind-protect
         (progn
-          ;; CreateGoal can enable UpdateGoal before the native turn ends.
-          (should (equal '("Read" "ApplyPatch" "eval" "CreateGoal" "UpdateGoal")
+          ;; goal-create can enable goal-update before the native turn ends.
+          (should (equal '("Read" "ApplyPatch" "eval" "goal-create" "goal-update")
                          (mapcar #'niwa-tool-name (niwa-tools-native-roster (cdr owner)))))
           (should (niwa-tool-p (car (niwa-tools-native-roster (cdr owner)))))
           (setf (niwa-session-plan-mode session) t)
@@ -2111,7 +2111,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
     (require 'niwa-claude-code-context)
     (setf (niwa-session-tool-catalog session)
           (mapcar (lambda (name) (cons (list "niwa" name) name))
-                  '("CreateGoal" "UpdateGoal")))
+                  '("goal-create" "goal-update")))
     (with-temp-buffer
       (setq-local niwa--session session gptel-tools (list toolcall))
       (dolist (external '(nil t))
@@ -2135,15 +2135,15 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
                                        :key (lambda (entry) (plist-get entry :type)))
                               :body))))
             (let ((body (observe)))
-              (should (string-search "CreateGoal" body))
+              (should (string-search "goal-create" body))
               (should-not (string-search "GetGoal" body))
-              (should-not (string-search "UpdateGoal" body)))
+              (should-not (string-search "goal-update" body)))
             (setf (niwa-session-goal session)
                   (niwa-goal--create :id "listing-goal" :status 'active))
             (plist-put info :niwa-goal-id "listing-goal")
             (let ((body (observe)))
-              (should (string-search "UpdateGoal" body))
-              (should-not (string-search "CreateGoal" body)))
+              (should (string-search "goal-update" body))
+              (should-not (string-search "goal-create" body)))
             ;; The buffer's Eval cannot resurrect a revoked request roster.
             (plist-put info :tools nil)
             (should (string-search "None currently available" (observe))))))))

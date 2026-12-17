@@ -1106,13 +1106,13 @@ See [`docs/goals.md`](docs/goals.md) for the authoritative context,
 continuation, accounting, failure, and recovery contract.
 
 Say "Create a goal for XYZ" in chat, or use `/goal <objective>`, to start a Goal
-in the current session. The model uses `CreateGoal` and reads `sessions://current/goal` for
+in the current session. The model uses `goal-create` and reads `sessions://current/goal` for
 current status and known usage, including paused or blocked Goals. Every ordinary
 root turn receives request-local Goal context and is accounted to the Goal. While
 active and idle, the session continues with a generic continuation turn until
-the model calls `UpdateGoal` with `blocked`, or with `complete` and an
-independent verifier confirms it. Goal state never
-changes which tools are offered.
+the model calls `goal-update` with `blocked`, or with `complete` and an
+independent verifier confirms it. Goal state affects which Goal controls
+are available, not the session's other tools.
 
 Bare `/goal` opens the Goal cockpit. Use `/goal edit <objective>`,
 `/goal budget <N|none>`, `/goal pause`, `/goal resume [steering]`, and

@@ -47,7 +47,7 @@
 ;; `niwa-turn'
 (declare-function niwa-turn-end-at-boundary "niwa-turn" (fsm reason))
 
-(defconst niwa-tool-goal-names '("CreateGoal" "UpdateGoal")
+(defconst niwa-tool-goal-names '("goal-create" "goal-update")
   "Goal tools whose visibility follows the owning root request.")
 
 (defun niwa-tool-goal-available-p (name fsm)
@@ -68,9 +68,9 @@ Other tool names are unaffected.  Apply this to native and discovered tools."
                                (niwa-request-cancelled-p niwa--current-request))))
                  (pcase name
                    ('goal t)
-                   ("CreateGoal"
+                   ("goal-create"
                     (not (niwa-goal-start-blocker session niwa--current-request)))
-                   ("UpdateGoal"
+                   ("goal-update"
                     (and goal (eq (niwa-goal-status goal) 'active)
                          (equal (plist-get info :niwa-goal-id)
                                 (niwa-goal-id goal)))))))))))
@@ -139,7 +139,7 @@ Only the LOCAL session can use its plan references and host diagnostics."
 
 (defun niwa-tool-goal--handle-create (args)
   "Create the explicitly requested Goal in ARGS and attribute this turn."
-  (niwa-tool-goal--request "CreateGoal")
+  (niwa-tool-goal--request "goal-create")
   (let ((niwa-goal-token-budget
          (or (plist-get args :token_budget) niwa-goal-token-budget)))
     (niwa-goal-start (plist-get args :objective))
@@ -173,7 +173,7 @@ CAPTURED-ID must match its Goal identity."
           (niwa-goal-updated-at goal) (format-time-string "%FT%T%z"))
     (niwa-notify session 'goal
                     (format "Goal %s: %s" status (niwa-goal-objective goal)))
-    (format "Goal status changed to %s" status)))
+    (format "Goal %s" status)))
 
 (defun niwa-tool-goal--verification-prompt (session goal)
   "Return the independent completion check for GOAL in SESSION.
@@ -201,7 +201,7 @@ GOAL's accepted plan, when it has one, is included verbatim."
   "Return the tool result explaining why OUTCOME did not complete the Goal."
   (list :status 'error
         :result
-        (format "Goal remains active: completion verification %s. This turn ends here; the next Goal turn addresses the findings, then calls UpdateGoal again.\n\n%s"
+        (format "Goal remains active: completion verification %s. This turn ends here; the next Goal turn addresses the findings, then calls goal-update again.\n\n%s"
                 (niwa-tool-goal--rejection-label outcome)
                 (niwa-tool-goal--report outcome))))
 
@@ -216,14 +216,14 @@ GOAL's accepted plan, when it has one, is included verbatim."
   (or (plist-get outcome :result) (plist-get outcome :message) ""))
 
 (defun niwa-tool-goal--handle-update (callback args)
-  "Handle UpdateGoal ARGS from the current root request through CALLBACK.
+  "Handle goal-update ARGS from the current root request through CALLBACK.
 Blocked settles at once.  Completion is accepted when an independent
 verifier passes it, or passes all it could check (PARTIAL).  Any other
 outcome rejects the claim: it returns the report, keeps the Goal active, and
 ends the turn at this tool boundary so the rejected attempt settles as its
 own Goal turn before continuation.  The rejection that reaches
 `niwa-goal-max-rejected-completions' blocks the Goal instead."
-  (let* ((fsm (niwa-tool-goal--request "UpdateGoal"))
+  (let* ((fsm (niwa-tool-goal--request "goal-update"))
          (session niwa--session)
          (buffer (current-buffer))
          (goal-id (plist-get (niwa-engine-info fsm) :niwa-goal-id))
@@ -258,7 +258,20 @@ own Goal turn before continuation.  The rejection that reaches
                        (list :status 'error
                              :result (format "Error: %s"
                                              (error-message-string err))))))))))
-           (when (funcall active-p)
+           ;; A stale rejection must not count against the replacement Goal either.
+           (when (and (funcall active-p)
+                      (condition-case err
+                          (with-current-buffer buffer
+                            (let ((niwa-tools--current-engine fsm))
+                              (niwa-tool-goal--request "goal-update"))
+                            (unless (and (eq session niwa--session)
+                                         (equal goal-id (niwa-goal-id (niwa-session-goal session))))
+                              (error "Goal identity is stale"))
+                            (niwa-goal--assert-mutation-authority session)
+                            t)
+                        (error
+                         (funcall callback (list :status 'error :result (error-message-string err)))
+                         nil)))
              (pcase (plist-get outcome :verdict)
                ('pass
                 (settle 'complete nil (lambda (changed) (list :result changed))))
@@ -296,18 +309,18 @@ own Goal turn before continuation.  The rejection that reaches
 (defun niwa-tool-goal--register ()
   "Register Goal creation and completion tools."
   (niwa-define-tool
-   :name "CreateGoal"
+   :name "goal-create"
    :description "Create a persistent goal only when explicitly requested."
-   :prompt-file "prompts/tools/creategoal.md"
+   :prompt-file "prompts/tools/goal-create.md"
    :handler #'niwa-tool-goal--handle-create
    :args ((objective string :required "The full concrete objective to pursue.")
           (token_budget integer :optional "Positive token limit, only when explicitly requested."))
    :read-only-p t
    :groups (util))
   (niwa-define-tool
-   :name "UpdateGoal"
+   :name "goal-update"
    :description "Mark the active goal blocked, or request independently verified completion."
-   :prompt-file "prompts/tools/updategoal.md"
+   :prompt-file "prompts/tools/goal-update.md"
    :handler #'niwa-tool-goal--handle-update
    :async-p t
    :args ((status string :required

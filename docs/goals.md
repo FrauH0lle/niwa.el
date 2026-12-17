@@ -6,7 +6,7 @@ session is idle. There is no Goal phase machine: planning, implementation, and
 review are ordinary model work.
 
 Say **"Create a goal for XYZ"** in the ordinary root chat to start one. The
-model uses `CreateGoal`, which preserves the full objective and returns its
+model uses `goal-create`, which preserves the full objective and returns its
 active status and budget. Ordinary tasks do not implicitly authorize Goal
 creation. Explicit user or trusted system/developer instructions do; no separate
 Goal confirmation is added.
@@ -135,7 +135,7 @@ while retaining status, budget, accounting, accepted-plan reference,
 implementation policy, and creation time. The revised objective has highest
 authority; an accepted Plan remains binding only where consistent with it. An
 already-running turn no longer
-sees `UpdateGoal` and its stale calls are rejected, but that turn is still charged to the
+sees `goal-update` and its stale calls are rejected, but that turn is still charged to the
 revised Goal through a separate request-local accounting identity. Only edit
 rotates that identity and queued follow-up ownership with the Goal, so editing
 a paused Goal cannot release its held input. Clearing the Goal and starting an
@@ -156,7 +156,7 @@ captures its Goal identity at request start and charges tokens, wall time, and
 one turn at canonical success or failure settlement. Token accounting uses
 normalized provider input plus output usage, excluding cached-input counts,
 with the request estimate as fallback for gptel requests. Agents started from a Goal turn,
-including nested agents and the completion verifier started by `UpdateGoal`,
+including nested agents and the completion verifier started by `goal-update`,
 are not Goal turns either, but they charge their normalized usage to the Goal
 that root request is accounted to: after each tool batch and when the agent
 request ends, whether it completes, fails, or is aborted. The budget therefore
@@ -200,7 +200,7 @@ after a tool result is checked again at that boundary, before the next sample.
 The normal budget remains a continuation limit with wrap-up instructions,
 not a hard server-side token ceiling.
 
-Starting a Goal through `CreateGoal` or the user command also attributes an
+Starting a Goal through `goal-create` or the user command also attributes an
 already-running root turn, including its known token usage; elapsed time starts
 at Goal activation. The next provider
 interaction receives Goal facts and policy through the ordinary retained-context
@@ -236,7 +236,7 @@ blocked, or complete queues none for later work. Goal context still reports
 the budget, and the resource reports current usage, or only its known lower bound
 when usage is incomplete.
 
-`CreateGoal` accepts an optional positive `token_budget`, supplied only when
+`goal-create` accepts an optional positive `token_budget`, supplied only when
 explicitly requested. Omission uses `niwa-goal-token-budget`; the tool cannot
 invent a limit or change the configured default.
 
@@ -330,7 +330,7 @@ compaction, and other runtime failures pause the Goal with a concrete reason.
 This includes a failure to start the scheduled continuation. A new Goal or an
 explicit resume resets the transient-retry allowance. An exhausted paused or
 blocked Goal requires a budget increase or removal before it can resume.
-A completion or blockage already recorded by `UpdateGoal` is terminal and is
+A completion or blockage already recorded by `goal-update` is terminal and is
 not overwritten by later request failure handling. User interruption also
 pauses the Goal.
 Any successfully settled root turn that leaves an active Goal idle schedules
@@ -339,22 +339,25 @@ schedules none, so stopping unrelated work never starts Goal work.
 
 ## Goal tools
 
-`CreateGoal` and `UpdateGoal` use the ordinary tool pipeline. Check `tools://`
-for the current route. Inspection requires effective `(:inspect goal)` access,
-not control authority. Goal turns keep the session's tool access. Native schemas and
-the callable catalog use the same visibility checks, and handlers recheck the
-owning root request before acting. An external engine's native roster is fixed
-for its whole turn, so it keeps both `CreateGoal` and `UpdateGoal` while either
-is visible; one can enable the other before that turn ends. Child-agent, context-summary, ephemeral,
-and cancelled requests cannot call them.
+`goal-create` and `goal-update` are separate grants. Inspection requires
+`(:inspect goal)`, not control authority. A complete ordinary Read of the
+active Goal can link its attributed root to `tools://goal-update` after the
+stamped JSON. Empty, inactive, peer and saved observations offer no action.
+
+Goal turns keep the session's other tools. gptel filters Goal schemas before
+each sample. An external engine fixes its native roster for the whole turn,
+so it retains both controls if granted and either is visible. Check `tools://`
+for the current route. Handlers recheck the owning root request before acting,
+including when a verifier returns. Child-agent, context-summary, ephemeral
+and cancelled requests cannot call these tools.
 
 Creation is unavailable in Plan mode, while an unfinished
 Goal exists, or while accepted Plan implementation is reserved. An inactive
 Goal remains inspectable in the root conversation. A failed creation save
 restores the previous in-memory Goal and schedules no continuation.
 
-`UpdateGoal` is a control tool visible only to a root request
-attributed to the active Goal. It accepts exactly:
+Only a root request attributed to the active Goal can use `goal-update`.
+It takes no target address and accepts exactly:
 
 - `complete`; or
 - `blocked` with a nonblank summary, stored as the Goal reason.

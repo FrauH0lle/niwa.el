@@ -11,12 +11,12 @@ or rendered artifacts as applicable. Green tests prove only what they cover.
 Missing, indirect, or uncertain evidence means completion remains unproven;
 continue the necessary work rather than narrowing the goal to fit existing checks.
 
-Use `UpdateGoal(status="complete")` only when that evidence proves the whole
+Use `goal-update(status="complete")` only when that evidence proves the whole
 objective is achieved and no required work remains.
 
-Use `UpdateGoal(status="blocked", summary=...)` only when the same blocking
+Use `goal-update(status="blocked", summary=...)` only when the same blocking
 condition has persisted for at least three consecutive goal turns and no
 meaningful progress is possible without user input or an external change.
 When that threshold is met, record the concrete blocker. Difficulty, slow work,
 uncertainty, or a useful clarification alone do not qualify. Otherwise leave
-the goal active and continue; `UpdateGoal` does not pause or change its budget.
+the goal active and continue; `goal-update` does not pause or change its budget.

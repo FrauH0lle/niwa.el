@@ -6,7 +6,7 @@
 ;; attribution, and deterministic idle continuation.  Turn settlement and Goal
 ;; controls schedule continuation; the pending-input owner re-offers it when an
 ;; interaction holding an idle session closes.  Planning and review are
-;; ordinary conversation work; only UpdateGoal may mark an active Goal
+;; ordinary conversation work; only goal-update may mark an active Goal
 ;; blocked, or complete once an independent verifier accepts the claim.
 
 ;;; Code:
