@@ -137,7 +137,7 @@ consulted; no candidate file is opened."
           (dolist (file files (delete-dups (nreverse entries)))
             (let* ((name (file-name-nondirectory file))
                    (components (append directory-components (list name)))
-                   (logical (if (and (eq scheme 'output) (equal (car directory-components) "executions"))
+                   (logical (if (and (eq scheme 'output) (equal (car directory-components) "logs"))
                                 (append directory-components (list (niwa-execution-spool-logical-name name)))
                               components))
                    (relative

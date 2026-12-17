@@ -56,7 +56,7 @@
                  (unwind-protect
                      (unless
                          (equal
-                          (file-name-concat root "tool-results" "executions")
+                          (file-name-concat root "tool-results" "logs")
                           (niwa-tool-exec--execution-artifact-directory
                            session nil))
                        (error "Execution facade could not resolve artifacts"))

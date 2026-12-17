@@ -122,12 +122,12 @@
              (member "sessions://here/executions/output/batch/result.txt"
                      (niwa-resource-capf-test--candidates
                       (niwa-resource-capf)))))
-          (make-directory (file-name-concat artifact-root "executions"))
-          (with-temp-file (file-name-concat artifact-root "executions" "old.log.gz"))
+          (make-directory (file-name-concat artifact-root "logs"))
+          (with-temp-file (file-name-concat artifact-root "logs" "old.log.gz"))
           (with-temp-buffer
             (setq niwa--session session)
-            (insert "sessions://here/executions/output/executions/")
-            (should (equal '("sessions://here/executions/output/executions/old.log")
+            (insert "sessions://here/executions/output/logs/")
+            (should (equal '("sessions://here/executions/output/logs/old.log")
                            (niwa-resource-capf-test--candidates (niwa-resource-capf)))))
           (let ((remote-session
                  (niwa-resource-capf-test--session

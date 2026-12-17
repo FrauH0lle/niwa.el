@@ -264,7 +264,7 @@ def walk_view(parent, dest, execution_tree, mode, budget, proofs):
                             dir_fd=parent)
             try:
                 (dest / name).mkdir()
-                walk_view(child, dest / name, execution_tree or name == "executions",
+                walk_view(child, dest / name, execution_tree or name == "logs",
                           mode, budget, proofs)
             finally:
                 os.close(child)
@@ -334,7 +334,7 @@ def view(source, destination, mode, max_lines=None, proofs=None):
             child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
                             dir_fd=parent)
             try:
-                walk_view(child, dest, "executions" in source.parts, mode, budget, checks)
+                walk_view(child, dest, "logs" in source.parts, mode, budget, checks)
             except BaseException:
                 shutil.rmtree(dest)
                 raise

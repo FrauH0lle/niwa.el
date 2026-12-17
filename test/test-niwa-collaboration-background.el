@@ -395,7 +395,7 @@
              :command '("sh" "-c" "printf 'first\\nsecond\\nthird\\nlast\\n'; sleep 30")
              :workdir root
              :artifact-directory (file-name-concat (niwa-session-save-path session)
-                                                 "tool-results" "executions")
+                                                 "tool-results" "logs")
              :tool-use-id tool-id :kind kind :description "Inspect running output"
              :yield-time-ms 10)
             (test-niwa-execution--wait (lambda () observation))
@@ -412,7 +412,7 @@
                      session buffer tool-id (not (equal owner "/root"))))
             (let ((local (niwa-collaboration--local-execution room owner id)))
               (should (plist-get (car local) :live))
-              (should (string-match-p "\\`sessions://[^/]+/executions/output/executions/"
+              (should (string-match-p "\\`sessions://[^/]+/executions/output/logs/"
                                        (plist-get (plist-get (car local) :facts) :output-path)))
               (should (equal "first\nsecond\nthird\nlast\n"
                              (niwa-collaboration--retained-execution-output
@@ -471,7 +471,7 @@
   (let* ((root (make-temp-file "niwa-background-retained-" t))
          (session (test-niwa-execution--session root))
          (buffer (generate-new-buffer " *background retained output*"))
-         (directory (file-name-concat (niwa-session-save-path session) "tool-results" "executions"))
+         (directory (file-name-concat (niwa-session-save-path session) "tool-results" "logs"))
          (path (file-name-concat directory "execution-retained.log"))
          (guests (make-hash-table :test #'eql))
          (room (list :session session :data-buffer buffer :transport 'transport :guests guests))
@@ -488,7 +488,7 @@
                      '(:type execution-breadcrumb :owner "/root"
                        :execution-id "retained" :tool-use-id "tool-retained"
                        :facts (:execution-id "retained" :state completed
-                               :output-path "sessions://current/executions/output/executions/execution-retained.log"
+                               :output-path "sessions://current/executions/output/logs/execution-retained.log"
                                :execution-output "inline fallback")))))
           (let ((attempts (hash-table-count niwa-resource--attempt-table)))
             (cl-letf (((symbol-function 'niwa-collaboration--transport-send)

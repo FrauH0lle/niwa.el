@@ -104,7 +104,7 @@ unsaved readers use the execution module's temporary spool instead."
                   (or niwa--data-buffer
                       (current-buffer))
                   nil read-only-p)))
-      (file-name-concat root "executions"))))
+      (file-name-concat root "logs"))))
 
 (defun niwa-tool-exec--temporary-root (workdir)
   "Return the execution target's temporary directory for WORKDIR."

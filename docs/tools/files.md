@@ -218,7 +218,7 @@ at most 2000 source characters. Follow successive hints to reach any part of
 a long line, including artifact logs and history projections:
 
 ```text
-read(file_path="sessions://current/executions/output/executions/run.log", offset=42, limit=1, char_offset=2000)
+read(file_path="sessions://current/executions/output/logs/run.log", offset=42, limit=1, char_offset=2000)
 ```
 
 The line number stays 42; this call starts at its 2001st character. Zero starts

@@ -2132,7 +2132,7 @@ mouse events in them, which later interactive calls would read."
   :doc "compressed full output inflates asynchronously without false truncation or leaked views"
   (niwa-view-execution-test--with-view
     (let* ((directory (file-name-concat niwa-user-dir "compressed-output-session"))
-           (path (file-name-concat directory "tool-results" "executions" "output.log"))
+           (path (file-name-concat directory "tool-results" "logs" "output.log"))
            (body (concat "first output line\n" (make-string 70000 ?x) "\nlast line\n"))
            (make-temp (symbol-function 'make-temp-file))
            output cancel views)
@@ -2141,7 +2141,7 @@ mouse events in them, which later interactive calls would read."
       (setf (niwa-session-save-path session) directory)
       (setq niwa-view-execution--selected
             (append (list :session session :terminal-p t :state 'completed
-                          :output-path "sessions://current/executions/output/executions/output.log" :artifact-path path
+                          :output-path "sessions://current/executions/output/logs/output.log" :artifact-path path
                           :output-bytes (string-bytes body)
                           :whole-output "preview" :whole-output-truncated-p t)
                     (car live))

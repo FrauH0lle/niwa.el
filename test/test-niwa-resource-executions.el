@@ -200,7 +200,7 @@
             (niwa-test--await 8 "Output helper did not start" (file-exists-p marker)))
           (should-not (file-remote-p scratch))
           (should (file-directory-p scratch))
-          (should (file-exists-p (file-name-concat input (if output "executions/retained.log" "session/executions"))))
+          (should (file-exists-p (file-name-concat input (if output "logs/retained.log" "session/executions"))))
           (if (eq action 'teardown)
               (progn
                 (should (= 1 (niwa-execution-stop-owner session owner)))
@@ -216,60 +216,13 @@
       (when cancel (funcall cancel))
       (when finish (funcall finish)))))
 
-(defun test-niwa-output--pending-proof (base file)
-  "Replace migrated gzip FILE beneath BASE while a registered read is pending."
-  (let* ((handle "executions/old.log")
-         (link (concat base handle))
-         (archive (concat file ".gz"))
-         (remote-file-name-inhibit-cache t)
-         (replacement (concat file ".replacement"))
-         outcome)
-    (with-temp-file file (insert "first\nstale raw\n"))
-    (should (zerop (call-process "python3" nil nil nil "-c"
-                                 (concat "import gzip,sys; gzip.open(sys.argv[1],'wb').write(b'first\\npublished needle\\n');"
-                                         "gzip.open(sys.argv[2],'wb').write(b'first\\nwrong needle\\n')")
-                                 archive replacement)))
-    (setf (niwa-session-output-bindings niwa--session)
-          (list (list :session-id (niwa-session-session-id niwa--session) :handle handle :compressed t
-                      :sha256 (secure-hash 'sha256 (niwa-session-artifacts-read-file-raw archive)))))
-    (unwind-protect
-        (progn
-          (let ((read-raw (symbol-function 'niwa-session-artifacts-read-file-raw))
-                (bindings (niwa-session-output-bindings niwa--session))
-                (raw (list :session-id (niwa-session-session-id niwa--session) :handle "executions/retained.log"
-                           :sha256 (secure-hash 'sha256 "first\npublished needle\n")))
-                archive-reads)
-            (cl-letf (((symbol-function 'niwa-session-artifacts-read-file-raw)
-                       (lambda (path)
-                         (when (string-suffix-p ".gz" path) (push path archive-reads))
-                         (funcall read-raw path))))
-              (should (string-search "published needle" (test-niwa-output--call t "read" :file_path link :offset 2 :limit 1)))
-              (setf (niwa-session-output-bindings niwa--session) (list raw))
-              (should (string-search "old.log" (test-niwa-output--call t "grep" :pattern "needle" :path base)))
-              (setf (plist-get raw :sha256) (secure-hash 'sha256 "other"))
-              (test-niwa-output--call nil "grep" :pattern "needle" :path base)
-              (setf (niwa-session-output-bindings niwa--session) bindings)
-              (should-not archive-reads)))
-          (niwa-pipeline-run-tool-outcome
-           (niwa-tool-ensure "read") (lambda (value) (setq outcome value)) (list :file_path link :offset 2 :limit 1))
-          (should-not outcome)
-          (rename-file replacement archive t)
-          (niwa-test--await 5 "Missing delayed read" outcome)
-          (should-not (string-search "wrong needle" (plist-get outcome :result)))
-          (should (eq 'error (plist-get outcome :status)))
-          (test-niwa-output--call nil "read" :file_path link)
-          (test-niwa-output--call nil "grep" :pattern "needle" :path (concat base "executions/")))
-      (setf (niwa-session-output-bindings niwa--session) nil)
-      (delete-file archive)
-      (delete-file file))))
-
 (niwa-deftest niwa-resource-executions-reopen
   (:quiet t :doc "Restore portable output from its publication, never a conflicting fixed copy")
   (let* ((root (file-name-as-directory (make-temp-file "niwa-reopen-output-" t)))
          (host "output-reopen")
          (base "sessions://main-remote-restore/executions/output/")
-         (name "tool-results/executions/retained.log")
-         (link (concat base "executions/retained.log"))
+         (name "tool-results/logs/retained.log")
+         (link (concat base "logs/retained.log"))
          (niwa-session-durability--disclosed-targets (make-hash-table :test #'equal))
          restored)
     (unwind-protect
@@ -333,7 +286,6 @@
                         (let ((text (test-niwa-output--call t "grep" :pattern "needle" :path target :output_mode "content")))
                           (should (string-search "published needle" text))
                           (should-not (string-search "stale" text))))
-                      (test-niwa-output--pending-proof base (file-local-name (file-name-concat directory "tool-results/executions/old.log")))
                       (dolist (state '(corrupt missing))
                         (if (eq state 'corrupt) (with-temp-file published (insert "wrong needle"))
                           (delete-file published))

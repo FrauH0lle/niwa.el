@@ -1692,7 +1692,7 @@
                         ((symbol-function 'display-buffer) (lambda (buffer) buffer)))
                 (let ((result (niwa-view-audit--evidence
                                '(:command "cat complete"
-                                 :facts (:output-path "sessions://owner/executions/output/executions/complete"
+                                 :facts (:output-path "sessions://owner/executions/output/logs/complete"
                                          :output-bytes 15
                                          :output-preview-truncated-p t
                                          :execution-output "partial")))))
@@ -1702,7 +1702,7 @@
                                                 (buffer-string)))))
                 (let ((result (niwa-view-audit--evidence
                                '(:command "cat stale"
-                                 :facts (:output-path "sessions://owner/executions/output/executions/stale"
+                                 :facts (:output-path "sessions://owner/executions/output/logs/stale"
                                          :output-bytes 30
                                          :output-preview-truncated-p t
                                          :execution-output "newer partial")))))
@@ -1712,7 +1712,7 @@
                     (should (string-match-p "complete output" (buffer-string)))))
                 (let ((result (niwa-view-audit--evidence
                                '(:command "cat capped"
-                                 :facts (:output-path "sessions://owner/executions/output/executions/capped"
+                                 :facts (:output-path "sessions://owner/executions/output/logs/capped"
                                          :termination output-limit
                                          :execution-output "partial")))))
                   (with-current-buffer result
@@ -1759,7 +1759,7 @@
                         ((symbol-function 'display-buffer) (lambda (buffer) buffer)))
                 (let ((result (niwa-view-audit--evidence
                                '(:command "true"
-                                 :facts (:output-path "sessions://owner/executions/output/executions/empty")))))
+                                 :facts (:output-path "sessions://owner/executions/output/logs/empty")))))
                   (with-current-buffer result
                     (should (equal "true\n\nExecution produced no output.\n"
                                    (buffer-string))))))))

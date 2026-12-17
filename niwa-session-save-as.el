@@ -215,8 +215,8 @@ so TRANSACTION captures the new one."
     ;; Retained execution output is plain storage outside the publication.
     ;; Pending (hidden) and still-written spools stay with the parent.
     (let ((spool (file-name-concat (plist-get transaction :old-save-path)
-                                   "tool-results" "executions"))
-          (target (file-name-concat staging-path "tool-results" "executions"))
+                                   "tool-results" "logs"))
+          (target (file-name-concat staging-path "tool-results" "logs"))
           (live (niwa-execution-session-live-spools
                  (plist-get transaction :session))))
       (when (file-directory-p spool)

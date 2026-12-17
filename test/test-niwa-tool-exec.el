@@ -133,7 +133,7 @@ A synchronous result must come with exactly one matching acknowledgement."
                (lambda (_session _buffer _request existing-only-p)
                  (should-not existing-only-p)
                  "/tmp/tool-results")))
-      (should (equal "/tmp/tool-results/executions"
+      (should (equal "/tmp/tool-results/logs"
                      (niwa-tool-exec--execution-artifact-directory
                       session nil)))))
   :doc "remote sessions use the execution module's local temporary spool"
@@ -175,7 +175,7 @@ A synchronous result must come with exactly one matching acknowledgement."
           (should-not (niwa-session-save-path session))
           (should-not (directory-files root nil "^[^.].*"))
           (setf (niwa-session-save-path session) root)
-          (should (equal (file-name-concat root "tool-results" "executions")
+          (should (equal (file-name-concat root "tool-results" "logs")
                          (niwa-tool-exec--execution-artifact-directory session t)))
           (with-temp-buffer
             (setq-local niwa--current-request
@@ -772,13 +772,13 @@ A synchronous result must come with exactly one matching acknowledgement."
            :tool-args '(:command "make")
            :facts '(:execution-id "e1" :description "build" :command "make"
                     :state completed :termination exited :exit-code 2
-                    :outcome failure :output-path "sessions://owner/executions/output/executions/e1.log"
+                    :outcome failure :output-path "sessions://owner/executions/output/logs/e1.log"
                     :output-bytes 42 :omitted-output-bytes 3)
            :observation '(:output "boom" :facts (:execution-id "e1" :state completed)))
      session)
     (should (equal '(:execution-id "e1" :description "build" :command "make"
                      :termination "exited" :outcome "failure" :exit-code 2
-                     :output-path "sessions://owner/executions/output/executions/e1.log"
+                     :output-path "sessions://owner/executions/output/logs/e1.log"
                      :output-bytes 42 :omitted-output-bytes 3)
                    (plist-get (car (niwa-agent-control-context-mailbox session))
                               :meta))))

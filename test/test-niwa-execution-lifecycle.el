@@ -393,7 +393,7 @@
                    (file-name-concat
                     (file-name-directory (directory-file-name old-root))
                     "renamed")))
-                 (relative "tool-results/executions/exec-000001.log")
+                 (relative "tool-results/logs/exec-000001.log")
                  (old-native
                   (file-name-concat
                    (niwa-execution-target-native-path target old-root)

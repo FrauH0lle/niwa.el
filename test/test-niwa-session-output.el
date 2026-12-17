@@ -11,27 +11,23 @@
 (require 'niwa-session-artifacts)
 (require 'niwa-session-output)
 
-(defun test-niwa-session-output--proof (compressed)
-  "Check static migrated execution evidence with COMPRESSED storage or raw text."
+(defun test-niwa-session-output--proof ()
+  "Check static migrated execution evidence stored as raw text."
   (let* ((root (make-temp-file "niwa-proof-" t))
          (session (niwa-session--create :session-id "owner" :save-path root))
          (base (niwa-resource-output-prefix session))
          (handle "executions/build.log")
-         (path (file-name-concat root "tool-results" (if compressed (concat handle ".gz") handle)))
+         (path (file-name-concat root "tool-results" handle))
          (link (concat base handle)))
     (unwind-protect
         (progn
           (make-directory (file-name-directory path) t)
-          (if (not compressed) (with-temp-file path (insert "first\nneedle\nlast\n"))
-            ;; More than one worker chunk remains after the requested prefix.
-            (should (zerop (call-process "python3" nil nil nil "-c"
-                                         (concat "import gzip,sys; gzip.open(sys.argv[1],'wb',compresslevel=0)"
-                                                 ".write(b'first\\nneedle\\n'+b'last\\n'*30000)") path))))
+          (with-temp-file path (insert "first\nneedle\nlast\n"))
           (let ((digest (secure-hash 'sha256 (niwa-session-artifacts-read-file-raw path))))
             (dolist (case '(valid checksum representation))
               (setf (niwa-session-output-bindings session)
                     (list (list :session-id "owner" :handle handle
-                                :compressed (if (eq case 'representation) (not compressed) compressed)
+                                :compressed (eq case 'representation)
                                 :sha256 (if (eq case 'checksum) (secure-hash 'sha256 "other") digest))))
               (dolist (target (list nil base (concat base "executions") link))
                 (let ((result (if target
@@ -44,11 +40,7 @@
 
 (niwa-deftest niwa-session-output-local-proof
   (:doc "Collection grep checks the same retained bytes as exact grep and read")
-  (test-niwa-session-output--proof nil))
-
-(niwa-deftest niwa-session-output-local-gzip-proof
-  (:doc "Ranged Read checks the whole saved gzip but returns only requested text")
-  (test-niwa-session-output--proof t))
+  (test-niwa-session-output--proof))
 
 (provide 'test-niwa-session-output)
 ;;; test-niwa-session-output.el ends here

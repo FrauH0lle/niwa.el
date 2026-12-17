@@ -764,7 +764,7 @@
                                     :render-data
                                     (list :execution-id id :state 'completed
                                           :outcome 'failure :status 'error
-                                          :output-path "sessions://owner/executions/output/executions/unavailable.log"
+                                          :output-path "sessions://owner/executions/output/logs/unavailable.log"
                                           :output-preview-truncated-p (eq buffer child)
                                           :execution-output output)))
                              (niwa--format-hook-audit-record

@@ -442,7 +442,7 @@ never absolute session-storage paths. No output address can rewrite,
 truncate, or otherwise mutate the captured evidence.
 
 Retired local execution logs may be stored as gzip without changing their
-`sessions://SID/executions/output/executions/*.log` handles. Read pagination, explicit-file and
+`sessions://SID/executions/output/logs/*.log` handles. Read pagination, explicit-file and
 directory grep, and glob patterns such as `**/*.log` use the logical names and
 uncompressed text. Private compression temporaries are never artifacts. The
 physical `.log.gz` names are not artifact aliases; explicit read/grep/glob

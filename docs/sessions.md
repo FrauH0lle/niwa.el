@@ -607,7 +607,7 @@ Layout:
     plans/current.md                 ; managed Plan snapshot
     plans/accepted-*.md              ; immutable accepted plans
   tool-results/                      ; retained oversized tool output and media
-    executions/*.log[.gz]             ; logical execution output, raw or gzip
+    logs/*.log[.gz]                  ; logical execution output, raw or gzip
   agents/                            ; logical agent transcripts; physical
                                      ; numbered compaction recovery archives
 ```
@@ -647,7 +647,7 @@ metadata gets a new link. A copied transcript, bare notice or matching
 workspace filename is not proof; an unresolved reference is not a link.
 
 Retired local execution output may use lossless gzip storage behind stable
-`sessions://SID/executions/output/executions/*.log` handles. Compression runs outside the editor and
+`sessions://SID/executions/output/logs/*.log` handles. Compression runs outside the editor and
 does not rewrite old sessions. Save As copies retained gzip evidence just like
 raw evidence; Fork continues to exclude execution history, and cooperative
 ownership transfer leaves the same stored evidence in place. A receiving TRAMP

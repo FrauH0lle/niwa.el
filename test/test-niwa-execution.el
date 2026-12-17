@@ -584,7 +584,7 @@
      :workdir root
      :artifact-directory
      (file-name-concat (niwa-session-save-path session)
-                       "tool-results" "executions")
+                       "tool-results" "logs")
      :yield-time-ms 10)
     (test-niwa-execution--wait (lambda () initial))
     (setq id (plist-get (plist-get initial :facts) :execution-id))
@@ -592,7 +592,7 @@
     (setq final (test-niwa-execution--observe session id))
     (let ((address (plist-get (plist-get final :facts) :output-path))
           (output (plist-get final :output)))
-      (should (string-match-p "\\`sessions://[^/]+/executions/output/executions/" address))
+      (should (string-match-p "\\`sessions://[^/]+/executions/output/logs/" address))
       (should (string-match-p "tool output truncated" output))
       (should (string-match-p
                (regexp-quote (format "read(file_path=%S, offset=1" address))
@@ -1162,7 +1162,7 @@
          (session (test-niwa-execution--session root))
          (artifact-directory
           (file-name-concat (niwa-session-save-path session)
-                            "tool-results" "executions"))
+                            "tool-results" "logs"))
          (temporary-artifact-directory (file-name-concat root "artifacts"))
          (finish (file-name-concat root "finish"))
          (finish-yielded (file-name-concat root "finish-yielded"))
@@ -1196,7 +1196,7 @@
           (should (eq 'running (plist-get (plist-get initial :facts) :state)))
           (setq id (plist-get (plist-get initial :facts) :execution-id))
           (let ((address (plist-get (plist-get initial :facts) :output-path)))
-            (should (string-match-p "\\`sessions://[^/]+/executions/output/executions/" address))
+            (should (string-match-p "\\`sessions://[^/]+/executions/output/logs/" address))
             (should-not (file-name-absolute-p address))
             (should-not (string-match-p (regexp-quote root) address)))
           (with-temp-file finish)

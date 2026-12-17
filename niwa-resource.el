@@ -867,7 +867,7 @@ or permission callback sees a target."
 Directory traversal never follows symlinks.  Paths whose final target is
 outside ROOT are discarded as well, covering symlinked files reported by the
 directory walker.  Pending execution spools are private until execution
-yield makes them public under `executions/'."
+yield makes them public under `logs/'."
   (let ((root (and root (file-name-as-directory (expand-file-name root)))))
     (if (or (null root)
             (not (file-directory-p root))
@@ -884,7 +884,7 @@ yield makes them public under `executions/'."
                     (unless (and (eq scheme 'output)
                                  (niwa-execution-spool-private-p relative))
                       (if (and (eq scheme 'output)
-                               (member "executions" (file-name-split relative)))
+                               (member "logs" (file-name-split relative)))
                           (niwa-execution-spool-logical-name relative)
                         relative)))))
               (directory-files-recursively root "." nil nil nil))))
@@ -2155,7 +2155,7 @@ before an authorized handler receives a backing path or virtual record."
       (let ((handle (nthcdr 3 components)))
         (if (or (not session) (not (equal (car components) (niwa-session-session-id session)))
                 (niwa-execution-spool-private-p (string-join handle "/"))
-                (and (equal (car handle) "executions") (string-suffix-p ".log.gz" (car (last handle)))))
+                (and (equal (car handle) "logs") (string-suffix-p ".log.gz" (car (last handle)))))
             (setq data (plist-put data :unavailable-p t))
           (setq root (niwa-resource--root 'output session)
                 physical (niwa-resource--safe-path root handle))
@@ -2701,9 +2701,11 @@ are the operation's arguments, including any read pagination."
   (let* ((data (gethash attempt niwa-resource--attempt-table))
          (artifact (plist-get data :output-p))
          (handle (nthcdr 3 (plist-get data :components)))
-         (execution (equal (car handle) "executions"))
          (operation (plist-get data :operation))
          (session (plist-get data :session))
+         ;; Migrated bindings name logs in the older `executions/' folder.
+         (execution (or (equal (car handle) "logs")
+                        (and session (niwa-session-output-local-proofs session (string-join handle "/")))))
          (resume (niwa-pipeline-handler-resumable
                   (lambda (path address deliver)
                     (let ((niwa--session session))

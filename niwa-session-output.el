@@ -90,7 +90,7 @@ Nil SESSION means this caller cannot follow a private output handle."
   "List logical output in SESSION without fetching published bodies.
 Only compressed execution logs can survive takeover outside the manifest."
   (let* ((save (niwa-session-save-path session))
-         (logs (file-name-concat save "tool-results" "executions"))
+         (logs (file-name-concat save "tool-results" "logs"))
          (publication (or (niwa-session-publication session)
                           (setf (niwa-session-publication session)
                                 (niwa-session-publication-read save))))
@@ -114,7 +114,7 @@ Only compressed execution logs can survive takeover outside the manifest."
       (when (and (file-directory-p logs) (not (file-symlink-p logs))
                  (not (file-symlink-p (file-name-directory (directory-file-name logs)))))
         (dolist (file (directory-files logs nil "\\.log\\.gz\\'"))
-          (let ((name (concat "executions/" (niwa-execution-spool-logical-name file))))
+          (let ((name (concat "logs/" (niwa-execution-spool-logical-name file))))
             (unless (or (assoc name entries) (member (concat "tool-results/" name) deleted)
                         (niwa-execution-spool-private-p file)
                         (file-symlink-p (file-name-concat logs file)))

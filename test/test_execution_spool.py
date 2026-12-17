@@ -35,7 +35,7 @@ class SpoolTests(unittest.TestCase):
         path.write_bytes(body)
         return path
 
-    def zipped(self, name="executions/job.log.gz", body=b"hello\x00\xff\r\nworld\n"):
+    def zipped(self, name="logs/job.log.gz", body=b"hello\x00\xff\r\nworld\n"):
         return self.file(name, gzip.compress(body, mtime=0))
 
     def cli(self, *args, success=True):
@@ -87,14 +87,14 @@ class SpoolTests(unittest.TestCase):
 
     def test_compress_retired_pending_log_but_view_stays_hidden(self):
         body = b"retired\n" * (64 * 1024 * 1024 // 8)
-        path = self.file("executions/.niwa-pending-executions/foreground.log", body)
+        path = self.file("logs/.niwa-pending-executions/foreground.log", body)
         facts = self.cli("--compress", path)
         self.assertEqual("compressed", facts["status"])
         self.assertEqual(64 * 1024 * 1024, facts["raw_bytes"])
         self.assertEqual(body, path.read_bytes())
         self.assertEqual(body, gzip.decompress(Path(str(path) + ".gz").read_bytes()))
         spool.view(self.source, self.dest, "grep")
-        self.assertEqual([], list((self.dest / "executions").iterdir()))
+        self.assertEqual([], list((self.dest / "logs").iterdir()))
         self.cli("--view", path, self.root / "private", "read", success=False)
         self.assert_no_temps()
 
@@ -346,13 +346,13 @@ class SpoolTests(unittest.TestCase):
 
     def test_view_raw_wins_compressed_explicit_and_directory(self):
         path = self.zipped(body=b"stale compressed")
-        raw = self.file("executions/job.log", b"current raw")
+        raw = self.file("logs/job.log", b"current raw")
         spool.view(path, self.dest, "read")
         self.assertEqual(raw.read_bytes(), self.dest.read_bytes())
         self.dest.unlink()
         spool.view(self.source, self.dest, "grep")
-        self.assertEqual(b"current raw", (self.dest / "executions/job.log").read_bytes())
-        self.assertFalse((self.dest / "executions/job.log.gz").exists())
+        self.assertEqual(b"current raw", (self.dest / "logs/job.log").read_bytes())
+        self.assertFalse((self.dest / "logs/job.log.gz").exists())
 
     def test_view_missing_raw_file_falls_back_to_same_parent_gzip(self):
         path = self.zipped(body=b"retired raw")
@@ -361,7 +361,7 @@ class SpoolTests(unittest.TestCase):
 
     def test_view_raw_disappears_during_open_falls_back(self):
         path = self.zipped(body=b"compressed")
-        raw = self.file("executions/job.log", b"raw")
+        raw = self.file("logs/job.log", b"raw")
         original_open = spool.os.open
         removed = []
 
@@ -379,7 +379,7 @@ class SpoolTests(unittest.TestCase):
 
     def test_directory_raw_disappears_after_listing(self):
         self.zipped(body=b"compressed")
-        raw = self.file("executions/job.log", b"raw")
+        raw = self.file("logs/job.log", b"raw")
         original_stat = spool.os.stat
         removed = []
 
@@ -392,17 +392,17 @@ class SpoolTests(unittest.TestCase):
         with patch.object(spool.os, "stat", side_effect=racing_stat):
             spool.view(self.source, self.dest, "grep")
         self.assertTrue(removed)
-        self.assertEqual(b"compressed", (self.dest / "executions/job.log").read_bytes())
+        self.assertEqual(b"compressed", (self.dest / "logs/job.log").read_bytes())
 
     def test_directory_read_and_glob_use_placeholders_without_inflation(self):
-        self.file("executions/job.log.gz", b"deliberately corrupt gzip")
-        raw = self.file("executions/raw.log", b"raw bytes")
+        self.file("logs/job.log.gz", b"deliberately corrupt gzip")
+        raw = self.file("logs/raw.log", b"raw bytes")
         for mode in ("read", "glob"):
             with self.subTest(mode=mode):
                 destination = self.root / mode
                 spool.view(self.source, destination, mode)
-                self.assertEqual(b"", (destination / "executions/job.log").read_bytes())
-                self.assertEqual(raw.read_bytes(), (destination / "executions/raw.log").read_bytes())
+                self.assertEqual(b"", (destination / "logs/job.log").read_bytes())
+                self.assertEqual(raw.read_bytes(), (destination / "logs/raw.log").read_bytes())
 
     def test_file_glob_is_placeholder_but_file_read_and_grep_inflate(self):
         path = self.zipped(body=b"inflate me")
@@ -414,12 +414,12 @@ class SpoolTests(unittest.TestCase):
 
     def test_directory_only_normalizes_execution_gzip_names(self):
         ordinary_gzip = self.zipped("notes.log.gz", b"not execution output")
-        ordinary_suffix = self.zipped("executions/data.gz", b"not a log")
-        self.zipped("nested/executions/job.log.gz", b"execution")
+        ordinary_suffix = self.zipped("logs/data.gz", b"not a log")
+        self.zipped("nested/logs/job.log.gz", b"execution")
         spool.view(self.source, self.dest, "grep")
         self.assertEqual(ordinary_gzip.read_bytes(), (self.dest / "notes.log.gz").read_bytes())
-        self.assertEqual(ordinary_suffix.read_bytes(), (self.dest / "executions/data.gz").read_bytes())
-        self.assertEqual(b"execution", (self.dest / "nested/executions/job.log").read_bytes())
+        self.assertEqual(ordinary_suffix.read_bytes(), (self.dest / "logs/data.gz").read_bytes())
+        self.assertEqual(b"execution", (self.dest / "nested/logs/job.log").read_bytes())
 
     def test_view_hardlink_and_copy_fallback(self):
         path = self.file("ordinary")
@@ -453,12 +453,12 @@ class SpoolTests(unittest.TestCase):
     def test_view_hides_private_paths_at_every_depth(self):
         self.file("top/.niwa-pending-executions/private.log", b"secret")
         self.file("top/.niwa-spool-temporary", b"secret")
-        self.file("executions/.niwa-pending-executions/private.log.gz", b"secret")
+        self.file("logs/.niwa-pending-executions/private.log.gz", b"secret")
         self.file("visible", b"public")
         spool.view(self.source, self.dest, "grep")
-        self.assertEqual(["executions", "top", "visible"], sorted(p.name for p in self.dest.iterdir()))
+        self.assertEqual(["logs", "top", "visible"], sorted(p.name for p in self.dest.iterdir()))
         self.assertEqual([], list((self.dest / "top").iterdir()))
-        self.assertEqual([], list((self.dest / "executions").iterdir()))
+        self.assertEqual([], list((self.dest / "logs").iterdir()))
         for name in ("a/.niwa-pending-executions/z", "a/.niwa-spool-x"):
             self.assertTrue(spool.hidden(name))
             with self.assertRaisesRegex(ValueError, "Private"):
@@ -466,7 +466,7 @@ class SpoolTests(unittest.TestCase):
         self.assertFalse(spool.hidden("a/public.log"))
 
     def test_view_skips_symlinks_and_special_files(self):
-        raw = self.file("executions/raw.log", b"inside")
+        raw = self.file("logs/raw.log", b"inside")
         outside = self.root / "outside"
         outside.write_bytes(b"outside")
         (self.source / "outside-link").symlink_to(outside)
@@ -474,7 +474,7 @@ class SpoolTests(unittest.TestCase):
         (self.source / "directory-link").symlink_to(self.root, target_is_directory=True)
         os.mkfifo(self.source / "pipe")
         spool.view(self.source, self.dest, "grep")
-        self.assertEqual(["executions"], [p.name for p in self.dest.iterdir()])
+        self.assertEqual(["logs"], [p.name for p in self.dest.iterdir()])
         for name in ("outside-link", "inside-link", "directory-link", "pipe"):
             with self.subTest(name=name):
                 self.cli("--view", self.source / name, self.root / name, "read", success=False)
@@ -491,7 +491,7 @@ class SpoolTests(unittest.TestCase):
         for body in (b"not gzip", gzip.compress(b"valid")[:-4],
                      gzip.compress(b"valid")[:-8] + b"\0" * 8):
             with self.subTest(body=body):
-                path = self.file("executions/job.log.gz", body)
+                path = self.file("logs/job.log.gz", body)
                 facts = self.cli("--view", path, self.dest, "read", success=False)
                 self.assertIn("error", facts)
                 self.assertFalse(self.dest.exists())
@@ -545,12 +545,12 @@ class SpoolTests(unittest.TestCase):
         self.zipped(body=b"1234567890")
         with patch.object(spool, "MAX_VIEW_BYTES", 9):
             with self.assertRaisesRegex(ValueError, "512 MiB"):
-                spool.view(self.source / "executions", self.dest, "grep")
+                spool.view(self.source / "logs", self.dest, "grep")
         self.assertFalse(self.dest.exists())
 
     def test_directory_failure_removes_partial_view_not_sources(self):
         good = self.file("a-good", b"still here")
-        bad = self.file("executions/job.log.gz", b"corrupt")
+        bad = self.file("logs/job.log.gz", b"corrupt")
         self.cli("--view", self.source, self.dest, "grep", success=False)
         self.assertFalse(self.dest.exists())
         self.assertEqual(b"still here", good.read_bytes())
@@ -579,7 +579,7 @@ class SpoolTests(unittest.TestCase):
             spool.view(self.source, self.source / "view", "read")
         alias = self.root / "alias"
         alias.symlink_to(self.source, target_is_directory=True)
-        self.cli("--view", alias / "executions/job.log.gz", self.dest, "read", success=False)
+        self.cli("--view", alias / "logs/job.log.gz", self.dest, "read", success=False)
         self.cli("--compress", path, "--max-lines", 1, success=False)
 
     def test_main_error_is_bounded_json_and_missing_raw_fails(self):

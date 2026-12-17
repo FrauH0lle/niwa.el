@@ -1491,8 +1491,8 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
   (:doc "execution artifact cancellation forwards once and suppresses late delivery")
   (let* ((root (make-temp-file "niwa-search-cancel-" t))
          (session (niwa-session--create :session-id "owner" :save-path root))
-         (file (file-name-concat root "tool-results" "executions" "execution.log"))
-         (address "sessions://owner/executions/output/executions/execution.log")
+         (file (file-name-concat root "tool-results" "logs" "execution.log"))
+         (address "sessions://owner/executions/output/logs/execution.log")
          (cancel-count 0) deliver result cancel)
     (unwind-protect
         (progn
@@ -1586,7 +1586,7 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
   (:doc "descendant discovery never returns private execution spool addresses")
   (let* ((root (make-temp-file "niwa-artifact-descendants-" t))
          (session (niwa-session--create :session-id "owner" :save-path root))
-         (directory (file-name-concat root "tool-results" "executions")))
+         (directory (file-name-concat root "tool-results" "logs")))
     (unwind-protect
         (progn
           (make-directory (file-name-concat directory ".niwa-pending-executions") t)
@@ -1594,7 +1594,7 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
             (insert "needle public\n"))
           (with-temp-file (file-name-concat directory ".niwa-pending-executions" "secret.log")
             (insert "needle private\n"))
-          (dolist (address '("sessions://owner/executions/output/executions" "sessions://owner/executions/output/executions/"))
+          (dolist (address '("sessions://owner/executions/output/logs" "sessions://owner/executions/output/logs/"))
             (dolist (operation '(glob grep))
               (let* ((attempt (niwa-resource-prepare operation address (list :session session)))
                      (niwa-resource-current-attempts (list (cons address attempt)))
@@ -1602,11 +1602,11 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
                       (test-niwa-tool-fs-search--await-callback
                        (if (eq operation 'glob) #'niwa-tool-fs-search-glob #'niwa-tool-fs-search-grep)
                        (list :path address :pattern (if (eq operation 'glob) "**/*" "needle")))))
-                (should (string-search "sessions://owner/executions/output/executions/public.log" result))
+                (should (string-search "sessions://owner/executions/output/logs/public.log" result))
                 (should-not (string-search "secret" result))
                 (should-not (string-search root result)))))
           (dolist (pattern '("**/secret.log" "**/.niwa-pending-executions/**"))
-            (let* ((address "sessions://owner/executions/output/executions")
+            (let* ((address "sessions://owner/executions/output/logs")
                    (attempt (niwa-resource-prepare 'glob address (list :session session)))
                    (niwa-resource-current-attempts (list (cons address attempt)))
                    (result (test-niwa-tool-fs-search--await-callback

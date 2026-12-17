@@ -44,7 +44,7 @@
   (let* ((base (make-temp-file "niwa-long-lines-" t))
          (save (file-name-concat base "session"))
          (file (file-name-concat base "escaped\nlog.txt"))
-         (artifact (file-name-concat save "tool-results" "executions" "escaped log.log"))
+         (artifact (file-name-concat save "tool-results" "logs" "escaped log.log"))
          (workspace (niwa-workspace--create
                      :type 'test :id "long-lines" :root base :name "long-lines"
                      :file-cache (niwa-test-file-cache-create)))
@@ -70,7 +70,7 @@
             (with-temp-file path (insert "heading\n" line "\nlast\n")))
           (niwa-tool-fs--register)
           (should (= 7849 (length line)))
-          (dolist (address (list file "sessions://s/executions/output/executions/escaped%20log.log" "sessions://s/history/root"))
+          (dolist (address (list file "sessions://s/executions/output/logs/escaped%20log.log" "sessions://s/history/root"))
             (let* ((grep (test-niwa-read-long-lines--call
                           "grep" (list :path address :pattern "DECISIVE"
                                        :output_mode "content")))

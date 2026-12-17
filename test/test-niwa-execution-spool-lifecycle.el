@@ -66,7 +66,7 @@
                    (address (plist-get facts :output-path)))
               (should (eq 'running (plist-get facts :state)))
               (should (stringp id))
-              (should (string-match-p "\\`sessions://[^/]+/executions/output/executions/" address))
+              (should (string-match-p "\\`sessions://[^/]+/executions/output/logs/" address))
               (setq record (gethash id (niwa-execution--state-records
                                        (niwa-session-execution-state session)))
                     raw (niwa-execution--spool-path record))

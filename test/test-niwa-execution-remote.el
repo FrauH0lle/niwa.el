@@ -1035,7 +1035,7 @@ connection charges for, so the program path is proved here too."
                                                 (should-not (file-remote-p output-path))
                                                 (should-not (string-match-p "niwamock" output-path))
                                                 (should (string-match-p
-                                                         "/tool-results/executions/exec-[[:alnum:]]+-000001\\.log\\'"
+                                                         "/tool-results/logs/exec-[[:alnum:]]+-000001\\.log\\'"
                                                          output-path))))
       (when session
         (niwa-execution-teardown-session session))
@@ -1160,7 +1160,7 @@ connection charges for, so the program path is proved here too."
                                                 (should (stringp output-path))
                                                 (should-not (file-remote-p output-path))
                                                 (should (string-match-p
-                                                         "/tool-results/executions/exec-[[:alnum:]]+-000001\\.log\\'"
+                                                         "/tool-results/logs/exec-[[:alnum:]]+-000001\\.log\\'"
                                                          output-path))))
       (when session
         (niwa-execution-teardown-session session))

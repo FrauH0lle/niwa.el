@@ -16,10 +16,10 @@
   (:quiet t :doc "remote Read denies unpublished raw/gzip artifacts but reads and searches execution gzip")
   (let* ((root (make-temp-file "niwa-spool-authority-" t))
          (ordinary (file-name-concat root "tool-results" "ordinary.log"))
-         (execution (file-name-concat root "tool-results" "executions" "execution.log"))
+         (execution (file-name-concat root "tool-results" "logs" "execution.log"))
          (compressed-secret "UNPUBLISHED-COMPRESSED-CACHE-BODY")
          (raw-secret "UNPUBLISHED-RAW-CACHE-BODY")
-         (execution-address "sessions://owner/executions/output/executions/execution.log"))
+         (execution-address "sessions://owner/executions/output/logs/execution.log"))
     (unwind-protect
         (progn
           (make-directory (file-name-directory execution) t)
@@ -72,7 +72,7 @@
                 (unwind-protect
                     (progn
                       (setf (niwa-session-publication session) nil)
-                      (dolist (target '("sessions://owner/executions/output/executions" "sessions://owner/executions/output/"))
+                      (dolist (target '("sessions://owner/executions/output/logs" "sessions://owner/executions/output/"))
                         (let* ((result (test-niwa-spool--tool
                                         session 'read target :limit 1))
                                (text (plist-get result :result)))
@@ -88,7 +88,7 @@
                 (should (string-search "2\tretained execution needle" text))
                 (should-not (string-search root text))
                 (should-not (string-search ".gz" text)))
-              (dolist (target (list execution-address "sessions://owner/executions/output/executions" "sessions://owner/executions/output/"))
+              (dolist (target (list execution-address "sessions://owner/executions/output/logs" "sessions://owner/executions/output/"))
                 (dolist (mode '("content" "count" "files_with_matches"))
                   (ert-info ((format "Remote grep %s in %s" mode target))
                     (let* ((result (test-niwa-spool--tool
@@ -115,10 +115,10 @@
 (niwa-deftest niwa-execution-spool-remote-publication-authority
   (:quiet t :doc "remote execution read honors verified publication over conflicting raw/gzip caches")
   (let* ((root (make-temp-file "niwa-spool-published-" t))
-         (logical "tool-results/executions/execution.log")
+         (logical "tool-results/logs/execution.log")
          (fixed (file-name-concat root logical))
          (local-published (file-name-concat root ".publications" "generation" "000001.data"))
-         (address "sessions://owner/executions/output/executions/execution.log")
+         (address "sessions://owner/executions/output/logs/execution.log")
          (authorized "authorized\n")
          (stale-raw "stale raw fixed cache")
          (stale-gzip "stale gzip fixed cache")

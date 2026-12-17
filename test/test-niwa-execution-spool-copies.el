@@ -24,7 +24,7 @@
 Run the real worker under a ten-second deadline.  Retire raw fixture bytes
 only after successful compression; production retirement is tested elsewhere."
   (let* ((path (file-name-concat (niwa-session-save-path session)
-                                "tool-results" "executions" "retained.log"))
+                                "tool-results" "logs" "retained.log"))
          (gzip (concat path ".gz")))
     (make-directory (file-name-directory path) t)
     (with-temp-file path
@@ -42,7 +42,7 @@ only after successful compression; production retirement is tested elsewhere."
 (defun test-niwa-execution-spool-copies--read (session)
   "Read SESSION's stable execution address through the public read handler.
 The shared read helper waits at most ten seconds and cancels on unwind."
-  (let* ((address "sessions://current/executions/output/executions/retained.log")
+  (let* ((address "sessions://current/executions/output/logs/retained.log")
          (attempt (niwa-resource-prepare 'read address (list :session session)))
          (niwa-resource-current-attempts (list (cons address attempt)))
          (niwa--session session)
@@ -81,7 +81,7 @@ The shared read helper waits at most ten seconds and cancels on unwind."
               (niwa-save-session t))
             (should-not (equal parent-path (niwa-session-save-path session)))
             (setq child-gzip (file-name-concat (niwa-session-save-path session)
-                                               "tool-results" "executions" "retained.log.gz"))
+                                               "tool-results" "logs" "retained.log.gz"))
             (should (file-regular-p parent-gzip))
             (should (file-regular-p child-gzip))
             (should-not (file-exists-p (string-remove-suffix ".gz" child-gzip)))
@@ -162,12 +162,12 @@ The shared read helper waits at most ten seconds and cancels on unwind."
                        (lambda (_) (list (expand-file-name "live.log" spools)))))
               (niwa-save-session t)))
           (let ((child-spools (file-name-concat (niwa-session-save-path session)
-                                                "tool-results" "executions")))
+                                                "tool-results" "logs")))
             (should-not (file-exists-p (file-name-concat
                                         child-spools ".niwa-pending-executions")))
             (should-not (file-exists-p (file-name-concat child-spools "live.log"))))
           (setq child-gzip (file-name-concat (niwa-session-save-path session)
-                                             "tool-results" "executions" "retained.log.gz"))
+                                             "tool-results" "logs" "retained.log.gz"))
           (should (file-regular-p parent-gzip))
           (should (file-regular-p child-gzip))
           (should (equal (secure-hash 'sha256 (niwa-session-artifacts-read-file-raw parent-gzip))
@@ -195,11 +195,11 @@ The shared read helper waits at most ten seconds and cancels on unwind."
           (should (buffer-live-p child-buffer))
           (let* ((child (buffer-local-value 'niwa--session child-buffer))
                  (child-log (file-name-concat (niwa-session-save-path child)
-                                              "tool-results" "executions" "retained.log")))
+                                              "tool-results" "logs" "retained.log")))
             (should-not (niwa-session-execution-state child))
             (should-not (file-exists-p child-log))
             (should-not (file-exists-p (concat child-log ".gz")))
-            (let* ((address "sessions://current/executions/output/executions/retained.log")
+            (let* ((address "sessions://current/executions/output/logs/retained.log")
                    (attempt (niwa-resource-prepare 'read address (list :session child)))
                    (niwa-resource-current-attempts (list (cons address attempt)))
                    (niwa--session child))

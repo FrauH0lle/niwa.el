@@ -1324,7 +1324,7 @@ settles a yielded execution.  The live spool always remains local."
                             record))))
       (let* ((qualified
               (file-name-concat
-               save-path "tool-results" "executions"
+               save-path "tool-results" "logs"
                (concat (niwa-execution--record-execution-id record)
                        ".log")))
              (native

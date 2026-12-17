@@ -358,17 +358,17 @@
                  :owner "agent--one"
                  :artifact-directory
                  (file-name-concat (niwa-session-save-path session)
-                                   "tool-results" "executions")))
+                                   "tool-results" "logs")))
           (let* ((facts (plist-get observation :facts))
                  (id (plist-get facts :execution-id))
                  (path (plist-get facts :output-path)))
             (should (stringp id))
             (should (eq 'running (plist-get facts :state)))
-            (should (string-match-p "\\`sessions://[^/]+/executions/output/executions/" path))
+            (should (string-match-p "\\`sessions://[^/]+/executions/output/logs/" path))
             (should (directory-files
                      (file-name-concat
                       (niwa-session-save-path session)
-                      "tool-results" "executions")
+                      "tool-results" "logs")
                      nil "\\`execution-" t))
             (should (equal id
                            (plist-get
@@ -434,7 +434,7 @@
                  '("sh" "-c" "printf before; sleep .2; head -c 10000 /dev/zero | tr '\\0' x")
                  :artifact-directory
                  (file-name-concat (niwa-session-save-path session)
-                                   "tool-results" "executions")))
+                                   "tool-results" "logs")))
           (setq id (plist-get (plist-get initial :facts) :execution-id))
           (setq final (test-niwa-execution--observe session id))
           (should (eq 'output-limit
@@ -442,11 +442,11 @@
           (should (= 64 (plist-get (plist-get final :facts)
                                    :output-bytes)))
           (let ((path (plist-get (plist-get final :facts) :output-path)))
-            (should (string-match-p "\\`sessions://[^/]+/executions/output/executions/" path))
+            (should (string-match-p "\\`sessions://[^/]+/executions/output/logs/" path))
             (should (directory-files
                      (file-name-concat
                       (niwa-session-save-path session)
-                      "tool-results" "executions")
+                      "tool-results" "logs")
                      nil "\\`execution-" t))))
       (delete-directory root t)))
   :doc "cleans descendants when the managed shell exits"
