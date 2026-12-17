@@ -705,6 +705,12 @@
             (test-niwa-history-session--tool
              "eval" '(:expression "(stage)") "Current private reply"
              '(:kind eval :calls ((:tool "outbox" :args (:operation "reply" :text "Secret")))))
+            (test-niwa-history-session--tool
+             "Eval" '(:expression "(lookup)") "Unidentified child evidence"
+             '(:kind eval :calls ((:result "Unknown preview"))))
+            (test-niwa-history-session--tool
+             "eval" '(:expression "(lookup)") "Unverified read target"
+             '(:kind eval :calls ((:tool "read" :result "Unknown preview"))))
             (test-niwa-history-session--tool "read" '(:file_path "workspace://work/outbox/file") "Ordinary evidence")
             (insert (propertize "Done.\n" 'gptel 'response))
             (setf (niwa-session-turn-count session) 1)
@@ -738,7 +744,8 @@
                                   "Nested private subscription" "Nested private binding"
                                   "Draft description" "Publication receipt" "New private draft" "Private staging response"
                                   "Current private binding" "Current private report" "Current private reply"
-                                  "Nested private response" "Nested private publication"))
+                                  "Nested private response" "Nested private publication"
+                                  "Unidentified child evidence" "Unverified read target"))
                     (ert-info ((format "Caller %s, path %s" (niwa-session-session-id caller) link))
                       (if (eq caller session)
                           (should (string-search item text))

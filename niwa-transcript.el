@@ -2411,6 +2411,8 @@ assistant turn."
 (defun niwa-transcript--private-call-p (name args)
   "Whether tool NAME with ARGS can return participant-only evidence."
   (pcase name
+    ((guard (or (not (stringp name)) (string-blank-p name) (not (plistp args)))) t)
+    ((and (or "read" "Read") (guard (not (stringp (plist-get args :file_path))))) t)
     ((or "delegate" "inbox" "outbox" "Delegate" "Inbox" "InboxLookup" "Outbox" "StageReply" "StagePullRequest") t)
     ((or "read" "grep" "glob" "Read" "Grep" "Glob")
      (let ((path (plist-get args (if (member name '("read" "Read")) :file_path :path)))
@@ -2439,11 +2441,12 @@ assistant turn."
                     (calls (plist-get data :calls)))
                (when block (goto-char (cadr block)))
                ;; An unverified bridge may still carry private child previews.
-               (and (memq (plist-get data :kind) '(eval ptc))
-                    (or (not verified) (not (proper-list-p calls))
-                        (cl-some (lambda (call)
-                                   (niwa-transcript--private-call-p (plist-get call :tool) (plist-get call :args)))
-                                 calls)))))))
+               (or (not block)
+                   (and (memq (plist-get data :kind) '(eval ptc))
+                        (or (not verified) (not (proper-list-p calls))
+                            (cl-some (lambda (call)
+                                       (niwa-transcript--private-call-p (plist-get call :tool) (plist-get call :args)))
+                                     calls))))))))
 
 (defun niwa-transcript-private-delegation-p (kind start end)
   "Whether classified KIND at START..END contains participant-only evidence."
