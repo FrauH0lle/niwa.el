@@ -10,20 +10,14 @@
 (require 'niwa-notes)
 (require 'niwa-persistence)
 (require 'niwa-session-artifacts)
-(require 'niwa-agents)
-(require 'niwa-presets)
 (require 'niwa-note-change)
+(require 'niwa-note-resource)
 (require 'niwa-permission-rules)
+(require 'niwa-resource)
 
 (defun niwa-note-write--check (args session)
   "Refuse ARGS' existing-note operations for read-only SESSION owners."
-  (when (and (or (niwa-plan-read-only-p session)
-                 (and niwa--agent-invocation
-                      (niwa-agent-invocation-agent niwa--agent-invocation)
-                      (not (niwa-agent--specs-contain-tool-p
-                            (niwa-agent--effective-specs
-                             (niwa-agent-invocation-agent niwa--agent-invocation))
-                            "ApplyPatch"))))
+  (when (and (niwa-note-resource-create-only-p session)
              (cl-some (lambda (operation)
                         (not (equal "create" (plist-get operation :action))))
                       (append (plist-get args :operations) nil)))
@@ -106,14 +100,23 @@
                                           :on-created on-created)
                   (niwa-instruction-store-touch workspace))))))))))
 
-(defun niwa-note-write--resolve (id session)
-  "Resolve open note UUID ID in SESSION without accepting another workspace."
-  (let* ((workspace (niwa-session-workspace session))
+(defun niwa-note-write--resolve (address session)
+  "Resolve open note ADDRESS in SESSION's workspace."
+  (let* ((locator (niwa-resource-parse-address address))
+         (id (pcase (cons (plist-get locator :scheme) (plist-get locator :components))
+               (`(workspace "notes" ,uuid) uuid)
+               (_ (error "Use an open workspace://notes/UUID address"))))
+         (workspace (niwa-session-workspace session))
          (entry (cl-find id (niwa-notes-open workspace)
                          :key (lambda (entry) (plist-get entry :uuid)) :test #'equal)))
-    (unless entry (error "No open note %s" id))
-    (niwa-note-write--source (plist-get entry :file) session)
-    (or (niwa-note-resolve id workspace) (error "Note source is unavailable"))))
+    (unless entry (error "No open note %s" address))
+    (or (when-let* ((file (plist-get entry :file))
+                    ((niwa-note-resource--source-permitted-p file session))
+                    ((file-readable-p file))
+                    (note (niwa-note-resolve id workspace))
+                    ((< (overlay-start note) (overlay-end note))))
+          note)
+        (error "Note source is unavailable"))))
 
 (defun niwa-note-write--prepared (patch session)
   "Capture suggested PATCH for SESSION without applying it."
@@ -148,6 +151,12 @@
 
 (defun niwa-note-write--apply (operation session outcome)
   "Perform OPERATION in SESSION, acknowledging its effects in OUTCOME."
+  (when (or (plist-member operation :id)
+            (if (equal (plist-get operation :action) "create")
+                (plist-member operation :note)
+              (cl-some (lambda (key) (plist-member operation key))
+                       '(:file_path :start_line :end_line :match :occurrence))))
+    (error "Use source anchors only for create, otherwise supply note as workspace://notes/UUID"))
   (let* ((action (plist-get operation :action))
          (tags (when (plist-member operation :tags)
                  (niwa-notes--validate-tags (mapcar #'intern (append (plist-get operation :tags) nil)))))
@@ -163,7 +172,7 @@
                       (niwa-note-write--record outcome 'create created)
                       (when prepared
                         (setq attachment (niwa-note-write--record outcome 'incomplete created)))))
-                 (niwa-note-write--resolve (plist-get operation :id) session))))
+                 (niwa-note-write--resolve (plist-get operation :note) session))))
     (pcase action
       ((or "create" "edit")
        (when (and (equal action "edit") (plist-member operation :text))
@@ -178,7 +187,7 @@
              ((equal action "create") (niwa-notes--render note))
              ((and (equal action "edit") (not (plist-member operation :text)))
               (niwa-note-write--record outcome 'unchanged note))))
-      ((or "close" "done" "delete")
+      ((or "close" "delete")
        (niwa-note-close note (if (equal action "delete") 'deleted 'done)
                         (apply-partially #'niwa-note-write--record outcome (intern action))))
       ("send" (niwa-note-write--record outcome 'queued note))

@@ -108,7 +108,7 @@ Return the path for a follow-up through the decoded configuration."
                    (niwa-roster-test--turn "Explore the fixture."
                                            '(("imenu" :file_path "check.el")) nil explorer)))
         (should (string-search "Explore the fixture." input))
-        (dolist (name '("Read" "imenu" "SendMessage" "NoteWrite"))
+        (dolist (name '("Read" "imenu" "SendMessage" "note-write"))
           (should (member name names)))
         (should-not (member "eval" names))
         (should (string-search "local-check" reply))))))

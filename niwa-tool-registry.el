@@ -132,7 +132,7 @@ created as a side effect of registration and handles serialization."
      niwa-tool-code niwa-tool-code--register)
     ("skill" niwa-tool-skills niwa-tool-skills--register)
     ("task-write" niwa-tool-task niwa-tool-task--register)
-    ("NoteWrite" niwa-tool-note niwa-tool-note-register)
+    ("note-write" niwa-tool-note niwa-tool-note-register)
     ("notify" niwa-tool-notify niwa-tool-notify-register)
     ("web-fetch" "web-search"
      niwa-tool-web-registration niwa-tool-web--register))

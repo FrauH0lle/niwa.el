@@ -253,7 +253,7 @@ Freezing these explicit specs preserves membership on later invocations."
   (let* ((name (niwa-agent-name agent))
          (base (niwa-agent--declared-specs agent)))
     ;; Restored frozen specs still need their lazy tool groups registered.
-    (niwa-tool-ensure "NoteWrite")
+    (niwa-tool-ensure "note-write")
     (cond
      ((niwa-agent-frozen-p agent) base)
      ((equal name "default")

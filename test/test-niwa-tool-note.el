@@ -81,29 +81,29 @@
          (delete-directory fixture t)))))
 
 (defun niwa-tool-note-test--write (data operations)
-  "Call NoteWrite with OPERATIONS in DATA through the model pipeline."
-  (let ((tool (niwa-tool-ensure "NoteWrite")) result)
+  "Call note-write with OPERATIONS in DATA through the model pipeline."
+  (let ((tool (niwa-tool-ensure "note-write")) result)
     (should tool)
     (with-current-buffer data
       (niwa-pipeline-run-tool-outcome
        tool (lambda (value) (setq result value)) (list :operations operations)))
-    (with-timeout (10 (ert-fail "NoteWrite did not settle"))
+    (with-timeout (10 (ert-fail "note-write did not settle"))
       (while (not result) (accept-process-output nil 0.01)))
     result))
 
 (niwa-deftest niwa-tool-note-register ()
   ,test
   (test)
-  :doc "the model contract reserves close, send and done for the user's request"
-  (let ((prompt (niwa-tool-prompt (niwa-tool-ensure "NoteWrite"))))
+  :doc "the model contract reserves close and send for the user's request"
+  (let ((prompt (niwa-tool-prompt (niwa-tool-ensure "note-write"))))
     (should (string-match-p
-             "Do not close notes, send them or mark them done unless the user asks" prompt)))
-  :doc "the maintained NoteWrite contract reserves close for the user's request"
+             "Do not close or send notes unless the user asks" prompt)))
+  :doc "the maintained note-write contract reserves close for the user's request"
   (with-temp-buffer
     (insert-file-contents
      (file-name-concat (file-name-directory (locate-library "niwa-tool-note"))
                        "docs/tools.md"))
-    (should (string-match-p "Closing, sending and marking[\n ]+done require the user's request"
+    (should (string-match-p "Closing and sending[\n ]+require the user's request"
                             (buffer-string)))))
 
 (niwa-deftest niwa-tool-note-write/invalid-tags (:quiet t)
@@ -132,7 +132,7 @@
            (before (niwa-tool-note-test--read data-buf address))
            (store (niwa-test--read-file (niwa-instruction-store-path workspace)))
            (outcome (niwa-tool-note-test--write
-                     data-buf (vector (list :action "edit" :id id
+                     data-buf (vector (list :action "edit" :note address
                                             :text "Should not replace Finding"
                                             :tags ["needs review"])))))
       (should (eq 'error (plist-get outcome :status)))
@@ -176,15 +176,20 @@
            (address (concat "workspace://notes/" id)))
       (should (eq 'success (plist-get
                            (niwa-tool-note-test--write
-                            data-buf (vector (list :action "edit" :id id
+                            data-buf (vector (list :action "edit" :note address
                                                    :text "Updated finding" :tags ["fix"]))) :status)))
       (let ((text (niwa-tool-note-test--read data-buf address)))
         (should (string-search "Updated finding" text))
         (should (string-search "fix" text)))
-      (dolist (action '("done" "delete" "close"))
-        (should (eq 'success (plist-get
-                             (niwa-tool-note-test--write
-                              data-buf (vector (list :action action :id id))) :status)))
+      (let ((outcome (niwa-tool-note-test--write
+                      data-buf (vector (list :action "edit" :note address :tags [])))))
+        (should (eq 'success (plist-get outcome :status)))
+        (should-not (string-search "fix" (niwa-tool-note-test--read data-buf address))))
+      (dolist (action '("delete" "close"))
+        (let ((outcome (niwa-tool-note-test--write
+                        data-buf (vector (list :action action :note address)))))
+          (should (eq 'success (plist-get outcome :status)))
+          (should (string-search (concat action " Note #1 " address) (plist-get outcome :result))))
         (kill-buffer (find-buffer-visiting file))
         (niwa--clear-instruction-state workspace)
         (let ((text (niwa-tool-note-test--read data-buf address)))
@@ -208,9 +213,9 @@
                                                :agent (niwa-agent-get 'explorer))))))
       (let* ((id (niwa-tool-note-test--create data-buf file))
              (address (concat "workspace://notes/" id)))
-        (dolist (action '("edit" "done" "delete" "close" "send"))
+        (dolist (action '("edit" "delete" "close" "send"))
           (let ((outcome (niwa-tool-note-test--write
-                          data-buf (vector (list :action action :id id :text "Forbidden")))))
+                          data-buf (vector (list :action action :note address :text "Forbidden")))))
             (should (eq 'error (plist-get outcome :status)))
             (should (string-match-p "[Rr]ead-only" (plist-get outcome :result)))))
         (should (string-search "Finding" (niwa-tool-note-test--read data-buf address)))
@@ -269,7 +274,7 @@
                     ((symbol-function 'niwa-instruction-store-sync)
                      (lambda (&rest args) (cl-incf syncs) (apply sync args))))
             (niwa-tool-note-test--write
-             data (vector (list :action "send" :id queued)
+             data (vector (list :action "send" :note (concat "workspace://notes/" queued))
                           (list :action "create" :file_path file :start_line 3
                                 :text "Partial finding" :tags ["review"])))))
          (report (plist-get outcome :result)))
@@ -331,6 +336,42 @@
 (niwa-deftest niwa-tool-note-write/guards (:quiet t)
   ,test
   (test)
+  :doc "only an open note address identifies a target; no mixed creation or legacy operands"
+  (niwa-tool-note-test--workspace
+    (let* ((id (niwa-tool-note-test--create data-buf file))
+           (address (concat "workspace://notes/" id))
+           (before (niwa-tool-note-test--read data-buf address)))
+      (dolist (op `((:action "done" :note ,address)
+                    (:action "close" :id ,id)
+                    (:action "close" :note ,id)
+                    (:action "close" :note 1)
+                    (:action "close" :note "workspace://notes/1")
+                    (:action "close" :note ,(concat "artifact://" id))
+                    (:action "close" :note ,(concat address "/more"))
+                    (:action "close" :note ,(concat address "#field"))
+                    (:action "close" :note ,address :id ,id)
+                    (:action "edit" :note ,address :file_path ,file :text "wrong")
+                    (:action "create" :note ,address :file_path ,file :start_line 1)
+                    (:action "create" :id ,id :file_path ,file :start_line 1)))
+        (ert-info ((format "%S" op))
+          (should (eq 'error (plist-get (niwa-tool-note-test--write data-buf (vector op)) :status)))
+          (should (equal before (niwa-tool-note-test--read data-buf address)))))
+      (should (= 1 (length (niwa-notes-open workspace))))))
+  :doc "losing source access after discovery prevents even a live note edit"
+  (dolist (loss '(restricted range file))
+    (niwa-tool-note-test--workspace
+      (let ((address (concat "workspace://notes/" (niwa-tool-note-test--create data-buf file))))
+        (should (string-search "Finding" (niwa-tool-note-test--read data-buf address)))
+        (let ((niwa-protected-paths (and (eq loss 'restricted) (list (cons file 'inaccessible)))))
+          (with-current-buffer (find-buffer-visiting file)
+            (pcase loss
+              ('range (delete-region 8 11))
+              ('file (delete-file file))))
+          (let ((outcome (niwa-tool-note-test--write
+                          data-buf (vector (list :action "edit" :note address :text "wrong")))))
+            (ert-info ((format "%s: %S" loss outcome))
+              (should (eq 'error (plist-get outcome :status)))
+              (should (string-search "Finding" (niwa-tool-note-test--read data-buf address)))))))))
   :doc "create refuses workspace escapes and absolute external paths without changes"
   (niwa-tool-note-test--workspace
     (let ((outside (make-temp-file "note-outside-" nil ".txt" "outside\n")))
@@ -589,13 +630,13 @@
   (test)
   :doc "an edit without text or tags still syncs the workspace once"
   (niwa-tool-note-test--workspace
-    (let ((id (niwa-tool-note-test--create data-buf file))
+    (let ((address (concat "workspace://notes/" (niwa-tool-note-test--create data-buf file)))
           (sync (symbol-function 'niwa-instruction-store-sync))
           (syncs 0))
       (cl-letf (((symbol-function 'niwa-instruction-store-sync)
                  (lambda (&rest args) (cl-incf syncs) (apply sync args))))
         (should (eq 'success (plist-get (niwa-tool-note-test--write
-                                         data-buf (vector (list :action "edit" :id id))) :status))))
+                                         data-buf (vector (list :action "edit" :note address))) :status))))
       (should (= 1 syncs)))))
 
 (niwa-deftest niwa-tool-note-write/post-submit-mark-failure (:quiet t)
@@ -627,8 +668,8 @@
               (niwa-define-preset niwa-test-send :description "Isolated note conversation")
               (overlay-put (niwa-note-resolve id workspace) 'niwa-note-settings
                            '(:preset niwa-test-send))
-              (niwa-tool-note-test--write data-buf (vector (list :action "send" :id id)
-                                                           (list :action "send" :id second-id)))))
+              (niwa-tool-note-test--write data-buf (vector (list :action "send" :note (concat "workspace://notes/" id))
+                                                           (list :action "send" :note (concat "workspace://notes/" second-id))))))
            (report (plist-get outcome :result)))
       (ert-info (report)
         (should (= 1 (length transcripts)))

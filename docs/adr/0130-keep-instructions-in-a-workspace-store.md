@@ -144,7 +144,7 @@ keep writing.
 
 **Authority is unchanged.** The store is editor-owned workspace state, like
 the artifact store ([ADR 0124](0124-keep-artifacts-in-a-workspace-store.md)).
-It adds no principal or publication path. NoteWrite operates through the note
+It adds no principal or publication path. `note-write` operates through the note
 API and its existing authority checks, not by granting raw store writes. Path
 authorization and pinned checks stay as they were. The session lease is not
 authority over workspace identities: instructions outlive every session, and

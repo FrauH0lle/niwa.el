@@ -965,7 +965,7 @@ configured default. Claude Code shows **compact provider** and refuses
 To carry out an accepted plan yourself, cycle **Execution** (`e`) in its approval
 card to **Buddy — Implement myself with notes**, then accept. The assistant reads
 the plan and code and creates one unsent note per step, anchored beside the
-relevant code, in one NoteWrite batch. It does not edit code or prepare changes.
+relevant code, in one `note-write` batch. It does not edit code or prepare changes.
 Its reply lists the note numbers and steps; open `M-x niwa-notes-list` to
 take, send, edit or delete each note. Taking a note invites Buddy to watch while
 you implement it. As with Direct, acceptance exits Plan.

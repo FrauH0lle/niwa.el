@@ -277,7 +277,7 @@ within its implementation scope.
 
 **Buddy — Implement myself with notes** submits one note-creation turn, not an
 implementation or a Goal. The prompt tells the assistant to read the accepted
-plan and relevant code, then use one NoteWrite batch to create one note per plan
+plan and relevant code, then use one `note-write` batch to create one note per plan
 step, anchored to the right file and lines with concise instructions for a human.
 If a step has no clear code location, it uses the most relevant file it reads and
 explains that anchor in its reply. The notes stay unsent, without
@@ -286,7 +286,7 @@ Its reply summarizes the note numbers and steps and points to the notes list.
 Open `M-x niwa-notes-list` to take, send, edit or delete each one; taking invites
 [Buddy's watch](buddy.md#workspace-dial-and-taken-notes) while you implement it.
 This choice uses the same Location, Context, model, skill and retry machinery as
-Direct. It also exits sticky Plan, although NoteWrite creation is allowed there,
+Direct. It also exits sticky Plan, although `note-write` creation is allowed there,
 so the accepted handoff does not retain the planning proposal guidance.
 
 ### Implementation-scoped policy

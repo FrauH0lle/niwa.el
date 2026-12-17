@@ -9,9 +9,20 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'niwa-agents)
 (require 'niwa-notes)
 (require 'niwa-permission-rules)
 (require 'niwa-persistence)
+
+;; `niwa-tools'
+(autoload 'niwa-tools-resource-route "niwa-tools")
+
+(defun niwa-note-resource-create-only-p (session)
+  "Return non-nil if SESSION's caller may only create notes."
+  (or (niwa-plan-read-only-p session)
+      (when-let* ((invocation niwa--agent-invocation)
+                  (agent (niwa-agent-invocation-agent invocation)))
+        (not (niwa-agent--specs-contain-tool-p (niwa-agent--effective-specs agent) "ApplyPatch")))))
 
 (defvar niwa-note-resource--source-buffers nil
   "Operation-owned temporary source buffers, keyed by file name.")
@@ -93,7 +104,15 @@ Record disclosed paths and whether they supplied code in SOURCES, if given."
                         'code 'path) sources))
     (when (plist-get observation :line)
       (setq entry (plist-put (copy-sequence entry) :line (plist-get observation :line))))
-    (concat (niwa-note-resource--header entry workspace denied) "\n" (plist-get observation :code))))
+    (let ((text (concat (niwa-note-resource--header entry workspace denied) "\n" (plist-get observation :code))))
+      (if (or sources (not (plist-get observation :line)) (plist-get entry :closed-reason))
+          text
+        ;; Only ordinary Read can inspect notes, so the same route can read tools://.
+        (list :result text :read-hint
+              (lambda ()
+                (when (and (niwa-tools-resource-route "note-write")
+                           (not (niwa-note-resource-create-only-p session)))
+                  "Edit text or tags with tools://note-write using this address as note.")))))))
 
 ;;;###autoload
 (defun niwa-note-resource-execute (operation components session)

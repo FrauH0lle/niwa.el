@@ -1196,7 +1196,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
            (buf+fsm (niwa-tools-test--make-fsm-with-ctx invocation))
            (fsm (cdr buf+fsm))
            (info (gptel-fsm-info fsm))
-           (expected (append '("Read" "ApplyPatch" "bash") (when grant '("NoteWrite")))))
+           (expected (append '("Read" "ApplyPatch" "bash") (when grant '("note-write")))))
       (unwind-protect
           (progn
             (setf (niwa-session-plan-mode session) t

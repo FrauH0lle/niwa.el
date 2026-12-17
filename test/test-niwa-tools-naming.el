@@ -197,10 +197,10 @@
   (let ((niwa-tool--registry (make-hash-table :test #'equal))
         (niwa-tool--resolve-cache (make-hash-table :test #'equal))
         (gptel--known-tools nil)
-        (builtins '("Agent" "ApplyPatch" "Delegate" "Glob" "Grep" "Inbox" "InterruptAgent" "NoteWrite"
-                    "Outbox" "Read" "SendMessage" "SharedCreate" "SharedEdit" "SharedSaveImage" "WaitAgent"
-                    "ask" "bash" "emacs-describe" "emacs-find" "eval" "execution-io" "execution-stop"
-                    "goal-create" "goal-update" "imenu" "monitor" "notify" "schedule" "skill" "task-write"
+        (builtins '("Agent" "ApplyPatch" "Delegate" "Glob" "Grep" "Inbox" "InterruptAgent" "Outbox" "Read"
+                    "SendMessage" "SharedCreate" "SharedEdit" "SharedSaveImage" "WaitAgent" "ask" "bash"
+                    "emacs-describe" "emacs-find" "eval" "execution-io" "execution-stop" "goal-create"
+                    "goal-update" "imenu" "monitor" "note-write" "notify" "schedule" "skill" "task-write"
                     "tree-sitter" "web-fetch" "web-search" "xref-definitions" "xref-references")))
     (dolist (name (remove "Outbox" builtins))
       (niwa-tool-clear-registry)
@@ -227,17 +227,18 @@
   niwa-bash t bash (("bash") nil nil nil nil)
   niwa-implement nil Read
   (("ApplyPatch" "Glob" "Grep" "Read" "bash" "eval" "execution-io" "monitor" "notify" "schedule" "skill")
-   ("Agent" "InterruptAgent" "NoteWrite" "SendMessage" "SharedCreate" "SharedEdit" "SharedSaveImage"
-    "WaitAgent" "ask" "emacs-describe" "emacs-find" "execution-stop" "goal-create" "imenu" "task-write"
+   ("Agent" "InterruptAgent" "SendMessage" "SharedCreate" "SharedEdit" "SharedSaveImage" "WaitAgent" "ask"
+    "emacs-describe" "emacs-find" "execution-stop" "goal-create" "imenu" "note-write" "task-write"
     "tree-sitter" "web-fetch" "web-search" "xref-definitions" "xref-references")
    (tools) (agents executions goal inbox info quotas skills tasks) nil)
   niwa-implement t Read
-  (("Agent" "ApplyPatch" "Glob" "Grep" "InterruptAgent" "NoteWrite" "Read" "SendMessage" "WaitAgent" "ask"
-    "bash" "emacs-describe" "emacs-find" "execution-io" "execution-stop" "imenu" "monitor" "notify" "schedule"
-    "skill" "task-write" "tree-sitter" "web-fetch" "web-search" "xref-definitions" "xref-references")
+  (("Agent" "ApplyPatch" "Glob" "Grep" "InterruptAgent" "Read" "SendMessage" "WaitAgent" "ask" "bash"
+    "emacs-describe" "emacs-find" "execution-io" "execution-stop" "imenu" "monitor" "note-write" "notify"
+    "schedule" "skill" "task-write" "tree-sitter" "web-fetch" "web-search" "xref-definitions"
+    "xref-references")
    nil (agents executions goal inbox info quotas skills tasks tools) nil
-   ("Agent" "InterruptAgent" "NoteWrite" "SendMessage" "WaitAgent" "ask" "emacs-describe" "emacs-find"
-    "execution-stop" "imenu" "task-write" "tree-sitter" "web-fetch" "web-search" "xref-definitions"
+   ("Agent" "InterruptAgent" "SendMessage" "WaitAgent" "ask" "emacs-describe" "emacs-find" "execution-stop"
+    "imenu" "note-write" "task-write" "tree-sitter" "web-fetch" "web-search" "xref-definitions"
     "xref-references")))
 
 (niwa-deftest niwa-tools-naming-retained (:quiet t)

@@ -931,7 +931,7 @@ atomic mention bindings preserve locator identity without side effects.
 Standalone/sticky Plan mode keeps session-only `ApplyPatch` available across the
 root and retained-agent tree. Any ordinary, shared, memory, or bare endpoint,
 including mixed and ordinary-only proposals, is rejected before local
-materialization. Other file-edit tools and `eval` remain unavailable; NoteWrite
+materialization. Other file-edit tools and `eval` remain unavailable; `note-write`
 may create review notes but cannot mutate existing ones. Requests and
 agent invocations stamped Plan read-only, such as forked skills or mail-woken
 agent turns from a Plan session, follow the same rules after Plan ends. The

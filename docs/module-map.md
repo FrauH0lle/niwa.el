@@ -306,7 +306,7 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-fs-search.el   Glob/Grep execution and resource-output privacy
   niwa-tool-patch-registration.el ApplyPatch catalog and callback autoloads
   niwa-tool-patch.el       ApplyPatch parsing, matching, proposal baselines and rendering
-  niwa-tool-note.el        NoteWrite catalog and handler autoloads
+  niwa-tool-note.el        note-write catalog and handler autoloads
   niwa-tool-code.el        xref-references, xref-definitions, imenu, tree-sitter
   niwa-tool-exec-registration.el bash/eval/execution-control catalog and callback autoloads
   niwa-eval-bridge.el     live Emacs Lisp to ordinary Niwa tool dispatch

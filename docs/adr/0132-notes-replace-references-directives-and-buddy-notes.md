@@ -166,10 +166,10 @@ clobbering another conversation's later edits.
 ## Consequences
 
 - User and model note operations share identity, authorship, storage and closing.
-  Read follows `workspace://notes/UUID`; NoteWrite performs note mutations. In
-  Plan it may create review notes with optional prepared changes, not change or
-  close existing notes. Sending and marking done require the user's request in
-  the tool contract; this is not a new permission grant.
+  Read follows `workspace://notes/UUID`; `note-write` takes the same address
+  for existing notes. In Plan it may create review notes with optional prepared
+  changes, not change or close existing notes. Sending and closing require the
+  user's request in the tool contract; this is not a new permission grant.
 - Directive discussion, planning, batch planning, plan approval, retry, archive,
   execution binding and composer scope are gone. Follow-ups, alternatives and
   checks are requests in the note conversation, not new note features.
@@ -182,6 +182,10 @@ clobbering another conversation's later edits.
   is retained.
 
 ## Decision history
+
+**Reuse the note address.** `NoteWrite` required extracting a UUID as `id` and offered both `done` and
+`close` for the same effect. Reusing the returned address avoids confusion with
+display numbers. A single `close` action keeps the stored reason `done`.
 
 **Inspection follows workspace ownership.** [ADR 0104](0104-keep-resource-addresses-closed-and-capability-neutral.md)
 moves note links under the workspace without changing stored identity,

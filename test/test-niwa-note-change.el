@@ -638,7 +638,7 @@
     (should-error (niwa-note-apply-change note) :type 'user-error)
     (should (eq 'stale (niwa-notes-attention-state note)))
     (should (equal "external before\nold\nafter\n" (niwa-test--read-file file))))
-  :doc "NoteWrite prepared suggestions also refuse external edits inside their note"
+  :doc "note-write prepared suggestions also refuse external edits inside their note"
   (niwa-note-change-test--with-note
     (with-current-buffer data-buf
       (niwa-tool-note-write
@@ -1707,7 +1707,7 @@ runpy.run_path(%s, run_name='__main__')
     (should (equal "before\nnew\nafter\n" (niwa-test--read-file file)))))
 
 (niwa-deftest niwa-note-revert-change/note-write
-  (:quiet t :doc "an applied NoteWrite suggestion remains reversible after closing and reloading")
+  (:quiet t :doc "an applied note-write suggestion remains reversible after closing and reloading")
   (niwa-note-change-test--with-note
     (setf (niwa-session-preset-name session) 'niwa-implement)
     (with-current-buffer data-buf

@@ -77,7 +77,7 @@ Rewind uses only this conversation's applied pairs. Rewinding before its first
 turn leaves its notes unsent, preserving their current text, anchors and session
 links. Sending again starts a new first turn in that same session. Waiting
 proposals and applied-change references from discarded turns are cleared,
-including main-chat NoteWrite suggestions without a note conversation link.
+including main-chat `note-write` suggestions without a note conversation link.
 These changes settle through the
 workspace store's durable Rewind intent, including for unvisited and recently
 closed notes; restoring a closed note then restores its unsent state.
@@ -2803,6 +2803,11 @@ native tool paths by category and name. Short selectors use the original
 native binding or, if absent, a unique old built-in match. Renamed grants
 become exact paths, not groups. Foreign bindings, empty restrictions, prose
 and historical calls keep their original values.
+
+For notes, `("niwa" "NoteWrite")` becomes `("niwa" "note-write")`.
+Update exact tool selectors, hook matchers and skill bridge lists separately.
+Existing-note calls now take `note` addresses and use `close` to mark complete;
+saved receipts and close reasons do not change.
 
 The `v0.10.0` step uses a unique settled fork point as the exchange ID only
 when the published index and verified transcript agree on the prompt and

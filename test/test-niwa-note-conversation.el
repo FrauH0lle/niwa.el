@@ -1839,12 +1839,12 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
       (should (niwa-turn-busy-p data))
       (with-current-buffer data
         (niwa-pipeline-run-tool-outcome
-         (niwa-tool-ensure "NoteWrite") (lambda (value) (setq outcome value))
+         (niwa-tool-ensure "note-write") (lambda (value) (setq outcome value))
          (list :operations
                (vector (list :action "create" :file_path file :start_line 2
                              :text "A suggested fix" :prepared_change
                              "*** Begin Patch\n*** Update File: source.el\n@@\n-selected code\n+suggested code\n*** End Patch"))))
-        (niwa-test--await 5 "NoteWrite suggestion did not settle" outcome))
+        (niwa-test--await 5 "note-write suggestion did not settle" outcome))
       (ert-info ((format "%S" outcome))
         (should (eq 'success (plist-get outcome :status))))
       (should (string-match "workspace://notes/\\([a-z0-9-]+\\)" (plist-get outcome :result)))
@@ -1901,12 +1901,12 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
             (niwa-view-send)))
         (with-current-buffer main
           (niwa-pipeline-run-tool-outcome
-           (niwa-tool-ensure "NoteWrite") (lambda (value) (setq outcome value))
+           (niwa-tool-ensure "note-write") (lambda (value) (setq outcome value))
            (list :operations
                  (vector (list :action "create" :file_path file :start_line 2
                                :text "Main chat suggestion" :prepared_change
                                "*** Begin Patch\n*** Update File: source.el\n@@\n-selected code\n+suggested code\n*** End Patch"))))
-          (niwa-test--await 5 "NoteWrite did not settle" outcome))
+          (niwa-test--await 5 "note-write did not settle" outcome))
         (should (eq 'success (plist-get outcome :status)))
         (should (string-match "workspace://notes/\\([a-z0-9-]+\\)" (plist-get outcome :result)))
         (let* ((uuid (match-string 1 (plist-get outcome :result)))
@@ -1934,6 +1934,8 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
   (niwa-note-conversation-test--with-source
     (let* ((first (niwa-note-create "First requested note"))
            (second (niwa-note-create "Second requested note"))
+           (one (concat "workspace://notes/" (overlay-get first 'niwa-uuid)))
+           (two (concat "workspace://notes/" (overlay-get second 'niwa-uuid)))
            (main (niwa--chat-buffer "main" t workspace))
            (view (buffer-local-value 'niwa--view-buffer main))
            (syncs 0)
@@ -1948,11 +1950,12 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
         (unwind-protect
             (with-current-buffer main
               (niwa-pipeline-run-tool-outcome
-               (niwa-tool-ensure "NoteWrite") (lambda (value) (setq outcome value))
+               (niwa-tool-ensure "note-write") (lambda (value) (setq outcome value))
                (list :operations
-                     (vector (list :action "send" :id (overlay-get first 'niwa-uuid))
-                             (list :action "send" :id (overlay-get second 'niwa-uuid)))))
-              (niwa-test--await 5 "NoteWrite send did not settle" outcome)
+                     (vector (list :action "send" :note one)
+                             (list :action "edit" :note one :text "Updated first requested note")
+                             (list :action "send" :note two))))
+              (niwa-test--await 5 "note-write send did not settle" outcome)
               (ert-info ((format "%S" outcome))
                 (should (eq 'success (plist-get outcome :status)))))
           (advice-remove 'niwa-instruction-store-sync counter))
@@ -1963,11 +1966,25 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
         (with-current-buffer view (should (equal text (buffer-string)))))
       (should (= 1 syncs))
       (should (= 1 (length sent)))
+      (let ((report (plist-get outcome :result)))
+        (ert-info (report)
+          (should (equal (split-string report "\n")
+                         (list (concat "edit-text Note #1 " one)
+                               (concat "dispatched Note #1 " one) (concat "dispatched Note #2 " two)
+                               (concat "marked Note #1 " one) (concat "marked Note #2 " two))))))
       (let ((payload (gptel--json-encode (plist-get (gptel-fsm-info (car sent)) :data))))
-        (should (string-search "First requested note" payload))
+        (should (string-search "Updated first requested note" payload))
         (should (string-search "Second requested note" payload))
         (should-not (string-search "main draft" payload)))
-      (niwa-note-conversation-test--answer (car sent) "Batch answer."))))
+      (niwa-note-conversation-test--answer (car sent) "Batch answer.")
+      (kill-buffer source)
+      (niwa--clear-instruction-state workspace)
+      (niwa-instruction-store-observe workspace)
+      (dolist (note (list first second))
+        (let ((restored (niwa-note-resolve (overlay-get note 'niwa-uuid) workspace)))
+          (should (eq 'sent (overlay-get restored 'niwa-note-state)))
+          (when (eq note first)
+            (should (equal "Updated first requested note" (overlay-get restored 'niwa-note-text)))))))))
 
 (niwa-deftest niwa-tool-note-write/review (:quiet t)
   ,test
@@ -1977,12 +1994,12 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
     (let ((main (niwa--chat-buffer "main" t workspace)) outcome)
       (with-current-buffer main
         (niwa-pipeline-run-tool-outcome
-         (niwa-tool-ensure "NoteWrite") (lambda (value) (setq outcome value))
+         (niwa-tool-ensure "note-write") (lambda (value) (setq outcome value))
          (list :operations
                (vector (list :action "create" :file_path file :start_line 2 :text "Suggestion"
                              :prepared_change
                              "*** Begin Patch\n*** Update File: source.el\n@@\n-selected code\n+suggested code\n*** End Patch")))))
-      (niwa-test--await 5 "NoteWrite did not settle" outcome)
+      (niwa-test--await 5 "note-write did not settle" outcome)
       (should (eq 'success (plist-get outcome :status)))
       (let ((note (car (niwa--all-instructions))))
         (niwa-note-apply-change note t)
@@ -1997,10 +2014,10 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
           (main (niwa--chat-buffer "main" t workspace)) outcome)
       (with-current-buffer main
         (niwa-pipeline-run-tool-outcome
-         (niwa-tool-ensure "NoteWrite") (lambda (value) (setq outcome value))
+         (niwa-tool-ensure "note-write") (lambda (value) (setq outcome value))
          (list :operations (vector (list :action "create" :file_path file :start_line 2
                                          :match "selected" :text "Matched child brief")))))
-      (niwa-test--await 5 "NoteWrite did not settle" outcome)
+      (niwa-test--await 5 "note-write did not settle" outcome)
       (should (eq 'success (plist-get outcome :status)))
       (let* ((child (car (niwa--child-instructions parent)))
              (child-id (overlay-get child 'niwa-uuid))
@@ -2087,7 +2104,7 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
         ;; A suggestion made from inside the conversation has no session link.
         (with-current-buffer data
           (niwa-pipeline-run-tool-outcome
-           (niwa-tool-ensure "NoteWrite") (lambda (value) (setq outcome value))
+           (niwa-tool-ensure "note-write") (lambda (value) (setq outcome value))
            (list :operations
                  (vector (list :action "create" :file_path file :start_line 2
                                :text "A suggested fix" :prepared_change

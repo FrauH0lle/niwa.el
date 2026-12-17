@@ -88,7 +88,7 @@
                    (info (gptel-fsm-info fsm))
                    (payload (gptel--json-encode (plist-get info :data))))
               (dolist (text '("Read the accepted plan" "one note per plan step"
-                              "one NoteWrite batch" "Do not edit code"
+                              "one note-write batch" "Do not edit code"
                               "Do not prepare changes" "omit prepared_change"
                               "Do not send, take or close notes"
                               "most relevant file you read" "notes list"))
@@ -109,7 +109,7 @@
                                      :args
                                      (list :expression
                                            (format
-                                            "(niwa-call-tool \"NoteWrite\" :operations %S)"
+                                            "(niwa-call-tool \"note-write\" :operations %S)"
                                             (vector
                                              (list :action "create" :file_path file :start_line 2
                                                    :text "Step 1: Add input validation.")

@@ -55,21 +55,27 @@ Explicit custom tool rosters still control which tools their root advertises.
 
 ## Workspace note writes
 
-`NoteWrite` creates, edits, tags, closes, deletes and sends notes through an
+`note-write` creates, edits, tags, closes, deletes and sends notes through an
 ordered `operations` array. It belongs to the discoverable `notes` group;
 Read, Glob and Grep expose notes at `workspace://notes/`. Create takes a source
 path and inclusive 1-based line range. Use `match` to anchor exact,
 case-sensitive text within those lines instead of the whole range. It can span
 lines. If the text appears more than once, specify its 1-based `occurrence`.
 For a single match, omit `occurrence` or use `1`. Missing, ambiguous, or
-out-of-range matches are rejected. Other operations identify a note by UUID.
-Tags replace the complete list. Closing or deleting retains the note in recently
-closed rather than changing its source code.
+out-of-range matches are rejected. For `edit`, `close`, `delete` and `send`,
+pass the open note's `workspace://notes/UUID` address from a receipt or
+inspection as `note`, not its display number. Tags replace the complete list;
+`[]` clears it. `close` marks the note complete (reason `done`); `delete`
+records `deleted`. Both retain the note in recently closed.
+
+A complete read of an editable open note can point to `tools://note-write`
+for text or tag edits. The hint requires an available source and a callable
+tool. The operation checks access and the note's current state again.
 
 Ordinary note bookkeeping is automatic, subject to explicit deny rules and
 one-shot mutation policy. Plan and other read-only conversations may create
-findings, but cannot change existing notes or send them. Closing, sending and marking
-done require the user's request; this is a model contract, not a permission
+findings, but cannot change existing notes or send them. Closing and sending
+require the user's request; this is a model contract, not a permission
 card. A model send starts or reopens the isolated note conversation without
 changing the user's windows, focus or composer draft.
 

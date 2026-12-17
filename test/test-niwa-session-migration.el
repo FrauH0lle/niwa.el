@@ -806,10 +806,10 @@ Return (EXIT-STATUS . OUTPUT)."
 
 (defun niwa-migration-test--write-roles (source head old session roles)
   "Publish frozen ROLES in SESSION under OLD's format at SOURCE's HEAD.
-Each role supplies a name, tool specs and native provider paths."
+Each role supplies a name, tool specs, native provider paths and optional settled evidence."
   (niwa-tools-register)
   (setf (niwa-session-agent-registry session)
-        (cl-loop for (name specs paths) in roles
+        (cl-loop for (name specs paths evidence) in roles
                  for path = (concat "/root/" name)
                  for config = (test-niwa-session-persistence--agent-configuration)
                  for agent = (niwa-agent-configuration-agent config)
@@ -823,7 +823,8 @@ Each role supplies a name, tool specs and native provider paths."
                  collect (cons path (niwa-agent-record--create
                                      :id name :path path :parent-path "/root" :role name
                                      :configuration config :activity 'idle
-                                     :settled-outcome 'completed :settled-result "(:tool \"ListExecutions\")"
+                                     :settled-outcome 'completed
+                                     :settled-result (or evidence "(:tool \"ListExecutions\")")
                                      :conversation-location (concat "agents/" name ".chat.org")))))
   (let* ((file (file-name-concat source head))
          (manifest (niwa-migrate-session--read file))
@@ -1019,6 +1020,24 @@ Each role supplies a name, tool specs and native provider paths."
                            '((:discoverable (:tool ("niwa" "goal-update")))))))
           (should (equal (alist-get 'gptel-tools (plist-get config :request-locals))
                          (when create '(("niwa" "goal-create"))))))))))
+
+(niwa-deftest niwa-migrate-session-notes (:quiet t)
+  (niwa-migration-test--with-source "v0.10.0"
+    (let ((expected (niwa-migration-test--write-roles
+                     source head old session
+                     '(("review" (notes (:discoverable (:tool ("niwa" "NoteWrite"))))
+                        (("niwa" "NoteWrite"))
+                        "(:tool \"NoteWrite\" :operations [(:action \"done\" :id \"old\")]) done Note #1")
+                       ("foreign" (NoteWrite) (("extra" "NoteWrite")))))))
+      (should (niwa-migrate-session-copy source destination))
+      (let* ((saved (niwa-session-persistence-load-sidecar
+                     (plist-get (niwa-session-publication-read destination head) :sidecar)))
+             (config (plist-get (cl-find "review" expected :key (lambda (entry) (plist-get entry :role))
+                                        :test #'equal) :configuration)))
+        (setf (plist-get (plist-get config :agent) :tools)
+              '(notes (:discoverable (:tool ("niwa" "note-write"))))
+              (alist-get 'gptel-tools (plist-get config :request-locals)) '(("niwa" "note-write")))
+        (should (equal expected (plist-get saved :agent-registry)))))))
 
 (niwa-deftest niwa-migrate-session-inspections (:quiet t)
   ,test
