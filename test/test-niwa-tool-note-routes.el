@@ -10,7 +10,8 @@
                            "niwa-roster-test-support"))
 (require 'niwa-persistence)
 
-(niwa-deftest niwa-tool-note-write/routes (:quiet t)
+(niwa-deftest niwa-tool-note-write/routes
+  (:quiet t :doc "Exercise note creation and inspection through the offered routes")
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-lean)
     (should-not (niwa-tool-ensure "NoteWrite"))
@@ -92,7 +93,8 @@
   native
   eval)
 
-(niwa-deftest niwa-tool-note-write/retained (:quiet t)
+(niwa-deftest niwa-tool-note-write/retained
+  (:quiet t :doc "Keep a retained reviewer’s note access create-only")
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-implement)
     (let ((file (file-name-concat root "review.txt"))

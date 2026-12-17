@@ -812,7 +812,8 @@ display URL and snippet all link to DuckDuckGo's redirect for URL."
                 "1. A\n   https://a/\n   x\n\n2. B\n   https://b/")))
   (should (= 0 (niwa-tool-web--result-count "No results."))))
 
-(niwa-deftest niwa-tools-naming-web (:quiet t)
+(niwa-deftest niwa-tools-naming-web
+  (:quiet t :doc "Route web operations by exact name without capturing foreign namesakes")
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-lean)
     (let ((route ',route) target)

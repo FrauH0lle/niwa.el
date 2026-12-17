@@ -9,7 +9,8 @@
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-roster-test-support"))
 
-(niwa-deftest niwa-tool-task-turn (:quiet t)
+(niwa-deftest niwa-tool-task-turn
+  (:quiet t :doc "Create, inspect and update a task through native and eval routes")
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-implement)
     (when ,plan (niwa-plan-mode-enter session))
@@ -35,7 +36,8 @@
   nil eval ("eval" :expression "(niwa-call-tool \"task-write\" :tasks [(:subject \"Release\")])")
   t native ("task-write" :tasks [(:subject "Release")]))
 
-(niwa-deftest niwa-tool-task-retained (:quiet t)
+(niwa-deftest niwa-tool-task-retained
+  (:quiet t :doc "Keep shared task access within the retained agent’s grants")
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-implement)
     (let ((niwa-agent-conversation-save-debounce 0)
@@ -97,7 +99,8 @@
         (should (string-search "#1 [pending] Work" main))
         (should-not (niwa-session-task-status-notes session))))))
 
-(niwa-deftest niwa-tool-task-batch (:quiet t)
+(niwa-deftest niwa-tool-task-batch
+  (:quiet t :doc "Reject invalid task batches without applying earlier operations")
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-implement)
     (niwa-preset-add-session-tool '(:tool ("niwa" "task-write")))
@@ -126,7 +129,8 @@
       (should-not (string-search "#2 [pending] B blockedBy" final))
       (should (equal "Starting" (plist-get (cdar (niwa-session-task-status-notes session)) :note))))))
 
-(niwa-deftest niwa-tool-task-observations (:quiet t)
+(niwa-deftest niwa-tool-task-observations
+  (:quiet t :doc "Match task observations across engines and distinguish peer sessions")
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-implement)
     (let* ((peer (niwa--chat-buffer "Peer" t (niwa-session-workspace session)))

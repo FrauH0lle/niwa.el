@@ -10,7 +10,7 @@ Niwa exposes one closed resolver for `skill://`,
 serializes a canonical locator; it grants no authority. Preparation validates
 an opaque attempt and logical authority facts before permission. Authorized
 execution consumes that attempt without reparsing or exposing private backing
-paths. Existing Read, Glob, Grep and apply-patch retain operation-specific
+paths. `read`, `glob`, `grep` and `apply-patch` retain operation-specific
 capabilities. The [resource manual](../address-to-resource.md) owns address
 syntax, supported operations, selectors, completion and failure behavior.
 
@@ -25,7 +25,7 @@ workspace roots remain isolated. Explicit memory-root descendants are writable
 through the native patch transaction, while `memory://journal/` exposes only
 validated, temporary, read-only evidence. Saved conversation search uses
 `workspace://history/`. `sessions://SID/history/` lists conversations and searches
-the root across continuations. Read and Grep on `root[/PATH]` share one
+the root across continuations. `read` and `grep` on `root[/PATH]` share one
 filtered projection. The owning session can inspect unsaved text; other
 sessions can only retrieve authorized committed root evidence. A roster entry
 or copied transcript does not grant the source's private delegation mail or
@@ -40,7 +40,7 @@ document `history` is also available over an artifact link. Search results
 name the caller's alias without changing authored text or treating an origin's
 actor label as a local session reference. A board's `view.png` and library
 previews are read-only renderings, not authored files. `library/` is scoped
-to the board so `library` remains a valid artifact ID. Catalog Grep searches
+to the board so `library` remains a valid artifact ID. Catalog `grep` searches
 HTML metadata and expanded structured overviews; authored HTML search requires
 an explicit `files` address.
 
@@ -57,20 +57,20 @@ can already exist in another message. Check the actual dispatch and verify
 the retained bytes again before recovery. This preserves existing cleanup
 without archiving ordinary file mentions or creating a second media store.
 
-`workspace://notes/` projects the session workspace's marked code through Read,
-Glob and Grep. UUID addresses retain identity while discovery and each document
+`workspace://notes/` projects the session workspace's marked code through `read`,
+`glob` and `grep`. UUID addresses retain identity while discovery and each document
 show the display number used by `@note:N`. The family is read-only, includes
 retained closed notes, and exposes no conversation history. Code is current
-source content subject to ordinary Read authority, not an unchecked copy of the
+source content subject to ordinary `read` authority, not an unchecked copy of the
 stored anchor. Unopened sources use operation-owned buffers, shared per file
 within the operation, without visiting source or initializing conversations.
 Discovery advertises capability without loading note contents or observing the
-store. Note actions, not apply-patch, own mutation.
+store. Note actions, not `apply-patch`, own mutation.
 
 Workspace connection and Inbox resources share the stored lookup audience.
 Search rechecks the caller and visible projection before delayed delivery.
 Capabilities describe the connector, not the caller's authority. Only an
-explicit Read of a connector-declared view requests fresh content. A fetch
+explicit `read` of a connector-declared view requests fresh content. A fetch
 flag alone does not define a view. Niwa rechecks visibility and view
 applicability before delivery.
 Routing and reply decisions remain separate explicit operations. `inbox`
@@ -84,19 +84,19 @@ supported effect. `workspace://outbox/` only shows
 permitted records. Reading an uncertain outcome never retries delivery.
 
 MCP discovery uses local hub metadata at two levels: configured servers,
-then one connected server's advertised resources. Glob matches names and
-Grep searches those catalog rows. Only an exact Read or an `@mcp` attachment
+then one connected server's advertised resources. `glob` matches names and
+`grep` searches those catalog rows. Only an exact `read` or an `@mcp` attachment
 requests a body, on the selected server's current connection.
 
-Standalone and sticky Plan permit apply-patch only when every source and
+Standalone and sticky Plan permit `apply-patch` only when every source and
 destination is a non-bare session-owned working file or draft plan. This permits durable plans and private notes while preserving
 the tree-wide workspace mutation boundary. Shared and memory writes cannot
 borrow that exception. Note conversations use this same session Plan boundary.
 
 Skill locators use exact full source digests, not origin or name aliases.
-`niwa://` is always advertised for Read discovery.
-`niwa://docs/` exposes installed Markdown through Read, Glob and Grep without
-a session. Glob and Grep intersect the caller's file selection with installed
+`niwa://` is always advertised for `read` discovery.
+`niwa://docs/` exposes installed Markdown through `read`, `glob` and `grep` without
+a session. `glob` and `grep` intersect the caller's file selection with installed
 Markdown on the client, even for remote workspaces. This family exposes neither
 source code nor a mutation interface. Its owner directory is resolved from an
 existing source sibling of the loaded bytecode, or from the library itself when
@@ -117,7 +117,7 @@ even a temporary application can run user code. New chat defaults belong
 with presets; action-specific choices belong with callable contracts so a
 registration cannot stand in for caller authority or a destination menu.
 
-`niwa://quotas/` is a separate, caller-restricted catalog. Only Read of the
+`niwa://quotas/` is a separate, caller-restricted catalog. Only `read` of the
 collection or an exact backend starts fresh provider requests. A directory
 listing of `niwa://`, completion and link rendering use no provider transport.
 
@@ -135,7 +135,7 @@ execution bytes outrank conflicting fixed raw/gzip evidence, and failed hash
 verification cannot fall back to it. Compressed locally retained execution
 evidence absent from the captured publication remains consumable after TRAMP
 takeover; ordinary portable artifacts gain no fixed-cache fallback.
-Bare `skill://` supports Read, name Glob and catalog Grep. Only a selected
+Bare `skill://` supports `read`, name `glob` and catalog `grep`. Only a selected
 package exposes files.
 Model-facing prepared skills disclose each contribution's exact source
 address without changing raw preparation, hook inputs, or collapsed render
@@ -152,10 +152,10 @@ during the failed traversal, without a second scan; virtual text counts only on
 the error path. Neither recovery silently clamps offsets or changes settlement,
 publication, containment, permission, or mailbox semantics.
 
-Read character pages make long lines reachable without increasing output caps.
+`read` character pages make long lines reachable without increasing output caps.
 Every truncated line supplies an exact continuation using its visible address,
-line number and decoded-character offset. Grep keeps bounded previews and leads
-to Read for the tail. Physical and virtual text share the formatter; private
+line number and decoded-character offset. `grep` keeps bounded previews and leads
+to `read` for the tail. Physical and virtual text share the formatter; private
 backing paths are neither necessary nor exposed for recovery.
 
 ## Rationale and alternatives

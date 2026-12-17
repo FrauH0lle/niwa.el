@@ -42,7 +42,8 @@
     (should (string-search address (plist-get row :body)))
     (should (string-search "Published" (plist-get row :body)))))
 
-(niwa-deftest niwa-tool-editing-turn (:quiet t)
+(niwa-deftest niwa-tool-editing-turn
+  (:quiet t :doc "Create, inspect and edit an artifact through the offered routes")
   (niwa-roster-test--with-engines
     (let ((niwa-shared-editing--runtimes (make-hash-table :test #'equal))
           (niwa-artifact-lease--held (make-hash-table :test #'equal)))
@@ -457,7 +458,8 @@
             (should-not (plist-get denied :media))
             (should (string-search "Artifact not found" (text denied)))))))))
 
-(niwa-deftest niwa-tool-editing-target (:quiet t)
+(niwa-deftest niwa-tool-editing-target
+  (:quiet t :doc "Reject artifact subresources as editing targets")
   (niwa-tool-editing-test--with-session
     (niwa-artifact-store-create-meta workspace "site" "index.html")
     (let* ((created (parse (run "artifact-create" '(:kind "document" :title "Original"))))
@@ -473,7 +475,8 @@
         (run "artifact-edit" (append target '(:action "rename" :title "Wrong")) 'error))
       (should (equal before (text (run "read" (list :file_path address))))))))
 
-(niwa-deftest niwa-tool-editing-conflict (:quiet t)
+(niwa-deftest niwa-tool-editing-conflict
+  (:quiet t :doc "Reject conflicting edits without replacing the current artifact")
   (niwa-tool-editing-test--with-session
     (let* ((created (parse (run "artifact-create" '(:kind "document" :title "Draft"))))
            (address (plist-get created :address))

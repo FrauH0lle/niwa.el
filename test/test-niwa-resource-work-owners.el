@@ -284,7 +284,8 @@
         (with-current-buffer (niwa--chat-buffer "Local" t workspace)
           (niwa-work-test--call nil "read" :file_path link))))))
 
-(niwa-deftest niwa-resource-work-plan-patch (:quiet t)
+(niwa-deftest niwa-resource-work-plan-patch
+  (:quiet t :doc "Limit Plan patches to the current session’s work and plans")
   (niwa-coordination-test--with-workspace
     (let ((peer (niwa--chat-buffer "Peer" t workspace)))
       (with-current-buffer (niwa--chat-buffer "Owner" t workspace)

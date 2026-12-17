@@ -10,7 +10,8 @@
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-roster-test-support"))
 
-(niwa-deftest niwa-tool-goal-roster (:quiet t)
+(niwa-deftest niwa-tool-goal-roster
+  (:quiet t :doc "Create a Goal through eval and inspect its state through read")
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-implement)
     (cl-letf (((symbol-function 'niwa-goal-schedule-continuation) #'ignore))
@@ -30,7 +31,8 @@
         (should (string-search "tools://goal-update" active))
         (should (string-search "niwa-call-tool \"goal-update\"" contract))))))
 
-(niwa-deftest niwa-tool-goal-native-roster (:quiet t)
+(niwa-deftest niwa-tool-goal-native-roster
+  (:quiet t :doc "Expose native Goal creation only while eligible")
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-lean)
     (dolist (spec '((:inspect goal) (:tool ("niwa" "goal-create")) (:tool ("niwa" "goal-update"))))
@@ -51,7 +53,8 @@
         (should (string-search "Native: call goal-update directly" contract))
         (should (string-search "tools://goal-update" active))))))
 
-(niwa-deftest niwa-tool-goal-restricted-roster (:quiet t)
+(niwa-deftest niwa-tool-goal-restricted-roster
+  (:quiet t :doc "Respect tool restrictions when offering Goal operations")
   (niwa-roster-test--with-engines
     (niwa-define-preset goal-observer
       :description "Goal inspection fixture"
@@ -74,7 +77,8 @@
   (extra)
   (:tool ("niwa" "read")) (:tool "goal-update"))
 
-(niwa-deftest niwa-tool-goal-decision (:quiet t)
+(niwa-deftest niwa-tool-goal-decision
+  (:quiet t :doc "Persist the blocked Goal decision and reject stale updates")
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-implement)
     (when ,native (niwa-preset-add-session-tool '(:tool ("niwa" "goal-update"))))
