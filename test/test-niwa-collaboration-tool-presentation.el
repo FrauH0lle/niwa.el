@@ -68,7 +68,17 @@
            (display (plist-get (niwa-collaboration--tool-record parsed "fixture")
                                :presentation)))
       (should (equal "DisplayProbe: v" (plist-get display :header)))
-      (should (equal "answer" (plist-get display :body)))))
+      (should (equal "answer" (plist-get display :body)))
+      (let ((saved (copy-tree parsed)))
+        (setf (plist-get saved :name) "Eval")
+        (should (equal "DisplayProbe"
+                       (plist-get (niwa-collaboration-tool-presentation saved) :name)))
+        (dolist (expression '("(niwa-call-tool \"DisplayProbe\" :value (concat \"v\"))"
+                              "(niwa-call-tool \"DisplayProbe\" :value \"other\")"
+                              "(niwa-call-tool \"Other\" :value \"v\")" nil))
+          (setf (plist-get saved :args) (list :expression expression))
+          (should (equal "Eval"
+                         (plist-get (niwa-collaboration-tool-presentation saved) :name)))))))
 
   :doc "dependency bodies and composed children survive the JSON allowlist"
   (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))

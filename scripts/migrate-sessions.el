@@ -657,7 +657,8 @@ only transcript families, including retained publications and agent calls."
                   (parsed (niwa-view--tool-call-parse (current-buffer) beg (1+ end)))
                   (name (plist-get parsed :name))
                   (facts (plist-get parsed :render-data))
-                  (direct (niwa-tool-render-data-direct-call name facts))
+                  ;; Old guests could act on the card even without a saved literal.
+                  (direct (niwa-tool-render-data-recorded-child name facts))
                   (data (if direct (plist-get direct :render-data) facts)))
              (when (and (equal (if direct (plist-get direct :tool) name) "ApplyPatch")
                         (eq (plist-get data :kind) 'patch)

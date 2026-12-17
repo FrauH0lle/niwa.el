@@ -2011,6 +2011,7 @@
                       (with-current-buffer data (point-max)))
                niwa-view-tool-child
                (:id "outer" :tool "eval"
+                :args (:expression "(niwa-call-tool \"bash\")")
                 :render-data (:kind eval :direct-tool "bash"
                               :calls ((:id "outer/1" :tool "bash"
                                        :status success))))))

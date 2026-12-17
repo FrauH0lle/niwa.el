@@ -4009,7 +4009,8 @@
                         (and (string-search "×2" (niwa-view-render-test--view-text)) t)))
             (should-not (string-search "HiddenBoundary" (niwa-view-render-test--view-text)))))))))
 
-(niwa-deftest niwa-view-historical-editor-locations ()
+(niwa-deftest niwa-view-historical-editor-locations
+  (:doc "Keep historical editor result locations navigable")
   (with-temp-buffer
     (dolist (name '("Imenu" "XrefDefinitions" "XrefReferences"))
       (should-not (niwa-tool-ensure name))
@@ -4734,16 +4735,24 @@
       :renderer (lambda (name args result data)
                   (list :header (concat name ": " (plist-get args :value))
                         :body result :status (plist-get data :status)))))
-    (let* ((tool (niwa-tool--create :name "eval" :renderer #'ignore))
+    (niwa-tool-register
+     (niwa-tool--create :name "eval" :category "niwa"
+                        :renderer #'niwa-tool-exec--render-eval))
+    (let* ((tool (niwa-tool-for-call "eval"))
            (data '(:kind eval :direct-tool "DisplayProbe"
                    :calls ((:id "e/1" :tool "DisplayProbe" :args (:value "input")
                             :status success :result "answer"))))
            (rendered (niwa-view--invoke-renderer
-                      tool data '(:expression "(niwa-call-tool \"DisplayProbe\")")
+                      tool data '(:expression "(niwa-call-tool \"DisplayProbe\" :value \"input\")")
                       "Result:\nanswer")))
       (should (equal "DisplayProbe: input" (plist-get rendered :header)))
       (should (equal "answer" (plist-get rendered :body)))
-      (should-not (plist-get rendered :child-calls))))
+      (should-not (plist-get rendered :child-calls))
+      (should (string-prefix-p
+               "Eval:"
+               (plist-get (niwa-view--invoke-renderer
+                           nil data '(:expression "(niwa-call-tool \"DisplayProbe\" :value (concat \"input\"))")
+                           "Result:\nanswer" "Eval") :header)))))
   :doc "returns the renderer's plist on success"
   (let* ((tool (niwa-tool--create
                 :name "R1"

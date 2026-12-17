@@ -63,8 +63,8 @@ Pending calls are cancellable."
   (let ((print-circle t))
     (if (stringp value) value (prin1-to-string value))))
 
-(defun niwa-eval-bridge--direct-tool (expression)
-  "Return NAME when EXPRESSION is exactly one (niwa-call-tool \"NAME\" ...) form."
+(defun niwa-eval-bridge-literal-call (expression)
+  "Return (NAME . ARGS) for one literal `niwa-call-tool' EXPRESSION, or nil."
   (condition-case nil
       (let* ((read-eval nil)
              (parsed (read-from-string expression))
@@ -72,11 +72,17 @@ Pending calls are cancellable."
         (and (eq (car-safe form) 'niwa-call-tool)
              (stringp (cadr form))
              (proper-list-p form)
-             (cl-every #'macroexp-const-p (cddr form))
+             (cl-loop for (key value) on (cddr form) by #'cddr
+                      always (and (keywordp key) (macroexp-const-p value)
+                                  (or (atom value) (length= value 2))))
              ;; Reading a second form also signals EOF for incomplete input.
              (string-match-p (rx string-start (* (or space (seq ";" (* nonl)))) string-end)
                              (substring expression (cdr parsed)))
-             (cadr form)))
+             (cl-evenp (length (cddr form)))
+             (cons (cadr form)
+                   (mapcar (lambda (arg)
+                             (if (consp arg) (cadr arg) arg))
+                           (cddr form)))))
     (error nil)))
 
 (defun niwa-eval-bridge-run (callback evaluate preserve-ui &optional expression)
@@ -97,7 +103,7 @@ registration."
          (roster (niwa-tools--eval-roster owner :engine engine))
          (mutex (make-mutex "Niwa eval"))
          (ready (make-condition-variable mutex))
-         (direct (and expression (niwa-eval-bridge--direct-tool expression)))
+         (direct (and expression (car (niwa-eval-bridge-literal-call expression))))
          (order 0) calls side-channel pending-cancel cancelled settled worker layout)
     ;; Loads the transport before the worker binds its relay variable.
     (niwa-transport-prepare-main-thread-wake)

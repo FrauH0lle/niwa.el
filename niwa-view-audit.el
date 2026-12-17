@@ -685,25 +685,26 @@ changes."
                    (or (eq type 'tool-summary)
                        (and (eq type 'tool-child)
                             (equal (plist-get child :id) parent-id)))
-                   (let* ((render-data
-                           (if (eq type 'tool-child)
-                               (plist-get child :render-data)
-                             (with-current-buffer
-                                 (niwa-view-segments-display-buffer)
+                   (let* ((parent
+                           (if (eq type 'tool-child) child
+                             (with-current-buffer (niwa-view-segments-display-buffer)
                                (save-restriction
                                  (widen)
-                                 ;; A nested parent's metadata does not make
-                                 ;; this outer summary its direct-call row.
-                                 (when (niwa-tool-render-data-segment-bounds
-                                        parent-id)
-                                   (niwa-tool-render-data-for-tool
-                                    (current-buffer) parent-id))))))
+                                 (when-let* ((bounds (niwa-tool-render-data-segment-bounds
+                                                      parent-id)))
+                                   (niwa-view--tool-call-parse
+                                    (current-buffer) (car bounds) (cdr bounds)))))))
                           (direct (niwa-tool-render-data-direct-call
                                    (if (eq type 'tool-child)
-                                       (plist-get child :tool)
-                                     (if (eq (plist-get render-data :kind) 'eval)
-                                         "eval" "Eval" "ToolCall"))
-                                   render-data)))
+                                       (plist-get parent :tool)
+                                     (plist-get parent :name))
+                                   ;; Archives can retain facts outside the segment.
+                                   (or (plist-get parent :render-data)
+                                       (and parent (eq type 'tool-summary)
+                                            (niwa-tool-render-data-for-tool
+                                             (niwa-view-segments-display-buffer)
+                                             parent-id)))
+                                   (plist-get parent :args))))
                      (and (member (plist-get direct :tool) '("bash" "Bash"))
                           (equal (plist-get direct :id) tool-use-id))))
               ;; A direct ToolCall has no bash child view row: its own
@@ -928,7 +929,7 @@ their own source IDs even though they share the outer view row."
                                    (equal (plist-get facts :execution-id)
                                           execution-id)
                                    (plist-get child :id))
-                              (and (member (plist-get child :tool) '("eval" "Eval" "ToolCall"))
+                              (and (niwa-tool-render-data-compound-kind (plist-get child :tool))
                                    (child-id (plist-get facts :calls))))))
                       calls)))
                 (let ((pos (point-min)) found)
@@ -952,7 +953,7 @@ their own source IDs even though they share the outer view row."
                                      (equal (plist-get facts :execution-id)
                                             execution-id)
                                      id)
-                                (and (member name '("eval" "Eval" "ToolCall"))
+                                (and (niwa-tool-render-data-compound-kind name)
                                      (child-id (plist-get facts :calls))))
                             pos (or (next-single-property-change
                                      pos 'gptel nil (point-max))

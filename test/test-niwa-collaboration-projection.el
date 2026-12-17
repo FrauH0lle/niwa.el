@@ -110,7 +110,8 @@
         (should (string-search "searched 1 pattern (1 failed)"
                                (plist-get running :summary)))))))
 
-(niwa-deftest niwa-collaboration-tool-presentation/web ()
+(niwa-deftest niwa-collaboration-tool-presentation/web
+  (:doc "Project web calls with recorded identities and direct child results")
   (with-temp-buffer
     (niwa--transcript-org-mode)
     (niwa-tools-register)

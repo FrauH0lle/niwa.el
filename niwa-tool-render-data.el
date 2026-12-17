@@ -39,44 +39,60 @@ the serialized render-data without re-running the tool.")
 (defconst niwa-tool-render-data-close "<!-- /niwa-render-data -->"
   "Closing delimiter marking the end of a render-data side-channel block.")
 
-(defun niwa-tool-render-data-direct-call (name data)
-  "Return the settled direct child of tool NAME with render DATA, or nil.
-Handles historical ToolCall rows and live Eval rows whose expression is one
-`niwa-call-tool' form.  Envelope failures and running programs retain their
-own presentation.  The child is display metadata only; it never replaces the
-provider's call identity."
-  (when (and (stringp (plist-get data :direct-tool))
-             (if (member name '("eval" "Eval"))
-                 (and (eq (plist-get data :kind) 'eval)
-                      (memq (plist-get data :state) '(nil completed))
-                      (memq (plist-get data :status) '(nil success)))
-               (and (equal name "ToolCall")
-                    (eq (plist-get data :kind) 'ptc)
-                    (not (plist-get data :live-p))
-                    (memq (plist-get data :outcome) '(completed tool-error)))))
-    (let* ((calls (plist-get data :calls))
-           (child (and (consp calls) (null (cdr calls)) (car calls))))
-      (when (and child
-                 (equal (plist-get child :tool) (plist-get data :direct-tool))
-                 (if (equal name "ToolCall")
-                     (not (eq (plist-get child :status) 'running))
-                   (eq (plist-get child :status) 'success))
-                 (not (and (eq (plist-get data :status) 'error)
-                           (not (eq (plist-get child :status) 'error)))))
-        (let ((facts (plist-get child :render-data)))
-          ;; A persisted child call's status predates terminal or reload facts.
-          (plist-put (copy-sequence child) :render-data
-                     (if (memq (plist-get facts :state)
-                               '(completed interrupted lost archived))
-                         facts
-                       (plist-put (copy-sequence facts)
-                                  :status (plist-get child :status)))))))))
+(autoload 'niwa-eval-bridge-literal-call "niwa-eval-bridge")
+
+(defun niwa-tool-render-data-compound-kind (name)
+  "Classify recorded compound tool NAME for display and transcript inspection.
+Return `eval', `ptc' or nil without changing the recorded call identity."
+  (pcase name
+    ((or "eval" "Eval") 'eval)
+    ("ToolCall" 'ptc)))
+
+(defun niwa-tool-render-data-recorded-child (name data)
+  "Return the one settled child marked direct in NAME's render DATA.
+This is evidence of what was recorded, not proof of a literal call."
+  (when-let* ((kind (niwa-tool-render-data-compound-kind name))
+              ((eq kind (plist-get data :kind)))
+              ((not (plist-get data :live-p)))
+              (direct (plist-get data :direct-tool))
+              ((stringp direct))
+              (calls (plist-get data :calls))
+              ((and (consp calls) (null (cdr calls))))
+              (child (car calls))
+              ((equal (plist-get child :tool) direct)))
+    (let ((status (plist-get child :status)))
+      (when (if (eq kind 'eval)
+                (and (memq (plist-get data :state) '(nil completed))
+                     (memq (plist-get data :status) '(nil success))
+                     (eq status 'success))
+              (and (memq (plist-get data :outcome) '(completed tool-error))
+                   (not (eq status 'running))
+                   (or (not (eq (plist-get data :status) 'error))
+                       (eq status 'error))))
+        child))))
+
+(defun niwa-tool-render-data-direct-call (name data &optional args)
+  "Return NAME's direct child for display from render DATA and call ARGS.
+Older Eval receipts marked computed calls direct too.  Require a matching
+literal before projecting Eval; never replace the provider's identity."
+  (when-let* ((child (niwa-tool-render-data-recorded-child name data))
+              ((or (eq (plist-get data :kind) 'ptc)
+                   (equal (cons (plist-get child :tool) (plist-get child :args))
+                          (niwa-eval-bridge-literal-call (plist-get args :expression))))))
+    (let ((facts (plist-get child :render-data)))
+      ;; A persisted child call's status predates terminal or reload facts.
+      (plist-put (copy-sequence child) :render-data
+                 (if (memq (plist-get facts :state)
+                           '(completed interrupted lost archived))
+                     facts
+                   (plist-put (copy-sequence facts)
+                              :status (plist-get child :status)))))))
 
 (defun niwa-tool-render-data-direct-result (name child result)
   "Return the result to display for CHILD, the direct child of tool NAME.
 RESULT is NAME's own result.  Eval wraps its child's value in a `Result:'
 envelope, so its child shows its own recorded result; other tools show RESULT."
-  (if (and child (member name '("eval" "Eval")))
+  (if (and child (eq (niwa-tool-render-data-compound-kind name) 'eval))
       (or (plist-get child :result) result)
     result))
 
@@ -502,7 +518,7 @@ is iterative and bounded by the number of components in TOOL-USE-ID."
                             (equal (plist-get call :id) id)))
                      (plist-get parent :calls))
                     parent
-                    (and (member (plist-get (car tail) :tool) '("eval" "Eval" "ToolCall"))
+                    (and (niwa-tool-render-data-compound-kind (plist-get (car tail) :tool))
                          (plist-get (car tail) :render-data)))))
           (when (and tail (null path))
             (list root data tail)))))))

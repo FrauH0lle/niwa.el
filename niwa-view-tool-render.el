@@ -513,7 +513,7 @@ NAME is needed when no registered tool exists for a historical row."
   ;; Historical evidence uses current renderers, never dispatch aliases.
   (when (member name '("Eval" "Skill"))
     (setq tool (niwa-tool-for-call (downcase name))))
-  (if-let* ((child (niwa-tool-render-data-direct-call name render-data)))
+  (if-let* ((child (niwa-tool-render-data-direct-call name render-data args)))
       (let* ((result (niwa-tool-render-data-direct-result name child result))
              (name (plist-get child :tool))
              (underlying (niwa-tool-for-call name))
@@ -1019,7 +1019,7 @@ the text it returned."
          (args (plist-get child :args))
          (data (niwa-view-segments-display-buffer))
          (direct (niwa-tool-render-data-direct-call
-                  name (plist-get child :render-data)))
+                  name (plist-get child :render-data) args))
          (child-id (or (and (member name '("bash" "monitor"))
                             (stringp (plist-get child :id))
                             (plist-get child :id))
@@ -1503,7 +1503,7 @@ finish before this function invokes registered renderers or reads live events."
                   (plist-get call-render-data :execution-id))))
            (event-type (plist-get event :type))
            (direct-child (niwa-tool-render-data-direct-call
-                          name call-render-data))
+                          name call-render-data args))
            (direct-terminal
             (and (member (plist-get direct-child :tool) '("bash" "monitor"))
                  (stringp (plist-get direct-child :id))

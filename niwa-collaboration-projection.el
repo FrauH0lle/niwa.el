@@ -444,7 +444,7 @@ Keep the raw parsed model value and transcript metadata unchanged."
                   (mapcar
                    (lambda (child)
                      (let* ((prior (plist-get child :render-data))
-                            (nested (and (member (plist-get child :tool) '("eval" "Eval" "ToolCall"))
+                            (nested (and (niwa-tool-render-data-compound-kind (plist-get child :tool))
                                          (reconcile prior (1+ depth))))
                             (terminal
                              (and (equal (plist-get child :tool) "bash")
@@ -479,7 +479,7 @@ Keep the raw parsed model value and transcript metadata unchanged."
                  (plist-put (copy-sequence data) :calls children)
                data)))))
     (let* ((data (plist-get parsed :render-data))
-           (updated (and (member (plist-get parsed :name) '("eval" "Eval" "ToolCall"))
+           (updated (and (niwa-tool-render-data-compound-kind (plist-get parsed :name))
                          (reconcile data 0))))
       (if (and updated (not (eq data updated)))
           (plist-put (copy-sequence parsed) :render-data updated)
@@ -504,7 +504,7 @@ are exported, with one shared text/structure budget across the entire tree."
          (node (name args result data id depth &optional batch status)
            (if (or (niwa-collaboration--routine-poll-p name args data status)
                    (when-let* ((direct
-                                (niwa-tool-render-data-direct-call name data)))
+                                (niwa-tool-render-data-direct-call name data args)))
                      (niwa-collaboration--routine-poll-p
                       (plist-get direct :tool) (plist-get direct :args)
                       (niwa-collaboration--direct-facts data direct)
@@ -514,7 +514,7 @@ are exported, with one shared text/structure budget across the entire tree."
                (progn (setq truncated t) nil)
              ;; Reserve structural JSON keys per node as well as its strings.
              (setq remaining (- remaining 256))
-             (let* ((direct (niwa-tool-render-data-direct-call name data))
+             (let* ((direct (niwa-tool-render-data-direct-call name data args))
                     (result (niwa-tool-render-data-direct-result name direct result))
                     (name (if direct (plist-get direct :tool) name))
                     (args (if direct (plist-get direct :args) args))
@@ -624,7 +624,8 @@ are exported, with one shared text/structure budget across the entire tree."
                                           result)
                           'error)))
                 (when-let* ((direct (niwa-tool-render-data-direct-call
-                                     name (plist-get parsed :render-data))))
+                                     name (plist-get parsed :render-data)
+                                     (plist-get parsed :args))))
                   (niwa-collaboration--routine-poll-p
                    (plist-get direct :tool) (plist-get direct :args)
                    (niwa-collaboration--direct-facts
@@ -700,7 +701,8 @@ RENDER-END includes a following, separately classified hidden metadata block."
                   parsed (buffer-substring-no-properties start end)
                   occurrence))
            (direct (niwa-tool-render-data-direct-call
-                    (plist-get parsed :name) (plist-get parsed :render-data)))
+                    (plist-get parsed :name) (plist-get parsed :render-data)
+                    (plist-get parsed :args)))
            (effective-name (if direct (plist-get direct :tool)
                              (plist-get parsed :name)))
            (effective-data (if direct (plist-get direct :render-data)
@@ -1673,7 +1675,8 @@ reply streams reprojects only the segments that changed."
                  (when children
                    (setq facts
                          (append facts
-                                 (list :kind (if (member (plist-get node :name) '("eval" "Eval")) 'eval 'ptc)
+                                 (list :kind (or (niwa-tool-render-data-compound-kind
+                                                  (plist-get node :name)) 'ptc)
                                        :calls children
                                        :live-p (eq (plist-get node :status) 'running)
                                        :outcome (pcase (plist-get node :status)

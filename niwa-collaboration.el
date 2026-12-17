@@ -227,6 +227,8 @@
 (autoload 'niwa-collaboration--transport-stop "niwa-collaboration-transport")
 (autoload 'niwa-collaboration--transport-sub "niwa-collaboration-transport")
 
+(autoload 'niwa-tool-render-data-compound-kind "niwa-tool-render-data")
+
 ;; `niwa-plan-mode'
 (declare-function niwa-plan-mode-active-p "niwa-plan-mode"
                   (&optional session))
@@ -1882,7 +1884,8 @@ Runs from a buffer-local hook, so the current buffer names the room."
     (progn
       ;; A settled apply-patch may have replaced a published artifact, whose
       ;; cached stat would otherwise keep the old size on its card.
-      (when (member (format "%s" (plist-get info :name)) '("apply-patch" "eval" "Eval" "ToolCall"))
+      (when (let ((name (format "%s" (plist-get info :name))))
+              (or (equal name "apply-patch") (niwa-tool-render-data-compound-kind name)))
         ;; Clear the small shared cache instead of translating the tool's
         ;; target-native paths a second time.  In particular, a remote patch
         ;; does not name the TRAMP-qualified keys stored by projection.

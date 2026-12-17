@@ -279,6 +279,9 @@
     (should (= calls 2))))
 
 (ert-deftest niwa-eval-bridge-marks-a-direct-call ()
+  (should (equal '("A" :options (:value "v"))
+                 (niwa-eval-bridge-literal-call
+                  "(niwa-call-tool \"A\" :options '(:value \"v\"))")))
   (dolist (case '((" ; note\n(niwa-call-tool \"agent-start\" :task_name \"x\")\n; end" . "agent-start")
                   ("(progn (niwa-call-tool \"A\"))" . nil)
                   ("(niwa-call-tool \"A\") (" . nil)
@@ -289,7 +292,7 @@
                   ("" . nil)
                   ("(foo \"A\")" . nil)
                   ("#.(niwa-call-tool \"A\")" . nil)))
-    (should (equal (cdr case) (niwa-eval-bridge--direct-tool (car case)))))
+    (should (equal (cdr case) (car (niwa-eval-bridge-literal-call (car case))))))
   (let ((handler (lambda (_args) (list :result "done"))))
     (should (equal "ReceiptFixture"
                    (plist-get

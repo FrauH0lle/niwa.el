@@ -2468,7 +2468,7 @@ assistant turn."
             (form (and pos (ignore-errors (car (read-from-string text pos)))))
             (name (plist-get form :name)))
        (or (niwa-transcript--private-call-p name (plist-get form :args))
-           (and (member name '("eval" "Eval" "ToolCall"))
+           (and (niwa-tool-render-data-compound-kind name)
                 (niwa-transcript--private-child-call-p start end)))))))
 
 (defun niwa-transcript--instruction-tool-p (form)
