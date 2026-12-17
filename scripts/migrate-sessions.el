@@ -564,6 +564,23 @@ exact range proof, or stop the link conversion on missing evidence."
              (equal (encode-coding-string text 'utf-8-unix) (niwa-session-artifacts-read-file-raw raw)))
       (when scratch (delete-directory scratch t)))))
 
+(defvar niwa-migrate-session--transcripts nil
+  "Results derived from one copy's immutable contents, or nil for none.
+Keys hold a transcript's verified SHA-256 or a spool path, so every
+retained generation naming the same bytes reuses one read.")
+
+(defvar niwa-migrate-session--clean-cards nil
+  "Content digests of transcripts with no unbound card in one run, or nil.")
+
+(defun niwa-migrate-session--memo (key function)
+  "Return FUNCTION's value, reused for non-nil KEY within one copy."
+  (let* ((table (and key niwa-migrate-session--transcripts))
+         (hit (and table (gethash key table))))
+    (if hit (car hit)
+      (let ((value (funcall function)))
+        (when table (puthash key (list value) table))
+        value))))
+
 (defun niwa-migrate-session--output-proof (facts directory manifests)
   "Return (HANDLE SHA256 COMPRESSED) for execution FACTS in DIRECTORY and MANIFESTS.
 Published bytes must agree across the owners of the original evidence.
@@ -578,19 +595,57 @@ For unpublished local spools require the complete original observation."
                                   (plist-get (cdr (assoc logical (plist-get manifest :artifacts))) :sha256))
                                 manifests)))
               ((length= digests 1)))
-    (let ((text (plist-get facts :execution-output))
-          (fixed (niwa-execution-spool-physical-path (file-name-concat directory logical))))
-      (cond
-       ((car digests) (list handle (car digests)))
-       ((and (stringp text) (not (plist-get facts :output-preview-truncated-p))
-             (file-regular-p fixed) (equal (plist-get facts :output-bytes) (string-bytes text))
-             (<= (file-attribute-size (file-attributes fixed)) (* 64 1024 1024))
-             (niwa-migrate-session--observed-log-p fixed text))
-        (list handle (niwa-migrate-session--hash fixed) (string-suffix-p ".gz" fixed)))))))
+    (if (car digests) (list handle (car digests))
+      (let ((text (plist-get facts :execution-output))
+            (truncated (plist-get facts :output-preview-truncated-p))
+            (bytes (plist-get facts :output-bytes))
+            (spool (file-name-concat directory logical)))
+        ;; Spools are not rewritten during conversion; reuse each verdict.
+        ;; Fresh strings: shared ones would print as `print-circle' labels.
+        (mapcar (lambda (part) (if (stringp part) (copy-sequence part) part))
+                (niwa-migrate-session--memo
+                 (list 'output-proof spool text truncated bytes)
+                 (lambda ()
+                   (let ((fixed (niwa-execution-spool-physical-path spool)))
+                     (when (and (stringp text) (not truncated)
+                                (file-regular-p fixed) (equal bytes (string-bytes text))
+                                (<= (file-attribute-size (file-attributes fixed)) (* 64 1024 1024))
+                                (niwa-migrate-session--observed-log-p fixed text))
+                       (list handle (niwa-migrate-session--hash fixed)
+                             (string-suffix-p ".gz" fixed)))))))))))
+
+(defun niwa-migrate-session--from-transcript (publication logical kind function)
+  "Return FUNCTION's value in a buffer restored from LOGICAL in PUBLICATION.
+Within one copy, reuse the value for the same KIND and recorded bytes."
+  (let ((digest (plist-get (cdr (assoc logical (plist-get publication :artifacts))) :sha256)))
+    (niwa-migrate-session--memo
+     (and (stringp digest) (list kind digest))
+     (lambda ()
+       (with-temp-buffer
+         (niwa-history-search-restore-artifact publication logical)
+         (funcall function))))))
+
+(defun niwa-migrate-session--output-calls ()
+  "Return the (ID FACTS) execution calls in the restored current buffer, in order."
+  ;; An encoded audit can be the only record of an output path.
+  (let ((transcript (buffer-string)) calls)
+    (cl-flet ((collect (id facts) (push (list id facts) calls) (plist-get facts :output-path)))
+      (pcase-dolist (`(,start ,end ,stored) (niwa-tool-render-data-blocks transcript))
+        (when (niwa-tool-render-data-call-range-p stored (1+ start) (1+ end))
+          (niwa-session-output-map (plist-get stored :niwa-tool-use-id)
+                                   (niwa-tool-render-data-without-owner stored) #'collect)))
+      (dolist (record (niwa-transcript-audit-records transcript))
+        (when (memq (plist-get record :type)
+                    '(execution-archive execution-completion execution-breadcrumb))
+          (niwa-session-output-map (plist-get record :tool-use-id)
+                                   (or (plist-get record :render-data) (plist-get record :facts))
+                                   #'collect))))
+    (nreverse calls)))
 
 (defun niwa-migrate-session--output-bindings (data directory manifests)
   "Bind trusted execution evidence from DATA in DIRECTORY to its MANIFESTS."
   (let ((sid (plist-get data :session-id))
+        (publication (niwa-session-publication--capture-publication directory (car manifests)))
         (owners (make-hash-table :test #'equal))
         (locators (make-hash-table :test #'equal)) proven)
     (unless (plist-get data :forked-from-session-id)
@@ -599,33 +654,20 @@ For unpublished local spools require the complete original observation."
           (when (and (or (niwa-session-artifacts-segment-number name)
                          (and (string-prefix-p "agents/" name) (string-suffix-p ".chat.org" name)))
                      (cl-every (lambda (m) (equal entry (assoc name (plist-get m :artifacts)))) manifests))
-            (with-temp-buffer
-              (niwa-history-search-restore-artifact
-               (niwa-session-publication--capture-publication directory (car manifests)) name)
-              ;; An encoded audit can be the only record of an output path.
-              (let ((transcript (buffer-string)))
-                (cl-labels
-                    ((bind (id facts)
-                       (let ((execution (plist-get facts :execution-id))
-                             (path (plist-get facts :output-path)))
-                         (cl-pushnew execution (gethash path owners) :test #'equal)
-                         (cl-pushnew path (gethash execution locators) :test #'equal)
-                         (when-let* (((stringp id))
-                                     (proof (niwa-migrate-session--output-proof facts directory manifests)))
-                           (push (list (cons execution path) :session-id sid :logical name :tool-use-id id
-                                       :turn (plist-get data :total-turn-count)
-                                       :evidence (niwa-session-output-evidence facts)
-                                       :handle (car proof) :sha256 (cadr proof) :compressed (nth 2 proof)) proven)))))
-                  (pcase-dolist (`(,start ,end ,stored) (niwa-tool-render-data-blocks transcript))
-                    (when (niwa-tool-render-data-call-range-p stored (1+ start) (1+ end))
-                      (niwa-session-output-map (plist-get stored :niwa-tool-use-id)
-                                               (niwa-tool-render-data-without-owner stored) #'bind)))
-                  (dolist (record (niwa-transcript-audit-records transcript))
-                    (when (memq (plist-get record :type)
-                                '(execution-archive execution-completion execution-breadcrumb))
-                      (niwa-session-output-map (plist-get record :tool-use-id)
-                                               (or (plist-get record :render-data) (plist-get record :facts))
-                                               #'bind))))))))))
+            (pcase-dolist (`(,id ,facts) (niwa-migrate-session--from-transcript
+                                          publication name 'output-calls
+                                          #'niwa-migrate-session--output-calls))
+              (let ((execution (plist-get facts :execution-id))
+                    (path (plist-get facts :output-path)))
+                (cl-pushnew execution (gethash path owners) :test #'equal)
+                (cl-pushnew path (gethash execution locators) :test #'equal)
+                (when-let* (((stringp id))
+                            (proof (niwa-migrate-session--output-proof facts directory manifests)))
+                  (push (list (cons execution path) :session-id sid :logical name :tool-use-id id
+                              :turn (plist-get data :total-turn-count)
+                              :evidence (niwa-session-output-evidence facts)
+                              :handle (car proof) :sha256 (cadr proof) :compressed (nth 2 proof))
+                        proven))))))))
     (setq proven (cl-loop for entry in proven
                           when (and (length= (gethash (cdar entry) owners) 1)
                                     (length= (gethash (caar entry) locators) 1))
@@ -675,12 +717,18 @@ only transcript families, including retained publications and agent calls."
              (puthash path t seen)
              (with-temp-buffer
                (insert-file-contents path)
-               (when (search-forward "shared://" nil t)
+               (when-let* (((search-forward "shared://" nil t))
+                           (digest (secure-hash 'sha256 (current-buffer)))
+                           ((not (and niwa-migrate-session--clean-cards
+                                      (gethash digest niwa-migrate-session--clean-cards)))))
                  (niwa--transcript-org-mode)
                  (niwa-transcript-restore-properties)
                  (pcase-dolist (`(,start ,end ,stored) (niwa-tool-render-data-blocks (buffer-string)))
                    (when (niwa-tool-render-data-call-range-p stored (1+ start) (1+ end))
-                     (check start end))))))))
+                     (check start end)))
+                 ;; Reached only without a throw: these bytes hold no unbound card.
+                 (when niwa-migrate-session--clean-cards
+                   (puthash digest t niwa-migrate-session--clean-cards)))))))
       (dolist (file (directory-files-recursively directory "\\.chat\\.org\\'\\|\\`manifest\\.eld?\\'"))
         (let* ((name (file-relative-name file directory))
                (legacy (niwa-migrate--family-p name niwa-migrate-session--v0.6.0-families)))
@@ -708,30 +756,33 @@ no exact inherited prefix, so cannot prove a whole exchange."
                                 manifests))
              (artifact (car artifacts)))
         (when (and prompts artifact (length= (delete-dups artifacts) 1))
-          (with-temp-buffer
-            (niwa-history-search-restore-artifact
-             (niwa-session-publication--capture-publication directory (car manifests)) name)
-            (let* ((raw (vconcat (niwa-session-artifacts-collect-prompts (current-buffer))))
-                   (points (niwa-session-artifacts-fork-point-spans (current-buffer)))
-                   (by-id (make-hash-table :test #'equal)))
-              (dolist (point points)
-                (push point (gethash (plist-get point :fork-point-id) by-id)))
-              (dolist (prompt prompts)
-                (when-let* ((id (plist-get prompt :fork-point-id))
-                            ((and (niwa-session-codec-exchange-id-p id)
-                                  (not (plist-get prompt :continuation)) (= 1 (gethash id counts))))
-                            (matches (gethash id by-id))
-                            ((length= matches 1))
-                            (point (car matches))
-                            (n (plist-get prompt :file-turn))
-                            ((and (integerp n) (<= 1 n (length raw))
-                                  (eql number (plist-get point :segment))
-                                  (eql n (plist-get point :file-turn))
-                                  (eql (plist-get prompt :cum-turn) (plist-get point :cum-turn))
-                                  (< (plist-get (aref raw (1- n)) :pos)
-                                     (plist-get point :record-start)
-                                     (if (< n (length raw)) (plist-get (aref raw n) :pos) (point-max))))))
-                  (plist-put prompt :exchange-id id))))))))))
+          (pcase-let ((`(,raw ,points ,end)
+                       (niwa-migrate-session--from-transcript
+                        (niwa-session-publication--capture-publication directory (car manifests))
+                        name 'prompts
+                        (lambda ()
+                          (list (vconcat (niwa-session-artifacts-collect-prompts (current-buffer)))
+                                (niwa-session-artifacts-fork-point-spans (current-buffer))
+                                (point-max)))))
+                      (by-id (make-hash-table :test #'equal)))
+            (dolist (point points)
+              (push point (gethash (plist-get point :fork-point-id) by-id)))
+            (dolist (prompt prompts)
+              (when-let* ((id (plist-get prompt :fork-point-id))
+                          ((and (niwa-session-codec-exchange-id-p id)
+                                (not (plist-get prompt :continuation)) (= 1 (gethash id counts))))
+                          (matches (gethash id by-id))
+                          ((length= matches 1))
+                          (point (car matches))
+                          (n (plist-get prompt :file-turn))
+                          ((and (integerp n) (<= 1 n (length raw))
+                                (eql number (plist-get point :segment))
+                                (eql n (plist-get point :file-turn))
+                                (eql (plist-get prompt :cum-turn) (plist-get point :cum-turn))
+                                (< (plist-get (aref raw (1- n)) :pos)
+                                   (plist-get point :record-start)
+                                   (if (< n (length raw)) (plist-get (aref raw n) :pos) end)))))
+                (plist-put prompt :exchange-id id)))))))))
 
 (defun niwa-migrate-session-copy (source destination)
   "Copy closed local SOURCE to new DESTINATION and convert its metadata.
@@ -750,6 +801,7 @@ the new copy.  The caller must keep SOURCE closed throughout conversion."
          (lease (niwa-migrate-session--closed source))
          (sidecars (make-hash-table :test #'equal))
          (hashes (make-hash-table :test #'equal))
+         (niwa-migrate-session--transcripts (make-hash-table :test #'equal))
          manifests success)
     (dolist (file (cons source files))
       (when (or (file-symlink-p file)
@@ -844,9 +896,10 @@ the new copy.  The caller must keep SOURCE closed throughout conversion."
           (hash-table-count sidecars))
       (unless success (delete-directory destination t)))))
 
-(defun niwa-migrate-session--snapshot (directory)
+(defun niwa-migrate-session--snapshot (directory &optional no-hash)
   "Return a sorted content and metadata fingerprint of safe DIRECTORY.
-Refuse links and special files before reading or copying their contents."
+Refuse links and special files before reading or copying their contents.
+With NO-HASH, only refuse them; the fingerprint then omits file contents."
   (let (snapshot)
     (dolist (file (cons directory (directory-files-recursively directory "." t)))
       (when (or (file-symlink-p file)
@@ -857,7 +910,7 @@ Refuse links and special files before reading or copying their contents."
                     (file-attribute-type attributes)
                     (file-attribute-modes attributes)
                     (file-attribute-modification-time attributes)
-                    (unless (file-directory-p file)
+                    (unless (or no-hash (file-directory-p file))
                       (niwa-migrate-session--hash file)))
               snapshot)))
     (sort snapshot (lambda (a b) (string< (car a) (car b))))))
@@ -1013,6 +1066,7 @@ rows (NAME :status STATUS :backup PATH :reason TEXT), where
 STATUS is migrated, current, empty, or failed.  Failed sessions stay in place;
 independent sessions continue.  Unsafe ownership aborts before any writes."
   (let* ((directories (niwa-migrate-session--directories directory))
+         (niwa-migrate-session--clean-cards (make-hash-table :test #'equal))
          (project (not (equal (car directories)
                               (directory-file-name (expand-file-name directory))))))
     (when directories
@@ -1027,14 +1081,16 @@ independent sessions continue.  Unsafe ownership aborts before any writes."
        (lambda ()
          (when project
            (dolist (source directories)
-             (niwa-migrate-session--snapshot source)
+             (niwa-migrate-session--snapshot source t)
              (niwa-migrate-session--v0.9.0-cards source)))
+         ;; Newest first: session names start with their creation time, so
+         ;; recent sessions become usable before old, large ones finish.
          (mapcar (lambda (source)
                    (cons (file-name-nondirectory source)
                          (condition-case err
                              (niwa-migrate-session--one source)
                            (error (list :status 'failed :reason (error-message-string err))))))
-                 directories))))))
+                 (reverse directories)))))))
 
 ;;
 ;;; Workspace and user state

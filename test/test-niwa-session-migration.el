@@ -252,8 +252,9 @@
                                (plist-get (cdr (assoc "unsupported" report)) :reason)))
         (should (equal before (niwa-migrate-session--hash
                                (file-name-concat bad "session.meta.eld")))))
-      ;; Backups/staging must not become newly discoverable sessions.
-      (should (equal '("good" "unsupported")
+      ;; Backups/staging must not become newly discoverable sessions;
+      ;; sessions migrate in reverse name (newest-first) order.
+      (should (equal '("unsupported" "good")
                      (mapcar #'car (niwa-migrate-sessions sessions))))))
 
   :doc "a project with a live session is refused before any other session is changed"
