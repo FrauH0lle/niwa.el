@@ -836,6 +836,27 @@ Each role supplies a name, tool specs and native provider paths."
     (niwa-migrate-session--write file manifest)
     (plist-get data :agent-registry)))
 
+(niwa-deftest niwa-migrate-session-frozen-tool-paths (:quiet t)
+  (niwa-migration-test--with-source "v0.10.0"
+    (let ((niwa-migrate-session--v0.10.0-tool-identities
+           '((("old" "Probe") . ("niwa" "read")) (("old" "Later") . ("niwa" "later"))))
+          (expected (niwa-migration-test--write-roles
+                     source head old session
+                     '(("local" (read Probe (:group Probe) (:tool Probe :description "Probe")
+                                 (:discoverable (:tool ("old" "Probe"))) (:discoverable (:tool "Later")))
+                        (("old" "Probe")))
+                       ("foreign" ((:tool "Probe")) (("extra" "Probe")))))))
+      (should (niwa-migrate-session-copy source destination))
+      (let* ((saved (niwa-session-persistence-load-sidecar
+                     (plist-get (niwa-session-publication-read destination head) :sidecar)))
+             (config (plist-get (cl-find "local" expected :key (lambda (entry) (plist-get entry :role))
+                                        :test #'equal) :configuration)))
+        (setf (plist-get (plist-get config :agent) :tools)
+              '(read (:tool ("niwa" "read")) (:group Probe) (:tool ("niwa" "read") :description "Probe")
+                     (:discoverable (:tool ("niwa" "read"))) (:discoverable (:tool ("niwa" "later"))))
+              (alist-get 'gptel-tools (plist-get config :request-locals)) '(("niwa" "read")))
+        (should (equal expected (plist-get saved :agent-registry)))))))
+
 (niwa-deftest niwa-migrate-session-tool-identities (:quiet t)
   (niwa-migration-test--with-source "v0.10.0"
     (let ((expected

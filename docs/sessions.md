@@ -2798,8 +2798,11 @@ accepts a session directory, a project root, or its `.niwa/sessions`
 directory, and with `--user` the user-level state. The session chain is
 `v0.6.0` → `v0.7.0` → `v0.8.0` → `v0.9.0` → `v0.10.0` → `v0.11.0`.
 
-The `v0.11.0` step advances the sidecar version. Its tool identity table is
-empty: frozen permissions and historical calls keep their original names.
+The `v0.11.0` step maps renamed built-ins in frozen role grants and inherited
+native tool paths by category and name. Short selectors use the original
+native binding or, if absent, a unique old built-in match. Renamed grants
+become exact paths, not groups. Foreign bindings, empty restrictions, prose
+and historical calls keep their original values.
 
 The `v0.10.0` step uses a unique settled fork point as the exchange ID only
 when the published index and verified transcript agree on the prompt and

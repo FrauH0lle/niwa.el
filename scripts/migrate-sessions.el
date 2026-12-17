@@ -196,12 +196,48 @@ Return POLICY itself when no conversion is needed."
   "Exact ((OLD-CATEGORY OLD-NAME) . (NEW-CATEGORY NEW-NAME)) mappings.
 Only structured grants migrate, never historical calls or free text.")
 
+(defun niwa-migrate-session--v0.10.0-spec (spec native)
+  "Qualify a renamed frozen SPEC against its original NATIVE paths."
+  (pcase spec
+    (`(:discoverable ,inner)
+     (list :discoverable (niwa-migrate-session--v0.10.0-spec inner native)))
+    (_
+     (let* ((table niwa-migrate-session--v0.10.0-tool-identities)
+            (name (pcase spec
+                    (`(:tool ,tool . ,_) tool)
+                    ((pred symbolp) spec)))
+            (short (cond ((stringp name) name) ((and name (symbolp name)) (symbol-name name))))
+            ;; Deferred tools may have no native path.  Never override a
+            ;; frozen foreign binding or guess between matching categories.
+            (paths (when short
+                     (or (cl-remove-if-not (lambda (path) (equal short (cadr path))) native)
+                         (cl-loop for (path . _) in table when (equal short (cadr path)) collect path))))
+            (path (if short (and (length= paths 1) (car paths)) name))
+            (new (cdr (assoc path table))))
+       (if new (append (list :tool new) (and (consp spec) (cddr spec))) spec)))))
+
+(defun niwa-migrate-session--v0.10.0-sidecar (data)
+  "Rename structured role grants and inherited native tools in DATA."
+  (dolist (entry (plist-get data :agent-registry))
+    (let* ((config (plist-get entry :configuration))
+           (agent (plist-get config :agent))
+           (native (assq 'gptel-tools (plist-get config :request-locals))))
+      (when (plist-get agent :tools)
+        (setf (plist-get agent :tools)
+              (cl-loop for spec in (plist-get agent :tools)
+                       collect (niwa-migrate-session--v0.10.0-spec spec (cdr native)))))
+      (when native
+        (setcdr native (cl-loop for path in (cdr native)
+                                collect (or (cdr (assoc path niwa-migrate-session--v0.10.0-tool-identities))
+                                            path))))))
+  data)
+
 (defconst niwa-migrate-session--steps
   '(("v0.6.0" "v0.7.0" identity niwa-migrate-session--v0.6.0-layout)
     ("v0.7.0" "v0.8.0" niwa-migrate-session--v0.7.0-sidecar)
     ("v0.8.0" "v0.9.0" niwa-migrate-session--v0.8.0-sidecar)
     ("v0.9.0" "v0.10.0" niwa-migrate-session--v0.9.0-sidecar nil niwa-migrate-session--v0.9.0-backfill)
-    ("v0.10.0" "v0.11.0" identity))
+    ("v0.10.0" "v0.11.0" niwa-migrate-session--v0.10.0-sidecar))
   "Ordered (SOURCE TARGET FUNCTION [LAYOUT BACKFILL]) format steps.
 Each FUNCTION takes one sidecar plist.  An optional LAYOUT converts a
 session's file names: called with a directory it returns the planned renames,
