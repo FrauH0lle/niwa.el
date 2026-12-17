@@ -1026,7 +1026,7 @@ use `Inbox` for routing and subscriptions, and stage replies with `Outbox`.
 call Niwa tools through `niwa-call-tool`. Read `sessions://current/executions/`
 for live status; use `WriteStdin` to poll and `StopExecution` to stop.
 
-**Web:** `WebSearch`, `WebFetch` (native EWW/SHR retrieval, including
+**Web:** `web-search`, `web-fetch` (native EWW/SHR retrieval, including
 YouTube descriptions and transcripts)
 
 **Skills:** Read `skill://` for descriptions and available instructions.

@@ -311,8 +311,8 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-exec-registration.el Bash/Eval/execution-control catalog and callback autoloads
   niwa-eval-bridge.el     live Emacs Lisp to ordinary Niwa tool dispatch
   niwa-tool-exec.el        Bash/Eval lifecycle and rendering
-  niwa-tool-web-registration.el WebSearch/WebFetch catalog and callback autoloads
-  niwa-tool-web.el         WebSearch/WebFetch execution and rendering
+  niwa-tool-web-registration.el web-search/web-fetch catalog and callback autoloads
+  niwa-tool-web.el         web-search/web-fetch execution and rendering
   niwa-interaction-prompt.el  shared interaction overlay lifecycle
   niwa-tool-ask.el         Ask handler, result renderer, registration
   niwa-tool-ask-ui.el      Ask form state, controllers, and presentation

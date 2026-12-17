@@ -863,7 +863,6 @@ Each role supplies a name, tool specs and native provider paths."
            (niwa-migration-test--write-roles
             source head old session
             '(("observer" (read (:tool ("niwa" "Read") :description "Read or Eval")
-                           (:discoverable (:tool ("niwa-web" "WebFetch")))
                            (:inspect tasks) (:tool ("extra" "Read")))
                (("niwa" "Read") ("extra" "Read")))
               ("default" nil (("niwa" "Eval") ("niwa" "Outbox")))
@@ -876,6 +875,30 @@ Each role supplies a name, tool specs and native provider paths."
         (should (equal expected (plist-get saved :agent-registry)))
         (should (eq 'current (plist-get (cdar (niwa-migrate-sessions source)) :status)))
         (should (equal snapshot (niwa-migrate-session--snapshot source)))))))
+
+(niwa-deftest niwa-migrate-session-web (:quiet t)
+  (niwa-migration-test--with-source "v0.10.0"
+    (let ((expected
+           (niwa-migration-test--write-roles
+            source head old session
+            '(("observer" (web (:discoverable (:tool ("niwa-web" "WebFetch") :description "WebFetch"))))
+              ("native" (WebFetch (:tool "WebSearch")) (("niwa-web" "WebFetch") ("niwa-web" "WebSearch")))
+              ("foreign" (WebFetch (:tool ("extra" "WebSearch"))) (("extra" "WebFetch") ("extra" "WebSearch")))))))
+      (should (eq 'migrated (plist-get (cdar (niwa-migrate-sessions source)) :status)))
+      (dolist (entry expected)
+        (let* ((config (plist-get entry :configuration))
+               (agent (plist-get config :agent)))
+          (pcase (plist-get entry :role)
+            ("observer"
+             (setf (plist-get agent :tools)
+                   '(web (:discoverable (:tool ("niwa" "web-fetch") :description "WebFetch")))))
+            ("native"
+             (setf (plist-get agent :tools) '((:tool ("niwa" "web-fetch")) (:tool ("niwa" "web-search")))
+                   (alist-get 'gptel-tools (plist-get config :request-locals))
+                   '(("niwa" "web-fetch") ("niwa" "web-search")))))))
+      (let ((saved (niwa-session-persistence-load-sidecar
+                    (plist-get (niwa-session-publication-read source head) :sidecar))))
+        (should (equal expected (plist-get saved :agent-registry)))))))
 
 (niwa-deftest niwa-migrate-session-inspections (:quiet t)
   ,test

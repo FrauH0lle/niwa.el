@@ -4018,8 +4018,8 @@
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
                            :renderer #'ignore))
-    (dolist (name '("Eval" "Read" "Grep" "Glob" "Bash" "WebFetch"
-                    "WebSearch" "DisplayProbe"))
+    (dolist (name '("Eval" "Read" "Grep" "Glob" "Bash" "web-fetch"
+                    "web-search" "DisplayProbe"))
       (dolist (status '(success error))
         (with-temp-buffer
           (let* ((args '(:expression "(+ 1 2)"))
@@ -6733,7 +6733,7 @@
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
-     "(:name \"WebFetch\" :args (:url \"https://example.com\"))\n\n,* Heading\n,,* Literal comma-star\n,#+begin_src text\nbody\n,#+end_src\n"
+     "(:name \"web-fetch\" :args (:url \"https://example.com\"))\n\n,* Heading\n,,* Literal comma-star\n,#+begin_src text\nbody\n,#+end_src\n"
      '(tool . "call_1"))
     (with-current-buffer data-buf
       (let ((call (niwa-view--tool-call-parse
@@ -8781,7 +8781,7 @@
         ;; A visible failure keeps its own count; only hidden ones join the tail.
         (setq width 80)
         (let ((line (funcall header (funcall tool "Grep" 'failed) (funcall tool "Read")
-                             (funcall tool "Eval") (funcall tool "WebFetch")
+                             (funcall tool "Eval") (funcall tool "web-fetch")
                              (funcall tool "Bash" 'failed)
                              (funcall tool "Bash" 'failed))))
           (should (string-match-p "searched 1 pattern (1 failed)" line))
@@ -8794,7 +8794,7 @@
           (let ((line (funcall header (funcall tool "Read")
                                (funcall tool (make-string (1+ n) ?X) 'failed)
                                (funcall tool "Grep") (funcall tool "Eval")
-                               (funcall tool "WebFetch"))))
+                               (funcall tool "web-fetch"))))
             (should (= 1 (funcall failed line)))
             (should-not (string-match-p "([0-9]*\\( fa?i?l?e?\\)?…" line))))))))
   :doc "an expanded group points its disclosure marker down"

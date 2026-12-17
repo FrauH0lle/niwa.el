@@ -22,8 +22,8 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   and verify that the screenshots render for the intended audience.
 - rename tools, ApplyPatch -> apply-patch? More Emacsy?
 - **Tool rendering: a pretty header and body for every tool call.** A
-  specialist called through live Eval shows as `Eval (niwa-call-tool "WebFetch"
-  ...)`; it should read `WebFetch <url>`. Give every tool a readable header
+  specialist called through live Eval should show its own result when safe,
+  as in `web-fetch: <host>`. Give every tool a readable header
   and a readable expanded body. A few plain exceptions, such as `WaitAgent`,
   may stay.
 - **Browser-first onboarding: live rehearsal.** The host lobby, scoped

@@ -981,7 +981,7 @@ the full command, bounded output and execution details."
       (list :header (format "%s: %s %s"
                             (or name "Eval")
                             mode
-                            (niwa--truncate-display first-line 60 "..."))
+                            (niwa--truncate-display (niwa-tool-web-summary first-line) 60 "..."))
             :body result
             :body-mode 'emacs-lisp-mode
             :child-calls (plist-get render-data :calls)

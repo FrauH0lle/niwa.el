@@ -1,6 +1,6 @@
 Search the web for titled result links and snippets.
 
-### When to use `WebSearch`
+### When to use `web-search`
 
 - Discover online sources for current information, documentation, or an unfamiliar
   topic relevant to the task.
@@ -8,15 +8,15 @@ Search the web for titled result links and snippets.
   version or API, a price, a law, or recent news. If there is a real chance the fact
   has changed, check it rather than relying on memory.
 
-### When NOT to use `WebSearch`
+### When NOT to use `web-search`
 
-- Reading a known URL; WebFetch retrieves its contents.
+- Reading a known URL; web-fetch retrieves its contents.
 - Looking for private or project-local facts that an internet search cannot supply.
 
-### How to use `WebSearch`
+### How to use `web-search`
 
 - Pass a query. Returns up to ten numbered DuckDuckGo results, each with title, URL,
-  and snippet. Snippets are not full pages; WebFetch can retrieve a result that needs
+  and snippet. Snippets are not full pages; web-fetch can retrieve a result that needs
   closer inspection.
 - `allowed_domains` restricts results to those domains and their subdomains;
   `blocked_domains` excludes them. Pass at most one of the two.
@@ -30,18 +30,18 @@ Search the web for titled result links and snippets.
 ### Examples of good usage
 
 <example>
-WebSearch(query="Python json official documentation")
+web-search(query="Python json official documentation")
 </example>
 
 <example>
-WebSearch(query="gptel tool use", allowed_domains=["github.com"])
+web-search(query="gptel tool use", allowed_domains=["github.com"])
 </example>
 
 ### Examples of bad usage
 
 <example>
-WebSearch(query="https://docs.python.org/3/library/json.html") to read that page
+web-search(query="https://docs.python.org/3/library/json.html") to read that page
 <reasoning>
-The address is already known. Use WebFetch(url="https://docs.python.org/3/library/json.html").
+The address is already known. Use web-fetch(url="https://docs.python.org/3/library/json.html").
 </reasoning>
 </example>

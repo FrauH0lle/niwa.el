@@ -134,7 +134,7 @@ created as a side effect of registration and handles serialization."
     ("TaskWrite" niwa-tool-task niwa-tool-task--register)
     ("NoteWrite" niwa-tool-note niwa-tool-note-register)
     ("Notify" niwa-tool-notify niwa-tool-notify-register)
-    ("WebFetch" "WebSearch"
+    ("web-fetch" "web-search"
      niwa-tool-web-registration niwa-tool-web--register))
   "Built-in tool names followed by their feature and registrar.")
 
@@ -148,8 +148,8 @@ created as a side effect of registration and handles serialization."
 
 Without CATEGORY, built-in names select their owning category even
 before registration.  Other names select the first matching entry."
-  (when-let* (((null category)) (entry (niwa-tool--builtin-registrar name)))
-    (setq category (if (memq 'niwa-tool-web-registration entry) "niwa-web" "niwa")))
+  (when (and (null category) (niwa-tool--builtin-registrar name))
+    (setq category "niwa"))
   (if category
       (gethash (list category name) niwa-tool--registry)
     (let (found)
@@ -282,6 +282,18 @@ one this function already documents; losing the turn is not."
       tool-name error)
      nil)))
 
+(defun niwa-tool-web-summary (text &optional url-p)
+  "Keep only the host of a URL in summary TEXT, never its private query.
+With URL-P, TEXT is a URL operand even if malformed.  Otherwise it
+may be embedded in a search query or an Eval expression."
+  (let ((case-fold-search t))
+    (if-let* ((start (and (stringp text) (if url-p 0 (string-match "https?://" text)))))
+        (concat (substring text 0 start)
+                (or (ignore-errors
+                      (url-host (url-generic-parse-url (substring text start))))
+                    "?") "…")
+      text)))
+
 (defun niwa-tool--display-string (tool-name args)
   "Return the display string for TOOL-NAME with ARGS, or nil."
   (let* ((tool (niwa-tool-get tool-name))
@@ -299,6 +311,9 @@ one this function already documents; losing the turn is not."
            ;; Tool not in registry: try first plist value
            (t (cadr args)))))
     (when (and value (stringp value) (not (string-empty-p value)))
+      ;; Also protect historical rows without a registered tool.
+      (when (or (plist-get args :url) (plist-get args :query) (plist-get args :expression))
+        (setq value (niwa-tool-web-summary value (equal value (plist-get args :url)))))
       ;; Abbreviate file paths
       (when (string-match-p "/" value)
         (let ((parts (split-string value "/" t)))
@@ -840,7 +855,7 @@ Optional (both forms):
   :get-pattern      FN           Extract command string from input for
                                  `:pattern' rules (Bash and similar)
   :get-domain       FN           Extract host from input for `:domain' rules
-                                 (WebFetch, WebSearch)
+                                 (web-fetch, web-search)
   :get-name         FN           Extract match name from input for `:name'
                                  rules (Agent subagent types, etc.)
   :max-result-size  INTEGER      Char limit before persisting result to disk

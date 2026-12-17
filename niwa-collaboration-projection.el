@@ -324,8 +324,11 @@ query -- so a collapsed tool row says what the call did."
                              for found = (plist-get args key)
                              when (stringp found) return found))))
     (when value
-      (niwa-collaboration--truncate-bytes
-       (car (split-string value "\n")) 200))))
+      (let ((line (car (split-string value "\n"))))
+        (niwa-collaboration--truncate-bytes
+         (cond ((equal value (plist-get args :url)) (niwa-tool-web-summary line t))
+               ((equal value (plist-get args :query)) (niwa-tool-web-summary line))
+               (t line)) 200)))))
 
 (defun niwa-collaboration--tool-extras (name args)
   "Return the optional :detail and :diff record fields for NAME with ARGS.

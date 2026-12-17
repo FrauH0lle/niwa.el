@@ -172,7 +172,7 @@
 
   :doc "tool in multiple groups found via any"
   (progn
-    (niwa-tool-register (niwa-tool--create :name "WebFetch" :category "niwa"
+    (niwa-tool-register (niwa-tool--create :name "web-fetch" :category "niwa"
                                                  :groups '(read web)))
     (should (= 1 (length (niwa-tool-for-groups '(read)))))
     (should (= 1 (length (niwa-tool-for-groups '(web)))))))

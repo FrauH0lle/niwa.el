@@ -184,7 +184,7 @@
 (defconst niwa-side-conversation--tool-names
   '("Read" "Glob" "Grep"
     "XrefReferences" "XrefDefinitions" "Imenu" "Treesitter"
-    "WebSearch" "WebFetch"
+    "web-search" "web-fetch"
     "ApplyPatch" "Bash" "WriteStdin" "StopExecution")
   "Exact tool surface available to an ephemeral side conversation.")
 

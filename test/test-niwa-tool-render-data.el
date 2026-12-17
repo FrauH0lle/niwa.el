@@ -766,7 +766,7 @@
                       "SECRETBASE64\n"
                       "</media-file>"
                       spoof))
-         (tc (list :id "toolu_1" :name "WebFetch" :args nil
+         (tc (list :id "toolu_1" :name "web-fetch" :args nil
                    :result raw))
          (parsed (niwa-tool-render-data--provider-advice
                   #'gptel--parse-tool-results backend (list tc)))

@@ -45,8 +45,8 @@
     ("Read" "read %d file" "read %d files")
     ("Bash" "ran %d command" "ran %d commands")
     ("Eval" "evaluated %d form" "evaluated %d forms")
-    ("WebFetch" "fetched %d page" "fetched %d pages")
-    ("WebSearch" "ran %d web search" "ran %d web searches"))
+    ("web-fetch" "fetched %d page" "fetched %d pages")
+    ("web-search" "ran %d web search" "ran %d web searches"))
   "Verb phrases for activity group summaries, per tool name.
 Each entry is (NAME SINGULAR PLURAL) with a `%d' count slot.  Tools
 without an entry -- MCP tools included -- fall back to \"NAME xN\".")

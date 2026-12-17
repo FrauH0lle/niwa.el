@@ -17,6 +17,9 @@
 (require 'niwa-tool-fs-read)
 (require 'niwa-tool-permission)
 (require 'niwa-tool-web)
+(require 'niwa-roster-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-roster-test-support"))
 (require 'niwa-view-render)
 (require 'niwa-view-segments)
 (require 'helpers
@@ -78,10 +81,10 @@ the requested timeout budget but remove the race with connection/redirect I/O."
    :after-each (niwa-tool-clear-registry))
   ,test
   (test)
-  :doc "registers WebSearch natively without the inert count argument"
+  :doc "registers web-search natively without the inert count argument"
   ;; Upstream advertises `count' and its callback hardcodes five results,
   ;; so offering the argument teaches the model a lie.
-  (let ((tool (niwa-tool-get "WebSearch" "niwa-web")))
+  (let ((tool (niwa-tool-get "web-search" "niwa")))
     (should tool)
     (should (eq t (niwa-tool-read-only-p tool)))
     (should (memq 'web (niwa-tool-groups tool)))
@@ -90,15 +93,15 @@ the requested timeout budget but remove the race with connection/redirect I/O."
       (should (memq 'query arg-names))
       (should-not (memq 'count arg-names))))
 
-  :doc "registers WebFetch with max-result-size"
-  (let ((tool (niwa-tool-get "WebFetch" "niwa-web")))
+  :doc "registers web-fetch with max-result-size"
+  (let ((tool (niwa-tool-get "web-fetch" "niwa")))
     (should tool)
     (should (eq t (niwa-tool-read-only-p tool)))
     (should (= 50000 (niwa-tool-max-result-size tool))))
 
-  :doc "WebFetch :get-domain extracts ordinary and YouTube hosts and rejects invalid URLs"
+  :doc "web-fetch :get-domain extracts ordinary and YouTube hosts and rejects invalid URLs"
   (let ((fn (niwa-tool-get-domain
-             (niwa-tool-get "WebFetch" "niwa-web"))))
+             (niwa-tool-get "web-fetch" "niwa"))))
     (should fn)
     (should (equal "example.com"
                    (funcall fn '(:url "https://example.com/path"))))
@@ -113,12 +116,12 @@ the requested timeout budget but remove the race with connection/redirect I/O."
                       web-tools)))
 
   :doc "re-registering web tools replaces existing wrappers"
-  (let ((initial (niwa-tool-get "WebSearch" "niwa-web")))
+  (let ((initial (niwa-tool-get "web-search" "niwa")))
     (niwa-tool-web--register)
-    (let ((refreshed (niwa-tool-get "WebSearch" "niwa-web")))
+    (let ((refreshed (niwa-tool-get "web-search" "niwa")))
       (should refreshed)
       (should-not (eq initial refreshed))
-      (should (niwa-tool-get "WebFetch" "niwa-web")))))
+      (should (niwa-tool-get "web-fetch" "niwa")))))
 
 
 ;;
@@ -129,13 +132,13 @@ the requested timeout budget but remove the race with connection/redirect I/O."
   (test)
   :doc "returns nil for non-string result"
   (should (null (niwa-tool-web--render-fetch
-                 "WebFetch" '(:url "https://example.com/p") nil nil)))
+                 "web-fetch" '(:url "https://example.com/p") nil nil)))
 
   :doc "header extracts host from url; body-mode tracks data buffer"
   (let* ((body "Some fetched content\n")
          (plist (niwa-tool-web--render-fetch
-                 "WebFetch" '(:url "https://example.com/page") body nil)))
-    (should (string-match-p "\\`WebFetch: example\\.com " (plist-get plist :header)))
+                 "web-fetch" '(:url "https://example.com/page") body nil)))
+    (should (string-match-p "\\`web-fetch: example\\.com " (plist-get plist :header)))
     ;; No data buffer in this test → body-mode is nil (verbatim).
     (should (null (plist-get plist :body-mode))))
 
@@ -146,40 +149,40 @@ the requested timeout budget but remove the race with connection/redirect I/O."
       (with-temp-buffer
         (setq-local niwa--data-buffer data-buf)
         (let ((plist (niwa-tool-web--render-fetch
-                      "WebFetch" '(:url "https://example.com/") "body\n" nil)))
+                      "web-fetch" '(:url "https://example.com/") "body\n" nil)))
           (should (eq 'org-mode (plist-get plist :body-mode)))))))
 
   :doc "header shows size, status, type and the final host"
-  (should (equal "WebFetch: a.org → b.org — 2 kB, 200, text/html"
+  (should (equal "web-fetch: a.org → b.org — 2 kB, 200, text/html"
                  (plist-get (niwa-tool-web--render-fetch
-                             "WebFetch" '(:url "https://a.org/")
+                             "web-fetch" '(:url "https://a.org/")
                              "body" '(:host "a.org" :final-host "b.org" :bytes 2048
                                             :code 200 :content-type "text/html"))
                             :header)))
-  (should (equal "WebFetch: a.org — redirect not followed"
+  (should (equal "web-fetch: a.org — redirect not followed"
                  (plist-get (niwa-tool-web--render-fetch
-                             "WebFetch" '(:url "https://a.org/") "REDIRECT: ..."
+                             "web-fetch" '(:url "https://a.org/") "REDIRECT: ..."
                              '(:host "a.org" :redirect t))
                             :header)))
 
-  :doc "falls back to the url when host cannot be parsed"
+  :doc "omits malformed URLs when the host cannot be parsed"
   (let* ((body "content\n")
          (plist (niwa-tool-web--render-fetch
-                 "WebFetch" '(:url "not-a-url") body nil)))
-    (should (string-match-p "WebFetch: " (plist-get plist :header)))))
+                 "web-fetch" '(:url "not-a-url?private=42") body nil)))
+    (should (string-prefix-p "web-fetch: ? " (plist-get plist :header)))))
 
 (niwa-deftest niwa-tool-web--render-search ()
   ,test
   (test)
   :doc "returns nil for non-string result"
   (should (null (niwa-tool-web--render-search
-                 "WebSearch" '(:query "q") nil nil)))
+                 "web-search" '(:query "q") nil nil)))
 
   :doc "header includes the query and result count"
   (let* ((body "1. A\n   https://a/\n\n2. B\n   https://b/")
          (plist (niwa-tool-web--render-search
-                 "WebSearch" '(:query "niwa") body nil)))
-    (should (equal "WebSearch: niwa (2 results)" (plist-get plist :header)))
+                 "web-search" '(:query "niwa") body nil)))
+    (should (equal "web-search: niwa (2 results)" (plist-get plist :header)))
     ;; No data buffer in this test → body-mode is nil.
     (should (null (plist-get plist :body-mode))))
 
@@ -190,7 +193,7 @@ the requested timeout budget but remove the race with connection/redirect I/O."
       (with-temp-buffer
         (setq-local niwa--data-buffer data-buf)
         (let ((plist (niwa-tool-web--render-search
-                      "WebSearch" '(:query "x") "- a\n- b\n" nil)))
+                      "web-search" '(:query "x") "- a\n- b\n" nil)))
           (should (eq 'org-mode (plist-get plist :body-mode))))))))
 
 
@@ -201,7 +204,7 @@ the requested timeout budget but remove the race with connection/redirect I/O."
   "Run registered web tool NAME with ARGS and await its handler result."
   (let (results)
     (niwa-pipeline--step-handler
-     (list :tool (niwa-tool-get name "niwa-web") :args args :name name)
+     (list :tool (niwa-tool-get name "niwa") :args args :name name)
      (lambda (result) (push result results))
      (lambda (error) (ert-fail error)))
     ;; This watchdog covers real connection/redirect progress, not tool latency.
@@ -245,7 +248,7 @@ the requested timeout budget but remove the race with connection/redirect I/O."
                "<html><body><p>Readable page text.</p></body></html>")))
          (lambda (base)
            (let ((result (test-niwa-tool-web--call
-                          "WebFetch" (list :url (concat base "/redirect")))))
+                          "web-fetch" (list :url (concat base "/redirect")))))
              (should (string-match-p "Readable page text" (plist-get result :result)))
              (should (eq 'success (plist-get result :handler-status))))
            (should (buffer-live-p foreign))
@@ -260,7 +263,7 @@ the requested timeout budget but remove the race with connection/redirect I/O."
    (lambda (_) '("302 Found" "Location: https://other.invalid/page\r\n" ""))
    (lambda (base)
      (with-temp-buffer
-       (let ((result (test-niwa-tool-web--call "WebFetch" (list :url base))))
+       (let ((result (test-niwa-tool-web--call "web-fetch" (list :url base))))
          (should (eq 'success (plist-get result :handler-status)))
          (should (string-prefix-p "REDIRECT: 127.0.0.1 redirects to https://other.invalid/page"
                                   (plist-get result :result)))))))
@@ -274,7 +277,7 @@ the requested timeout budget but remove the race with connection/redirect I/O."
          '("200 OK" "Content-Type: application/json\r\n" "{\"a\": [1,\n 2]}")))
      (lambda (base)
        (let ((result (test-niwa-tool-web--call
-                      "WebFetch" (list :url (concat base "/doc.md")))))
+                      "web-fetch" (list :url (concat base "/doc.md")))))
          (should (equal markdown (plist-get result :result)))
          (should (equal '(:code 200 :content-type "text/markdown")
                         (list :code (plist-get (plist-get result :render-data) :code)
@@ -282,7 +285,7 @@ the requested timeout budget but remove the race with connection/redirect I/O."
                                                        :content-type)))))
        (should (equal "{\"a\": [1,\n 2]}"
                       (plist-get (test-niwa-tool-web--call
-                                  "WebFetch" (list :url (concat base "/data.json")))
+                                  "web-fetch" (list :url (concat base "/data.json")))
                                  :result))))))
 
   :doc "decodes HTML with the charset its header declares"
@@ -294,7 +297,7 @@ the requested timeout budget but remove the race with connection/redirect I/O."
             'no-conversion)))
    (lambda (base)
      (should (string-search "Grüße" (plist-get (test-niwa-tool-web--call
-                                                         "WebFetch" (list :url base))
+                                                         "web-fetch" (list :url base))
                                                         :result)))))
 
   :doc "names the final URL of a followed redirect"
@@ -304,7 +307,7 @@ the requested timeout budget but remove the race with connection/redirect I/O."
          '("301 Moved Permanently" "Location: /new\r\n" "")
        '("200 OK" "Content-Type: text/plain\r\n" "moved text")))
    (lambda (base)
-     (let ((result (test-niwa-tool-web--call "WebFetch" (list :url (concat base "/old")))))
+     (let ((result (test-niwa-tool-web--call "web-fetch" (list :url (concat base "/old")))))
        (should (equal (format "Redirected to %s/new\n\nmoved text" base)
                       (plist-get result :result))))))
 
@@ -318,14 +321,14 @@ the requested timeout budget but remove the race with connection/redirect I/O."
                   (lambda (cap &optional _model) (eq cap 'media)))
                  ((symbol-function 'gptel--model-mime-capable-p)
                   (lambda (mime &optional _model) (equal mime "image/png"))))
-         (let* ((result (test-niwa-tool-web--call "WebFetch" (list :url base)))
+         (let* ((result (test-niwa-tool-web--call "web-fetch" (list :url base)))
                 (item (car (plist-get result :media))))
            (should (eq 'success (plist-get result :handler-status)))
            (should (string-prefix-p "Image " (plist-get result :result)))
            (should (equal "image/png" (plist-get item :mime)))
            (should (equal png (base64-decode-string (plist-get item :data))))))
        (cl-letf (((symbol-function 'gptel--model-capable-p) #'ignore))
-         (let ((result (test-niwa-tool-web--call "WebFetch" (list :url base))))
+         (let ((result (test-niwa-tool-web--call "web-fetch" (list :url base))))
            (should (eq 'error (plist-get result :handler-status)))
            (should (string-search "does not accept image/png"
                                   (plist-get result :result))))))))
@@ -334,9 +337,9 @@ the requested timeout budget but remove the race with connection/redirect I/O."
   (niwa-test-http
    (lambda (_) (list "200 OK" "Content-Type: application/zip\r\n" "PK\3\4"))
    (lambda (base)
-     (let ((result (test-niwa-tool-web--call "WebFetch" (list :url base))))
+     (let ((result (test-niwa-tool-web--call "web-fetch" (list :url base))))
        (should (eq 'error (plist-get result :handler-status)))
-       (should (equal "Error: Binary content (application/zip, 4 bytes) is not readable by WebFetch"
+       (should (equal "Error: Binary content (application/zip, 4 bytes) is not readable by web-fetch"
                       (plist-get result :result))))))
 
   :doc "returns a PDF's text through pdftotext"
@@ -346,7 +349,7 @@ the requested timeout budget but remove the race with connection/redirect I/O."
      (lambda (_) (list "200 OK" "Content-Type: application/pdf\r\n"
                        test-niwa-tool-web--pdf))
      (lambda (base)
-       (let ((result (test-niwa-tool-web--call "WebFetch" (list :url base))))
+       (let ((result (test-niwa-tool-web--call "web-fetch" (list :url base))))
          (should (eq 'success (plist-get result :handler-status)))
          (should (string-search "Hello PDF" (plist-get result :result)))))))
 
@@ -358,7 +361,7 @@ the requested timeout budget but remove the race with connection/redirect I/O."
      (test-niwa-tool-web--with-session session
        (cl-letf (((symbol-function 'executable-find)
                   (test-niwa-tool-web--without-executable "pdftotext")))
-         (let* ((result (test-niwa-tool-web--call "WebFetch" (list :url base)))
+         (let* ((result (test-niwa-tool-web--call "web-fetch" (list :url base)))
                 (text (plist-get result :result)))
            (should (eq 'success (plist-get result :handler-status)))
            (should (string-match "\\`PDF saved as \\(sessions://[^/]+/executions/output/[^;]+\\);" text))
@@ -370,14 +373,14 @@ the requested timeout budget but remove the race with connection/redirect I/O."
      (with-temp-buffer
        (cl-letf (((symbol-function 'executable-find)
                   (test-niwa-tool-web--without-executable "pdftotext")))
-         (should (eq 'error (plist-get (test-niwa-tool-web--call "WebFetch" (list :url base))
+         (should (eq 'error (plist-get (test-niwa-tool-web--call "web-fetch" (list :url base))
                                        :handler-status)))))))
 
   :doc "HTTP failure becomes a canonical tool error"
   (niwa-test-http
    (lambda (_) '("500 Internal Server Error" "" "failed"))
    (lambda (base)
-     (let ((result (test-niwa-tool-web--call "WebFetch" (list :url base))))
+     (let ((result (test-niwa-tool-web--call "web-fetch" (list :url base))))
        (should (eq 'error (plist-get result :handler-status)))
        (should (string-prefix-p "Error:" (plist-get result :result))))))
 
@@ -394,7 +397,7 @@ the requested timeout budget but remove the race with connection/redirect I/O."
          nil))
      (lambda (base)
        (let ((result (test-niwa-tool-web--call
-                      "WebFetch" (list :url (concat base "/redirect")))))
+                      "web-fetch" (list :url (concat base "/redirect")))))
          (should (eq 'error (plist-get result :handler-status)))
          (should (string-match-p "timed out" (plist-get result :result))))
        (should (= 2 (length requests)))
@@ -591,7 +594,7 @@ the requested timeout budget but remove the race with connection/redirect I/O."
                            (lambda (&rest args)
                              (error "Synchronous DNS lookup: %S" args))))
                   (let ((result (plist-get (test-niwa-tool-web--call
-                                            "WebFetch" (list :url (concat a-base "/start")))
+                                            "web-fetch" (list :url (concat a-base "/start")))
                                            :result)))
                     ;; Give a stray connection time to arrive at B.
                     (accept-process-output nil 0.2)
@@ -809,6 +812,59 @@ display URL and snippet all link to DuckDuckGo's redirect for URL."
                 "1. A\n   https://a/\n   x\n\n2. B\n   https://b/")))
   (should (= 0 (niwa-tool-web--result-count "No results."))))
 
+(niwa-deftest niwa-tools-naming-web (:quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply 'niwa-lean)
+    (let ((route ',route) target)
+      (dolist (name '("web-search" "web-fetch"))
+        (let ((spec (list :tool (list "niwa" name))))
+          (niwa-preset-add-session-tool (if (eq route 'native) spec (list :discoverable spec)))))
+      (dolist (old '("WebSearch" "WebFetch" "niwa-web/WebSearch" "niwa-web/WebFetch"))
+        (should-not (niwa-tool-for-call old)))
+      (niwa-define-tool
+       :category "extra" :name "WebFetch" :description "Foreign namesake."
+       :args ((url string :required "Target")) :read-only-p t
+       :handler (lambda (_) (list :result "external body")))
+      (niwa-preset-add-session-tool '(:discoverable (:tool ("extra" "WebFetch"))))
+      (should (string-search "external body"
+                             (cadr (niwa-roster-test--probe "extra/WebFetch" '(:url "local") 'eval))))
+      (niwa-test-http
+       (lambda (request)
+         (cond
+          ((string-search " /search?" request)
+           (list "200 OK" "Content-Type: text/html\r\n"
+                 (test-niwa-tool-web--ddg-page
+                  (test-niwa-tool-web--ddg-result target "Manual" "Link"))))
+          ((string-search " /old?private=42 " request)
+           '("302 Found" "Location: /manual\r\n" ""))
+          (t (should (string-search " /manual " request))
+             '("200 OK" "Content-Type: text/plain\r\n" "Manual contents"))))
+       (lambda (base)
+         (setq target (concat base "/old?private=42"))
+         (let* ((niwa-tool-web--search-url (concat base "/search?q="))
+                (search (niwa-roster-test--probe "web-search" '(:query "manual") route))
+                (url (and (string-match (regexp-quote target) (cadr search))
+                          (match-string 0 (cadr search)))))
+           (should url)
+           (pcase-let ((`(,schema ,reply ,view) (niwa-roster-test--probe "web-fetch" (list :url url) route)))
+             (when (eq route 'native)
+               (let ((key (if (eq engine 'acp) :inputSchema :parameters)))
+                 (should (equal ["query"] (plist-get (plist-get (car search) key) :required)))
+                 (should (equal ["url"] (plist-get (plist-get schema key) :required)))))
+             (should (string-search "Manual contents" reply))
+             (with-current-buffer view
+               (niwa-view--full-rerender)
+               (goto-char (niwa-view-transcript-tail))
+               (search-backward "web-fetch: 127.0.0.1")
+               (should-not (string-search "private" (thing-at-point 'line t)))
+               (should (string-search "redirected" (thing-at-point 'line t)))
+               (niwa-view-toggle-section)
+               (should (search-forward "Manual contents" (niwa-view-transcript-tail) t))
+               (search-backward "web-search: manual (1 result)"))))))))
+  (route)
+  native
+  eval)
+
 (niwa-deftest niwa-tool-web--websearch
   (:before-each (niwa-tool-web--register))
   ,test
@@ -822,7 +878,7 @@ display URL and snippet all link to DuckDuckGo's redirect for URL."
             (test-niwa-tool-web--ddg-result "https://example.com/1" "Title 1" "Excerpt 1"))))
    (lambda (base)
      (let* ((niwa-tool-web--search-url (concat base "/html/?q="))
-            (result (test-niwa-tool-web--call "WebSearch" '(:query "two words"))))
+            (result (test-niwa-tool-web--call "web-search" '(:query "two words"))))
        (should (eq 'success (plist-get result :handler-status)))
        (should (equal "1. Title 1\n   https://example.com/1\n   Excerpt 1"
                       (plist-get result :result)))
@@ -838,15 +894,15 @@ display URL and snippet all link to DuckDuckGo's redirect for URL."
      (lambda (base)
        (let ((niwa-tool-web--search-url (concat base "/html/?q=")))
          (test-niwa-tool-web--call
-          "WebSearch" '(:query "eww" :allowed_domains ["gnu.org" "github.com"]))
+          "web-search" '(:query "eww" :allowed_domains ["gnu.org" "github.com"]))
          (test-niwa-tool-web--call
-          "WebSearch" '(:query "eww" :blocked_domains ["reddit.com"])))))
+          "web-search" '(:query "eww" :blocked_domains ["reddit.com"])))))
     (should (string-search "?q=eww%20site%3Agnu.org%20OR%20site%3Agithub.com " (cadr requests)))
     (should (string-search "?q=eww%20-site%3Areddit.com " (car requests))))
 
   :doc "rejects allowed and blocked domains together without searching"
   (let ((result (test-niwa-tool-web--call
-                 "WebSearch" '(:query "q" :allowed_domains ["a.org"]
+                 "web-search" '(:query "q" :allowed_domains ["a.org"]
                                          :blocked_domains ["b.org"]))))
     (should (eq 'error (plist-get result :handler-status)))
     (should (string-search "not both" (plist-get result :result)))
@@ -858,7 +914,7 @@ display URL and snippet all link to DuckDuckGo's redirect for URL."
                      test-niwa-tool-web--ddg-challenge))
    (lambda (base)
      (let* ((niwa-tool-web--search-url (concat base "/html/?q="))
-            (result (test-niwa-tool-web--call "WebSearch" '(:query "q"))))
+            (result (test-niwa-tool-web--call "web-search" '(:query "q"))))
        (should (eq 'error (plist-get result :handler-status)))
        (should (string-search "bot challenge" (plist-get result :result)))))))
 
@@ -898,7 +954,7 @@ display URL and snippet all link to DuckDuckGo's redirect for URL."
          (should-not niwa-tool-web--search-queue)))))))
 
 (defun test-niwa-tool-web--page-text (html base)
-  "Return WebFetch's readable text for HTML fetched from BASE."
+  "Return web-fetch's readable text for HTML fetched from BASE."
   (with-temp-buffer
     (set-buffer-multibyte nil)
     (insert (encode-coding-string html 'utf-8))
@@ -1164,7 +1220,7 @@ display URL and snippet all link to DuckDuckGo's redirect for URL."
                              (if (string-prefix-p base url) url
                                (concat base (url-filename (url-generic-parse-url url)))) args))))
            (let ((result (test-niwa-tool-web--call
-                          "WebFetch" '(:url "https://youtube.com/watch?v=abc"))))
+                          "web-fetch" '(:url "https://youtube.com/watch?v=abc"))))
              (should (eq 'success (plist-get result :handler-status)))
              (should (string-match-p "Video description" (plist-get result :result)))
              (should (string-match-p "\\[0:32\\]" (plist-get result :result)))
@@ -1234,7 +1290,7 @@ display URL and snippet all link to DuckDuckGo's redirect for URL."
                           (lambda (url &rest args)
                             (apply retrieve (concat base (url-filename (url-generic-parse-url url))) args))))
                  (let ((result (test-niwa-tool-web--call
-                                "WebFetch" '(:url "https://youtube.com/watch?v=abc"))))
+                                "web-fetch" '(:url "https://youtube.com/watch?v=abc"))))
                    (should (eq 'error (plist-get result :handler-status)))
                    (should (string-match-p "Error" (plist-get result :result)))
                    (when (eq stage 'captions)

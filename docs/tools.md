@@ -517,7 +517,15 @@ temporary, undisplayed Info buffer, leaving the user's Info buffer and window
 layout alone even when a live chat redraws during navigation. Library source
 must resolve inside a local load-path directory.
 
-WebSearch queries DuckDuckGo's HTML endpoint, independent of EWW's
+Use `web-search` and `web-fetch` for native calls, live Eval and discovery
+(`tools://web-search`, `tools://web-fetch`). Both belong to group `web`.
+For example, `(niwa-call-tool "web-fetch" :url "https://example.org/")`
+reads a known page. Update exact preset selectors, skill restrictions and
+hook matchers for `niwa-web/WebSearch` and `niwa-web/WebFetch` (formerly
+`WebSearch` and `WebFetch` on native calls). The new explicit paths are
+`("niwa" "web-search")` and `("niwa" "web-fetch")`.
+
+`web-search` queries DuckDuckGo's HTML endpoint, independent of EWW's
 `eww-search-prefix`, with two searches active at a time. It parses
 DuckDuckGo's result blocks rather than every link on the page: each result
 contributes its title, its destination unwrapped from DuckDuckGo's `uddg`
@@ -529,7 +537,7 @@ label boundary, so filtering holds even when DuckDuckGo ignores the terms.
 DuckDuckGo's bot challenge page is a tool error, distinct from an empty
 result.
 
-WebFetch asks for `text/markdown` first, so servers that can send markdown do,
+`web-fetch` asks for `text/markdown` first, so servers that can send markdown do,
 and returns a response by its content type. HTML and XHTML are decoded with the
 header charset, else a `<meta>` charset, else UTF-8, and rendered as readable
 text with EWW/SHR. Links keep their targets as markdown links, `[text](url)`,
@@ -564,8 +572,9 @@ copy, extraction failure fails the call. Other
 content types are tool errors naming the type and size. A response without a
 content type is sniffed as PDF, HTML, binary (a NUL byte early on) or text.
 When redirects moved the request, the result's first line names the final URL.
-WebFetch's renderer header shows the requested host, the final host when it
-differs, and the size, status and content type. YouTube URLs retrieve video
+The `web-fetch` header shows the host, redirect outcome, size, status and
+content type. Headers and guest details omit URL queries. This does not
+redact the actual results or stored evidence. YouTube URLs retrieve video
 descriptions and English captions.
 
 Web retrieval accepts only `http` and `https` URLs with a host, both as the
@@ -573,11 +582,11 @@ requested URL and as every redirect target, so neither a model-supplied URL nor
 a `Location` header reaches `file:` or other URL handlers. Redirects are followed
 by niwa rather than by `url-http`: each request binds `url-max-redirections`
 to 0 and repeats its method, body and headers, as `url-http` adjusted them for
-the redirect. At most ten redirects are followed. WebFetch follows only a
+the redirect. At most ten redirects are followed. `web-fetch` follows only a
 same-origin redirect: the same scheme, exactly the same host name as url.el
 parses it, and the same port, or an `http` to `https` upgrade between the
 default ports. Any other redirect, including a `www.` variant or another port,
-is returned as a `REDIRECT:` result naming the URL. WebSearch and the
+is returned as a `REDIRECT:` result naming the URL. `web-search` and the
 YouTube stages contact fixed hosts and follow every redirect. A redirect
 without a `Location` header never completes in `url-http` and ends in the
 timeout.
@@ -1044,7 +1053,7 @@ output.
 
 Per-tool character limits are: Grep 20k, Bash/Eval 30k,
 Glob 30k, Ask 30k, Xref*/Imenu 20k, Treesitter 30k,
-WebFetch 50k. Read/ApplyPatch: nil (self-bounded or short). Agent
+web-fetch 50k. Read/ApplyPatch: nil (self-bounded or short). Agent
 `RESULT` mailbox records inline at most a 32,768-character preview of the final response;
 the retained agent resource keeps the complete latest settled payload and
 terminal outcome.

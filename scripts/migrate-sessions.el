@@ -192,7 +192,9 @@ Return POLICY itself when no conversion is needed."
       (nconc meta (list :unverified-output-path path))))
   (plist-put data :output-bindings nil))
 
-(defconst niwa-migrate-session--v0.10.0-tool-identities nil
+(defconst niwa-migrate-session--v0.10.0-tool-identities
+  '((("niwa-web" "WebFetch") . ("niwa" "web-fetch"))
+    (("niwa-web" "WebSearch") . ("niwa" "web-search")))
   "Exact ((OLD-CATEGORY OLD-NAME) . (NEW-CATEGORY NEW-NAME)) mappings.
 Only structured grants migrate, never historical calls or free text.")
 

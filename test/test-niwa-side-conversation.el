@@ -873,8 +873,8 @@
                 (should
                  (equal
                   '("Read" "Glob" "Grep" "XrefReferences"
-                    "XrefDefinitions" "Imenu" "Treesitter" "WebSearch"
-                    "WebFetch" "ApplyPatch" "Bash"
+                    "XrefDefinitions" "Imenu" "Treesitter" "web-search"
+                    "web-fetch" "ApplyPatch" "Bash"
                     "WriteStdin" "StopExecution")
                   (mapcar #'gptel-tool-name gptel-tools)))
                 (let ((fsm (gptel-make-fsm

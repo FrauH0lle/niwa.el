@@ -107,7 +107,7 @@
                     "NoteWrite" "Notify" "Outbox" "Read" "Schedule" "SendMessage" "SharedCreate"
                     "SharedEdit" "SharedSaveImage" "Skill" "StopExecution" "TaskWrite" "Treesitter"
                     "UpdateGoal" "WaitAgent" "WriteStdin" "XrefDefinitions" "XrefReferences"
-                    "niwa-web/WebFetch" "niwa-web/WebSearch")))
+                    "web-fetch" "web-search")))
     (dolist (name (remove "Outbox" builtins))
       (niwa-tool-clear-registry)
       (let ((gptel--known-tools nil))
@@ -133,17 +133,17 @@
   (("ApplyPatch" "Bash" "Eval" "Glob" "Grep" "Monitor" "Notify" "Read" "Schedule" "Skill" "WriteStdin")
    ("Agent" "Ask" "CreateGoal" "EmacsDescribe" "EmacsFind" "Imenu" "InterruptAgent" "NoteWrite"
     "SendMessage" "SharedCreate" "SharedEdit" "SharedSaveImage" "StopExecution" "TaskWrite"
-    "Treesitter" "WaitAgent" "XrefDefinitions" "XrefReferences" "niwa-web/WebFetch" "niwa-web/WebSearch")
+    "Treesitter" "WaitAgent" "XrefDefinitions" "XrefReferences" "web-fetch" "web-search")
    (tools) (agents executions goal inbox info quotas skills tasks) nil)
   niwa-implement t Read
   (("Agent" "ApplyPatch" "Ask" "Bash" "EmacsDescribe" "EmacsFind" "Glob" "Grep" "Imenu"
     "InterruptAgent" "Monitor" "NoteWrite" "Notify" "Read" "Schedule" "SendMessage" "Skill"
     "StopExecution" "TaskWrite" "Treesitter" "WaitAgent" "WriteStdin" "XrefDefinitions" "XrefReferences"
-    "niwa-web/WebFetch" "niwa-web/WebSearch")
+    "web-fetch" "web-search")
    nil (agents executions goal inbox info quotas skills tasks tools) nil
    ("Agent" "Ask" "EmacsDescribe" "EmacsFind" "Imenu" "InterruptAgent" "NoteWrite" "SendMessage"
     "StopExecution" "TaskWrite" "Treesitter" "WaitAgent" "XrefDefinitions" "XrefReferences"
-    "niwa-web/WebFetch" "niwa-web/WebSearch")))
+    "web-fetch" "web-search")))
 
 (niwa-deftest niwa-tools-naming-retained (:quiet t)
   (niwa-roster-test--with-engines

@@ -6,7 +6,7 @@
 
 ;;; Commentary:
 
-;; Native WebSearch and WebFetch tools using EWW, SHR and url-retrieve.
+;; Native web-search and web-fetch tools using EWW, SHR and url-retrieve.
 ;; Every HTTP stage owns its timeout, response buffers and settlement.
 ;; Tool calls retain the niwa permission, persistence and display pipeline.
 
@@ -463,23 +463,23 @@ terms to the query and filter the returned results."
 ;;; Page and YouTube retrieval
 
 (defun niwa-tool-web--redirect-decision (from target)
-  "Return how WebFetch handles a redirect from FROM to TARGET.
+  "Return how web-fetch handles a redirect from FROM to TARGET.
 A cross-origin redirect never connects; it must make a separate tool call."
   (if (niwa-tool-web--same-origin-p from target)
       'follow
     (cons 'result (format "REDIRECT: %s redirects to %s. Redirects to \
- another host or port are not followed; call WebFetch with url=%S to continue."
+ another host or port are not followed; call web-fetch with url=%S to continue."
                           (niwa-tool-web--url-host from) target target))))
 
 (defvar niwa-tool-web--accept "text/markdown, text/html;q=0.9, */*;q=0.8"
-  "Accept header of WebFetch requests; servers able to send markdown do.")
+  "Accept header of web-fetch requests; servers able to send markdown do.")
 
 (defvar niwa-tool-web--image-max-bytes (* 10 1024 1024)
-  "Maximum size of an image WebFetch attaches.")
+  "Maximum size of an image web-fetch attaches.")
 
 (defconst niwa-tool-web--image-types
   '("image/png" "image/jpeg" "image/gif" "image/webp")
-  "Image MIME types WebFetch can attach as media.")
+  "Image MIME types web-fetch can attach as media.")
 
 (defun niwa-tool-web--body-kind (type)
   "Return the kind of the response body at point with MIME TYPE.
@@ -506,7 +506,7 @@ the body itself decides."
    (t 'binary)))
 
 (defun niwa-tool-web--response ()
-  "Return the response at point as a plist for WebFetch.
+  "Return the response at point as a plist for web-fetch.
 :url is the final URL, :code the HTTP status, :type the MIME type,
 :kind the body's kind and :bytes its size.  HTML and text bodies are
 decoded into :text; others stay raw bytes in :data."
@@ -572,7 +572,7 @@ whatever the session's execution target, owned by agent ORIGIN."
         (error (settle nil (error-message-string err)))))))
 
 (defvar niwa-tool-web--pdf-save-max-bytes (* 25 1024 1024)
-  "Maximum size of a fetched PDF WebFetch saves as a session artifact.")
+  "Maximum size of a fetched PDF web-fetch saves as a session artifact.")
 
 (defun niwa-tool-web--save-pdf (data session buffer)
   "Save PDF DATA as an artifact of SESSION and return its address.
@@ -586,7 +586,7 @@ storage or when DATA exceeds `niwa-tool-web--pdf-save-max-bytes'."
       (niwa-resource-artifact-address path session))))
 
 (defun niwa-tool-web--pdf-result (text error saved)
-  "Return WebFetch's text for a PDF with extracted TEXT or ERROR.
+  "Return web-fetch's text for a PDF with extracted TEXT or ERROR.
 SAVED is the PDF's artifact address, or an error string when saving
 failed, or nil."
   (concat
@@ -600,18 +600,18 @@ failed, or nil."
          (t text))))
 
 (defun niwa-tool-web--fetch-result (url response context deliver)
-  "Deliver WebFetch's handler result for URL's RESPONSE to DELIVER.
+  "Deliver web-fetch's handler result for URL's RESPONSE to DELIVER.
 CONTEXT holds what the handler captured at entry: the `:images' types
 the model accepts, the `:origin' owning a PDF helper, and the
 `:session' and `:buffer' that save a PDF.  Signal an error for content
-WebFetch cannot return."
+web-fetch cannot return."
   (let* ((final (plist-get response :url))
          (type (plist-get response :type))
          (bytes (plist-get response :bytes))
          (redirected (and (not (equal final (url-recreate-url (url-generic-parse-url url))))
                           final))
          (prefix (if redirected (format "Redirected to %s\n\n" final) ""))
-         (render (list :kind 'web :tool "WebFetch"
+         (render (list :kind 'web :tool "web-fetch"
                        :host (niwa-tool-web--url-host url)
                        :final-host (and redirected (niwa-tool-web--url-host final))
                        :code (plist-get response :code)
@@ -654,7 +654,7 @@ WebFetch cannot return."
               (if (and error (not saved))
                   (funcall deliver (list :result (concat "Error: " error) :status 'error))
                 (text-result (niwa-tool-web--pdf-result text error saved)))))))
-        (_ (error "Binary content (%s, %d bytes) is not readable by WebFetch"
+        (_ (error "Binary content (%s, %d bytes) is not readable by web-fetch"
                   (or type "unknown type") bytes))))))
 
 (defun niwa-tool-web--fetch (callback args)
@@ -682,7 +682,7 @@ their extracted text."
                     (if error
                         (list :result (or value (concat "Error: " error)) :status 'error)
                       (list :result value
-                            :render-data (list :kind 'web :tool "WebFetch"
+                            :render-data (list :kind 'web :tool "web-fetch"
                                                :host (niwa-tool-web--url-host url)
                                                :chars (length value))))))
          video-id)
@@ -694,7 +694,7 @@ their extracted text."
           ((stringp value)
            (funcall deliver
                     (list :result value
-                          :render-data (list :kind 'web :tool "WebFetch"
+                          :render-data (list :kind 'web :tool "web-fetch"
                                              :host (niwa-tool-web--url-host url)
                                              :redirect t :chars (length value)))))
           (t (condition-case err
@@ -842,7 +842,7 @@ CHUNK-TIME is the number of seconds per paragraph (default 30)."
 ;;; Renderers
 
 (defun niwa-tool-web--render-transform (name args result)
-  "Return bounded render metadata for WebSearch NAME with ARGS and RESULT."
+  "Return bounded render metadata for web-search NAME with ARGS and RESULT."
   (list :kind 'web
         :tool name
         :query (plist-get args :query)
@@ -866,7 +866,7 @@ body."
   (when (stringp result)
     (let* ((url (plist-get args :url))
            (host (or (plist-get render-data :host)
-                     (niwa-tool-web--url-host url) url "?"))
+                     (niwa-tool-web--url-host url) "?"))
            (final (plist-get render-data :final-host))
            (bytes (plist-get render-data :bytes))
            (details
@@ -881,10 +881,10 @@ body."
              (t (format "%d chars" (or (plist-get render-data :chars)
                                        (length result)))))))
       (list :header (format "%s: %s%s \u2014 %s"
-                            (or name "WebFetch") host
-                            (if (and final (not (equal final host)))
-                                (concat " \u2192 " final)
-                              "")
+                            (or name "web-fetch") host
+                            (cond ((null final) "")
+                                  ((equal final host) " (redirected)")
+                                  (t (concat " \u2192 " final)))
                             details)
             :body result
             :body-mode (niwa-view-data-buffer-major-mode)
@@ -895,11 +895,11 @@ body."
 Header shows the query and result count; body fontifies in the data
 buffer's major mode (see `niwa-tool-web--render-fetch' for why)."
   (when (stringp result)
-    (let* ((query (or (plist-get args :query) ""))
+    (let* ((query (niwa-tool-web-summary (or (plist-get args :query) "")))
            (count (or (plist-get render-data :results)
                       (niwa-tool-web--result-count result))))
       (list :header (format "%s: %s (%d result%s)"
-                            (or name "WebSearch") query count
+                            (or name "web-search") query count
                             (if (= count 1) "" "s"))
             :body result
             :body-mode (niwa-view-data-buffer-major-mode)

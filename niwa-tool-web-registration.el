@@ -19,7 +19,7 @@
   "Register niwa's native web tools."
 
   (niwa-define-tool
-    :name "WebSearch"
+    :name "web-search"
     :description "Search the web with DuckDuckGo for titled result links and snippets."
     :summary "Search the web for the top results to a query."
     :prompt-file "prompts/tools/websearch.md"
@@ -33,21 +33,19 @@
                             "Never return results on these domains or their subdomains."
                             :items (:type string)))
     :async-p t
-    :category "niwa-web"
     :groups (web)
     :read-only-p t
     :render-transform #'niwa-tool-web--render-transform
     :renderer '((success . niwa-tool-web--render-search)))
 
   (niwa-define-tool
-    :name "WebFetch"
+    :name "web-fetch"
     :description "Fetch a URL as readable text, or an image or PDF it serves."
     :summary "Fetch and read the contents of a URL."
     :prompt-file "prompts/tools/webfetch.md"
     :handler #'niwa-tool-web--fetch
     :args ((url string :required "The URL to fetch."))
     :async-p t
-    :category "niwa-web"
     :groups (web)
     :read-only-p t
     :max-result-size 50000

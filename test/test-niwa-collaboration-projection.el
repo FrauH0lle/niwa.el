@@ -110,6 +110,34 @@
         (should (string-search "searched 1 pattern (1 failed)"
                                (plist-get running :summary)))))))
 
+(niwa-deftest niwa-collaboration-tool-presentation/web ()
+  (with-temp-buffer
+    (niwa--transcript-org-mode)
+    (niwa-tools-register)
+    (let* ((url "https://docs.example/page?private=42")
+           (args (list :url url))
+           (expr (format "(niwa-call-tool \"web-fetch\" :url %S)" url))
+           (child (list :tool "web-fetch" :args args :status 'success :result "page body"))
+           (data (list :kind 'eval :direct-tool "web-fetch" :calls (list child)))
+           (call (list :name "Eval" :args (list :expression expr) :result "wrapped" :render-data data)))
+      (dolist (name '("web-fetch" "WebFetch" "niwa-web/WebFetch"))
+        (let ((row (niwa-collaboration-tool-presentation
+                    (list :name name :args args :result "Error: refused" :render-data '(:status error)))))
+          (should (equal name (plist-get row :name)))
+          (should (equal "failed" (plist-get row :status)))
+          (should (string-search "docs.example" (plist-get row :header)))
+          (should-not (string-search "private" (prin1-to-string row)))))
+      (let ((row (niwa-collaboration-tool-presentation call)))
+        (should (equal "web-fetch" (plist-get row :name)))
+        (should (equal "page body" (plist-get row :body)))
+        (should-not (string-search "private" (prin1-to-string row))))
+      (setf (plist-get call :render-data) (plist-put data :status 'error))
+      (let ((row (niwa-collaboration-tool-presentation call)))
+        (should (equal "Eval" (plist-get row :name)))
+        (should (equal "failed" (plist-get row :status)))
+        (should-not (string-search "private" (prin1-to-string row))))
+      (should (equal url (plist-get args :url))))))
+
 (niwa-deftest niwa-collaboration-tool-presentation/approval ()
   ,test
   (test)
