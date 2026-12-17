@@ -68,7 +68,7 @@
                   nil (niwa-inspections-test--role
                        '((:inspect tools) (:discoverable (:inspect agents))
                          (:discoverable (:tool "imenu")))))))
-      (should (equal (sort names) '("read" "imenu")))
+      (should (equal (sort names) '("imenu" "read")))
       (should (string-search "tools://imenu imenu [Native" (nth 0 results)))
       (should (string-search "file_path" (nth 1 results)))
       (should (string-search "Workspace roots observed" (nth 2 results)))

@@ -51,7 +51,7 @@
                       (if bash '(("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://\")"))
                         '(("read" :file_path "tools://"))))))
           (should (equal (sort names #'string<)
-                         (if bash '("bash" "eval") '("ApplyPatch" "read" "bash" "eval"))))
+                         (if bash '("bash" "eval") '("ApplyPatch" "bash" "eval" "read"))))
           (should (string-search "tools://execution-io execution-io [live eval" result))
           (should-not (string-search "tools://skill" result))
           (let ((description (plist-get (cl-find "eval" schemas :key (lambda (s) (plist-get s :name))
@@ -79,7 +79,7 @@
         (when (eq preset 'niwa-bash) (should-not (string-search "tools://" result)))
         (pcase preset
           ('niwa-bash (should (equal names '("bash"))))
-          ('niwa-lean (should (equal (sort names #'string<) '("ApplyPatch" "read" "bash"))))
+          ('niwa-lean (should (equal (sort names #'string<) '("ApplyPatch" "bash" "read"))))
           (_ (should (member "skill" names))
              (should (member "imenu" names))
              (should-not (member "agent-start" names))))))))

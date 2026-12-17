@@ -138,7 +138,7 @@ Return the path for a follow-up through the decoded configuration."
                                            '(("read" :file_path "tools://")
                                              ("imenu" :file_path "check.el")) nil role)))
         (should (string-search "Check local definitions." input))
-        (should (equal (sort names #'string<) (if promote '("read" "imenu") '("read"))))
+        (should (equal (sort names #'string<) (if promote '("imenu" "read") '("read"))))
         (if promote
             (should (string-search "local-check" reply))
           (should-not (string-search "tools://imenu" catalog))
