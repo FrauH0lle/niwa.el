@@ -1775,16 +1775,18 @@ async function main() {
 
   // Grep rows carry path and line as their own structure, and each
   // match line picks its language from its own path.
-  await deliver({t: 'record', record: {
-    id: 'grep', kind: 'tool', revision: 0, name: 'grep', status: 'completed',
-    summary: 'Grep', detail: 'defun',
-    result: 'niwa-view.el:42:(defun demo ()\nrelay/main.go:9:func main() {',
-  }});
-  const grepFlat = JSON.stringify(findByRecordId(nodes.transcript, 'grep'),
-                                  (k, v) => (k === 'parent' ? undefined : v));
-  assert.match(grepFlat, /"className":"gpath"/);
-  assert.match(grepFlat, /"className":"gline"/);
-  assert.match(grepFlat, /"className":"tok-kw"/);
+  for (const name of ['grep', 'Grep']) {
+    await deliver({t: 'record', record: {
+      id: name, kind: 'tool', revision: 0, name, status: 'completed',
+      summary: name, detail: 'defun',
+      result: 'niwa-view.el:42:(defun demo ()\nrelay/main.go:9:func main() {',
+    }});
+    const grepFlat = JSON.stringify(findByRecordId(nodes.transcript, name),
+                                    (k, v) => (k === 'parent' ? undefined : v));
+    assert.match(grepFlat, /"className":"gpath"/);
+    assert.match(grepFlat, /"className":"gline"/);
+    assert.match(grepFlat, /"className":"tok-kw"/);
+  }
 
   // A result with no language to infer stays plain text.
   await deliver({t: 'record', record: {
@@ -1811,15 +1813,16 @@ async function main() {
   }
 
   // Glob dims the directory so basenames scan.
-  await deliver({t: 'record', record: {
-    id: 'glob', kind: 'tool', revision: 0, name: 'glob', status: 'completed',
-    summary: 'Glob', detail: '**/*.el', result: 'relay/viewer/viewer.js',
-  }});
-  const globFlat = JSON.stringify(findByRecordId(nodes.transcript, 'glob'),
-                                  (k, v) => (k === 'parent' ? undefined : v));
-  assert.match(globFlat, /"className":"gpath"/);
-  assert.match(textOf(findByRecordId(nodes.transcript, 'glob')),
-               /relay\/viewer\/viewer\.js/);
+  for (const name of ['glob', 'Glob']) {
+    await deliver({t: 'record', record: {
+      id: name, kind: 'tool', revision: 0, name, status: 'completed',
+      summary: name, detail: '**/*.el', result: 'relay/viewer/viewer.js',
+    }});
+    const row = findByRecordId(nodes.transcript, name);
+    assert.match(JSON.stringify(row, (k, v) => (k === 'parent' ? undefined : v)),
+                 /"className":"gpath"/);
+    assert.match(textOf(row), /relay\/viewer\/viewer\.js/);
+  }
 
   // Eval answers with a printed Lisp value.
   for (const name of ['eval', 'Eval']) {
@@ -1833,7 +1836,7 @@ async function main() {
   }
 
   await deliver({t: 'remove',
-                 ids: ['read', 'grep', 'plain', ...locations, 'glob', 'eval', 'Eval']});
+                 ids: ['read', 'grep', 'Grep', 'plain', ...locations, 'glob', 'Glob', 'eval', 'Eval']});
 
   // Guest badge renders on the attributed prompt only.
   const guestTurn = findByRecordId(nodes.transcript, 'guest-user');

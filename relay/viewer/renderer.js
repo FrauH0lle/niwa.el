@@ -191,9 +191,9 @@
   // its own path.
   const GREP_LINE = /^([^\s:][^:]*):(\d+):([\s\S]*)$/;
   const LOCATED_TOOLS = new Set(
-    ['Grep', 'xref-references', 'xref-definitions', 'imenu',
+    ['grep', 'xref-references', 'xref-definitions', 'imenu',
      // Saved rows retain the original call name.
-     'XrefReferences', 'XrefDefinitions', 'Imenu']);
+     'Grep', 'XrefReferences', 'XrefDefinitions', 'Imenu']);
 
   function renderGrepResult(text) {
     const pre = el('pre', 'result');
@@ -233,7 +233,7 @@
   function renderToolResult(record, text) {
     const name = record.name || '';
     if (LOCATED_TOOLS.has(name)) return renderGrepResult(text);
-    if (name === 'Glob') return renderPathList(text);
+    if (name === 'glob' || name === 'Glob') return renderPathList(text);
     // Eval answers with a printed Lisp value.
     if (name === 'eval' || name === 'Eval') {
       const pre = el('pre', 'result');
