@@ -226,12 +226,18 @@
       (should-not (string-match-p "\\\\|" text))))
 
   :doc "inline-code pipes, escapes, and backticks stay in one cell"
-  (with-temp-buffer
-    (insert "| Fn | Doc |\n|---|---|\n| `a|b` | `c\\|d` |\n")
-    (niwa-view-table-decorate (point-min) (point-max) nil)
-    (should (string-search "│ `a|b` │ `c\\|d` │"
-                           (buffer-substring-no-properties
-                            (point-min) (point-max)))))
+  (dolist (hide '(nil t))
+    (with-temp-buffer
+      (let ((niwa-view-hide-markdown-markup hide)
+            niwa-view--markdown-fontify-buffer)
+        (unwind-protect
+            (progn
+              (insert "| Fn | Doc |\n|---|---|\n| `a|b` | `c\\|d` |\n")
+              (niwa-view-table-decorate (point-min) (point-max) nil)
+              (should (string-search (if (and hide (niwa-view--markdown-fontify-mode))
+                                         "│ a|b │ c\\|d │" "│ `a|b` │ `c\\|d` │")
+                                     (buffer-string))))
+          (niwa-view--release-markdown-fontify-buffer)))))
 
   :doc "multiple tables render independently"
   (with-temp-buffer

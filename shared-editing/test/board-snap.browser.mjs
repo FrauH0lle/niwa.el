@@ -24,6 +24,9 @@ async function dragTo(page, frame, from, to) {
   await page.mouse.move(...await at(page, frame, ...to));
 }
 const drop = async (page, frame) => { await page.mouse.up(); await saved(frame); };
+// Presence is coalesced; a fast save can retire the preview before the next send.
+const waitForPreview = (page, x) => page.waitForFunction(x =>
+  window.messages.findLast(m => m.type === 'presence' && m.preview)?.preview.shapes[0].box[0] === x, x);
 /* The box the last preview sent to peers gives element ID. */
 const peerBox = async (page, id) => (await sent(page, 'presence')).filter(m => m.preview).at(-1).preview.shapes.find(s => s.id === id).box;
 /* Where the lone selected element is drawn now: its outline, less the gap. */
@@ -102,6 +105,7 @@ test('board grid, snap to grid and smart guides', async (t) => {
     const {page, frame} = await open({content:[rect('m', 103, 107, 90, 50)], boardView:{snap:true, guides:false}});
     await dragTo(page, frame, [140, 130], [173, 171]);
     assert.equal(await frame.locator('#selection .guides').count(), 0);
+    await waitForPreview(page, 140);
     await drop(page, frame);
     assert.deepEqual(box(await read(page), 'm'), [140, 140, 90, 50]);
     assert.deepEqual(await peerBox(page, 'm'), [140, 140, 90, 50]);
@@ -125,6 +129,7 @@ test('board grid, snap to grid and smart guides', async (t) => {
     // The left edge comes to x = 251, four units from the off-grid edge at 247.
     await dragTo(page, frame, [110, 625], [261, 628]);
     assert.ok(await frame.locator('#selection .guides .line').count() > 0);
+    await waitForPreview(page, 247);
     await drop(page, frame);
     assert.equal(await frame.locator('#selection .guides').count(), 0);
     assert.deepEqual(box(await read(page), 'm'), [247, 600, 20, 50]);
@@ -177,7 +182,7 @@ test('board grid, snap to grid and smart guides', async (t) => {
     await mover.page.mouse.down();
     await mover.page.mouse.move(from[0] + 100, from[1]);
     await mover.page.mouse.move(from[0] + 152, from[1]);
-    await mover.page.waitForFunction(() => window.messages.findLast(m => m.type === 'presence' && m.preview)?.preview.shapes[0].box[0] === 247);
+    await waitForPreview(mover.page, 247);
     const [snapped, drawn] = await peerSees(), count = await previews();
     assert.equal(snapped, 247);
     // Alt alone, the pointer still: the peer must learn of the free position

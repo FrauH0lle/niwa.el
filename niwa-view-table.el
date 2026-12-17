@@ -189,10 +189,12 @@ Keep the source positions on the remaining text for table splicing."
     (setq text (substring (niwa-view--fontify-as (concat "x " content) 'markdown-mode) 2))
     ;; Font Lock removes existing faces, including projected link buttons.
     (while (< pos (length text))
-      (let ((next (min (next-single-property-change pos 'face content (length content))
+      (let ((next (min (next-property-change pos content (length content))
                        (next-single-property-change pos 'font-lock-face text (length text)))))
-        (when-let* ((face (get-text-property pos 'face content)))
-          (put-text-property pos next 'face face text))
+        (if (get-text-property pos 'button content)
+            (add-text-properties pos next (text-properties-at pos content) text)
+          (when-let* ((face (get-text-property pos 'face content)))
+            (put-text-property pos next 'face face text)))
         ;; Pixel measurement and view buffers can run without Font Lock.
         (when-let* ((face (get-text-property pos 'font-lock-face text)))
           (add-face-text-property pos next face t text))

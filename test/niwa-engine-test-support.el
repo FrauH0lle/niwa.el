@@ -47,6 +47,10 @@ fixture; a survivor would fire inside a later test."
   (test-niwa-session-persistence--release-and-kill buffer session)
   ;; Killing the root buffer can close its retained ACP client too.
   (accept-process-output nil 0.01)
+  ;; Release can queue publication rollback.  Cancelling its transport
+  ;; before settlement schedules a replacement timer in the next test.
+  (niwa-test--await 5 "Fixture publication did not settle"
+    (not (niwa-session-publication-busy-p session)))
   (niwa-workspace-clear-registry)
   (niwa-test--cancel-stray-lease-timers)
   (cl-remove-if (lambda (timer)

@@ -1290,6 +1290,8 @@
 
   :doc "table links keep canonical source and activation across rerenders"
   (niwa-test--with-displayed-buffer
+    ;; Match a real view: Markdown Font Lock manages button properties.
+    (require 'markdown-ts-mode nil t)
     (let ((source (concat "| Person | Site |\n"
                           "|---|---|\n"
                           "| Ada | [Home](https://example.test) |")))
@@ -1298,9 +1300,10 @@
       (dotimes (pass 2)
         (goto-char (point-min))
         (search-forward "Home")
-        (should (equal "https://example.test"
-                       (button-get (button-at (match-beginning 0))
-                                   'niwa-view-url)))
+        (let ((button (button-at (match-beginning 0))))
+          (should button)
+          (should (eq #'niwa-view--open-url-action (button-get button 'action)))
+          (should (equal "https://example.test" (button-get button 'niwa-view-url))))
         (should (equal source
                        (substring-no-properties
                         (get-text-property
