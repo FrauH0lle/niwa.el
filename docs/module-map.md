@@ -307,7 +307,7 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-patch-registration.el ApplyPatch catalog and callback autoloads
   niwa-tool-patch.el       ApplyPatch parsing, matching, proposal baselines and rendering
   niwa-tool-note.el        NoteWrite catalog and handler autoloads
-  niwa-tool-code.el        XrefReferences, XrefDefinitions, Imenu, Treesitter
+  niwa-tool-code.el        xref-references, xref-definitions, imenu, tree-sitter
   niwa-tool-exec-registration.el Bash/Eval/execution-control catalog and callback autoloads
   niwa-eval-bridge.el     live Emacs Lisp to ordinary Niwa tool dispatch
   niwa-tool-exec.el        Bash/Eval lifecycle and rendering
@@ -325,7 +325,7 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-outbox.el      Outbox replies and draft pull requests for responsible sessions
   niwa-tool-editing.el     SharedCreate/Edit/SaveImage tools, artifact:// views
   niwa-tool-skills.el      Skill preparation tool
-  niwa-tool-introspect.el  EmacsDescribe/EmacsFind introspection
+  niwa-tool-introspect.el  emacs-describe/emacs-find introspection
   niwa-tool-usage.el       Explicit quota Read: access and parallel retrieval
   niwa-buddy.el            edit recording, diff assembly, briefs, review requests
   niwa-buddy-feed.el       /buddy: feed a session's plan, Goal, or exchange to Buddy

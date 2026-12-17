@@ -1,15 +1,15 @@
 List a file's symbol outline using its Emacs major mode's Imenu index.
 
-### When to use `Imenu`
+### When to use `imenu`
 
 - Find named definitions or sections and their locations in one file.
 
-### When NOT to use `Imenu`
+### When NOT to use `imenu`
 
 - Searching multiple files or finding references to a symbol.
 - Reading implementation text; an outline contains names and locations only.
 
-### How to use `Imenu`
+### How to use `imenu`
 
 - Pass one existing file path, not a directory or glob. An existing visiting
   buffer is used, including its unsaved contents.
@@ -21,14 +21,14 @@ List a file's symbol outline using its Emacs major mode's Imenu index.
 ### Examples of good usage
 
 <example>
-Imenu(file_path="src/auth.js")
+imenu(file_path="src/auth.js")
 -> Inspect the outline and locations provided by this file's major mode.
 </example>
 
 ### Examples of bad usage
 
 <example>
-Imenu(file_path="**/*.py")
+imenu(file_path="**/*.py")
 <reasoning>
 The tool accepts one file. Discover the paths first, then inspect the relevant
 file's outline.

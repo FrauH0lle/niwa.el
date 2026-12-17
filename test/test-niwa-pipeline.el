@@ -1829,10 +1829,10 @@ cover, so the permission step's warning about it is captured here."
          (workspace (niwa-workspace--create :root root))
          (session (niwa-session--create
                    :name "read-discovery" :workspace workspace
-                   :tool-catalog '((("niwa" "Imenu") . "outline")
-                                   (("niwa" "XrefReferences") . "references")
-                                   (("niwa" "Treesitter") . "syntax")
-                                   (("niwa" "EmacsDescribe") . "source"))))
+                   :tool-catalog '((("niwa" "imenu") . "outline")
+                                   (("niwa" "xref-references") . "references")
+                                   (("niwa" "tree-sitter") . "syntax")
+                                   (("niwa" "emacs-describe") . "source"))))
          (tool (niwa-tool--create
                 :name "Read" :read-only-p t
                 :args '((file_path string :required "Path"))

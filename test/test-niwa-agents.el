@@ -193,7 +193,7 @@
     (let ((session (niwa-session--create
                     :plan-mode t
                     :tool-catalog '((("niwa" "SharedEdit") . "edit")
-                                    (("niwa" "Imenu") . "outline")))))
+                                    (("niwa" "imenu") . "outline")))))
       (setq-local niwa--session session
                   niwa--current-request
                   (niwa-request--create :plan-read-only t
@@ -274,7 +274,7 @@
   (test)
   :doc "makes a permitted SendMessage native once, keeping inherited tools first"
   (let* ((read (niwa-tool-gptel-tool (niwa-tool-get "Read" "niwa")))
-         (catalog '((("niwa" "SendMessage") . "s") (("niwa" "Imenu") . "i")))
+         (catalog '((("niwa" "SendMessage") . "s") (("niwa" "imenu") . "i")))
          (tools (niwa-agent-default-native-tools catalog (list read))))
     (should (equal '("Read" "SendMessage") (mapcar #'gptel-tool-name tools)))
     (should (equal tools (niwa-agent-default-native-tools catalog tools))))
@@ -282,7 +282,7 @@
   (let ((read (niwa-tool-gptel-tool (niwa-tool-get "Read" "niwa"))))
     (should (equal (list read)
                    (niwa-agent-default-native-tools
-                    '((("niwa" "Imenu") . "i")) (list read))))))
+                    '((("niwa" "imenu") . "i")) (list read))))))
 
 (niwa-deftest niwa-agent--effective-context-components
   (:before-each (test-niwa-agents--restore-builtins))
@@ -411,7 +411,7 @@
   :doc "worker has independent broad implementation capabilities"
   (let ((tools (test-niwa-agents--resolved-tool-names "worker")))
     (dolist (tool '("Read" "ApplyPatch" "Bash" "Eval"
-                    "XrefDefinitions" "Skill" "TaskWrite"))
+                    "xref-definitions" "Skill" "TaskWrite"))
       (should (member tool tools))))
 
   :doc "every named role reports natively; worker and verifier also evaluate natively"

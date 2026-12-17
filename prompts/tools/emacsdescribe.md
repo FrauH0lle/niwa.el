@@ -1,19 +1,20 @@
 Read one function's, variable's, or library's documentation, source, location,
 Info manual section, or global value from the running Emacs.
 
-### When to use `EmacsDescribe`
+### When to use `emacs-describe`
 
 - Understand an Emacs Lisp symbol or library that is loaded or on `load-path`,
   including one outside the workspace.
 - Check a variable's actual global value when runtime behavior depends on it.
 - Find where a definition lives, or whether a library is available and loaded.
 
-### When NOT to use `EmacsDescribe`
+### When NOT to use `emacs-describe`
 
+- Browsing installed Info manuals or named nodes: follow `info://` instead.
 - Searching project files: use Grep, Glob, or Read.
 - Reading credentials or other private values.
 
-### How to use `EmacsDescribe`
+### How to use `emacs-describe`
 
 - `aspect` selects `documentation` (docstring), `source` (definition located by
   Emacs), `location` (the defining file; for a library, its path and whether its
@@ -36,19 +37,19 @@ Info manual section, or global value from the running Emacs.
 ### Examples of good usage
 
 <example>
-EmacsDescribe(symbol="fill-column", aspect="value")
+emacs-describe(symbol="fill-column", aspect="value")
 Establishes the global default; a buffer can still have its own binding.
 </example>
 
 <example>
-EmacsDescribe(symbol="calc", aspect="location", kind="library")
+emacs-describe(symbol="calc", aspect="location", kind="library")
 Reports the library's path and whether it is loaded.
 </example>
 
 ### Examples of bad usage
 
 <example>
-EmacsDescribe(symbol="my-project-helper", aspect="source")
+emacs-describe(symbol="my-project-helper", aspect="source")
 <reasoning>
 For code in the workspace, Grep and Read show the file itself, including
 unloaded edits.

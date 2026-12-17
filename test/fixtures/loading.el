@@ -400,8 +400,8 @@ temporary one."
              ;; Persisted references recover the catalog before implementations.
              (niwa-tool-clear-registry)
              (dolist (name '("Bash" "Eval" "Read" "Glob" "ApplyPatch" "web-fetch"
-                             "EmacsDescribe" "EmacsFind" "Imenu" "Treesitter"
-                             "XrefDefinitions" "XrefReferences"))
+                             "emacs-describe" "emacs-find" "imenu" "tree-sitter"
+                             "xref-definitions" "xref-references"))
                (should (niwa-tool-ensure name)))
              (dolist (feature niwa-test-loading--deferred)
                (should-not (featurep feature)))

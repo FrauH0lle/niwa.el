@@ -1,16 +1,16 @@
 Inspect a file's tree-sitter syntax nodes, ranges, and hierarchy.
 
-### When to use `Treesitter`
+### When to use `tree-sitter`
 
 - Examine syntax at a location, its parents/children, or the whole syntax tree.
 
-### When NOT to use `Treesitter`
+### When NOT to use `tree-sitter`
 
 - Looking for source text without needing syntax information.
 - The file has no active tree-sitter parser; installing a grammar alone does
   not ensure the visiting buffer has a parser.
 
-### How to use `Treesitter`
+### How to use `tree-sitter`
 
 - Pass one existing file. The tool uses its visiting buffer's first parser,
   including unsaved contents. Missing parser/node and invalid positions are
@@ -29,14 +29,14 @@ Inspect a file's tree-sitter syntax nodes, ranges, and hierarchy.
 ### Examples of good usage
 
 <example>
-Treesitter(file_path="src/parser.js", line=10, column=5, include_ancestors=true)
+tree-sitter(file_path="src/parser.js", line=10, column=5, include_ancestors=true)
 -> Inspect the node and its enclosing syntax in a buffer with a working parser.
 </example>
 
 ### Examples of bad usage
 
 <example>
-Treesitter(file_path="src/parser.js", line=0)
+tree-sitter(file_path="src/parser.js", line=0)
 <reasoning>
 Lines start at 1. Use line=1 for the first line, or whole_file=true to inspect
 from the root.

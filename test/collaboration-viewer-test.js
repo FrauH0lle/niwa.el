@@ -1796,15 +1796,19 @@ async function main() {
   assert.doesNotMatch(plainFlat, /"className":"tok-/);
   assert.match(textOf(findByRecordId(nodes.transcript, 'plain')), /total 0/);
   // Xref and Imenu print the same path:line: shape as Grep.
-  await deliver({t: 'record', record: {
-    id: 'xref', kind: 'tool', revision: 0, name: 'XrefReferences',
-    status: 'completed', summary: 'XrefReferences', detail: 'demo',
-    result: 'niwa-view.el:42: (defun demo ()',
-  }});
-  const xrefFlat = JSON.stringify(findByRecordId(nodes.transcript, 'xref'),
-                                  (k, v) => (k === 'parent' ? undefined : v));
-  assert.match(xrefFlat, /"className":"gline"/);
-  assert.match(xrefFlat, /"className":"tok-kw"/);
+  const locations = ['xref-references', 'xref-definitions', 'imenu',
+                     'XrefReferences', 'XrefDefinitions', 'Imenu'];
+  for (const name of locations) {
+    await deliver({t: 'record', record: {
+      id: name, kind: 'tool', revision: 0, name,
+      status: 'completed', summary: name, detail: 'demo',
+      result: 'niwa-view.el:42: (defun demo ()',
+    }});
+    const xrefFlat = JSON.stringify(findByRecordId(nodes.transcript, name),
+                                    (k, v) => (k === 'parent' ? undefined : v));
+    assert.match(xrefFlat, /"className":"gline"/);
+    assert.match(xrefFlat, /"className":"tok-kw"/);
+  }
 
   // Glob dims the directory so basenames scan.
   await deliver({t: 'record', record: {
@@ -1827,7 +1831,7 @@ async function main() {
                /"className":"tok-str"/);
 
   await deliver({t: 'remove',
-                 ids: ['read', 'grep', 'plain', 'xref', 'glob', 'eval']});
+                 ids: ['read', 'grep', 'plain', ...locations, 'glob', 'eval']});
 
   // Guest badge renders on the attributed prompt only.
   const guestTurn = findByRecordId(nodes.transcript, 'guest-user');

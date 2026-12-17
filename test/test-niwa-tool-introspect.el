@@ -23,7 +23,7 @@
 
 
 (defconst test-niwa-tool-introspect--expected-tools
-  '("EmacsDescribe" "EmacsFind")
+  '("emacs-describe" "emacs-find")
   "The native introspection tools.")
 
 
@@ -65,14 +65,14 @@
 
   :doc "built-in lookup registers the tools on first use"
   (progn
-    (should (niwa-tool-ensure "EmacsFind"))
-    (should (niwa-tool-get "EmacsDescribe" "niwa")))
+    (should (niwa-tool-ensure "emacs-find"))
+    (should (niwa-tool-get "emacs-describe" "niwa")))
 
   :doc "per-tool max-result-size is honoured"
   (progn
     (niwa-tool-introspect--register)
-    (should (= 50000 (niwa-tool-max-result-size (niwa-tool-get "EmacsDescribe" "niwa"))))
-    (should (= 20000 (niwa-tool-max-result-size (niwa-tool-get "EmacsFind" "niwa"))))))
+    (should (= 50000 (niwa-tool-max-result-size (niwa-tool-get "emacs-describe" "niwa"))))
+    (should (= 20000 (niwa-tool-max-result-size (niwa-tool-get "emacs-find" "niwa"))))))
 
 (niwa-deftest niwa-tool-introspect--describe-kind
   (:doc "explicit kinds win; otherwise function, variable, then library for source")
@@ -183,45 +183,45 @@ Return the delivered text; omitted optional arguments are nil."
           (niwa-test--with-captured-diagnostics nil
             (should (equal "retirement-fixture"
                            (test-niwa-tool-introspect--ok
-                            "EmacsFind" :kind "library" :pattern "retirement fixture")))
+                            "emacs-find" :kind "library" :pattern "retirement fixture")))
             (should (string-match-p
                      (concat (regexp-quote file) "; its feature is loaded")
                      (test-niwa-tool-introspect--ok
-                      "EmacsDescribe" :symbol "retirement-fixture" :aspect "location")))
+                      "emacs-describe" :symbol "retirement-fixture" :aspect "location")))
             (should (string-match-p
                      (regexp-quote file)
                      (test-niwa-tool-introspect--ok
-                      "EmacsDescribe" :symbol "niwa-retirement-fixture-command"
+                      "emacs-describe" :symbol "niwa-retirement-fixture-command"
                       :aspect "location")))
             (dolist (kind '("function" "command"))
               (should (string-match-p "niwa-retirement-fixture-command"
                                       (test-niwa-tool-introspect--ok
-                                       "EmacsFind" :kind kind
+                                       "emacs-find" :kind kind
                                        :pattern "retirement fixture command"))))
             (should (string-match-p "niwa-retirement-fixture-value"
                                     (test-niwa-tool-introspect--ok
-                                     "EmacsFind" :kind "variable"
+                                     "emacs-find" :kind "variable"
                                      :pattern "retirement fixture value")))
             (should (string-match-p "Fixture function documentation"
                                     (test-niwa-tool-introspect--ok
-                                     "EmacsDescribe" :symbol "niwa-retirement-fixture-command"
+                                     "emacs-describe" :symbol "niwa-retirement-fixture-command"
                                      :aspect "documentation")))
             (should (string-match-p "Fixture value documentation"
                                     (test-niwa-tool-introspect--ok
-                                     "EmacsDescribe" :symbol "niwa-retirement-fixture-value"
+                                     "emacs-describe" :symbol "niwa-retirement-fixture-value"
                                      :aspect "documentation")))
             (let ((find-file-hook (list (lambda () (ert-fail "Ran a file hook")))))
               (should (string-match-p "(defun niwa-retirement-fixture-command"
                                       (test-niwa-tool-introspect--ok
-                                       "EmacsDescribe" :symbol "niwa-retirement-fixture-command"
+                                       "emacs-describe" :symbol "niwa-retirement-fixture-command"
                                        :aspect "source"))))
             (should (string-match-p "(defvar niwa-retirement-fixture-value"
                                     (test-niwa-tool-introspect--ok
-                                     "EmacsDescribe" :symbol "niwa-retirement-fixture-value"
+                                     "emacs-describe" :symbol "niwa-retirement-fixture-value"
                                      :aspect "source")))
             (should (equal source
                            (test-niwa-tool-introspect--ok
-                            "EmacsDescribe" :symbol "retirement-fixture" :aspect "source"
+                            "emacs-describe" :symbol "retirement-fixture" :aspect "source"
                             :kind "library")))
             ;; Permission is separately asserted to always ask.  Exercise the
             ;; handler boundary with a buffer-local shadow of the value.
@@ -229,7 +229,7 @@ Return the delivered text; omitted optional arguments are nil."
               (set (make-local-variable 'niwa-retirement-fixture-value) 99)
               (let (result)
                 (niwa-pipeline--step-handler
-                 (list :tool (niwa-tool-get "EmacsDescribe" "niwa")
+                 (list :tool (niwa-tool-get "emacs-describe" "niwa")
                        :args '(:symbol "niwa-retirement-fixture-value" :aspect "value"))
                  (lambda (value) (setq result value)) #'ert-fail)
                 (should (equal 42 (plist-get result :result)))))))
@@ -246,7 +246,7 @@ Return the delivered text; omitted optional arguments are nil."
     (niwa-test--with-captured-diagnostics nil
       (should (string-match-p "No function or variable named"
                               (test-niwa-tool-introspect--ok
-                               "EmacsDescribe" :symbol name :aspect "documentation")))
+                               "emacs-describe" :symbol name :aspect "documentation")))
       ;; A value read always asks, so exercise its handler directly.
       (should (string-match-p "No function or variable named"
                               (plist-get (niwa-tool-introspect--describe
@@ -254,20 +254,20 @@ Return the delivered text; omitted optional arguments are nil."
                                          :result)))
       (should (string-match-p "No function named"
                               (test-niwa-tool-introspect--ok
-                               "EmacsDescribe" :symbol name :aspect "source"
+                               "emacs-describe" :symbol name :aspect "source"
                                :kind "function")))
       (should (string-match-p "not found in local load-path directories"
                               (test-niwa-tool-introspect--ok
-                               "EmacsDescribe" :symbol name :aspect "location"))))
+                               "emacs-describe" :symbol name :aspect "location"))))
     (should-not (intern-soft name)))
 
   :doc "invalid combinations fail with a tool error"
   (niwa-test--with-captured-diagnostics nil
-    (dolist (call '(("EmacsDescribe" :symbol "car" :aspect "value")
-                    ("EmacsDescribe" :symbol "subr-x" :aspect "documentation"
+    (dolist (call '(("emacs-describe" :symbol "car" :aspect "value")
+                    ("emacs-describe" :symbol "subr-x" :aspect "documentation"
                      :kind "library")
-                    ("EmacsFind" :kind "function")
-                    ("EmacsFind" :kind "feature" :pattern "subr-x")))
+                    ("emacs-find" :kind "function")
+                    ("emacs-find" :kind "feature" :pattern "subr-x")))
       (should (string-prefix-p "Error:"
                                (apply #'test-niwa-tool-introspect--call call)))))
 
@@ -282,7 +282,7 @@ Return the delivered text; omitted optional arguments are nil."
           (should (string-search "info://cl/Lists" (test-niwa-tool-introspect--ok "Read" :file_path "info://cl")))
           (should (string-search "Lisp" (test-niwa-tool-introspect--ok "Read" :file_path "info://elisp/Top")))
           (should (string-match-p "car" (test-niwa-tool-introspect--ok
-                                         "EmacsDescribe" :symbol "car" :aspect "manual"))))
+                                         "emacs-describe" :symbol "car" :aspect "manual"))))
       (dolist (buffer (buffer-list))
         (unless (memq buffer before) (kill-buffer buffer))))))
 
@@ -349,7 +349,7 @@ Return the delivered text; omitted optional arguments are nil."
                  (setq prompted t)
                  (error "Unexpected source directory prompt"))))
       (dolist (symbol '("scroll-left" "fill-column"))
-        (let ((tool (niwa-tool-get "EmacsDescribe" "niwa"))
+        (let ((tool (niwa-tool-get "emacs-describe" "niwa"))
               (deliveries 0)
               result)
           (niwa-test--with-captured-diagnostics nil
@@ -377,11 +377,11 @@ Return the delivered text; omitted optional arguments are nil."
             (should (string-match-p
                      "Fixture C function"
                      (test-niwa-tool-introspect--ok
-                      "EmacsDescribe" :symbol "scroll-left" :aspect "source")))
+                      "emacs-describe" :symbol "scroll-left" :aspect "source")))
             (should (string-match-p
                      "Fixture C variable"
                      (test-niwa-tool-introspect--ok
-                      "EmacsDescribe" :symbol "fill-column" :aspect "source")))))
+                      "emacs-describe" :symbol "fill-column" :aspect "source")))))
       (dolist (buffer (buffer-list))
         (unless (memq buffer before) (kill-buffer buffer)))
       (delete-directory directory t))))
@@ -391,7 +391,7 @@ Return the delivered text; omitted optional arguments are nil."
    :doc "reads the global value directly")
   (should (equal (number-to-string (default-value 'fill-column))
                  (test-niwa-tool-introspect--ok
-                  "EmacsDescribe" :symbol "fill-column" :kind "variable"
+                  "emacs-describe" :symbol "fill-column" :kind "variable"
                   :aspect "value"))))
 
 (provide 'test-niwa-tool-introspect)

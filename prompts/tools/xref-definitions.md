@@ -1,15 +1,15 @@
 Find symbol definitions by name pattern using the file's xref backend.
 
-### When to use `XrefDefinitions`
+### When to use `xref-definitions`
 
 - Discover definitions when you know a name or part of one.
 
-### When NOT to use `XrefDefinitions`
+### When NOT to use `xref-definitions`
 
 - Searching source text or finding uses of a symbol.
 - Remote workspaces: definition lookup is currently unsupported.
 
-### How to use `XrefDefinitions`
+### How to use `xref-definitions`
 
 - `file_path` must name an existing file that selects the language/project
   context. It is not a directory or a search-result filter.
@@ -23,14 +23,14 @@ Find symbol definitions by name pattern using the file's xref backend.
 ### Examples of good usage
 
 <example>
-XrefDefinitions(pattern="auth", file_path="src/app.ts")
+xref-definitions(pattern="auth", file_path="src/app.ts")
 -> Ask that file's backend for matching symbol definitions.
 </example>
 
 ### Examples of bad usage
 
 <example>
-XrefDefinitions(pattern="config", file_path="src/")
+xref-definitions(pattern="config", file_path="src/")
 <reasoning>
 A directory cannot select the file's language backend. Use an existing source
 file, for example file_path="src/settings.py".

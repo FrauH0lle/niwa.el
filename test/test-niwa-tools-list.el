@@ -152,7 +152,7 @@
           (with-current-buffer data-buffer
             (setq-local gptel-tools (list active-tool)))
           (setf (niwa-session-tool-catalog session)
-                '((("niwa" "Imenu") . "List symbols")))
+                '((("niwa" "imenu") . "List symbols")))
           (let ((items (niwa-tools-list--collect-items session data-buffer)))
             (should (equal (mapcar (lambda (item)
                                      (plist-get item :state))
@@ -161,7 +161,7 @@
             (should (equal (mapcar (lambda (item)
                                      (plist-get item :name))
                                    items)
-                           '("Read" "Imenu")))))
+                           '("Read" "imenu")))))
       (niwa-tools-list-test--cleanup-list data-buffer))))
 
 (niwa-deftest niwa-tools-list--entry ()
@@ -169,12 +169,12 @@
   (test)
 
   :doc "builds table cells from tool item state"
-  (let* ((item '(:state loaded :name "Imenu" :category "niwa"
+  (let* ((item '(:state loaded :name "imenu" :category "niwa"
                  :description "List symbols"))
          (entry (niwa-tools-list--entry item))
          (cells (niwa-test-tabulated-row-cells entry)))
-    (should (equal (car entry) '(loaded "niwa" "Imenu")))
-    (should (equal cells '("loaded" "Imenu" "niwa"
+    (should (equal (car entry) '(loaded "niwa" "imenu")))
+    (should (equal cells '("loaded" "imenu" "niwa"
                            "List symbols"))))
 
   :doc "keeps multiline details out of the table cell"
@@ -212,8 +212,8 @@
     (let ((line (niwa-tools-list--header-line
                  '((:state active :name "Read")
                    (:state discoverable :name "Edit")
-                   (:state pending :name "Imenu")
-                   (:state loaded :name "XrefReferences"))
+                   (:state pending :name "imenu")
+                   (:state loaded :name "xref-references"))
                  nil)))
       (should (string-match-p "niwa: tools" line))
       (should (string-match-p "1 native" line))
@@ -242,7 +242,7 @@
             (setq-local gptel-tools (list active-tool)))
           (setf (niwa-session-tool-catalog session)
                 '((("niwa" "Edit") . "Replace text in a file")
-                  (("niwa" "Imenu") . "List symbols in a file")))
+                  (("niwa" "imenu") . "List symbols in a file")))
           (let ((buffer (niwa-tools-list-test--open-list session data-buffer)))
             (with-current-buffer buffer
               (should (= 3 (length tabulated-list-entries)))
@@ -261,7 +261,7 @@
 
   :doc "search from an agent transcript shows session membership, not agent authority"
   (let* ((session (niwa-tools-list-test--make-session))
-         (catalog '((("niwa" "Imenu") . "Parent outline")
+         (catalog '((("niwa" "imenu") . "Parent outline")
                     (("gone" "Outline") . "Stale entry"))))
     (niwa-tools-register)
     (setf (niwa-session-tool-catalog session) catalog)
@@ -273,11 +273,11 @@
                      :tool-catalog '((("niwa" "Read") . "Child read")))
                     niwa--current-request (niwa-request--create :bridge-tools nil))
         (with-current-buffer (niwa-tools-list-test--open-list session transcript)
-          (should (assoc '(discoverable "niwa" "Imenu") tabulated-list-entries))
+          (should (assoc '(discoverable "niwa" "imenu") tabulated-list-entries))
           (should-not (assoc '(discoverable "niwa" "Read") tabulated-list-entries))
-          (should (string-search "(niwa-call-tool \"Imenu\"" (niwa-tools-list-search "Imenu")))
+          (should (string-search "(niwa-call-tool \"imenu\"" (niwa-tools-list-search "imenu")))
           (should (string-search "2 session catalog members" (niwa-cockpit-surface-header-line)))
-          (should (string-search "(niwa-call-tool \"Imenu\"" (niwa-tools-list-search "outline")))
+          (should (string-search "(niwa-call-tool \"imenu\"" (niwa-tools-list-search "outline")))
           (should (string-search "No matching" (niwa-tools-list-search "Read")))))))
 
   :doc "rejects opening without a cockpit context"
@@ -335,9 +335,9 @@
 
   :doc "formats selected row details"
 		 (let ((text (niwa-report-test-text (niwa-tools-list--detail-report
-               '(:state loaded :name "Imenu" :category "niwa"
+               '(:state loaded :name "imenu" :category "niwa"
 								 :description "List symbols\n\nFull guidance")))))
-		   (should (string-match-p "Tool\nImenu \\[loaded\\]" text))
+		   (should (string-match-p "Tool\nimenu \\[loaded\\]" text))
 		   (should (string-match-p "Category +niwa" text))
     (should (string-match-p "Full guidance" text))))
 

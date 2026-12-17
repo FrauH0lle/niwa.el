@@ -117,7 +117,7 @@ created as a side effect of registration and handles serialization."
     ("Ask" niwa-tool-ask niwa-tool-ask-register)
     ("Bash" "Eval" "Monitor" "StopExecution" "WriteStdin"
      niwa-tool-exec-registration niwa-tool-exec--register)
-    ("EmacsDescribe" "EmacsFind"
+    ("emacs-describe" "emacs-find"
      niwa-tool-introspect niwa-tool-introspect--register)
     ("Glob" "Grep" "Read"
      niwa-tool-fs niwa-tool-fs--register)
@@ -128,7 +128,7 @@ created as a side effect of registration and handles serialization."
     ("Schedule" niwa-tool-schedule niwa-tool-schedule--register)
     ("Delegate" niwa-tool-delegate niwa-tool-delegate--register)
     ("Inbox" niwa-tool-inbox niwa-tool-inbox--register)
-    ("Imenu" "Treesitter" "XrefDefinitions" "XrefReferences"
+    ("imenu" "tree-sitter" "xref-definitions" "xref-references"
      niwa-tool-code niwa-tool-code--register)
     ("Skill" niwa-tool-skills niwa-tool-skills--register)
     ("TaskWrite" niwa-tool-task niwa-tool-task--register)

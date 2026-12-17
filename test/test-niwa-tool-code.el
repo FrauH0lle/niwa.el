@@ -104,20 +104,26 @@ formatter without a compiled grammar."
   :doc "registers concise summaries for xref and imenu roster entries"
   (progn
     (niwa-tool-code--register)
-    (should (equal "LSP-aware symbol references, callers, and impact analysis."
+    (should (equal "Find references to an exact identifier with a file's xref backend."
                    (niwa-tool-summary
-                    (niwa-tool-get "XrefReferences"))))
-    (should (equal "LSP-aware symbol definitions and name discovery."
+                    (niwa-tool-get "xref-references"))))
+    (should (equal "Find definitions matching a backend-specific name pattern."
                    (niwa-tool-summary
-                    (niwa-tool-get "XrefDefinitions"))))
+                    (niwa-tool-get "xref-definitions"))))
     (should (equal "Fast outline of functions, classes, and variables in one file."
                    (niwa-tool-summary
-                    (niwa-tool-get "Imenu")))))
+                    (niwa-tool-get "imenu")))))
+
+  :doc "distinguishes syntax ranges from an outline"
+  (progn
+    (niwa-tool-code--register)
+    (should (equal "Inspect syntax node ranges and hierarchy at a position or across one file."
+                   (niwa-tool-summary (niwa-tool-get "tree-sitter")))))
 
   :doc "declares every native code-tool file argument as a semantic path"
   (progn
     (niwa-tool-code--register)
-    (dolist (name '("XrefReferences" "XrefDefinitions" "Imenu" "Treesitter"))
+    (dolist (name '("xref-references" "xref-definitions" "imenu" "tree-sitter"))
       (should
        (eq 'path
            (cadr (assq 'file_path
@@ -674,7 +680,7 @@ formatter without a compiled grammar."
 
 
 ;;
-;;; Imenu
+;;; imenu
 
 (niwa-deftest niwa-tool-code--imenu
   (:vars ((tmp (make-temp-file "niwa-test-" nil ".el")) result)
@@ -826,7 +832,7 @@ formatter without a compiled grammar."
 
 
 ;;
-;;; Treesitter helpers
+;;; tree-sitter helpers
 
 (niwa-deftest niwa-tool-code--line-column-to-point ()
   ,test

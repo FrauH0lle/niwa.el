@@ -867,10 +867,10 @@
          (gptel--known-presets (copy-tree gptel--known-presets))
          (session (niwa-session--create :name "catalog-test"))
          (niwa-preset-extra-tool-specs
-          '((catalog-test (:discoverable (:tool "Treesitter"))))))
+          '((catalog-test (:discoverable (:tool "tree-sitter"))))))
     (niwa-tools-register)
     (niwa-preset--define 'catalog-test
-                           '(:tools ((:tool "Read") (:tool "Eval") (:discoverable (:tool "Imenu")))))
+                           '(:tools ((:tool "Read") (:tool "Eval") (:discoverable (:tool "imenu")))))
     (niwa-preset--define 'read-test '(:tools ((:tool "Read"))))
     (with-temp-buffer
       (setq-local niwa--session session)
@@ -880,11 +880,11 @@
         (niwa-preset--setup-extras 'catalog-test)
         (let ((before (copy-sequence gptel-tools))
               (entries (niwa-tools-resource-entries (list :buffer (current-buffer)))))
-          (dolist (name '("Treesitter" "Imenu"))
+          (dolist (name '("tree-sitter" "imenu"))
             (should (string-search "[live Eval" (cdr (assoc name entries)))))
           (should (equal before gptel-tools))
           (should (equal '("Read" "Eval") (mapcar #'gptel-tool-name gptel-tools)))
-          (should (equal '("Imenu" "Treesitter")
+          (should (equal '("imenu" "tree-sitter")
                          (mapcar #'cadar (niwa-session-tool-catalog session))))))
       (niwa-preset--setup-catalog 'read-test)
       (should-not (niwa-session-tool-catalog session)))))

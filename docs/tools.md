@@ -438,8 +438,8 @@ included, and the handler receives that canonical path. A Read, Grep or Glob
 through a workspace symlink is therefore authorized, and performed, on the
 file it reaches.
 
-Code-navigation tools keep filesystem access in Emacs buffers, so Imenu and
-Tree-sitter operate on remote files through the active file handler. Remote
+Code-navigation tools keep filesystem access in Emacs buffers, so `imenu` and
+`tree-sitter` operate on remote files through the active file handler. Remote
 Xref is capability-scoped: Emacs Lisp reference search is the currently
 tested TRAMP-aware path, while definition lookup and other backends return a
 direct unsupported-backend diagnostic instead of invoking client-side
@@ -449,7 +449,7 @@ directory when no project is recognized. Searching does not register a project
 or require writing Emacs's remembered-project list.
 
 Code navigation answers the location it was asked for or reports why it
-cannot. A Treesitter line or column the file does not have is an error, never
+cannot. A `tree-sitter` line or column the file does not have is an error, never
 the nearest position that does exist; the buffer is widened first, and the
 column is an Emacs display column, so a tab counts as the width it displays.
 Read and Grep pagination follows the same policy: a negative `offset`,
@@ -457,12 +457,12 @@ Read and Grep pagination follows the same policy: a negative `offset`,
 line is an error naming the offset, and a Grep offset past the last output
 line returns an error about the range instead of returning an empty success
 indistinguishable from no matches.
-Imenu descends every nesting level and prefixes each leaf with its category
+`imenu` descends every nesting level and prefixes each leaf with its category
 path, so class- and namespace-shaped indexes are listed to their full depth,
 with whole-buffer line numbers even when the visiting buffer is narrowed. Only
 Imenu's own special entries are skipped, identified by the negative position
 that marks them rather than by their name, so an ordinary symbol whose name
-starts with `*` is listed. Whole-file Treesitter traversal has a construction
+starts with `*` is listed. Whole-file `tree-sitter` traversal has a construction
 limit well above the tool's result limit: it stops there and says the tree was
 truncated, so a wide or generated file cannot spend unbounded time and memory
 on a tree nothing can consume.
@@ -504,13 +504,13 @@ uses Emacs source, documentation and Info APIs, with Orderless symbol matching.
 Source lookup for C primitives and variables requires a configured
 `find-function-C-source-directory`; missing configuration returns a tool error
 instead of opening an interactive directory prompt.
-There are two tools. `EmacsDescribe` reads one function's, variable's or
+There are two tools. `emacs-describe` reads one function's, variable's or
 library's documentation, source, location, Info manual section or global value;
 an omitted `kind` is inferred as a defined function, else a variable, else a
 library for source or location, and an unknown name returns a not-defined
 message without interning it. A library's location is its first file in local
 load-path directories, preferring source, plus whether its feature is loaded.
-`EmacsFind` only searches names: functions, commands, variables, or libraries in
+`emacs-find` only searches names: functions, commands, variables, or libraries in
 local load-path directories, matching an Orderless pattern. For installed
 Info manuals, Read `info://`, then follow manual and node links. Node reads use a
 temporary, undisplayed Info buffer, leaving the user's Info buffer and window
@@ -1052,7 +1052,7 @@ remains complete. Bash and Eval do not apply an earlier prefix-only cap. Ephemer
 output.
 
 Per-tool character limits are: Grep 20k, Bash/Eval 30k,
-Glob 30k, Ask 30k, Xref*/Imenu 20k, Treesitter 30k,
+Glob 30k, Ask 30k, `xref-definitions`, `xref-references` and `imenu` 20k, `tree-sitter` 30k,
 web-fetch 50k. Read/ApplyPatch: nil (self-bounded or short). Agent
 `RESULT` mailbox records inline at most a 32,768-character preview of the final response;
 the retained agent resource keeps the complete latest settled payload and

@@ -8,8 +8,8 @@
 ;;; Commentary:
 
 ;; Native Emacs introspection tools with niwa permissions, result
-;; limits, persistence and rendering: EmacsDescribe reads one symbol's or
-;; library's documentation, source, manual section or value; EmacsFind matches
+;; limits, persistence and rendering: emacs-describe reads one symbol's or
+;; library's documentation, source, manual section or value; emacs-find matches
 ;; names and load-path entries.
 ;; Available through the discoverable elisp group.
 
@@ -80,7 +80,7 @@
       source)))
 
 (defun niwa-tool-introspect--describe-kind (args)
-  "Return the kind EmacsDescribe ARGS address: function, variable or library.
+  "Return the kind emacs-describe ARGS address: function, variable or library.
 An omitted kind is a defined function, else a bound variable, else a library
 for a source read.  Return nil when nothing matches."
   (let ((kind (plist-get args :kind))
@@ -116,12 +116,12 @@ for a source read.  Return nil when nothing matches."
 (defun niwa-tool-introspect--body-kind (name args)
   "Return a display kind symbol for introspection tool NAME called with ARGS."
   (pcase name
-    ("EmacsDescribe"
+    ("emacs-describe"
      (pcase (plist-get args :aspect)
        ("source" 'source)
        ((or "documentation" "manual") 'documentation)
        (_ 'result)))
-    ("EmacsFind" 'completions)
+    ("emacs-find" 'completions)
     (_ 'result)))
 
 (defun niwa-tool-introspect--line-count (result)
@@ -227,13 +227,13 @@ Missing C source configuration signals an error instead of prompting."
              (point))))))))
 
 (defun niwa-tool-introspect--describe (args)
-  "Return EmacsDescribe's result for ARGS."
+  "Return emacs-describe's result for ARGS."
   (let* ((name (plist-get args :symbol))
          (aspect (plist-get args :aspect))
          (kind (niwa-tool-introspect--describe-kind args))
          (symbol (niwa-tool-introspect--symbol args)))
     (unless (niwa-tool-introspect--present name)
-      (error "EmacsDescribe needs a symbol"))
+      (error "Missing symbol for emacs-describe"))
     (list
      :result
      (cond
@@ -267,7 +267,7 @@ Missing C source configuration signals an error instead of prompting."
          (error "Only variables have a value; `%s' is a %s" name kind))
         ((boundp symbol) (default-value symbol))
         (t (format "Variable `%s' has no global value." name))))
-      (t (error "Unknown EmacsDescribe aspect: %s" aspect))))))
+      (t (error "Unknown emacs-describe aspect: %s" aspect))))))
 
 (defun niwa-tool-introspect--location (name symbol kind)
   "Return where NAME, interned as SYMBOL, of KIND is defined or found.
@@ -315,11 +315,11 @@ Source is preferred over compiled files within one directory."
     (hash-table-keys names)))
 
 (defun niwa-tool-introspect--find (args)
-  "Return EmacsFind's result for ARGS: names matching an Orderless pattern."
+  "Return emacs-find's result for ARGS: names matching an Orderless pattern."
   (let ((kind (plist-get args :kind))
         (pattern (niwa-tool-introspect--present (plist-get args :pattern))))
     (unless pattern
-      (error "EmacsFind needs a pattern"))
+      (error "Missing pattern for emacs-find"))
     (list
      :result
      (string-join
@@ -330,7 +330,7 @@ Source is preferred over compiled files within one directory."
         ("library" (sort (orderless-filter
                           pattern (niwa-tool-introspect--library-names))
                          #'string<))
-        (_ (error "Unknown EmacsFind kind: %s" kind)))
+        (_ (error "Unknown emacs-find kind: %s" kind)))
       "\n"))))
 
 
@@ -341,7 +341,7 @@ Source is preferred over compiled files within one directory."
 (defun niwa-tool-introspect--register ()
   "Register the native Emacs introspection tools."
   (niwa-define-tool
-   :name "EmacsDescribe"
+   :name "emacs-describe"
    :description "Read a symbol's or library's documentation, source, location, Info manual section, or global value from the running Emacs."
    :summary "Read an Emacs function, variable or library's documentation, source, location, manual section or current value."
    :prompt-file "prompts/tools/emacsdescribe.md"
@@ -360,7 +360,7 @@ Source is preferred over compiled files within one directory."
    :renderer '((success . niwa-tool-introspect--render)))
 
   (niwa-define-tool
-   :name "EmacsFind"
+   :name "emacs-find"
    :description "Find Emacs function, command, variable or library names matching an Orderless pattern."
    :summary "Find Emacs function, command, variable or library names in the running Emacs."
    :prompt-file "prompts/tools/emacsfind.md"

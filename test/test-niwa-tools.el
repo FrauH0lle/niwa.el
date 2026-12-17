@@ -79,8 +79,8 @@
   :doc "registers actions and editor queries without standalone inspection tools"
   (let ((gptel--known-tools nil))
     (niwa-tools-register)
-    (dolist (name '("Read" "Bash" "Skill" "Inbox" "Outbox" "EmacsDescribe" "EmacsFind"
-                    "Imenu" "Treesitter" "XrefDefinitions" "XrefReferences"))
+    (dolist (name '("Read" "Bash" "Skill" "Inbox" "Outbox" "emacs-describe" "emacs-find"
+                    "imenu" "tree-sitter" "xref-definitions" "xref-references"))
       (should (eq (niwa-tool-gptel-tool (niwa-tool-get name "niwa"))
                   (gptel-get-tool (list "niwa" name)))))
     (dolist (name '("SubscriptionUsage" "InboxLookup"))
@@ -162,7 +162,7 @@
             ;; called by Plan filtering.
             (niwa-tools--request-data-set-tools info)
             (should (equal original (plist-get info :data)))
-            (dolist (names '(("Read" "Imenu") ("Read") nil ("Read")))
+            (dolist (names '(("Read" "imenu") ("Read") nil ("Read")))
               (let* ((tools (mapcar #'niwa-tools-test--make-fake-gptel-tool names))
                      (gptel-tools tools)
                      (expected (gptel--request-data backend nil))
@@ -857,7 +857,7 @@ function returning the states entered by test handlers."
 
   :doc "unknown deferred tool gives a live Read route without ToolSearch and transitions"
   (let* ((session (niwa-tools-test--make-session))
-         (tool-use (list (list :name "Imenu"
+         (tool-use (list (list :name "imenu"
                                :args '(:file_path "niwa-tools.el")
                                :id "call_1")))
          (fixture (niwa-tools-test--make-tool-use-fsm
@@ -870,20 +870,20 @@ function returning the states entered by test handlers."
               (gptel-confirm-tool-calls nil))
           (niwa-tool-ensure "Read")
           (setf (niwa-session-tool-catalog session)
-                '((("niwa" "Read") . "Read files") (("niwa" "Imenu") . "File outline")))
+                '((("niwa" "Read") . "Read files") (("niwa" "imenu") . "File outline")))
           (gptel--handle-tool-use fsm)
-          (let ((result (niwa-tools-test--tool-use-result fsm "Imenu")))
+          (let ((result (niwa-tools-test--tool-use-result fsm "imenu")))
             (should (string-search "(niwa-call-tool \"Read\" :file_path \"tools://\")" result))
             (should-not (string-search "ToolSearch" result))
             (should (equal result
                            (niwa-tools-test--tool-result-string
-                            fsm "Imenu"))))
+                            fsm "imenu"))))
           (should (equal '(TRET) (funcall transitions))))
       (kill-buffer buf)))
 
   :doc "unknown deferred tool is settled before upstream generic fallback"
   (let* ((session (niwa-tools-test--make-session))
-         (tool-use (list (list :name "Imenu"
+         (tool-use (list (list :name "imenu"
                                :args '(:file_path "niwa-tools.el")
                                :id "call_before")))
          (fixture (niwa-tools-test--make-tool-use-fsm
@@ -894,13 +894,13 @@ function returning the states entered by test handlers."
     (unwind-protect
         (let ((inhibit-message t))
           (setf (niwa-session-tool-catalog session)
-                '((("niwa" "Imenu") . "File outline")))
+                '((("niwa" "imenu") . "File outline")))
           (niwa-tools--handle-tool-use-advice
            (lambda (_fsm)
              (setq orig-result
-                   (niwa-tools-test--tool-use-result fsm "Imenu")))
+                   (niwa-tools-test--tool-use-result fsm "imenu")))
            fsm)
-          (should (string-search "Unknown tool Imenu" orig-result))
+          (should (string-search "Unknown tool imenu" orig-result))
           (should-not (string-match-p "ToolSearch\\|Read\\|Eval" orig-result)))
       (kill-buffer buf)))
 
@@ -1049,12 +1049,12 @@ function returning the states entered by test handlers."
   (test)
 
   :doc "matches names and summaries case-insensitively with OR terms"
-  (let ((catalog '((("niwa" "XrefReferences") . "Find references to a symbol")
+  (let ((catalog '((("niwa" "xref-references") . "Find references to a symbol")
                    (("niwa" "Edit") . "Replace text in a file")
                    (("niwa" "Bash") . "Run a shell command"))))
-    (dolist (case '(("xref" "XrefReferences")
+    (dolist (case '(("xref" "xref-references")
                     ("replace" "Edit")
-                    ("xref shell" "XrefReferences" "Bash")
+                    ("xref shell" "xref-references" "Bash")
                     ("nothing")))
       (should (equal (cdr case)
                      (mapcar #'cadar (niwa-tools--search-catalog catalog (car case)))))))
@@ -1064,13 +1064,13 @@ function returning the states entered by test handlers."
                    (("niwa" "Agent") . "Duplicate summary")
                    (("niwa" "InterruptAgent") . "Interrupt an agent")
                    (("mcp" "Agent") . "Remote agent")
-                   (("niwa" "Imenu") . "Symbols"))))
+                   (("niwa" "imenu") . "Symbols"))))
     (should (equal '(("niwa" "Agent") ("mcp" "Agent"))
                    (mapcar #'car (niwa-tools--search-catalog catalog "Agent"))))
-    (should (equal '(("niwa" "Agent") ("niwa" "Imenu"))
+    (should (equal '(("niwa" "Agent") ("niwa" "imenu"))
                    (mapcar #'car (niwa-tools--search-catalog catalog "niwa/agent symbols"))))
-    (should (equal '("niwa" "Imenu")
-                   (caar (niwa-tools--search-catalog catalog "Imenu e")))))
+    (should (equal '("niwa" "imenu")
+                   (caar (niwa-tools--search-catalog catalog "imenu e")))))
 
   :doc "works on an agent-invocation ctx via polymorphic accessor"
   (let* ((_ (niwa-define-agent search-a :description "a" :tools nil))
@@ -2157,7 +2157,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
                   gptel-use-context nil
                   gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-get "Eval")))
                   niwa--session
-                  (niwa-session--create :tool-catalog '((("niwa" "Imenu") . "Outline"))))
+                  (niwa-session--create :tool-catalog '((("niwa" "imenu") . "Outline"))))
       (let ((fsm (gptel-request "Inspect" :dry-run t :system "Test")))
         (should-not (plist-member (gptel-fsm-info fsm) :tools))
         (setq-local niwa--current-request (niwa-request--create :fsm fsm))

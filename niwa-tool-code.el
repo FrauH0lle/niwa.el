@@ -187,7 +187,7 @@ When TARGET is non-nil, render locations in its target-native path domain."
              (not (and (eq operation 'references)
                        (eq backend 'elisp))))
     (format
-     "Error: Remote Xref %s with backend `%s' is not supported for remote workspaces; use Imenu, Grep, or an explicitly tested TRAMP-aware backend"
+     "Error: Remote Xref %s with backend `%s' is not supported for remote workspaces; use imenu, Grep, or an explicitly tested TRAMP-aware backend"
      (if (eq operation 'references) "reference search" "definition search")
      backend)))
 
@@ -489,7 +489,7 @@ and optional :line, :column, :whole_file, :include_ancestors,
 
 (defconst niwa-tool-code--treesit-tree-max-chars (* 200 1024)
   "Hard cap on the characters a whole-file tree-sitter tree may occupy.
-Sits well above the Treesitter tool result limit so the persisted
+Sits well above the tree-sitter tool result limit so the persisted
 artifact stays useful, while a wide or generated file cannot spend
 unbounded time and memory building a tree nothing can consume.")
 
@@ -596,14 +596,14 @@ than silently answered for somewhere else."
             :initially-collapsed-p t))))
 
 (defun niwa-tool-code--render-imenu (name args result _render-data)
-  "Return rendering plist for Imenu tool NAME with ARGS and RESULT."
+  "Return rendering plist for imenu tool NAME with ARGS and RESULT."
   (when (stringp result)
     (let* ((file (niwa-tool-code--display-file
                   (plist-get args :file_path)))
            (count (niwa-tool-code--location-count result))
            (status (and (string-prefix-p "Error" result) 'error)))
       (list :header (format "%s: %s (%d %s)"
-                            (or name "Imenu")
+                            (or name "imenu")
                             file
                             count
                             (if (= count 1) "symbol" "symbols"))
@@ -626,7 +626,7 @@ than silently answered for somewhere else."
                    (t "point")))
            (status (and (string-prefix-p "Error" result) 'error)))
       (list :header (format "%s: %s (%s)"
-                            (or name "Treesitter")
+                            (or name "tree-sitter")
                             file where)
             :body result
             :body-mode nil
@@ -638,12 +638,12 @@ than silently answered for somewhere else."
 ;;; Tool registration
 
 (defun niwa-tool-code--register ()
-  "Register code exploration tools (Xref, Imenu, Treesitter)."
+  "Register code exploration tools (Xref, imenu, tree-sitter)."
 
   (niwa-define-tool
-    :name "XrefReferences"
+    :name "xref-references"
     :description "Find identifier references using a context file's available xref backend."
-    :summary "LSP-aware symbol references, callers, and impact analysis."
+    :summary "Find references to an exact identifier with a file's xref backend."
     :prompt-file "prompts/tools/xref-references.md"
     :handler #'niwa-tool-code--xref-references
     :args ((identifier string :required
@@ -658,13 +658,13 @@ than silently answered for somewhere else."
     :renderer '((success . niwa-tool-code--render-xref)))
 
   (niwa-define-tool
-    :name "XrefDefinitions"
+    :name "xref-definitions"
     :description "Find definitions by name pattern using a context file's xref backend."
-    :summary "LSP-aware symbol definitions and name discovery."
+    :summary "Find definitions matching a backend-specific name pattern."
     :prompt-file "prompts/tools/xref-definitions.md"
     :handler #'niwa-tool-code--xref-definitions
     :args ((pattern string :required
-                    "The pattern (substring or regex) to match symbol names.")
+                    "Name pattern interpreted by the file's xref backend.")
            (file_path path :required
                       "File path to use as context for the search."))
     :async-p t
@@ -675,7 +675,7 @@ than silently answered for somewhere else."
     :renderer '((success . niwa-tool-code--render-xref)))
 
   (niwa-define-tool
-    :name "Imenu"
+    :name "imenu"
     :description "Navigate and explore a file's structure by listing all its functions, classes, and variables with their locations."
     :summary "Fast outline of functions, classes, and variables in one file."
     :prompt-file "prompts/tools/imenu.md"
@@ -690,8 +690,9 @@ than silently answered for somewhere else."
     :renderer '((success . niwa-tool-code--render-imenu)))
 
   (niwa-define-tool
-    :name "Treesitter"
+    :name "tree-sitter"
     :description "Get tree-sitter syntax tree information for a file."
+    :summary "Inspect syntax node ranges and hierarchy at a position or across one file."
     :prompt-file "prompts/tools/treesitter.md"
     :handler #'niwa-tool-code--treesitter
     :args ((file_path path :required

@@ -191,7 +191,9 @@
   // its own path.
   const GREP_LINE = /^([^\s:][^:]*):(\d+):([\s\S]*)$/;
   const LOCATED_TOOLS = new Set(
-    ['Grep', 'XrefReferences', 'XrefDefinitions', 'Imenu']);
+    ['Grep', 'xref-references', 'xref-definitions', 'imenu',
+     // Saved rows retain the original call name.
+     'XrefReferences', 'XrefDefinitions', 'Imenu']);
 
   function renderGrepResult(text) {
     const pre = el('pre', 'result');

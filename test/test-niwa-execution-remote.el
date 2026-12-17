@@ -1452,14 +1452,14 @@ connection charges for, so the program path is proved here too."
      (string-match-p
       identifier
       (test-niwa-execution-remote--run-tool
-       session "Imenu" '(:file_path "acceptance.el"))))
+       session "imenu" '(:file_path "acceptance.el"))))
     (let ((default-directory root)
           (process-environment nil))
       (should (zerop (process-file "git" nil nil nil "init" "--quiet")))
       (should (zerop (process-file "git" nil nil nil "add" "acceptance.el"))))
     (let ((result
            (test-niwa-execution-remote--run-tool
-            session "XrefReferences"
+            session "xref-references"
             (list :identifier identifier :file_path "acceptance.el"))))
       (should (string-match-p identifier result))
       (should (string-match-p (regexp-quote native-file) result)))
@@ -1467,14 +1467,14 @@ connection charges for, so the program path is proved here too."
      (string-match-p
       "not supported for remote workspaces"
       (test-niwa-execution-remote--run-tool
-       session "XrefDefinitions"
+       session "xref-definitions"
        (list :pattern identifier :file_path "acceptance.el"))))
     (write-region
      "#!/usr/bin/env bash -*- mode: bash-ts -*-\necho acceptance\n"
      nil tree-file nil 'silent)
     (let ((result
            (test-niwa-execution-remote--run-tool
-            session "Treesitter"
+            session "tree-sitter"
             '(:file_path "acceptance.sh" :whole_file t))))
       (should-not (string-prefix-p "Error" result))
       (should (string-match-p "program" result)))

@@ -98,16 +98,60 @@
           (dolist (reply (list wrong absent)) (should (string-search "is not available" reply)))
           (should (string-search "unavailable" link)))))))
 
+(niwa-deftest niwa-tools-naming-editor (:quiet t)
+  (niwa-roster-test--with-engines
+    (let* ((name ,name) (route ',route) (spec (list :tool (list "niwa" name))))
+      (with-temp-file (expand-file-name "outline.el" root)
+        (insert ";;; Outline\n(defun example-leaf () (mapcar #'car nil))\n"))
+      (niwa-define-tool :name name :category "extra" :description "Not granted."
+                        :args ((token string :required "Token")) :read-only-p t :handler #'ignore)
+      (niwa-preset-apply 'niwa-lean)
+      (niwa-preset-add-session-tool (if (eq route 'native) spec (list :discoverable spec)))
+      (pcase-let ((`(,_ ,reply ,view) (niwa-roster-test--probe name ',args route)))
+        (should (string-search ,result reply))
+        (with-current-buffer view
+          (niwa-view--full-rerender)
+          (goto-char (niwa-view-transcript-tail))
+          (let ((case-fold-search nil))
+            (search-backward (concat name ": " ,target))
+            (niwa-view-toggle-section)
+            (should (search-forward ,result (niwa-view-transcript-tail) t)))))))
+  (name route args target result)
+  "emacs-find" eval (:kind "function" :pattern "mapcar") "completions mapcar" "mapcar"
+  "emacs-describe" native (:symbol "mapcar" :aspect "documentation") "documentation mapcar" "FUNCTION"
+  "xref-definitions" native (:file_path "outline.el" :pattern "^niwa-tools-register$")
+  "^niwa-tools-register$ in outline.el" "niwa-tools.el:"
+  "xref-references" eval (:file_path "outline.el" :identifier "mapcar")
+  "mapcar in outline.el" "outline.el:2:"
+  "imenu" native (:file_path "outline.el") "outline.el" "example-leaf"
+  "imenu" eval (:file_path "outline.el") "outline.el" "example-leaf")
+
+(niwa-deftest niwa-tools-naming-syntax (:quiet t)
+  (niwa-roster-test--with-engines
+    (skip-unless (and (fboundp 'json-ts-mode) (treesit-ready-p 'json t)))
+    (let ((auto-mode-alist (cons '("sample[.]json$" . json-ts-mode) auto-mode-alist)))
+      (with-temp-file (expand-file-name "sample.json" root) (insert "[42]\n"))
+      (niwa-preset-apply 'niwa-implement)
+      (pcase-let ((`(,_ ,reply ,view)
+                   (niwa-roster-test--probe "tree-sitter" '(:file_path "sample.json" :line 1 :column 1
+                                                            :include_ancestors t) 'eval)))
+        (should (string-search "Range: 2-4" reply))
+        (should (string-search "array (1-5)" reply))
+        (with-current-buffer view
+          (niwa-view--full-rerender)
+          (goto-char (niwa-view-transcript-tail))
+          (search-backward "tree-sitter: sample.json (line 1)"))))))
+
 (niwa-deftest niwa-tools-naming-inventory ()
   (let ((niwa-tool--registry (make-hash-table :test #'equal))
         (niwa-tool--resolve-cache (make-hash-table :test #'equal))
         (gptel--known-tools nil)
-        (builtins '("Agent" "ApplyPatch" "Ask" "Bash" "CreateGoal" "Delegate" "EmacsDescribe"
-                    "EmacsFind" "Eval" "Glob" "Grep" "Imenu" "Inbox" "InterruptAgent" "Monitor"
-                    "NoteWrite" "Notify" "Outbox" "Read" "Schedule" "SendMessage" "SharedCreate"
-                    "SharedEdit" "SharedSaveImage" "Skill" "StopExecution" "TaskWrite" "Treesitter"
-                    "UpdateGoal" "WaitAgent" "WriteStdin" "XrefDefinitions" "XrefReferences"
-                    "web-fetch" "web-search")))
+        (builtins '("Agent" "ApplyPatch" "Ask" "Bash" "CreateGoal" "Delegate" "Eval"
+                    "Glob" "Grep" "Inbox" "InterruptAgent" "Monitor" "NoteWrite" "Notify" "Outbox"
+                    "Read" "Schedule" "SendMessage" "SharedCreate" "SharedEdit" "SharedSaveImage" "Skill"
+                    "StopExecution" "TaskWrite" "UpdateGoal" "WaitAgent" "WriteStdin" "emacs-describe"
+                    "emacs-find" "imenu" "tree-sitter" "web-fetch" "web-search"
+                    "xref-definitions" "xref-references")))
     (dolist (name (remove "Outbox" builtins))
       (niwa-tool-clear-registry)
       (let ((gptel--known-tools nil))
@@ -131,19 +175,19 @@
   niwa-bash t Bash (("Bash") nil nil nil nil)
   niwa-implement nil Read
   (("ApplyPatch" "Bash" "Eval" "Glob" "Grep" "Monitor" "Notify" "Read" "Schedule" "Skill" "WriteStdin")
-   ("Agent" "Ask" "CreateGoal" "EmacsDescribe" "EmacsFind" "Imenu" "InterruptAgent" "NoteWrite"
-    "SendMessage" "SharedCreate" "SharedEdit" "SharedSaveImage" "StopExecution" "TaskWrite"
-    "Treesitter" "WaitAgent" "XrefDefinitions" "XrefReferences" "web-fetch" "web-search")
+   ("Agent" "Ask" "CreateGoal" "InterruptAgent" "NoteWrite" "SendMessage" "SharedCreate" "SharedEdit"
+    "SharedSaveImage" "StopExecution" "TaskWrite" "WaitAgent" "emacs-describe" "emacs-find"
+    "imenu" "tree-sitter" "web-fetch" "web-search" "xref-definitions" "xref-references")
    (tools) (agents executions goal inbox info quotas skills tasks) nil)
   niwa-implement t Read
-  (("Agent" "ApplyPatch" "Ask" "Bash" "EmacsDescribe" "EmacsFind" "Glob" "Grep" "Imenu"
-    "InterruptAgent" "Monitor" "NoteWrite" "Notify" "Read" "Schedule" "SendMessage" "Skill"
-    "StopExecution" "TaskWrite" "Treesitter" "WaitAgent" "WriteStdin" "XrefDefinitions" "XrefReferences"
-    "web-fetch" "web-search")
+  (("Agent" "ApplyPatch" "Ask" "Bash" "Glob" "Grep" "InterruptAgent" "Monitor" "NoteWrite"
+    "Notify" "Read" "Schedule" "SendMessage" "Skill" "StopExecution" "TaskWrite" "WaitAgent"
+    "WriteStdin" "emacs-describe" "emacs-find" "imenu" "tree-sitter" "web-fetch" "web-search"
+    "xref-definitions" "xref-references")
    nil (agents executions goal inbox info quotas skills tasks tools) nil
-   ("Agent" "Ask" "EmacsDescribe" "EmacsFind" "Imenu" "InterruptAgent" "NoteWrite" "SendMessage"
-    "StopExecution" "TaskWrite" "Treesitter" "WaitAgent" "XrefDefinitions" "XrefReferences"
-    "web-fetch" "web-search")))
+   ("Agent" "Ask" "InterruptAgent" "NoteWrite" "SendMessage" "StopExecution" "TaskWrite" "WaitAgent"
+    "emacs-describe" "emacs-find" "imenu" "tree-sitter" "web-fetch" "web-search"
+    "xref-definitions" "xref-references")))
 
 (niwa-deftest niwa-tools-naming-retained (:quiet t)
   (niwa-roster-test--with-engines
@@ -165,8 +209,8 @@
     (niwa-preset-add-session-tool 'code)
     (niwa-preset-add-session-tool '(:tool ("niwa" "Outbox")))
     (should (equal (niwa-roster-test--offer 'Read)
-                   '(("ApplyPatch" "Bash" "Eval" "Imenu" "Outbox" "Read" "Treesitter"
-                      "XrefDefinitions" "XrefReferences") ("StopExecution" "WriteStdin") nil (executions) nil)))))
+                   '(("ApplyPatch" "Bash" "Eval" "Outbox" "Read" "imenu" "tree-sitter"
+                      "xref-definitions" "xref-references") ("StopExecution" "WriteStdin") nil (executions) nil)))))
 
 (provide 'test-niwa-tools-naming)
 ;;; test-niwa-tools-naming.el ends here

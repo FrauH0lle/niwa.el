@@ -998,7 +998,7 @@ not add tools. See [presets and inspection grants](docs/tools.md#discovery-and-s
 `Read` also supports PNG/JPG/GIF/WEBP/PDF media when the active backend can
 accept native media, and can render selected PDF pages through Poppler.
 
-**Code exploration:** `XrefReferences`, `XrefDefinitions`, `Imenu`, `Treesitter`
+**Code exploration:** `xref-references`, `xref-definitions`, `imenu`, `tree-sitter`
 
 **User interaction:** `Ask` (ask the user a question with optional file/line
 navigation)
@@ -1032,9 +1032,9 @@ YouTube descriptions and transcripts)
 **Skills:** Read `skill://` for descriptions and available instructions.
 `Skill` prepares and invokes an eligible skill; reading source does not.
 
-**Emacs introspection:** `EmacsDescribe` (a symbol's or library's documentation,
+**Emacs introspection:** `emacs-describe` (a symbol's or library's documentation,
 source, location, manual section, or global value),
-`EmacsFind` (function, command, variable, and library name search).
+`emacs-find` (function, command, variable, and library name search).
 Read `info://` for installed manuals and follow the node links.
 
 **Subscription quotas:** Read `niwa://quotas/` for current usage and resets

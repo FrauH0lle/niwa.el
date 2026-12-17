@@ -106,9 +106,9 @@ Return the path for a follow-up through the decoded configuration."
       (should-not (niwa-agent-frozen-p explorer))
       (pcase-let ((`(,names ,input ,_ ,_ (,reply))
                    (niwa-roster-test--turn "Explore the fixture."
-                                           '(("Imenu" :file_path "check.el")) nil explorer)))
+                                           '(("imenu" :file_path "check.el")) nil explorer)))
         (should (string-search "Explore the fixture." input))
-        (dolist (name '("Read" "Imenu" "SendMessage" "NoteWrite"))
+        (dolist (name '("Read" "imenu" "SendMessage" "NoteWrite"))
           (should (member name names)))
         (should-not (member "Eval" names))
         (should (string-search "local-check" reply))))))
@@ -131,19 +131,19 @@ Return the path for a follow-up through the decoded configuration."
                                     '(("niwa" "Read"))))
             (promote
              (niwa-cutover--fresh "specialist"
-                                  '((:tool "Read") (:inspect tools) (:discoverable (:tool "Imenu")))))
-            (t (niwa-cutover--fresh "plain" '((:tool "Read") (:discoverable (:tool "Imenu"))))))))
+                                  '((:tool "Read") (:inspect tools) (:discoverable (:tool "imenu")))))
+            (t (niwa-cutover--fresh "plain" '((:tool "Read") (:discoverable (:tool "imenu"))))))))
       (pcase-let ((`(,names ,input ,_ ,_ (,catalog ,reply))
                    (niwa-roster-test--turn "Check local definitions."
                                            '(("Read" :file_path "tools://")
-                                             ("Imenu" :file_path "check.el")) nil role)))
+                                             ("imenu" :file_path "check.el")) nil role)))
         (should (string-search "Check local definitions." input))
-        (should (equal (sort names #'string<) (if promote '("Imenu" "Read") '("Read"))))
+        (should (equal (sort names #'string<) (if promote '("Read" "imenu") '("Read"))))
         (if promote
             (should (string-search "local-check" reply))
-          (should-not (string-search "tools://Imenu" catalog))
+          (should-not (string-search "tools://imenu" catalog))
           (should-not (string-search "local-check" reply))
-          (should (string-search (if (eq engine 'gptel) "Unknown tool Imenu" "lacks its admitted tool")
+          (should (string-search (if (eq engine 'gptel) "Unknown tool imenu" "lacks its admitted tool")
                                  reply)))))))
 
 (niwa-deftest niwa-role-cutover-specialist (:quiet t)

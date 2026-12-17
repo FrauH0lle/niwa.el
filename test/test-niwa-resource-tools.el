@@ -287,15 +287,15 @@
 (niwa-deftest niwa-resource-tools-native
   (:doc "A native contract uses the offered schema, not a wider copy or foreign implementation")
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
-    (niwa-resource-tools-test--admit "Read" "EmacsFind")
+    (niwa-resource-tools-test--admit "Read" "emacs-find")
     (let ((copy (copy-sequence (cadr gptel-tools))))
       (setf (gptel-tool-description copy) "This request only"
             (plist-get (niwa-request-context niwa--current-request) :tools)
             (list (car gptel-tools) copy))
       (should (string-search "This request only"
-                             (niwa-resource-tools-test--call t "Read" :file_path "tools://EmacsFind")))
+                             (niwa-resource-tools-test--call t "Read" :file_path "tools://emacs-find")))
       (setf (gptel-tool-function copy) #'ignore)
-      (niwa-resource-tools-test--call nil "Read" :file_path "tools://EmacsFind"))))
+      (niwa-resource-tools-test--call nil "Read" :file_path "tools://emacs-find"))))
 
 (niwa-deftest niwa-resource-tools-lean
   (:doc "The Bash preset can discover its own Read route through live Eval without ToolSearch")
@@ -317,9 +317,9 @@
    :before-each (progn (niwa-tools-register) (niwa--define-presets)))
   (dolist (engine '(gptel acp))
     (pcase-dolist (`(,plan ,extra ,bridge ,route)
-                   '((nil nil ("Agent") eval) (nil nil ("EmacsFind") nil)
-                     (nil t ("EmacsFind") native) (t nil ("EmacsFind") nil)
-                     (t nil ("Agent") native) (t t ("EmacsFind") native)))
+                   '((nil nil ("Agent") eval) (nil nil ("emacs-find") nil)
+                     (nil t ("emacs-find") native) (t nil ("emacs-find") nil)
+                     (t nil ("Agent") native) (t t ("emacs-find") native)))
       (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
         (setq-local gptel--known-backends nil)
         (gptel-make-openai "Roster" :models '(base))
@@ -368,7 +368,7 @@
            (schemas (gptel--json-encode (gptel--parse-tools backend gptel-tools)))
            (native (copy-sequence gptel-tools))
            (listing (niwa-tools-listing-section)))
-      (dolist (name '("TaskWrite" "Imenu" "EmacsDescribe" "Agent" "SendMessage" "tools://"))
+      (dolist (name '("TaskWrite" "imenu" "emacs-describe" "Agent" "SendMessage" "tools://"))
         (should (string-search name listing)))
       (dolist (name '("Eval," "WriteStdin" "Monitor" "Bash"))
         (should-not (string-search name listing)))
@@ -376,23 +376,23 @@
                     (niwa-resource-tools-test--call t "Grep" :path "tools://" :pattern query)))
         (dolist (query '("tasks" "plan" "checklist" "dependencies" "owners"))
           (should (string-search "tools://TaskWrite" (search-tools query))))
-        (let ((hits (search-tools "Emacs")))
-          (dolist (name '("EmacsDescribe" "EmacsFind"))
+        (let ((hits (search-tools "emacs")))
+          (dolist (name '("emacs-describe" "emacs-find"))
             (should (string-search (concat "tools://" name) hits))))
-        (pcase-dolist (`(,name ,args) '(("TaskWrite" "[:tasks array]") ("EmacsDescribe" ":symbol")))
+        (pcase-dolist (`(,name ,args) '(("TaskWrite" "[:tasks array]") ("emacs-describe" ":symbol")))
           (let ((contract (niwa-resource-tools-test--call t "Read" :file_path (concat "tools://" name))))
             (should (string-search "Calling signature:" contract))
             (should (string-search (format "(niwa-call-tool %S %s" name args) contract))))
         (should (equal native gptel-tools))
         (should (equal schemas (gptel--json-encode (gptel--parse-tools backend gptel-tools))))
-        (setf (niwa-request-bridge-tools niwa--current-request) '("EmacsFind"))
-        (let ((hits (search-tools "Emacs|dependencies")))
-          (should (string-search "tools://EmacsFind" hits))
-          (should-not (string-search "tools://EmacsDescribe" hits))
+        (setf (niwa-request-bridge-tools niwa--current-request) '("emacs-find"))
+        (let ((hits (search-tools "emacs|dependencies")))
+          (should (string-search "tools://emacs-find" hits))
+          (should-not (string-search "tools://emacs-describe" hits))
           (should-not (string-search "tools://TaskWrite" hits)))
         (niwa-resource-tools-test--admit "Read" "Grep")
         (should-not (niwa-tools-listing-section))
-        (should (string-search "No matches" (search-tools "^Emacs|^TaskWrite")))))))
+        (should (string-search "No matches" (search-tools "^emacs|^TaskWrite")))))))
 
 (niwa-deftest niwa-resource-tools-search
   (:doc "Search broad, ambiguous, exact and absent purposes against live contracts")
@@ -449,15 +449,15 @@
     (setq-local niwa--agent-invocation
                 (niwa-agent-invocation--create
                  :parent-session niwa--session :buffer (current-buffer)
-                 :tool-catalog '((("niwa" "EmacsFind") . "Find")
-                                 (("niwa" "EmacsDescribe") . "Describe")
+                 :tool-catalog '((("niwa" "emacs-find") . "Find")
+                                 (("niwa" "emacs-describe") . "Describe")
                                  (("niwa" "Ghost") . "Missing"))))
-    (setf (niwa-request-bridge-tools niwa--current-request) '("EmacsFind" "TaskWrite" "Ghost"))
+    (setf (niwa-request-bridge-tools niwa--current-request) '("emacs-find" "TaskWrite" "Ghost"))
     (cl-labels ((read-tools (ok name)
                   (niwa-resource-tools-test--call ok "Read" :file_path (concat "tools://" name))))
       (let ((index (read-tools t "")))
-        (should (string-search "tools://EmacsFind" index))
-        (dolist (name '("TaskWrite" "Monitor" "EmacsDescribe" "Ghost"))
+        (should (string-search "tools://emacs-find" index))
+        (dolist (name '("TaskWrite" "Monitor" "emacs-describe" "Ghost"))
           (should-not (string-search (concat "tools://" name) index))
           (should (string-search "unavailable" (read-tools nil name)))))
       (should (string-search "No matches" (niwa-resource-tools-test--call
@@ -466,7 +466,7 @@
                                              t "Glob" :path "tools://" :pattern "Task*")))
       (setf (niwa-agent-invocation-plan-read-only niwa--agent-invocation) t)
       (read-tools nil "Eval")
-      (read-tools nil "EmacsFind")
+      (read-tools nil "emacs-find")
       (setq-local gptel--known-backends nil)
       (gptel-make-openai "Restricted" :models '(base))
       (should (string-search "Agent restricted; Schedule restricted; Delegate restricted"
@@ -524,10 +524,10 @@
   (:doc "Grep withholds an Eval route withdrawn before results arrive")
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
     (niwa-resource-tools-test--admit "Read" "Eval" "Grep")
-    (setf (niwa-session-tool-catalog niwa--session) '((("niwa" "EmacsFind") . "Find"))
-          (niwa-request-bridge-tools niwa--current-request) '("EmacsFind"))
-    (let ((args '(:path "tools://" :pattern "^EmacsFind ")) result)
-      (should (string-search "tools://EmacsFind" (apply #'niwa-resource-tools-test--call t "Grep" args)))
+    (setf (niwa-session-tool-catalog niwa--session) '((("niwa" "emacs-find") . "Find"))
+          (niwa-request-bridge-tools niwa--current-request) '("emacs-find"))
+    (let ((args '(:path "tools://" :pattern "^emacs-find ")) result)
+      (should (string-search "tools://emacs-find" (apply #'niwa-resource-tools-test--call t "Grep" args)))
       (niwa-pipeline-run-tool-outcome
        (niwa-tool-get "Grep" "niwa") (lambda (value) (setq result value)) args
        (list :engine niwa--current-request))
@@ -535,7 +535,7 @@
       (setf (niwa-request-bridge-tools niwa--current-request) nil)
       (niwa-test--await 10 "Grep did not settle" result)
       (should (eq 'error (plist-get result :status)))
-      (should-not (string-search "EmacsFind" (plist-get result :result))))))
+      (should-not (string-search "emacs-find" (plist-get result :result))))))
 
 (niwa-deftest niwa-resource-tools-model-delayed
   (:doc "Model Grep withholds launch hints when the caller loses its Agent route")
@@ -591,14 +591,14 @@
 (niwa-deftest niwa-resource-tools-agent-completion
   (:doc "An agent's admitted provider list overrides the admission request in its composer")
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
-    (niwa-resource-tools-test--admit "Read" "EmacsDescribe")
+    (niwa-resource-tools-test--admit "Read" "emacs-describe")
     (setq-local niwa--agent-invocation
                 (niwa-agent-invocation--create :parent-session niwa--session :buffer (current-buffer)))
     (setf (niwa-engine-info niwa--agent-invocation)
           (list :buffer (current-buffer) :niwa-agent-invocation niwa--agent-invocation
-                :tools (list (niwa-tool-gptel-tool (niwa-tool-get "EmacsFind" "niwa")))))
-    (insert "tools://Emacs")
-    (should (equal '("tools://EmacsFind") (nth 2 (niwa-resource-capf))))))
+                :tools (list (niwa-tool-gptel-tool (niwa-tool-get "emacs-find" "niwa")))))
+    (insert "tools://emacs")
+    (should (equal '("tools://emacs-find") (nth 2 (niwa-resource-capf))))))
 
 (niwa-deftest niwa-resource-tools-plan-link
   (:doc "Between turns a Plan link opens the native Agent contract, never Eval"
@@ -627,16 +627,16 @@
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
     (niwa-resource-tools-test--admit "Read" "Eval")
     (setf (niwa-session-tool-catalog niwa--session)
-          '((("niwa" "EmacsFind") . "Find") (("niwa" "EmacsDescribe") . "Describe"))
-          (niwa-request-bridge-tools niwa--current-request) '("EmacsFind"))
+          '((("niwa" "emacs-find") . "Find") (("niwa" "emacs-describe") . "Describe"))
+          (niwa-request-bridge-tools niwa--current-request) '("emacs-find"))
     (let ((data (current-buffer)) (window (selected-window)) buffers)
       (unwind-protect
           (save-window-excursion
             (with-temp-buffer
               (setq-local niwa--data-buffer data)
               (switch-to-buffer (current-buffer))
-              (insert "tools://Emacs")
-              (should (equal '("tools://EmacsFind") (nth 2 (niwa-resource-capf))))
+              (insert "tools://emacs")
+              (should (equal '("tools://emacs-find") (nth 2 (niwa-resource-capf))))
               (erase-buffer)
               (insert "tools://")
               (niwa-view--decorate-markdown-in-range (point-min) (point-max))
@@ -644,13 +644,13 @@
               (push (window-buffer (next-window)) buffers)
               (with-current-buffer (car buffers)
                 (should buffer-read-only)
-                (should-not (string-search "EmacsDescribe" (buffer-string)))
+                (should-not (string-search "emacs-describe" (buffer-string)))
                 (goto-char (point-min))
-                (search-forward "tools://EmacsFind")
+                (search-forward "tools://emacs-find")
                 (let ((button (button-at (1- (point)))))
                   (button-activate button)
                   (push (window-buffer (next-window)) buffers)
-                  (should (string-search "(niwa-call-tool \"EmacsFind\""
+                  (should (string-search "(niwa-call-tool \"emacs-find\""
                                          (with-current-buffer (car buffers) (buffer-string))))
                   (setf (niwa-request-bridge-tools (buffer-local-value 'niwa--current-request data)) nil)
                   (should-error (button-activate button) :type 'user-error)))

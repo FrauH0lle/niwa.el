@@ -852,7 +852,7 @@
   "Return the delegator's specialists.
 They are communication, built-in, configured and MCP tools; the MCP
 identity is the one its wrapper registered."
-  (list '("niwa" "SendMessage") '("niwa" "Imenu")
+  (list '("niwa" "SendMessage") '("niwa" "imenu")
         '("user-tools" "ConfiguredProbe")
         test-niwa-agent-runtime--mcp-identity))
 
@@ -864,7 +864,7 @@ identity is the one its wrapper registered."
 
 (defun test-niwa-agent-runtime--catalog-names ()
   "Return the Eval names of the delegator's specialists."
-  (list "SendMessage" "Imenu" "user-tools/ConfiguredProbe"
+  (list "SendMessage" "imenu" "user-tools/ConfiguredProbe"
         (test-niwa-agent-runtime--mcp-name)))
 
 (defvar test-niwa-agent-runtime--backend nil
@@ -876,7 +876,7 @@ identity is the one its wrapper registered."
 (defun test-niwa-agent-runtime--register-catalog-tools ()
   "Register the delegator fixture's direct and specialist tools."
   (dolist (name '("Read" "Eval"
-                  "SendMessage" "XrefDefinitions" "Imenu"))
+                  "SendMessage" "xref-definitions" "imenu"))
     (niwa-tool-ensure name))
   ;; A user-configured tool registered in its own category.
   (niwa-tool-register
@@ -1016,7 +1016,7 @@ freezing and buffer configuration are the real ones."
   "Return a named role with its own direct and specialist tools."
   (niwa-agent--create
    :name "catalog_named" :description "Named catalog role"
-   :tools '((:tool "Read") (:discoverable (:tool "Imenu")))
+   :tools '((:tool "Read") (:discoverable (:tool "imenu")))
    :system-prompt "Named role."))
 
 (niwa-deftest niwa-agent-runtime-dispatch/specialist-catalog
@@ -1036,10 +1036,10 @@ freezing and buffer configuration are the real ones."
       ;; A permitted SendMessage is native as well, so reporting needs no search.
       (should (test-niwa-agent-runtime--native-p child "SendMessage"))
       ;; The inherited catalog is frozen with the agent, not read live.
-      (push (cons (list "niwa" "XrefDefinitions") "late")
+      (push (cons (list "niwa" "xref-definitions") "late")
             (niwa-session-tool-catalog niwa--session))
-      (test-niwa-agent-runtime--should-discover (current-buffer) '("XrefDefinitions"))
-      (test-niwa-agent-runtime--should-not-discover child '("XrefDefinitions"))))
+      (test-niwa-agent-runtime--should-discover (current-buffer) '("xref-definitions"))
+      (test-niwa-agent-runtime--should-not-discover child '("xref-definitions"))))
 
   :doc "a default agent of a default agent inherits the same catalog"
   (test-niwa-agent-runtime--with-delegator
@@ -1096,7 +1096,7 @@ freezing and buffer configuration are the real ones."
                   (test-niwa-agent-runtime--named-role) "/root/named")))
       (should (test-niwa-agent-runtime--native-p child "SendMessage"))
       (test-niwa-agent-runtime--should-discover
-       child '("Imenu") 'native)
+       child '("imenu") 'native)
       (test-niwa-agent-runtime--should-not-discover
        child (list "user-tools/ConfiguredProbe"
                     (test-niwa-agent-runtime--mcp-name)))))
@@ -1112,7 +1112,7 @@ freezing and buffer configuration are the real ones."
       ;; The named delegator's native SendMessage is inherited natively.
       (should (test-niwa-agent-runtime--native-p grandchild "SendMessage"))
       (test-niwa-agent-runtime--should-discover
-       grandchild '("Imenu") 'native)
+       grandchild '("imenu") 'native)
       (test-niwa-agent-runtime--should-not-discover
        grandchild (list "user-tools/ConfiguredProbe"
                     (test-niwa-agent-runtime--mcp-name)))))
@@ -1154,7 +1154,7 @@ freezing and buffer configuration are the real ones."
                  :tool-catalog
                  (and (eq shape 'broader-sibling)
                       (mapcar (lambda (identity) (cons identity "sibling"))
-                              (cons '("niwa" "XrefDefinitions")
+                              (cons '("niwa" "xref-definitions")
                                     (test-niwa-agent-runtime--catalog-identities))))))
                (child
                 (let ((niwa-tools--current-engine
@@ -1167,7 +1167,7 @@ freezing and buffer configuration are the real ones."
                child (test-niwa-agent-runtime--catalog-names))
             (test-niwa-agent-runtime--should-discover child '("SendMessage"))
             (test-niwa-agent-runtime--should-not-discover
-             child (cons "XrefDefinitions"
+             child (cons "xref-definitions"
                          (cdr (test-niwa-agent-runtime--catalog-names)))))))))
 
   :doc "an agent delegator's own catalog and request decide, not a bound sibling's"
@@ -1181,16 +1181,16 @@ freezing and buffer configuration are the real ones."
              :path "/root/sibling"
              :tool-catalog
              (mapcar (lambda (identity) (cons identity "sibling"))
-                     (cons '("niwa" "XrefDefinitions")
+                     (cons '("niwa" "xref-definitions")
                            (test-niwa-agent-runtime--catalog-identities)))))
            (grandchild
             (with-current-buffer child
               ;; The delegating agent's own request restricts what it may call.
-              ;; It also allows XrefDefinitions, which only the sibling has, so a
+              ;; It also allows xref-definitions, which only the sibling has, so a
               ;; sibling leak would show.
               (setq-local niwa--current-request
                           (niwa-request--create
-                           :bridge-tools (cons "XrefDefinitions" allowed)))
+                           :bridge-tools (cons "xref-definitions" allowed)))
               (let ((niwa-tools--current-engine
                      (gptel-make-fsm
                       :info (list :niwa-agent-invocation sibling))))
@@ -1198,7 +1198,7 @@ freezing and buffer configuration are the real ones."
                  (niwa-agent-default) "/root/helper/sub")))))
       (test-niwa-agent-runtime--should-discover grandchild allowed)
       (test-niwa-agent-runtime--should-not-discover
-       grandchild '("XrefDefinitions" "Imenu" "user-tools/ConfiguredProbe"))))
+       grandchild '("xref-definitions" "imenu" "user-tools/ConfiguredProbe"))))
 
   :doc "a default agent of an empty delegator stays empty as the root grows"
   (test-niwa-agent-runtime--with-delegator nil
@@ -1212,7 +1212,7 @@ freezing and buffer configuration are the real ones."
                            (niwa-agent-default) "/root/helper/sub"))))
         (dolist (buffer (list child grandchild))
           (test-niwa-agent-runtime--should-not-discover
-           buffer (cons "XrefDefinitions"
+           buffer (cons "xref-definitions"
                         (test-niwa-agent-runtime--catalog-names))))))))
 
 (niwa-deftest niwa-agent-runtime-queue-execution-completion

@@ -872,8 +872,8 @@
               (with-current-buffer side-data
                 (should
                  (equal
-                  '("Read" "Glob" "Grep" "XrefReferences"
-                    "XrefDefinitions" "Imenu" "Treesitter" "web-search"
+                  '("Read" "Glob" "Grep" "xref-references"
+                    "xref-definitions" "imenu" "tree-sitter" "web-search"
                     "web-fetch" "ApplyPatch" "Bash"
                     "WriteStdin" "StopExecution")
                   (mapcar #'gptel-tool-name gptel-tools)))

@@ -194,7 +194,13 @@ Return POLICY itself when no conversion is needed."
 
 (defconst niwa-migrate-session--v0.10.0-tool-identities
   '((("niwa-web" "WebFetch") . ("niwa" "web-fetch"))
-    (("niwa-web" "WebSearch") . ("niwa" "web-search")))
+    (("niwa-web" "WebSearch") . ("niwa" "web-search"))
+    (("niwa" "EmacsDescribe") . ("niwa" "emacs-describe"))
+    (("niwa" "EmacsFind") . ("niwa" "emacs-find"))
+    (("niwa" "Imenu") . ("niwa" "imenu"))
+    (("niwa" "Treesitter") . ("niwa" "tree-sitter"))
+    (("niwa" "XrefDefinitions") . ("niwa" "xref-definitions"))
+    (("niwa" "XrefReferences") . ("niwa" "xref-references")))
   "Exact ((OLD-CATEGORY OLD-NAME) . (NEW-CATEGORY NEW-NAME)) mappings.
 Only structured grants migrate, never historical calls or free text.")
 

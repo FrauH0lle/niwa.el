@@ -900,6 +900,25 @@ Each role supplies a name, tool specs and native provider paths."
                     (plist-get (niwa-session-publication-read source head) :sidecar))))
         (should (equal expected (plist-get saved :agent-registry)))))))
 
+(niwa-deftest niwa-migrate-session-editor-tools (:quiet t)
+  (niwa-migration-test--with-source "v0.10.0"
+    (niwa-migration-test--write-roles
+     source head old session
+     '(("editor" (code (:tool ("niwa" "EmacsDescribe") :description "EmacsDescribe")
+                       (:discoverable (:tool "EmacsFind")) (:tool ("extra" "Imenu")))
+        (("niwa" "EmacsDescribe") ("niwa" "Imenu") ("niwa" "Treesitter")
+         ("niwa" "XrefDefinitions") ("niwa" "XrefReferences") ("extra" "Imenu")))))
+    (should (niwa-migrate-session-copy source destination))
+    (let* ((saved (niwa-session-persistence-load-sidecar
+                   (plist-get (niwa-session-publication-read destination head) :sidecar)))
+           (config (plist-get (car (plist-get saved :agent-registry)) :configuration)))
+      (should (equal '(code (:tool ("niwa" "emacs-describe") :description "EmacsDescribe")
+                           (:discoverable (:tool ("niwa" "emacs-find"))) (:tool ("extra" "Imenu")))
+                     (plist-get (plist-get config :agent) :tools)))
+      (should (equal '(("niwa" "emacs-describe") ("niwa" "imenu") ("niwa" "tree-sitter")
+                       ("niwa" "xref-definitions") ("niwa" "xref-references") ("extra" "Imenu"))
+                     (alist-get 'gptel-tools (plist-get config :request-locals)))))))
+
 (niwa-deftest niwa-migrate-session-inspections (:quiet t)
   ,test
   (test)
@@ -923,7 +942,8 @@ Each role supplies a name, tool specs and native provider paths."
         (let ((agent (plist-get (plist-get entry :configuration) :agent)))
           (pcase (plist-get entry :role)
             ("observer" (setf (plist-get agent :tools) '((:inspect executions))))
-            ("specialist" (setf (plist-get agent :tools) '((:inspect tools) (:discoverable (:tool "Imenu")))))
+            ("specialist" (setf (plist-get agent :tools) '((:inspect tools) (:discoverable (:tool ("niwa" "imenu"))))))
+            ("plain" (setf (plist-get agent :tools) '((:discoverable (:tool ("niwa" "imenu"))))))
             ("mixed"
              (setf (plist-get agent :tools)
                    '((:inspect skills) (:inspect tasks) (:inspect goal) (:inspect agents)
@@ -978,7 +998,7 @@ Each role supplies a name, tool specs and native provider paths."
               (progn
                 (should (equal '((:inspect executions)) specs))
                 (should (equal '(gptel-tools) native)))
-            (should (equal '((:inspect tools) (:discoverable (:tool "Imenu"))
+            (should (equal '((:inspect tools) (:discoverable (:tool ("niwa" "imenu")))
                              (:tool ("extra" "ListExecutions")) (:tool "Read")) specs))
             (should (equal '(gptel-tools ("extra" "ListExecutions") ("niwa" "Read")) native)))
           (let ((restored (niwa-session-codec-deserialize saved (niwa-session-workspace session))))

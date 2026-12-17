@@ -4009,6 +4009,17 @@
                         (and (string-search "×2" (niwa-view-render-test--view-text)) t)))
             (should-not (string-search "HiddenBoundary" (niwa-view-render-test--view-text)))))))))
 
+(niwa-deftest niwa-view-historical-editor-locations ()
+  (with-temp-buffer
+    (dolist (name '("Imenu" "XrefDefinitions" "XrefReferences"))
+      (should-not (niwa-tool-ensure name))
+      (let* ((body "sample.el:2: example-leaf")
+             (call (list :name name :args '(:file_path "sample.el") :result body))
+             (row (niwa-view--render-tool-call call (current-buffer))))
+        (should (string-prefix-p name (plist-get row :header)))
+        (should (equal body (plist-get row :body)))
+        (should (eq 'grep-mode (plist-get row :body-mode)))))))
+
 (niwa-deftest niwa-view--render-tool-call ()
   ,test
   (test)

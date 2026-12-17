@@ -814,7 +814,7 @@ Read or Grep `info://elisp/Lists` for the node text. A Grep line number is
 a Read offset within that node. Both use an undisplayed temporary buffer;
 only an explicit click opens a preview. Lookup rechecks the local installation
 on each call. If a node disappears, Read the manual address for current names.
-For a symbol's documentation or source use `EmacsDescribe` instead.
+For a symbol's documentation or source use `emacs-describe` instead.
 
 ### `tools://`
 

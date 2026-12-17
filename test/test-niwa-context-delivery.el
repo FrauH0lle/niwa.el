@@ -475,7 +475,7 @@
             (setq-local niwa--agent-invocation
                         (niwa-agent-invocation--create
                          :agent agent
-                         :tool-catalog '((("niwa" "Imenu") . "Outline")))))
+                         :tool-catalog '((("niwa" "imenu") . "Outline")))))
           (setq-local gptel-tools
                       (list (niwa-tool-gptel-tool (niwa-tool-get "Eval"))))
           (let ((fsm (gptel-make-fsm :info (list :buffer (current-buffer)
@@ -495,7 +495,7 @@
               (should (string-search "PROJECT-RULE-7731" body))
               (should (string-search "<env>" body))
               (should-not (string-search "ROOT-ONLY-OBJECTIVE" body))
-              (should (string-search "Imenu" tools))
+              (should (string-search "imenu" tools))
               (should-not (string-search "TaskWrite" tools)))))
       (delete-directory root t)))
 

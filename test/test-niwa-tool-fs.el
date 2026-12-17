@@ -121,7 +121,7 @@
     (should (eq body (niwa-tool-fs-strip-system-reminders body))))
 
   :doc "strips only trailing appended system reminders"
-  (let ((body "1->foo\n\n<system-reminder>\nuse Imenu\n</system-reminder>"))
+  (let ((body "1->foo\n\n<system-reminder>\nuse imenu\n</system-reminder>"))
     (should (equal "1->foo"
                    (niwa-tool-fs-strip-system-reminders body))))
 

@@ -23,7 +23,7 @@ the base prompt's tool-orchestration section.
   supported backends. A failure on one does not hide the rest.
 - `info://` - Read or Glob for installed Info manuals, then for node names
   within a manual. Read or Grep an exact node such as `info://elisp/Lists`
-  without moving editor focus. Use `EmacsDescribe` for symbol queries.
+  without moving editor focus. Use `emacs-describe` for symbol queries.
 - `workspace://` - Read for project root and target. Read or Grep
   `workspace://worktrees/` for native paths, HEADs and live session links.
   Under `workspace://connections/` and `workspace://inbox/`, Read visible

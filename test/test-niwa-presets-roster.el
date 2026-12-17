@@ -66,10 +66,10 @@
       (niwa-plan-mode-enter session)
       (niwa-skills-test--write-skill
        (file-name-concat root ".niwa/skills") "limited"
-       "name: limited\ndescription: Inspect only\nbridge-tools: [Imenu]" "Outline $ARGUMENTS here")
+       "name: limited\ndescription: Inspect only\nbridge-tools: [imenu]" "Outline $ARGUMENTS here")
       (niwa-skills-install session buffer)
       (should (niwa-session-get-skill session "limited"))
-      (should (equal (niwa-skill-bridge-tools (niwa-session-get-skill session "limited")) '("Imenu")))
+      (should (equal (niwa-skill-bridge-tools (niwa-session-get-skill session "limited")) '("imenu")))
       (pcase-let ((`(,names ,input ,result ,_)
                    (niwa-roster-test--turn "$limited this file"
                                           '(("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")")))))
@@ -81,7 +81,7 @@
           ('niwa-bash (should (equal names '("Bash"))))
           ('niwa-lean (should (equal (sort names #'string<) '("ApplyPatch" "Bash" "Read"))))
           (_ (should (member "Skill" names))
-             (should (member "Imenu" names))
+             (should (member "imenu" names))
              (should-not (member "Agent" names))))))))
 
 (defun niwa-roster-test--closed (root session buffer)
@@ -191,17 +191,17 @@ hooks:
                  (niwa-roster-test--turn
                   "Explain the demo."
                   '(("Skill" :name "closed" :arguments "demo.el")
-                    ("Imenu" :file_path "demo.el") ("Read" :file_path "niwa://") ("Narrow" :label "close")
-                    ("Imenu" :file_path "demo.el") ("Read" :file_path "demo.el")
+                    ("imenu" :file_path "demo.el") ("Read" :file_path "niwa://") ("Narrow" :label "close")
+                    ("imenu" :file_path "demo.el") ("Read" :file_path "demo.el")
                     ("Read" :file_path "niwa://") ("Read" :file_path "tools://")))))
-      (should (member "Imenu" names))
+      (should (member "imenu" names))
       (should (string-search "Inspect demo.el now" result))
       (should (string-search "defun local-proof" result))
       (should (string-search "demo.el:1: local-proof" result))
       (should (= 2 (length (split-string result "niwa://quotas/"))))
-      (should (string-search (if (eq engine 'acp) "Imenu is no longer available"
-                               "Unknown tool Imenu. Read tools://") result))
-      (should-not (string-search "tools://Imenu" result)))))
+      (should (string-search (if (eq engine 'acp) "imenu is no longer available"
+                               "Unknown tool imenu. Read tools://") result))
+      (should-not (string-search "tools://imenu" result)))))
 
 (defun niwa-roster-test--actions (schemas name actions &rest addresses)
   "Check served SCHEMAS for NAME's ACTIONS and inspection ADDRESSES."
@@ -340,9 +340,9 @@ hooks:
         (should-not (string-search "tools://Inbox" result))
         (if (equal role "worker")
             (progn (should (string-search "Skill is not available" result))
-                   (should (string-search "tools://Imenu Imenu [live Eval" result)))
+                   (should (string-search "tools://imenu imenu [live Eval" result)))
           (should-not (member "Eval" names))
-          (should (string-search "tools://Imenu Imenu [Native" result)))))))
+          (should (string-search "tools://imenu imenu [Native" result)))))))
 
 (niwa-deftest niwa-presets-roster-inheritance (:quiet t)
   (niwa-roster-test--with-engines

@@ -2118,7 +2118,7 @@ An error result is signalled, as a Read that failed before waiting does."
     (should (null (plist-get plist :body-mode))))
 
   :doc "header line count ignores appended system reminders"
-  (let* ((body "1->foo\n2->bar\n\n<system-reminder>\nuse Imenu\n</system-reminder>")
+  (let* ((body "1->foo\n2->bar\n\n<system-reminder>\nuse imenu\n</system-reminder>")
          (plist (niwa-tool-fs-read-render
                  "Read" '(:file_path "/tmp/a.el") body nil)))
     (should (string-match-p "2 lines" (plist-get plist :header))))

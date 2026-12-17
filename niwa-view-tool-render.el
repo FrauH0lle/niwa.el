@@ -612,7 +612,9 @@ RENDER-DATA may carry the pipeline's structured `:status'."
                          (format " (%s)" metadata))))
     (list :header header
           :body (and (not collapsed-only) (stringp result) result)
-          :body-mode nil
+          ;; Saved location rows outlive their callable registrations.
+          :body-mode (and (member name '("Imenu" "XrefDefinitions" "XrefReferences"))
+                          'grep-mode)
           :status status
           :permission-approval-reason
           (niwa-view--permission-approval-reason render-data)
