@@ -93,9 +93,9 @@
           (error
            (signal 'niwa-resource-unavailable
                    (list (if node
-                             (concat "Node unavailable; Read info://"
+                             (concat "Node unavailable; read info://"
                                      (niwa-resource-encode-component manual))
-                           "Manual unavailable; Read info://"))))))))))
+                           "Manual unavailable; read info://"))))))))))
 
 (defun niwa-resource-info--links (parts &optional completion)
   "List (ADDRESS NAME) rows for PARTS, optionally for COMPLETION."

@@ -34,7 +34,7 @@
        (dotimes (index 20)
          (insert (format "Prompt %d\n" index)
                  "#+begin_tool\n"
-                 (propertize (format "(:name \"Read\" :args nil)\nOutput %d\n" index)
+                 (propertize (format "(:name \"read\" :args nil)\nOutput %d\n" index)
                              'gptel (cons 'tool (format "warm-%d" index)))
                  "#+end_tool\n"
                  (propertize "Answer\n" 'gptel 'response)))
@@ -64,7 +64,7 @@
      (with-current-buffer buffer
        (goto-char (point-max))
        (insert "\nPrompt\n#+begin_tool\n"
-               (propertize "(:name \"Read\" :args nil)\noutput\n" 'gptel '(tool . "one"))
+               (propertize "(:name \"read\" :args nil)\noutput\n" 'gptel '(tool . "one"))
                "#+end_tool\n"
                (propertize "Answer\n" 'gptel 'response))
        (niwa-session-artifacts-save session buffer)

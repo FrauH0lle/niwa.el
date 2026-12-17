@@ -3,7 +3,7 @@
 ;;; Commentary:
 
 ;; Authorized resource operations project workspace notes, never conversations.
-;; Source code is read only when the caller has ordinary Read authority for it.
+;; Source code is read only when the caller has ordinary read authority for it.
 
 ;;; Code:
 
@@ -107,7 +107,7 @@ Record disclosed paths and whether they supplied code in SOURCES, if given."
     (let ((text (concat (niwa-note-resource--header entry workspace denied) "\n" (plist-get observation :code))))
       (if (or sources (not (plist-get observation :line)) (plist-get entry :closed-reason))
           text
-        ;; Only ordinary Read can inspect notes, so the same route can read tools://.
+        ;; Only ordinary read can inspect notes, so the same route can read tools://.
         (list :result text :read-hint
               (lambda ()
                 (when (and (niwa-tools-resource-route "note-write")

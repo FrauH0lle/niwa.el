@@ -421,7 +421,7 @@
         (should (eq 'success (niwa-session-last-outcome session)))
         (cond ((equal spec '(:tools ("eval"))) (should (equal '("eval") offered)))
               ((member spec '((:tools (:eval nil)) (:tools (:function ignore)))) (should-not offered))
-              (t (should (member "Read" offered))))
+              (t (should (member "read" offered))))
         (should (equal catalog (niwa-session-tool-catalog session)))
         (should (equal grants (niwa-session-tool-inspections session)))))))
 
@@ -433,7 +433,7 @@
   (niwa-engine-test--with-claude-session
     (let ((launches 0)
           (gptel-tools
-           (list (gptel--make-tool :name "Read" :category "niwa"
+           (list (gptel--make-tool :name "read" :category "niwa"
                                    :function #'ignore))))
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
@@ -441,7 +441,7 @@
                     (cl-incf launches)
                     (list :meta '((echoAllText . t)))))))
         (niwa--insert-user-turn "Rejected roster")
-        (should (equal '(error "Tool Read is not registered with niwa")
+        (should (equal '(error "Tool read is not registered with niwa")
                        (should-error (niwa--send-request "Rejected roster"))))
         (niwa-test--await 5 "Roster failure left the request busy"
           (not (niwa-turn-busy-p buffer)))
@@ -528,7 +528,7 @@
     (let ((niwa-model-workloads '((naming :provider "Claude Code:haiku" :effort nil)))
           systems models tool-rosters)
       (setq-local gptel-system-prompt "Root-only secret policy"
-                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
       (setf (niwa-session-naming-state session) 'pending)
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
@@ -616,7 +616,7 @@
     (let ((file (file-name-concat root "child-evidence.txt"))
           record invocation outcome launches)
       (setq-local gptel-system-prompt "ROOT PRIVATE INSTRUCTIONS")
-      (dolist (name '("Read" "send-message"))
+      (dolist (name '("read" "send-message"))
         (niwa-tool-ensure name))
       (write-region "child evidence\n" nil file nil 'silent)
       (unwind-protect
@@ -629,13 +629,13 @@
                                                          (usage . ((inputTokens . 12)
                                                                    (outputTokens . 4)
                                                                    (cachedWriteTokens . 0)))))
-                                      (toolBatches . [[((name . "Read") (id . ,(format "child-read-%d" (length launches)))
+                                      (toolBatches . [[((name . "read") (id . ,(format "child-read-%d" (length launches)))
                                                         (args . ((file_path . ,file))))]])))))))
             (niwa-agent-control-spawn
              session "reader" "Inspect the assigned file."
              (lambda (value) (setq outcome value record (plist-get value :record)))
              :agent (niwa-agent--create :name "reader" :description "Read evidence"
-                                          :tools '(Read)
+                                          :tools '((:tool ("niwa" "read")))
                                           :system-prompt "CHILD INSTRUCTIONS")
              :on-invocation (lambda (value) (setq invocation value)))
             (should-not (plist-get outcome :error))
@@ -731,7 +731,7 @@
             (oversized (equal acknowledge "oversized"))
             (delivered (or (eq acknowledge t) (member acknowledge '("initial" "initial-large" "oversized"))))
             record outcome)
-        (dolist (name '("Read" "send-message")) (niwa-tool-ensure name))
+        (dolist (name '("read" "send-message")) (niwa-tool-ensure name))
         (write-region "mail fixture\n" nil file nil 'silent)
         (unwind-protect
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
@@ -750,13 +750,14 @@
                                                             (vector `((name . "send-message") (id . "queue-mail")
                                                                       (args . ((target . "/root/reader")
                                                                                (message . ,mail))))))
-                                                          (vector `((name . "Read") (id . "mail-read")
+                                                          (vector `((name . "read") (id . "mail-read")
                                                                     (args . ((file_path . ,file))))))))))))))
               (niwa-agent-control-spawn
                session "reader" "Inspect the assigned file."
                (lambda (value) (setq outcome value record (plist-get value :record)))
                :agent (niwa-agent--create :name "reader" :description "Read evidence"
-                                            :tools '(Read send-message) :system-prompt "Child instructions")
+                                            :tools '((:tool ("niwa" "read")) send-message)
+                                            :system-prompt "Child instructions")
                :on-invocation
                (lambda (_invocation)
                  (when initial
@@ -826,7 +827,7 @@
                :name 'memory :producer (lambda (_context) state)))
         (write-region "Evidence" nil file nil 'silent)
         (setq-local gptel-system-prompt "Context update fixture"
-                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
         (when (eq receipt 'pending-mail)
           (niwa-agent-control-send-message session "/root" "Unacknowledged initial mail"))
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
@@ -845,7 +846,7 @@
                                     (responseText . "Done")
                                     (toolBatches . ,(vconcat
                                                      (mapcar (lambda (id)
-                                                               (vector `((name . "Read") (id . ,id)
+                                                               (vector `((name . "read") (id . ,id)
                                                                          (args . ((file_path . ,file))))))
                                                              (if (eq receipt 'final) '("before-update" "changed")
                                                                '("before-update" "changed" "after-update")))))))))))
@@ -881,7 +882,7 @@
             (alist-get 'active-goal niwa-system--prompt-components)
             (niwa-system-prompt-component--create :name 'active-goal :producer (lambda (_) "ROOT-ONLY-GOAL")))
       (write-region "Evidence" nil file nil 'silent)
-      (niwa-tool-ensure "Read")
+      (niwa-tool-ensure "read")
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
@@ -899,13 +900,13 @@
                                                       (alist-get 'sessionUpdate (alist-get 'update (alist-get 'params notification))))
                                            (setq state "CHILD-MEMORY-7258")))
                               :meta `((hookCommand . ,hook) (responseText . "Child completed")
-                                      (toolBatches . [[((name . "Read") (id . "before-change") (args . ((file_path . ,file))))]
-                                                      [((name . "Read") (id . "after-change") (args . ((file_path . ,file))))]])))))))
+                                      (toolBatches . [[((name . "read") (id . "before-change") (args . ((file_path . ,file))))]
+                                                      [((name . "read") (id . "after-change") (args . ((file_path . ,file))))]])))))))
             (niwa-agent-control-spawn
              session "reader" "Inspect the file."
              (lambda (value) (setq outcome value record (plist-get value :record)))
              :agent (niwa-agent--create :name "reader" :description "Read evidence"
-                                          :tools '(Read) :context-components '(memory)
+                                          :tools '((:tool ("niwa" "read"))) :context-components '(memory)
                                           :system-prompt "Child instructions"))
             (should-not (plist-get outcome :error))
             (niwa-test--await 5 "Context update child did not settle"
@@ -933,7 +934,7 @@
         (write-region "Evidence" nil file nil 'silent)
         (write-region "PATH-GUIDANCE-4319" nil instructions nil 'silent)
         (setq-local gptel-system-prompt "Path instructions fixture"
-                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
                     (lambda (_system mcp _model _effort &optional id hook)
@@ -950,8 +951,8 @@
                                        (niwa-claude-code-context-observe owner notification))
                             :meta `((hookCommand . ,hook) (hookAcknowledgement . ,(if receipt t :false))
                                     (responseText . "Done")
-                                    (toolBatches . [[((name . "Read") (id . "first-read") (args . ((file_path . ,file))))]
-                                                    [((name . "Read") (id . "second-read") (args . ((file_path . ,file))))]])))))))
+                                    (toolBatches . [[((name . "read") (id . "first-read") (args . ((file_path . ,file))))]
+                                                    [((name . "read") (id . "second-read") (args . ((file_path . ,file))))]])))))))
           (insert "Read with applicable instructions")
           (niwa--send-request "Read with applicable instructions")
           (niwa-test--await 5 "Path instructions turn did not settle"
@@ -979,7 +980,7 @@
                :name 'memory :producer (lambda (_context) state)))
         (write-region "Evidence" nil file nil 'silent)
         (setq-local gptel-system-prompt (concat (make-string 12000 ?x) " LARGE-SYSTEM-END")
-                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
                     (lambda (system mcp _model _effort &optional id hook)
@@ -997,10 +998,10 @@
                             :meta `((hookCommand . ,hook) (compactBeforeBatch . 1)
                                     (hookAcknowledgement . ,(if (memq receipt '(nil final)) :false t))
                                     (responseText . "Done")
-                                    (toolBatches . [[((name . "Read") (id . "before-compact")
+                                    (toolBatches . [[((name . "read") (id . "before-compact")
                                                       (args . ((file_path . ,file))))]
                                                     ,(if (eq receipt 'final) []
-                                                       (vector `((name . "Read") (id . "after-compact")
+                                                       (vector `((name . "read") (id . "after-compact")
                                                                  (args . ((file_path . ,file))))))])))))))
           (insert "Read before and after compaction")
           (niwa--send-request "Read before and after compaction")
@@ -1128,14 +1129,14 @@
       (write-region "FIRST GUIDANCE" nil instructions nil 'silent)
       (write-region "source contents" nil file nil 'silent)
       (setq-local gptel-system-prompt "Root reminder reproduction"
-                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
                   (lambda (_system mcp _model _effort &optional id hook)
                     (cl-incf turn)
                     (list :meta `((hookCommand . ,hook) (responseText . "Finished native turn")
                                   (toolBatches . ,(if (= turn 1)
-                                                      `[[((name . "Read") (id . "first-read")
+                                                      `[[((name . "read") (id . "first-read")
                                                           (args . ((file_path . ,file))))]] []))))))))
         (niwa--insert-user-turn "Read my source and follow its guidance.")
         (niwa--send-request "Read my source and follow its guidance.")
@@ -1296,7 +1297,7 @@
       (write-region "WORKSPACE-A-1182" nil instructions nil 'silent)
       (write-region "Evidence" nil file nil 'silent)
       (setq-local gptel-system-prompt "Stable prompt fixture"
-                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
                   (lambda (system _mcp _model _effort &optional id hook)
@@ -1306,9 +1307,9 @@
                     ;; The second turn's tool boundary delivers a further change.
                     (list :meta `((hookCommand . ,hook) (responseText . "Done")
                                   (toolBatches . ,(if (= turn 2)
-                                                      `[[((name . "Read") (id . "mid-turn")
+                                                      `[[((name . "read") (id . "mid-turn")
                                                           (args . ((file_path . ,file))))]
-                                                        [((name . "Read") (id . "after-update")
+                                                        [((name . "read") (id . "after-update")
                                                           (args . ((file_path . ,file))))]]
                                                     [])))))))
                 ((symbol-function 'niwa-claude-code-context-prompt)
@@ -1377,7 +1378,7 @@
              :name 'memory :producer (lambda (_context) state)))
       (write-region "Evidence" nil file nil 'silent)
       (setq-local gptel-system-prompt "Refresh fixture"
-                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
                   (lambda (system _mcp _model _effort &optional _id hook)
@@ -1387,7 +1388,7 @@
                     (list :meta `((hookCommand . ,hook) (responseText . "Done")
                                   (compactBeforeBatch . ,(when (= turn 2) 0))
                                   (toolBatches . ,(if (= turn 2)
-                                                      `[[((name . "Read") (id . "after-compact")
+                                                      `[[((name . "read") (id . "after-compact")
                                                           (args . ((file_path . ,file))))]]
                                                     [])))))))
                 ((symbol-function 'niwa-claude-code-context-prompt)

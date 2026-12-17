@@ -1208,7 +1208,7 @@ A synchronous result must come with exactly one matching acknowledgement."
       (should (niwa-execution--record-mutating-p record))
       (should-not (niwa-execution--record-pipeline-marker record))
       (niwa-pipeline-run-tool-outcome
-       (niwa-tool-ensure "Read") (lambda (outcome) (setq listed outcome))
+       (niwa-tool-ensure "read") (lambda (outcome) (setq listed outcome))
        '(:file_path "sessions://current/executions/"))
       (niwa-test--await 5 "Missing live eval status" listed)
       (should (eq 'success (plist-get listed :status)))

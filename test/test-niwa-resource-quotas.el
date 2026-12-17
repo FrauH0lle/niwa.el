@@ -29,9 +29,9 @@
           calls)
      (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session)
        (niwa-tools-register)
-       (niwa-define-preset quota-denied :tools ((:tool "Read") (:tool "eval")))
+       (niwa-define-preset quota-denied :tools ((:tool "read") (:tool "eval")))
        (niwa-define-preset quota-reader
-         :tools ((:tool "Read") (:tool "eval") (:discoverable (:inspect quotas))))
+         :tools ((:tool "read") (:tool "eval") (:discoverable (:inspect quotas))))
        (niwa-preset-apply 'quota-reader)
        (setq-local gptel-backend claude gptel-model 'test-model)
        (cl-letf (((symbol-function 'niwa-auth-assert-ready) #'ignore)
@@ -67,9 +67,9 @@
     ()
   ,test
   (test)
-  :doc "Exact Read contacts only the named backend and preserves plain quota readings"
+  :doc "Exact read contacts only the named backend and preserves plain quota readings"
   (niwa-quota-test--with-chat
-    (let ((text (niwa-quota-test--call t "Read" :file_path link)))
+    (let ((text (niwa-quota-test--call t "read" :file_path link)))
       (should (equal calls '(http)))
       (should (string-search link text))
       (should-not (string-match-p "PRIVATE\\|Claude" text))
@@ -82,7 +82,7 @@
                                      (resets . :null))]))))))
   :doc "Catalog and completion lead to explicit parallel reads with a timeout beside a success"
   (niwa-quota-test--with-chat
-    (let ((root (niwa-quota-test--call t "Read" :file_path "niwa://"))
+    (let ((root (niwa-quota-test--call t "read" :file_path "niwa://"))
           answer outcomes)
       (should (string-match "niwa://quotas/" root))
       (let ((collection (match-string 0 root)))
@@ -96,7 +96,7 @@
                    (lambda (_launch _prompt callback)
                      (push 'acp calls) (setq answer callback) #'ignore)))
           (niwa-pipeline-run-tool-outcome
-           (niwa-tool-get "Read") (lambda (value) (push value outcomes))
+           (niwa-tool-get "read") (lambda (value) (push value outcomes))
            (list :file_path collection))
           (niwa-test--await 5 "Collection did not start both transports" (length= calls 2))
           (should (equal calls '(http acp)))
@@ -114,36 +114,36 @@
             (should (string-match (regexp-quote link) text))
             (setq calls nil)
             (should (string-search "5 hours" (niwa-quota-test--call
-                                               t "Read" :file_path (match-string 0 text))))
+                                               t "read" :file_path (match-string 0 text))))
             (should (equal calls '(http)))))))))
 
 (niwa-deftest niwa-resource-quota-admission
     (:doc "Unsupported operations, malformed targets and restricted callers never probe")
   (niwa-quota-test--with-chat
     (dolist (target (list "niwa://quotas/" link))
-      (niwa-quota-test--call nil "Glob" :pattern "*" :path target)
-      (niwa-quota-test--call nil "Grep" :pattern "quota" :path target)
+      (niwa-quota-test--call nil "glob" :pattern "*" :path target)
+      (niwa-quota-test--call nil "grep" :pattern "quota" :path target)
       (niwa-quota-test--call nil "ApplyPatch" :patch
                              (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" target)))
     (dolist (target '("*" "%2E%2E" "Claude/" "Claude/model" "Claude?query" "#selector"
                       "%FF" "unknown" "A%252FB%20%23%CE%B2%25"))
-      (niwa-quota-test--call nil "Read" :file_path (concat "niwa://quotas/" target)))
+      (niwa-quota-test--call nil "read" :file_path (concat "niwa://quotas/" target)))
     (should-not calls)
-    (niwa-quota-test--call nil "Read" :file_path link :pages "1")
-    (niwa-quota-test--call nil "Read" :file_path link :offset -1)
+    (niwa-quota-test--call nil "read" :file_path link :pages "1")
+    (niwa-quota-test--call nil "read" :file_path link :offset -1)
     (should-not calls)
     (setq-local niwa--current-request
                 (niwa-request--create :origin "/root" :session niwa--session
-                                      :bridge-tools '("Read")
+                                      :bridge-tools '("read")
                                       :context (list :buffer (current-buffer) :tools gptel-tools)))
-    (should-not (string-search "niwa://quotas/" (niwa-quota-test--call t "Read" :file_path "niwa://")))
+    (should-not (string-search "niwa://quotas/" (niwa-quota-test--call t "read" :file_path "niwa://")))
     (dolist (target (list "niwa://quotas/" link "niwa://quotas/unknown"))
-      (should (string-search "denied" (niwa-quota-test--call nil "Read" :file_path target))))
+      (should (string-search "denied" (niwa-quota-test--call nil "read" :file_path target))))
     (insert "niwa://quotas/")
     (should-not (niwa-resource-capf))
     (setq-local niwa--current-request nil)
     (niwa-preset-apply 'quota-denied)
-    (should (string-search "denied" (niwa-quota-test--call nil "Read" :file_path link)))
+    (should (string-search "denied" (niwa-quota-test--call nil "read" :file_path link)))
     (should-not calls)))
 
 (niwa-deftest niwa-resource-quota-failure
@@ -155,7 +155,7 @@
                    (if (eq failure 'signal) (error "PRIVATE launch path")
                      (funcall callback nil '(:error "PRIVATE login details"))
                      #'ignore))))
-        (let ((text (niwa-quota-test--call t "Read" :file_path "niwa://quotas/")))
+        (let ((text (niwa-quota-test--call t "read" :file_path "niwa://quotas/")))
           (should (string-search "niwa://quotas/Claude" text))
           (should (string-search "\"error\":" text))
           (should (string-search "7 days" text))
@@ -173,7 +173,7 @@
                    (lambda (_url _data _form callback &rest _)
                      (setq http callback) (lambda () (push 'http cancelled)))))
           (let ((cancel (niwa-pipeline-run-tool-outcome
-                         (niwa-tool-get "Read") (lambda (value) (push value outcomes))
+                         (niwa-tool-get "read") (lambda (value) (push value outcomes))
                          '(:file_path "niwa://quotas/"))))
             (niwa-test--await 5 "Missing quota requests" (and http acp))
             (when partial
@@ -195,7 +195,7 @@
       (cl-letf (((symbol-function 'niwa-acp-text-request)
                  (lambda (_launch _prompt callback) (setq answer callback) #'ignore)))
         (niwa-pipeline-run-tool-outcome
-         (niwa-tool-get "Read") (lambda (value) (setq outcome value))
+         (niwa-tool-get "read") (lambda (value) (setq outcome value))
          '(:file_path "niwa://quotas/"))
         (niwa-test--await 5 "Missing quota request" answer)
         (should (equal '(http) calls))
@@ -215,12 +215,12 @@
     (let ((niwa-tools--current-engine
            (gptel-make-fsm :info (list :buffer (current-buffer) :tools gptel-tools
                                        :niwa-request niwa--current-request)))
-          (expr (format "(niwa-call-tool \"Read\" :file_path %S :offset 2 :limit 1)" link)))
+          (expr (format "(niwa-call-tool \"read\" :file_path %S :offset 2 :limit 1)" link)))
       (let ((page (niwa-quota-test--call t "eval" :mode "live" :expression expr)))
         (should (string-search link page))
         (should-not (string-search "used_percent" page))
         (should (equal '(http) calls)))
-      (setf (niwa-request-bridge-tools niwa--current-request) '("Read"))
+      (setf (niwa-request-bridge-tools niwa--current-request) '("read"))
       (should (string-search "denied" (niwa-quota-test--call nil "eval" :mode "live" :expression expr)))
       (should (equal '(http) calls)))))
 
@@ -233,10 +233,10 @@
       (dolist (grant '(nil t))
         (when grant (niwa-preset-add-session-tool '(:inspect tools)))
         (let ((roster (niwa-tools-native-roster fsm)))
-          (should (equal (mapcar #'niwa-tool-name roster) '("Read")))
+          (should (equal (mapcar #'niwa-tool-name roster) '("read")))
           (setf (plist-get (gptel-fsm-info fsm) :tools) (niwa-tools-offered-providers roster)))
         (should (string-search (if grant "5 hours" "denied")
-                               (niwa-quota-test--call grant "Read" :file_path link)))
+                               (niwa-quota-test--call grant "read" :file_path link)))
         (should (equal calls (and grant '(http))))))))
 
 (niwa-deftest niwa-resource-quota-malformed
@@ -244,12 +244,12 @@
   (niwa-quota-test--with-chat
     (let ((niwa-quota-test--body
            "{\"additional_rate_limits\":[{\"limit_name\":{\"email\":\"PRIVATE\"},\"rate_limit\":{\"primary_window\":{\"used_percent\":42}}}]}"))
-      (let ((text (niwa-quota-test--call t "Read" :file_path link)))
+      (let ((text (niwa-quota-test--call t "read" :file_path link)))
         (should-not (string-search "PRIVATE" text))
         (should (string-search "\"error\":" text))))))
 
 (niwa-deftest niwa-resource-quota-click
-    (:doc "Transcript links direct the user to explicit Read without probing")
+    (:doc "Transcript links direct the user to explicit read without probing")
   (niwa-quota-test--with-chat
     (dolist (target (list "niwa://quotas/" link))
       (erase-buffer)
@@ -257,19 +257,19 @@
       (niwa-view--decorate-markdown-in-range (point-min) (point-max))
       (let ((text (error-message-string
                    (should-error (button-activate (button-at (point-min))) :type 'user-error))))
-        (should (string-search (concat "Read " target) text))))
+        (should (string-search (concat "read " target) text))))
     (should-not calls)))
 
 (niwa-deftest niwa-resource-quota-ambiguous
     (:doc "Duplicate backend names cannot target one account or advertise a broken link")
   (niwa-quota-test--with-chat
     (push (cons "duplicate" (gptel--make-openai-oauth :name "A/B #β%")) gptel--known-backends)
-    (niwa-quota-test--call nil "Read" :file_path link)
+    (niwa-quota-test--call nil "read" :file_path link)
     (insert "niwa://quotas/")
     (let ((capf (niwa-resource-capf)))
       (should (equal '("niwa://quotas/Claude") (all-completions "niwa://quotas/" (nth 2 capf)))))
     (should-not calls)
-    (let ((text (niwa-quota-test--call t "Read" :file_path "niwa://quotas/")))
+    (let ((text (niwa-quota-test--call t "read" :file_path "niwa://quotas/")))
       (should-not (string-search link text))
       (should (string-search "ambiguous" text))
       (should (string-search "7 days" text))

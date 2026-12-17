@@ -16,8 +16,8 @@
     (pcase-let ((`(,_ ,_ ,_ ,_ (,created ,record ,contract))
                  (niwa-roster-test--turn
                   "Track release work."
-                  '(,create ("Read" :file_path "sessions://current/tasks/1")
-                            ("Read" :file_path "tools://task-write")))))
+                  '(,create ("read" :file_path "sessions://current/tasks/1")
+                            ("read" :file_path "tools://task-write")))))
       (should (string-search "#1 [pending] Release" created))
       (should (string-search "#1 [pending] Release" record))
       (should (string-search "\nUpdate: tools://task-write with id 1 and only changed fields." record))
@@ -40,17 +40,17 @@
     (niwa-preset-apply 'niwa-implement)
     (let ((niwa-agent-conversation-save-debounce 0)
           (role (niwa-agent--create :name "writer" :description "Manage tasks" :frozen-p t
-                                    :system-prompt "Track progress." :tools '(tasks (:tool "Read")))))
+                                    :system-prompt "Track progress." :tools '(tasks (:tool ("niwa" "read"))))))
       (setf (niwa-session-tasks session)
             (cl-loop for id from 1 for owner in '(nil "QA" "/root/writer/sub" "/root/writer2")
                      collect (niwa-task--create :id id :subject "Work" :owner owner :status 'pending)))
       (pcase-let ((`(,names ,_ ,_ ,_ (,limited ,unavailable))
                    (niwa-roster-test--turn
                     "Inspect shared work."
-                    '(("Read" :file_path "sessions://current/tasks/2") ("Read" :file_path "tools://task-write"))
+                    '(("read" :file_path "sessions://current/tasks/2") ("read" :file_path "tools://task-write"))
                     nil (niwa-agent--create :name "writer2" :description "Check tasks" :frozen-p t
                                             :system-prompt "Report progress." :tools '((:inspect tasks))))))
-        (should (equal names '("Read")))
+        (should (equal names '("read")))
         (should (string-search "Owner: QA" limited))
         (should-not (string-search "task-write" limited))
         (should (string-search "Outside this inspection" unavailable)))
@@ -65,12 +65,12 @@
                    (niwa-roster-test--turn
                     "Check task ownership."
                     '(("task-write" :tasks [(:subject "Mine")] :note "Checking")
-                      ("Read" :file_path "sessions://current/tasks/1")
-                      ("Read" :file_path "sessions://current/tasks/2")
-                      ("Read" :file_path "sessions://current/tasks/3")
-                      ("Read" :file_path "sessions://current/tasks/4")
-                      ("Read" :file_path "sessions://current/tasks/5")
-                      ("Read" :file_path "tools://task-write")) nil role)))
+                      ("read" :file_path "sessions://current/tasks/1")
+                      ("read" :file_path "sessions://current/tasks/2")
+                      ("read" :file_path "sessions://current/tasks/3")
+                      ("read" :file_path "sessions://current/tasks/4")
+                      ("read" :file_path "sessions://current/tasks/5")
+                      ("read" :file_path "tools://task-write")) nil role)))
         (should (string-search "Status note for /root/writer: Checking" created))
         (should (string-search "Native: call task-write directly." contract))
         (dolist (record (list main bucket child self)) (should (string-search "tools://task-write" record)))
@@ -81,16 +81,16 @@
                    (niwa-roster-test--turn
                     "Transfer the shared task."
                     '(("eval" :expression "(niwa-call-tool \"task-write\" :tasks [(:id 2 :owner \"/root/writer2\")])")
-                      ("Read" :file_path "sessions://current/tasks/2")))))
+                      ("read" :file_path "sessions://current/tasks/2")))))
         (should (string-search "owner=/root/writer2" receipt))
         (should (string-search "tools://task-write with id 2" record)))
       (pcase-let ((`(,_ ,_ ,_ ,_ (,done ,denied ,main))
                    (niwa-roster-test--turn
                     "Reconcile progress."
-                    '(("Read" :file_path "sessions://current/tasks/5")
+                    '(("read" :file_path "sessions://current/tasks/5")
                       ("task-write" :tasks [(:id 1 :subject "Changed") (:id 2 :status "completed")]
                                     :note "Not applied" :noteOwner "")
-                      ("Read" :file_path "sessions://current/tasks/1")) nil "/root/writer")))
+                      ("read" :file_path "sessions://current/tasks/1")) nil "/root/writer")))
         (should (string-search "#5 [completed] Mine" done))
         (should-not (string-search "task-write" done))
         (should (string-search "cannot be changed by /root/writer" denied))
@@ -111,9 +111,9 @@
                     ("task-write" :tasks [(:id 3 :blockedBy [2]) (:id 3 :description "")])
                     ("task-write" :tasks [(:id 1 :status "completed") (:id 2 :blockedBy [3])]
                                   :note "Rejected")
-                    ("Read" :file_path "sessions://current/tasks/3")
+                    ("read" :file_path "sessions://current/tasks/3")
                     ("task-write" :tasks [(:id 2 :blockedBy [3]) (:id 3 :status "completed")])
-                    ("Read" :file_path "sessions://current/tasks/")))))
+                    ("read" :file_path "sessions://current/tasks/")))))
       (should (string-search (if (eq engine 'acp) "lacks its admitted tool" "Unknown tool") old))
       (should (string-search "#3 [pending] C blockedBy=[1]" created))
       (should (string-search "Updated 1 task:" updated))
@@ -141,10 +141,10 @@
       (pcase-let ((`(,_ ,_ ,_ ,_ (,full ,listing ,page ,continued ,hits ,live))
                    (niwa-roster-test--turn
                     "Compare live progress."
-                    `(("Read" :file_path ,here) ("Read" :file_path "sessions://current/tasks/")
-                      ("Read" :file_path ,here :limit 1) ("Read" :file_path ,here :offset 2)
-                      ("Grep" :path ,here :pattern "Local|task-write" :output_mode "content")
-                      ("Read" :file_path ,link)))))
+                    `(("read" :file_path ,here) ("read" :file_path "sessions://current/tasks/")
+                      ("read" :file_path ,here :limit 1) ("read" :file_path ,here :offset 2)
+                      ("grep" :path ,here :pattern "Local|task-write" :output_mode "content")
+                      ("read" :file_path ,link)))))
         (should (string-search "tools://task-write" full))
         (should (string-search here listing))
         (should (string-search "live observed" page))
@@ -159,9 +159,9 @@
       (pcase-let ((`(,_ ,_ ,_ ,_ (,saved ,receipt ,local ,again))
                    (niwa-roster-test--turn
                     "Change only our task."
-                    `(("Read" :file_path ,link)
+                    `(("read" :file_path ,link)
                       ("eval" :expression "(niwa-call-tool \"task-write\" :tasks [(:id 1 :subject \"Updated\")])")
-                      ("Read" :file_path ,here) ("Read" :file_path ,link)))))
+                      ("read" :file_path ,here) ("read" :file_path ,link)))))
         (should (string-search "saved" saved))
         (should (string-search "#1 [pending] Peer" saved))
         (should-not (string-search "task-write" saved))

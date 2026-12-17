@@ -49,7 +49,7 @@
             (setq-local gptel-system-prompt "Use the session execution target"
                         gptel-tools (mapcar
                                      (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
-                                     '("Read" "ApplyPatch" "bash")))
+                                     '("read" "ApplyPatch" "bash")))
             (cl-letf (((symbol-function 'gptel-request)
                        (lambda (&rest _) (ert-fail "Native remote send reached the API")))
                       ((symbol-function 'niwa-claude-code-launch)
@@ -57,7 +57,7 @@
                         (lambda (&rest _)
                           (list
                            :meta '((responseText . "Remote work completed")
-                                   (toolBatches . [[((name . "Read") (id . "remote-read")
+                                   (toolBatches . [[((name . "read") (id . "remote-read")
                                                      (args . ((file_path . "input.txt"))))]
                                                    [((name . "ApplyPatch") (id . "remote-patch")
                                                      (args . ((patch . "*** Begin Patch\n*** Update File: input.txt\n@@\n-target evidence\n+reviewed target evidence\n*** End Patch"))))]

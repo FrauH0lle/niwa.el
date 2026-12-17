@@ -160,11 +160,11 @@ schema, send-time binding, and dispatch branches.
   only through that session's artifact resolver: fixed-path cache files do
   not establish presence or content. Resolved media bytes are staged in a
   local temporary file for gptel and removed when the request ends.
-  Supported media file types from the Read tool (`png`, `jpg`, `jpeg`,
+  Supported media file types from the read tool (`png`, `jpg`, `jpeg`,
   `gif`, `webp`, `pdf`) are attached through gptel context when the
   active model advertises compatible media support. A model that takes
   images but not PDF documents receives the PDF's leading pages as PNG images,
-  rendered synchronously under Read's limits: at most 20 pages and 10 MiB of
+  rendered synchronously under read's limits: at most 20 pages and 10 MiB of
   base64 data in total. Pages attach in document order; a reminder gives the
   `pages` value that continues a longer document. Otherwise the
   mention is rejected with an explanatory placeholder. Missing and unreadable
@@ -184,7 +184,7 @@ schema, send-time binding, and dispatch branches.
   URI capture is greedy past internal colons so `file:///...` works.
   mcp.el is optional (declared via `declare-function`). The same canonical
   server/URI locator is used by `mcp://` resource addresses. A plain link
-  never attaches content. Only an explicit Read or mention dispatch requests
+  never attaches content. Only an explicit read or mention dispatch requests
   the current contents from the current connection.
 
 Every rejection branch emits a follow-up `<system-reminder>` telling the
@@ -232,7 +232,7 @@ suppressed only after accepted delivery.
   cross-kind collisions, while the current content hash causes changed content
   to be attached again.
 - Read dedup: `@file` records reads on `niwa-session-touched-files`
-  so later Read calls short-circuit
+  so later read calls short-circuit
 
 ## Drag/drop attachments
 

@@ -68,13 +68,13 @@ def extract_tool_calls(msg: dict) -> list:
                 task_id = args.get("id", "?")
                 status = args.get("status", "?")
                 detail = f" id={task_id} status={status}"
-            elif name == "Read":
+            elif name in ("read", "Read"):
                 path = args.get("file_path", "?")
                 detail = f" {path.split('/')[-1]}"
-            elif name == "Glob":
+            elif name in ("glob", "Glob"):
                 pattern = args.get("pattern", "?")
                 detail = f" {pattern}"
-            elif name == "Grep":
+            elif name in ("grep", "Grep"):
                 pattern = args.get("pattern", "?")
                 detail = f" /{pattern[:30]}/"
             elif name in ("skill", "Skill"):
@@ -156,11 +156,11 @@ def _extract_responses_api_calls(items: list) -> list:
             elif name == "TaskUpdate":
                 detail = (f" id={args.get('id', '?')}"
                           f" status={args.get('status', '?')}")
-            elif name == "Read":
+            elif name in ("read", "Read"):
                 detail = f" {str(args.get('file_path', '?')).split('/')[-1]}"
-            elif name == "Glob":
+            elif name in ("glob", "Glob"):
                 detail = f" {args.get('pattern', '?')}"
-            elif name == "Grep":
+            elif name in ("grep", "Grep"):
                 detail = f" /{str(args.get('pattern', '?'))[:30]}/"
             elif name in ("skill", "Skill"):
                 detail = f" {args.get('name', '?')}"

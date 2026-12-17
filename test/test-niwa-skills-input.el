@@ -642,7 +642,7 @@ spanning lines")))
                         (list (list :name "alpha" :body "Alpha body"))))
           (with-temp-buffer
             (insert (propertize
-                     (format "Read @file:%s and use $alpha." file)
+                     (format "read @file:%s and use $alpha." file)
                      'gptel 'prompt))
             (niwa--transform-expand-mentions fsm)
             (niwa-skills-input-transform-inline-attachments fsm)

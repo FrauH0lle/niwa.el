@@ -1,8 +1,8 @@
-;;; test-niwa-tool-fs-read.el -- Tests for Read file-system tools -*- lexical-binding: t -*-
+;;; test-niwa-tool-fs-read.el -- Tests for read file-system tools -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
-;; Behavioral coverage for the Read text/media owner.
+;; Behavioral coverage for the read text/media owner.
 
 ;;; Code:
 
@@ -36,8 +36,8 @@ RUN takes the arguments of `niwa-execution-run-helper'."
     #'ignore))
 
 (defun test-niwa-tool-fs-read--settle (body)
-  "Run Read BODY, which takes a continuation, and return its settled result.
-An error result is signalled, as a Read that failed before waiting does."
+  "Run read BODY, which takes a continuation, and return its settled result.
+An error result is signalled, as a read that failed before waiting does."
   (let ((session niwa--session) (directory default-directory) settled)
     (niwa-tool-fs-read--run
      body (lambda (value) (setq settled (list value niwa--session default-directory))))
@@ -64,7 +64,7 @@ An error result is signalled, as a Read that failed before waiting does."
 (defun test-niwa-tool-fs-read--eof-retry-args (text)
   "Extract the last-page Read arguments from EOF diagnostic TEXT."
   (should (string-match
-           "Read(file_path=\\(\".*\"\\), offset=\\([0-9]+\\), limit=\\([0-9]+\\))"
+           "read(file_path=\\(\".*\"\\), offset=\\([0-9]+\\), limit=\\([0-9]+\\))"
            text))
   (list :file_path (car (read-from-string (match-string 1 text)))
         :offset (string-to-number (match-string 2 text))
@@ -163,7 +163,7 @@ An error result is signalled, as a Read that failed before waiting does."
 
 (defconst test-niwa-tool-fs-read--png-bytes
   (unibyte-string #x89 ?P ?N ?G ?\r ?\n #x1a ?\n)
-  "Minimal PNG bytes used by Read media tests.")
+  "Minimal PNG bytes used by read media tests.")
 
 (defun test-niwa-tool-fs-read--write-bytes (path bytes)
   "Write unibyte BYTES to PATH."
@@ -269,7 +269,7 @@ An error result is signalled, as a Read that failed before waiting does."
       (lambda (_) (ert-fail "No result for a synchronous error"))))
     (should released))
 
-  :doc "continues in the Read's context once the helper settles"
+  :doc "continues in the read's context once the helper settles"
   (let (pending seen)
     (cl-letf (((symbol-function 'niwa-execution-start-helper)
                (lambda (callback &rest _) (setq pending callback) #'ignore)))
@@ -398,7 +398,7 @@ An error result is signalled, as a Read that failed before waiting does."
                 (should-not called)
                 (should
                  (equal (error-message-string err)
-                        "Cannot resize/compress this image because ImageMagick is unavailable. Install 'magick' or 'convert', or retry Read without max_width, max_height, and max_tokens to read the original image"))))
+                        "Cannot resize/compress this image because ImageMagick is unavailable. Install 'magick' or 'convert', or retry read without max_width, max_height, and max_tokens to read the original image"))))
             (should (equal (niwa-tool-fs-read--maybe-transform-media
                             path nil #'identity)
                            (cons path "image/png")))))
@@ -769,7 +769,7 @@ An error result is signalled, as a Read that failed before waiting does."
             (should (string-match-p "Memory resources only support text reads"
                                     (error-message-string err)))))
       (delete-directory workspace-root t)))
-  :doc "successful Read queues changed deeper workspace instructions once per conversation"
+  :doc "successful read queues changed deeper workspace instructions once per conversation"
   (niwa-view-test--with-buffers
     (let* ((root (file-name-as-directory
                   (make-temp-file "niwa-read-instructions-" t)))
@@ -872,7 +872,7 @@ An error result is signalled, as a Read that failed before waiting does."
 (niwa-deftest niwa-tool-fs-read--virtual-text ()
   ,test
   (test)
-  :doc "public file and virtual Read preserve line semantics and follow capped EOF retries"
+  :doc "public file and virtual read preserve line semantics and follow capped EOF retries"
   (test-niwa-tool-fs-read--with-file ".txt" nil
     (let* ((record (niwa-agent-record--create
                     :path "/root/reader" :role "reader" :activity 'idle
@@ -1003,9 +1003,9 @@ An error result is signalled, as a Read that failed before waiting does."
                        (list :file_path tmp :offset offset))
                       :type 'error)))
         (should (equal
-                 (format (concat "Read offset %d starts after the last line of %s. "
+                 (format (concat "read offset %d starts after the last line of %s. "
                                  "Available lines in this read: 1–3. "
-                                 "Read the last page with Read(file_path=%S, offset=1, limit=3).")
+                                 "Read the last page with read(file_path=%S, offset=1, limit=3).")
                          offset tmp tmp)
                  (cadr failure)))))
     (should (equal "1\ta\n2\tb\n3\tc\n"
@@ -1976,7 +1976,7 @@ An error result is signalled, as a Read that failed before waiting does."
     (should (string-prefix-p (concat "1\t" (make-string 2000 ?a))
                             (buffer-string)))
     (should (string-search
-             "Read(file_path=\"long.txt\", offset=1, limit=1, char_offset=2000)"
+             "read(file_path=\"long.txt\", offset=1, limit=1, char_offset=2000)"
              (buffer-string)))
     (should (<= (length (buffer-string)) 2200))))
 
@@ -2052,19 +2052,19 @@ An error result is signalled, as a Read that failed before waiting does."
   ,test
   (test)
   :doc "returns nil for non-string result"
-  (should (null (niwa-tool-fs-read-render "Read" '(:file_path "/x.el") nil nil)))
+  (should (null (niwa-tool-fs-read-render "read" '(:file_path "/x.el") nil nil)))
 
   :doc "returns nil for error results"
   (should (null
            (niwa-tool-fs-read-render
-            "Read" '(:file_path "/missing.el")
+            "read" '(:file_path "/missing.el")
             "Error: File /missing.el does not exist" nil)))
 
   :doc "header shows basename and line count; body-mode from extension"
   (let* ((body "1->foo\n2->bar\n3->baz\n")
          (plist (niwa-tool-fs-read-render
-                 "Read" '(:file_path "/home/roland/proj/hello.el") body nil)))
-    (should (string-match-p "\\`Read: hello\\.el " (plist-get plist :header)))
+                 "read" '(:file_path "/home/roland/proj/hello.el") body nil)))
+    (should (string-match-p "\\`read: hello\\.el " (plist-get plist :header)))
     (should (equal body (plist-get plist :body)))
     (should (eq 'emacs-lisp-mode (plist-get plist :body-mode))))
 
@@ -2081,8 +2081,8 @@ An error result is signalled, as a Read that failed before waiting does."
           (with-temp-buffer
             (setq-local niwa--session session)
             (let ((plist (niwa-tool-fs-read-render
-                          "Read" `(:file_path ,file) "1->root\n" nil)))
-              (should (string-match-p "\\`Read: niwa-skills\\.el "
+                          "read" `(:file_path ,file) "1->root\n" nil)))
+              (should (string-match-p "\\`read: niwa-skills\\.el "
                                       (plist-get plist :header))))))
       (delete-directory root t)))
 
@@ -2100,33 +2100,33 @@ An error result is signalled, as a Read that failed before waiting does."
           (with-temp-buffer
             (setq-local niwa--session session)
             (let ((plist (niwa-tool-fs-read-render
-                          "Read" `(:file_path ,file) "1->subdir\n" nil)))
+                          "read" `(:file_path ,file) "1->subdir\n" nil)))
               (should (string-match-p
-                       "\\`Read: test/test-niwa-skills\\.el "
+                       "\\`read: test/test-niwa-skills\\.el "
                        (plist-get plist :header))))))
       (delete-directory root t)))
 
   :doc "body-mode is nil when file has no recognized extension"
   (let* ((plist (niwa-tool-fs-read-render
-                 "Read" '(:file_path "/tmp/no-extension-here") "x\n" nil)))
+                 "read" '(:file_path "/tmp/no-extension-here") "x\n" nil)))
     (should (null (plist-get plist :body-mode))))
 
   :doc "body-mode is nil for media files"
   (let* ((plist (niwa-tool-fs-read-render
-                 "Read" '(:file_path "/tmp/screenshot.png")
+                 "read" '(:file_path "/tmp/screenshot.png")
                  "<media-file>\n...\n</media-file>" nil)))
     (should (null (plist-get plist :body-mode))))
 
   :doc "header line count ignores appended system reminders"
   (let* ((body "1->foo\n2->bar\n\n<system-reminder>\nuse imenu\n</system-reminder>")
          (plist (niwa-tool-fs-read-render
-                 "Read" '(:file_path "/tmp/a.el") body nil)))
+                 "read" '(:file_path "/tmp/a.el") body nil)))
     (should (string-match-p "2 lines" (plist-get plist :header))))
 
   :doc "header line count preserves literal system reminder content"
   (let* ((body "1->before\n2-><system-reminder>\n3->sample\n4-></system-reminder>\n5->after")
          (plist (niwa-tool-fs-read-render
-                 "Read" '(:file_path "/tmp/a.el") body nil)))
+                 "read" '(:file_path "/tmp/a.el") body nil)))
     (should (string-match-p "5 lines" (plist-get plist :header)))))
 
 (niwa-deftest niwa-tool-fs-read--tool-results-dir ()

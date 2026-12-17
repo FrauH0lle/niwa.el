@@ -20,7 +20,7 @@ and does not change durable accounting.
 An invalid accepted-plan address is reported as `plan_reference_error`, leaving
 the Goal inspectable without changing its state.
 
-Authorized coordinators can Read `sessions://SID/goal` for the same accounting.
+Authorized coordinators can read `sessions://SID/goal` for the same accounting.
 Live usage belongs to the target root's request. Saved status describes the
 checkpoint, even if it says `active`; reading never resumes the session. Peer
 reads omit private diagnostics and owner-relative plan links.
@@ -340,7 +340,7 @@ schedules none, so stopping unrelated work never starts Goal work.
 ## Goal tools
 
 `goal-create` and `goal-update` are separate grants. Inspection requires
-`(:inspect goal)`, not control authority. A complete ordinary Read of the
+`(:inspect goal)`, not control authority. A complete ordinary read of the
 active Goal can link its attributed root to `tools://goal-update` after the
 stamped JSON. Empty, inactive, peer and saved observations offer no action.
 

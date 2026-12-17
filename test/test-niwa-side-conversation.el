@@ -872,7 +872,7 @@
               (with-current-buffer side-data
                 (should
                  (equal
-                  '("Read" "Glob" "Grep" "xref-references"
+                  '("read" "glob" "grep" "xref-references"
                     "xref-definitions" "imenu" "tree-sitter" "web-search"
                     "web-fetch" "ApplyPatch" "bash"
                     "execution-io" "execution-stop")
@@ -886,7 +886,7 @@
                   (should (niwa-request-ephemeral-p request))
                   (should (eq fsm (niwa-request-fsm request)))
                   (niwa-pipeline-run-tool
-                   (niwa-tool-ensure "Read")
+                   (niwa-tool-ensure "read")
                    (lambda (value) (setq result value))
                    (list :file_path path))
                   (should (string-match-p "side pipeline context" result))
@@ -1039,7 +1039,7 @@
                    status)
               (should (and parent-id side-id))
               (niwa-pipeline-run-tool
-               (niwa-tool-ensure "Read") (lambda (value) (setq status value))
+               (niwa-tool-ensure "read") (lambda (value) (setq status value))
                '(:file_path "sessions://current/executions/"))
               (niwa-test--await 5 "Missing side status" status)
               (should (string-search side-id status))
@@ -1159,9 +1159,9 @@
           (let ((response (point)))
             (insert "I will inspect the file.\n")
             (put-text-property response (point) 'gptel 'response))
-          (insert "#+begin_tool (Read :file_path \"context.txt\")\n")
+          (insert "#+begin_tool (read :file_path \"context.txt\")\n")
           (let ((tool-start (point)))
-            (insert "(:name \"Read\" :args (:file_path \"context.txt\"))\n\n"
+            (insert "(:name \"read\" :args (:file_path \"context.txt\"))\n\n"
                     "completed tool result\n")
             (let ((tool-end (point)))
               (insert "#+end_tool\n")
@@ -1216,7 +1216,7 @@
           (should-not
            (string-match-p "Streaming partial answer" (buffer-string)))
           (should (string-match-p "completed tool result" (buffer-string)))
-          (let ((tool-start (string-match "(:name \"Read\"" (buffer-string))))
+          (let ((tool-start (string-match "(:name \"read\"" (buffer-string))))
             (should (equal '(tool . "btw-read")
                            (get-text-property (1+ tool-start) 'gptel))))
           (let ((answer-start (string-match "Parent answer" (buffer-string))))
@@ -1283,7 +1283,7 @@
          (session (niwa-session-create "main" workspace))
          (niwa-hook-rules
           '((PreToolUse
-             (:matcher "Read"
+             (:matcher "read"
               :hooks
               ((:type elisp
                 :function
@@ -1318,7 +1318,7 @@
             (setf
              (niwa-session-hook-rules session)
              '(("PreToolUse"
-                (:matcher "Read"
+                (:matcher "read"
                  :hooks
                  ((:type "elisp"
                    :function
@@ -1348,7 +1348,7 @@
                            (buffer-substring (point-min) response-start)))
                          :hook-rules
                          '(("PreToolUse"
-                            (:matcher "Read"
+                            (:matcher "read"
                              :hooks
                              ((:type "elisp"
                                :function
@@ -1381,7 +1381,7 @@
                       (should-not (assq 'UserPromptSubmit rules))
                       (should-not (assq 'Stop rules)))
                     (niwa-pipeline-run-tool
-                     (niwa-tool-ensure "Read")
+                     (niwa-tool-ensure "read")
                      (lambda (value) (setq result value))
                      (list :file_path path))
                     (should (equal '(global session request)
@@ -1415,7 +1415,7 @@
             (insert "Completed assistant prose before the tool call.\n")
             (put-text-property start (point) 'gptel 'response))
           (let ((pending-start (point)))
-            (insert "(Read \"secret.txt\")\n")
+            (insert "(read \"secret.txt\")\n")
             (let* ((tracking (copy-marker (point) t))
                    (prompt-overlay
                     (make-overlay pending-start (point) data-buf t))

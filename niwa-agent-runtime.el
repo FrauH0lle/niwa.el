@@ -391,7 +391,7 @@ When none can be created, record why as INVOCATION's persistence failure."
          (format "\n\nPartial response:\n\n%s" partial)
        "\n\nNo partial response was available.")
      (if transcript
-         (format "\n\nTranscript: %s\nRead it with: Read(file_path=%S)"
+         (format "\n\nTranscript: %s\nRead it with: read(file_path=%S)"
                  transcript transcript)
        ""))))
 

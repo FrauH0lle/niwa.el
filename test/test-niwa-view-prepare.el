@@ -109,7 +109,7 @@ BODY can release it by setting RELEASED and inspect WORKER."
       (dotimes (i 4)
         (niwa-view-test--insert-data
          data-buf
-         (format "(:name \"Read\" :args (:file_path \"/tmp/f%d.el\"))\n\n%s\n"
+         (format "(:name \"read\" :args (:file_path \"/tmp/f%d.el\"))\n\n%s\n"
                  i (if (= i 3) (make-string 600 ?y) "short"))
          `(tool . ,(format "call_%d" i))))
       (niwa-view-test--insert-data data-buf "Done.\n" 'response)

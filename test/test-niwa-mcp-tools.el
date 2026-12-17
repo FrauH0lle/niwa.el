@@ -13,7 +13,7 @@
 
 (niwa-deftest niwa-mcp-tools-schemas
   (:doc "uses the registered Read schema including required path")
-  (let* ((tool (niwa-tool-ensure "Read"))
+  (let* ((tool (niwa-tool-ensure "read"))
          (schemas (json-parse-string
                    (json-serialize
                     (niwa-mcp-tools-schemas
@@ -23,7 +23,7 @@
          (schema (aref schemas 0))
          (input (plist-get schema :inputSchema)))
     (should (= 1 (length schemas)))
-    (should (equal "Read" (plist-get schema :name)))
+    (should (equal "read" (plist-get schema :name)))
     (should (equal "object" (plist-get input :type)))
     (should (equal "string" (plist-get
                              (plist-get (plist-get input :properties) :file_path)
@@ -34,12 +34,12 @@
   ,test
   (test)
 
-  :doc "Read returns real file content and preserves native tool identity"
+  :doc "read returns real file content and preserves native tool identity"
   (niwa-engine-test--with-session
     (let ((path (file-name-concat root "sample.txt")) delivered)
       (write-region "mcp fixture line\n" nil path nil 'silent)
       (niwa-mcp-tools-call
-       request buffer (niwa-tool-ensure "Read")
+       request buffer (niwa-tool-ensure "read")
        (list :file_path path) "toolu_read"
        (lambda (result outcome) (setq delivered (list result outcome))))
       (niwa-test--await 3 "Read did not finish" delivered)
@@ -178,7 +178,7 @@
                           niwa--agent-invocation invocation
                           default-directory (file-name-as-directory root)))
             (niwa-mcp-tools-call
-             invocation child (niwa-tool-ensure "Read")
+             invocation child (niwa-tool-ensure "read")
              (list :file_path path) "toolu_child"
              (lambda (result outcome) (setq delivered (list result outcome))))
             (niwa-test--await 3 "Child Read did not finish" delivered)

@@ -1,8 +1,8 @@
 # Address-to-resource
 
 Resource addresses are the model-facing way to name Niwa-owned content
-through the existing filesystem-shaped tools. They are consumed by `Read`,
-`Glob`, `Grep`, and `ApplyPatch` only where the operation matrix below allows
+through the existing filesystem-shaped tools. They are consumed by `read`,
+`glob`, `grep`, and `ApplyPatch` only where the operation matrix below allows
 it; they do not add another model tool or replace ordinary target-native paths.
 
 ## Vocabulary
@@ -22,10 +22,10 @@ resource URI.
 `SID` is a stable workspace session ID. Use `sessions://current` for the
 calling session and its resolved ID for handoffs. Read `niwa://` for the
 catalog directory; search individual catalogs, not the directory itself.
-Glob on a collection matches entries, not the contents of individual links.
+glob on a collection matches entries, not the contents of individual links.
 Support depends on kind, lifecycle, audience and [inspection grants](tools.md#inspection-grants).
 
-| Address family | Canonical forms | Read | Glob | Grep | ApplyPatch |
+| Address family | Canonical forms | read | glob | grep | ApplyPatch |
 | --- | --- |:---:|:---:|:---:|:---:|
 | Current workspace | `workspace://` | yes | no | no | no |
 | Workspace working files | `workspace://work/`, `workspace://work/PATH` | yes | yes | yes | permitted files |
@@ -83,7 +83,7 @@ Support depends on kind, lifecycle, audience and [inspection grants](tools.md#in
 
 Read `workspace://` for the caller's project root and execution target.
 `workspace://worktrees/` shows Git's target-native paths, branches or detached
-HEADs, revisions and visible live roots here. Grep cites lines of this list.
+HEADs, revisions and visible live roots here. grep cites lines of this list.
 Roster visibility alone does not establish checkout membership. A peer needs
 a known target incarnation matching the caller's, and neither target may have
 a pending replacement. Otherwise its cwd is recorded only and isolation is
@@ -91,16 +91,16 @@ unknown. Discovery does not probe or accept a replacement to resolve this.
 Use ordinary paths for files. Neither reading nor following a link switches
 checkouts or resumes a session.
 
-Roots with ordinary Read and effective `(:inspect inbox)` access can inspect
+Roots with ordinary read and effective `(:inspect inbox)` access can inspect
 accepted connections and stored receipts. Workspace chat sees all; other roots see only threads they
 own or subscribe to, their events and the associated connections. Follow
 the returned links: IDs are opaque, encoded as one component and scoped to
 their connection. Threadless events supply `event_ref`, not a thread link.
-A complete, unpaged ordinary thread Read can append applicable
+A complete, unpaged ordinary thread read can append applicable
 [Inbox actions](tools.md#inbox) after the numbered lines. The hint names
 live eval when that's the only route. It isn't search content or permission
 to act. Limited inspections and event reads never include it.
-Glob matches immediate logical names or IDs; Grep cites the same lines as
+glob matches immediate logical names or IDs; grep cites the same lines as
 Read and rechecks visibility and content before returning results. Neither
 search descends into linked records or contacts a provider. A running
 connector can advertise a named view on a visible record. Only explicit
@@ -109,26 +109,26 @@ Check revisions and diff omissions before combining pages. See
 [Inbox lookup](workspace-providers.md#look-up-an-inbox-event-or-thread).
 
 `workspace://requests/` lists the calling root's outgoing and incoming
-assignments. `Delegate` returns the same exact address to both roots. Glob
-matches request IDs; Grep cites lines of the exact Read, including the latest
+assignments. `Delegate` returns the same exact address to both roots. glob
+matches request IDs; grep cites lines of the exact read, including the latest
 report and any open question. The recipient cannot read the assignment text
 before consuming its request mail. Inspection never wakes a session, marks
 mail read or changes the launch selection. A parent or workspace coordinator
 outside the pair gets no record, even from a known ID. This is not filesystem
 isolation: existing file permissions can expose the raw route and open progress.
 
-Collection Grep searches the newest 20 visible requests; use an exact ID for
+Collection grep searches the newest 20 visible requests; use an exact ID for
 older work. Body lookup checks committed mail and the holder's last four
 transcript segments (up to 2 MiB each), subject to the caller's Inbox scope.
 Missing, ambiguous, invalid or oversized evidence shows as unavailable and
-Grep labels the search partial. Before delivering matches, Grep rechecks the
+grep labels the search partial. Before delivering matches, grep rechecks the
 original participants and Inbox access. An unreadable or malformed request
 store is not an empty listing. No extra body is retained after acknowledgement.
 
 `workspace://outbox/` lists saved outgoing items. Use the returned links:
 each recorded send or publication ID occupies one encoded component, not a
-path through a provider or thread. Glob matches the original IDs. Grep cites
-the same lines as exact Read; neither search accepts file filters. Completion
+path through a provider or thread. glob matches the original IDs. grep cites
+the same lines as exact read; neither search accepts file filters. Completion
 offers the collection without scanning stores that also contain private text.
 
 The creating session can inspect its destination, status and staged content,
@@ -140,8 +140,8 @@ are not confirmation of failure: check the destination rather than retrying.
 See [workspace providers](workspace-providers.md) for review and recovery.
 
 `sessions://` shares the [workspace mail roster](agents.md) and applies the
-caller's Inbox restrictions, including on exact reads. Glob matches session
-IDs. Grep searches summary rows only and cites the first line of the matching
+caller's Inbox restrictions, including on exact reads. glob matches session
+IDs. grep searches summary rows only and cites the first line of the matching
 `sessions://SID`. Read that address for cwd, isolation, preset, model, effort
 and a link to a visible fork parent. Live observations take precedence over
 saved progress. A saved revision and timestamp describe a checkpoint, not
@@ -154,10 +154,10 @@ session addresses without consulting remote stores. These read-only resources
 grant no access to another root's private files, conversation or controls.
 
 Use `sessions://current/attachments/` to find delivered uploads and pasted
-images. Glob returns distinct links even for equal names. Follow the exact
+images. glob returns distinct links even for equal names. Follow the exact
 link to read the metadata and bounded text, image or PDF, or to learn why
 the content is unavailable. The first line links to the originating saved
-exchange; that exchange links back. Grep searches metadata and verified
+exchange; that exchange links back. grep searches metadata and verified
 text, not image pixels or PDF contents. Neither a copied exchange nor
 access to its transcript grants access to the files.
 
@@ -168,10 +168,10 @@ guesses. A pending task search checks access again before returning matches.
 A live target with unconfirmed identity relative to the caller, a different
 identity or a pending replacement never falls back to its saved progress.
 
-Glob matches decimal task IDs. Grep on the list searches one summary per task,
+glob matches decimal task IDs. grep on the list searches one summary per task,
 not descriptions. To select a status without matching the subject, anchor the
 status field, e.g. `^sessions://[^ ]+  #\d+ \[in_progress\]` (`pending` and
-`completed` also work). Follow a task link for the full record or Grep there.
+`completed` also work). Follow a task link for the full record or grep there.
 A complete, ordinary read of an open task in your own live session can suggest
 `task-write` with its ID and just the changed fields. A session link selects
 what to inspect, never where to write. Only `task-write`, `goal-create` and
@@ -189,7 +189,7 @@ offers these directories without opening the store. Read a job and follow its
 `runs/` link for the newest runs first. The run ID is the scheduled time in
 epoch seconds, not the firing time. Display times include the local offset.
 
-Glob matches IDs. Grep searches the visible rows and cites line 1 of each
+glob matches IDs. grep searches the visible rows and cites line 1 of each
 matching item. Omit file filters. A target or execution link opens only
 visible session metadata. An unavailable link is not proof of deletion.
 Inspection does not start sessions, acknowledge notices or change timers.
@@ -230,7 +230,7 @@ distinct messages. Discovery guidance names the appropriate resource listing.
 Private storage paths stay out of model-visible errors, including helper
 failures. Internal execution-contract failures are identified as internal errors.
 
-For nonempty text, a Read offset beyond the last available line remains an
+For nonempty text, a read offset beyond the last available line remains an
 error, with the observed line bounds and an executable last-page retry using
 the visible address. Ordinary files and virtual text share this diagnostic;
 the suggestion is capped at the requested/default page width and does not
@@ -241,7 +241,7 @@ Long text lines retain their address and line number across Read character
 pages. Each truncated line gives an exact `char_offset` continuation; positive
 offsets select one line and count decoded characters. This works for physical
 and virtual resources without exposing backing paths or raising output caps.
-Grep previews lead to the same source line; see the [file-tool limits](tools/files.md#text-ranges-and-search-limits).
+grep previews lead to the same source line; see the [file-tool limits](tools/files.md#text-ranges-and-search-limits).
 
 Canonical serialization uses UTF-8 RFC 3986 percent encoding: leave only
 unreserved bytes literal and use uppercase hexadecimal escapes. For
@@ -283,7 +283,7 @@ The address forms have these identity rules:
   fragments, percent signs, spaces, and Unicode are encoded.
 - `niwa://docs/RELATIVE-PATH` names a packaged Markdown document under the
   installed `docs/` root. Directory addresses end in `/`. Percent-encode
-  literal wildcard characters in names; pass patterns to Glob, not in addresses.
+  literal wildcard characters in names; pass patterns to glob, not in addresses.
 - `niwa://models/BACKEND/MODEL` encodes two independent names. For example,
   `niwa://models/Lab%20A/family%2Fmini%3A8b` names `Lab A:family/mini:8b`.
 - `info://MANUAL/NODE` identifies one node by its exact name in an installed
@@ -334,7 +334,7 @@ An address never broadens roots or authorizes another tool.
 
 ### Working files and plans
 
-Use Read, Glob, Grep and ApplyPatch separately on each collection. Read of
+Use read, glob, grep and ApplyPatch separately on each collection. Read of
 `workspace://work/` discovers shared files; `sessions://current/work/` lists
 private files, excluding plans. `sessions://current/plans/` shows draft,
 acceptance and execution status. Visible coordination peers may inspect plans,
@@ -347,7 +347,7 @@ is an error. Collection links carry a trailing slash.
 An explicit missing descendant, including an arbitrary directory descendant,
 is an error rather than an empty discovery root.
 
-Shared-directory Read (root or descendant) generates a bounded listing with
+Shared-directory read (root or descendant) generates a bounded listing with
 canonical address, modification age, age-readiness reason and first Markdown
 heading. Headings are not
 model-generated. Incomplete inventory/reads are explicit; no maintained
@@ -355,8 +355,8 @@ index is written. Age-readiness uses the target clock and actual mtime: all note
 and attachments need 14 days by default, inclusive at the
 boundary. It does not certify dependency/reference absence or authorize mutation:
 capture/application safety checks remain pending. Directory discovery does not
-mark all returned files used or refresh their modification age. Glob/Grep and
-direct-file Read retain their existing output and access contracts.
+mark all returned files used or refresh their modification age. glob/grep and
+direct-file read retain their existing output and access contracts.
 
 - `workspace://work/...` maps to `WORKSPACE-ROOT/.niwa/shared/`. All agents and
   sessions in that workspace see the same files. The directory is created only
@@ -383,7 +383,7 @@ capture. Shared writes use the real backing path for native write checks;
 they receive no session scratch exception in read-only Plan.
 
 Shared note contents are not automatically added to every conversation. Models
-discover and read them with Read, Glob, and Grep; an agent handing off work
+discover and read them with read, glob, and grep; an agent handing off work
 provides the note's address to the receiving agent.
 
 Shared Markdown notes (`.md`, case-insensitive) are ordinary authored files.
@@ -418,22 +418,22 @@ accepted at the fork point, after its recorded hash is re-verified.
 ### Live executions and retained output
 
 Read `sessions://current/executions/` for the calling root or agent's live
-commands. Glob matches execution IDs; Grep searches the listing. Read the
+commands. glob matches execution IDs; grep searches the listing. Read the
 returned `sessions://SID/executions/ID` for one command. Authorized peers in
 the workspace see only root execution IDs and state, never commands, logs or
 controls. Inspection does not consume output. With just `(:inspect executions)`,
-a caller can Read its own live listing, not logs or individual job links.
+a caller can read its own live listing, not logs or individual job links.
 See [inspection grants](tools.md#inspection-grants).
 
 `sessions://SID/executions/output/` lists the session's retained logs,
 oversized results and saved PDFs, even without a live command. Read a handle
-for ordinary text or media delivery. Glob matches paths and Grep searches
+for ordinary text or media delivery. glob matches paths and grep searches
 text. A yielded
-execution may still append to its spool: each `Read` observes a bounded
+execution may still append to its spool: each `read` observes a bounded
 snapshot of bytes available when that read begins, while later pagination may
 observe growth. A foreground execution that has not yielded is not listed.
 
-Before the first result is persisted, bare Read, Glob, and Grep return successful
+Before the first result is persisted, bare read, glob, and grep return successful
 empty discovery results. Discovery does not create session storage. An explicit
 missing handle is a missing-target error, and a missing session is an owner error.
 
@@ -443,15 +443,15 @@ truncate, or otherwise mutate the captured evidence.
 
 Retired local execution logs may be stored as gzip without changing their
 `sessions://SID/executions/output/executions/*.log` handles. Read pagination, explicit-file and
-directory Grep, and Glob patterns such as `**/*.log` use the logical names and
+directory grep, and glob patterns such as `**/*.log` use the logical names and
 uncompressed text. Private compression temporaries are never artifacts. The
-physical `.log.gz` names are not artifact aliases; explicit Read/Grep/Glob
+physical `.log.gz` names are not artifact aliases; explicit read/grep/glob
 addresses using that suffix are unavailable. The
 same handles work when the session is accessed through TRAMP; the target needs
 `python3` to consume compressed output. Ordinary portable artifacts retain
 their publication checks: an unpublished fixed cache cannot become readable
 merely because it has a gzip suffix.
-For remote portable Read, an execution's published or owner-staged source
+For remote portable read, an execution's published or owner-staged source
 still outranks fixed raw/gzip files and retains hash verification. Only
 compressed execution evidence absent from the captured publication uses the
 fixed retained-output view (for locally produced output accessed after
@@ -460,7 +460,7 @@ takeover). This is not a raw-cache fallback or a publication-repair path.
 The resource executor borrows an asynchronous, disposable logical view from
 the execution-storage owner, rather than teaching each tool gzip semantics.
 Directory discovery uses placeholders for compressed contents; content search
-inflates only for that operation, and ranged file Read stops after its required
+inflates only for that operation, and ranged file read stops after its required
 line prefix. Views have a 64 MiB per-file inflation bound and a 512 MiB total
 bound, and are removed when the operation settles or is cancelled. Worker
 failure or its two-minute deadline returns an error without changing retained
@@ -476,16 +476,16 @@ changed, or no-longer-discoverable sources fail as unavailable; package
 descendants remain contained by the selected skill root.
 
 Bare `skill://` lists each enabled session source once, including dormant and
-user-only guidance. Glob matches canonical names. Grep searches catalog rows;
-file matches link to packages, while content hits cite the catalog's Read
+user-only guidance. glob matches canonical names. grep searches catalog rows;
+file matches link to packages, while content hits cite the catalog's read
 lines. No operation on the catalog prepares or invokes a skill.
 
 ### Agent activity, results and history
 
 Read `sessions://SID/agents/` for the live `/root` tree in canonical path
 order, with roles, activity, delay, quiet seconds and target-native working
-directories. Use Glob `root/review/*` for descendants or Grep `^/root/review(/| )`
-for the entire subtree. Grep matches activity, not payloads. Owner hits link
+directories. Use glob `root/review/*` for descendants or grep `^/root/review(/| )`
+for the entire subtree. grep matches activity, not payloads. Owner hits link
 to retained results; other hits cite the activity list. A visible workspace
 peer may inspect activity, not results or live transcripts. The resolver rechecks
 visibility at use and before delivering pending searches. It never restores
@@ -493,7 +493,7 @@ a closed peer or waits, wakes, consumes a result or acknowledges mail.
 
 Read `sessions://current/history/` to list the live root and available retained
 agent conversations by concrete session ID and canonical path. Discovery
-inspects availability metadata, not transcript bodies. Grep on the collection
+inspects availability metadata, not transcript bodies. grep on the collection
 searches the root alone; select a child explicitly to search it.
 
 An owner's exact result address returns the complete payload of its
@@ -503,7 +503,7 @@ agents expose no streaming text or previous result and return a successful,
 explicit NOT READY status. It names their concrete history address when
 conversation metadata is available, otherwise states that history is not yet
 available. The status is separate from payload pagination: a valid offset,
-limit, or JSON fragment cannot hide it or select stale content. Text-only Read
+limit, or JSON fragment cannot hide it or select stale content. Text-only read
 validation still applies. Missing agents and idle records without a valid
 settled result remain unavailable errors. JSON selection
 is read-only and cannot alter the conversation, settled result, or `RESULT`
@@ -517,7 +517,7 @@ the saved-history audience below. Discovery of another session does not
 authorize its unsaved text or children. Retrieval never resumes a session.
 
 `sessions://current/history/root/PATH` selects one retained transcript.
-Both forms use the same filtered Markdown for paginated Read and Grep line
+Both forms use the same filtered Markdown for paginated read and grep line
 numbers. Hidden audit encoding, provider bookkeeping and storage scaffolding
 are excluded; tool results stay concise. Delivered mail retains type, sender
 and recipient, including outside turns. Inspection does not drain queues.
@@ -528,12 +528,12 @@ owner and evidence proof; neither a turn number nor this combined view
 can replace it.
 
 Read `sessions://current/history/turns/` for saved root exchange links and
-short prompt previews. Glob matches the opaque IDs. Grep on this collection
+short prompt previews. glob matches the opaque IDs. grep on this collection
 searches the visible bodies, not just previews, and cites the lines of each
-exact Read. A turn covers its request through its recorded completion, even
+exact read. A turn covers its request through its recorded completion, even
 across multiple rotations. There are no child turn paths or fragments.
 
-Root Grep links proved hits to the same exchanges, keeping root line numbers
+Root grep links proved hits to the same exchanges, keeping root line numbers
 in content mode. Standalone mail, unsaved changes and unverified evidence stay
 on the root. A listing flags incomplete exchanges instead of guessing at
 their boundaries. Fork metadata links to the originating turn only if the
@@ -558,14 +558,14 @@ permissions nor cross-session access.
 Inbox-triggered sessions can discover, read, and search only their own saved
 history and saved sessions that share the Inbox restriction.
 Read lists saved titles (up to 120 columns), save dates and session history
-links. Glob matches session IDs, not titles. Grep searches the caller's
+links. glob matches session IDs, not titles. grep searches the caller's
 filtered saved evidence across archives, never unsaved edits or child
 transcripts. It returns verified turn links where possible and root links for
 other evidence such as standalone mail. Content results cite saved root lines;
 the owner's current root can differ after live edits. Follow a turn link for
 the saved exchange. Inspection never resumes a session.
 
-Only the owning session sees recorded Read, Glob and Grep calls and replies
+Only the owning session sees recorded read, glob and grep calls and replies
 for `sessions://SID/executions/output/` or any `artifact://` address, including
 structured calls inside eval or ToolCall. History does not resolve these
 addresses or infer their era. Authored text, ordinary bash evidence and
@@ -604,7 +604,7 @@ Saved-history access does not repair corrupted stored bounds.
 Read `memory://ROOT-KEY/` for one source. Both views qualify relative topic
 links and point to `memory://ROOT-KEY/MEMORY.md` for the stored index with its
 original links. This projection does not change automatic prompt inclusion.
-`Glob` and `Grep` inspect existing curated roots, not the separate journal;
+`glob` and `grep` inspect existing curated roots, not the separate journal;
 roots overlapping public or private journal storage are ineligible. Collision
 precedence remains the existing local/global and `.niwa`/`.agents` policy,
 while search results disclose root-bound addresses and source labels for
@@ -612,7 +612,7 @@ shadowed matches. Listed topics and disclosed search results use the readable
 root key when the configured roots make it unambiguous, and the digest key
 otherwise; the union query itself is never atomically bound.
 
-An empty union returns plain text for Read, Glob, and Grep, with zero search
+An empty union returns plain text for read, glob, and grep, with zero search
 results. No configured roots and configured roots without stored files are
 reported separately. Resolver descriptors never become public result values.
 
@@ -646,9 +646,9 @@ patch results.
 curated-memory root keys. Its root spelling includes the final slash; descendants
 name one public entry.
 
-The workspace owns `.niwa/journal/` on its execution target. Root Read lists
+The workspace owns `.niwa/journal/` on its execution target. Root read lists
 validated published records within the ordinary recall age limit, newest first; an exact filename reads the full
-public Markdown with ordinary Read pagination. Timestamp colons use canonical
+public Markdown with ordinary read pagination. Timestamp colons use canonical
 `%3A` encoding in addresses. Private `.niwa/state/journal/`, nested names, traversal, malformed
 records, and symlink escapes are excluded. ApplyPatch is unsupported.
 Completed consolidation reviews are public records alongside digests; their
@@ -662,7 +662,7 @@ Accepted expiry markers also exclude entries immediately, including when
 physical deletion is interrupted. Private capture coverage survives expiry
 without exposing old digest text through this address family.
 
-Glob and Grep use the ordinary options over freshly validated public document
+glob and grep use the ordinary options over freshly validated public document
 snapshots. The existing managed search helper processes the transferred snapshot
 locally, including for remote workspaces, and returns canonical journal addresses.
 Snapshots are deleted on completion, failed admission, or helper teardown. No
@@ -681,11 +681,11 @@ of the discovery observation and whether automatic capture is enabled.
 ### `workspace://notes/`
 
 This family exposes marked-code notes, not shared working files. It supports
-Read, Glob and Grep only. The session's workspace is the sole owner, including
+read, glob and grep only. The session's workspace is the sole owner, including
 when a retained agent supplies the call; an explicit alternative workspace
 cannot redirect it. A session without a workspace is unavailable.
 
-Collection Read returns note addresses with display numbers, authors and lifecycle
+Collection read returns note addresses with display numbers, authors and lifecycle
 states. Each `workspace://notes/UUID` reads a Markdown document with its number and
 address, complete text, tags, author, lifecycle state, source location and current
 marked code. Recently closed notes remain discoverable and readable within the
@@ -693,8 +693,8 @@ existing closed-note retention policy, with their close reason. Expired or
 unknown UUIDs fail with discovery guidance. Empty discovery succeeds without
 creating storage, a session or a note.
 
-Glob matches UUIDs without reading source contents.
-Grep searches the same Markdown documents Read returns, using the ordinary
+glob matches UUIDs without reading source contents.
+grep searches the same Markdown documents read returns, using the ordinary
 search filters, bounds and canonical address projection. A content match's
 line number addresses the note document, not the source file. Authorized
 operations observe current note state; preparation does not capture note text
@@ -713,7 +713,7 @@ conflict with a changed store, synchronize before retrying.
 
 Discovery advertises only the family and its capabilities, never note contents.
 Completion offers its prefix without loading notes or observing their store;
-Read and Glob discover individual UUID addresses. Reading never sends a note,
+read and glob discover individual UUID addresses. Reading never sends a note,
 starts a conversation or imports conversation history. ApplyPatch is unsupported
 for all sessions; note mutation belongs to dedicated note actions.
 
@@ -723,15 +723,15 @@ Read `artifact://` for workspace HTML, whiteboards and documents. The catalog
 shows local IDs and remote aliases, sharing and session attachment, and which
 items support collaborative editing. Sharing changes access, not identity.
 Catalog status comes from local metadata; it never probes a link or grants
-access. Glob matches IDs. Grep searches HTML metadata and expanded whiteboard
+access. glob matches IDs. grep searches HTML metadata and expanded whiteboard
 and document overviews. Search `artifact://ID/files` or a path below it for
-authored text; neither catalog nor item Grep follows an HTML files link.
+authored text; neither catalog nor item grep follows an HTML files link.
 
 Read `artifact://ID` for HTML metadata and a files link, or a whiteboard or
 document overview with hashed lines. Read `elements/` for ordered hashes and
-full record links, or Grep it for text even in abbreviated entries. Read
+full record links, or grep it for text even in abbreviated entries. read
 `images/` for embedded image addresses usable directly as `artifact-edit` image
-sources. Glob matches element IDs or image keys in the respective index.
+sources. glob matches element IDs or image keys in the respective index.
 Other structured parts include `view.png` and `history`. A board's
 `artifact://ID/library/` selects libraries at its origin, not a global ID.
 Use `library/sheet.png/` for the library named `sheet.png`, without the
@@ -739,11 +739,11 @@ final slash for the combined image.
 See [shared editing](shared-editing.md) for view formats and actions.
 
 For a local artifact, `artifact://ID/versions/` lists retained versions newest
-first. Glob matches numbers and Grep searches the listing. Follow a number for
+first. glob matches numbers and grep searches the listing. Follow a number for
 the saved primary file or decoded structured state, not the current artifact
 or a copy of every asset. A writer link requires a visible session. The local
 `artifact://ID/discussions/` listing gives status, target and message count;
-Glob matches discussion IDs and Grep searches the threads. Follow a thread for
+glob matches discussion IDs and grep searches the threads. Follow a thread for
 posted messages and any current quote. Neither collection is available through
 an artifact link, even when a local item has the same name.
 
@@ -755,7 +755,7 @@ resolves a thread or reverts a contribution.
 Preparation and availability checks are synchronous. Local version indexes,
 primary snapshots and HTML discussions come from the protected store.
 The session's editing host answers structured views asynchronously: the
-resolver returns a descriptor naming the components, and Read, Glob and Grep fetch
+resolver returns a descriptor naming the components, and read, glob and grep fetch
 the view through `niwa-tool-editing-view` before paging or searching it.
 Text follows the ordinary virtual-text Read bounds. Oversized overview entries
 explicitly point to their full-element address instead of hiding a truncated
@@ -763,12 +763,12 @@ suffix. Full elements are structurally formatted; long strings, discussion
 messages and contribution lines use self-described ordered JSON string chunks
 that reconstruct losslessly without changing hashes or stored content.
 Images are written to a
-private temporary copy and delivered through ordinary Read media handling.
-Grep accepts text views only. Structured changes go through `artifact-edit`
+private temporary copy and delivered through ordinary read media handling.
+grep accepts text views only. Structured changes go through `artifact-edit`
 with `artifact` set to the current item's `artifact://ID`, not a subview.
 
 Read `artifact://ID/files` for authored HTML files and `artifact://ID/files/PATH`
-for one file. Glob matches relative names; Grep returns Read line numbers.
+for one file. glob matches relative names; grep returns Read line numbers.
 Only exact eligible files can be patched. The ordinary local patch transaction
 resolves them inside the artifact directory. A remote patch stays at its
 [origin](tools/applypatch.md#remote-artifact-files). Plan permits neither.
@@ -783,12 +783,12 @@ stay unchanged.
 
 Read `mcp://` for configured servers and their last known availability. Follow
 one server link for its advertised resources. Both catalogs use local hub
-metadata: no connection probes, body reads or tool calls. Glob matches the
-logical names in that catalog, not descriptions or URIs. Grep matches the
+metadata: no connection probes, body reads or tool calls. glob matches the
+logical names in that catalog, not descriptions or URIs. grep matches the
 visible rows, including descriptions and native URIs. Its default results
-are links; content and count refer to lines of the catalog Read.
+are links; content and count refer to lines of the catalog read.
 
-Only Read accepts a complete resource link. It passes the decoded native URI
+Only read accepts a complete resource link. It passes the decoded native URI
 unchanged to the same configured-server read interface used by `@mcp`
 expansion. For example, `mcp://a%2Fb/db%3A%252F` selects server `a/b` and
 URI `db:%2F`. An address alone never attaches content. Callable MCP actions
@@ -807,27 +807,27 @@ or provider reason.
 ### `info://`
 
 Read `info://` for manual addresses and `info://elisp` for node addresses.
-Glob matches decoded names at either level, case-insensitively with `*`, `?`
+glob matches decoded names at either level, case-insensitively with `*`, `?`
 and character sets. A slash inside a node name is not a directory boundary.
 Discovery uses installed filenames, node tags or, in tagless manuals, headers.
 It does not search the text of linked nodes. Completion offers installed names
 and already known Info completions without opening manuals.
 
-Read or Grep `info://elisp/Lists` for the node text. A Grep line number is
-a Read offset within that node. Both use an undisplayed temporary buffer;
+Read or grep `info://elisp/Lists` for the node text. A grep line number is
+a read offset within that node. Both use an undisplayed temporary buffer;
 only an explicit click opens a preview. Lookup rechecks the local installation
 on each call. If a node disappears, Read the manual address for current names.
 For a symbol's documentation or source use `emacs-describe` instead.
 
 ### `tools://`
 
-Read `tools://` for this conversation's current callable tools. Glob matches
-logical names, including the category for wrapped tools. Grep matches one
+Read `tools://` for this conversation's current callable tools. glob matches
+logical names, including the category for wrapped tools. grep matches one
 summary line per tool, including route, category and groups, not the argument
 schema or manual. Line 1 of the exact contract is that same summary. Use the
 returned address unchanged: `plugin/Find` becomes `tools://plugin%2FFind`.
 Only the collection supports search. If the callable summaries change while
-Grep runs, it withholds the stale results. Reading a link in another conversation
+grep runs, it withholds the stale results. Reading a link in another conversation
 resolves it against that recipient's current roster, not the sender's.
 
 ### `niwa://`
@@ -835,15 +835,15 @@ resolves it against that recipient's current roster, not the sender's.
 Read `niwa://` without a session to discover catalogs. Read `niwa://docs/`
 to start at `niwa://docs/index.md`. Directory Read and completion list immediate
 children, not a recursive inventory. Read uses the usual line limits and offsets.
-Use Glob with `**/*.md` for recursive discovery and Grep for matching lines.
-Pass the returned address and line number to Read as `file_path` and `offset`.
+Use glob with `**/*.md` for recursive discovery and grep for matching lines.
+Pass the returned address and line number to read as `file_path` and `offset`.
 Documentation search starts at `niwa://docs/` or a descendant, not the catalog directory.
 
 Callers with `(:inspect quotas)` access also see `niwa://quotas/`. Only an
-explicit Read fetches fresh account-wide usage. Read `niwa://quotas/BACKEND`
+explicit read fetches fresh account-wide usage. Read `niwa://quotas/BACKEND`
 for one configured backend (encode its name as one component, including `%2F`
 for `/`), or `niwa://quotas/` for all supported backends in parallel. Each
-Read, including pagination, is a new observation. The timestamped result pairs
+read, including pagination, is a new observation. The timestamped result pairs
 backend links with [quota readings or per-backend errors](tools.md), not model
 readiness, launch permission, session costs or Goal usage. Completion and
 transcript navigation never initiate retrieval.
@@ -853,7 +853,7 @@ directory cannot become a document or vice versa. The manuals under
 `niwa://docs/tools/` describe packaged behavior, not the caller's live tool
 contracts. Opening one does not install or run the tool.
 
-Grep on a documentation directory first selects filenames with the caller's
+grep on a documentation directory first selects filenames with the caller's
 glob and type filters, then searches only contained Markdown files. A positive
 caller glob cannot expand this family to non-Markdown content or counts. Both
 selection and content search share the native cancellation and timeout budget.
@@ -874,8 +874,8 @@ layer, registry, or aliases beyond the relative documentation paths. It cannot
 be used with ApplyPatch.
 
 Read `niwa://models/` for registered backends, then a backend for its models.
-Completion and Glob list the same immediate entries. Glob matches the decoded
-name, not its percent encoding. Grep searches the visible summaries in scope;
+Completion and glob list the same immediate entries. glob matches the decoded
+name, not its percent encoding. grep searches the visible summaries in scope;
 each hit links to line 1 of the exact model. File filters do not apply.
 A removed entry is unavailable, not an invitation to select a fallback.
 If the backend name contains a colon, no `BACKEND:MODEL` string can select
@@ -889,8 +889,8 @@ The caller's launch tools and delegated menu can narrow the choices; the
 destination preset and launch checks still apply. Inspection never probes,
 signs in, retries, fetches quota or grants launch permission.
 
-Read `niwa://presets/` for new chat and workspace chat defaults. Glob matches
-decoded names; Grep searches the catalog rows, not launch previews or preset
+Read `niwa://presets/` for new chat and workspace chat defaults. glob matches
+decoded names; grep searches the catalog rows, not launch previews or preset
 bodies. Follow `niwa://presets/NAME` for declarations, including the preset's
 native tools and roles visible to this caller. A missing caller scope is
 unknown, not an empty roster. Registration never grants a tool or launch.
@@ -946,14 +946,14 @@ Once a scheme prefix is present, completion uses metadata for the matching
 path. It suggests recent live session roots and eligible progress paths, not
 saved rosters or task contents. Request, Inbox and connection candidates use
 locally observed routing metadata while its store revision still matches.
-Missing suggestions do not rule out an explicit Read.
+Missing suggestions do not rule out an explicit read.
 Remote backing roots are not enumerated during completion; their
 bare prefix remains usable until an explicit resource operation resolves it.
 
 Addresses in the transcript view are buttons (see [the view](view.md)).
 Rendering only recognizes their spelling; a click validates and normalizes
 the address before routing shared items or agent transcripts. File-backed
-addresses resolve through the same Read preparation and containment, and
+addresses resolve through the same read preparation and containment, and
 `niwa-resource-visit-path` returns the backing file of a file-backed
 address. No attempt outlives the click.
 

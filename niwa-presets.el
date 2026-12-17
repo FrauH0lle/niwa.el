@@ -503,7 +503,7 @@ Supports text files and images (PNG, JPEG, GIF, WEBP). Text output is limited \
 to 2000 lines and 50 Ki characters; files over 512 KB need offset/limit. Use \
 offset/limit for large files. When you need the full file, continue with \
 offset until complete. Manual: niwa://docs/tools/files.md."
-  "Short Read description for the lean presets.")
+  "Short read description for the lean presets.")
 
 (defconst niwa-preset--lean-bash
   "Execute a bash command in the session working directory. Returns stdout \
@@ -539,8 +539,8 @@ new-path`. Manual: niwa://docs/tools/applypatch.md."
 (defconst niwa-preset--lean-eval
   "Evaluate one Emacs Lisp form. In `live` mode (default), \
 `(niwa-call-tool \"NAME\" :ARG VALUE ...)` returns a tool's Lisp value. \
-For callable contracts use Read, or `(niwa-call-tool \"Read\" :file_path \"tools://\")` \
-when Read is available through eval. Read `skill://` for descriptions and available instructions. \
+For callable contracts use read, or `(niwa-call-tool \"read\" :file_path \"tools://\")` \
+when read is available through eval. Read `skill://` for descriptions and available instructions. \
 Pass arrays as vectors, objects as keyword plists and booleans \
 as t or :json-false; a failed call signals `niwa-tool-error`. `batch` runs a \
 separate `emacs -Q --batch` process. Lisp runs unsandboxed with Emacs's \
@@ -563,7 +563,7 @@ niwa://docs/tools/execution.md."
   (niwa-define-preset niwa-implement
     :description "Full editing capabilities with patch review workflow"
     :context-components t
-    :tools ((:tool "Read") (:tool "Glob") (:tool "Grep")
+    :tools ((:tool ("niwa" "read")) (:tool ("niwa" "glob")) (:tool ("niwa" "grep"))
             (:discoverable read)
             (:tool "ApplyPatch") (:discoverable edit) (:tool "bash")
             (:tool ("niwa" "eval"))
@@ -586,9 +586,9 @@ niwa://docs/tools/execution.md."
   ;; tools with short descriptions, and only workspace and environment
   ;; observations.  They change no default until measurements show a gain.
   (niwa-define-preset niwa-lean
-    :description "Lean: Read, bash, ApplyPatch and eval with a short prompt"
+    :description "Lean: read, bash, ApplyPatch and eval with a short prompt"
     :context-components '(workspace-config environment)
-    :tools `((:tool "Read" :description ,niwa-preset--lean-read)
+    :tools `((:tool ("niwa" "read") :description ,niwa-preset--lean-read)
              (:tool "bash" :description ,niwa-preset--lean-bash)
              (:tool "ApplyPatch" :description ,niwa-preset--lean-applypatch)
              (:tool ("niwa" "eval") :description ,niwa-preset--lean-eval)
@@ -604,7 +604,7 @@ niwa://docs/tools/execution.md."
     :tools `((:tool "bash" :description ,niwa-preset--lean-bash)
              (:tool ("niwa" "eval") :description ,niwa-preset--lean-eval)
              ;; Reads the niwa:// manuals the descriptions point to.
-             (:discoverable (:tool "Read"))
+             (:discoverable (:tool ("niwa" "read")))
              ,@niwa-preset--lean-execution-tools)
     :agents nil
     :system (lambda ()
@@ -615,7 +615,7 @@ niwa://docs/tools/execution.md."
 (defun niwa-preset-prepare-request (request)
   "Capture effective model, pending skills and authority on admitted REQUEST."
   (when (and niwa--session (eq niwa-preset--temporary-p niwa--session))
-    ;; An explicit provider replacement must not regain Read or specialists
+    ;; An explicit provider replacement must not regain read or specialists
     ;; through the session's independent inspection and catalog routes.
     (niwa-preset--restore-scope-at-request-end)
     (setf (niwa-session-tool-inspections niwa--session) nil

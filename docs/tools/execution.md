@@ -134,7 +134,7 @@ Artifact addresses and the Full output action remain unchanged. The shared
 execution-storage layer provides disposable logical views for reading and
 searching. Remote views use TRAMP's configured target temporary directory,
 rather than assuming `/tmp`. Neither compressed size nor suffix changes
-pagination, Glob matching, or the retained-output completeness warning. Compression does not
+pagination, glob matching, or the retained-output completeness warning. Compression does not
 recover bytes beyond an output-limit stop.
 
 Successful empty-input execution-io observations are still returned to the model,

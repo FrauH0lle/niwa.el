@@ -176,7 +176,7 @@
 ;; `:child-calls' belongs to compound tools that run other tools
 ;; (Eval and historical ToolCall rows).  Each entry is a plist (:id ID :tool NAME :args PLIST :result STRING :status SYM
 ;; :render-data DATA) and is rendered by that tool's own registered renderer,
-;; so a nested Grep row gets Grep's header and `grep-mode' body.  Rows are
+;; so a nested grep row gets grep's header and `grep-mode' body.  Rows are
 ;; inserted only while the owning block is expanded, and each row is its own
 ;; collapsible section.
 ;;
@@ -265,7 +265,7 @@ renderer to fall back to the bare `Tool' one-liner."
                                tool-id
                                (and (stringp tool-id)
                                     (not (string-empty-p tool-id))
-                                    (equal name "Read")
+                                    (member name '("read" "Read"))
                                     (niwa-view--read-args-media-p args)))))
                      (visible-result (car extract)))
                 (list :name name
@@ -408,7 +408,7 @@ every returned value inline in the block body."
 
 The body carries only what the script returned.  Every nested call
 becomes a `:child-calls' row that the view renders through that tool's
-own renderer, so a nested Grep gets Grep's header and `grep-mode' body
+own renderer, so a nested grep gets grep's header and `grep-mode' body
 instead of one flat dump fontified in a single mode.  A completed
 script's returned value longer than
 `niwa-view-legacy-toolcall-collapse-line-threshold' lines moves out of
@@ -506,7 +506,7 @@ callers treat a nil return as \"use the generic tool renderer\".
 
 The renderer receives RENDER-DATA as-is (possibly nil): data-driven
 renderers like the ApplyPatch summary can check for their kind
-and opt out; output-driven renderers (Grep, bash, Read, ...) work
+and opt out; output-driven renderers (grep, bash, read, ...) work
 straight off ARGS and RESULT without needing render-data.
 NAME is needed when no registered tool exists for a historical row."
   (setq name (or name (and tool (niwa-tool-name tool))))
@@ -1007,7 +1007,7 @@ the raw tool segment.  When `:hidden-p' is non-nil, insert nothing."
   "Return the rendering plist for nested call CHILD, or nil.
 
 CHILD is one `:child-calls' entry.  The nested tool's own registered
-renderer produces the row, which is why a nested Grep gets Grep's header
+renderer produces the row, which is why a nested grep gets grep's header
 and `grep-mode' body without the compound tool formatting anything
 itself.  Mailbox and completion children carry their prepared rendering.
 Tool rows start collapsed, including failures.

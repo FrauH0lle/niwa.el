@@ -20,9 +20,12 @@
   '("ListSkills" "ToolSearch" "TaskList" "GetGoal" "ListAgents" "ListExecutions"
     "SubscriptionUsage" "InboxLookup" "EmacsManual"))
 
+(defconst niwa-roster-test--retired
+  (append '("Read" "Glob" "Grep") niwa-roster-test--inspections))
+
 (defun niwa-roster-test--assert-absent ()
   "Check both registries, including lazy lookup and guessed calls."
-  (dolist (name niwa-roster-test--inspections)
+  (dolist (name niwa-roster-test--retired)
     (should-not (niwa-tool-ensure name))
     (should-error (gptel-get-tool name))))
 
@@ -139,7 +142,7 @@ schemas and individual tool replies in order."
             (delete-file log)
             (setq schemas tools input (list system content) results replies)))
         (let ((names (mapcar (lambda (schema) (plist-get schema :name)) schemas)))
-          (should-not (seq-intersection names niwa-roster-test--inspections))
+          (should-not (seq-intersection names niwa-roster-test--retired))
           (list names (format "%S" input) (format "%s" results) schemas
                 (mapcar (lambda (item) (format "%s" item))
                         (if acp (seq-remove (lambda (row) (plist-member row :compactContext)) results)
@@ -157,7 +160,7 @@ deferred tool), individual reply and rendered view buffer."
                (`(,_ ,_ ,_ ,_ (,listing ,contract))
                 (niwa-roster-test--turn
                  "Check the offered operation."
-                 `(("Read" :file_path "tools://") ("Read" :file_path ,address))))
+                 `(("read" :file_path "tools://") ("read" :file_path ,address))))
                (`(,names ,_ ,_ ,schemas (,reply))
                 (niwa-roster-test--turn "Run the operation." (list call)))
                (schema (seq-find (lambda (item) (equal short (plist-get item :name))) schemas)))
@@ -171,7 +174,7 @@ deferred tool), individual reply and rendered view buffer."
           reply (niwa-view--ensure (current-buffer)))))
 
 (defun niwa-roster-test--offer (call &optional origin)
-  "Sample ORIGIN's offer during CALL, using bash for a turn without Read.
+  "Sample ORIGIN's offer during CALL, using bash for a turn without read.
 Return native and deferred names, native and bridge inspections, and
 the promoted subset of the native offer."
   (let* (observed inspections bridge promotions native deferred
@@ -192,8 +195,8 @@ the promoted subset of the native offer."
          (turn (niwa-roster-test--turn
                 "Check available operations."
                 (pcase call
-                  ('Read '(("Read" :file_path "tools://")))
-                  ('Eval '(("eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")")))
+                  ('read '(("read" :file_path "tools://")))
+                  ('Eval '(("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://\")")))
                   ('bash '(("bash" :command "true" :description "Check shell")))) nil origin))
          (wire (car turn)) (reply (car (nth 4 turn))) (start 0) (case-fold-search nil))
     (should observed)

@@ -97,7 +97,7 @@
              when address collect (list address key))))
 
 (defun niwa-model-resource--search (backends selected data)
-  "Map summaries for BACKENDS or SELECTED model to Read links for DATA."
+  "Map summaries for BACKENDS or SELECTED model to read links for DATA."
   (let ((index 0) documents maps
         (session (plist-get data :session))
         (restrictions (niwa-model-resource--restrictions data)))
@@ -129,7 +129,7 @@
       (signal 'niwa-resource-unavailable '("Model not registered; Read niwa://models/")))
      ((eq (plist-get data :operation) 'grep)
       (when (or (plist-get options :glob) (plist-get options :type))
-        (signal 'niwa-resource-error '("Model summaries have no file filters; narrow :path or use Glob")))
+        (signal 'niwa-resource-error '("Model summaries have no file filters; narrow :path or use glob")))
       (niwa-model-resource--search (if name (list (cons name backend)) gptel--known-backends)
                                    model data))
      ((eq (plist-get data :operation) 'glob)

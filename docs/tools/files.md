@@ -1,4 +1,4 @@
-# Read, Glob, and Grep reference
+# read, glob, and grep reference
 
 The tool schemas and descriptions cover ordinary file reads and searches. This
 manual covers resource addressing, media, and limits. It does not grant access
@@ -13,7 +13,7 @@ than inventing identities. Plain relative filesystem paths start at the session
 working directory; addresses have their own roots. Markdown links and web URLs
 are not filesystem paths.
 
-| Family | Read | Glob | Grep | Target |
+| Family | read | glob | grep | Target |
 |---|---|---|---|---|
 | `workspace://` | Yes | No | No | Current project and execution target |
 | `workspace://worktrees/` | Yes | No | Yes | Git worktrees and visible live roots |
@@ -63,7 +63,7 @@ are not filesystem paths.
 | `tools://` | Yes | Names | Summaries | Current caller's callable tools |
 | `tools://ENCODED-NAME` | Yes | No | No | Live contract and invocation route |
 
-Read `niwa://docs/` for the index and immediate entries, or Glob `**/*.md`
+Read `niwa://docs/` for the index and immediate entries, or glob `**/*.md`
 there to list manuals recursively. Packaged manuals do not grant tool access.
 Bare `skill://` searches metadata only. Select a package to search its files.
 Read a bare family address to list current entries. For memory, follow a
@@ -71,29 +71,29 @@ source `memory://ROOT-KEY/` or the returned topic address
 `memory://ROOT-KEY/RELATIVE-PATH`; root keys may be readable names or hashes.
 `sessions://current/history/root` reads the owning session's main conversation,
 including unsaved text, even from a child. Select a retained child explicitly
-by its returned path. Read and Grep use the same lines. Another session ID
+by its returned path. read and grep use the same lines. Another session ID
 can expose only authorized saved root text, never live drafts or children.
 There is no `sessions://SID/agents/root` result. Missing sources fail rather
 than being silently replaced.
 
-Read `sessions://current/history/turns/` for IDs and prompt previews. Grep
-searches the visible exchange bodies and cites exact turn Read lines. Follow
+Read `sessions://current/history/turns/` for IDs and prompt previews. grep
+searches the visible exchange bodies and cites exact turn read lines. Follow
 a returned turn link for the request, answers, calls, bounded results and
 delivered messages. Standalone messages and live edits remain on the root.
 
 Read `workspace://history/` for saved titles, dates and `sessions://SID/history/`
-links. Glob matches session IDs. Grep searches saved root conversations, not
+links. glob matches session IDs. grep searches saved root conversations, not
 unsaved edits or child transcripts. Follow a turn link for the saved exchange
 or a root link for standalone evidence. Line numbers refer to the saved root;
 your live root may have changed.
 History operations are read-only and can be cancelled during preparation or
 search.
 
-`Read(workspace://notes/)` lists workspace note addresses with their display numbers,
+`read(workspace://notes/)` lists workspace note addresses with their display numbers,
 authors and states, including retained recently closed notes and close reasons.
 Use a returned `workspace://notes/UUID` to read its full text, tags, author,
-state, source location and current authorized code. `Glob` matches UUIDs;
-`Grep` searches the same documents and line numbers as Read. A UUID from
+state, source location and current authorized code. `glob` matches UUIDs;
+`grep` searches the same documents and line numbers as read. A UUID from
 another workspace cannot select a note here. Missing selections fail rather
 than falling back to a display number.
 
@@ -113,7 +113,7 @@ notes and update relevant existing files. Working-file descendants and explicit
 memory file descendants can be ApplyPatch targets, subject to Plan and native
 write checks. So can an HTML artifact's authored files,
 `artifact://ID/files/PATH`: Read `artifact://ID/files` lists them and
-`artifact://ID/files/PATH` reads one; Grep searches the text files at or under
+`artifact://ID/files/PATH` reads one; grep searches the text files at or under
 either. Bare, root-only, and memory union addresses
 are discovery surfaces, not patch targets. Journal records are dated evidence,
 not current instructions; they remain read-only. Private pending journal state
@@ -127,7 +127,7 @@ by default (`niwa-working-note-max-age-days`); future mtimes wait. No note
 header or lifecycle labels are parsed. Age-readiness is not mutation
 authority: capture/application safety checks remain pending. Incomplete inventory
 or reads stay visible. Listing does not create storage or mark every file in use;
-direct-file Read and Glob/Grep keep their ordinary contracts.
+direct-file read and glob/grep keep their ordinary contracts.
 
 Skill exact locators have the form `skill://NAME@SOURCE-KEY[/RELATIVE-PATH]`,
 where SOURCE-KEY is the full lowercase SHA-256 source identity from discovery.
@@ -138,9 +138,9 @@ MCP locators encode the entire server name and native resource URI as separate
 URI components: `mcp://ENCODED-SERVER/ENCODED-RESOURCE-URI`. Encode internal
 slashes, colons, fragments, percent signs, spaces, and Unicode. Reading
 `mcp://ENCODED-SERVER` lists only its advertised resources. Neither catalog
-contacts a server. Glob matches the whole logical name, case-insensitively,
+contacts a server. glob matches the whole logical name, case-insensitively,
 with `*`, `?` and bracket classes, not filesystem traversal or brace expansion.
-Grep searches visible catalog rows, not resource bodies. It returns matching
+grep searches visible catalog rows, not resource bodies. It returns matching
 links by default; content and count refer to catalog lines. File filters
 (`glob`, `type`) do not apply. Read an exact link to request fresh text from
 that server's current connection. A link is not a network access grant.
@@ -166,7 +166,7 @@ These selectors do not apply to arbitrary Markdown/manual addresses.
 
 ## Images, PDF pages, and resizing
 
-Read supports PNG, JPG/JPEG, GIF, WEBP, and PDF after validating the file's
+read supports PNG, JPG/JPEG, GIF, WEBP, and PDF after validating the file's
 contents against its extension. Image delivery requires model media input and
 backend image-message support. Full PDF delivery requires native document
 support as well. A transcript media envelope is metadata, not proof that the
@@ -178,12 +178,12 @@ execution target: `pdftotext -layout docs/design.pdf - | grep -in -C 3 'latency'
 PDF `pages` renders selected pages with `pdftoppm` from poppler-utils, then
 uses the image-delivery path. Supported selections include `"3"`, `"1-5"`, and
 `"3-"`, with at most 20 pages per request. When the model takes images but not
-PDF documents, a Read without `pages` renders pages `"1-"` instead. A result
+PDF documents, a read without `pages` renders pages `"1-"` instead. A result
 that stops before the last page says which `pages` value continues. Use `pages`
 for figures or scans:
 
 ```text
-Read(file_path="docs/design.pdf", pages="2-4")
+read(file_path="docs/design.pdf", pages="2-4")
 ```
 
 `max_width`, `max_height`, and `max_tokens` resize images or rendered PDF pages
@@ -193,7 +193,7 @@ line controls and cannot select image/PDF content. Omit them for media; zero
 values and the default `limit=2000` are tolerated as absent.
 
 ```text
-Read(file_path="screenshots/failure.png", max_width=1600)
+read(file_path="screenshots/failure.png", max_width=1600)
 ```
 
 If a required renderer or media capability is unavailable, use another
@@ -203,14 +203,14 @@ in particular memory addresses reject binary/media reads.
 
 ## Text ranges and search limits
 
-Read returns line numbers starting at 1 and defaults to at most 2000 lines.
+read returns line numbers starting at 1 and defaults to at most 2000 lines.
 Files above 512 KiB need explicit range controls. Individual lines are truncated
 at 2000 characters and final text output at 50 Ki characters. Use a returned
 continuation offset when available; the end of a bounded result need not be
 the end of the file. Unchanged duplicate reads may be suppressed in a session;
 Reads through `niwa-call-tool` still return the content needed by the Lisp expression.
 
-Every truncated Read line includes an executable continuation with the same
+Every truncated read line includes an executable continuation with the same
 visible path/address, line number, and `char_offset`. This zero-based offset
 counts decoded characters, not bytes or display columns. A positive value
 selects a single line (`limit` must be 1 or omitted); each call still returns
@@ -218,7 +218,7 @@ at most 2000 source characters. Follow successive hints to reach any part of
 a long line, including artifact logs and history projections:
 
 ```text
-Read(file_path="sessions://current/executions/output/executions/run.log", offset=42, limit=1, char_offset=2000)
+read(file_path="sessions://current/executions/output/executions/run.log", offset=42, limit=1, char_offset=2000)
 ```
 
 The line number stays 42; this call starts at its 2001st character. Zero starts
@@ -226,20 +226,20 @@ the line again. An offset beyond the selected line's length is an error with
 a concrete restart call. Character paging is text-only and cannot select media.
 
 An offset past the end of nonempty text remains an error. Its diagnostic gives
-the observed line bounds and a concrete last-page `Read` call using the visible
+the observed line bounds and a concrete last-page `read` call using the visible
 path or resource address. The suggested page is no wider than the requested
 limit or the 2000-line default. Use that returned range rather than guessing a
 tail offset; bounds describe this read, not a promise about a growing file.
 Empty content still returns successfully as empty text.
 
-Glob returns up to 100 entries by default with a 30 KiB hard output cap.
-Grep bounds output at 200 KiB. Content mode previews overlong lines with
-ripgrep's 2000-column limit and an omission marker. Grep's `head_limit` and zero-based `offset`
+glob returns up to 100 entries by default with a 30 KiB hard output cap.
+grep bounds output at 200 KiB. Content mode previews overlong lines with
+ripgrep's 2000-column limit and an omission marker. grep's `head_limit` and zero-based `offset`
 select returned lines/entries. `head_limit` defaults to 250; zero removes that
 page limit while retaining the other bounds. Paging does not make an unbounded
 search cheap.
-For an omitted long-line tail, use Read on the result's source and line with
-`limit=1`, then follow its character-page continuations. Grep's `offset` pages
+For an omitted long-line tail, use read on the result's source and line with
+`limit=1`, then follow its character-page continuations. grep's `offset` pages
 search results, not characters within a match.
 For a bounded content page, collection stops after at most
 `min(1000, offset + head_limit + 1)` matches per file. The extra match preserves
@@ -247,9 +247,9 @@ truncation reporting; context lines remain part of the returned line budget.
 Unlimited content keeps the existing 1000-match per-file ceiling, and count
 mode still counts every match.
 Resource content matches carry their source address on each line, so paging
-does not discard the filename needed to follow a match with Read. This includes
+does not discard the filename needed to follow a match with read. This includes
 single-directory and explicit-file searches. Resource filename lists are converted
-to logical entries before applying Glob and Grep page limits; ripgrep's internal
+to logical entries before applying glob and grep page limits; ripgrep's internal
 NUL separators do not turn an entire list into one returned entry.
 Bounded resource content keeps only the requested offset, page and one extra
 line before formatting source addresses; a dense search does not format every
@@ -261,12 +261,12 @@ Timeout/output-limit messages identify partial output; narrow the path or
 pattern before retrying. Result order is unspecified, so pagination across
 changing searches is not a stable snapshot or proof of exhaustive coverage.
 
-Glob includes hidden and ignored files. Grep includes hidden files but respects
+glob includes hidden and ignored files. grep includes hidden files but respects
 ordinary traversal ignores; an explicit path or positive glob can select
 ignored content. Both exclude version-control metadata. A directory-qualified
 glob is relative to `path`; absolute patterns and `..` traversal are rejected.
 
-Grep uses ripgrep regex syntax, not Emacs regex syntax. For example,
+grep uses ripgrep regex syntax, not Emacs regex syntax. For example,
 `^[(]defcustom` matches a literal opening parenthesis. Set `multiline=true` only
 when the pattern needs to match across lines. Context controls apply to content
 mode, not file lists or counts.

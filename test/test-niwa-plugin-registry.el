@@ -507,7 +507,7 @@
     (niwa-plugins-test--write-manifest
      root "{\"name\":\"demo\",\"hooks\":\"hooks/hooks.json\"}")
     (with-temp-file hooks-file
-      (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Read\","
+      (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"read\","
               "\"hooks\":[{\"type\":\"command\","
               "\"command\":\"echo demo\"}]}]}}"))
     (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_prompt) t)))
@@ -530,7 +530,7 @@
     (with-temp-file hooks-file
       (insert (concat
                "{\"hooks\":{\"PreToolUse\":["
-               "{\"matcher\":\"Read\",\"hooks\":[{\"type\":\"command\","
+               "{\"matcher\":\"read\",\"hooks\":[{\"type\":\"command\","
                "\"command\":\"echo read\"}]},"
                "{\"matcher\":\"bash\",\"hooks\":[{\"type\":\"command\","
                "\"command\":\"echo bash\"}]}]}}")))
@@ -544,7 +544,7 @@
                  "{\"hooks\":{\"PreToolUse\":["
                  "{\"matcher\":\"bash\",\"hooks\":[{\"type\":\"command\","
                  "\"command\":\"echo bash\"}]},"
-                 "{\"matcher\":\"Read\",\"hooks\":[{\"type\":\"command\","
+                 "{\"matcher\":\"read\",\"hooks\":[{\"type\":\"command\","
                  "\"command\":\"echo read\"}]}]}}")))
       (let ((plugin (niwa-plugins-find "demo" workspace)))
         (should-not (equal ordered-fingerprint

@@ -140,9 +140,9 @@
   (niwa-tool-notify-test--with-request
     (let ((gptel-tools nil)
           (niwa-preset--registry nil))
-      (niwa-define-preset notice-test :tools ((:tool "Read")))
+      (niwa-define-preset notice-test :tools ((:tool "read")))
       (niwa-preset--post 'notice-test nil)
-      (should (equal '("Read") (mapcar #'niwa-tool-name (niwa-tools-native-roster fsm))))
+      (should (equal '("read") (mapcar #'niwa-tool-name (niwa-tools-native-roster fsm))))
       (niwa--define-presets)
       (niwa-preset--post 'niwa-implement nil)
       (should (member "notify" (mapcar #'niwa-tool-name (niwa-tools-native-roster fsm))))

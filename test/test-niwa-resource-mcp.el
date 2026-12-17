@@ -40,21 +40,21 @@
           calls)
       (cl-letf (((symbol-function 'mcp-hub-get-servers) (lambda () servers))
                 ((symbol-function 'mcp-read-resource) (lambda (&rest args) (push args calls))))
-        (let ((root (test-niwa-resource-mcp--call t "Read" :file_path "mcp://")))
+        (let ((root (test-niwa-resource-mcp--call t "read" :file_path "mcp://")))
           (should (string-match "mcp://docs%2F%C3%A9" root))
           (let* ((server (match-string 0 root))
-                 (page (test-niwa-resource-mcp--call t "Read" :file_path server :limit 1)))
+                 (page (test-niwa-resource-mcp--call t "read" :file_path server :limit 1)))
             (should (string-match-p "docs/é.*connected" root))
             (should (string-match-p "offline.*disconnected" root))
             (should-not (string-match-p "Entry\\|private\\|stale\\|Publish" root))
             (should (string-match-p "mcp://docs%2F%C3%A9/db%3Aone.*Entry.*First row.*db:one" page))
             (should-not (string-match-p "Other\\|private\\|stale\\|Publish" page))
             (should (string-search "Other" (test-niwa-resource-mcp--call
-                                             t "Read" :file_path server :offset 2)))))
+                                             t "read" :file_path server :offset 2)))))
         (should-not calls)))))
 
 (niwa-deftest niwa-resource-mcp-glob
-  (:doc "Glob follows logical names to the exact URI on the current connection")
+  (:doc "glob follows logical names to the exact URI on the current connection")
   (with-temp-buffer
     (niwa-tools-register)
     (let* ((mcp-server-connections (make-hash-table :test #'equal))
@@ -73,19 +73,19 @@
                    (push (list connection requested) calls)
                    '(:contents [(:text "new body")]))))
         (let* ((server (string-trim (test-niwa-resource-mcp--call
-                                     t "Glob" :path "mcp://" :pattern "S*")))
+                                     t "glob" :path "mcp://" :pattern "S*")))
                (address (string-trim (test-niwa-resource-mcp--call
-                                      t "Glob" :path server :pattern "map/?"))))
+                                      t "glob" :path server :pattern "map/?"))))
           (should (equal server "mcp://S%2F%C3%A9%252F%23%2A"))
           (should (equal address (concat server "/db%3A%2F%2F%2Fa%20%252F%3Fx%3D%E2%98%83%23%2A%5B%5D")))
-          (test-niwa-resource-mcp--call nil "Glob" :path address :pattern "*")
+          (test-niwa-resource-mcp--call nil "glob" :path address :pattern "*")
           (should-not calls)
           (puthash name 'new mcp-server-connections)
-          (should (string-search "new body" (test-niwa-resource-mcp--call t "Read" :file_path address)))
+          (should (string-search "new body" (test-niwa-resource-mcp--call t "read" :file_path address)))
           (should (equal calls (list (list 'new uri)))))))))
 
 (niwa-deftest niwa-resource-mcp-grep
-  (:doc "Grep matches advertised fields, with links and line numbers from Read")
+  (:doc "grep matches advertised fields, with links and line numbers from read")
   (with-temp-buffer
     (niwa-tools-register)
     (let ((servers '((:name "docs" :status connected :tools [(:name "Publish")]
@@ -97,7 +97,7 @@
                 ((symbol-function 'mcp-read-resource)
                  (lambda (&rest args) (push args calls) '(:contents [(:text "body")]))))
         (cl-labels ((search-catalog (path pattern &rest args)
-                      (string-trim (apply #'test-niwa-resource-mcp--call t "Grep"
+                      (string-trim (apply #'test-niwa-resource-mcp--call t "grep"
                                           :path path :pattern pattern args))))
           (let ((server (search-catalog "mcp://" "docs")))
             (should (equal server "mcp://docs"))
@@ -107,10 +107,10 @@
             (should (equal (search-catalog server "second" :-i t) "mcp://docs/test%3A2"))
             (should (equal (search-catalog server "test:[12]" :output_mode "count") "mcp://docs:2"))
             (let* ((hit (search-catalog server "test:[12]" :output_mode "content" :offset 1))
-                   (line (test-niwa-resource-mcp--call t "Read" :file_path server :offset 2)))
+                   (line (test-niwa-resource-mcp--call t "read" :file_path server :offset 2)))
               (should (string-match "\\`mcp://docs:2:\\(mcp://docs/test%3A2.*Go here.*test:2\\)" hit))
               (should (string-search (match-string 1 hit) line)))
-            (test-niwa-resource-mcp--call nil "Grep" :path "mcp://docs/test%3A1" :pattern ".")
+            (test-niwa-resource-mcp--call nil "grep" :path "mcp://docs/test%3A1" :pattern ".")
             (should-not calls)))))))
 
 (niwa-deftest niwa-resource-mcp-read-options
@@ -128,11 +128,11 @@
                    '(:contents [(:text "first\nsecond\nthird")]))))
         (dolist (options '((:pages "1") (:offset -1) (:limit -1) (:max_width 100)
                            (:char_offset -1) (:char_offset 1 :limit 2)))
-          (apply #'test-niwa-resource-mcp--call nil "Read" :file_path link options))
-        (test-niwa-resource-mcp--call nil "Read" :file_path "MCP://docs/db%3Aone" :pages "1")
+          (apply #'test-niwa-resource-mcp--call nil "read" :file_path link options))
+        (test-niwa-resource-mcp--call nil "read" :file_path "MCP://docs/db%3Aone" :pages "1")
         (should-not calls)
         (let ((page (test-niwa-resource-mcp--call
-                     t "Read" :file_path link :offset 2 :limit 1)))
+                     t "read" :file_path link :offset 2 :limit 1)))
           (should (string-search "second" page))
           (should-not (string-match-p "first\\|third" page))
           (should (equal calls '((current "db:one")))))))))
@@ -156,31 +156,31 @@
                    (push args calls)
                    (list :contents (vector (list :text (concat (make-string 2000 ?é) "tail")))))))
         (dolist (server '("mcp://gone" "mcp://offline"))
-          (test-niwa-resource-mcp--call nil "Read" :file_path (concat server "/ref%3A1"))
-          (test-niwa-resource-mcp--call nil "Glob" :path server :pattern "*")
-          (test-niwa-resource-mcp--call nil "Grep" :path server :pattern "ref"))
+          (test-niwa-resource-mcp--call nil "read" :file_path (concat server "/ref%3A1"))
+          (test-niwa-resource-mcp--call nil "glob" :path server :pattern "*")
+          (test-niwa-resource-mcp--call nil "grep" :path server :pattern "ref"))
         (should (string-search "No MCP resources" (test-niwa-resource-mcp--call
-                                                   t "Read" :file_path "mcp://empty")))
+                                                   t "read" :file_path "mcp://empty")))
         (should (string-search "No matches" (test-niwa-resource-mcp--call
-                                             t "Grep" :path "mcp://empty" :pattern ".")))
-        (let ((page (test-niwa-resource-mcp--call t "Glob" :path "mcp://docs" :pattern "Entry")))
+                                             t "grep" :path "mcp://empty" :pattern ".")))
+        (let ((page (test-niwa-resource-mcp--call t "glob" :path "mcp://docs" :pattern "Entry")))
           (should (string-search "mcp://docs/ref%3A100" page))
           (should (string-search "truncated" page))
           (should-not (string-search "ref%3A101" page)))
         (should (equal "mcp://docs/ref%3A101"
                        (string-trim (test-niwa-resource-mcp--call
-                                     t "Grep" :path "mcp://docs" :pattern "Entry" :offset 100))))
+                                     t "grep" :path "mcp://docs" :pattern "Entry" :offset 100))))
         (should-not calls)
         (let* ((link "mcp://docs/ref%3A101")
-               (page (test-niwa-resource-mcp--call t "Read" :file_path link)))
+               (page (test-niwa-resource-mcp--call t "read" :file_path link)))
           (should (string-search "char_offset" page))
           (should-not (string-search "tail" page))
           (should (string-search "tail" (test-niwa-resource-mcp--call
-                                         t "Read" :file_path link :char_offset 2000)))
+                                         t "read" :file_path link :char_offset 2000)))
           (should (equal calls '((current "ref:101") (current "ref:101")))))))))
 
 (niwa-deftest niwa-resource-mcp-cancel
-  (:doc "Cancelling Grep stops the child and releases its local catalog copy")
+  (:doc "Cancelling grep stops the child and releases its local catalog copy")
   (with-temp-buffer
     (niwa-tools-register)
     (let* ((root (make-temp-file "niwa-mcp-test-" t))
@@ -195,7 +195,7 @@
                          (setq stopped t)
                          (funcall finish '(:exit-code -1 :output ""))))))
             (let ((cancel (niwa-pipeline-run-tool-outcome
-                           (niwa-tool-ensure "Grep") (lambda (value) (push value outcomes))
+                           (niwa-tool-ensure "grep") (lambda (value) (push value outcomes))
                            '(:path "mcp://" :pattern "docs"))))
               (should (directory-files-recursively root "entries"))
               (funcall cancel)
@@ -217,11 +217,11 @@
                  (lambda (&rest args) (push args calls) '(:contents [(:text "body")]))))
         (dolist (tail '("*" "[ab]" "{a,b}" "a?query" "x#fragment" "uri/extra" "uri/"
                         "." "%2E%2e" "%00" "%FF" "%xx" "uri%"))
-          (test-niwa-resource-mcp--call nil "Read" :file_path (concat "mcp://docs/" tail)))
+          (test-niwa-resource-mcp--call nil "read" :file_path (concat "mcp://docs/" tail)))
         (test-niwa-resource-mcp--call
          nil "ApplyPatch" :patch "*** Begin Patch\n*** Delete File: mcp://docs/uri\n*** End Patch")
-        (test-niwa-resource-mcp--call nil "Grep" :path "mcp://" :pattern "." :glob "*")
-        (test-niwa-resource-mcp--call nil "Grep" :path "mcp://docs" :pattern "." :type "md")
+        (test-niwa-resource-mcp--call nil "grep" :path "mcp://" :pattern "." :glob "*")
+        (test-niwa-resource-mcp--call nil "grep" :path "mcp://docs" :pattern "." :type "md")
         (should-not calls)))))
 
 (niwa-deftest niwa-resource-mcp-invalid-advertisement
@@ -230,9 +230,9 @@
     (niwa-tools-register)
     (cl-letf (((symbol-function 'mcp-hub-get-servers)
                (lambda () '((:name "docs" :status connected :resources [(:uri "" :name "Map")])))))
-      (test-niwa-resource-mcp--call nil "Read" :file_path "mcp://docs")
-      (test-niwa-resource-mcp--call nil "Glob" :path "mcp://docs" :pattern "Map")
-      (test-niwa-resource-mcp--call nil "Grep" :path "mcp://docs" :pattern "Map"))))
+      (test-niwa-resource-mcp--call nil "read" :file_path "mcp://docs")
+      (test-niwa-resource-mcp--call nil "glob" :path "mcp://docs" :pattern "Map")
+      (test-niwa-resource-mcp--call nil "grep" :path "mcp://docs" :pattern "Map"))))
 
 (niwa-deftest niwa-resource-mcp-provider ()
   ,test

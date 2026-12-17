@@ -49,7 +49,7 @@
       (let ((window (selected-window)))
         ,begin
         (niwa-view-test--insert-data
-         data-buf "(:name \"Read\" :args (:file_path \"last.el\"))\n\nTool detail\n"
+         data-buf "(:name \"read\" :args (:file_path \"last.el\"))\n\nTool detail\n"
          '(tool . "last-tool"))
         ,render
         (niwa-view-pair-refresh-turn-rule)
@@ -58,7 +58,7 @@
                  window (1- (niwa-view-transcript-tail))))
         (dolist (expanded '(t nil t))
           (goto-char (point-min))
-          (search-forward "Read: last.el")
+          (search-forward "read: last.el")
           (let ((row (line-beginning-position)))
             (goto-char row)
             (call-interactively #'niwa-view-toggle-section)
@@ -68,7 +68,7 @@
             ;; A toggle reinserts the row just above the hidden rule.  Every
             ;; character of the row's text must still display in the window.
             (goto-char row)
-            (should (looking-at-p ".*Read: last\\.el"))
+            (should (looking-at-p ".*read: last\\.el"))
             (dotimes (offset (- (line-end-position) row))
               (should-not (niwa-view-pair-test--hidden-in
                            window (+ row offset))))

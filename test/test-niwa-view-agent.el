@@ -1646,15 +1646,15 @@
                   ('stream (niwa-view-agent-live-transcript-stream))
                   ('pre-tool
                    (niwa-view-agent-live-transcript-pre-tool
-                    '(:name "Read" :id "child-read" :args (:file_path "child.txt"))))
+                    '(:name "read" :id "child-read" :args (:file_path "child.txt"))))
                   ('post-tool
                    (niwa-view-agent-live-transcript-post-tool
-                    '(:name "Read" :id "child-read" :args (:file_path "child.txt"))))
+                    '(:name "read" :id "child-read" :args (:file_path "child.txt"))))
                   ('progress
                    (niwa-view-stream-handle-tool-progress
                     (list :type 'progress :data-buffer child-data
                           :tool-use-id "child-read"
-                          :facts '(:kind ptc :active-tool "Read"))))))
+                          :facts '(:kind ptc :active-tool "read"))))))
               (dolist (view (list child-view parent-view))
                 (with-current-buffer view
                   (when niwa-view--render-timer (cancel-timer niwa-view--render-timer))
@@ -1677,7 +1677,7 @@
         (niwa-view-test--with-buffers
           (let ((child-data data-buf) (child-view view-buf)
                 (niwa-view-tool-boundary-render-delay 60)
-                (call '(:name "Read" :args (:file_path "child.txt"))))
+                (call '(:name "read" :args (:file_path "child.txt"))))
             (with-current-buffer child-data
               (setq-local niwa--view-buffer parent-view)
               (setq-local niwa--agent-invocation
@@ -1706,19 +1706,19 @@
                 (niwa-view-agent-live-transcript-pre-tool call))
               (flush)
               (with-current-buffer child-view
-                (should (string-search "● Read: child.txt" (buffer-string))))
+                (should (string-search "● read: child.txt" (buffer-string))))
               (with-current-buffer parent-view
-                (should-not (string-search "Read: child.txt" (buffer-string))))
+                (should-not (string-search "read: child.txt" (buffer-string))))
               (niwa-view-test--insert-data
                child-data
-               "(:name \"Read\" :args (:file_path \"child.txt\"))\n\nresult\n"
+               "(:name \"read\" :args (:file_path \"child.txt\"))\n\nresult\n"
                '(tool . "child-read"))
               (with-current-buffer child-data
                 (niwa-view-agent-live-transcript-post-tool call))
               (flush)
               (with-current-buffer child-view
-                (should (string-search "✓ Read: child.txt" (buffer-string)))
-                (should-not (string-search "● Read" (buffer-string)))))))))))
+                (should (string-search "✓ read: child.txt" (buffer-string)))
+                (should-not (string-search "● read" (buffer-string)))))))))))
 
 (provide 'test-niwa-view-agent)
 ;;; test-niwa-view-agent.el ends here

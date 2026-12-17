@@ -95,12 +95,12 @@
     (let* ((dock (selected-window))
            (transcript (niwa-view-transcript-window dock)))
       (niwa-view-test--insert-data
-       data-buf "(:name \"Read\" :args (:file_path \"last.el\"))\n\nTool detail\n"
+       data-buf "(:name \"read\" :args (:file_path \"last.el\"))\n\nTool detail\n"
        '(tool . "last-tool"))
       (with-current-buffer view-buf (niwa-view--full-rerender))
       (select-window transcript)
       (goto-char (point-min))
-      (search-forward "Read: last.el")
+      (search-forward "read: last.el")
       (let ((row (line-beginning-position)))
         (cl-flet ((rows ()
                     ;; The row, its body when expanded, and the native

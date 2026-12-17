@@ -27,12 +27,12 @@ are often sufficient. Adjacent hunks should not repeat overlapping context.
 
 Context and removal lines must contain **whole file lines**, not a prefix,
 suffix, or middle fragment. For a long line, read and copy the complete line;
-follow Read's character continuation if it was truncated. The whitespace and
+follow read's character continuation if it was truncated. The whitespace and
 punctuation tolerances below do not enable substring editing.
 
 When context matches multiple locations, enlarge the hunk or add one anchor:
 
-- `@@ N` uses the line number of the hunk's first line in the most recent Read.
+- `@@ N` uses the line number of the hunk's first line in the most recent read.
   It only chooses among content-matching locations. A stale number does not
   reject an otherwise unique match and cannot force a content mismatch.
 - `@@ context anchor` names a line above the hunk, or a prefix of that line,
@@ -109,7 +109,7 @@ from `*** Begin Patch` and identifies the hunk's `@@` marker, or its first
 content line when there is no marker; it is not a file line. A **file line**
 hint refers to the original file before any proposed changes. When an unmatched
 context/removal line is a substring of exactly one file line, the error names
-that candidate and suggests a Read. The excerpt is shortened and escaped;
+that candidate and suggests a read. The excerpt is shortened and escaped;
 neither the excerpt nor the candidate hint changes matching. Multiple candidates,
 sequence failures, and missing anchors do not produce a guessed file location.
 

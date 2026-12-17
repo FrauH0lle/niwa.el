@@ -53,28 +53,28 @@
         (let* ((responses (gptel-openai-responses-p backend))
                (key (if responses :input :messages))
                (data (list key [(:role "user" :content "Inspect the fixture.")]))
-               (tool (gptel-make-tool :name "Read" :function #'ignore
+               (tool (gptel-make-tool :name "read" :function #'ignore
                                       :description "Read fixture." :args nil))
                (info (list :buffer (current-buffer) :backend backend :data data
                            :model gptel-model :callback #'gptel--insert-response
                            :position (point-marker) :tools (list tool)))
                (calls [( :id "call_a" :type "function"
-                         :function (:name "Read" :arguments "{\"path\":\"a\"}"))
+                         :function (:name "read" :arguments "{\"path\":\"a\"}"))
                        ( :id "call_b" :type "function"
-                         :function (:name "Read" :arguments "{\"path\":\"b\"}"))]))
+                         :function (:name "read" :arguments "{\"path\":\"b\"}"))]))
           (niwa-history-note-dispatch info)
           (gptel--parse-response
            backend
            (cond
             ((gptel-anthropic-p backend)
              '(:content [(:type "thinking" :thinking "Opaque reasoning." :signature "SIGNATURE")
-                          (:type "tool_use" :id "call_a" :name "Read" :input (:path "a"))
-                          (:type "tool_use" :id "call_b" :name "Read" :input (:path "b"))]))
+                          (:type "tool_use" :id "call_a" :name "read" :input (:path "a"))
+                          (:type "tool_use" :id "call_b" :name "read" :input (:path "b"))]))
             (responses
                '(:output [(:type "function_call" :call_id "call_a"
-                           :name "Read" :arguments "{\"path\":\"a\"}")
+                           :name "read" :arguments "{\"path\":\"a\"}")
                           (:type "function_call" :call_id "call_b"
-                           :name "Read" :arguments "{\"path\":\"b\"}")]))
+                           :name "read" :arguments "{\"path\":\"b\"}")]))
             (t (list :choices (vector (list :message (list :role "assistant"
                                                          :tool_calls calls))))))
            info)
@@ -127,7 +127,7 @@
                                   (niwa-history--parse-buffer-advice
                                    #'gptel--parse-buffer backend)))
                           (goto-char (point-min))
-                          (search-forward "(:name \"Read\" :args (:path \"b\"))")
+                          (search-forward "(:name \"read\" :args (:path \"b\"))")
                           (goto-char (match-beginning 0))
                           (narrow-to-region (point) (point-max))
                           (goto-char (point-max))

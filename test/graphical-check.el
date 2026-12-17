@@ -379,7 +379,7 @@ Resolve a relative Wayland socket before replacing XDG_RUNTIME_DIR."
 
 (defun niwa-graphical-check--capture-tool-groups (output)
   "Render activity groups and save collapsed and expanded exports under OUTPUT.
-One run mixes successful Read and bash calls; another holds failures."
+One run mixes successful read and bash calls; another holds failures."
   (require 'niwa-tool-exec-registration)
   (require 'niwa-view-disclosure)
   (niwa-view-test--with-buffers

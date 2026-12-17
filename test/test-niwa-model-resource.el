@@ -117,7 +117,7 @@
 (niwa-deftest niwa-model-resource-search ()
   ,test
   (test)
-  :doc "Glob matches decoded backend and model names, returning only canonical links"
+  :doc "glob matches decoded backend and model names, returning only canonical links"
   (let ((gptel--known-backends nil))
     (gptel-make-openai "Lab /A" :models '(base family/mini:8b))
     (gptel-make-openai "Other" :models '(family/mini:8b))
@@ -130,7 +130,7 @@
       (let ((many (gptel-make-openai "Large" :models (cl-loop for n below 110 collect (format "test%d" n)))))
         (should (= (length (gptel-backend-models many)) 110))
         (should (string-search "Results truncated (limit: 100)" (matches "niwa://models/Large/" "*"))))))
-  :doc "Grep matches only visible summaries, with a followable Read line"
+  :doc "grep matches only visible summaries, with a followable Read line"
   (let ((gptel--known-backends nil))
     (gptel-make-openai "Other" :models '(base))
     (gptel-make-openai "Lab /A" :host "secret-host"
@@ -216,24 +216,24 @@
                       ((symbol-function 'niwa-readiness-check) #'blocked)
                       ((symbol-function 'niwa-auth-refresh) #'blocked)
                       ((symbol-function 'niwa-auth-codex-ready-p) #'blocked))
-              (let ((page (call t "Read" :file_path address)))
+              (let ((page (call t "read" :file_path address)))
                 (should (string-search "agent-start listed" page))
                 (should (string-search "Delegate menu: listed" page))
                 (should (string-search "not permission or quota" page))
                 (should-not (string-search "CREDENTIAL" page)))
               (should (string-search "Delegate menu: excluded"
-                                     (call t "Read" :file_path "niwa://models/co-test/co-other")))
+                                     (call t "read" :file_path "niwa://models/co-test/co-other")))
               (setf (niwa-session-plan-mode niwa--session) t)
-              (should (string-search "Delegate restricted" (call t "Read" :file_path address)))
-              (should (string-search address (call t "Grep" :path "niwa://models/" :pattern "Delegate restricted")))
-              (should (string-search address (call t "Glob" :path "niwa://models/co-test/" :pattern "*")))
-              (call nil "Read" :file_path "niwa://models/co-test/absent")
+              (should (string-search "Delegate restricted" (call t "read" :file_path address)))
+              (should (string-search address (call t "grep" :path "niwa://models/" :pattern "Delegate restricted")))
+              (should (string-search address (call t "glob" :path "niwa://models/co-test/" :pattern "*")))
+              (call nil "read" :file_path "niwa://models/co-test/absent")
               (call nil "ApplyPatch" :patch (concat "*** Begin Patch\n*** Delete File: " address "\n*** End Patch"))
               (should-not effects)
               (should-not payloads))))))))
 
 (niwa-deftest niwa-model-resource-link
-  (:doc "a rendered Grep citation opens the exact live model, not a local file")
+  (:doc "a rendered grep citation opens the exact live model, not a local file")
   (let ((gptel--known-backends nil) page)
     (gptel-make-openai "Lab" :models '(a/b:8b))
     (unwind-protect
@@ -249,7 +249,7 @@
       (when (buffer-live-p page) (kill-buffer page)))))
 
 (niwa-deftest niwa-model-resource-cancel
-  (:doc "cancelling catalog Grep removes its snapshot and ignores late completion")
+  (:doc "cancelling catalog grep removes its snapshot and ignores late completion")
   (with-temp-buffer
     (niwa-tools-register)
     (let ((gptel--known-backends nil) (count 0) directory deliver results cancel)
@@ -261,7 +261,7 @@
                      (cl-incf count)
                      (funcall (plist-get options :teardown-callback))))))
         (setq cancel (niwa-pipeline-run-tool-outcome
-                      (niwa-tool-ensure "Grep") (lambda (value) (push value results))
+                      (niwa-tool-ensure "grep") (lambda (value) (push value results))
                       '(:path "niwa://models/" :pattern "base"))))
       (should (file-exists-p (file-name-concat directory "model/1")))
       (funcall cancel)
@@ -272,7 +272,7 @@
       (should (equal (mapcar (lambda (row) (plist-get row :reason)) results) '(cancelled))))))
 
 (niwa-deftest niwa-model-resource-helper-cleanup
-  (:doc "Real model Grep releases its snapshot and helper scratch after cancellation")
+  (:doc "Real model grep releases its snapshot and helper scratch after cancellation")
   (with-temp-buffer
     (niwa-tools-register)
     (let* ((gptel--known-backends nil)
@@ -282,7 +282,7 @@
           (progn
             (gptel-make-openai "Lab" :models '(base))
             (let ((cancel (niwa-pipeline-run-tool-outcome
-                           (niwa-tool-ensure "Grep") (lambda (value) (push value results))
+                           (niwa-tool-ensure "grep") (lambda (value) (push value results))
                            '(:path "niwa://models/" :pattern "base"))))
               (should (seq-some (lambda (path) (string-suffix-p "/model/1" path))
                                 (directory-files-recursively root "\\`1\\'")))

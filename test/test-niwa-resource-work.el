@@ -108,7 +108,7 @@
              (niwa-resource-prepare 'read address context)
              (lambda (path _) (should-not (file-exists-p path))))))
       (delete-directory root t)))
-  :doc "shared listings encode names into addresses that Read can follow"
+  :doc "shared listings encode names into addresses that read can follow"
   (let* ((root (make-temp-file "niwa-work-listing-" t))
          (workspace (niwa-workspace--create :root root))
          (session (niwa-session--create :workspace workspace))

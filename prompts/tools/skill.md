@@ -15,7 +15,7 @@ A skill supplies task-specific instructions or a configured agent workflow.
 
 ### How to use `skill`
 
-- `Read` inspects a skill's source through its registered `skill://` address
+- `read` inspects a skill's source through its registered `skill://` address
   from the catalog; `skill` runs its preparation and configured
   workflow. Reading the source does not invoke the skill.
 - Use the exact canonical name from the user or catalog,

@@ -92,8 +92,8 @@
 
   :doc "uses state, category, and name as the stable row id"
   (should (equal (niwa-tools-list--item-id
-                  '(:state active :category "niwa" :name "Read"))
-                 '(active "niwa" "Read"))))
+                  '(:state active :category "niwa" :name "read"))
+                 '(active "niwa" "read"))))
 
 (niwa-deftest niwa-tools-list--description-cell ()
   ,test
@@ -116,12 +116,12 @@
   (test)
 
   :doc "builds active or pending items from gptel tools"
-  (let* ((tool (niwa-tools-list-test--make-fake-gptel-tool "Read"))
+  (let* ((tool (niwa-tools-list-test--make-fake-gptel-tool "read"))
          (item (niwa-tools-list--tool-item 'active tool)))
     (should (eq (plist-get item :state) 'active))
-    (should (equal (plist-get item :name) "Read"))
+    (should (equal (plist-get item :name) "read"))
     (should (equal (plist-get item :category) "niwa"))
-    (should (equal (plist-get item :description) "Fake tool Read"))
+    (should (equal (plist-get item :description) "Fake tool read"))
     (should (eq (plist-get item :tool) tool))))
 
 (niwa-deftest niwa-tools-list--catalog-item ()
@@ -146,7 +146,7 @@
   :doc "collects active and discoverable items"
   (let* ((session (niwa-tools-list-test--make-session))
          (data-buffer (generate-new-buffer " *mt-tools-items*"))
-         (active-tool (niwa-tools-list-test--make-fake-gptel-tool "Read")))
+         (active-tool (niwa-tools-list-test--make-fake-gptel-tool "read")))
     (unwind-protect
         (progn
           (with-current-buffer data-buffer
@@ -161,7 +161,7 @@
             (should (equal (mapcar (lambda (item)
                                      (plist-get item :name))
                                    items)
-                           '("Read" "imenu")))))
+                           '("read" "imenu")))))
       (niwa-tools-list-test--cleanup-list data-buffer))))
 
 (niwa-deftest niwa-tools-list--entry ()
@@ -210,7 +210,7 @@
   (with-temp-buffer
     (niwa-tools-list-mode)
     (let ((line (niwa-tools-list--header-line
-                 '((:state active :name "Read")
+                 '((:state active :name "read")
                    (:state discoverable :name "Edit")
                    (:state pending :name "imenu")
                    (:state loaded :name "xref-references"))
@@ -235,7 +235,7 @@
   :doc "renders active and discoverable tool rows"
   (let* ((session (niwa-tools-list-test--make-session))
          (data-buffer (generate-new-buffer " *mt-tools-data*"))
-         (active-tool (niwa-tools-list-test--make-fake-gptel-tool "Read")))
+         (active-tool (niwa-tools-list-test--make-fake-gptel-tool "read")))
     (unwind-protect
         (progn
           (with-current-buffer data-buffer
@@ -247,10 +247,10 @@
             (with-current-buffer buffer
               (should (= 3 (length tabulated-list-entries)))
               (let ((rows (niwa-test-tabulated-entries-cells)))
-                (should (equal (cdr (assoc '(active "niwa" "Read")
+                (should (equal (cdr (assoc '(active "niwa" "read")
                                            rows))
-                               '("active" "Read" "niwa"
-                                 "Fake tool Read")))
+                               '("active" "read" "niwa"
+                                 "Fake tool read")))
                 (should (equal (cdr (assoc '(discoverable "niwa" "Edit")
                                            rows))
                                '("discoverable" "Edit" "niwa"
@@ -270,15 +270,15 @@
         (setq-local niwa--agent-invocation
                     (niwa-agent-invocation--create
                      :buffer transcript :parent-session session
-                     :tool-catalog '((("niwa" "Read") . "Child read")))
+                     :tool-catalog '((("niwa" "read") . "Child read")))
                     niwa--current-request (niwa-request--create :bridge-tools nil))
         (with-current-buffer (niwa-tools-list-test--open-list session transcript)
           (should (assoc '(discoverable "niwa" "imenu") tabulated-list-entries))
-          (should-not (assoc '(discoverable "niwa" "Read") tabulated-list-entries))
+          (should-not (assoc '(discoverable "niwa" "read") tabulated-list-entries))
           (should (string-search "(niwa-call-tool \"imenu\"" (niwa-tools-list-search "imenu")))
           (should (string-search "2 session catalog members" (niwa-cockpit-surface-header-line)))
           (should (string-search "(niwa-call-tool \"imenu\"" (niwa-tools-list-search "outline")))
-          (should (string-search "No matching" (niwa-tools-list-search "Read")))))))
+          (should (string-search "No matching" (niwa-tools-list-search "read")))))))
 
   :doc "rejects opening without a cockpit context"
   (with-temp-buffer
@@ -309,7 +309,7 @@
   :doc "refresh updates visible discoverable row content"
   (let* ((session (niwa-tools-list-test--make-session))
          (data-buffer (generate-new-buffer " *mt-tools-refresh*"))
-         (tool (niwa-tools-list-test--make-fake-gptel-tool "Read")))
+         (tool (niwa-tools-list-test--make-fake-gptel-tool "read")))
     (unwind-protect
         (progn
           (with-current-buffer data-buffer
@@ -349,14 +349,14 @@
   :doc "opens details for the selected tool row"
   (let* ((session (niwa-tools-list-test--make-session))
          (data-buffer (generate-new-buffer " *mt-tools-details*"))
-         (tool (niwa-tools-list-test--make-fake-gptel-tool "Read")))
+         (tool (niwa-tools-list-test--make-fake-gptel-tool "read")))
     (unwind-protect
         (progn
           (with-current-buffer data-buffer
             (setq-local gptel-tools (list tool)))
           (let ((buffer (niwa-tools-list-test--open-list session data-buffer)))
             (with-current-buffer buffer
-              (niwa-cockpit-goto-id '(active "niwa" "Read"))
+              (niwa-cockpit-goto-id '(active "niwa" "read"))
               (niwa-tools-list-details))
             (with-current-buffer "*niwa tool details*"
 			     (should (string-match-p "Tool\nRead \\[active\\]"

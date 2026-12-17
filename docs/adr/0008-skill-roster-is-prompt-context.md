@@ -9,7 +9,7 @@ boundaries. A stable system component explains user invocation, optional
 selection, and guidance lifetime. A retained Skills observation points to
 `skill://`. The searchable catalog includes each enabled source once, with
 its canonical name, description and exact address. Disabled model invocation
-limits preparation, not discovery. Read inspects source; skill prepares and
+limits preparation, not discovery. read inspects source; skill prepares and
 invokes it. Neither discovery nor inspection proves invocation.
 
 Path-scoped skills use optional recipient-local notices. Matching file activity

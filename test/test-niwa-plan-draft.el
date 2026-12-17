@@ -107,7 +107,7 @@
                 (should (eq (plist-get result :status) 'success))))
             (let ((original (file-name-concat checkout "input.txt")))
               (should-not (eq (plist-get (test-niwa-plan-draft--tool
-                                          "Read" :file_path original) :status) 'success))
+                                          "read" :file_path original) :status) 'success))
               (should-not (eq (plist-get
                                (test-niwa-plan-draft--tool
                                 "ApplyPatch" :patch

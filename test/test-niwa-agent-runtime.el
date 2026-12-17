@@ -875,7 +875,7 @@ identity is the one its wrapper registered."
 
 (defun test-niwa-agent-runtime--register-catalog-tools ()
   "Register the delegator fixture's direct and specialist tools."
-  (dolist (name '("Read" "eval"
+  (dolist (name '("read" "eval"
                   "send-message" "xref-definitions" "imenu"))
     (niwa-tool-ensure name))
   ;; A user-configured tool registered in its own category.
@@ -930,7 +930,7 @@ and buffer state are confined to BODY."
              (setq-local gptel-tools
                          (mapcar (lambda (name)
                                    (niwa-tool-gptel-tool (niwa-tool-get name)))
-                                 '("Read" "eval")))
+                                 '("read" "eval")))
              ,@body))
        (dolist (buffer (cons root test-niwa-agent-runtime--buffers))
          (when (buffer-live-p buffer)
@@ -1016,7 +1016,7 @@ freezing and buffer configuration are the real ones."
   "Return a named role with its own direct and specialist tools."
   (niwa-agent--create
    :name "catalog_named" :description "Named catalog role"
-   :tools '((:tool "Read") (:discoverable (:tool "imenu")))
+   :tools '((:tool "read") (:discoverable (:tool "imenu")))
    :system-prompt "Named role."))
 
 (niwa-deftest niwa-agent-runtime-dispatch/specialist-catalog

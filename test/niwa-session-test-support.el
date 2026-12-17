@@ -300,7 +300,7 @@ REMOTE-PREFIX, such as \"/ssh:alias:\", replaces the mock method and HOST."
    (niwa-agent--create
     :name "default"
     :description "Persisted default agent"
-    :tools '((:tool "Read"))
+    :tools '((:tool "read"))
     :system-prompt "Frozen persistence instructions"
     :max-turns 10
     :hook-rules nil
@@ -315,7 +315,7 @@ REMOTE-PREFIX, such as \"/ssh:alias:\", replaces the mock method and HOST."
                    (test-niwa-session-persistence--agent-backend)))
               ('gptel-model 'test-model)
               ('gptel-tools
-               (list (gptel-get-tool '("niwa" "Read"))))
+               (list (gptel-get-tool '("niwa" "read"))))
               ('gptel-context '(("/tmp/persisted-context.el"))))))
     niwa-agent-request-local-symbols)))
 

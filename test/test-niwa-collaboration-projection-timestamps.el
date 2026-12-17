@@ -156,7 +156,7 @@
   (let* ((niwa-view-tool-group-collapse-threshold 1)
          (tool (lambda (id)
                  (list :id id :kind "tool" :status "completed"
-                       :presentation (list :name "Read" :groupable t))))
+                       :presentation (list :name "read" :groupable t))))
          (summary (list :id "summary" :kind "request-summary" :text "── Worked "))
          (records (niwa-collaboration--activity-records
                    (list (funcall tool "a") (funcall tool "b") summary

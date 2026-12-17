@@ -1413,7 +1413,7 @@ a store or writer claim retry."
                 (concat "\n\n"
                         (when (equal review (plist-get thread :thread-id))
                           (when-let* ((link (niwa-workspace-inbox-resource-review-link workspace thread)))
-                            (format "Before reviewing, Read %s if authorized. " link)))
+                            (format "Before reviewing, read %s if authorized. " link)))
                         "Verify repo and revision before relying on local files or tests; "
                         "report missing evidence. Do not overwrite task edits."))
               (when (stringp location)

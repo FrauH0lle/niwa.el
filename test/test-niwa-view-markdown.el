@@ -656,7 +656,7 @@
           (with-temp-file file (insert "memo\n"))
           (with-temp-buffer
             (setq-local niwa--session session)
-            (insert "Read: memo.el\nAgain: memo.el\nGone: absent.el\n"
+            (insert "read: memo.el\nAgain: memo.el\nGone: absent.el\n"
                     "Gone again: absent.el\n")
             (cl-letf (((symbol-function 'niwa-view--resolve-path)
                        (lambda (raw) (cl-incf resolutions) (funcall resolve raw))))
@@ -683,7 +683,7 @@
           (with-temp-file file (insert "root\n"))
           (with-temp-buffer
             (setq-local niwa--session session)
-            (insert "Read: niwa-skills.el\n")
+            (insert "read: niwa-skills.el\n")
             (niwa-view--linkify-paths-in-range (point-min) (point-max))
             (goto-char (point-min))
             (search-forward "niwa-skills.el")
@@ -707,7 +707,7 @@
             (setq-local niwa--session session)
             (insert (propertize "+;;; niwa-skills.el --- functions\n"
                                 'niwa-view-no-linkify t))
-            (insert "Read: niwa-skills.el\n")
+            (insert "read: niwa-skills.el\n")
             (niwa-view--linkify-paths-in-range (point-min) (point-max))
             (goto-char (point-min))
             (search-forward "niwa-skills.el")
@@ -725,7 +725,7 @@
     (unwind-protect
         (with-temp-buffer
           (setq-local niwa--session session)
-          (insert "Read: missing-file.el\n")
+          (insert "read: missing-file.el\n")
           (niwa-view--linkify-paths-in-range (point-min) (point-max))
           (goto-char (point-min))
           (search-forward "missing-file.el")
@@ -764,7 +764,7 @@
                                   :sha256 (secure-hash 'sha256 content)))))
           (with-temp-buffer
             (setq-local niwa--session session)
-            (insert "Read " native-fixed ":2\n")
+            (insert "read " native-fixed ":2\n")
             (niwa-view--linkify-paths-in-range (point-min) (point-max))
             (goto-char (point-min))
             (search-forward (concat native-fixed ":2"))
@@ -816,7 +816,7 @@
                       :sidecar nil :artifacts nil))
           (with-temp-buffer
             (setq-local niwa--session session)
-            (insert "Read " native-fixed "\n")
+            (insert "read " native-fixed "\n")
             (niwa-view--linkify-paths-in-range (point-min) (point-max))
             (goto-char (point-min))
             (search-forward native-fixed)

@@ -164,7 +164,7 @@
                      (concat "\n" (niwa-launch-chat-preview 'chat)
                              "\n" (niwa-launch-chat-preview 'router)))))
     (when (and (eq operation 'grep) (or (plist-get options :glob) (plist-get options :type)))
-      (signal 'niwa-resource-error '("Preset summaries have no file filters; use Glob for names")))
+      (signal 'niwa-resource-error '("Preset summaries have no file filters; use glob for names")))
     (cond
      ((eq operation 'glob) entries)
      (name

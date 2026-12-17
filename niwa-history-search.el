@@ -291,7 +291,7 @@ never against the live buffer."
 
 (iter-defun niwa-history-search--prepare (workspace allowed-ids caller directory)
   "Yield saved WORKSPACE history for CALLER limited to ALLOWED-IDS if set.
-For Grep, project verified segments into DIRECTORY and yield their maps."
+For grep, project verified segments into DIRECTORY and yield their maps."
   (let* ((root (niwa-session-artifacts-sessions-dir workspace))
          (mode (niwa-session-authority-mode-for-workspace workspace))
          (skipped 0) entries rows sources maps)

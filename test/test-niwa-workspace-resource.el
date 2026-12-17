@@ -38,9 +38,9 @@
   (:doc "Workspace discovery uses the caller's project and target; no sessionless access")
   (niwa-coordination-test--with-workspace
     (with-temp-buffer
-      (niwa-resource-workspace-test--call nil "Read" :file_path "workspace://")
+      (niwa-resource-workspace-test--call nil "read" :file_path "workspace://")
       (setq-local niwa--session (niwa-session-create "Caller" workspace))
-      (let ((text (niwa-resource-workspace-test--call t "Read" :file_path "workspace://")))
+      (let ((text (niwa-resource-workspace-test--call t "read" :file_path "workspace://")))
         (should (string-search (niwa-workspace-root workspace) text))
         (should (string-search "local" text))
         (should (string-search "workspace://worktrees/" text))
@@ -68,9 +68,9 @@
       (save-window-excursion
         (switch-to-buffer foreign)
         (with-current-buffer caller
-          (let* ((roster (niwa-resource-workspace-test--call t "Read" :file_path "sessions://"))
+          (let* ((roster (niwa-resource-workspace-test--call t "read" :file_path "sessions://"))
                  (rows (seq-filter (lambda (line) (string-search "  session:" line)) (split-string roster "\n")))
-                 (current (niwa-resource-workspace-test--call t "Read" :file_path "sessions://current")))
+                 (current (niwa-resource-workspace-test--call t "read" :file_path "sessions://current")))
             (should (length= rows 2))
             (dolist (pair (list (cons here "Caller") (cons there "Second β")))
               (let ((row (seq-find (lambda (line) (string-search (car pair) line)) rows)))
@@ -79,13 +79,13 @@
             (should (string-search here current))
             (should-not (string-search there current))
             (should-not (string-search "Foreign" roster))
-            (let ((text (niwa-resource-workspace-test--call t "Read" :file_path there)))
+            (let ((text (niwa-resource-workspace-test--call t "read" :file_path there)))
               (dolist (field (list "Second β" "live" "observed" "cwd" (niwa-workspace-root workspace)
                                    "isolation" "niwa-implement" "co-test:co-other" "high" here))
                 (should (string-search field text)))
               (should-not (string-search "Unsent-secret" text)))
             (should-not (string-search "Foreign" (niwa-resource-workspace-test--call
-                                                   nil "Read" :file_path (funcall link foreign))))
+                                                   nil "read" :file_path (funcall link foreign))))
             (should (eq foreign (window-buffer)))))))))
 
 (niwa-deftest niwa-resource-workspace-saved
@@ -108,15 +108,15 @@
         (setq stamp (niwa-session-updated-at session))
         (setf (niwa-session-reasoning-effort session) 'low))
       (with-current-buffer caller
-        (let ((text (niwa-resource-workspace-test--call t "Read" :file_path link)))
+        (let ((text (niwa-resource-workspace-test--call t "read" :file_path link)))
           (should (string-search "low" text))
           (should-not (string-search "high" text)))
         (setf (niwa-session-reasoning-effort session) 'high)
         (let (kill-buffer-query-functions)
           (kill-buffer (buffer-local-value 'niwa--view-buffer peer))
           (kill-buffer peer))
-        (let ((text (niwa-resource-workspace-test--call t "Read" :file_path link))
-              (roster (niwa-resource-workspace-test--call t "Read" :file_path "sessions://")))
+        (let ((text (niwa-resource-workspace-test--call t "read" :file_path link))
+              (roster (niwa-resource-workspace-test--call t "read" :file_path "sessions://")))
           (dolist (field (list "saved" "closed here" "revision" "schedule" "success" stamp))
             (should (string-search field text))
             (should (string-search field roster)))
@@ -126,7 +126,7 @@
           (should-not (get-buffer (niwa-session-buffer-name "Saved peer" workspace))))))))
 
 (niwa-deftest niwa-resource-workspace-search
-  (:doc "Glob matches IDs and Grep searches only summary lines that open via Read" :quiet t)
+  (:doc "glob matches IDs and grep searches only summary lines that open via read" :quiet t)
   (niwa-coordination-test--with-workspace
     (let* ((caller (niwa--chat-buffer "Caller" t workspace))
            (peer (niwa--chat-buffer "Résumé #42" t workspace))
@@ -136,17 +136,17 @@
       (setf (niwa-session-model-provider session) "co-test:co-other")
       (with-current-buffer caller
         (should (equal link (string-trim (niwa-resource-workspace-test--call
-                                         t "Glob" :path "sessions://" :pattern (concat "*" (substring id -12))))))
+                                         t "glob" :path "sessions://" :pattern (concat "*" (substring id -12))))))
         (should-not (string-search link (niwa-resource-workspace-test--call
-                                        t "Glob" :path "sessions://" :pattern "R*")))
-        (let ((hit (niwa-resource-workspace-test--call t "Grep" :path "sessions://"
+                                        t "glob" :path "sessions://" :pattern "R*")))
+        (let ((hit (niwa-resource-workspace-test--call t "grep" :path "sessions://"
                                                        :pattern "Résumé" :output_mode "content")))
           (should (string-search (concat link ":1:" link) hit))
           (should (string-search "Résumé #42" (niwa-resource-workspace-test--call
-                                               t "Read" :file_path link :offset 1 :limit 1))))
+                                               t "read" :file_path link :offset 1 :limit 1))))
         (should-not (string-search link (niwa-resource-workspace-test--call
-                                        t "Grep" :path "sessions://" :pattern "co-other")))
-        (let ((page (niwa-resource-workspace-test--call t "Read" :file_path "sessions://"
+                                        t "grep" :path "sessions://" :pattern "co-other")))
+        (let ((page (niwa-resource-workspace-test--call t "read" :file_path "sessions://"
                                                         :offset 1 :limit 1 :char_offset 10)))
           (should-not (string-search "Workspace roots" page))
           (should (string-search "observed" page)))))))
@@ -169,8 +169,8 @@
              (link (concat "sessions://" (niwa-session-session-id session))))
         (with-current-buffer caller
           (let* ((cwd default-directory)
-                 (text (niwa-resource-workspace-test--call t "Read" :file_path address))
-                 (hit (niwa-resource-workspace-test--call t "Grep" :path address
+                 (text (niwa-resource-workspace-test--call t "read" :file_path address))
+                 (hit (niwa-resource-workspace-test--call t "grep" :path address
                                                          :pattern "détached" :output_mode "content")))
             (should (string-search "branch05" text))
             (dolist (field (list checkout "detached" head link))
@@ -178,8 +178,8 @@
               (should (string-search field hit)))
             (should (string-search (concat address ":3:") hit))
             (should (string-search checkout (niwa-resource-workspace-test--call
-                                             t "Read" :file_path address :offset 3 :limit 1)))
-            (let ((metadata (niwa-resource-workspace-test--call t "Read" :file_path link)))
+                                             t "read" :file_path address :offset 3 :limit 1)))
+            (let ((metadata (niwa-resource-workspace-test--call t "read" :file_path link)))
               (should (string-search checkout metadata))
               (should (string-search "isolation: linked worktree" metadata)))
             (should (equal cwd default-directory))
@@ -207,15 +207,15 @@
         (should (niwa-execution-target-incarnation-changed-p target))
         (should (equal (niwa-execution-target-observed-incarnation target)
                        (niwa-execution-target-incarnation (niwa-session-execution-target niwa--session))))
-        (should (string-search stale (niwa-resource-workspace-test--call t "Read" :file_path "sessions://")))
-        (dolist (text (list (niwa-resource-workspace-test--call t "Read" :file_path "workspace://worktrees/")
-                            (niwa-resource-workspace-test--call t "Grep" :path "workspace://worktrees/"
+        (should (string-search stale (niwa-resource-workspace-test--call t "read" :file_path "sessions://")))
+        (dolist (text (list (niwa-resource-workspace-test--call t "read" :file_path "workspace://worktrees/")
+                            (niwa-resource-workspace-test--call t "grep" :path "workspace://worktrees/"
                                                                :pattern "sessions://" :output_mode "content")))
           (should (string-search link text))
           (should-not (string-search stale text)))
         (should (string-search "isolation: normal checkout"
-                               (niwa-resource-workspace-test--call t "Read" :file_path link)))
-        (let ((text (niwa-resource-workspace-test--call t "Read" :file_path stale)))
+                               (niwa-resource-workspace-test--call t "read" :file_path link)))
+        (let ((text (niwa-resource-workspace-test--call t "read" :file_path stale)))
           (should (string-search "recorded cwd:" text))
           (should (string-search "isolation: unknown" text))
           (should (string-search "replacement pending" text))
@@ -227,11 +227,11 @@
                 (buffer (niwa-session-root-buffer session)))
             (kill-buffer (buffer-local-value 'niwa--view-buffer buffer))
             (kill-buffer buffer)))
-        (let ((text (niwa-resource-workspace-test--call t "Read" :file_path "sessions://")))
+        (let ((text (niwa-resource-workspace-test--call t "read" :file_path "sessions://")))
           (should (string-search link text))
           (should-not (string-search stale text)))
-        (should (string-search "closed here" (niwa-resource-workspace-test--call t "Read" :file_path link)))
-        (niwa-resource-workspace-test--call nil "Read" :file_path stale)))))
+        (should (string-search "closed here" (niwa-resource-workspace-test--call t "read" :file_path link)))
+        (niwa-resource-workspace-test--call nil "read" :file_path stale)))))
 
 (niwa-deftest niwa-resource-workspace-audience
   (:doc "Inbox origin narrows discovery, including guesses and a prepared attempt" :quiet t)
@@ -244,16 +244,16 @@
       (should (zerop (process-file "git" nil nil nil "init")))
       (with-current-buffer caller
         (setf (niwa-session-forked-from-session-id niwa--session) id)
-        (should (string-search link (niwa-resource-workspace-test--call t "Read" :file_path "sessions://current")))
+        (should (string-search link (niwa-resource-workspace-test--call t "read" :file_path "sessions://current")))
         (let ((attempt (niwa-resource-prepare 'read link (list :session niwa--session))))
           (niwa-coordination-set-external-origin niwa--session t)
           (should-error (niwa-resource-execute attempt) :type 'niwa-resource-unavailable))
         (dolist (address '("sessions://" "sessions://current" "workspace://worktrees/"))
-          (let ((text (niwa-resource-workspace-test--call t "Read" :file_path address)))
+          (let ((text (niwa-resource-workspace-test--call t "read" :file_path address)))
             (should-not (string-search id text))
             (should (string-search (niwa-session-session-id niwa--session) text))))
-        (niwa-resource-workspace-test--call nil "Read" :file_path link)
-        (dolist (tool '("Glob" "Grep"))
+        (niwa-resource-workspace-test--call nil "read" :file_path link)
+        (dolist (tool '("glob" "grep"))
           (should-not (string-search id (niwa-resource-workspace-test--call
                                         t tool :pattern id :path "sessions://"))))))))
 
@@ -273,9 +273,9 @@
         (unwind-protect
             (with-current-buffer caller
               (set-file-modes path 0)
-              (dolist (text (list (niwa-resource-workspace-test--call t "Read" :file_path "sessions://")
-                                  (niwa-resource-workspace-test--call t "Glob" :pattern "*" :path "sessions://")
-                                  (niwa-resource-workspace-test--call t "Grep" :pattern "Caller" :path "sessions://")))
+              (dolist (text (list (niwa-resource-workspace-test--call t "read" :file_path "sessions://")
+                                  (niwa-resource-workspace-test--call t "glob" :pattern "*" :path "sessions://")
+                                  (niwa-resource-workspace-test--call t "grep" :pattern "Caller" :path "sessions://")))
                 (should (string-search "incomplete" text))
                 (should (string-search (niwa-session-session-id niwa--session) text))
                 (should-not (string-search id text))
@@ -360,21 +360,21 @@
                      (caller (niwa-session-execution-target niwa--session))
                      ((niwa-execution-target-incarnation target) nil)
                      ((niwa-execution-target-incarnation caller) nil))
-            (let ((text (niwa-resource-workspace-test--call t "Read" :file_path "workspace://worktrees/")))
+            (let ((text (niwa-resource-workspace-test--call t "read" :file_path "workspace://worktrees/")))
               (should (string-search (niwa-session-session-id niwa--session) text))
               (should-not (string-search link text)))
             (should (string-search "target identity unknown"
-                                   (niwa-resource-workspace-test--call t "Read" :file_path link)))
+                                   (niwa-resource-workspace-test--call t "read" :file_path link)))
             (should-not (niwa-execution-target-incarnation target))
             (should-not (niwa-execution-target-incarnation caller))
             (niwa-execution-target-restore-incarnation target "A")
             (niwa-execution-target-restore-incarnation caller "B")
             (should-not (string-search link (niwa-resource-workspace-test--call
-                                             t "Read" :file_path "workspace://worktrees/")))
-            (should (string-search "different target" (niwa-resource-workspace-test--call t "Read" :file_path link))))
+                                             t "read" :file_path "workspace://worktrees/")))
+            (should (string-search "different target" (niwa-resource-workspace-test--call t "read" :file_path link))))
           (let ((id (niwa-session-session-id niwa--session)))
             (dolist (address '("workspace://" "sessions://current" "workspace://worktrees/"))
-              (let ((text (niwa-resource-workspace-test--call t "Read" :file_path address)))
+              (let ((text (niwa-resource-workspace-test--call t "read" :file_path address)))
                 (should (string-search native text))
                 (should-not (string-search "/niwamock:" text))
                 (unless (equal address "workspace://") (should (string-search id text)))
@@ -390,18 +390,18 @@
         (should-not (niwa-session-save-path niwa--session))
         (dolist (address addresses)
           (unless (equal address "sessions://")
-            (niwa-resource-workspace-test--call nil "Glob" :pattern "*" :path address)
+            (niwa-resource-workspace-test--call nil "glob" :pattern "*" :path address)
             (unless (equal address "workspace://worktrees/")
-              (niwa-resource-workspace-test--call nil "Grep" :pattern "Caller" :path address))))
+              (niwa-resource-workspace-test--call nil "grep" :pattern "Caller" :path address))))
         (dolist (address (list "sessions://*" "sessions://%2e%2e" "workspace://worktrees/#selector"
                                "workspace://worktrees/other" (concat link "/work/secret")
                                (concat link "/tasks/01") (concat link "/tasks/1/") (concat link "/goal/")
                                (concat link "/tasks/1#/field") (concat link "/goal?status")
                                (concat link "/") (concat link "?query")))
-          (niwa-resource-workspace-test--call nil "Read" :file_path address))
-        (dolist (tool '("Glob" "Grep"))
+          (niwa-resource-workspace-test--call nil "read" :file_path address))
+        (dolist (tool '("glob" "grep"))
           (niwa-resource-workspace-test--call nil tool :path (concat link "/goal") :pattern "goal"))
-        (niwa-resource-workspace-test--call t "Read" :file_path link)
+        (niwa-resource-workspace-test--call t "read" :file_path link)
         (should-not (niwa-session-save-path niwa--session))
         ;; Mutation admission materializes the caller before patch validation.
         (niwa-session-artifacts-assert-new-mutation-authority niwa--session)
@@ -414,7 +414,7 @@
             (should-not (niwa-session-save-path other))))))))
 
 (niwa-deftest niwa-resource-workspace-cancel
-  (:doc "Cancelling virtual session Grep drops the scratch copy and late results" :quiet t)
+  (:doc "Cancelling virtual session grep drops the scratch copy and late results" :quiet t)
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa--chat-buffer "Caller" t workspace)
       (let (snapshot deliver outcomes cancel)
@@ -423,7 +423,7 @@
                      (setq snapshot default-directory deliver callback)
                      (plist-get options :teardown-callback))))
           (setq cancel (niwa-pipeline-run-tool-outcome
-                        (niwa-tool-ensure "Grep") (lambda (value) (push value outcomes))
+                        (niwa-tool-ensure "grep") (lambda (value) (push value outcomes))
                         '(:path "sessions://" :pattern "Caller"))))
         (should (file-exists-p (file-name-concat snapshot (niwa-session-session-id niwa--session))))
         (funcall cancel)
@@ -447,25 +447,25 @@
                     (niwa-task--create :id 2 :subject "Release β" :status 'pending :owner "QA"
                                        :description "Only in detail" :metadata '(:size 5) :blocked-by '(1))))
         (should (string-search second (niwa-resource-workspace-test--call
-                                       t "Read" :file_path "sessions://current/tasks/"))))
+                                       t "read" :file_path "sessions://current/tasks/"))))
       (with-current-buffer caller
-        (should (string-search tasks (niwa-resource-workspace-test--call t "Read" :file_path link)))
-        (let ((text (niwa-resource-workspace-test--call t "Read" :file_path tasks)))
+        (should (string-search tasks (niwa-resource-workspace-test--call t "read" :file_path link)))
+        (let ((text (niwa-resource-workspace-test--call t "read" :file_path tasks)))
           (should (string-search "live" text))
           (should (string-search second text))
           (should (string-search "#2 [pending] Release β owner=QA blockedBy=[1]" text))
           (should-not (string-search "Only in detail" text)))
-        (let ((text (niwa-resource-workspace-test--call t "Read" :file_path second)))
+        (let ((text (niwa-resource-workspace-test--call t "read" :file_path second)))
           (dolist (line '("#2 [pending] Release β" "Description: Only in detail" "Owner: QA"
                           "Blocked by: 1" "Metadata: (:size 5)"))
             (should (string-search line text))))
         (should (string-search "No tasks recorded" (niwa-resource-workspace-test--call
-                                                    t "Read" :file_path "sessions://current/tasks/")))
-        (niwa-resource-workspace-test--call nil "Read" :file_path (concat tasks "3"))
+                                                    t "read" :file_path "sessions://current/tasks/")))
+        (niwa-resource-workspace-test--call nil "read" :file_path (concat tasks "3"))
         (should-not (niwa-session-save-path owner))))))
 
 (niwa-deftest niwa-resource-session-task-search
-  (:doc "Glob matches IDs, Grep filters list rows or full details with resolvable lines" :quiet t)
+  (:doc "glob matches IDs, grep filters list rows or full details with resolvable lines" :quiet t)
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa--chat-buffer "Caller" t workspace)
       (let* ((tasks "sessions://current/tasks/")
@@ -476,21 +476,21 @@
                     (niwa-task--create :id 2 :subject "Test β" :status 'in-progress
                                        :description "First\nNeedle β")))
         (should (equal second (string-trim (niwa-resource-workspace-test--call
-                                            t "Glob" :pattern "[2-3]" :path tasks))))
-        (should-not (string-search link (niwa-resource-workspace-test--call t "Glob" :pattern "Test*" :path tasks)))
-        (let ((hit (niwa-resource-workspace-test--call t "Grep" :path tasks :output_mode "content"
+                                            t "glob" :pattern "[2-3]" :path tasks))))
+        (should-not (string-search link (niwa-resource-workspace-test--call t "glob" :pattern "Test*" :path tasks)))
+        (let ((hit (niwa-resource-workspace-test--call t "grep" :path tasks :output_mode "content"
                                                       :pattern "^sessions://[^ ]+  #\\d+ \\[in_progress\\]")))
           (should (string-search "#2 [in_progress] Test β" hit))
           (should (string-search (concat link ":3:" second) hit))
           (should-not (string-search "Not" hit)))
         (should-not (string-search "Needle" (niwa-resource-workspace-test--call
-                                             t "Grep" :path tasks :pattern "Needle" :output_mode "content")))
-        (let ((hit (niwa-resource-workspace-test--call t "Grep" :path (concat tasks "2")
+                                             t "grep" :path tasks :pattern "Needle" :output_mode "content")))
+        (let ((hit (niwa-resource-workspace-test--call t "grep" :path (concat tasks "2")
                                                        :pattern "Needle" :output_mode "content")))
           (should (string-search (concat second ":4:Needle β") hit))
-          (should (string-search "β" (niwa-resource-workspace-test--call t "Read" :file_path second
+          (should (string-search "β" (niwa-resource-workspace-test--call t "read" :file_path second
                                                                          :offset 4 :char_offset 7 :limit 1))))
-        (niwa-resource-workspace-test--call nil "Glob" :path second :pattern "*")))))
+        (niwa-resource-workspace-test--call nil "glob" :path second :pattern "*")))))
 
 (niwa-deftest niwa-resource-session-goal
   (:doc "A coordinator sees Goal accounting, not private reasons or control of a peer" :quiet t)
@@ -510,8 +510,8 @@
         (niwa-goal-record-rejected-completion peer))
       (unwind-protect
           (with-current-buffer caller
-            (should (string-search address (niwa-resource-workspace-test--call t "Read" :file_path link)))
-            (cl-labels ((inspect () (niwa-resource-workspace-test--call t "Read" :file_path address)))
+            (should (string-search address (niwa-resource-workspace-test--call t "read" :file_path link)))
+            (cl-labels ((inspect () (niwa-resource-workspace-test--call t "read" :file_path address)))
               (should (string-search "\"goal\":null" (inspect)))
               (setf (niwa-session-goal owner) goal)
               (let ((text (inspect)))
@@ -541,7 +541,7 @@
     (with-current-buffer (niwa--chat-buffer "Caller" t workspace)
       (niwa--ensure-chat-preset (current-buffer))
       (let* ((gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
-                                  '("Read" "goal-update")))
+                                  '("read" "goal-update")))
              (info (list :buffer (current-buffer) :niwa-goal-id "g" :tools gptel-tools))
              (fsm (gptel-make-fsm :info info))
              (niwa-tools--current-engine fsm)
@@ -550,7 +550,7 @@
               (niwa-goal--create :id "g" :objective "Publish" :status 'active
                                  :tokens-used 0 :time-used-seconds 0 :turns-run 0)
               (niwa-session-tool-inspections niwa--session) '((:inspect goal)))
-        (cl-labels ((inspect () (niwa-resource-workspace-test--call t "Read" :file_path "sessions://current/goal")))
+        (cl-labels ((inspect () (niwa-resource-workspace-test--call t "read" :file_path "sessions://current/goal")))
           (should (string-search "tools://goal-update" (inspect)))
           (setf (plist-get info :niwa-goal-id) nil)
           (let ((text (inspect)))
@@ -581,25 +581,25 @@
         (let ((saved (niwa-session-updated-at owner)))
           (cl-letf (((niwa-session-tasks owner) nil) ((niwa-session-goal owner) nil))
             (dolist (address (list tasks goal))
-              (let ((text (niwa-resource-workspace-test--call t "Read" :file_path address)))
+              (let ((text (niwa-resource-workspace-test--call t "read" :file_path address)))
                 (should (string-search "live" text)) (should-not (string-search "Checkpoint" text))))
             (cl-letf (((niwa-execution-target-incarnation target) "different"))
               (dolist (address (list tasks goal))
-                (niwa-resource-workspace-test--call nil "Read" :file_path address))
-              (should-not (string-search tasks (niwa-resource-workspace-test--call t "Read" :file_path link)))))
+                (niwa-resource-workspace-test--call nil "read" :file_path address))
+              (should-not (string-search tasks (niwa-resource-workspace-test--call t "read" :file_path link)))))
           (let (kill-buffer-query-functions)
             (kill-buffer (buffer-local-value 'niwa--view-buffer peer))
             (kill-buffer peer))
           (dolist (address (list tasks goal))
-            (should (string-search address (niwa-resource-workspace-test--call t "Read" :file_path link)))
-            (let ((text (niwa-resource-workspace-test--call t "Read" :file_path address)))
+            (should (string-search address (niwa-resource-workspace-test--call t "read" :file_path link)))
+            (let ((text (niwa-resource-workspace-test--call t "read" :file_path address)))
               (should-not (string-search "goal-update" text))
               (dolist (field (list "saved" "revision" "Checkpoint" saved
                                    (if (equal address tasks) "blockedBy=[1]" "\"status\":\"active\"")))
                 (should (string-search field text)))))
-          (let ((item (string-trim (niwa-resource-workspace-test--call t "Grep" :path tasks :pattern "Dependent"))))
+          (let ((item (string-trim (niwa-resource-workspace-test--call t "grep" :path tasks :pattern "Dependent"))))
             (should (equal item (concat tasks "2")))
-            (should (string-search "Blocked by: 1" (niwa-resource-workspace-test--call t "Read" :file_path item))))
+            (should (string-search "Blocked by: 1" (niwa-resource-workspace-test--call t "read" :file_path item))))
           (should-not (get-buffer (niwa-session-buffer-name "Saved progress" workspace))))))))
 
 (niwa-deftest niwa-resource-session-tasks-unreadable
@@ -624,14 +624,14 @@
           (dolist (state '("saved" "live"))
             (when (equal state "live")
               (should (buffer-live-p (niwa-session-persistence-resume-id workspace sid))))
-            (let ((text (niwa-resource-workspace-test--call t "Read" :file_path link)))
+            (let ((text (niwa-resource-workspace-test--call t "read" :file_path link)))
               (should (string-search (concat "here (" state) text))
               (should (string-search (concat link "/goal") text))
-              (niwa-resource-workspace-test--call nil "Grep" :path tasks :pattern "Second-B")
-              (niwa-resource-workspace-test--call nil "Glob" :path tasks :pattern "*")
+              (niwa-resource-workspace-test--call nil "grep" :path tasks :pattern "Second-B")
+              (niwa-resource-workspace-test--call nil "glob" :path tasks :pattern "*")
               (should-not (string-search tasks text)))
-            (niwa-resource-workspace-test--call nil "Read" :file_path tasks)
-            (niwa-resource-workspace-test--call nil "Read" :file_path (concat tasks "1"))))))))
+            (niwa-resource-workspace-test--call nil "read" :file_path tasks)
+            (niwa-resource-workspace-test--call nil "read" :file_path (concat tasks "1"))))))))
 
 (niwa-deftest niwa-resource-session-progress-unadmitted
   (:doc "A child without an admitted roster cannot use the buffer or deferred grant to inspect progress" :quiet t)
@@ -642,9 +642,9 @@
              (niwa-agent-invocation--create :parent-session niwa--session :buffer (current-buffer)
                                             :path "/root/explorer" :plan-read-only t
                                             :tool-inspections '((:discoverable (:inspect tasks)))))
-            (gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read")))))
+            (gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read")))))
         (dolist (niwa-tools--current-engine (list nil (gptel-make-fsm :info (list :buffer (current-buffer) :tools nil))))
-          (niwa-resource-workspace-test--call nil "Read" :file_path "sessions://current/tasks/"))))))
+          (niwa-resource-workspace-test--call nil "read" :file_path "sessions://current/tasks/"))))))
 
 (niwa-deftest niwa-resource-session-progress-audience
   (:doc "Roster membership alone does not grant progress to restricted roles or Inbox callers" :quiet t)
@@ -657,17 +657,17 @@
              (inv (niwa-agent-invocation--create :parent-session niwa--session :buffer (current-buffer)
                                                  :path "/root/explorer" :plan-read-only t)))
         (setf (niwa-session-tasks other) (list (niwa-task--create :id 1 :subject "Peer work" :status 'pending)))
-        (cl-labels ((metadata () (niwa-resource-workspace-test--call t "Read" :file_path link))
+        (cl-labels ((metadata () (niwa-resource-workspace-test--call t "read" :file_path link))
                     (denied ()
                       (dolist (address (list tasks (concat tasks "1") goal))
-                        (niwa-resource-workspace-test--call nil "Read" :file_path address))
-                      (dolist (tool '("Glob" "Grep"))
+                        (niwa-resource-workspace-test--call nil "read" :file_path address))
+                      (dolist (tool '("glob" "grep"))
                         (niwa-resource-workspace-test--call nil tool :path tasks :pattern "1"))))
           (let* ((niwa--agent-invocation inv)
                  (fsm (gptel-make-fsm :info (list :buffer (current-buffer))))
                  (niwa-tools--current-engine fsm)
                  (gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
-                                      '("Read" "Glob" "Grep"))))
+                                      '("read" "glob" "grep"))))
             (setf (plist-get (gptel-fsm-info fsm) :tools) gptel-tools)
             (should-not (string-match-p "/tasks/\\|/goal" (metadata)))
             (denied)
@@ -676,8 +676,8 @@
                   (niwa-tools-offered-providers (niwa-tools-native-roster fsm)))
             (should (string-search tasks (metadata)))
             (should-not (string-search goal (metadata)))
-            (should (string-search "Peer work" (niwa-resource-workspace-test--call t "Read" :file_path tasks)))
-            (niwa-resource-workspace-test--call nil "Read" :file_path goal)
+            (should (string-search "Peer work" (niwa-resource-workspace-test--call t "read" :file_path tasks)))
+            (niwa-resource-workspace-test--call nil "read" :file_path goal)
             (setf (niwa-agent-invocation-tool-inspections inv) nil)
             (denied))
           (niwa-coordination-set-external-origin niwa--session t)
@@ -694,16 +694,16 @@
              (tasks "sessions://current/tasks/") (goal "sessions://current/goal"))
         (setf (plist-get (gptel-fsm-info fsm) :tools)
               (niwa-tools-offered-providers (niwa-tools-native-roster fsm)))
-        (niwa-resource-workspace-test--call t "Read" :file_path tasks)
-        (niwa-resource-workspace-test--call t "Read" :file_path goal)
+        (niwa-resource-workspace-test--call t "read" :file_path tasks)
+        (niwa-resource-workspace-test--call t "read" :file_path goal)
         (niwa-resource-workspace-test--call nil "goal-create" :objective "Not authorized")
         (niwa-resource-workspace-test--call nil "goal-update" :status "complete")
         (should-not (niwa-session-goal niwa--session))
-        (setf (niwa-request-bridge-tools niwa--current-request) '("Read"))
-        (let ((text (niwa-resource-workspace-test--call t "Read" :file_path "sessions://current")))
+        (setf (niwa-request-bridge-tools niwa--current-request) '("read"))
+        (let ((text (niwa-resource-workspace-test--call t "read" :file_path "sessions://current")))
           (should-not (string-match-p "/tasks/\\|/goal" text)))
         (dolist (address (list tasks goal))
-          (niwa-resource-workspace-test--call nil "Read" :file_path address))))))
+          (niwa-resource-workspace-test--call nil "read" :file_path address))))))
 
 (niwa-deftest niwa-resource-session-task-delivery
   (:doc "Pending task matches respect cancellation, target replacement and lost coordination access" :quiet t)
@@ -721,7 +721,7 @@
                          (setq directory default-directory)
                          (apply start (lambda (value) (setq pending (lambda () (funcall deliver value)))) args))))
               (let ((cancel (niwa-pipeline-run-tool-outcome
-                             (niwa-tool-ensure "Grep") (lambda (value) (push value outcomes))
+                             (niwa-tool-ensure "grep") (lambda (value) (push value outcomes))
                              (list :pattern "Confidential" :path tasks :output_mode "content"))))
                 (niwa-test--await 10 "Missing task matches" pending)
                 (should-not outcomes)

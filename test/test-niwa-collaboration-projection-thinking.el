@@ -114,11 +114,11 @@
       (insert "Question\n")
       (let* ((include (car configuration))
              (before (cadr configuration))
-             (tool (gptel--make-tool :name "Read"))
+             (tool (gptel--make-tool :name "read"))
              (info (list :position (copy-marker (point))
                          :include-reasoning include :reasoning-block 'in
                          :callback #'gptel-curl--stream-insert-response
-                         :tool-use '((:name "Read" :id "read-1"))))
+                         :tool-use '((:name "read" :id "read-1"))))
              (cache (niwa-collaboration--projection-cache-create))
              (gptel-include-tool-results t)
              (gptel-post-stream-hook nil))
@@ -150,7 +150,7 @@
   (let* ((niwa-view-tool-group-collapse-threshold 1)
          (tool (lambda (id)
                  (list :id id :kind "tool" :status "completed"
-                       :presentation (list :name "Read" :groupable t))))
+                       :presentation (list :name "read" :groupable t))))
          (records (niwa-collaboration--activity-records
                    (list (funcall tool "a") (funcall tool "b")
                          (list :id "thought" :kind "thinking" :text "Consider.")

@@ -268,7 +268,7 @@ EXISTING-ONLY-P forbids initializing storage or updating Git exclusions."
             (concat "<persisted-output>\n"
                     (format "Output too large (%d chars). Full output saved to: %s\n\n"
                             (length result) address)
-                    (format "Use Read(file_path=%S, offset=1, limit=2000) and continue with the returned offset, or Grep(pattern=PATTERN, path=%S).\n\n"
+                    (format "Use read(file_path=%S, offset=1, limit=2000) and continue with the returned offset, or grep(pattern=PATTERN, path=%S).\n\n"
                             address address)
                     "Preview (head and tail):\n"
                     preview "\n"
@@ -792,7 +792,7 @@ target path signals for the pipeline runner to handle."
                       (niwa-session-execution-target session)))
          (directory (plist-get context :default-directory))
          updated symlink-spellings)
-    (when-let* (((equal "Read" (niwa-tool-name tool)))
+    (when-let* (((equal "read" (niwa-tool-call-name tool)))
                 (engine (plist-get context :engine))
                 (limit (niwa-tools-limited-read engine (plist-get context :call-source))))
       (unless (niwa-resource-address-like-p (plist-get args :file_path))
@@ -889,10 +889,10 @@ target path signals for the pipeline runner to handle."
 
 (defun niwa-pipeline--resource-operation (tool)
   "Return the resource operation implemented by TOOL, or nil."
-  (pcase (niwa-tool-name tool)
-    ("Read" 'read)
-    ("Glob" 'glob)
-    ("Grep" 'grep)
+  (pcase (niwa-tool-call-name tool)
+    ("read" 'read)
+    ("glob" 'glob)
+    ("grep" 'grep)
     ("ApplyPatch" 'apply-patch)))
 
 (defun niwa-pipeline--step-prepare-resources (context next _fail)

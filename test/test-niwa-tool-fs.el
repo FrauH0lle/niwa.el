@@ -64,9 +64,9 @@
   :doc "declares paths semantically while keeping patterns and globs strings"
   (progn
     (niwa-tool-fs--register)
-    (dolist (entry '(("Glob" path)
-                     ("Read" file_path)
-                     ("Grep" path)))
+    (dolist (entry '(("glob" path)
+                     ("read" file_path)
+                     ("grep" path)))
       (should
        (eq 'path-or-resource
            (cadr (assq (cadr entry)
@@ -74,40 +74,40 @@
     (should
      (eq 'string
          (cadr (assq 'pattern
-                     (niwa-tool-args (niwa-tool-get "Glob"))))))
+                     (niwa-tool-args (niwa-tool-get "glob"))))))
     (should
      (eq 'string
          (cadr (assq 'glob
-                     (niwa-tool-args (niwa-tool-get "Grep"))))))
+                     (niwa-tool-args (niwa-tool-get "grep"))))))
     (should
      (string-match-p
       "explicit inclusion"
       (nth 3 (assq 'glob
-                   (niwa-tool-args (niwa-tool-get "Grep"))))))
+                   (niwa-tool-args (niwa-tool-get "grep"))))))
     (should
      (string-match-p
       "explicitly selected ignored path"
       (nth 3 (assq 'path
-                   (niwa-tool-args (niwa-tool-get "Grep")))))))
+                   (niwa-tool-args (niwa-tool-get "grep")))))))
 
-  :doc "distinguishes Glob discovery from Grep on concrete live history and shared text"
+  :doc "distinguishes glob discovery from grep on concrete live history and shared text"
   (progn
     (niwa-tool-fs--register)
-    (dolist (name '("Glob" "Grep"))
+    (dolist (name '("glob" "grep"))
       (let ((prompt (niwa-tool-prompt (niwa-tool-get name))))
         (should (string-search "`workspace://history/`" prompt))
         (should (string-search "selected `skill://` package" prompt))
         (should (string-search "`mcp://` or a selected MCP server" prompt))
-        (if (equal name "Glob")
+        (if (equal name "glob")
             (progn
               (should (string-search "match whole names" prompt))
               (should (string-search "sessions://SID/agents/" prompt))
-              (should (string-search "Live history and agent results do not support Glob" prompt)))
+              (should (string-search "Live history and agent results do not support glob" prompt)))
           (should (string-search "search catalog rows, not bodies" prompt))
           (should (string-search "`sessions://current/history/root`" prompt))
           (should (string-search "`artifact://`" prompt))
           (should (string-search "`sessions://SID/history/`" prompt))
-          (should-not (string-search "Live history, agent, and MCP addresses do not support Grep" prompt)))))))
+          (should-not (string-search "Live history, agent, and MCP addresses do not support grep" prompt)))))))
 
 (niwa-deftest niwa-tool-fs-strip-system-reminders ()
   ,test

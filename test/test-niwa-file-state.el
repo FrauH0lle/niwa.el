@@ -605,7 +605,7 @@
           (should-not (niwa-session-read-is-duplicate-p session tmp nil nil))
           (should (niwa-file-interaction-read-turn
                    (gethash (expand-file-name tmp) (niwa-session-touched-files session))))
-          ;; The next Read is recorded normally again.
+          ;; The next read is recorded normally again.
           (niwa-session-record-file-access session tmp 'read nil nil)
           (should (niwa-session-read-is-duplicate-p session tmp nil nil)))
       (when (file-exists-p tmp) (delete-file tmp)))))

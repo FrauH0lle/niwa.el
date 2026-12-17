@@ -43,7 +43,7 @@ tool run, an orphan whose later close could still recover it."
     (when (zerop (% index 3))
       (test-niwa-bounds--insert
        (if controls
-           (format "#+begin_tool\n(:name \"Read\" :args nil)\n\nresult %d\n#+end_tool\n"
+           (format "#+begin_tool\n(:name \"read\" :args nil)\n\nresult %d\n#+end_tool\n"
                    index)
          (format "tool %d\n" index))
        (cons 'tool (format "id-%d" index))))

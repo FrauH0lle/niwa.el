@@ -353,7 +353,7 @@ the requested timeout budget but remove the race with connection/redirect I/O."
          (should (eq 'success (plist-get result :handler-status)))
          (should (string-search "Hello PDF" (plist-get result :result)))))))
 
-  :doc "saves a PDF for Read, even when its text cannot be extracted"
+  :doc "saves a PDF for read, even when its text cannot be extracted"
   (niwa-test-http
    (lambda (_) (list "200 OK" "Content-Type: application/pdf\r\n"
                      test-niwa-tool-web--pdf))

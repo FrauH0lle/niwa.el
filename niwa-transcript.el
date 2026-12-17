@@ -2412,8 +2412,8 @@ assistant turn."
   "Whether tool NAME with ARGS can return participant-only evidence."
   (pcase name
     ((or "Delegate" "Inbox" "InboxLookup" "Outbox" "StageReply" "StagePullRequest") t)
-    ((or "Read" "Grep" "Glob")
-     (let ((path (plist-get args (if (equal name "Read") :file_path :path)))
+    ((or "read" "grep" "glob" "Read" "Grep" "Glob")
+     (let ((path (plist-get args (if (member name '("read" "Read")) :file_path :path)))
            (case-fold-search t))
        (when (and (stringp path) (string-match-p "\\`\\(?:workspace\\|sessions\\|history\\|artifact\\)://" path))
          (let ((target (url-unhex-string path)))
@@ -2421,7 +2421,7 @@ assistant turn."
                                target)
                (string-prefix-p "artifact://" target t)
                (string-match-p "\\`sessions://[^/]+/\\(?:executions/output\\|attachments\\)\\(?:/\\|\\'\\)" target)
-               (and (not (equal name "Glob"))
+               (and (not (member name '("glob" "Glob")))
                     (or (string-prefix-p "history://" target t)
                         (string-match-p "\\`\\(?:sessions://[^/]+/\\|workspace://\\)history\\(?:/\\|\\'\\)"
                                         target))))))))))

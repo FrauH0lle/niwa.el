@@ -65,7 +65,7 @@
 
 (niwa-deftest niwa-collaboration--activity-records ()
   (let* ((records
-          (cl-loop for name in '("Read" "Grep" "Read" "eval") for n from 1
+          (cl-loop for name in '("read" "grep" "read" "eval") for n from 1
                    collect (list :id (format "tool-%s" n) :kind "tool"
                                  :status (if (= n 2) "failed" "completed")
                                  :presentation (list :name name :groupable t))))
@@ -299,7 +299,7 @@
 (niwa-deftest niwa-collaboration--refresh-pipeline-presentation
   (:doc "only dirty trees are rendered, preserving clean presentation identity")
   (let* ((entry (list :pipeline-dirty t :status "running" :presentation nil
-                      :pipeline-calls '((:tool-use-id "read" :name "Read" :status success))))
+                      :pipeline-calls '((:tool-use-id "read" :name "read" :status success))))
          (calls 0))
     (cl-letf (((symbol-function 'niwa-collaboration-tool-presentation)
                (lambda (_parsed) (cl-incf calls) (list :status "completed"))))
@@ -312,15 +312,15 @@
         (should (= calls 1))))))
 
 (niwa-deftest niwa-collaboration--pipeline-tool-event/read-producer
-  (:doc "real Read hook/pipeline args bind identical siblings and settle out of order")
+  (:doc "real read hook/pipeline args bind identical siblings and settle out of order")
   (with-temp-buffer
     (niwa--transcript-org-mode)
     (let* ((data (current-buffer))
            (room (list :data-buffer data :guests (make-hash-table :test #'eql)
                        :tool-call-occurrences (make-hash-table :test #'equal)))
            (niwa-collaboration--rooms (niwa-test-room-registry room))
-           (tool (niwa-tool-ensure "Read"))
-           (hook '(:name "Read" :args (:limit 5 :file_path "a.el")))
+           (tool (niwa-tool-ensure "read"))
+           (hook '(:name "read" :args (:limit 5 :file_path "a.el")))
            (args (niwa-tool--positional-to-plist
                   (gptel--map-tool-args (niwa-tool-gptel-tool tool) (plist-get hook :args))
                   (niwa-tool-args tool))))
@@ -328,7 +328,7 @@
       (cl-labels ((event (type id &rest facts)
                     (niwa-collaboration--pipeline-tool-event
                      (append (list :type type :data-buffer data :tool-use-id id
-                                   :name "Read" :args args) facts)))
+                                   :name "read" :args args) facts)))
                   (land (id status result)
                     (insert "#+begin_tool\n"
                             (propertize
@@ -373,9 +373,9 @@
                      (list (make-list 40 'a) (append (make-list 39 'a) '(b)))
                      (list '(:a (:b (:c (:d a)))) '(:a (:b (:c (:d b))))))))
     (should (equal (niwa-collaboration--tool-call-key
-                    '(:name "Read" :args (:file_path "a" :limit 5)))
+                    '(:name "read" :args (:file_path "a" :limit 5)))
                    (niwa-collaboration--tool-call-key
-                    '(:name "Read" :args (:offset nil :limit 5 :file_path "a")))))
+                    '(:name "read" :args (:offset nil :limit 5 :file_path "a")))))
     (dolist (values pairs)
       (should-not
        (equal (niwa-collaboration--tool-call-key (list :name "Probe" :args (list :value (car values))))
@@ -407,7 +407,7 @@
       (dotimes (index count)
         (insert "#+begin_tool\n"
                 (propertize
-                 (format "(:name \"Read\" :args (:file_path \"/tmp/fixture\"))\nresult %d\n" index)
+                 (format "(:name \"read\" :args (:file_path \"/tmp/fixture\"))\nresult %d\n" index)
                  'gptel (cons 'tool (format "call-%d" index)))
                 "#+end_tool\n\n"))
       (dotimes (_ 2)
@@ -434,7 +434,7 @@ Small value ranges repeat texts, so occurrence-numbered ids are exercised."
     (1 (propertize (format "Answer %d.\n\n" (random 3)) 'gptel 'response))
     (2 (concat "#+begin_tool\n"
                (propertize
-                (format "(:name \"Read\" :args (:file_path \"/tmp/f%d\"))\n,* result %d\n"
+                (format "(:name \"read\" :args (:file_path \"/tmp/f%d\"))\n,* result %d\n"
                         index (random 3))
                 'gptel (cons 'tool (format "call-%d-%d" index (random 1000))))
                "#+end_tool\n\n"))
@@ -551,7 +551,7 @@ Small value ranges repeat texts, so occurrence-numbered ids are exercised."
       (insert (format "Prompt %d\n\n" index)
               (propertize (format "Answer %d\n\n" index) 'gptel 'response)
               "#+begin_tool\n"
-              (propertize (format "(:name \"Read\" :args (:file_path \"/tmp/%d\"))\nresult\n"
+              (propertize (format "(:name \"read\" :args (:file_path \"/tmp/%d\"))\nresult\n"
                                   index)
                           'gptel (cons 'tool (format "call-%d" index)))
               "#+end_tool\n\n"))

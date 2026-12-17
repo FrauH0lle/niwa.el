@@ -456,7 +456,7 @@
     (org-mode)
     (insert "Parent requirement.\n")
     (let ((start (point)))
-      (insert "(:name \"Read\" :args (:file_path \"a.el\"))\n\n"
+      (insert "(:name \"read\" :args (:file_path \"a.el\"))\n\n"
               "Sibling evidence.\n")
       (put-text-property start (point) 'gptel '(tool . "call_read")))
     (let ((start (point)))
@@ -797,9 +797,9 @@
 
   :doc "keeps the org tool close marker after truncating a large result body"
   (with-temp-buffer
-    (insert "#+begin_tool (Read :file_path \"big.txt\")\n")
+    (insert "#+begin_tool (read :file_path \"big.txt\")\n")
     (let ((tool-start (point)))
-      (insert "(:name \"Read\" :args (:file_path \"big.txt\"))\n\n")
+      (insert "(:name \"read\" :args (:file_path \"big.txt\"))\n\n")
       (insert (make-string 500 ?r))
       (insert "\n#+end_tool\n")
       (put-text-property tool-start (point) 'gptel '(tool . "call-read")))
@@ -830,9 +830,9 @@
 
   :doc "escapes nested-looking tool markers in truncated result bodies"
   (with-temp-buffer
-    (insert "#+begin_tool (Read :file_path \"outer.txt\")\n")
+    (insert "#+begin_tool (read :file_path \"outer.txt\")\n")
     (let ((tool-start (point)))
-      (insert "(:name \"Read\" :args (:file_path \"outer.txt\"))\n\n")
+      (insert "(:name \"read\" :args (:file_path \"outer.txt\"))\n\n")
       (insert "outer before\n")
       (insert "#+begin_tool (bash :command \"echo nested\")\n")
       (insert "(:name \"bash\" :args (:command \"echo nested\"))\n")
@@ -855,9 +855,9 @@
 
   :doc "escapes nested-looking tool markers in retained result bodies"
   (with-temp-buffer
-    (insert "#+begin_tool (Read :file_path \"outer.txt\")\n")
+    (insert "#+begin_tool (read :file_path \"outer.txt\")\n")
     (let ((tool-start (point)))
-      (insert "(:name \"Read\" :args (:file_path \"outer.txt\"))\n\n")
+      (insert "(:name \"read\" :args (:file_path \"outer.txt\"))\n\n")
       (insert "short before\n#+begin_tool (bash :command \"nested\")\nshort after\n")
       (insert "#+end_tool\n")
       (put-text-property tool-start (point) 'gptel '(tool . "call-read")))

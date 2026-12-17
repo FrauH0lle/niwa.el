@@ -20,7 +20,7 @@ description and transcript.
   text and the URL which images matter, and web-fetch just those;
   markdown, JSON and other text come back verbatim. An image is
   attached when the model accepts it, and a PDF becomes its extracted text,
-  usually with a saved copy Read can open.
+  usually with a saved copy read can open.
   Script-rendered or authenticated content may be unavailable.
 - YouTube retrieval depends on available video metadata and captions. A missing
   transcript or failed fetch does not establish what the video says.

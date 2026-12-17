@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Shared file-system tool primitives and Read, Glob, and Grep registration.
+;; Shared file-system tool primitives and read, glob, and grep registration.
 
 ;;; Code:
 
@@ -112,7 +112,7 @@ path that crosses the handler result boundary is the authored address."
 (defun niwa-tool-fs-resource-rg-exclusions (address)
   "Return negative ripgrep globs for ADDRESS.
 Positive globs would widen a caller's selection, not restrict it."
-  ;; Glob's --iglob takes precedence over --glob, including exclusions.
+  ;; glob's --iglob takes precedence over --glob, including exclusions.
   (when (stringp address)
     (cond
      ((string-match-p "\\`sessions://[^/]+/work/\\'" address)
@@ -162,7 +162,7 @@ addressable locator."
   (if (functionp value) (list :cancel value) value))
 
 (defun niwa-tool-fs--registered-read (callback args)
-  "Run Read with CALLBACK and ARGS at the named pipeline boundary."
+  "Run read with CALLBACK and ARGS at the named pipeline boundary."
   (niwa-tool-fs--async-registration (niwa-tool-fs-read callback args)))
 
 (defun niwa-tool-fs-handler-result (result)
@@ -174,7 +174,7 @@ addressable locator."
 (defun niwa-tool-fs-executable-find (name path)
   "Find executable NAME in PATH's execution target.
 
-Cached through `niwa--executable-find': Glob, Grep and Read each probe
+Cached through `niwa--executable-find': glob, grep and Read each probe
 for `rg' on every call, and on a remote target an uncached probe walks the
 whole PATH from inside gptel's curl sentinel."
   (niwa--executable-find name (file-remote-p path)))
@@ -184,7 +184,7 @@ whole PATH from inside gptel's curl sentinel."
   (require 'gptel)
 
   (niwa-define-tool
-    :name "Glob"
+    :name "glob"
     :description "Find paths matching a glob, with bounded results and search time."
     :prompt-file "prompts/tools/glob.md"
     :handler (lambda (callback args)
@@ -201,7 +201,7 @@ whole PATH from inside gptel's curl sentinel."
     :renderer '((success . niwa-tool-fs-search-render-glob)))
 
   (niwa-define-tool
-    :name "Read"
+    :name "read"
     :description "Read supported text or media from a file or resource address."
     :prompt-file "prompts/tools/read.md"
     :handler #'niwa-tool-fs--registered-read
@@ -227,7 +227,7 @@ whole PATH from inside gptel's curl sentinel."
     :renderer '((success . niwa-tool-fs-read-render)))
 
   (niwa-define-tool
-    :name "Grep"
+    :name "grep"
     :description "Search file contents using ripgrep."
     :prompt-file "prompts/tools/grep.md"
     :handler (lambda (callback args)

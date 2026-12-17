@@ -110,7 +110,7 @@
               (niwa-model-set-session-provider
                session (niwa-model-resolve-provider "Claude Code:sonnet") buffer)
               (setq-local gptel-system-prompt "Item context fixture"
-                          gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                          gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
               (niwa-chat-install-request-hooks)
               (niwa-view--setup view buffer)
               (advice-add 'niwa-acp-prompt :before
@@ -118,7 +118,7 @@
                             (with-current-buffer buffer
                               (push (list :input input
                                           :read-count
-                                          (how-many "^#\\+begin_tool (Read\\_>" (point-min) (point-max))
+                                          (how-many "^#\\+begin_tool (read\\_>" (point-min) (point-max))
                                           :guidance-count
                                           (niwa-engine-test--count-evidence
                                            "SHARED-PATH-GUIDANCE-7315")
@@ -139,7 +139,7 @@
                           (lambda (_system mcp _model _effort &optional id hook)
                             (list :meta `((hookCommand . ,hook)
                                           (responseText . "Completed")
-                                          (toolBatches . [[((name . "Read") (id . "read-evidence")
+                                          (toolBatches . [[((name . "read") (id . "read-evidence")
                                                            (args . ((file_path . ,file))))]])))))))
                 (dolist (shared (list shared-first (not shared-first)))
                   (setq prompts nil)
@@ -167,17 +167,17 @@
                   (should (= (if shared 2 1) (length prompts)))
                   (let* ((user (car (last prompts)))
                          (user-input (format "%S" (plist-get user :input)))
-                         (read-count (how-many "^#\\+begin_tool (Read\\_>" (point-min) (point-max)))
+                         (read-count (how-many "^#\\+begin_tool (read\\_>" (point-min) (point-max)))
                          (guidance-count (niwa-engine-test--count-evidence
                                           "SHARED-PATH-GUIDANCE-7315")))
                     (should (string-search "SHARED-MENTION-6392" user-input))
                     (should-not (string-search "ROOT-MAIL-9183" user-input))
-                    ;; Both original user turns still perform their own Read.
+                    ;; Both original user turns still perform their own read.
                     (should (= 1 (- (if shared (plist-get (car prompts) :read-count) read-count)
                                     (plist-get user :read-count))))
                     ;; Guidance is independent per conversation.  When shared
                     ;; runs first, the root notification acknowledges it before
-                    ;; the later root user Read, which correctly deduplicates it.
+                    ;; the later root user read, which correctly deduplicates it.
                     (should (= (if (and shared-first (not shared)) 0 1)
                                (- (if shared
                                       (plist-get (car prompts) :guidance-count)
@@ -205,7 +205,7 @@
                           (should (= 0 (plist-get background :mentions-count)))
                           (should-not (plist-get background :instruction-hashes))))))))
               ;; Shared and root conversations acknowledge guidance independently.
-              (should (= 3 (how-many "^#\\+begin_tool (Read\\_>" (point-min) (point-max))))
+              (should (= 3 (how-many "^#\\+begin_tool (read\\_>" (point-min) (point-max))))
               (should (= 2 (niwa-engine-test--count-evidence "SHARED-PATH-GUIDANCE-7315"))))
           (advice-remove 'niwa-acp-prompt 'niwa-claude-code-shared-context-test)
           (when (buffer-live-p view) (kill-buffer view)))))))

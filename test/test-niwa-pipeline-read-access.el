@@ -1,4 +1,4 @@
-;;; test-niwa-pipeline-read-access.el --- Read-access arguments through the tool pipeline -*- lexical-binding: t; -*-
+;;; test-niwa-pipeline-read-access.el --- read-access arguments through the tool pipeline -*- lexical-binding: t; -*-
 
 ;;; Commentary:
 
@@ -87,8 +87,8 @@ Return a plist with the `:attempt' its handler saw for the source address."
     (should-not handled)))
 
 (defun niwa-test--read-through-pipeline (session directory path)
-  "Run Read on PATH in SESSION from DIRECTORY."
-  (niwa-test--path-card-through-pipeline session directory "Read" (list :file_path path)))
+  "Run read on PATH in SESSION from DIRECTORY."
+  (niwa-test--path-card-through-pipeline session directory "read" (list :file_path path)))
 
 (provide 'test-niwa-pipeline-read-access)
 ;;; test-niwa-pipeline-read-access.el ends here

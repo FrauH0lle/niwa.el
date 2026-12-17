@@ -586,12 +586,12 @@ Return (EXIT-STATUS . OUTPUT)."
           (should (string-search "still reference" (niwa-memory-notes-citation-hold workspace "report.md")))
           (with-temp-buffer
             (setq-local niwa--session (niwa-session-create "memory" workspace) niwa--data-buffer (current-buffer))
-            (let ((index (niwa-migration-test--tool "Read" :file_path "memory://")))
+            (let ((index (niwa-migration-test--tool "read" :file_path "memory://")))
               (cl-mapc (lambda (owner dir)
                          (let ((link (concat "memory://" owner "/topic.md")))
                            (should (string-search link index))
                            (should (string-search (concat dir " cites " id)
-                                                  (niwa-migration-test--tool "Read" :file_path link)))))
+                                                  (niwa-migration-test--tool "read" :file_path link)))))
                        '("local-agents" "local-niwa") niwa-memory-dirs))))
       (when claim (niwa-journal-claim-settle claim 'cancelled ""))
       (delete-directory root t)
@@ -628,7 +628,7 @@ Return (EXIT-STATUS . OUTPUT)."
           (setq buffer (niwa-session-persistence-restore directory nil nil workspace)
                 session (buffer-local-value 'niwa--session buffer))
           (with-current-buffer buffer
-            (let ((history (niwa-migration-test--tool "Read" :file_path "sessions://current/history/root")))
+            (let ((history (niwa-migration-test--tool "read" :file_path "sessions://current/history/root")))
               (should (string-search "Public question." history))
               (should-not (string-search "Private report." history)))))
       (when (buffer-live-p buffer) (test-niwa-session-persistence--release-and-kill buffer session))
@@ -639,7 +639,7 @@ Return (EXIT-STATUS . OUTPUT)."
   "Have PEER read HANDOFF and follow its rendered LINK to the earlier turn."
   (with-temp-buffer
     (setq-local niwa--session peer niwa--data-buffer (current-buffer))
-    (let ((text (niwa-migration-test--tool "Read" :file_path handoff))
+    (let ((text (niwa-migration-test--tool "read" :file_path handoff))
           (catalog (format "*%s*" link)))
       (should (equal (concat "See " link "\n") (replace-regexp-in-string "^ *[0-9]+\t" "" text)))
       (insert text)
@@ -733,7 +733,7 @@ Return (EXIT-STATUS . OUTPUT)."
                         (if (equal prefix "")
                             (with-current-buffer buffer
                               (let* ((turns (format "sessions://%s/history/turns/" sid))
-                                     (listing (niwa-migration-test--tool "Read" :file_path turns)))
+                                     (listing (niwa-migration-test--tool "read" :file_path turns)))
                                 (should (string-match (concat (regexp-quote turns) "[[:xdigit:]]+") listing))
                                 (setq link (match-string 0 listing)))
                               (niwa-migration-test--tool
@@ -884,8 +884,9 @@ Each role supplies a name, tool specs, native provider paths and optional settle
            (niwa-migration-test--write-roles
             source head old session
             '(("observer" (read (:tool ("niwa" "Read") :description "Read or Eval")
-                           (:inspect tasks) (:tool ("extra" "Read")))
-               (("niwa" "Read") ("extra" "Read")))
+                           (:inspect tasks) (:tool ("extra" "Read"))
+                           (:group read) Glob (:discoverable (:tool "Grep")))
+               (("niwa" "Read") ("extra" "Read") ("niwa" "Glob")))
               ("default" (eval (:group eval) (:tool "Eval") (:discoverable (:tool ("niwa" "Skill"))))
                (("niwa" "Eval") ("niwa" "Skill")))
               ("external" ((:tool "Skill")) (("extra" "Skill")))
@@ -909,6 +910,14 @@ Each role supplies a name, tool specs, native provider paths and optional settle
           (setf (plist-get (plist-get config :agent) :tools)
                 '(eval (:group eval) (:tool ("niwa" "eval")) (:discoverable (:tool ("niwa" "skill"))))
                 (alist-get 'gptel-tools (plist-get config :request-locals)) '(("niwa" "eval") ("niwa" "skill"))))
+        (let* ((entry (cl-find "observer" expected :key (lambda (item) (plist-get item :role)) :test #'equal))
+               (config (plist-get entry :configuration)))
+          (setf (plist-get (plist-get config :agent) :tools)
+                '(read (:tool ("niwa" "read") :description "Read or Eval")
+                       (:inspect tasks) (:tool ("extra" "Read"))
+                       (:group read) (:tool ("niwa" "glob")) (:discoverable (:tool ("niwa" "grep"))))
+                (alist-get 'gptel-tools (plist-get config :request-locals))
+                '(("niwa" "read") ("extra" "Read") ("niwa" "glob"))))
         (should (equal "v0.11.0" (plist-get saved :version)))
         (should (equal expected (plist-get saved :agent-registry)))
         (should (eq 'current (plist-get (cdar (niwa-migrate-sessions source)) :status)))
@@ -1108,7 +1117,7 @@ Each role supplies a name, tool specs, native provider paths and optional settle
                      (:discoverable (:inspect quotas)) (:discoverable (:inspect inbox))
                      (:discoverable (:inspect info))
                      (:group agents) tasks (:discoverable util) (:discoverable (:group elisp))
-                     (:tool ("third-party" "ToolSearch")) (:tool "Read" :description "ToolSearch")))))))
+                     (:tool ("third-party" "ToolSearch")) (:tool ("niwa" "read") :description "ToolSearch")))))))
       (let ((saved (niwa-session-persistence-load-sidecar
                     (plist-get (niwa-session-publication-read source head) :sidecar))))
         (should (= 4 (length expected)))
@@ -1157,8 +1166,8 @@ Each role supplies a name, tool specs, native provider paths and optional settle
                 (should (equal '((:inspect executions)) specs))
                 (should (equal '(gptel-tools) native)))
             (should (equal '((:inspect tools) (:discoverable (:tool ("niwa" "imenu")))
-                             (:tool ("extra" "ListExecutions")) (:tool "Read")) specs))
-            (should (equal '(gptel-tools ("extra" "ListExecutions") ("niwa" "Read")) native)))
+                             (:tool ("extra" "ListExecutions")) (:tool ("niwa" "read"))) specs))
+            (should (equal '(gptel-tools ("extra" "ListExecutions") ("niwa" "read")) native)))
           (let ((restored (niwa-session-codec-deserialize saved (niwa-session-workspace session))))
             (should-not (plist-get restored :agent-registry-repaired-p))
             (should (equal registry (plist-get (niwa-session-codec-serialize (plist-get restored :session))

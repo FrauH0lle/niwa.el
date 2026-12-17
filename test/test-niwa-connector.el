@@ -984,7 +984,7 @@ Return its exit status; a connector refusal exits with 73."
                     (with-current-buffer chat
                       (let (outcome)
                         (niwa-pipeline-run-tool-outcome
-                         (niwa-tool-ensure "Read") (lambda (reply) (setq outcome reply))
+                         (niwa-tool-ensure "read") (lambda (reply) (setq outcome reply))
                          (list :file_path (concat "workspace://inbox/route/threads/"
                                                   (niwa-resource-encode-component thread))))
                         (niwa-test--await 5 "Router read did not settle" outcome)
@@ -1069,7 +1069,7 @@ Return its exit status; a connector refusal exits with 73."
                   (niwa--ensure-chat-preset (current-buffer))
                   (setq result nil)
                   (niwa-pipeline-run-tool-outcome
-                   (niwa-tool-ensure "Read") (lambda (reply) (setq result reply))
+                   (niwa-tool-ensure "read") (lambda (reply) (setq result reply))
                    '(:file_path "workspace://inbox/route/threads/mr%3A2/diff"))
                   (niwa-test--await 5 "Missing review result" result)
                   (should (string-search "Current review evidence" (plist-get result :result)))))

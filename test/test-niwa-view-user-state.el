@@ -783,11 +783,11 @@ WINDOW defaults to the selected window, but need not be selected."
   (niwa-view-user-state-test--with-view
     (niwa-view-user-state-test--begin-turn data-buf)
     (niwa-view-test--insert-data
-     data-buf "(:name \"Read\" :args (:file_path \"last.el\"))\n\nTool detail\n"
+     data-buf "(:name \"read\" :args (:file_path \"last.el\"))\n\nTool detail\n"
      '(tool . "last-tool"))
     (niwa-view--render-stream-update data-buf)
     (goto-char (point-min))
-    (search-forward "Read: last.el")
+    (search-forward "read: last.el")
     (beginning-of-line)
     (niwa-view-toggle-section)
     (let ((window (selected-window))
@@ -805,12 +805,12 @@ WINDOW defaults to the selected window, but need not be selected."
         (niwa-view-user-state-test--add-chunk data-buf "\nThe next response chunk.\n")
         (niwa-view--render-stream-update data-buf)
         (should-not followed)
-        (should (looking-at-p ".*Read: last\\.el"))
+        (should (looking-at-p ".*read: last\\.el"))
         (should (save-excursion (search-forward "Tool detail" nil t)))
         (setq position (point))
         (with-current-buffer data-buf
           (goto-char (point-max))
-          (search-backward "(:name \"Read\"")
+          (search-backward "(:name \"read\"")
           (let ((start (point)))
             (search-forward "Tool detail\n")
             (delete-region start (point))))
@@ -818,7 +818,7 @@ WINDOW defaults to the selected window, but need not be selected."
         ;; The caret was placed in the transcript, so its window does not
         ;; follow even after the row it visited is gone.
         (should-not followed)
-        (should-not (string-search "Read: last.el" (buffer-string)))))))
+        (should-not (string-search "read: last.el" (buffer-string)))))))
 
 (niwa-deftest niwa-view-user-state/follow-needs-caret-at-end
   (:doc "Streamed output follows only a caret at the end; a new turn moves it there.")
@@ -865,11 +865,11 @@ WINDOW defaults to the selected window, but need not be selected."
   (niwa-view-user-state-test--with-view
     (niwa-view-user-state-test--begin-turn data-buf)
     (niwa-view-test--insert-data
-     data-buf "(:name \"Read\" :args (:file_path \"last.el\"))\n\nTool detail\n"
+     data-buf "(:name \"read\" :args (:file_path \"last.el\"))\n\nTool detail\n"
      '(tool . "last-tool"))
     (niwa-view--render-stream-update data-buf)
     (goto-char (point-min))
-    (search-forward "Read: last.el")
+    (search-forward "read: last.el")
     (beginning-of-line)
     (let ((window (selected-window))
           (position (point))
@@ -1120,12 +1120,12 @@ WINDOW defaults to the selected window, but need not be selected."
   (niwa-view-user-state-test--with-view
     (niwa-view-user-state-test--begin-turn data-buf)
     (niwa-view-test--insert-data
-     data-buf "(:name \"Read\" :args (:file_path \"visited.el\"))\n\nTool detail\n"
+     data-buf "(:name \"read\" :args (:file_path \"visited.el\"))\n\nTool detail\n"
      '(tool . "visited-tool"))
     (niwa-view--render-stream-update data-buf)
     (let ((visit (selected-window)) (follow (split-window-right)))
       (goto-char (point-min))
-      (search-forward "Read: visited.el")
+      (search-forward "read: visited.el")
       (beginning-of-line)
       (let ((row (point)))
         (set-window-start visit row t)
@@ -1142,7 +1142,7 @@ WINDOW defaults to the selected window, but need not be selected."
         ;; Inspect the start chosen by the writer before redisplay can scroll.
         (should (> (window-start follow) row))
         (should (= row (window-start visit)))
-        (should (looking-at-p ".*Read: visited\\.el"))
+        (should (looking-at-p ".*read: visited\\.el"))
         (redisplay t)
         (should (pos-visible-in-window-p (point-max) follow))
         (should-not (pos-visible-in-window-p (point-max) visit))))))

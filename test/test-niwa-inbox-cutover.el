@@ -1,4 +1,4 @@
-;;; test-niwa-inbox-cutover.el --- Offline forge views through Read -*- lexical-binding: t -*-
+;;; test-niwa-inbox-cutover.el --- Offline forge views through read -*- lexical-binding: t -*-
 
 ;;; Commentary:
 ;; Run the packaged wire loops with fixture HTTP instead of reproducing
@@ -120,7 +120,7 @@ wire.run(offline)")
 (defun niwa-cutover-test--read (path &optional denied)
   "Read PATH expecting success unless DENIED."
   (let (outcome)
-    (niwa-pipeline-run-tool-outcome (niwa-tool-ensure "Read") (lambda (value) (setq outcome value))
+    (niwa-pipeline-run-tool-outcome (niwa-tool-ensure "read") (lambda (value) (setq outcome value))
                                     (list :file_path path))
     (niwa-test--await 5 "Read not settled" outcome)
     (ert-info ((format "%s: %S" path outcome))
@@ -195,7 +195,7 @@ wire.run(offline)")
             (cl-labels ((pending (path n)
                           (with-temp-file hold)
                           (let ((cancel (niwa-pipeline-run-tool-outcome
-                                         (niwa-tool-ensure "Read") (lambda (value) (push value results))
+                                         (niwa-tool-ensure "read") (lambda (value) (push value results))
                                          (list :file_path path))))
                             (niwa-recording-test--wait
                              (lambda () (length= (niwa-cutover-test--targets instance) n)))

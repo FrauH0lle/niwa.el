@@ -87,7 +87,7 @@
        (dotimes (index 64)
          (insert "#+begin_tool\n")
          (let ((start (point)))
-           (insert "(:name \"Read\" :args (:file_path \"fixture.txt\"))\n\n"
+           (insert "(:name \"read\" :args (:file_path \"fixture.txt\"))\n\n"
                    "Observed tool output.\n" (make-string 4000 ?x))
            (put-text-property start (point) 'gptel (cons 'tool (format "read-%d" index))))
          (insert "\n#+end_tool\n"))

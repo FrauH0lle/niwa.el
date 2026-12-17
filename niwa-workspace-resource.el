@@ -230,7 +230,7 @@ During COMPLETION offer eligible live routes without projecting progress."
                 (and (niwa-agent-invocation-p caller) (niwa-agent-invocation-require-path caller))
                 (niwa-task-owner task)))
               (route (niwa-tools-resource-route "task-write"))
-              (action (cond ((niwa-tools-resource-route "Read") "tools://task-write")
+              (action (cond ((niwa-tools-resource-route "read") "tools://task-write")
                             ((eq route 'native) "task-write"))))
     (format "Update: %s with id %d and only changed fields." action (niwa-task-id task))))
 
@@ -244,7 +244,7 @@ During COMPLETION offer eligible live routes without projecting progress."
       (let* ((body
               (cond
                (task (niwa-tool-task-details task))
-               (number (signal 'niwa-resource-unavailable (list (concat "Task unavailable; Read " link))))
+               (number (signal 'niwa-resource-unavailable (list (concat "Task unavailable; read " link))))
                (rows
                 (string-join (cl-loop for task in tasks for row in rows
                                       collect (concat (car row) "  " (replace-regexp-in-string
@@ -314,7 +314,7 @@ During COMPLETION offer eligible live routes without projecting progress."
             (if (and local progress request (eq operation 'read) (not (plist-get context :limited-read))
                      (eq request (plist-get context :request))
                      (eq (niwa-engine-owner request) (plist-get context :engine)))
-                ;; Ordinary Read also reaches the caller's tools:// contracts.
+                ;; Ordinary read also reaches the caller's tools:// contracts.
                 (list :result text :read-hint
                       (lambda ()
                         (when (and (eq request niwa--current-request) (niwa-tools-resource-route "goal-update"))
@@ -662,7 +662,7 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
       (let* ((searched (last rows 20))
              (guard (niwa-workspace-resource--request-guard session searched allowed))
              warnings documents)
-        (when (length> rows 20) (push "newest 20 requests only; Grep an exact ID for older work" warnings))
+        (when (length> rows 20) (push "newest 20 requests only; grep an exact ID for older work" warnings))
         (dolist (row searched)
           (pcase-let ((`(,text . ,partial) (niwa-workspace-resource--request-document session row allowed)))
             (when partial (cl-pushnew "some evidence unavailable" warnings :test #'equal))

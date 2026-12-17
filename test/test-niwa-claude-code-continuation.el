@@ -33,7 +33,7 @@
                             (niwa-system-prompt-component--create :name 'memory :producer (lambda (_) state)))
                       (write-region "Evidence" nil file nil 'silent)
                       (setq-local gptel-system-prompt "Continuation fixture"
-                                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
                       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                                  (niwa-engine-test--claude-launch
                                   (lambda (_system mcp _model _effort &optional id hook)
@@ -67,9 +67,9 @@
                                                   (sdkBeforeBatches . [[((type . "assistant")
                                                                          (message . ((id . "sample-A")
                                                                                      (usage . ((input_tokens . 13) (cache_creation_input_tokens . 0) (output_tokens . 7))))))]])
-                                                  (toolBatches . [[((name . "Read") (id . "before-full-context")
+                                                  (toolBatches . [[((name . "read") (id . "before-full-context")
                                                                     (args . ((file_path . ,file))))]
-                                                                  [((name . "Read") (id . "must-not-run-before-full-context")
+                                                                  [((name . "read") (id . "must-not-run-before-full-context")
                                                                     (args . ((file_path . ,file))))]])
                                                   (promptResponse . ((stopReason . "end_turn")
                                                                      (usage . ((inputTokens . 13) (cachedWriteTokens . 0) (outputTokens . 7)))))
@@ -80,7 +80,7 @@
                                                                                                  ((type . "assistant")
                                                                                                   (message . ((id . "sample-B")
                                                                                                               (usage . ((input_tokens . 17) (cache_creation_input_tokens . 0) (output_tokens . 11))))))]])
-                                                                           (toolBatches . [[((name . "Read") (id . "after-full-context")
+                                                                           (toolBatches . [[((name . "read") (id . "after-full-context")
                                                                                              (args . ((file_path . ,file))))]])
                                                                            (promptResponse . ((stopReason . "end_turn")
                                                                                               (usage . ((inputTokens . 17) (cachedWriteTokens . 0) (outputTokens . 11))))))])))))))
@@ -133,7 +133,7 @@
              (niwa-post-tool-use-functions '(niwa-test--steer-after-tool)))
         (write-region "Evidence" nil file nil 'silent)
         (setq-local gptel-system-prompt "Steering boundary fixture"
-                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
         (unwind-protect
             (save-window-excursion
               (niwa--insert-user-turn "Earlier question")
@@ -179,12 +179,12 @@
                                         (niwa-abort buffer))))
                                   :meta
                                   `((hookCommand . ,hook) (suppressResponseOnStop . t) (preToolHook . t)
-                                    (toolBatches . [[((name . "Read") (id . "before-steering") (args . ((file_path . ,file))))]
-                                                    [((name . "Read") (id . "must-not-run") (args . ((file_path . ,file))))]])
+                                    (toolBatches . [[((name . "read") (id . "before-steering") (args . ((file_path . ,file))))]
+                                                    [((name . "read") (id . "must-not-run") (args . ((file_path . ,file))))]])
                                     (promptResponse . ((stopReason . "end_turn")
                                                        (usage . ((inputTokens . 13) (cachedWriteTokens . 0) (outputTokens . 7)))))
                                     (continuationPrompts
-                                     . [((toolBatches . [[((name . "Read") (id . "after-steering") (args . ((file_path . ,file))))]])
+                                     . [((toolBatches . [[((name . "read") (id . "after-steering") (args . ((file_path . ,file))))]])
                                          (promptResponse . ((stopReason . "end_turn")
                                                             (usage . ((inputTokens . 17) (cachedWriteTokens . 0) (outputTokens . 11))))))])))))))
                 (niwa--insert-user-turn "Read the evidence")
@@ -247,24 +247,24 @@
                     (setf (alist-get 'memory niwa-system--prompt-components)
                           (niwa-system-prompt-component--create :name 'memory :producer (lambda (_) state)))
                     (write-region "Evidence" nil file nil 'silent)
-                    (niwa-tool-ensure "Read")
+                    (niwa-tool-ensure "read")
                     (unwind-protect
                         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                                    (niwa-engine-test--claude-launch
                                     (lambda (_system mcp _model _effort &optional id hook)
                                       (list :meta `((hookCommand . ,hook) (suppressResponseOnStop . t)
-                                                    (toolBatches . [[((name . "Read") (id . "child-first") (args . ((file_path . ,file))))]])
+                                                    (toolBatches . [[((name . "read") (id . "child-first") (args . ((file_path . ,file))))]])
                                                     (promptResponse . ((stopReason . "end_turn")
                                                                        (usage . ((inputTokens . 13) (cachedWriteTokens . 0) (outputTokens . 7)))))
-                                                    (continuationPrompts . [((toolBatches . [[((name . "Read") (id . "child-second") (args . ((file_path . ,file))))]
-                                                                                             [((name . "Read") (id . "child-must-not-run") (args . ((file_path . ,file))))]])
+                                                    (continuationPrompts . [((toolBatches . [[((name . "read") (id . "child-second") (args . ((file_path . ,file))))]
+                                                                                             [((name . "read") (id . "child-must-not-run") (args . ((file_path . ,file))))]])
                                                                              (promptResponse . ((stopReason . "end_turn")
                                                                                                 (usage . ((inputTokens . 17) (cachedWriteTokens . 0) (outputTokens . 11))))))])))))))
                           (niwa-agent-control-spawn
                            session "reader" "Read with current memory, within two samples."
                            (lambda (value) (setq record (plist-get value :record)))
                            :agent (niwa-agent--create :name "reader" :description "Read evidence"
-                                                         :tools '(Read) :max-turns 2 :context-components '(memory)
+                                                         :tools '((:tool ("niwa" "read"))) :max-turns 2 :context-components '(memory)
                                                          :system-prompt "Child continuation fixture")
                            :on-invocation (lambda (value) (setq invocation value)))
                           (niwa-test--await 8 "Child full-context continuation did not settle"
@@ -291,7 +291,7 @@
                       (setf (alist-get 'memory niwa-system--prompt-components)
                             (niwa-system-prompt-component--create :name 'memory :producer (lambda (_) state)))
                       (write-region "Evidence" nil file nil 'silent)
-                      (niwa-tool-ensure "Read")
+                      (niwa-tool-ensure "read")
                       (unwind-protect
                           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                                      (niwa-engine-test--claude-launch
@@ -303,16 +303,16 @@
                                               :meta `((hookCommand . ,hook) (preToolHook . t)
                                                       (suppressResponseOnStop . t) (compactBeforeBatch . 1)
                                                       (toolBatches . ,(vector
-                                                                       `[((name . "Read") (id . "initial") (args . ((file_path . ,file))))]
+                                                                       `[((name . "read") (id . "initial") (args . ((file_path . ,file))))]
                                                                        (if (cdr scenario)
-                                                                           `[((name . "Read") (id . "denied") (args . ((file_path . ,file))))]
+                                                                           `[((name . "read") (id . "denied") (args . ((file_path . ,file))))]
                                                                          [])))
-                                                      (continuationPrompts . [((toolBatches . [[((name . "Read") (id . "restored") (args . ((file_path . ,file))))]]))])))))))
+                                                      (continuationPrompts . [((toolBatches . [[((name . "read") (id . "restored") (args . ((file_path . ,file))))]]))])))))))
                             (niwa-agent-control-spawn
                              session "reader" "Read using current memory."
                              (lambda (value) (setq record (plist-get value :record)))
                              :agent (niwa-agent--create :name "reader" :description "Read evidence"
-                                                           :tools '(Read) :max-turns limit :context-components '(memory)
+                                                           :tools '((:tool ("niwa" "read"))) :max-turns limit :context-components '(memory)
                                                            :system-prompt "Restoration sample limit fixture")
                              :on-invocation (lambda (value) (setq invocation value)))
                             (niwa-test--await 8 "Restored child did not settle"

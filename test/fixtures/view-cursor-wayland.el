@@ -36,7 +36,7 @@
                      "removed separately. With fast parallel calls, that makes "
                      "the area flicker. They also use a different style from "
                      "the settled group just above them, which already reads "
-                     "well: `✓ Read 7 files, matched 1 glob, ran 5 commands…`.\n")
+                     "well: `✓ read 7 files, matched 1 glob, ran 5 commands…`.\n")
              (save-excursion
                (goto-char start)
                (while (search-forward "`" nil t)

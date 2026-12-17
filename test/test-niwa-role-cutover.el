@@ -89,7 +89,7 @@ Return the path for a follow-up through the decoded configuration."
 (defun niwa-cutover--parent ()
   "Keep parent grants independent from both the old and new role specs."
   (niwa-define-preset niwa-cutover :description "Offline parent"
-    :tools ((:tool "Read")) :system "Delegate the task.")
+    :tools ((:tool "read")) :system "Delegate the task.")
   (niwa-preset-apply 'niwa-cutover))
 
 (defun niwa-cutover--fresh (name tools)
@@ -108,7 +108,7 @@ Return the path for a follow-up through the decoded configuration."
                    (niwa-roster-test--turn "Explore the fixture."
                                            '(("imenu" :file_path "check.el")) nil explorer)))
         (should (string-search "Explore the fixture." input))
-        (dolist (name '("Read" "imenu" "send-message" "note-write"))
+        (dolist (name '("read" "imenu" "send-message" "note-write"))
           (should (member name names)))
         (should-not (member "eval" names))
         (should (string-search "local-check" reply))))))
@@ -123,22 +123,22 @@ Return the path for a follow-up through the decoded configuration."
             ((and migrated promote)
              (niwa-cutover--convert
               root session "specialist"
-              '((:tool "Read") (:tool "ToolSearch") (:discoverable (:tool "Imenu")))
-              '(("niwa" "Read") ("niwa" "ToolSearch"))))
+              '((:tool "read") (:tool "ToolSearch") (:discoverable (:tool "Imenu")))
+              '(("niwa" "read") ("niwa" "ToolSearch"))))
             (migrated
              (niwa-cutover--convert root session "plain"
-                                    '((:tool "Read") (:discoverable (:tool "Imenu")))
-                                    '(("niwa" "Read"))))
+                                    '((:tool "read") (:discoverable (:tool "Imenu")))
+                                    '(("niwa" "read"))))
             (promote
              (niwa-cutover--fresh "specialist"
-                                  '((:tool "Read") (:inspect tools) (:discoverable (:tool "imenu")))))
-            (t (niwa-cutover--fresh "plain" '((:tool "Read") (:discoverable (:tool "imenu"))))))))
+                                  '((:tool "read") (:inspect tools) (:discoverable (:tool "imenu")))))
+            (t (niwa-cutover--fresh "plain" '((:tool "read") (:discoverable (:tool "imenu"))))))))
       (pcase-let ((`(,names ,input ,_ ,_ (,catalog ,reply))
                    (niwa-roster-test--turn "Check local definitions."
-                                           '(("Read" :file_path "tools://")
+                                           '(("read" :file_path "tools://")
                                              ("imenu" :file_path "check.el")) nil role)))
         (should (string-search "Check local definitions." input))
-        (should (equal (sort names #'string<) (if promote '("Read" "imenu") '("Read"))))
+        (should (equal (sort names #'string<) (if promote '("read" "imenu") '("read"))))
         (if promote
             (should (string-search "local-check" reply))
           (should-not (string-search "tools://imenu" catalog))
@@ -187,12 +187,12 @@ Return the path for a follow-up through the decoded configuration."
             (pcase-let ((`(,names ,input ,result ,schemas (,status ,output ,tools ,file ,action))
                          (niwa-roster-test--turn
                           "Check my running commands."
-                          `(("Read" :file_path "sessions://current/executions/")
-                            ("Read" :file_path "sessions://current/executions/output/")
-                            ("Read" :file_path "tools://") ("Read" :file_path "file.txt") ,stop)
+                          `(("read" :file_path "sessions://current/executions/")
+                            ("read" :file_path "sessions://current/executions/output/")
+                            ("read" :file_path "tools://") ("read" :file_path "file.txt") ,stop)
                           nil role (lambda () (should (niwa-execution-owner-live-p session owner)) id))))
               (should (string-search "Check my running commands." input))
-              (should (equal names '("Read")))
+              (should (equal names '("read")))
               (should (string-search "sessions://current/executions/" (plist-get (elt schemas 0) :description)))
               (should (string-search id status))
               (should-not (string-match-p "private-marker\\|ordinary-file-marker\\|output_path=" result))

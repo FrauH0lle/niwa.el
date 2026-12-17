@@ -906,10 +906,10 @@ every byte and error.  Other files are read normally."
       (let ((org-cycle-tab-first-hook (list (lambda () (setq ran t) nil))))
         (with-temp-buffer
           (niwa--transcript-org-mode)
-          (let* ((tool (gptel-make-tool :name "Read" :function #'ignore))
+          (let* ((tool (gptel-make-tool :name "read" :function #'ignore))
                  (info (list :buffer (current-buffer) :position (point-marker)
                              :callback #'gptel--insert-response :tools (list tool)
-                             :tool-use '((:id "fold-call" :name "Read"))))
+                             :tool-use '((:id "fold-call" :name "read"))))
                  (this-command nil)
                  (cycles 0)
                  (cycle (symbol-function 'org-cycle)))
@@ -1024,7 +1024,7 @@ every byte and error.  Other files are read normally."
 (niwa-deftest niwa--head-tail-preview-parts-artifact ()
   ,test
   (test)
-  :doc "names the artifact and how to Read it, keeping the marker intact"
+  :doc "names the artifact and how to read it, keeping the marker intact"
   (let* ((address "sessions://owner/executions/output/executions/x.log")
          (text (plist-get
                 (niwa--head-tail-preview-parts
@@ -1034,7 +1034,7 @@ every byte and error.  Other files are read normally."
              "\\[niwa: tool output truncated; omitted 20 chars\\]" text))
     (should (string-match-p
              (regexp-quote
-              "Read(file_path=\"sessions://owner/executions/output/executions/x.log\", offset=1, limit=2000)")
+              "read(file_path=\"sessions://owner/executions/output/executions/x.log\", offset=1, limit=2000)")
              text))))
 
 (niwa-deftest niwa--clamped-integer ()
@@ -1600,7 +1600,7 @@ every byte and error.  Other files are read normally."
     (insert
      (propertize
       (concat
-       "(:name \"Read\" :args nil)\n\nresult"
+       "(:name \"read\" :args nil)\n\nresult"
        (niwa--format-hook-audit-record
         '(:type tool-input-repair :state committed))
        "\n")
@@ -2546,7 +2546,7 @@ CAPTURE, when non-nil, is called with the stub's arguments."
   (test)
 
   :doc "one lookup per (target, name), positive and negative alike"
-  ;; Glob, Grep, Read and every spawn probe for a tool on the hot path,
+  ;; glob, grep, Read and every spawn probe for a tool on the hot path,
   ;; from inside gptel's curl sentinel; an uncached remote probe walks the
   ;; whole PATH with a stat per entry.
   (let ((lookups 0))

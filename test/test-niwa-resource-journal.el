@@ -211,7 +211,7 @@
 (niwa-deftest niwa-resource-execute/journal-search (:vars ((niwa-journal-max-age-days nil)))
   ,test
   (test)
-  :doc "ordinary Glob and Grep options search only validated snapshots and return journal addresses"
+  :doc "ordinary glob and grep options search only validated snapshots and return journal addresses"
   (let* ((root (make-temp-file "niwa-resource-journal-" t))
          (workspace (niwa-workspace--create :type 'project :id root :root root :name "journal")))
     (unwind-protect
@@ -275,7 +275,7 @@
                                           (setq queued (lambda () (funcall callback value))))
                                   args))))
                 (if pipeline
-                    (setq cancel (niwa-pipeline-run-tool-outcome (niwa-tool-ensure "Grep") finish args))
+                    (setq cancel (niwa-pipeline-run-tool-outcome (niwa-tool-ensure "grep") finish args))
                   (let* ((attempt (niwa-resource-prepare 'grep address context))
                          (niwa-resource-current-attempts (list (cons address attempt)))
                          (registration (niwa-tool-fs-search-grep finish args)))
@@ -296,7 +296,7 @@
 (niwa-deftest niwa-resource-execute/journal-freshness (:vars ((niwa-journal-max-age-days nil)))
   ,test
   (test)
-  :doc "revalidates published bytes after preparation and retains normal Read pagination"
+  :doc "revalidates published bytes after preparation and retains normal read pagination"
   (let* ((root (make-temp-file "niwa-resource-journal-" t))
          (workspace (niwa-workspace--create :root root))
          (cell (list nil))

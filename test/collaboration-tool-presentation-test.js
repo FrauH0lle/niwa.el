@@ -35,8 +35,8 @@ assert.equal(next.disclosures.get('root/attachment:artifact').open, true);
 
 const script = {...record, presentation: {id: 'root', name: 'ToolCall', status: 'completed',
   body: '', children: [
-    {id: 'env/1', name: 'Read', detail: 'a.el', batch: '0', body: 'A', collapsed: true},
-    {id: 'env/2', name: 'Read', detail: 'b.el', batch: '0', body: 'Error: missing', status: 'failed', collapsed: false},
+    {id: 'env/1', name: 'read', detail: 'a.el', batch: '0', body: 'A', collapsed: true},
+    {id: 'env/2', name: 'read', detail: 'b.el', batch: '0', body: 'Error: missing', status: 'failed', collapsed: false},
     {id: 'returned', name: 'Returned', body: 'Done', collapsed: true},
   ]}};
 const tree = renderer.renderRecord(script);
@@ -50,7 +50,7 @@ assert.match(textOf(refresh), /Returned/);
 // sibling uses the host's default. Removed disclosures do not leak back in.
 const changed = {...script, presentation: {...script.presentation, children: [
   {...script.presentation.children[1], body: 'Recovered'},
-  {id: 'new', name: 'Read', body: 'New result', collapsed: false},
+  {id: 'new', name: 'read', body: 'New result', collapsed: false},
 ]}};
 const changedTurn = renderer.renderRecord(changed, undefined, undefined, refresh);
 assert.equal(changedTurn.disclosures.get('root/env/2').open, false);

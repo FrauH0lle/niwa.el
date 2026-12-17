@@ -60,7 +60,7 @@ MODEL supplies the captured native request's MIME capabilities."
      (pcase-let ((`(,path ,mime . ,rest) context))
        (unless (and (string-prefix-p "image/" mime)
                     (gptel--model-mime-capable-p mime model))
-         (user-error "Claude ACP input does not support %s; use Read for this resource" mime))
+         (user-error "Claude ACP input does not support %s; use read for this resource" mime))
        `((type . "image") (mimeType . ,mime)
          (data . ,(if (car rest) (base64-encode-string (car rest) t)
                     (gptel--base64-encode path))))))

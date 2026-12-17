@@ -76,11 +76,11 @@ Key features:
   directory listings
 - Python 3 for safely opening and writing file-tool paths
 - Optional: [mcp.el](https://github.com/lizqwerscott/mcp.el) for `@mcp` mentions
-- Optional: Poppler (`pdftoppm`) for rendering selected PDF pages with `Read`
+- Optional: Poppler (`pdftoppm`) for rendering selected PDF pages with `read`
 - Optional: Node 22.4 or newer on the Emacs host for
   [shared whiteboard and document editing](docs/shared-editing.md) in browser rooms
 - Optional: ImageMagick (`magick` or `convert`) for image/PDF resize and
-  compression options in `Read`
+  compression options in `read`
 
 Remote Linux targets require `rg`, `bash`, `setsid`, and `python3`.  Git is
 required only for Git-backed workflows, and media converters remain optional.  Niwa probes these
@@ -209,7 +209,7 @@ switches an existing root conversation between Claude Code and an API provider.
 If Claude's native history is missing or diverged,
 `M-x niwa-claude-code-recover-history` continues from a labelled transcript
 excerpt. In the collaboration browser, owners repair these through **Recovery**.
-Read [session lifecycle and restrictions](docs/sessions.md#external-conversation-references)
+read [session lifecycle and restrictions](docs/sessions.md#external-conversation-references)
 before using Fork, Rewind or Save As with this provider.
 
 ## Usage
@@ -994,8 +994,8 @@ Read `tools://` to see what the current request permits. Follow a returned
 link for arguments and the native or live eval calling route. Discovery does
 not add tools. See [presets and inspection grants](docs/tools.md#discovery-and-stable-native-tools).
 
-**File operations:** `Read`, `ApplyPatch`, `Glob`, `Grep`.
-`Read` also supports PNG/JPG/GIF/WEBP/PDF media when the active backend can
+**File operations:** `read`, `ApplyPatch`, `glob`, `grep`.
+`read` also supports PNG/JPG/GIF/WEBP/PDF media when the active backend can
 accept native media, and can render selected PDF pages through Poppler.
 
 **Code exploration:** `xref-references`, `xref-definitions`, `imenu`, `tree-sitter`

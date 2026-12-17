@@ -544,7 +544,7 @@ hooks:
   (let* ((session (niwa-skills-test--make-session))
          (skill (niwa-skill--create
                  :name "alpha" :body "Body" :source-file "/tmp/alpha/SKILL.md"))
-         (rules '(("Read" :action allow)))
+         (rules '(("read" :action allow)))
          (hooks '((PreToolUse nil)))
          (metadata
           (list :skill skill :arguments "task" :role 'command
@@ -660,7 +660,7 @@ hooks:
 
   :doc "command preparation returns policy context without committing it"
   (let* ((session (niwa-skills-test--make-session))
-         (rules '(("Read" :action allow)))
+         (rules '(("read" :action allow)))
          (hooks '((PreToolUse ((:hooks nil)))))
          (skill (niwa-skill--create
                  :name "alpha" :body "Do $ARGUMENTS"
@@ -969,15 +969,15 @@ hooks:
         (progn
           (niwa-skills-test--write-skill
            dir "child"
-           "name: child\ndescription: Child\nallowed-tools:\n  - Read\n"
+           "name: child\ndescription: Child\nallowed-tools:\n  - read\n"
            "Child($ARGUMENTS)")
           (niwa-skills-test--write-skill
            dir "first"
-           "name: first\ndescription: First\nallowed-tools:\n  - Grep\n"
+           "name: first\ndescription: First\nallowed-tools:\n  - grep\n"
            "First $0\n!$child -- $0")
           (niwa-skills-test--write-skill
            dir "second"
-           "name: second\ndescription: Second\nallowed-tools:\n  - Glob\n"
+           "name: second\ndescription: Second\nallowed-tools:\n  - glob\n"
            "Second\n!$child -- VALUE")
           (setq session (niwa-session-create "graph" workspace root))
           (niwa-session-set-root-buffer session root-buffer)
@@ -1549,7 +1549,7 @@ hooks:
                  :body "unused"))
          (record (niwa-skill-invocation-record--create
                   :name "demo" :args "task" :role 'command :origin 'user))
-         (context (list :permission-rules '(("Read" :action allow))
+         (context (list :permission-rules '(("read" :action allow))
                         :model '(:tier fast)
                         :effort 'high
                         :hook-rules '((PreToolUse nil))
@@ -2142,7 +2142,7 @@ description: Yell
                                             :data data :position (point-marker)))))
       (setq-local niwa--current-request (niwa-request--create :session niwa--session :fsm fsm)
                   gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
-                                      '("Read" "skill")))
+                                      '("read" "skill")))
       (setf (niwa-session-skills niwa--session)
             (cl-loop for (name description) in '(("brief" "Inspect") ("empty" nil)
                                                  ("n" "xxxxxxxxxxxxxxxxxxxxxxxxxxxx"))
@@ -2150,7 +2150,7 @@ description: Yell
                                                  :path-patterns '("*.el") :active-p nil)))
       (niwa-skills-install-activation-hook)
       (run-hook-with-args 'niwa-post-tool-use-functions
-                          '(:tool-name "Read" :tool-category "niwa" :tool-input (:file_path "a.el")))
+                          '(:tool-name "read" :tool-category "niwa" :tool-input (:file_path "a.el")))
       (niwa-reminders--handle-inject fsm)
       (let ((text (json-encode data)))
         (dolist (part '("`brief`" "Inspect" "`empty`" "`n`" "xxxxxxxxxxxx..."))

@@ -105,7 +105,7 @@
 Larger unread ranges use the shared newline-aware head-and-tail preview while
 the complete spool remains at the path in the execution facts.  The 2000
 default is deliberate: it bounds what each observation adds to the model's
-context.  The truncation marker names the artifact to Read for the rest."
+context.  The truncation marker names the artifact to read for the rest."
   :type 'integer
   :group 'niwa)
 

@@ -46,7 +46,7 @@
           (skill (file-name-concat root ".niwa/skills/exec/SKILL.md"))
           prompts answer)
       (niwa-project-trust-test--write (file-name-concat root "AGENTS.md") "Instructions")
-      (niwa-project-trust-test--write plain "---\ndescription: Plain\nbridge-tools: [Read]\n---\nJust text")
+      (niwa-project-trust-test--write plain "---\ndescription: Plain\nbridge-tools: [read]\n---\nJust text")
       (cl-letf (((symbol-function 'niwa-workspace) (lambda (&rest _) workspace))
                 ((symbol-function 'niwa-session-persistence-choose-entry) #'ignore)
                 ((symbol-function 'niwa--start-chat) #'ignore)

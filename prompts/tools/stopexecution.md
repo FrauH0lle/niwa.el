@@ -12,7 +12,7 @@ Stop one yielded bash, eval (batch), or monitor execution owned by this agent.
 
 ### How to use `execution-stop`
 
-- Use the opaque `execution_id` from bash, batch eval, or monitor. Read
+- Use the opaque `execution_id` from bash, batch eval, or monitor. read
   `sessions://current/executions/` to recover your live IDs. Only the caller's
   yielded executions are addressable; monitors belong to root.
 - Returns the execution's final observation. Stopping ends that execution; it

@@ -121,7 +121,7 @@
         (should (equal "Which?" (plist-get blocked :question)))
         (with-current-buffer chat
           (niwa-pipeline-run-tool-outcome
-           (niwa-tool-ensure "Read") (lambda (value) (setq outcome value))
+           (niwa-tool-ensure "read") (lambda (value) (setq outcome value))
            (list :file_path (plist-get blocked :address)))
           (niwa-test--await 5 "Missing private request" outcome)
           (should (eq 'success (plist-get outcome :status)))

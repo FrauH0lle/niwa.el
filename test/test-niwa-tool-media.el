@@ -290,7 +290,7 @@
   (let* ((prepared
           (niwa-tool-media-prepare-tool-result
            'unknown-backend
-           (list :id "toolu_original" :name "Read" :result raw)
+           (list :id "toolu_original" :name "read" :result raw)
            nil)))
     (should (string-search "media omitted" (car prepared)))
     (should-not (string-search "QUJD" (car prepared)))
@@ -315,7 +315,7 @@
          (prepared
           (niwa-tool-media-prepare-tool-result
            'unknown-backend
-           (list :id "toolu_original" :name "Read" :result raw)
+           (list :id "toolu_original" :name "read" :result raw)
            nil)))
     (should-not (string-search "niwa-media-data" (car prepared)))
     (should (string-search "<media no longer available>" (car prepared)))
@@ -327,7 +327,7 @@
          (prepared
           (niwa-tool-media-prepare-tool-result
            'unknown-backend
-           (list :id "toolu_other" :name "Read" :result raw)
+           (list :id "toolu_other" :name "read" :result raw)
            nil)))
     (should (string-search "niwa-media-data" (car prepared)))
     (should-not (cdr prepared))))

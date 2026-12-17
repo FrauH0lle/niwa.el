@@ -177,7 +177,7 @@ Like TRAMP, return cached data unless `remote-file-name-inhibit-cache' is t."
       (should (= #o555 (file-modes directory)))
       (should (equal accesses (niwa-resource-shared-accesses workspace)))
       (should-not (file-exists-p (file-name-concat root ".niwa" "state")))
-      ;; Negative control: direct Read still returns exact authored bytes.
+      ;; Negative control: direct read still returns exact authored bytes.
       (should (equal "# Actual heading\nBody"
                                (niwa-resource-execute
                                 (niwa-resource-prepare 'read "workspace://work/nested/a%20b.MD" (list :session session))

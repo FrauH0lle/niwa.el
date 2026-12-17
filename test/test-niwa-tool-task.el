@@ -249,7 +249,7 @@
                                                     (:subject "B" :description "old")])
     (test-niwa-tool-task--call t "task-write" :tasks [(:id 2 :description "")])
     (dolist (id '(1 2))
-      (let ((text (test-niwa-tool-task--call t "Read" :file_path
+      (let ((text (test-niwa-tool-task--call t "read" :file_path
                                              (format "sessions://current/tasks/%d" id))))
         (should (string-search (format "#%d [pending]" id) text))
         (should-not (string-search "Description:" text)))))
@@ -1653,24 +1653,24 @@
     (:doc "Read and filter written tasks, then inspect one by ID")
   (test-niwa-tool-task--with-session session
     (let ((tasks "sessions://current/tasks/"))
-      (should (string-search "No tasks" (test-niwa-tool-task--call t "Read" :file_path tasks)))
+      (should (string-search "No tasks" (test-niwa-tool-task--call t "read" :file_path tasks)))
       (test-niwa-tool-task--call
        t "task-write" :tasks [(:subject "done1" :status "completed")
                              (:subject "pending1" :owner "agent-x" :description "details here")
                              (:subject "done2" :status "completed")])
-      (let ((all (test-niwa-tool-task--call t "Read" :file_path tasks))
-            (done (test-niwa-tool-task--call t "Grep" :path tasks :output_mode "content"
+      (let ((all (test-niwa-tool-task--call t "read" :file_path tasks))
+            (done (test-niwa-tool-task--call t "grep" :path tasks :output_mode "content"
                                              :pattern "^sessions://[^ ]+  #\\d+ \\[completed\\]")))
         (dolist (subject '("done1" "done2"))
           (should (string-search subject all))
           (should (string-search subject done)))
         (should (string-search "pending1" all))
         (should-not (string-search "pending1" done)))
-      (let ((detail (test-niwa-tool-task--call t "Read" :file_path (concat tasks "2"))))
+      (let ((detail (test-niwa-tool-task--call t "read" :file_path (concat tasks "2"))))
         (dolist (field '("pending1" "details here" "agent-x"))
           (should (string-search field detail))))
       (dolist (bad '("4" "one"))
-        (test-niwa-tool-task--call nil "Read" :file_path (concat tasks bad))))))
+        (test-niwa-tool-task--call nil "read" :file_path (concat tasks bad))))))
 
 (provide 'test-niwa-tool-task)
 ;;; test-niwa-tool-task.el ends here

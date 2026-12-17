@@ -1,7 +1,7 @@
 ;;; test-niwa-claude-code-wait.el --- Native parent waits on a held child tool -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; A real ACP parent waits while its retained child holds a Read callback.
+;; A real ACP parent waits while its retained child holds a read callback.
 
 ;;; Code:
 
@@ -26,7 +26,7 @@
        (setf (niwa-session-agent-turn-capacity session) (if nested 2 1))
        (setq-local gptel-system-prompt "Retained child held-tool fixture"
                    gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
-                                       '("agent-start" "wait-for-mail" "Read")))
+                                       '("agent-start" "wait-for-mail" "read")))
        (unwind-protect
            (cl-letf (((symbol-function 'niwa-tool-fs-read)
                       (lambda (callback args)
@@ -45,7 +45,7 @@
                                                              `[[((name . "agent-start") (id . "spawn")
                                                                  (args . ((task_name . ,(if parent "reader" "helper")) (message . "Read the evidence."))))]
                                                                [((name . "wait-for-mail") (id . "wait") (args . ((timeout_ms . 10000))))]]
-                                                           `[[((name . "Read") (id . "read") (args . ((file_path . ,file))))]])))))))))
+                                                           `[[((name . "read") (id . "read") (args . ((file_path . ,file))))]])))))))))
              (niwa--insert-user-turn "Delegate a read and wait for its result")
              (niwa--send-request "Delegate a read and wait for its result")
              (niwa-test--await 8 "Held child Read and parent wait did not become ready"

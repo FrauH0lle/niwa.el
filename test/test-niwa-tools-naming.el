@@ -88,7 +88,7 @@
                         ("mcp__niwa__proof-check" :token "wrong")
                         ("eval" :expression "(niwa-call-tool \"extra/proof-check\" :token \"wrong\")")
                         ("eval" :expression "(niwa-call-tool \"proof_check\" :token \"wrong\")")
-                        ("Read" :file_path "tools://extra%2Fproof-check")))))
+                        ("read" :file_path "tools://extra%2Fproof-check")))))
           (should (equal events '("proof-check" "proof-check")))
           (should (equal effects '((:token "second") (:token "first"))))
           (should (string-search "accepted:first" direct))
@@ -197,12 +197,12 @@
   (let ((niwa-tool--registry (make-hash-table :test #'equal))
         (niwa-tool--resolve-cache (make-hash-table :test #'equal))
         (gptel--known-tools nil)
-        (builtins '("ApplyPatch" "Delegate" "Glob" "Grep" "Inbox" "Outbox" "Read" "agent-start"
-                    "artifact-create" "artifact-edit" "artifact-save-image" "ask" "bash"
-                    "emacs-describe" "emacs-find" "eval" "execution-io" "execution-stop"
-                    "goal-create" "goal-update" "imenu" "interrupt-turn" "monitor" "note-write"
-                    "notify" "schedule" "send-message" "skill" "task-write" "tree-sitter"
-                    "wait-for-mail" "web-fetch" "web-search" "xref-definitions" "xref-references")))
+        (builtins '("ApplyPatch" "Delegate" "Inbox" "Outbox" "agent-start" "artifact-create"
+                    "artifact-edit" "artifact-save-image" "ask" "bash" "emacs-describe" "emacs-find"
+                    "eval" "execution-io" "execution-stop" "glob" "goal-create" "goal-update" "grep"
+                    "imenu" "interrupt-turn" "monitor" "note-write" "notify" "read" "schedule"
+                    "send-message" "skill" "task-write" "tree-sitter" "wait-for-mail" "web-fetch"
+                    "web-search" "xref-definitions" "xref-references")))
     (dolist (name (remove "Outbox" builtins))
       (niwa-tool-clear-registry)
       (let ((gptel--known-tools nil))
@@ -220,24 +220,25 @@
     (when ,plan (niwa-plan-mode-enter session))
     (should (equal (niwa-roster-test--offer ',call) ',expected)))
   (preset plan call expected)
-  niwa-lean nil Read
-  (("ApplyPatch" "Read" "bash" "eval") ("execution-io" "execution-stop") nil (executions) nil)
+  niwa-lean nil read
+  (("ApplyPatch" "bash" "eval" "read") ("execution-io" "execution-stop") nil (executions) nil)
   niwa-bash nil Eval
-  (("bash" "eval") ("Read" "execution-io" "execution-stop") nil (executions) nil)
-  niwa-lean t Read (("ApplyPatch" "Read" "bash") nil nil nil nil)
+  (("bash" "eval") ("execution-io" "execution-stop" "read") nil (executions) nil)
+  niwa-lean t read (("ApplyPatch" "bash" "read") nil nil nil nil)
   niwa-bash t bash (("bash") nil nil nil nil)
-  niwa-implement nil Read
-  (("ApplyPatch" "Glob" "Grep" "Read" "bash" "eval" "execution-io" "monitor" "notify" "schedule" "skill")
+  niwa-implement nil read
+  (("ApplyPatch" "bash" "eval" "execution-io" "glob" "grep" "monitor" "notify" "read" "schedule"
+    "skill")
    ("agent-start" "artifact-create" "artifact-edit" "artifact-save-image" "ask" "emacs-describe"
     "emacs-find" "execution-stop" "goal-create" "imenu" "interrupt-turn" "note-write" "send-message"
     "task-write" "tree-sitter" "wait-for-mail" "web-fetch" "web-search" "xref-definitions"
     "xref-references")
    (tools) (agents executions goal inbox info quotas skills tasks) nil)
-  niwa-implement t Read
-  (("ApplyPatch" "Glob" "Grep" "Read" "agent-start" "ask" "bash" "emacs-describe" "emacs-find"
-    "execution-io" "execution-stop" "imenu" "interrupt-turn" "monitor" "note-write" "notify" "schedule"
-    "send-message" "skill" "task-write" "tree-sitter" "wait-for-mail" "web-fetch" "web-search"
-    "xref-definitions" "xref-references")
+  niwa-implement t read
+  (("ApplyPatch" "agent-start" "ask" "bash" "emacs-describe" "emacs-find" "execution-io"
+    "execution-stop" "glob" "grep" "imenu" "interrupt-turn" "monitor" "note-write" "notify" "read"
+    "schedule" "send-message" "skill" "task-write" "tree-sitter" "wait-for-mail" "web-fetch"
+    "web-search" "xref-definitions" "xref-references")
    nil (agents executions goal inbox info quotas skills tasks tools) nil
    ("agent-start" "ask" "emacs-describe" "emacs-find" "execution-stop" "imenu" "interrupt-turn"
     "note-write" "send-message" "task-write" "tree-sitter" "wait-for-mail" "web-fetch" "web-search"
@@ -255,6 +256,32 @@
         (should (string-search "send-message: /root (message queued)" (buffer-string))))))
   (route) native eval)
 
+(niwa-deftest niwa-tools-naming-read-selector (:quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply 'niwa-implement)
+    (let ((role (niwa-agent--create :name "auditor" :description "Check offers" :frozen-p t
+                                    :system-prompt "Report the evidence." :tools '(,selector))))
+      (should (equal (car (niwa-roster-test--offer 'read role)) ',expected))))
+  (selector expected)
+  read ("glob" "grep" "read")
+  (:group read) ("glob" "grep" "read")
+  (:tool ("niwa" "read")) ("read"))
+
+(niwa-deftest niwa-tools-naming-file-routes (:quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply 'niwa-lean)
+    (with-temp-file (file-name-concat root "sample.txt") (insert "needle\n"))
+    (unless (equal ,name "read")
+      (let ((spec (list :tool (list "niwa" ,name))))
+        (niwa-preset-add-session-tool (if (eq ',route 'native) spec (list :discoverable spec)))))
+    (should (string-search ,result (cadr (niwa-roster-test--probe ,name ',args ',route)))))
+  (name args route result)
+  "read" (:file_path "sample.txt") native "needle"
+  "glob" (:pattern "*.txt") native "sample.txt"
+  "glob" (:pattern "*.txt") eval "sample.txt"
+  "grep" (:pattern "needle") native "sample.txt"
+  "grep" (:pattern "needle") eval "sample.txt")
+
 (niwa-deftest niwa-tools-naming-retained (:quiet t)
   (niwa-roster-test--with-engines
     (niwa-define-tool :name "code" :description "Check a token." :read-only-p t
@@ -266,16 +293,16 @@
                                    :tools '((:inspect tools) (:discoverable (:inspect tasks))
                                             (:discoverable (:tool ("niwa" "code")))))))
       (dolist (origin (list role "/root/auditor"))
-        (should (equal (niwa-roster-test--offer 'Read origin)
-                       '(("Read" "code") nil (tasks tools) nil ("code"))))))))
+        (should (equal (niwa-roster-test--offer 'read origin)
+                       '(("code" "read") nil (tasks tools) nil ("code"))))))))
 
 (niwa-deftest niwa-tools-naming-session-extras (:quiet t)
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-lean)
     (niwa-preset-add-session-tool 'code)
     (niwa-preset-add-session-tool '(:tool ("niwa" "Outbox")))
-    (should (equal (niwa-roster-test--offer 'Read)
-                   '(("ApplyPatch" "Outbox" "Read" "bash" "eval" "imenu" "tree-sitter"
+    (should (equal (niwa-roster-test--offer 'read)
+                   '(("ApplyPatch" "Outbox" "bash" "eval" "imenu" "read" "tree-sitter"
                       "xref-definitions" "xref-references") ("execution-io" "execution-stop") nil (executions) nil)))))
 
 (provide 'test-niwa-tools-naming)

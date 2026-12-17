@@ -316,7 +316,7 @@ end stays visible after the turn starts and after each part."
                          (number-sequence 1 180) "\n")
      'response)
     (niwa-view-test--insert-data
-     data-buf "\n(:name \"Read\" :args (:file_path \"old.el\"))\n\nOld detail\n"
+     data-buf "\n(:name \"read\" :args (:file_path \"old.el\"))\n\nOld detail\n"
      '(tool . "b2b-old"))
     (niwa-view-test--insert-data data-buf "Last old line.\n" 'response)
     (with-current-buffer view-buf (niwa-view--full-rerender))
@@ -326,7 +326,7 @@ end stays visible after the turn starts and after each part."
     (set-window-point transcript (with-current-buffer view-buf
                                    (save-excursion
                                      (goto-char (point-max))
-                                     (search-backward "Read: old.el")
+                                     (search-backward "read: old.el")
                                      (line-beginning-position))))
     (niwa-view-composer-graphical--keys scroll 'scroll-other-window-down)
     (should-not (niwa-view-transcript-end-visible-p transcript))
@@ -355,10 +355,10 @@ end stays visible after the turn starts and after each part."
 
 (defconst niwa-view-composer-graphical--new-turn
   `(("Streaming response begins.\n" response)
-    ("(:name \"Grep\" :args (:pattern \"x\"))\n\nGrep detail\n" (tool . "b2b-1"))
+    ("(:name \"grep\" :args (:pattern \"x\"))\n\nGrep detail\n" (tool . "b2b-1"))
     (,(mapconcat (lambda (n) (format "New line %d." n)) (number-sequence 1 30) "\n")
      response)
-    ("\n(:name \"Read\" :args (:file_path \"new.el\"))\n\nRead detail\n" (tool . "b2b-2"))
+    ("\n(:name \"read\" :args (:file_path \"new.el\"))\n\nRead detail\n" (tool . "b2b-2"))
     ("Final words.\n" response))
   "A streamed assistant turn mixing text and tool rows.")
 
@@ -409,7 +409,7 @@ end stays visible after the turn starts and after each part."
     (niwa-view-composer-graphical--back-to-bottom-then-stream
      data-buf view-buf "C-M-S-v"
      `(("Streaming response begins.\n" response)
-       ("(:name \"Read\" :args (:file_path \"grow.el\"))\n\nShort\n" (tool . "b2b-grow"))
+       ("(:name \"read\" :args (:file_path \"grow.el\"))\n\nShort\n" (tool . "b2b-grow"))
        ,(lambda (data)
           (niwa-view-test--insert-data
            data (mapconcat (lambda (n) (format "Result %d" n)) (number-sequence 1 30) "\n")

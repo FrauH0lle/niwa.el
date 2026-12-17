@@ -301,8 +301,8 @@
         (insert "Unknown kind payload must stay hidden\n")
         (put-text-property unknown-start (point) 'gptel 'ignore))
       (let ((tool-start (point)))
-        (insert "#+begin_tool (Read :file_path \"/tmp/visible\")\n"
-                "(:name \"Read\" :args (:file_path \"/tmp/visible\"))\n\n"
+        (insert "#+begin_tool (read :file_path \"/tmp/visible\")\n"
+                "(:name \"read\" :args (:file_path \"/tmp/visible\"))\n\n"
                 "Visible tool result\n"
                 "#+end_tool\n")
         (put-text-property tool-start (point) 'gptel '(tool . "visible-tool")))
@@ -358,9 +358,9 @@
       (should (equal "completed" (plist-get record :status)))
       (should (equal "" (plist-get record :result))))
     ;; Leading spaces on the first result line are significant alignment
-    ;; (Read's right-aligned line numbers); only newlines are trimmed.
+    ;; (read's right-aligned line numbers); only newlines are trimmed.
     (let ((record (niwa-collaboration--tool-record
-                   '(:name "Read" :args (:file_path "/tmp/a.el")
+                   '(:name "read" :args (:file_path "/tmp/a.el")
                      :result "\n  1\t;;; header\n  2\tbody\n")
                    "tool")))
       (should (string-prefix-p "  1\t" (plist-get record :result)))

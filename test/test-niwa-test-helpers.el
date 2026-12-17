@@ -604,7 +604,7 @@
                                        (cons 'response
                                              (format "Answer %d\n" i)))))
           (tool '((tool . "call-1")
-                  . "#+begin_tool (Read :file_path \"a\")\n(:name \"Read\" :args (:file_path \"a\"))\n\nresult\n#+end_tool")))
+                  . "#+begin_tool (read :file_path \"a\")\n(:name \"read\" :args (:file_path \"a\"))\n\nresult\n#+end_tool")))
       (niwa-test--insert-transcript (append parts (list tool '(nil . "\n"))))
       (should (derived-mode-p 'org-mode))
       (let ((bounds (read (org-entry-get (point-min) "GPTEL_BOUNDS"))))

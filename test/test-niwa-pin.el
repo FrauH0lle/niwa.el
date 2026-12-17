@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Tests `niwa-pin' and the Read, ApplyPatch, Grep and resource opens that
+;; Tests `niwa-pin' and the read, ApplyPatch, grep and resource opens that
 ;; rely on it.  A component swapped for a symlink after authorization, or a
 ;; dangling link resolved after it, is refused instead of followed into a
 ;; protected tree; a workspace link is authorized on the file it reaches.
@@ -133,10 +133,10 @@ holds DECOY-KEY and is inaccessible; WS/a/key holds PLAIN."
             (path (file-name-concat ws "a/key")))
        ;; Negative control: the same read without the swap.
        (should (string-match-p "PLAIN" (plist-get (test-niwa-pin--run
-                                                   session "Read" (list :file_path path))
+                                                   session "read" (list :file_path path))
                                                   :result)))
        (let ((run (test-niwa-pin--run
-                   session "Read" (list :file_path path)
+                   session "read" (list :file_path path)
                    (test-niwa-pin--swap (file-name-concat ws "a") (plist-get trees :ssh)))))
          (should-not (string-match-p "DECOY" (plist-get run :result)))
          (should (string-match-p "symlink in authorized path" (plist-get run :result)))))))
@@ -148,13 +148,13 @@ holds DECOY-KEY and is inaccessible; WS/a/key holds PLAIN."
             (later (file-name-concat ws "later")))
        (make-symbolic-link later (file-name-concat ws "d"))
        (let ((run (test-niwa-pin--run
-                   session "Read" (list :file_path (file-name-concat ws "d/key"))
+                   session "read" (list :file_path (file-name-concat ws "d/key"))
                    (lambda () (make-symbolic-link (plist-get trees :ssh) later)))))
          (should-not (string-match-p "DECOY" (plist-get run :result))))
        ;; Negative control: the target appears as a real directory.
        (delete-file later)
        (let ((run (test-niwa-pin--run
-                   session "Read" (list :file_path (file-name-concat ws "d/key"))
+                   session "read" (list :file_path (file-name-concat ws "d/key"))
                    (lambda ()
                      (make-directory later)
                      (write-region "LATER\n" nil (file-name-concat later "key") nil 'silent)))))
@@ -578,12 +578,12 @@ for line in sys.stdin:
        (should (string-match-p
                 "SHARED-PLAIN"
                 (plist-get (test-niwa-pin--run
-                            session "Read" (list :file_path "workspace://work/notes/key"))
+                            session "read" (list :file_path "workspace://work/notes/key"))
                            :result)))
        (should-not (string-match-p
                     "DECOY"
                     (plist-get (test-niwa-pin--run
-                                session "Read" (list :file_path "workspace://work/notes/key")
+                                session "read" (list :file_path "workspace://work/notes/key")
                                 (test-niwa-pin--swap shared ssh))
                                :result)))))))
 

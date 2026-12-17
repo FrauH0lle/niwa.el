@@ -277,7 +277,7 @@ before returning."
 
 (defun test-niwa-execution-remote--exercise-tools-and-resources
     (session root buffer)
-  "Exercise bash, live eval, Read, and a target skill."
+  "Exercise bash, live eval, read, and a target skill."
   (let* ((resource (file-name-concat root "explicit-resource.txt"))
          (skill-dir (file-name-concat root ".niwa" "skills"
                                       "remote-acceptance"))
@@ -298,7 +298,7 @@ before returning."
      (string-match-p
       "resource needle"
       (test-niwa-execution-remote--run-tool
-       session "Read" (list :file_path resource))))
+       session "read" (list :file_path resource))))
     ;; A target shell reads target-native paths; a client TRAMP spelling is
     ;; not a path there.  The echoed command also contains the marker text,
     ;; so the file itself is the evidence that the command ran.
@@ -403,13 +403,13 @@ target filesystem, bash and Eval use their production paths in BUFFER."
               (with-current-buffer agent-buffer
                 (should (equal child (niwa-conversation-working-directory)))
                 (should (equal roots (niwa--all-allowed-roots agent-buffer))))
-              (dolist (spec '(("Read" (:file_path "cwd-marker.txt"))
-                              ("Glob" (:pattern "cwd-marker.txt"))
-                              ("Grep" (:pattern "child-marker" :path "."
+              (dolist (spec '(("read" (:file_path "cwd-marker.txt"))
+                              ("glob" (:pattern "cwd-marker.txt"))
+                              ("grep" (:pattern "child-marker" :path "."
                                        :output_mode "content"))))
                 (let ((result (test-niwa-execution-remote--run-tool
                                session (car spec) (cadr spec) agent-buffer)))
-                  (should (string-search (if (equal (car spec) "Glob")
+                  (should (string-search (if (equal (car spec) "glob")
                                             "cwd-marker.txt" "child-marker")
                                          result))
                   (should-not (string-search "root-marker" result))))
@@ -442,7 +442,7 @@ target filesystem, bash and Eval use their production paths in BUFFER."
               (should (string-search
                        "root-marker"
                        (test-niwa-execution-remote--run-tool
-                        session "Read" '(:file_path "cwd-marker.txt") buffer))))))
+                        session "read" '(:file_path "cwd-marker.txt") buffer))))))
       (when invocation
         (niwa-agent-control-interrupt
          session (niwa-agent-invocation-path invocation))
@@ -1410,15 +1410,15 @@ connection charges for, so the program path is proved here too."
      (string-match-p
       "acceptance needle"
       (test-niwa-execution-remote--run-tool
-       session "Read" '(:file_path "acceptance.el"))))
+       session "read" '(:file_path "acceptance.el"))))
     (should
      (string-match-p
       (regexp-quote native-file)
       (test-niwa-execution-remote--run-tool
-       session "Glob" '(:pattern "*.el" :path "."))))
+       session "glob" '(:pattern "*.el" :path "."))))
     (let ((grep
            (test-niwa-execution-remote--run-tool
-            session "Grep"
+            session "grep"
             '(:pattern "acceptance needle" :path "."
                        :output_mode "content"))))
       (should (string-match-p "acceptance needle" grep))
@@ -1441,13 +1441,13 @@ connection charges for, so the program path is proved here too."
      (string-match-p
       "patched"
       (test-niwa-execution-remote--run-tool
-       session "Read" '(:file_path "acceptance.el"))))
+       session "read" '(:file_path "acceptance.el"))))
     (test-niwa-execution-remote--apply-diff session root)
     (should
      (string-match-p
       "diff-applied"
       (test-niwa-execution-remote--run-tool
-       session "Read" '(:file_path "acceptance.el"))))
+       session "read" '(:file_path "acceptance.el"))))
     (should
      (string-match-p
       identifier
@@ -1499,7 +1499,7 @@ connection charges for, so the program path is proved here too."
     (set-file-modes script #o755)
     (write-region
      (concat
-      "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Read\","
+      "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"read\","
       "\"hooks\":[{\"type\":\"command\","
       "\"command\":\".niwa/hooks/accept-read.sh\","
       "\"timeout\":10,\"failClosed\":true}]}]}}")
@@ -1510,7 +1510,7 @@ connection charges for, so the program path is proved here too."
      (string-match-p
       "acceptance needle"
       (test-niwa-execution-remote--run-tool
-       session "Read" '(:file_path "acceptance.el"))))
+       session "read" '(:file_path "acceptance.el"))))
     (should
      (equal (directory-file-name native-root)
             (with-temp-buffer
@@ -2554,7 +2554,7 @@ work in flight genuinely unprovable rather than merely finished."
              (string-match-p
               "acceptance needle"
               (test-niwa-execution-remote--run-tool
-               session "Read" (list :file_path readable-file))))
+               session "read" (list :file_path readable-file))))
             (should intercepted))
         (when flush-timer (cancel-timer flush-timer))))
     (should (= 2 (niwa-execution-count-user session)))))

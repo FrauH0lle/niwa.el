@@ -202,7 +202,7 @@ fire-count and payload."
 								 (let ((info (list :stream t
 										   :niwa-agent-invocation inv)))
 								   (funcall cb "Explore result for task\n\n" info)
-								   (funcall cb "(:name \"Read\" ...)\nlarge tool output\n" info)
+								   (funcall cb "(:name \"read\" ...)\nlarge tool output\n" info)
 								   (funcall cb "*Summary:* final answer only\n" info)
 								   (funcall cb t info)
 								   (should (= 1 (length fired)))
@@ -231,7 +231,7 @@ fire-count and payload."
 		 ;; In non-streaming, intermediate tool-use turns also arrive as
 		 ;; strings; we must only finalize on the final text-only turn.
 		 (niwa-agent-exec-test--with-callback cb
-							 (funcall cb "reasoning about tool call" (list :tool-use '((:name "Read"))))
+							 (funcall cb "reasoning about tool call" (list :tool-use '((:name "read"))))
 							 (should (null fired))
 							 (funcall cb " continuation after tools" nil)
 							 (should (= 1 (length fired)))
@@ -261,7 +261,7 @@ fire-count and payload."
 		 ;; must not fire either.
 		 (niwa-agent-exec-test--with-callback cb
 							 (funcall cb "intermediate chunk" (list :stream t))
-							 (funcall cb t (list :stream t :tool-use '((:name "Read"))))
+							 (funcall cb t (list :stream t :tool-use '((:name "read"))))
 							 (should (null fired))
 							 ;; Completion after tool-use clears fires exactly once.
 							 (funcall cb " continuation" (list :stream t))
@@ -456,8 +456,8 @@ fire-count and payload."
   :doc "keeps Eval in the retained-agent request snapshot"
   (let* ((ptc (gptel-make-tool :name "eval" :function #'ignore
                                 :description "eval" :args nil))
-         (read (gptel-make-tool :name "Read" :function #'ignore
-                                 :description "Read" :args nil))
+         (read (gptel-make-tool :name "read" :function #'ignore
+                                 :description "read" :args nil))
          (gptel-tools (list ptc read))
          (snapshot (niwa-agent-exec-request-snapshot nil)))
     (should (equal (list ptc read) (alist-get 'gptel-tools snapshot))))
@@ -518,7 +518,7 @@ fire-count and payload."
           (niwa-agent--create
            :name "freeze_test"
            :description "Freeze request config"
-           :tools '((:tool "Read"))
+           :tools '((:tool "read"))
            :system-prompt "Frozen system."))
          (invocation (niwa-agent-invocation-create agent))
          (gptel--num-messages-to-send 7)
@@ -559,7 +559,7 @@ fire-count and payload."
       (should (equal '(:custom "parent")
                      (alist-get 'gptel--request-params snapshot)))
       (should (cl-some
-               (lambda (tool) (equal "Read" (gptel-tool-name tool)))
+               (lambda (tool) (equal "read" (gptel-tool-name tool)))
                (alist-get 'gptel-tools snapshot)))))
 
   :doc "materializes dynamic instructions under the agent request context"
@@ -577,7 +577,7 @@ fire-count and payload."
                      (mapconcat #'gptel-tool-name gptel-tools ",")))))
          (invocation (niwa-agent-invocation-create agent))
          (gptel-tools
-          (list (gptel-make-tool :name "Read" :function #'ignore
+          (list (gptel-make-tool :name "read" :function #'ignore
                                  :description "parent")))
          (configuration
           (niwa-agent-exec-freeze-configuration
@@ -592,7 +592,7 @@ fire-count and payload."
       (should (= 1 prompt-calls))
       (should (string-prefix-p "1/frozen-backend/frozen-model/" prompt))
       (should (string-match-p "eval" prompt))
-      (should-not (string-match-p "Read" prompt))
+      (should-not (string-match-p "read" prompt))
       (should (equal prompt (niwa-agent-system-prompt frozen-agent)))))
 
   :doc "materializes the default role's inherited dynamic prompt once"
@@ -622,7 +622,7 @@ fire-count and payload."
     (should (equal prompt (niwa-agent-system-prompt frozen-agent))))
 
   :doc "the default role inherits native tools and adds native send-message"
-  (let* ((read (niwa-tool-gptel-tool (niwa-tool-get "Read" "niwa")))
+  (let* ((read (niwa-tool-gptel-tool (niwa-tool-get "read" "niwa")))
          (gptel-tools (list read))
          (invocation (niwa-agent-invocation-create (niwa-agent-default)))
          (configuration
@@ -635,7 +635,7 @@ fire-count and payload."
          (tools (alist-get 'gptel-tools
                            (niwa-agent-configuration-request-locals
                             configuration))))
-    (should (equal '("Read" "send-message") (mapcar #'gptel-tool-name tools)))))
+    (should (equal '("read" "send-message") (mapcar #'gptel-tool-name tools)))))
 
 
 (niwa-deftest niwa-agent-exec-acknowledge-provider ()
@@ -1000,7 +1000,7 @@ fire-count and payload."
   (test)
   :doc "delivers the terminal event only for a turn ended at its tool results"
   (let* (delivered
-         (info (list :tool-use '((:name "Read"))
+         (info (list :tool-use '((:name "read"))
                      :niwa-agent-terminal-callback
                      (lambda (event callback-info)
                        (push (cons event (plist-get callback-info :tool-use))

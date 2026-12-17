@@ -44,8 +44,8 @@
       (should (string-search "Check revision β#42" (car payloads)))
       (should (equal link (plist-get request :address)))
       (dolist (actor (list chat task))
-        (let ((listing (niwa-requests-test--call actor "Read" :file_path "workspace://requests/"))
-              (text (niwa-requests-test--call actor "Read" :file_path link)))
+        (let ((listing (niwa-requests-test--call actor "read" :file_path "workspace://requests/"))
+              (text (niwa-requests-test--call actor "read" :file_path link)))
           (should (string-search link listing))
           (should (string-search "awaiting" listing))
           (should (string-search (format "%s  awaiting  %s -> %s  provider: co-test:co-main" link
@@ -73,23 +73,23 @@
                   (inspect (status evidence)
                     (should-not (mail chat "request"))
                     (should-not (mail chat "report"))
-                    (should-not (string-search id (niwa-requests-test--call chat "Read" :file_path directory)))
-                    (dolist (tool '("Glob" "Grep"))
-                      (let ((pattern (if (equal tool "Glob") id evidence)))
+                    (should-not (string-search id (niwa-requests-test--call chat "read" :file_path directory)))
+                    (dolist (tool '("glob" "grep"))
+                      (let ((pattern (if (equal tool "glob") id evidence)))
                         (should-not (string-search id (niwa-requests-test--call chat tool :path directory
                                                                                :pattern pattern)))
                         (should (string-search "unavailable" (niwa-requests-test--call
                                                               chat (list tool) :path link :pattern pattern)))))
-                    (let ((denied (niwa-requests-test--call chat '("Read") :file_path link)))
+                    (let ((denied (niwa-requests-test--call chat '("read") :file_path link)))
                       (should (string-search "unavailable" denied))
                       (should-not (string-search evidence denied)))
                     (dolist (actor (list sender task))
-                      (let ((text (niwa-requests-test--call actor "Read" :file_path link)))
+                      (let ((text (niwa-requests-test--call actor "read" :file_path link)))
                         (should (equal link (string-trim (niwa-requests-test--call
-                                                         actor "Glob" :pattern (concat "*" (substring id 2))
+                                                         actor "glob" :pattern (concat "*" (substring id 2))
                                                          :path directory))))
                         (should (equal link (string-trim (niwa-requests-test--call
-                                                         actor "Grep" :pattern evidence :path directory))))
+                                                         actor "grep" :pattern evidence :path directory))))
                         (should (string-search (concat link "  " status "  ") text))
                         (should (string-search evidence text))
                         (should (eq (equal status "awaiting (blocked)") (and (string-search "Which build?" text) t)))))
@@ -108,23 +108,23 @@
         (should (equal "Final evidence" (plist-get (mail sender "report") :payload)))))))
 
 (niwa-deftest niwa-workspace-resource-request-search
-  (:doc "Grep cites exact Read lines; IDs, not body text, are names; patching is unsupported" :quiet t)
+  (:doc "grep cites exact read lines; IDs, not body text, are names; patching is unsupported" :quiet t)
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
            (request (niwa-coordination-test--delegate (buffer-local-value 'niwa--session chat)
                                                       "First β\nBranch #2\nBranch #3"))
            (link (concat "workspace://requests/" (plist-get request :id))))
       (dolist (path (list "workspace://requests/" link))
-        (let ((hit (niwa-requests-test--call chat "Grep" :path path :pattern "Branch"
+        (let ((hit (niwa-requests-test--call chat "grep" :path path :pattern "Branch"
                                              :output_mode "content" :offset 1 :head_limit 1)))
           (should (string-search (concat link ":4:Branch #3") hit))
           (should-not (string-search "Branch #2" hit)))
-        (should-not (string-search link (niwa-requests-test--call chat "Glob" :path path :pattern "*Branch*")))
+        (should-not (string-search link (niwa-requests-test--call chat "glob" :path path :pattern "*Branch*")))
         (niwa-requests-test--call chat '("ApplyPatch") :patch
                                   (concat "*** Begin Patch\n*** Delete File: " path "\n*** End Patch")))
       (dolist (tail '("/" "?id=1" "#summary" "/.." "/foo" "%2F" "*" "%FF"))
-        (niwa-requests-test--call chat '("Read") :file_path (concat link tail)))
-      (let ((page (niwa-requests-test--call chat "Read" :file_path link :offset 4 :limit 1 :char_offset 7)))
+        (niwa-requests-test--call chat '("read") :file_path (concat link tail)))
+      (let ((page (niwa-requests-test--call chat "read" :file_path link :offset 4 :limit 1 :char_offset 7)))
         (should (string-search "#3" page))
         (should-not (string-match-p "Branch\\|First β" page))))))
 
@@ -135,8 +135,8 @@
            (request (niwa-coordination-test--delegate (buffer-local-value 'niwa--session chat) "Root-only"))
            (link (concat "workspace://requests/" (plist-get request :id))))
       (with-current-buffer chat
-        (dolist (call `(("Read" :file_path ,link) ("Glob" :pattern "*" :path "workspace://requests/")
-                        ("Grep" :pattern "Root-only" :path ,link)))
+        (dolist (call `(("read" :file_path ,link) ("glob" :pattern "*" :path "workspace://requests/")
+                        ("grep" :pattern "Root-only" :path ,link)))
           (let (outcome)
             (niwa-pipeline-run-tool-outcome
              (niwa-tool-ensure (car call)) (lambda (value) (setq outcome value)) (cdr call)
@@ -146,14 +146,14 @@
             (should-not (string-search "Root-only" (plist-get outcome :result)))))))))
 
 (niwa-deftest niwa-workspace-resource-request-links
-  (:doc "Discovery, local completion and rendered Grep hits respect the participant" :quiet t)
+  (:doc "Discovery, local completion and rendered grep hits respect the participant" :quiet t)
   (niwa-coordination-test--with-workspace
     (let* ((chat (niwa-coordination-chat workspace))
            (third (niwa--chat-buffer "Bystander" t workspace))
            (request (niwa-coordination-test--delegate (buffer-local-value 'niwa--session chat) "Link evidence"))
            (directory "workspace://requests/")
            (link (concat directory (plist-get request :id))))
-      (should (string-search directory (niwa-requests-test--call chat "Read" :file_path "workspace://")))
+      (should (string-search directory (niwa-requests-test--call chat "read" :file_path "workspace://")))
       (cl-labels ((complete (actor token)
                     (with-temp-buffer
                       (setq-local niwa--session (buffer-local-value 'niwa--session actor))
@@ -169,7 +169,7 @@
         (with-temp-buffer
           (switch-to-buffer (current-buffer))
           (setq-local niwa--session (buffer-local-value 'niwa--session chat))
-          (insert (niwa-requests-test--call chat "Grep" :path directory :pattern "Link evidence"
+          (insert (niwa-requests-test--call chat "grep" :path directory :pattern "Link evidence"
                                             :output_mode "content"))
           (niwa-view--decorate-markdown-in-range (point-min) (point-max))
           (goto-char (point-min))
@@ -209,11 +209,11 @@
           (should (equal task-id (plist-get next :task_session)))
           (niwa-test--await 5 "Missing pending assignment"
             (niwa-agent-control-session-mail-record recipient mail-id))
-          (should (string-search "Pending second brief" (niwa-requests-test--call chat "Read" :file_path second)))
-          (should-not (string-search "Pending second brief" (niwa-requests-test--call task "Read" :file_path second)))
+          (should (string-search "Pending second brief" (niwa-requests-test--call chat "read" :file_path second)))
+          (should-not (string-search "Pending second brief" (niwa-requests-test--call task "read" :file_path second)))
           (should (niwa-agent-control-session-mail-record recipient mail-id))
           (dolist (actor (list chat task))
-            (let ((text (niwa-requests-test--call actor "Read" :file_path link)))
+            (let ((text (niwa-requests-test--call actor "read" :file_path link)))
               (should (string-search "First brief" text))
               (should (string-search "Failed: Test failure" text))
               (should-not (string-search "second brief" text))))
@@ -225,7 +225,7 @@
     (let* ((chat (niwa-coordination-chat workspace))
            (third (niwa--chat-buffer "Bystander" t workspace))
            (request (niwa-requests-test--call chat "Delegate" :action "start" :assignment "Review 739"))
-           (expr (format "(niwa-call-tool \"Read\" :file_path %S)" (plist-get request :address)))
+           (expr (format "(niwa-call-tool \"read\" :file_path %S)" (plist-get request :address)))
            (task (niwa-coordination--live-buffer (plist-get request :task_session))))
       (niwa-test--await 5 "Missing task turn" (= 1 (length payloads)))
       (niwa-requests-test--call task "Delegate" :action "report" :state "dropped" :summary "Already reviewed")
@@ -234,12 +234,12 @@
       (let ((sid (plist-get request :requester_session))
             (link (plist-get request :address)))
         (should-not (niwa-coordination--live-buffer sid))
-        (should (string-search "Dropped: Already reviewed" (niwa-requests-test--call task "Read" :file_path link)))
+        (should (string-search "Dropped: Already reviewed" (niwa-requests-test--call task "read" :file_path link)))
         (should-not (niwa-coordination--live-buffer sid)))
       (let ((reopened (niwa-coordination-chat workspace)))
         (with-current-buffer third
           (setq-local gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
-                                          '("Read" "eval"))))
+                                          '("read" "eval"))))
         (save-window-excursion
           (switch-to-buffer third)
           (let ((result (niwa-requests-test--call reopened "eval" :mode "live" :expression expr)))
@@ -259,14 +259,14 @@
            (link (plist-get request :address))
            (task (niwa-coordination--live-buffer (plist-get request :task_session))))
       (niwa-test--await 5 "Missing task turn" (= 1 (length payloads)))
-      (should (string-search "Review 739" (niwa-requests-test--call chat "Read" :file_path link)))
+      (should (string-search "Review 739" (niwa-requests-test--call chat "read" :file_path link)))
       (niwa-coordination-set-external-origin (buffer-local-value 'niwa--session chat) t)
-      (should (string-search "Assignment: unavailable" (niwa-requests-test--call chat "Read" :file_path link)))
-      (should-not (string-search link (niwa-requests-test--call chat "Grep" :pattern "739" :path link)))
-      (should (string-search "Review 739" (niwa-requests-test--call task "Read" :file_path link))))))
+      (should (string-search "Assignment: unavailable" (niwa-requests-test--call chat "read" :file_path link)))
+      (should-not (string-search link (niwa-requests-test--call chat "grep" :pattern "739" :path link)))
+      (should (string-search "Review 739" (niwa-requests-test--call task "read" :file_path link))))))
 
 (niwa-deftest niwa-workspace-resource-request-delivery
-  (:doc "Pending Grep hits require the original participants and evidence authority at delivery" :quiet t)
+  (:doc "Pending grep hits require the original participants and evidence authority at delivery" :quiet t)
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa-coordination-chat workspace)
       (let* ((request (niwa-requests-test--call (current-buffer) "Delegate" :action "start"
@@ -281,7 +281,7 @@
                        (lambda (deliver &rest args)
                          (apply start (lambda (value) (setq pending (lambda () (funcall deliver value)))) args))))
               (niwa-pipeline-run-tool-outcome
-               (niwa-tool-ensure "Grep") (lambda (value) (setq outcome value))
+               (niwa-tool-ensure "grep") (lambda (value) (setq outcome value))
                (list :path (if (eq change 'replace) "workspace://requests/" link)
                      :pattern "ORIGINAL-742" :output_mode "content"))
               (niwa-test--await 10 "Missing pending match" pending))
@@ -317,21 +317,21 @@
                  (lambda (&rest args)
                    (when (eq (current-buffer) task) (setq scanned t))
                    (apply scan args))))
-        (should (string-search link (niwa-requests-test--call chat "Read" :file_path directory)))
-        (should (string-search link (niwa-requests-test--call chat "Glob" :pattern "*" :path directory)))
+        (should (string-search link (niwa-requests-test--call chat "read" :file_path directory)))
+        (should (string-search link (niwa-requests-test--call chat "glob" :pattern "*" :path directory)))
         (with-temp-buffer
           (setq-local niwa--session (buffer-local-value 'niwa--session chat))
           (insert directory)
           (should (member link (all-completions "" (nth 2 (niwa-resource-capf))))))
         (should-not scanned)
-        (should (string-search "Review 739" (niwa-requests-test--call chat "Read" :file_path link)))
+        (should (string-search "Review 739" (niwa-requests-test--call chat "read" :file_path link)))
         (should scanned)
         (with-current-buffer task
           (let ((inhibit-read-only t)) (goto-char (point-max)) (insert-char ?a (* 2 1024 1024))))
         (setq scanned nil)
-        (should (string-search "Assignment: unavailable" (niwa-requests-test--call chat "Read" :file_path link)))
+        (should (string-search "Assignment: unavailable" (niwa-requests-test--call chat "read" :file_path link)))
         (dolist (path (list link directory))
-          (let ((result (niwa-requests-test--call chat "Grep" :pattern "Review 739" :path path :output_mode "content")))
+          (let ((result (niwa-requests-test--call chat "grep" :pattern "Review 739" :path path :output_mode "content")))
             (should (string-search "Partial search" result))
             (should-not (string-search "Review 739" result))))
         (should-not scanned)))))
@@ -353,7 +353,7 @@
           (dolist (records (list (list record) (list record record)))
             (setf (niwa-session-messages niwa--session) records)
             (should (string-search "Assignment: unavailable"
-                                   (niwa-requests-test--call chat "Read" :file_path link)))))))))
+                                   (niwa-requests-test--call chat "read" :file_path link)))))))))
 
 (niwa-deftest niwa-workspace-resource-request-proof
   (:doc "Missing, ambiguous and mismatched receipts cannot authorize other transcript text" :quiet t)
@@ -370,7 +370,7 @@
                               (replace-regexp-in-string "request_id=\"" "request_id=\"other" original t t)))
             (erase-buffer)
             (insert text)
-            (let ((result (niwa-requests-test--call chat "Read" :file_path link)))
+            (let ((result (niwa-requests-test--call chat "read" :file_path link)))
               (should-not (string-search "Review 739" result))
               (should (string-search "Assignment: unavailable" result)))))))))
 
@@ -390,17 +390,17 @@
             (erase-buffer)
             (insert (replace-regexp-in-string "\n-42 points\n" body original t t))
             (let* ((valid (equal body "\n-42 points\n"))
-                   (read (niwa-requests-test--call task "Read" :file_path link)))
+                   (read (niwa-requests-test--call task "read" :file_path link)))
               (should (string-search (if valid "Report: -42 points" "Report: unavailable") read))
               (dolist (path (list link "workspace://requests/"))
-                (let ((hit (niwa-requests-test--call task "Grep" :pattern "42 points" :path path
+                (let ((hit (niwa-requests-test--call task "grep" :pattern "42 points" :path path
                                                     :output_mode "content")))
                   (if valid (should (string-search "Report: -42 points" hit))
                     (should (string-search "Partial search" hit))
                     (should-not (string-search "42 points" hit))))))))))))
 
 (niwa-deftest niwa-workspace-resource-request-cancel
-  (:doc "Cancelling Grep discards the private snapshot and suppresses late results" :quiet t)
+  (:doc "Cancelling grep discards the private snapshot and suppresses late results" :quiet t)
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa-coordination-chat workspace)
       (niwa-coordination-test--delegate niwa--session "Check cancellation")
@@ -410,7 +410,7 @@
                      (setq deliver callback directory default-directory)
                      (plist-get options :teardown-callback))))
           (setq cancel (niwa-pipeline-run-tool-outcome
-                        (niwa-tool-ensure "Grep") (lambda (value) (push value outcomes))
+                        (niwa-tool-ensure "grep") (lambda (value) (push value outcomes))
                         '(:path "workspace://requests/" :pattern "cancellation"))))
         (should (functionp deliver))
         (should (directory-files-recursively directory "."))
@@ -431,14 +431,14 @@
       (niwa-test--await 5 "Missing task turn" (= 1 (length payloads)))
       (niwa-requests-test--call task "Delegate" :action "report" :state "progress" :summary "Working739")
       ;; The raw route already exposes current progress, but never a consumed assignment.
-      (should-not (string-search "Brief739" (niwa-requests-test--call third "Read" :file_path file)))
+      (should-not (string-search "Brief739" (niwa-requests-test--call third "read" :file_path file)))
       (niwa-requests-test--call task "Delegate" :action "report" :summary "Report739")
       (niwa-test--await 5 "Missing requester turn" (= 2 (length payloads)))
-      (should (string-search "delivered (ready)" (niwa-requests-test--call chat "Read" :file_path
+      (should (string-search "delivered (ready)" (niwa-requests-test--call chat "read" :file_path
                                                                            (plist-get request :address))))
-      (let ((read (niwa-requests-test--call third "Read" :file_path file))
-            (glob (niwa-requests-test--call third "Glob" :pattern "*.eld" :path (file-name-directory file)))
-            (grep (niwa-requests-test--call third "Grep" :pattern "739" :path file :output_mode "content")))
+      (let ((read (niwa-requests-test--call third "read" :file_path file))
+            (glob (niwa-requests-test--call third "glob" :pattern "*.eld" :path (file-name-directory file)))
+            (grep (niwa-requests-test--call third "grep" :pattern "739" :path file :output_mode "content")))
         (should (string-search "coordination.eld" glob))
         (should (string-search "delivered" read))
         (dolist (body '("Brief739" "Working739" "Report739"))
@@ -454,21 +454,21 @@
            (marker (niwa-coordination--initialization-marker workspace)))
       (niwa-test--await 5 "Missing task turn" (= 1 (length payloads)))
       (delete-file marker)
-      (should (string-search "Review 739" (niwa-requests-test--call chat "Read" :file_path link)))
+      (should (string-search "Review 739" (niwa-requests-test--call chat "read" :file_path link)))
       (should-not (file-exists-p marker))
-      (should (string-search link (niwa-requests-test--call chat "Grep" :pattern "739" :path link)))
+      (should (string-search link (niwa-requests-test--call chat "grep" :pattern "739" :path link)))
       (should-not (file-exists-p marker))
       (niwa-coordination-register-task workspace "next-task")
       (should (file-exists-p marker)))))
 
 (niwa-deftest niwa-workspace-resource-request-empty-glob
-  (:doc "Glob succeeds without rows before initialization and for a nonparticipant" :quiet t)
+  (:doc "glob succeeds without rows before initialization and for a nonparticipant" :quiet t)
   (niwa-coordination-test--with-workspace
     (let ((third (niwa--chat-buffer "Bystander" t workspace))
           (directory "workspace://requests/"))
       (cl-labels ((empty-listing ()
                     (should (equal "No files found matching pattern"
-                                   (niwa-requests-test--call third "Glob" :pattern "*" :path directory)))))
+                                   (niwa-requests-test--call third "glob" :pattern "*" :path directory)))))
         (empty-listing)
         (should-not (file-exists-p (niwa-coordination--file workspace)))
         (niwa-requests-test--call (niwa-coordination-chat workspace) "Delegate" :action "start" :assignment "Review")
@@ -484,19 +484,19 @@
                       :requester-id (niwa-session-session-id (buffer-local-value 'niwa--session chat))))
            (conflict (plist-put (copy-sequence row) :report "False report")))
       (should-not (file-exists-p file))
-      (should (string-search "Saved private requests" (niwa-requests-test--call chat "Read" :file_path directory)))
+      (should (string-search "Saved private requests" (niwa-requests-test--call chat "read" :file_path directory)))
       (make-directory (file-name-directory file) t)
       (with-temp-file file (insert "(:requests nil)\n"))
-      (should (string-search "Saved private requests" (niwa-requests-test--call chat "Read" :file_path directory)))
+      (should (string-search "Saved private requests" (niwa-requests-test--call chat "read" :file_path directory)))
       (should (equal "No files found matching pattern"
-                     (niwa-requests-test--call chat "Glob" :pattern "*" :path directory)))
+                     (niwa-requests-test--call chat "glob" :pattern "*" :path directory)))
       (dolist (text (list "nil" "(:other nil)" "(:requests (oops))" "(:requests nil) extra" "oops" "(:requests 3)"
                          "(:external-tasks nil :external-tasks (\"caller\"))"
                          (prin1-to-string (list :requests (list (append row '(:recipient-id "other")))))
                          (prin1-to-string (list :requests (list row conflict)))))
         (with-temp-file file (insert text))
-        (dolist (call `((("Read") :file_path ,directory) (("Grep") :path ,directory :pattern "False")
-                        (("Glob") :path ,directory :pattern "*")))
+        (dolist (call `((("read") :file_path ,directory) (("grep") :path ,directory :pattern "False")
+                        (("glob") :path ,directory :pattern "*")))
           (let ((result (apply #'niwa-requests-test--call chat call)))
             (should (string-search "Private request store unavailable" result))
             (should-not (string-search "False report" result))))))))
@@ -515,15 +515,15 @@
         (dolist (status '(launching awaiting failed aborted lost reported delivering delivered unknown undeliverable))
           (save-row status :launch '(:provider "co-test:co-main"))
           (should (string-search (format "%s  %s  " link status)
-                                 (niwa-requests-test--call chat "Read" :file_path link))))
+                                 (niwa-requests-test--call chat "read" :file_path link))))
         (save-row 'awaiting :state 'progress :summary "ABC")
-        (should (string-search "Report: ABC" (niwa-requests-test--call chat "Read" :file_path link)))
+        (should (string-search "Report: ABC" (niwa-requests-test--call chat "read" :file_path link)))
         (dolist (fields '((awaiting :summary (65 66 67)) (reported :report [65 66 67])
                           (awaiting :question (65 66 67)) (launching :launch (:provider 42))
                           (awaiting :state bogus) (reported :report-destination bogus) (bogus :summary "ABC")))
           (apply #'save-row fields)
-          (dolist (call `((("Read") :file_path ,link) (("Grep") :path ,link :pattern "ABC")
-                          (("Grep") :path "workspace://requests/" :pattern "ABC")))
+          (dolist (call `((("read") :file_path ,link) (("grep") :path ,link :pattern "ABC")
+                          (("grep") :path "workspace://requests/" :pattern "ABC")))
             (let ((result (apply #'niwa-requests-test--call chat call)))
               (should (string-search "Private request store unavailable" result))
               (should-not (string-search "ABC" result)))))))))
@@ -535,7 +535,7 @@
            (record (niwa-coordination-test--delegate (buffer-local-value 'niwa--session chat) "Private"))
            (file (niwa-coordination--file workspace)))
       (delete-file file)
-      (let ((error (niwa-requests-test--call chat '("Read") :file_path
+      (let ((error (niwa-requests-test--call chat '("read") :file_path
                                              (concat "workspace://requests/" (plist-get record :id)))))
         (should (string-search "unavailable" error))
         (should-not (string-search "coordination.eld" error))

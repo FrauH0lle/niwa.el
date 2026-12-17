@@ -35,9 +35,9 @@
   ,test
   (test)
   :doc "a run groups only when it holds more tools than the threshold"
-  (let ((run (list (niwa-activity-group-test--tool "Read" nil 1)
-                   (niwa-activity-group-test--tool "Read" nil 2)
-                   (niwa-activity-group-test--tool "Read" nil 3))))
+  (let ((run (list (niwa-activity-group-test--tool "read" nil 1)
+                   (niwa-activity-group-test--tool "read" nil 2)
+                   (niwa-activity-group-test--tool "read" nil 3))))
     (should (equal '([1 2 3]) (niwa-activity-group-test--shape
                                (niwa-activity-group-partition run 2))))
     (should (equal '(1 2 3) (niwa-activity-group-test--shape
@@ -50,22 +50,22 @@
   (should (equal '(1 m 2)
                  (niwa-activity-group-test--shape
                   (niwa-activity-group-partition
-                   (list (niwa-activity-group-test--tool "Read" nil 1)
+                   (list (niwa-activity-group-test--tool "read" nil 1)
                          '(:role member :kind message :id m)
-                         (niwa-activity-group-test--tool "Read" nil 2))
+                         (niwa-activity-group-test--tool "read" nil 2))
                    2))))
   :doc "boundaries end runs; transparent entries ride inside one but not at its edges"
   (should (equal '(t0 [1 t1 2] t2 b [3 4])
                  (niwa-activity-group-test--shape
                   (niwa-activity-group-partition
                    (list '(:role transparent :id t0)
-                         (niwa-activity-group-test--tool "Read" nil 1)
+                         (niwa-activity-group-test--tool "read" nil 1)
                          '(:role transparent :id t1)
-                         (niwa-activity-group-test--tool "Read" nil 2)
+                         (niwa-activity-group-test--tool "read" nil 2)
                          '(:role transparent :id t2)
                          '(:role boundary :id b)
-                         (niwa-activity-group-test--tool "Read" nil 3)
-                         (niwa-activity-group-test--tool "Read" nil 4))
+                         (niwa-activity-group-test--tool "read" nil 3)
+                         (niwa-activity-group-test--tool "read" nil 4))
                    1))))
   :doc "leading messages and completions stay single, even when rebuilding a group"
   (dolist (threshold '(2 nil))
@@ -75,9 +75,9 @@
                      (list '(:role member :kind message :id m)
                            '(:role member :kind completion :id c
                              :completion ("exec" . "completed"))
-                           (niwa-activity-group-test--tool "Read" nil 1)
-                           (niwa-activity-group-test--tool "Read" nil 2)
-                           (niwa-activity-group-test--tool "Read" nil 3))
+                           (niwa-activity-group-test--tool "read" nil 1)
+                           (niwa-activity-group-test--tool "read" nil 2)
+                           (niwa-activity-group-test--tool "read" nil 3))
                      threshold)))))
   :doc "boundaries and scope changes reset the tool-first rule"
   (dolist (separator '((:role boundary :id b)
@@ -85,29 +85,29 @@
     (should (equal '(1 b m [2 3])
                    (niwa-activity-group-test--shape
                     (niwa-activity-group-partition
-                     (list (niwa-activity-group-test--tool "Read" nil 1)
+                     (list (niwa-activity-group-test--tool "read" nil 1)
                            separator
                            '(:role member :kind message :id m :scope next)
-                           (plist-put (niwa-activity-group-test--tool "Read" nil 2)
+                           (plist-put (niwa-activity-group-test--tool "read" nil 2)
                                       :scope 'next)
-                           (plist-put (niwa-activity-group-test--tool "Read" nil 3)
+                           (plist-put (niwa-activity-group-test--tool "read" nil 3)
                                       :scope 'next))
                      1)))))
   :doc "a hidden boundary still splits; transparency is a role, not visibility"
   (should (equal '(1 b 2)
                  (niwa-activity-group-test--shape
                   (niwa-activity-group-partition
-                   (list (niwa-activity-group-test--tool "Read" nil 1)
+                   (list (niwa-activity-group-test--tool "read" nil 1)
                          '(:role boundary :id b :hidden t)
-                         (niwa-activity-group-test--tool "Read" nil 2))
+                         (niwa-activity-group-test--tool "read" nil 2))
                    1))))
   :doc "a scope change ends the run"
   (should (equal '([1 2] 3)
                  (niwa-activity-group-test--shape
                   (niwa-activity-group-partition
-                   (list (niwa-activity-group-test--tool "Read" nil 1)
-                         (niwa-activity-group-test--tool "Read" nil 2)
-                         (plist-put (niwa-activity-group-test--tool "Read" nil 3)
+                   (list (niwa-activity-group-test--tool "read" nil 1)
+                         (niwa-activity-group-test--tool "read" nil 2)
+                         (plist-put (niwa-activity-group-test--tool "read" nil 3)
                                     :scope 'directive))
                    1))))
   :doc "summaries count calls, then tools by verb in first-appearance order"
@@ -117,17 +117,17 @@
                                     nil))
                               :summary))))
     (should (equal "5 calls: searched 2 patterns, read 1 file, ran 2 commands"
-                   (funcall summary "Grep" "Grep" "Read" "bash" "bash")))
+                   (funcall summary "grep" "grep" "read" "bash" "bash")))
     (should (equal "3 calls: mcp_linear ×2, read 1 file"
-                   (funcall summary "mcp_linear" "mcp_linear" "Read")))
+                   (funcall summary "mcp_linear" "mcp_linear" "read")))
     (should (equal "3 calls: read 2 files, LspRename"
-                   (funcall summary "Read" "LspRename" "Read")))
-    (should (equal "1 call: read 1 file" (funcall summary "Read"))))
+                   (funcall summary "read" "LspRename" "read")))
+    (should (equal "1 call: read 1 file" (funcall summary "read"))))
   :doc "distinct completions count by outcome, then messages"
   (should (equal "1 call: read 1 file, 1 command completed, 1 failed, received 1 message"
                  (plist-get
                   (car (niwa-activity-group-partition
-                        (list (niwa-activity-group-test--tool "Read")
+                        (list (niwa-activity-group-test--tool "read")
                               '(:role member :kind completion
                                 :completion (("e1" "/root") . "completed"))
                               '(:role member :kind completion
@@ -141,7 +141,7 @@
   (should (equal "1 call: read 1 file, 1 command completed, 1 failed, 1 stopped, 1 timed out, 1 ended, 1 lost"
                  (plist-get
                   (car (niwa-activity-group-partition
-                        (cons (niwa-activity-group-test--tool "Read")
+                        (cons (niwa-activity-group-test--tool "read")
                               (mapcar (lambda (verb)
                                         `(:role member :kind completion
                                           :completion ((,verb "/root") . ,verb)))
@@ -151,11 +151,11 @@
                   :summary)))
   :doc "pending calls run; a mixed failed and running group keeps its failures"
   (let ((group (car (niwa-activity-group-partition
-                     (list (niwa-activity-group-test--tool "Read" 'warning)
-                           (niwa-activity-group-test--tool "Grep" 'failed)
+                     (list (niwa-activity-group-test--tool "read" 'warning)
+                           (niwa-activity-group-test--tool "grep" 'failed)
                            (niwa-activity-group-test--tool "bash" 'running)
-                           (niwa-activity-group-test--tool "Grep" 'failed)
-                           (niwa-activity-group-test--tool "Read" 'running))
+                           (niwa-activity-group-test--tool "grep" 'failed)
+                           (niwa-activity-group-test--tool "read" 'running))
                      2))))
     (should (eq 'running (plist-get group :status)))
     (should (= 2 (plist-get group :running)))
@@ -171,8 +171,8 @@
                         (mapcar (lambda (status)
                                   (niwa-view--activity-group-entry
                                    (list :kind 'tool :count 1
-                                         :rendering (list :status status :group-tool "Read")
-                                         :group-child (list :tool "Read" :status status))))
+                                         :rendering (list :status status :group-tool "read")
+                                         :group-child (list :tool "read" :status status))))
                                 statuses)
                         nil))))
              (list (plist-get group :status)
@@ -189,8 +189,8 @@
                               (niwa-activity-group-test--tool "bash")
                               (niwa-activity-group-test--tool "ApplyPatch" 'failed)
                               (niwa-activity-group-test--tool "ApplyPatch")
-                              (niwa-activity-group-test--tool "Grep" 'failed)
-                              (niwa-activity-group-test--tool "Read"))
+                              (niwa-activity-group-test--tool "grep" 'failed)
+                              (niwa-activity-group-test--tool "read"))
                         nil))
                   :summary))
         (part (lambda (summary text)
@@ -210,7 +210,7 @@
                  (mapcar (lambda (status)
                            (plist-get (car (niwa-activity-group-partition
                                             (list (niwa-activity-group-test--tool
-                                                   "Read" status))
+                                                   "read" status))
                                             nil))
                                       :status))
                          '(failed warning completed)))))
@@ -224,7 +224,7 @@ A tool part runs tool NAME and settles with STATUS."
              (propertize
               (concat
                (format "(:name %S :args (:file_path \"/tmp/%s\"))\n%s\n"
-                       (or name "Read") label
+                       (or name "read") label
                        (if (eq status 'failed) "Error: failed"
                          (format "result %s" label)))
                (when (memq status '(warning running denied))
@@ -323,7 +323,7 @@ PENDING labels in-flight calls, which a group header counts as running."
 
 (defun niwa-activity-group-test--surfaces (parts &optional pending)
   "Render PARTS in both surfaces; return (VIEW-GROUPS PROJECTION-GROUPS).
-Each part is (LABEL KIND [NAME STATUS]).  PENDING labels in-flight Read
+Each part is (LABEL KIND [NAME STATUS]).  PENDING labels in-flight read
 calls that follow PARTS in a turn without a final response."
   (niwa-view-test--with-buffers
     (let ((niwa-view-tool-group-collapse-threshold 2)
@@ -351,7 +351,7 @@ calls that follow PARTS in a turn without a final response."
         (let ((niwa-view--render-pending
                (and pending
                     (list (mapcar (lambda (label)
-                                    (list label "Read" label (list :tool-use-id label)))
+                                    (list label "read" label (list :tool-use-id label)))
                                   pending)))))
           (niwa-view--full-rerender)))
       (let* ((canonical (niwa-collaboration--canonical-records
@@ -361,8 +361,8 @@ calls that follow PARTS in a turn without a final response."
                          (mapcar (lambda (label)
                                    (niwa-collaboration--record
                                     (format "tool-%s" label) "tool"
-                                    :revision 0 :name "Read" :status "running"
-                                    :summary "Read" :result "" :pending t
+                                    :revision 0 :name "read" :status "running"
+                                    :summary "read" :result "" :pending t
                                     :tool-use-id label :presentation nil
                                     :baseline-tool-count
                                     (length (niwa-collaboration--tool-records canonical))
@@ -409,8 +409,8 @@ calls that follow PARTS in a turn without a final response."
     (reasoning (t1 tool) (t2 tool) (t3 tool) (r1 reasoning) (t4 tool) (t5 tool) (t6 tool))
     (assistant-text (t1 tool) (t2 tool) (x1 text) (t3 tool) (t4 tool) (t5 tool))
     (prompt (t1 tool) (t2 tool) (t3 tool) (p1 prompt) (t4 tool) (t5 tool) (t6 tool))
-    (mixed-status (t1 tool "bash" running) (t2 tool "Grep" failed) (t3 tool "Read" warning))
-    (warning (t1 tool) (t2 tool "Grep" warning) (t3 tool))
+    (mixed-status (t1 tool "bash" running) (t2 tool "grep" failed) (t3 tool "read" warning))
+    (warning (t1 tool) (t2 tool "grep" warning) (t3 tool))
     (denied (t1 tool) (t2 tool "bash" denied) (t3 tool))
     (request-summary (t1 tool) (t2 tool) (s1 summary) (t3 tool) (t4 tool))
     (failed-request-summary (t1 tool) (t2 tool) (s1 summary error) (t3 tool) (t4 tool))

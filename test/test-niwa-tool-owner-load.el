@@ -72,8 +72,8 @@
                (require 'niwa-tool-registry)
                (require 'niwa-tool-fs)
                (niwa-tool-fs--register)
-               (unless (niwa-tool-ensure "Read")
-                 (error "File-system facade did not register Read"))
+               (unless (niwa-tool-ensure "read")
+                 (error "File-system facade did not register read"))
                (unless
                    (string-suffix-p
                     "niwa-tool-fs.elc"

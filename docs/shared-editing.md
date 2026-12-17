@@ -459,13 +459,13 @@ context.
 
 ## Working with the assistant
 
-The model reads shared items with Read and Grep at `artifact://` addresses and
+The model reads shared items with read and grep at `artifact://` addresses and
 changes them with `artifact-create` and `artifact-edit`. In the implementation and
-worker roles, Grep `tools://` for whiteboards or documents and follow the
+worker roles, grep `tools://` for whiteboards or documents and follow the
 returned links for live eval contracts. The Resources reminder lists `artifact://`
 for a session workspace even before its first item.
 
-| Address | Read returns |
+| Address | read returns |
 | --- | --- |
 | `artifact://` | workspace artifacts with kind, title, sharing and attachment status |
 | `artifact://ID` | a header with kind, title, revision and the related addresses, then one line per element in drawing order or per top-level block in document order |
@@ -483,8 +483,8 @@ for a session workspace even before its first item.
 | `artifact://ID/library[/NAME]/sheet.png` | a numbered sheet of the first 60 of those items |
 | `artifact://ID/library/LIBRARY/ITEM-ID/view.png` | one library item rendered, long edge at most 400 px |
 
-Glob matches library names in `library/` and item IDs in a named library.
-Grep searches the same listing Read shows. Follow its encoded links for
+glob matches library names in `library/` and item IDs in a named library.
+grep searches the same listing Read shows. Follow its encoded links for
 previews; use the plain `LIBRARY/ITEM-ID` for insertion. For a library named
 `sheet.png`, follow `artifact://ID/library/sheet.png/` for its listing.
 `artifact://ID/library/sheet.png` is the combined sheet, and
@@ -492,7 +492,7 @@ previews; use the plain `LIBRARY/ITEM-ID` for insertion. For a library named
 An imported ID that cannot form one address component
 has no preview link. Reading these views never inserts anything.
 
-Glob matches version numbers and discussion IDs, not contribution IDs. Grep
+glob matches version numbers and discussion IDs, not contribution IDs. grep
 searches version metadata at the listing and the saved content at a number.
 Search discussions for matching threads. Remote attachments support history
 under the local alias but not versions or discussions. These inspections are
@@ -505,7 +505,7 @@ edits keep their agent path.
 
 An overview line is `HASH JSON`: a 12-character content hash of the element or
 block, then its JSON. The hash is computed over sorted keys, so writers' key
-order does not matter. Lines stay within Read's 2,000-character cap: past
+order does not matter. Lines stay within read's 2,000-character cap: past
 1,800 characters a stroke's `points` and `pressures` become a count with the
 element's address; other oversized entries become explicitly abbreviated
 summaries pointing there. An abbreviated entry is not replacement JSON.
@@ -515,17 +515,17 @@ decode its ordered JSON string lines and join them without separators before
 passing the value to artifact-edit. Its header explains this notation; it never
 changes stored content, image addresses or the hash. Long discussion and
 contribution lines use the same lossless chunks. Document images appear as
-`artifact://ID/images/KEY`, never as image data. Text pages through Read's ordinary `offset` and `limit` and its
-50 KiB output bound, so an item of any size can be read in parts. Grep searches
+`artifact://ID/images/KEY`, never as image data. Text pages through read's ordinary `offset` and `limit` and its
+50 KiB output bound, so an item of any size can be read in parts. grep searches
 complete values while returning addresses and physical line numbers of ordinary
 Read output. An item's overview, or bare `artifact://`, also searches the existing
 full-element resources behind abbreviated entries. Matching joins string-chunk
 display boundaries internally, then maps each hit and its context back to the
-actual Read lines, including all lines touched by a cross-chunk match. Images go through Read's ordinary media
-delivery, so models without image support get its explicit refusal. Glob matches
+actual read lines, including all lines touched by a cross-chunk match. Images go through read's ordinary media
+delivery, so models without image support get its explicit refusal. glob matches
 workspace IDs, HTML file names, element or block IDs under `elements/` and
-image keys under `images/`. Grep on `elements/` searches the listing and the
-full records from one snapshot. Neither the image index nor its entries support Grep.
+image keys under `images/`. grep on `elements/` searches the listing and the
+full records from one snapshot. Neither the image index nor its entries support grep.
 ApplyPatch does not edit structured content. Views are computed by the workspace's
 editing host from committed state, without a browser.
 
@@ -572,7 +572,7 @@ top-left corner at `x`, `y` as new elements.
 The `image` action takes one `source`: a file path or a resource address the
 model can read (`workspace://work/`, `sessions://current/work/`, `sessions://current/plans/`, `sessions://current/executions/output/`, or a `artifact://ID/images/KEY` or
 `artifact://ID/view.png` of a board). Reading the source uses the same path and
-resource checks as Read. The tool sends the bytes to the host, which decides
+resource checks as read. The tool sends the bytes to the host, which decides
 the format from the bytes, not the name:
 PNG, JPEG and WebP are stored as they are, and an SVG is rasterized to a PNG at
 twice its intrinsic size, the long edge at most 2,048 px, because boards and
@@ -768,7 +768,7 @@ Questions keep the session's tools, queue, and checkpoints, so they can edit
 content. Note conversations instead own separate sessions and use Plan mode.
 
 When broader context matters, the assistant can search `sessions://current/history/root`
-with Grep and read the matching line range with Read. This includes unsaved
+with grep and read the matching line range with read. This includes unsaved
 room turns and archived decisions. The prompt advertises those
 resources, and the model chooses whether to retrieve them from the request's
 meaning. No keyword trigger or automatic full-room attachment runs. For example,
@@ -823,7 +823,7 @@ count. Reads and exports leave the snapshot on disk untouched; the next save
 stores the repaired content. New edits still use strict validation.
 
 Every content path reaches items through one artifact-backend interface
-(`niwa-artifact-backend.el`): the model's tools, `artifact://` Read and Grep,
+(`niwa-artifact-backend.el`): the model's tools, `artifact://` read and grep,
 browser rooms, version previews and a turn's versions. Listings come from
 its catalog: the bare `artifact://` listing, Project
 artifacts, the cockpit count and the browser's store listing. Each request goes

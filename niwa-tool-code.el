@@ -187,7 +187,7 @@ When TARGET is non-nil, render locations in its target-native path domain."
              (not (and (eq operation 'references)
                        (eq backend 'elisp))))
     (format
-     "Error: Remote Xref %s with backend `%s' is not supported for remote workspaces; use imenu, Grep, or an explicitly tested TRAMP-aware backend"
+     "Error: Remote Xref %s with backend `%s' is not supported for remote workspaces; use imenu, grep, or an explicitly tested TRAMP-aware backend"
      (if (eq operation 'references) "reference search" "definition search")
      backend)))
 

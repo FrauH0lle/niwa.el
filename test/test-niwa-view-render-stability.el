@@ -54,7 +54,7 @@
             (niwa-view-test--insert-data
              data-buf
              (format (concat "#+begin_tool\n"
-                             "(:name \"Read\" :args (:file_path \"f%d.el\"))\n\n"
+                             "(:name \"read\" :args (:file_path \"f%d.el\"))\n\n"
                              "content %d\n#+end_tool\n") i i)
              `(tool . ,(format "call_%d" i))))
           (with-current-buffer view-buf
@@ -98,7 +98,7 @@
                 (niwa-view-test--insert-data
                  data-buf
                  (format (concat "#+begin_tool\n"
-                                 "(:name \"Read\" :args (:file_path \"f%d.el\"))\n\n"
+                                 "(:name \"read\" :args (:file_path \"f%d.el\"))\n\n"
                                  "next\n#+end_tool\n") index)
                  `(tool . ,(format "call_%d" index)))
                 (cl-incf index)
@@ -121,7 +121,7 @@
                   (should (= (mark) (+ (niwa-view-composer-draft-start) 1)))
                   (should mark-active))
                 (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t)))
-                (should (string-match-p "Read: f0.el" (buffer-string)))))))))))
+                (should (string-match-p "read: f0.el" (buffer-string)))))))))))
 
 (niwa-deftest niwa-view-zone-reconcile/reader-stability ()
   ,test

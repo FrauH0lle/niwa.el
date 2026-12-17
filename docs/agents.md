@@ -72,7 +72,7 @@ children inherit it unless they select another directory. Conversation Fork and
 Worktree Fork still start with no retained agents under
 [ADR 0062](adr/0062-do-not-clone-live-agents-into-session-forks.md). Fresh agents
 there inherit the forked session's directory. The directory applies consistently
-to bash and eval, ordinary relative Read/Glob/Grep/ApplyPatch paths, and
+to bash and eval, ordinary relative read/glob/grep/ApplyPatch paths, and
 environment observations. Workspace instruction discovery
 in an external linked checkout uses that checkout's root. Logical resource
 addresses such as `sessions://current/work/` retain their own roots.
@@ -484,7 +484,7 @@ conversation, mailbox, transcript, or settlement state. The canonical path,
 not the registry's opaque storage identity, is the only addressable identity.
 `sessions://current/history/root` combines the owning session's root archives
 and live text even when called by a retained agent. Both history forms support
-paginated Read and Grep on the same filtered lines. Reading another session's
+paginated read and grep on the same filtered lines. Reading another session's
 history never resumes it and exposes only authorized saved root evidence.
 See [agent activity, results and history](address-to-resource.md#agent-activity-results-and-history).
 
@@ -950,7 +950,7 @@ precedence. Skill-specific preset entries use `$skill-name` symbols in the
 same workload map. Agent buffers receive a deep-copied snapshot of the maps,
 so nested agents keep the policy in effect when they were launched.
 
-The **Agent Choices** reminder and `Read tools://agent-start` show the same caller's
+The **Agent Choices** reminder and `read tools://agent-start` show the same caller's
 general-purpose default, named roles with descriptions, and tiers, resolved to
 model and effort. These are passive previews, not provider readiness checks.
 Changing choices updates the reminder, not the gptel or Claude Code tool schema

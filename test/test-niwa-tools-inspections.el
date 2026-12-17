@@ -22,12 +22,12 @@
 (niwa-deftest niwa-tools-inspection-retired (:quiet t)
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-implement)
-    (let* ((calls (cl-loop for name in niwa-roster-test--inspections
+    (let* ((calls (cl-loop for name in niwa-roster-test--retired
                            append `((,name) ("eval" :expression ,(format "(niwa-call-tool %S)" name))
-                                    ("Read" :file_path ,(concat "tools://" name)))))
+                                    ("read" :file_path ,(concat "tools://" name)))))
            (replies (nth 4 (niwa-roster-test--turn "Check unavailable tools." calls))))
       (should (= (length calls) (length replies)))
-      (dolist (name niwa-roster-test--inspections)
+      (dolist (name niwa-roster-test--retired)
         (ert-info (name)
           (should (string-search (if (eq engine 'acp) "lacks its admitted tool"
                                    (concat "Unknown tool " name)) (pop replies)))
@@ -41,11 +41,11 @@
     (pcase-let ((`(,names ,_ ,result ,schemas)
                  (niwa-roster-test--turn
                   "Check assigned tasks."
-                  '(("Read" :file_path "sessions://current/tasks/")
-                    ("Read" :file_path "sessions://current/goal")
-                    ("Read" :file_path "private"))
+                  '(("read" :file_path "sessions://current/tasks/")
+                    ("read" :file_path "sessions://current/goal")
+                    ("read" :file_path "private"))
                   nil (niwa-inspections-test--role '((:inspect tasks))))))
-      (should (equal names '("Read")))
+      (should (equal names '("read")))
       (should (string-search "sessions://current/tasks/" (plist-get (elt schemas 0) :description)))
       (should (string-search "live observed" result))
       (should-not (string-search "file-secret" result))
@@ -58,17 +58,17 @@
     (pcase-let ((`(,names ,_ ,_ ,_ ,results)
                  (niwa-roster-test--turn
                   "Check agents and available tools."
-                  '(("Read" :file_path "tools://")
-                    ("Read" :file_path "tools://imenu")
-                    ("Read" :file_path "sessions://")
-                    ("Read" :file_path "sessions://current/agents/")
-                    ("Read" :file_path "sessions://current/agents/root/auditor")
-                    ("Read" :file_path "sessions://current/history/root")
-                    ("imenu" :file_path "check.el") ("Read" :file_path "check.el"))
+                  '(("read" :file_path "tools://")
+                    ("read" :file_path "tools://imenu")
+                    ("read" :file_path "sessions://")
+                    ("read" :file_path "sessions://current/agents/")
+                    ("read" :file_path "sessions://current/agents/root/auditor")
+                    ("read" :file_path "sessions://current/history/root")
+                    ("imenu" :file_path "check.el") ("read" :file_path "check.el"))
                   nil (niwa-inspections-test--role
                        '((:inspect tools) (:discoverable (:inspect agents))
                          (:discoverable (:tool "imenu")))))))
-      (should (equal (sort names) '("Read" "imenu")))
+      (should (equal (sort names) '("read" "imenu")))
       (should (string-search "tools://imenu imenu [Native" (nth 0 results)))
       (should (string-search "file_path" (nth 1 results)))
       (should (string-search "Workspace roots observed" (nth 2 results)))
@@ -86,12 +86,12 @@
                 (`(,names ,_ ,_ ,_ ,results)
                  (niwa-roster-test--turn
                   "Check agents and available tools."
-                  '(("Read" :file_path "tools://") ("imenu" :file_path "check.el")
-                    ("Read" :file_path "sessions://current/agents/") ("TaskList"))
+                  '(("read" :file_path "tools://") ("imenu" :file_path "check.el")
+                    ("read" :file_path "sessions://current/agents/") ("TaskList"))
                   nil (niwa-inspections-test--role
                        '((:inspect agents) (:discoverable (:inspect tools))
                          (:discoverable (:tool "imenu")))))))
-      (should (equal names '("Read")))
+      (should (equal names '("read")))
       (should (string-search "Outside this inspection" (nth 0 results)))
       (should-not (string-search "local-check" (nth 1 results)))
       (should (string-search "Live agents observed" (nth 2 results)))
@@ -106,11 +106,11 @@
     (pcase-let ((`(,names ,_ ,_ ,_ ,results)
                  (niwa-roster-test--turn
                   "Check assigned tasks and running commands."
-                  '(("Read" :file_path "sessions://current/agents/")
-                    ("Read" :file_path "sessions://current/executions/")
-                    ("eval" :expression "(niwa-call-tool \"Read\" :file_path \"sessions://current/tasks/\")"))
+                  '(("read" :file_path "sessions://current/agents/")
+                    ("read" :file_path "sessions://current/executions/")
+                    ("eval" :expression "(niwa-call-tool \"read\" :file_path \"sessions://current/tasks/\")"))
                   nil (niwa-agent-default))))
-      (should (member "Read" names))
+      (should (member "read" names))
       (should (string-search "Live agents observed" (nth 0 results)))
       (should (string-search "Outside this inspection" (nth 1 results)))
       (should (string-search "live observed" (nth 2 results))))))
@@ -121,9 +121,9 @@
     (pcase-let ((`(,names ,_ ,_ ,schemas ,results)
                  (niwa-roster-test--turn
                   "Check assigned tasks and running commands."
-                  '(("eval" :expression "(niwa-call-tool \"Read\" :file_path \"sessions://current/executions/\")")
-                    ("eval" :expression "(niwa-call-tool \"Read\" :file_path \"sessions://current/executions/output/\")")
-                    ("eval" :expression "(niwa-call-tool \"Read\" :file_path \"sessions://current/tasks/\")"))
+                  '(("eval" :expression "(niwa-call-tool \"read\" :file_path \"sessions://current/executions/\")")
+                    ("eval" :expression "(niwa-call-tool \"read\" :file_path \"sessions://current/executions/output/\")")
+                    ("eval" :expression "(niwa-call-tool \"read\" :file_path \"sessions://current/tasks/\")"))
                   nil (niwa-inspections-test--role
                        '((:tool "eval") (:discoverable (:inspect executions))
                          (:discoverable (:inspect tasks)))))))
@@ -158,14 +158,14 @@
         (pcase-let ((`(,names ,_ ,_ ,_ ,results)
                      (niwa-roster-test--turn
                       "Check progress."
-                      `(("Read" :file_path "sessions://current/goal") ("Read" :file_path "niwa://quotas/")
-                        ("Read" :file_path "workspace://inbox/route/events/note%3A1")
-                        ("Read" :file_path "workspace://inbox/") ("Read" :file_path "info://demo/Top")
-                        ("Read" :file_path "skill://")
-                        ("Read" :file_path ,(niwa-resource--skill-address
+                      `(("read" :file_path "sessions://current/goal") ("read" :file_path "niwa://quotas/")
+                        ("read" :file_path "workspace://inbox/route/events/note%3A1")
+                        ("read" :file_path "workspace://inbox/") ("read" :file_path "info://demo/Top")
+                        ("read" :file_path "skill://")
+                        ("read" :file_path ,(niwa-resource--skill-address
                                              (cl-find "check" (niwa-session-skills session)
                                                       :key #'niwa-skill-name :test #'equal)))))))
-          (should (member "Read" names))
+          (should (member "read" names))
           (should-not (member "eval" names))
           (should (string-search "Goal proof" (nth 0 results)))
           (should (string-search "Quota proof" (nth 1 results)))
@@ -183,7 +183,7 @@
     (niwa-preset-apply 'niwa-bash)
     (niwa-plan-mode-enter session)
     (with-temp-file (file-name-concat root "check.el") (insert "(defun local-check () t)\n"))
-    (niwa-skills-activate-context 'user :bridge-tools '("imenu" "Read" "inspect:quotas"))
+    (niwa-skills-activate-context 'user :bridge-tools '("imenu" "read" "inspect:quotas"))
     (let ((calls 0))
       (cl-letf (((symbol-function 'niwa-subscription-usage-provider-backends)
                  (lambda () (list (cons gptel-backend t))))
@@ -199,11 +199,11 @@
         (pcase-let ((`(,names ,_ ,result ,_ ,results)
                      (niwa-roster-test--turn
                       "Check the file and quotas."
-                      '(("Read" :file_path "check.el") ("imenu" :file_path "check.el")
-                        ("Read" :file_path "niwa://quotas/") ("imenu" :file_path "check.el")
-                        ("Read" :file_path "niwa://quotas/") ("Read" :file_path "tools://")
-                        ("Read" :file_path "check.el") ("Read" :file_path "sessions://current/tasks/")))))
-          (should (member "Read" names))
+                      '(("read" :file_path "check.el") ("imenu" :file_path "check.el")
+                        ("read" :file_path "niwa://quotas/") ("imenu" :file_path "check.el")
+                        ("read" :file_path "niwa://quotas/") ("read" :file_path "tools://")
+                        ("read" :file_path "check.el") ("read" :file_path "sessions://current/tasks/")))))
+          (should (member "read" names))
           (should (member "imenu" names))
           (should-not (member "eval" names))
           (should (= calls 1))
@@ -214,7 +214,7 @@
           (should (string-search (if (eq engine 'acp) "imenu is no longer available" "Unknown tool imenu")
                                  (nth 3 results)))
           (should (string-search "Outside this inspection" (nth 4 results)))
-          (should (string-search "tools://Read" (nth 5 results)))
+          (should (string-search "tools://read" (nth 5 results)))
           (should-not (string-search "tools://imenu" (nth 5 results)))
           (should (string-search "Outside this inspection" (nth 6 results)))
           (should (string-search "live observed" (nth 7 results))))))))

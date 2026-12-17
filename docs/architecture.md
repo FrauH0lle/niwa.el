@@ -266,7 +266,7 @@ remain available through explicit `niwa-workspace-functions` customization;
 they are not part of default detection.
 
 Retained current-context delivery loads `AGENTS.md` then `AGENTS.local.md` from the
-workspace root through the session working directory. A successful `Read` of a
+workspace root through the session working directory. A successful `read` of a
 deeper file queues any newly applicable instruction files as a host-generated
 same-turn reminder. Content hashes deduplicate unchanged files independently
 for `/root` and each retained agent only while that owner's model-visible
@@ -315,7 +315,7 @@ cached like ordinary files; see [`docs/reminders.md`](reminders.md) for what the
 `niwa-execution-target.el` binds each session to one local or TRAMP target,
 owns qualified/native path conversion, and probes target readiness.  Required
 `rg` compatibility is verified against a bounded target-side fixture using the
-Glob and Grep flag surface, rather than inferred from a version string.  The
+glob and grep flag surface, rather than inferred from a version string.  The
 project-owned identity in `niwa-workspace-identity.el` lets equivalent
 client-specific TRAMP spellings reopen the same workspace.  SSH-family
 `ssh`/`scp`/`sshx`/`scpx`, Docker, and Podman targets are supported; a target
@@ -623,14 +623,14 @@ Agent policy or request-owning skill policy. Skill preset entries use
 `$skill-name` workload symbols and are consumed before request realization.
 
 The [preset rosters](tools.md#discovery-and-stable-native-tools) include two
-lean choices. `niwa-lean` offers Read, bash, ApplyPatch and eval with a short
+lean choices. `niwa-lean` offers read, bash, ApplyPatch and eval with a short
 role prompt (`prompts/system/lean.md`). `niwa-bash` offers bash and eval with
 a short autonomous-task prompt (`prompts/system/bash.md`). To use it for
 Delegate, include it in `niwa-launch-menu` and set
 `niwa-launch-default-preset` accordingly. New workspace jobs independently
 default to `niwa-bash` through `niwa-unattended-default-preset`. Both lean
 presets point to the `niwa://docs/tools/` manuals and defer execution-io,
-execution-stop and live execution inspection. `niwa-bash` also defers Read.
+execution-stop and live execution inspection. `niwa-bash` also defers read.
 They name no agent roles and receive only workspace configuration and environment
 observations: no memory, journal, skills, tool listing, resources or Goal.
 Their prompts do not describe composing tools in eval; eval's description
@@ -882,7 +882,7 @@ explicit or model-initiated memory mutations. The manual owns root selection,
 frontmatter, index maintenance and forget semantics.
 
 The retained Skills observation points to `skill://` instead of enumerating
-skills. Read lists enabled sources; Grep searches descriptions, including
+skills. Read lists enabled sources; grep searches descriptions, including
 dormant and user-only guidance. Skill preparation remains a separate action.
 Stable invocation policy applies even with an empty catalog.
 
@@ -912,8 +912,8 @@ agent's snapshot.
 ## Resource addressing
 
 Filesystem-shaped tools consume one closed set of resource-address families.
-`Read` supports every family. The [operation matrix](address-to-resource.md#supported-families)
-defines where `Glob`, `Grep` and `ApplyPatch` apply. Addresses serialize
+`read` supports every family. The [operation matrix](address-to-resource.md#supported-families)
+defines where `glob`, `grep` and `ApplyPatch` apply. Addresses serialize
 canonical resource locators and do not replace target-native paths or mentions.
 Read `niwa://` to discover `niwa://docs/`, a sessionless, read-only view of
 packaged Markdown. Search starts at that subtree and excludes Elisp source.

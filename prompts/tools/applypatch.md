@@ -7,7 +7,7 @@ user's feedback asks for a revision.
 
 - Paths are absolute or relative to the session working directory. Writable
   resources are `workspace://work/`, `sessions://current/work/`, `sessions://current/plans/` descendants, explicit memory file descendants, and
-  authored HTML artifact files at `artifact://ID/files/PATH` (Read
+  authored HTML artifact files at `artifact://ID/files/PATH` (read
   `artifact://ID/files` to list them). A remote patch targets only one artifact
   and applies to the current files at its origin.
   Bare, root-only, and union addresses and other schemes are not patch targets.

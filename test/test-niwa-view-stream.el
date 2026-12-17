@@ -227,7 +227,7 @@ render would see once gptel has written the batch."
   "Out-of-order approvals and settlements never decorate an identical sibling."
   (niwa-view-stream-test--with-buffers
     (let ((niwa-view-tool-boundary-render-delay 0)
-          (call '(:name "Read" :args (:file_path "same"))))
+          (call '(:name "read" :args (:file_path "same"))))
       (niwa-view-stream-test--begin-live-turn view-buf data-buf)
       (with-current-buffer view-buf
         (niwa-view-test--insert-composer-draft "> quoted\nsecond line" 4))
@@ -250,10 +250,10 @@ render would see once gptel has written the batch."
             (should (= 4 (niwa-view-stream-test--draft-offset)))
             (save-excursion
               (goto-char (point-min))
-              (search-forward "Read: same")
+              (search-forward "read: same")
               (should-not (search-forward "Auto-approved" (line-end-position) t))
               (forward-line 1)
-              (search-forward "Read: same")
+              (search-forward "read: same")
               (search-forward "Auto-approved · once" (line-end-position))
               (should (equal "Second call only"
                              (get-text-property (match-beginning 0) 'help-echo)))
@@ -283,7 +283,7 @@ render would see once gptel has written the batch."
             (should (plist-get (nth 3 (car niwa-view--pending-tool-calls))
                                :settled)))
           (let ((text (niwa-view-stream-test--history view-buf)))
-            (should (string-match-p "✓ Read: same" text))
+            (should (string-match-p "✓ read: same" text))
             (should-not (string-match-p "●" text)))
           (with-current-buffer data-buf (niwa-view-stream-post-tool call))
           (should-not (with-current-buffer view-buf
@@ -298,15 +298,15 @@ render would see once gptel has written the batch."
            (spec '((file_path string) (offset integer) (limit integer)))
            ;; gptel's hooks see the model's plist; the pipeline sees the
            ;; positional values converted back in spec order, nils included.
-           (first '(:name "Read" :args (:limit 5 :file_path "a")))
-           (second '(:name "Read" :args (:file_path "b"))))
+           (first '(:name "read" :args (:limit 5 :file_path "a")))
+           (second '(:name "read" :args (:file_path "b"))))
       (niwa-view-stream-test--begin-live-turn view-buf data-buf)
       (niwa-view-stream-test--batch data-buf (list first second))
       (cl-labels ((event (type id call &rest extra)
                     (run-hook-with-args
                      'niwa-pipeline-tool-event-hook
                      (append (list :type type :tool-use-id id :data-buffer data-buf
-                                   :name "Read"
+                                   :name "read"
                                    :args (niwa-tool--positional-to-plist
                                           (mapcar (lambda (arg)
                                                     (plist-get (plist-get call :args)
@@ -322,7 +322,7 @@ render would see once gptel has written the batch."
                                  niwa-view--pending-tool-calls))))
         ;; One running row per call, not a bound twin beside each hook row.
         (should (= 2 (niwa-view-stream-test--count-substring
-                      "● Read" (niwa-view-stream-test--history view-buf))))
+                      "● read" (niwa-view-stream-test--history view-buf))))
         (event 'settled "second" second :status 'success)
         (with-current-buffer data-buf (niwa-view-stream-post-tool second))
         (with-current-buffer view-buf
@@ -654,9 +654,9 @@ render would see once gptel has written the batch."
   :doc "retains a terminal event until its parallel tool row is inserted"
   (niwa-view-stream-test--with-buffers
     (with-current-buffer data-buf
-      (insert "#+begin_tool (Read :file_path \"other\")\n")
+      (insert "#+begin_tool (read :file_path \"other\")\n")
       (let ((start (point)))
-        (insert "(:name \"Read\" :args (:file_path \"other\"))\n\nwaiting\n")
+        (insert "(:name \"read\" :args (:file_path \"other\"))\n\nwaiting\n")
         (put-text-property start (point) 'gptel '(tool . "call-other")))
       (insert "#+end_tool\n"))
     (niwa-view-stream-handle-execution-event
@@ -1028,7 +1028,7 @@ turn's later text, live and after reconstruction."
           (niwa-view-stream-handle-tool-progress
            (list :type 'progress :data-buffer data-buf
                  :tool-use-id "ptc-live"
-                 :facts '(:kind ptc :live-p t :active-tool "Read"
+                 :facts '(:kind ptc :live-p t :active-tool "read"
                           :completed-count 2))))
         (with-current-buffer view-buf
           (should (eq 'ptc
@@ -1340,7 +1340,7 @@ turn's later text, live and after reconstruction."
             (niwa-view-tool-spinner-style 'ascii)
             (niwa-view-spinner-power-policy 'full)
             (niwa-view--pending-tool-calls
-             '(("call-1" "Read" nil))))
+             '(("call-1" "read" nil))))
         (niwa-view--start-spinner "Working...")
         (niwa-view-stream-test--draw-running-rows)
         (niwa-view-test--insert-composer-draft
@@ -1422,39 +1422,39 @@ turn's later text, live and after reconstruction."
   ,test
   (test)
   :doc "fingerprints the tool name and its arguments"
-  (should (equal '("Read" (:file_path . "a"))
+  (should (equal '("read" (:file_path . "a"))
                  (niwa-view--pending-tool-fingerprint
-                  '(:name "Read" :args (:file_path "a")))))
+                  '(:name "read" :args (:file_path "a")))))
 
   :doc "different arguments fingerprint differently"
   (should-not (equal
                (niwa-view--pending-tool-fingerprint
-                '(:name "Read" :args (:file_path "a")))
+                '(:name "read" :args (:file_path "a")))
                (niwa-view--pending-tool-fingerprint
-                '(:name "Read" :args (:file_path "b")))))
+                '(:name "read" :args (:file_path "b")))))
 
   :doc "identical calls share a fingerprint"
   ;; gptel passes no call id, so two identical parallel calls cannot be
   ;; told apart here; the pending list keeps one entry per call instead.
   (should (equal
            (niwa-view--pending-tool-fingerprint
-            '(:name "Read" :args (:file_path "a")))
+            '(:name "read" :args (:file_path "a")))
            (niwa-view--pending-tool-fingerprint
-            '(:name "Read" :args (:file_path "a")))))
+            '(:name "read" :args (:file_path "a")))))
 
   :doc "the hook's model plist and the pipeline's spec-order plist agree"
   (should (equal
            (niwa-view--pending-tool-fingerprint
-            '(:name "Read" :args (:limit 5 :file_path "a")))
+            '(:name "read" :args (:limit 5 :file_path "a")))
            (niwa-view--pending-tool-fingerprint
-            '(:name "Read" :args (:file_path "a" :offset nil :limit 5)))))
+            '(:name "read" :args (:file_path "a" :offset nil :limit 5)))))
 
   :doc "a non-nil false value still distinguishes calls"
   (should-not (equal
                (niwa-view--pending-tool-fingerprint
-                '(:name "Grep" :args (:pattern "x" :multiline :json-false)))
+                '(:name "grep" :args (:pattern "x" :multiline :json-false)))
                (niwa-view--pending-tool-fingerprint
-                '(:name "Grep" :args (:pattern "x")))))
+                '(:name "grep" :args (:pattern "x")))))
 
   :doc "arguments past the printer's limits still distinguish calls"
   (should-not (equal
@@ -1497,7 +1497,7 @@ turn's later text, live and after reconstruction."
                  :args (:execution_id "exec-1" :chars "\C-c"))))
   (dolist (script '("(execution-io :execution_id \"exec-1\" :chars \"yes\\n\")"
                     "(execution-io :execution_id \"exec-1\" :chars nil)"
-                    "(execution-io :execution_id \"exec-1\" :chars \"\") (Read :file_path \"a\")"
+                    "(execution-io :execution_id \"exec-1\" :chars \"\") (read :file_path \"a\")"
                     "(execution-io :execution_id \"exec-1\" :chars \"\" :chars \"\")"
                     "(execution-io :execution_id \"exec-1\" :chars \"\" :yield_time_ms (identity 5000))"
                     "(execution-io :execution_id \"exec-1\" :chars \"\" :yield_time_ms 0)"
@@ -1651,19 +1651,19 @@ turn's later text, live and after reconstruction."
         (with-current-buffer data-buf
           (should-not
            (niwa-view-stream-pre-tool
-            '(:name "Read" :args (:file_path "a"))))
+            '(:name "read" :args (:file_path "a"))))
           (should-not
            (niwa-view-stream-pre-tool
-            '(:name "Grep" :args (:pattern "x"))))
+            '(:name "grep" :args (:pattern "x"))))
           (with-current-buffer view-buf
-            (should (equal '(((("Read" (:file_path . "a")) . 1) "Read" "a")
-                             ((("Grep" (:pattern . "x")) . 2) "Grep" "x"))
+            (should (equal '(((("read" (:file_path . "a")) . 1) "read" "a")
+                             ((("grep" (:pattern . "x")) . 2) "grep" "x"))
                            niwa-view--pending-tool-calls)))
           (should-not
            (niwa-view-stream-post-tool
-            '(:name "Read" :args (:file_path "a"))))))
+            '(:name "read" :args (:file_path "a"))))))
       (with-current-buffer view-buf
-        (should (equal '(((("Grep" (:pattern . "x")) . 2) "Grep" "x"))
+        (should (equal '(((("grep" (:pattern . "x")) . 2) "grep" "x"))
                        niwa-view--pending-tool-calls)))
       (should (= 3 render-count))))
 
@@ -1682,15 +1682,15 @@ turn's later text, live and after reconstruction."
         (with-current-buffer data-buf
           (dotimes (_ 2)
             (niwa-view-stream-pre-tool
-             '(:name "Read" :args (:file_path "a"))))
+             '(:name "read" :args (:file_path "a"))))
           (with-current-buffer view-buf
             (should (= 2 (length niwa-view--pending-tool-calls))))
           (niwa-view-stream-post-tool
-           '(:name "Read" :args (:file_path "a")))
+           '(:name "read" :args (:file_path "a")))
           (with-current-buffer view-buf
             (should (= 1 (length niwa-view--pending-tool-calls))))
           (niwa-view-stream-post-tool
-           '(:name "Read" :args (:file_path "a")))
+           '(:name "read" :args (:file_path "a")))
           (with-current-buffer view-buf
             (should-not niwa-view--pending-tool-calls))))))
 
@@ -1708,10 +1708,10 @@ turn's later text, live and after reconstruction."
         (with-current-buffer data-buf
           (should-not
            (niwa-view-stream-pre-tool
-            '(:name "Read" :args (:file_path "a"))))
+            '(:name "read" :args (:file_path "a"))))
           (should-not
            (niwa-view-stream-pre-tool
-            '(:name "Grep" :args (:pattern "x")))))
+            '(:name "grep" :args (:pattern "x")))))
         (should (= 0 render-count))
         ;; Debouncing/coalescing is asserted by the counts, not wall latency.
         (niwa-test--await 5 "tool-boundary render settles" (> render-count 0))
@@ -1738,11 +1738,11 @@ turn's later text, live and after reconstruction."
             (with-current-buffer data-buf
               (should-not
                (niwa-view-stream-pre-tool
-                '(:name "Read" :args (:file_path "a")))))
+                '(:name "read" :args (:file_path "a")))))
             (with-current-buffer view-buf
               (let* ((text (buffer-substring-no-properties
                             (point-min) (point-max)))
-                     (calling (string-match-p "● Read: a" text))
+                     (calling (string-match-p "● read: a" text))
                      (status (string-match-p "TASK STATUS" text)))
                 (should (numberp calling))
                 (should (numberp status))
@@ -1772,11 +1772,11 @@ turn's later text, live and after reconstruction."
             (with-current-buffer data-buf
               (should-not
                (niwa-view-stream-pre-tool
-                '(:name "Read" :args (:file_path "a")))))
+                '(:name "read" :args (:file_path "a")))))
             (with-current-buffer view-buf
               (let* ((text (buffer-substring-no-properties
                             (point-min) (point-max)))
-                     (calling (string-match-p "● Read: a" text))
+                     (calling (string-match-p "● read: a" text))
                      (status (string-match-p "TASK STATUS" text)))
                 (should (numberp calling))
                 (should (numberp status))
@@ -1806,17 +1806,17 @@ turn's later text, live and after reconstruction."
             (with-current-buffer data-buf
               (should-not
                (niwa-view-stream-pre-tool
-                '(:name "Read" :args (:file_path "a")))))
+                '(:name "read" :args (:file_path "a")))))
             (with-current-buffer view-buf
               (let* ((text (buffer-substring-no-properties
                             (point-min) (point-max)))
-                     (calling (string-match-p "● Read: a" text))
+                     (calling (string-match-p "● read: a" text))
                      (status (string-match-p "TASK STATUS" text)))
                 (should (numberp calling))
                 (should (numberp status))
                 (should (< calling status))
                 (should (= 1 (cl-loop with start = 0
-                                      while (string-match "● Read: a"
+                                      while (string-match "● read: a"
                                                           text start)
                                       count t
                                       do (setq start (match-end 0))))))))
@@ -1844,12 +1844,12 @@ turn's later text, live and after reconstruction."
             (with-current-buffer data-buf
               (should-not
                (niwa-view-stream-pre-tool
-                '(:name "Read" :args (:file_path "a")))))
+                '(:name "read" :args (:file_path "a")))))
             (with-current-buffer view-buf
               (let* ((text (buffer-substring-no-properties
                             (point-min) (point-max)))
                      (previous (string-match-p "Previous turn" text))
-                     (calling (string-match-p "● Read: a" text))
+                     (calling (string-match-p "● read: a" text))
                      (status (string-match-p "TASK STATUS" text)))
                 (should (numberp previous))
                 (should (numberp calling))
@@ -1884,12 +1884,12 @@ turn's later text, live and after reconstruction."
             (with-current-buffer data-buf
               (should-not
                (niwa-view-stream-pre-tool
-                '(:name "Read" :args (:file_path "a")))))
+                '(:name "read" :args (:file_path "a")))))
             (with-current-buffer view-buf
               (let* ((text (buffer-substring-no-properties
                             (point-min) (point-max)))
                      (existing (string-match-p "Existing response" text))
-                     (calling (string-match-p "● Read: a" text))
+                     (calling (string-match-p "● read: a" text))
                      (status (string-match-p "TASK STATUS" text)))
                 (should (numberp existing))
                 (should (numberp calling))
@@ -1923,12 +1923,12 @@ turn's later text, live and after reconstruction."
             (with-current-buffer data-buf
               (should-not
                (niwa-view-stream-pre-tool
-                '(:name "Read" :args (:file_path "a")))))
+                '(:name "read" :args (:file_path "a")))))
             (with-current-buffer view-buf
               (let* ((text (buffer-substring-no-properties
                             (point-min) (point-max)))
                      (previous (string-match-p "Previous turn" text))
-                     (calling (string-match-p "● Read: a" text))
+                     (calling (string-match-p "● read: a" text))
                      (status (string-match-p "AGENT STATUS" text)))
                 (should (numberp previous))
                 (should (numberp calling))
@@ -1960,13 +1960,13 @@ turn's later text, live and after reconstruction."
             (with-current-buffer data-buf
               (should-not
                (niwa-view-stream-pre-tool
-                '(:name "Read" :args (:file_path "a")))))
+                '(:name "read" :args (:file_path "a")))))
             (with-current-buffer view-buf
               (let* ((text (buffer-substring-no-properties
                             (point-min) (point-max)))
                      (header (string-match-p "niwa" text))
                      (previous (string-match-p "Previous turn" text))
-                     (calling (string-match-p "● Read: a" text))
+                     (calling (string-match-p "● read: a" text))
                      (status (string-match-p "TASK STATUS" text)))
                 (should (numberp header))
                 (should (numberp previous))
@@ -2002,12 +2002,12 @@ turn's later text, live and after reconstruction."
             (with-current-buffer data-buf
               (should-not
                (niwa-view-stream-pre-tool
-                '(:name "Read" :args (:file_path "a")))))
+                '(:name "read" :args (:file_path "a")))))
             (with-current-buffer view-buf
               (let* ((text (buffer-substring-no-properties
                             (point-min) (point-max)))
                      (previous (string-match-p "Previous turn" text))
-                     (calling (string-match-p "● Read: a" text))
+                     (calling (string-match-p "● read: a" text))
                      (status (string-match-p "TASK STATUS" text)))
                 (should (numberp previous))
                 (should (numberp calling))
@@ -2040,11 +2040,11 @@ turn's later text, live and after reconstruction."
               (with-current-buffer data-buf
                 (copy-marker (point-min))))
         (setq niwa-view--pending-tool-calls
-              (list (list "call-1" "Read" "a")))
+              (list (list "call-1" "read" "a")))
         (should (progn (niwa-view-render-live-update data-buf) t))
         (let* ((text (buffer-substring-no-properties (point-min) (point-max)))
                (response (string-match-p "assistant text" text))
-               (calling (string-match-p "● Read: a" text))
+               (calling (string-match-p "● read: a" text))
                (status (string-match-p "TASK STATUS" text)))
           (should (numberp response))
           (should (numberp calling))
@@ -2074,12 +2074,12 @@ turn's later text, live and after reconstruction."
               (with-current-buffer data-buf
                 (copy-marker (point-min))))
         (setq niwa-view--pending-tool-calls
-              (list (list "call-1" "Read" "a")))
+              (list (list "call-1" "read" "a")))
         (should (progn (niwa-view-render-live-update data-buf) t))
         (let* ((text (buffer-substring-no-properties (point-min) (point-max)))
                (old (string-match-p "old text" text))
                (response (string-match-p "assistant text" text))
-               (calling (string-match-p "● Read: a" text))
+               (calling (string-match-p "● read: a" text))
                (status (string-match-p "TASK STATUS" text)))
           (should-not old)
           (should (numberp response))
@@ -2150,13 +2150,13 @@ turn's later text, live and after reconstruction."
               (with-current-buffer data-buf
                 (copy-marker (point-min))))
         (setq niwa-view--pending-tool-calls
-              (list (list "call-1" "Read" "a")))
+              (list (list "call-1" "read" "a")))
         (should (progn (niwa-view-render-live-update data-buf) t))
         (let* ((text (buffer-substring-no-properties (point-min) (point-max)))
                (header (string-match-p "niwa" text))
                (old (string-match-p "old text" text))
                (response (string-match-p "assistant text" text))
-               (calling (string-match-p "● Read: a" text))
+               (calling (string-match-p "● read: a" text))
                (status (string-match-p "TASK STATUS" text)))
           (should (numberp header))
           (should-not old)
@@ -2302,12 +2302,12 @@ turn's later text, live and after reconstruction."
                   (with-current-buffer data-buf
                     (copy-marker (point-min))))
             (setq niwa-view--pending-tool-calls
-                  (list (list "call-1" "Read" "a"))))
+                  (list (list "call-1" "read" "a"))))
           (should (progn (niwa-view-render-live-update data-buf) t))
           (let* ((text (buffer-substring-no-properties (point-min) (point-max)))
                  (old (string-match-p "old text" text))
                  (response (string-match-p "assistant text" text))
-                 (calling (string-match-p "● Read: a" text))
+                 (calling (string-match-p "● read: a" text))
                  (status (string-match-p "Running   agent    /root/verifier" text)))
             (should-not old)
             (should (numberp response))
@@ -2371,12 +2371,12 @@ turn's later text, live and after reconstruction."
             (with-current-buffer data-buf
               (should-not
                (niwa-view-stream-pre-tool
-                '(:name "Read" :args (:file_path "a")))))
+                '(:name "read" :args (:file_path "a")))))
             (with-current-buffer view-buf
               (let* ((text (buffer-substring-no-properties
                             (point-min) (point-max)))
                      (previous (string-match-p "Previous turn" text))
-                     (calling (string-match-p "● Read: a" text))
+                     (calling (string-match-p "● read: a" text))
                      (status (string-match-p "TASK STATUS" text)))
                 (should (numberp previous))
                 (should (numberp calling))
@@ -2402,10 +2402,10 @@ turn's later text, live and after reconstruction."
         (with-current-buffer data-buf
           (should-not
            (niwa-view-stream-pre-tool
-            '(:name "Read" :args (:file_path "a"))))
+            '(:name "read" :args (:file_path "a"))))
           (should-not
            (niwa-view-stream-post-tool
-            '(:name "Read" :args (:file_path "a"))))))))
+            '(:name "read" :args (:file_path "a"))))))))
 
   :doc "Agent pre-tool hook does not add a duplicate pending Calling Agent line"
   (niwa-view-stream-test--with-buffers
@@ -2431,11 +2431,11 @@ turn's later text, live and after reconstruction."
   :doc "a parallel batch above the threshold runs and settles as one row"
   (niwa-view-stream-test--with-buffers
     (let ((niwa-view-tool-boundary-render-delay 0)
-          (calls '((:name "Read" :args (:file_path "a"))
-                   (:name "Read" :args (:file_path "b"))
-                   (:name "Read" :args (:file_path "c"))
-                   (:name "Grep" :args (:pattern "x"))
-                   (:name "Grep" :args (:pattern "y")))))
+          (calls '((:name "read" :args (:file_path "a"))
+                   (:name "read" :args (:file_path "b"))
+                   (:name "read" :args (:file_path "c"))
+                   (:name "grep" :args (:pattern "x"))
+                   (:name "grep" :args (:pattern "y")))))
       (with-current-buffer view-buf
         (setq niwa-view--in-flight-turn-start
               (copy-marker (niwa-view--history-insertion-marker)))
@@ -2450,7 +2450,7 @@ turn's later text, live and after reconstruction."
                      (point-min) (niwa-view-transcript-tail))))
           (should (= 1 (niwa-view-stream-test--count-substring
                         "5 calls: read 3 files, searched 2 patterns · 5 running" text)))
-          (should-not (string-match-p "Read: a" text))))
+          (should-not (string-match-p "read: a" text))))
       ;; gptel writes every result after the batch's post-tool hooks.
       (with-current-buffer data-buf
         (dolist (call calls)
@@ -2482,20 +2482,20 @@ turn's later text, live and after reconstruction."
         (setq niwa-view--data-turn-start
               (with-current-buffer data-buf (copy-marker (point-max)))))
       (with-current-buffer data-buf
-        (niwa-view-stream-pre-tool '(:name "Read" :args (:file_path "a")))
-        (niwa-view-stream-pre-tool '(:name "Grep" :args (:pattern "x"))))
+        (niwa-view-stream-pre-tool '(:name "read" :args (:file_path "a")))
+        (niwa-view-stream-pre-tool '(:name "grep" :args (:pattern "x"))))
       (with-current-buffer view-buf
         (let ((text (buffer-string)))
-          (should (string-match-p "● Read: a" text))
-          (should (string-match-p "● Grep: x" text))))
+          (should (string-match-p "● read: a" text))
+          (should (string-match-p "● grep: x" text))))
       (with-current-buffer data-buf
-        (niwa-view-stream-post-tool '(:name "Read" :args (:file_path "a"))))
+        (niwa-view-stream-post-tool '(:name "read" :args (:file_path "a"))))
       (with-current-buffer view-buf
         (let ((text (buffer-string)))
-          (should-not (string-match-p "Read: a" text))
+          (should-not (string-match-p "read: a" text))
           (should (= 1 (niwa-view-stream-test--count-substring
-                        "● Grep: x" text))))
-        (should (equal '("Grep" "x") (cdar niwa-view--pending-tool-calls))))))
+                        "● grep: x" text))))
+        (should (equal '("grep" "x") (cdar niwa-view--pending-tool-calls))))))
 
   :doc "repair audit redraw preserves a single-line composer and point"
   (niwa-view-stream-test--with-buffers
@@ -2596,12 +2596,12 @@ turn's later text, live and after reconstruction."
   (niwa-view-stream-test--with-buffers
     (with-current-buffer view-buf
       (setq niwa-view--pending-tool-calls
-            '(("call-1" "Read" nil)))
+            '(("call-1" "read" nil)))
       (let ((inhibit-read-only t)
             (tail-start (marker-position (niwa-view-transcript-tail-marker))))
         (goto-char (niwa-view-transcript-tail-marker))
         (set-marker-insertion-type (niwa-view-transcript-tail-marker) t)
-        (insert "Assistant\n| Calling Read...\n")
+        (insert "Assistant\n| Calling read...\n")
         (setq niwa-view--in-flight-turn-start
               (copy-marker tail-start nil))
         (set-marker niwa-view--status-marker (point))
@@ -2611,7 +2611,7 @@ turn's later text, live and after reconstruction."
       (niwa-view-stream-test--draw-running-rows)
       (setq niwa-view--data-turn-start
             (with-current-buffer data-buf (copy-marker (point-max))))
-      (should (string-match-p "● Read" (buffer-string)))
+      (should (string-match-p "● read" (buffer-string)))
       (let ((niwa-view-tool-boundary-render-delay 60))
         (niwa-view--full-rerender)
         ;; No timer: the live render queued behind the projection already
@@ -2619,9 +2619,9 @@ turn's later text, live and after reconstruction."
         (let ((text (buffer-substring-no-properties
                      (point-min) (point-max))))
           (should (= 0 (niwa-view-stream-test--count-substring
-                        "Calling Read" text)))
+                        "Calling read" text)))
           (should (= 1 (niwa-view-stream-test--count-substring
-                        "● Read" text)))
+                        "● read" text)))
           (should (text-property-any (point-min) (point-max)
                                      'niwa-view-pending-tool-live t))))))
 
@@ -2633,7 +2633,7 @@ turn's later text, live and after reconstruction."
         (goto-char (niwa-view-transcript-tail-marker))
         (set-marker-insertion-type (niwa-view-transcript-tail-marker) t)
         (setq start (point))
-        (insert "Assistant\n› Calling Read: niwa-pipeline.el...\n")
+        (insert "Assistant\n› Calling read: niwa-pipeline.el...\n")
         (setq niwa-view--in-flight-turn-start (copy-marker start nil))
         (set-marker niwa-view--status-marker (point))
         (set-marker niwa-view--interaction-marker (point))
@@ -2645,7 +2645,7 @@ turn's later text, live and after reconstruction."
       (niwa-view-render-live-update data-buf)
       (let ((text (buffer-substring-no-properties
                    (point-min) (point-max))))
-        (should (string-match-p "Calling Read: niwa-pipeline.el" text)))))
+        (should (string-match-p "Calling read: niwa-pipeline.el" text)))))
 
   :doc "explicit response bounds do not blank live tail without replacement content"
   (niwa-view-stream-test--with-buffers
@@ -2659,7 +2659,7 @@ turn's later text, live and after reconstruction."
           (goto-char (niwa-view-transcript-tail-marker))
           (set-marker-insertion-type (niwa-view-transcript-tail-marker) t)
           (setq tail-start (point))
-          (insert "Assistant\n... Thinking... (1 lines)\nCalling Read...\n")
+          (insert "Assistant\n... Thinking... (1 lines)\nCalling read...\n")
           (setq niwa-view--in-flight-turn-start
                 (copy-marker tail-start nil))
           (set-marker niwa-view--status-marker (point))
@@ -2673,7 +2673,7 @@ turn's later text, live and after reconstruction."
         (let ((text (buffer-substring-no-properties
                      (point-min) (point-max))))
           (should (string-match-p "Assistant" text))
-          (should (string-match-p "Calling Read" text))))))
+          (should (string-match-p "Calling read" text))))))
 
   :doc "incremental render keeps the progress row beside running calls"
   (niwa-view-stream-test--with-buffers
@@ -2684,39 +2684,39 @@ turn's later text, live and after reconstruction."
             (with-current-buffer data-buf (copy-marker (point-max))))
       (niwa-view--start-spinner "Thinking...")
       (setq niwa-view--pending-tool-calls
-            '(("call-1" "Read" nil)))
+            '(("call-1" "read" nil)))
       (niwa-view-render-live-update data-buf)
       (should (niwa-view-stream-test--rail-activity 'niwa-view-spinner-frame))
       (let ((text (buffer-substring-no-properties
                    (point-min) (point-max))))
         (should (string-search "Working" (niwa-view-test--rail-text)))
-        (should (string-match-p "● Read" text)))))
+        (should (string-match-p "● read" text)))))
 
   :doc "running calls are separate rows until the run outgrows the threshold"
   (niwa-view-stream-test--with-buffers
     (let ((niwa-view-tool-boundary-render-delay 0)
           (niwa-view-tool-group-collapse-threshold 3)
-          (first '((:name "Read" :args (:file_path "a"))
-                   (:name "Grep" :args (:pattern "x"))))
-          (second '((:name "Read" :args (:file_path "b"))
-                    (:name "Read" :args (:file_path "c")))))
+          (first '((:name "read" :args (:file_path "a"))
+                   (:name "grep" :args (:pattern "x"))))
+          (second '((:name "read" :args (:file_path "b"))
+                    (:name "read" :args (:file_path "c")))))
       (niwa-view-stream-test--begin-live-turn view-buf data-buf)
       (with-current-buffer view-buf (goto-char (point-min)))
       (niwa-view-stream-test--batch data-buf first)
       (let ((text (niwa-view-stream-test--history view-buf)))
-        (should (string-match-p "● Read: a" text))
-        (should (string-match-p "● Grep: x" text)))
+        (should (string-match-p "● read: a" text))
+        (should (string-match-p "● grep: x" text)))
       (niwa-view-stream-test--batch data-buf first t)
       (let ((text (niwa-view-stream-test--history view-buf)))
-        (should (string-match-p "✓ Read: a" text))
-        (should (string-match-p "✓ Grep: x" text))
+        (should (string-match-p "✓ read: a" text))
+        (should (string-match-p "✓ grep: x" text))
         (should-not (string-match-p "●" text)))
       ;; Two settled and two running calls: four rows become one group.
       (niwa-view-stream-test--batch data-buf second)
       (let ((text (niwa-view-stream-test--history view-buf)))
         (should (= 1 (niwa-view-stream-test--count-substring
                       "● 4 calls: read 3 files, searched 1 pattern · 2 running" text)))
-        (should-not (string-match-p "Read: a" text)))
+        (should-not (string-match-p "read: a" text)))
       (niwa-view-stream-test--batch data-buf second t)
       (let ((text (niwa-view-stream-test--history view-buf)))
         (should (= 1 (niwa-view-stream-test--count-substring
@@ -2726,24 +2726,24 @@ turn's later text, live and after reconstruction."
   :doc "identical parallel calls each count as running"
   (niwa-view-stream-test--with-buffers
     (let ((niwa-view-tool-boundary-render-delay 0)
-          (call '(:name "Read" :args (:file_path "a"))))
+          (call '(:name "read" :args (:file_path "a"))))
       (niwa-view-stream-test--begin-live-turn view-buf data-buf)
       (niwa-view-stream-test--batch data-buf (list call call))
       (should (= 2 (niwa-view-stream-test--count-substring
-                    "● Read: a" (niwa-view-stream-test--history view-buf))))
+                    "● read: a" (niwa-view-stream-test--history view-buf))))
       (with-current-buffer data-buf
         (niwa-view-stream-post-tool call))
       (should (= 1 (niwa-view-stream-test--count-substring
-                    "● Read: a" (niwa-view-stream-test--history view-buf))))))
+                    "● read: a" (niwa-view-stream-test--history view-buf))))))
 
   :doc "a run folding under the reader stays open and keeps the reader's row"
   (niwa-view-stream-test--with-buffers
     (let ((niwa-view-tool-boundary-render-delay 0)
           (niwa-view-tool-group-collapse-threshold 3)
-          (calls '((:name "Read" :args (:file_path "a"))
-                   (:name "Read" :args (:file_path "b"))
-                   (:name "Read" :args (:file_path "c"))))
-          (fourth '((:name "Read" :args (:file_path "d")))))
+          (calls '((:name "read" :args (:file_path "a"))
+                   (:name "read" :args (:file_path "b"))
+                   (:name "read" :args (:file_path "c"))))
+          (fourth '((:name "read" :args (:file_path "d")))))
       (niwa-view-stream-test--begin-live-turn view-buf data-buf)
       (dolist (call calls)
         (niwa-view-stream-test--batch data-buf (list call))
@@ -2753,16 +2753,16 @@ turn's later text, live and after reconstruction."
         (with-current-buffer view-buf
           (niwa-view-test--insert-composer-draft "> quoted\nsecond line" 4)
           (goto-char (point-min))
-          (search-forward "Read: c")
+          (search-forward "read: c")
           (set-window-point (selected-window) (point)))
         (niwa-view-stream-test--batch data-buf fourth)
         (with-current-buffer view-buf
           (let ((text (niwa-view-stream-test--history view-buf)))
             (should (string-match-p "4 calls: read 4 files · 1 running" text))
-            (should (string-match-p "Read: c" text)))
+            (should (string-match-p "read: c" text)))
           (should (< (point) (niwa-view--history-insertion-marker)))
           (should (string-match-p
-                   "Read: c"
+                   "read: c"
                    (buffer-substring-no-properties
                     (line-beginning-position) (line-end-position))))
           (should (equal "> quoted\nsecond line" (niwa-view-composer-draft-text)))
@@ -2772,17 +2772,17 @@ turn's later text, live and after reconstruction."
         (niwa-view-stream-test--batch data-buf fourth t)
         (let ((text (niwa-view-stream-test--history view-buf)))
           (should (string-match-p "✓ 4 calls: read 4 files" text))
-          (should (string-match-p "Read: c" text))))))
+          (should (string-match-p "read: c" text))))))
 
   :doc "a running-only group keeps its visited member and remembers expansion"
   (dolist (leave-before-settlement '(nil t))
     (niwa-view-stream-test--with-buffers
       (let ((niwa-view-tool-boundary-render-delay 0)
             (niwa-view-tool-group-collapse-threshold 3)
-            (calls '((:name "Read" :args (:file_path "a"))
-                     (:name "Read" :args (:file_path "b"))
-                     (:name "Read" :args (:file_path "c"))
-                     (:name "Read" :args (:file_path "d")))))
+            (calls '((:name "read" :args (:file_path "a"))
+                     (:name "read" :args (:file_path "b"))
+                     (:name "read" :args (:file_path "c"))
+                     (:name "read" :args (:file_path "d")))))
         (niwa-view-stream-test--begin-live-turn view-buf data-buf)
         (when leave-before-settlement
           (niwa-view-stream-test--insert-data data-buf "Let me check.\n" 'response))
@@ -2797,14 +2797,14 @@ turn's later text, live and after reconstruction."
           (with-current-buffer view-buf
             (niwa-view-test--insert-composer-draft "> quoted\nsecond line" 4)
             (goto-char (point-min))
-            (search-forward "Read: c")
+            (search-forward "read: c")
             (set-window-point (selected-window) (point)))
           (niwa-view-stream-test--batch data-buf (last calls))
           (with-current-buffer view-buf
             (should (string-match-p "4 calls: read 4 files · 4 running"
                                     (niwa-view-stream-test--history view-buf)))
             (should (string-suffix-p
-                     "Read: c" (buffer-substring-no-properties
+                     "read: c" (buffer-substring-no-properties
                                 (line-beginning-position) (point))))
             (should (equal "c" (get-text-property
                                 (point) 'niwa-view-pending-tool-use-id)))
@@ -2814,7 +2814,7 @@ turn's later text, live and after reconstruction."
               (set-window-point (selected-window) (point))))
           ;; A second render after leaving must not hide the running rows.
           (niwa-view-render-live-update data-buf)
-          (should (string-match-p "Read: c"
+          (should (string-match-p "read: c"
                                   (niwa-view-stream-test--history view-buf)))
           ;; Results use the pipeline id in their gptel property, as gptel does.
           ;; Debouncing removes every pending entry before the next redraw.
@@ -2824,7 +2824,7 @@ turn's later text, live and after reconstruction."
                 (when leave-before-settlement
                   (niwa-view-stream-test--insert-data
                    data-buf (concat (when (equal id "a") "\n\n")
-                                    "#+begin_tool Read\n") nil))
+                                    "#+begin_tool read\n") nil))
                 (niwa-view-stream-test--insert-data
                  data-buf (format "%S\n\nresult\n" call) (cons 'tool id))
                 (when leave-before-settlement
@@ -2837,19 +2837,19 @@ turn's later text, live and after reconstruction."
           (with-current-buffer view-buf
             (should (string-match-p "✓ 4 calls: read 4 files"
                                     (niwa-view-stream-test--history view-buf)))
-            (should (string-match-p "Read: c"
+            (should (string-match-p "read: c"
                                     (niwa-view-stream-test--history view-buf)))
             (should (equal "> quoted\nsecond line" (niwa-view-composer-draft-text)))
             (if leave-before-settlement
                 (should (= 4 (niwa-view-stream-test--draft-offset)))
               (should (string-match-p
-                       "Read: c" (buffer-substring-no-properties
+                       "read: c" (buffer-substring-no-properties
                                   (line-beginning-position) (line-end-position)))))
             (niwa-view-stream-test--leave-row-for-draft 4)
             (set-window-point (selected-window) (point)))
           (niwa-view-render-live-update data-buf)
           (with-current-buffer view-buf
-            (should (string-match-p "Read: c"
+            (should (string-match-p "read: c"
                                     (niwa-view-stream-test--history view-buf)))
             (should (equal "> quoted\nsecond line" (niwa-view-composer-draft-text)))
             (should (= 4 (niwa-view-stream-test--draft-offset))))))))
@@ -2858,10 +2858,10 @@ turn's later text, live and after reconstruction."
   (niwa-view-stream-test--with-buffers
     (let ((niwa-view-tool-boundary-render-delay 0)
           (niwa-view-tool-group-collapse-threshold 3)
-          (calls '((:name "Read" :args (:file_path "a"))
-                   (:name "Read" :args (:file_path "b"))
-                   (:name "Read" :args (:file_path "c"))
-                   (:name "Read" :args (:file_path "d")))))
+          (calls '((:name "read" :args (:file_path "a"))
+                   (:name "read" :args (:file_path "b"))
+                   (:name "read" :args (:file_path "c"))
+                   (:name "read" :args (:file_path "d")))))
       (niwa-view-stream-test--begin-live-turn view-buf data-buf)
       (niwa-view-stream-test--batch data-buf (butlast calls))
       (save-window-excursion
@@ -2869,12 +2869,12 @@ turn's later text, live and after reconstruction."
         (with-current-buffer view-buf
           (niwa-view-test--insert-composer-draft "> quoted\nsecond line" 4)
           (goto-char (point-min))
-          (search-forward "Read: c")
+          (search-forward "read: c")
           (set-window-point (selected-window) (point)))
         (niwa-view-stream-test--batch data-buf (last calls))
         (with-current-buffer view-buf
           (should (string-suffix-p
-                   "Read: c" (buffer-substring-no-properties
+                   "read: c" (buffer-substring-no-properties
                               (line-beginning-position) (point))))
           (niwa-view-stream-stop)
           (niwa-view-stream-test--leave-row-for-draft 4)
@@ -2885,7 +2885,7 @@ turn's later text, live and after reconstruction."
         (with-current-buffer view-buf
           (let ((text (niwa-view-stream-test--history view-buf)))
             (should (string-match-p "4 calls: read 4 files · 4 running" text))
-            (should-not (string-match-p "Read: c" text)))
+            (should-not (string-match-p "read: c" text)))
           (should (equal "> quoted\nsecond line" (niwa-view-composer-draft-text)))
           (should (= 4 (niwa-view-stream-test--draft-offset)))))))
 
@@ -2893,27 +2893,27 @@ turn's later text, live and after reconstruction."
   (niwa-view-stream-test--with-buffers
     (let ((niwa-view-tool-boundary-render-delay 0)
           (niwa-view-tool-group-collapse-threshold 3)
-          (calls '((:name "Read" :args (:file_path "a"))
-                   (:name "Read" :args (:file_path "b"))
-                   (:name "Read" :args (:file_path "c")))))
+          (calls '((:name "read" :args (:file_path "a"))
+                   (:name "read" :args (:file_path "b"))
+                   (:name "read" :args (:file_path "c")))))
       (niwa-view-stream-test--begin-live-turn view-buf data-buf)
       ;; Results land before their post-tool hooks run, so for a moment the
       ;; run counts past the threshold and folds by default.
       (niwa-view-stream-test--batch data-buf calls)
       (niwa-view-stream-test--batch data-buf calls t)
       (with-current-buffer view-buf
-        (should (string-match-p "✓ Read: c"
+        (should (string-match-p "✓ read: c"
                                 (niwa-view-stream-test--history view-buf)))
         (goto-char (point-min))
-        (search-forward "Read: c")
+        (search-forward "read: c")
         (niwa-view-toggle-section)
         (should (string-match-p "result" (niwa-view-stream-test--history view-buf)))
         (niwa-view-test--insert-composer-draft "> quoted\nsecond line" 4))
       (niwa-view-stream-test--batch
-       data-buf '((:name "Read" :args (:file_path "d"))))
+       data-buf '((:name "read" :args (:file_path "d"))))
       (let ((text (niwa-view-stream-test--history view-buf)))
         (should (string-match-p "4 calls: read 4 files · 1 running" text))
-        (should (string-match-p "Read: c" text))
+        (should (string-match-p "read: c" text))
         (should (string-match-p "result" text)))
       (with-current-buffer view-buf
         (should (equal "> quoted\nsecond line" (niwa-view-composer-draft-text))))))
@@ -2922,10 +2922,10 @@ turn's later text, live and after reconstruction."
   (niwa-view-stream-test--with-buffers
     (let ((niwa-view-tool-boundary-render-delay 0)
           (niwa-view-tool-group-collapse-threshold 3)
-          (calls '((:name "Read" :args (:file_path "a"))
-                   (:name "Read" :args (:file_path "b"))
-                   (:name "Read" :args (:file_path "c"))
-                   (:name "Grep" :args (:pattern "x")))))
+          (calls '((:name "read" :args (:file_path "a"))
+                   (:name "read" :args (:file_path "b"))
+                   (:name "read" :args (:file_path "c"))
+                   (:name "grep" :args (:pattern "x")))))
       (niwa-view-stream-test--begin-live-turn view-buf data-buf)
       (with-current-buffer view-buf
         (niwa-view-test--insert-composer-draft "> quoted\nsecond line" 4)
@@ -2935,13 +2935,13 @@ turn's later text, live and after reconstruction."
         (niwa-view-stream-test--batch data-buf (list call) t))
       (with-current-buffer data-buf
         (niwa-view-stream-test--insert-data
-         data-buf "(:name \"Grep\" :args (:pattern \"x\"))\n\nError: tool failed\n"
+         data-buf "(:name \"grep\" :args (:pattern \"x\"))\n\nError: tool failed\n"
          (cons 'tool "grep-x"))
         (niwa-view-stream-post-tool (car (last calls))))
       (let ((text (niwa-view-stream-test--history view-buf)))
         (should (string-match-p
                  "! 4 calls: read 3 files, searched 1 pattern (1 failed) ▸$" text))
-        (should-not (string-match-p "Read: a\\|Grep: x" text)))
+        (should-not (string-match-p "read: a\\|grep: x" text)))
       (with-current-buffer view-buf
         (should (equal "> quoted\nsecond line" (niwa-view-composer-draft-text)))
         (should (= 4 (niwa-view-stream-test--draft-offset))))))
@@ -2952,42 +2952,42 @@ turn's later text, live and after reconstruction."
           (niwa-view-tool-group-collapse-threshold 3))
       (niwa-view-stream-test--begin-live-turn view-buf data-buf)
       (niwa-view-stream-test--batch
-       data-buf (list '(:name "Read" :args (:file_path "a"))
-                      '(:name "Read" :args (:file_path "b"))
-                      '(:name "Read" :args (:file_path "c")))
+       data-buf (list '(:name "read" :args (:file_path "a"))
+                      '(:name "read" :args (:file_path "b"))
+                      '(:name "read" :args (:file_path "c")))
        t)
       (niwa-view-stream-test--insert-data
        data-buf "Now the tests.\n" 'response)
       (niwa-view-stream-test--batch
-       data-buf (list '(:name "Grep" :args (:pattern "x"))))
+       data-buf (list '(:name "grep" :args (:pattern "x"))))
       (let* ((text (niwa-view-stream-test--history view-buf))
              (prose (string-match-p "Now the tests" text))
-             (running (string-match-p "● Grep: x" text)))
+             (running (string-match-p "● grep: x" text)))
         (should prose)
         (should running)
         (should (< prose running))
         ;; The earlier run keeps its own rows; nothing crosses the prose.
-        (should (string-match-p "✓ Read: a" text))
+        (should (string-match-p "✓ read: a" text))
         (should-not (string-match-p "running" text)))))
 
   :doc "stopping a turn redraws its run from the transcript, counting only calls that ran"
   (niwa-view-stream-test--with-buffers
     (let ((niwa-view-tool-boundary-render-delay 0)
           (niwa-view-tool-group-collapse-threshold 3)
-          (settled '((:name "Read" :args (:file_path "a"))
-                     (:name "Read" :args (:file_path "b"))
-                     (:name "Read" :args (:file_path "c"))
-                     (:name "Read" :args (:file_path "d")))))
+          (settled '((:name "read" :args (:file_path "a"))
+                     (:name "read" :args (:file_path "b"))
+                     (:name "read" :args (:file_path "c"))
+                     (:name "read" :args (:file_path "d")))))
       (niwa-view-stream-test--begin-live-turn view-buf data-buf)
       (niwa-view-stream-test--batch data-buf settled t)
       (niwa-view-stream-test--batch
-       data-buf (list '(:name "Grep" :args (:pattern "x"))))
+       data-buf (list '(:name "grep" :args (:pattern "x"))))
       (should (string-match-p "● 5 calls: read 4 files, searched 1 pattern · 1 running"
                               (niwa-view-stream-test--history view-buf)))
       (with-current-buffer view-buf
         (niwa-view-stream-stop)
         (let ((text (niwa-view-stream-test--history view-buf)))
-          ;; The Grep never reached the transcript, so it no longer counts.
+          ;; The grep never reached the transcript, so it no longer counts.
           (should (string-match-p "✓ 4 calls: read 4 files ▸\n" text))
           (should-not (string-match-p "searched" text))
           (should-not (string-match-p "running" text))
@@ -3009,20 +3009,20 @@ turn's later text, live and after reconstruction."
       (with-current-buffer view-buf
         (niwa-view-test--insert-composer-draft "> quoted\nsecond line" 4))
       (niwa-view-stream-test--batch
-       data-buf (list '(:name "Read" :args (:file_path "a"))
-                      '(:name "Read" :args (:file_path "b")))
+       data-buf (list '(:name "read" :args (:file_path "a"))
+                      '(:name "read" :args (:file_path "b")))
        t)
       (niwa-view-stream-test--batch
-       data-buf (list '(:name "Grep" :args (:pattern "x"))
-                      '(:name "Grep" :args (:pattern "y"))))
+       data-buf (list '(:name "grep" :args (:pattern "x"))
+                      '(:name "grep" :args (:pattern "y"))))
       (should (string-match-p "· 2 running"
                               (niwa-view-stream-test--history view-buf)))
       (with-current-buffer view-buf
         (niwa-view-stream-stop)
         (let ((text (niwa-view-stream-test--history view-buf)))
-          (should (string-match-p "✓ Read: a" text))
-          (should (string-match-p "✓ Read: b" text))
-          (should-not (string-match-p "Grep\\|running\\|files" text)))
+          (should (string-match-p "✓ read: a" text))
+          (should (string-match-p "✓ read: b" text))
+          (should-not (string-match-p "grep\\|running\\|files" text)))
         (should (equal "> quoted\nsecond line" (niwa-view-composer-draft-text)))
         (should (= 4 (niwa-view-stream-test--draft-offset))))))
 
@@ -3030,14 +3030,14 @@ turn's later text, live and after reconstruction."
   (niwa-view-stream-test--with-buffers
     (let ((niwa-view-tool-boundary-render-delay 0)
           (niwa-view-tool-group-collapse-threshold 3)
-          (running '((:name "Grep" :args (:pattern "x"))
-                     (:name "Grep" :args (:pattern "y")))))
+          (running '((:name "grep" :args (:pattern "x"))
+                     (:name "grep" :args (:pattern "y")))))
       (niwa-view-stream-test--begin-live-turn view-buf data-buf)
       (niwa-view-stream-test--batch
-       data-buf (list '(:name "Read" :args (:file_path "a"))
-                      '(:name "Read" :args (:file_path "b"))
-                      '(:name "Read" :args (:file_path "c"))
-                      '(:name "Read" :args (:file_path "d")))
+       data-buf (list '(:name "read" :args (:file_path "a"))
+                      '(:name "read" :args (:file_path "b"))
+                      '(:name "read" :args (:file_path "c"))
+                      '(:name "read" :args (:file_path "d")))
        t)
       (with-current-buffer view-buf
         (goto-char (point-min))
@@ -3048,16 +3048,16 @@ turn's later text, live and after reconstruction."
         (should (string-match-p "6 calls: read 4 files, searched 2 patterns · 2 running"
                                 text))
         ;; Settled children and the running calls are all listed.
-        (should (string-match-p "Read: a" text))
-        (should (string-match-p "● Grep: x" text))
-        (should (string-match-p "● Grep: y" text)))
+        (should (string-match-p "read: a" text))
+        (should (string-match-p "● grep: x" text))
+        (should (string-match-p "● grep: y" text)))
       (niwa-view-stream-test--batch data-buf running t)
       (let ((text (niwa-view-stream-test--history view-buf)))
         (should (string-match-p "✓ 6 calls: read 4 files, searched 2 patterns" text))
         (should-not (string-match-p "running" text))
         ;; Still expanded: the settled calls are listed as children.
-        (should (string-match-p "Grep: y" text))
-        (should (string-match-p "Read: a" text)))))
+        (should (string-match-p "grep: y" text))
+        (should (string-match-p "read: a" text)))))
 
   :doc "a folded running group stays folded while it grows"
   (niwa-view-stream-test--with-buffers
@@ -3065,28 +3065,28 @@ turn's later text, live and after reconstruction."
           (niwa-view-tool-group-collapse-threshold 3))
       (niwa-view-stream-test--begin-live-turn view-buf data-buf)
       (niwa-view-stream-test--batch
-       data-buf (list '(:name "Read" :args (:file_path "a"))
-                      '(:name "Read" :args (:file_path "b"))
-                      '(:name "Read" :args (:file_path "c"))
-                      '(:name "Read" :args (:file_path "d")))
+       data-buf (list '(:name "read" :args (:file_path "a"))
+                      '(:name "read" :args (:file_path "b"))
+                      '(:name "read" :args (:file_path "c"))
+                      '(:name "read" :args (:file_path "d")))
        t)
       (niwa-view-stream-test--batch
-       data-buf (list '(:name "Grep" :args (:pattern "x"))))
+       data-buf (list '(:name "grep" :args (:pattern "x"))))
       (let ((text (niwa-view-stream-test--history view-buf)))
         (should (string-match-p "· 1 running" text))
-        (should-not (string-match-p "Read: a" text))
-        (should-not (string-match-p "Grep: x" text)))))
+        (should-not (string-match-p "read: a" text))
+        (should-not (string-match-p "grep: x" text)))))
 
   :doc "calls opening a response or following its prose keep their layout"
-  (dolist (case (list (list nil '((:name "Read" :args (:file_path "a"))
-                                  (:name "Grep" :args (:pattern "x"))))
-                      (list nil '((:name "Read" :args (:file_path "a"))
-                                  (:name "Read" :args (:file_path "b"))
-                                  (:name "Read" :args (:file_path "c"))
-                                  (:name "Grep" :args (:pattern "x"))))
+  (dolist (case (list (list nil '((:name "read" :args (:file_path "a"))
+                                  (:name "grep" :args (:pattern "x"))))
+                      (list nil '((:name "read" :args (:file_path "a"))
+                                  (:name "read" :args (:file_path "b"))
+                                  (:name "read" :args (:file_path "c"))
+                                  (:name "grep" :args (:pattern "x"))))
                       (list "Let me look.\n"
-                            '((:name "Read" :args (:file_path "a"))
-                              (:name "Grep" :args (:pattern "x"))))))
+                            '((:name "read" :args (:file_path "a"))
+                              (:name "grep" :args (:pattern "x"))))))
     (niwa-view-stream-test--with-buffers
       (let ((prose (car case))
             (calls (cadr case))
@@ -3125,8 +3125,8 @@ turn's later text, live and after reconstruction."
       (let ((before (niwa-view-stream-test--history view-buf)))
         (niwa-view-stream-test--begin-live-turn view-buf data-buf)
         (niwa-view-stream-test--batch
-         data-buf (list '(:name "Read" :args (:file_path "a"))))
-        (should (string-match-p "Assistant\n  ● Read: a"
+         data-buf (list '(:name "read" :args (:file_path "a"))))
+        (should (string-match-p "Assistant\n  ● read: a"
                                 (niwa-view-stream-test--history view-buf)))
         (with-current-buffer view-buf
           (niwa-view-stream-stop))
@@ -3139,7 +3139,7 @@ turn's later text, live and after reconstruction."
       (niwa-view-stream-test--insert-data
        data-buf "Let me look.\n" 'response)
       (niwa-view-stream-test--batch
-       data-buf (list '(:name "Read" :args (:file_path "a"))))
+       data-buf (list '(:name "read" :args (:file_path "a"))))
       (should (= 1 (niwa-view-stream-test--count-substring
                     "Assistant\n"
                     (niwa-view-stream-test--history view-buf))))))
@@ -3148,7 +3148,7 @@ turn's later text, live and after reconstruction."
   (niwa-view-stream-test--with-buffers
     (let ((niwa-view-tool-boundary-render-delay 0)
           (niwa-view-tool-group-collapse-threshold 3)
-          (calls (mapcar (lambda (file) (list :name "Read" :args (list :file_path file)))
+          (calls (mapcar (lambda (file) (list :name "read" :args (list :file_path file)))
                          '("a" "b" "c" "d"))))
       (niwa-view-stream-test--begin-live-turn view-buf data-buf)
       (with-current-buffer view-buf (goto-char (point-min)))
@@ -3167,7 +3167,7 @@ turn's later text, live and after reconstruction."
         (event 'settled (car calls) "id-1")
         (let ((text (niwa-view-stream-test--history view-buf)))
           (should (string-match-p "● 4 calls: read 4 files · 3 running" text))
-          (should-not (string-match-p "Read: b" text)))
+          (should-not (string-match-p "read: b" text)))
         (dolist (call (cdr calls))
           (event 'settled call (format "id-%d" (1+ (cl-position call calls)))))
         ;; Every call finished, results still due: a finished group row.
@@ -3185,7 +3185,7 @@ turn's later text, live and after reconstruction."
   (niwa-view-stream-test--with-buffers
     (let ((niwa-view-tool-boundary-render-delay 0)
           (niwa-view-tool-group-collapse-threshold 3)
-          (calls (mapcar (lambda (file) (list :name "Read" :args (list :file_path file)))
+          (calls (mapcar (lambda (file) (list :name "read" :args (list :file_path file)))
                          '("a" "b" "c" "d"))))
       (niwa-view-stream-test--begin-live-turn view-buf data-buf)
       (with-current-buffer view-buf (goto-char (point-min)))
@@ -3214,8 +3214,8 @@ turn's later text, live and after reconstruction."
   :doc "a call reported finished draws a still finished row below the threshold"
   (niwa-view-stream-test--with-buffers
     (let ((niwa-view-tool-boundary-render-delay 0)
-          (calls '((:name "Read" :args (:file_path "a"))
-                   (:name "Grep" :args (:pattern "x")))))
+          (calls '((:name "read" :args (:file_path "a"))
+                   (:name "grep" :args (:pattern "x")))))
       (niwa-view-stream-test--begin-live-turn view-buf data-buf)
       (niwa-view-stream-test--batch data-buf calls)
       (run-hook-with-args 'niwa-pipeline-tool-event-hook
@@ -3227,7 +3227,7 @@ turn's later text, live and after reconstruction."
                                         :data-buffer data-buf)
                                   (car calls)))
       (let ((text (niwa-view-stream-test--history view-buf)))
-        (should (string-match-p "  ✓ Read: a\n  ● Grep: x" text)))
+        (should (string-match-p "  ✓ read: a\n  ● grep: x" text)))
       (with-current-buffer view-buf
         ;; Only the running call is animated.
         (should (= 1 (length niwa-view--spinner-tool-targets))))))
@@ -3241,7 +3241,7 @@ turn's later text, live and after reconstruction."
       (with-current-buffer view-buf
         (niwa-view-test--insert-composer-draft "> quoted\nsecond line" 4))
       (niwa-view-stream-test--batch
-       data-buf (mapcar (lambda (file) (list :name "Read" :args (list :file_path file)))
+       data-buf (mapcar (lambda (file) (list :name "read" :args (list :file_path file)))
                         '("a" "b" "c" "d"))
        t)
       (with-current-buffer view-buf
@@ -3249,8 +3249,8 @@ turn's later text, live and after reconstruction."
         (search-forward "read 4 files")
         (niwa-view-toggle-section))
       (niwa-view-stream-test--batch
-       data-buf '((:name "Grep" :args (:pattern "x"))
-                  (:name "Grep" :args (:pattern "y"))))
+       data-buf '((:name "grep" :args (:pattern "x"))
+                  (:name "grep" :args (:pattern "y"))))
       (cl-flet ((toggle ()
                   (with-current-buffer view-buf
                     (goto-char (point-min))
@@ -3260,13 +3260,13 @@ turn's later text, live and after reconstruction."
         ;; Fold: one running header, no running rows left behind.
         (let ((text (toggle)))
           (should (= 1 (niwa-view-stream-test--count-substring header text)))
-          (should-not (string-match-p "Grep: x\\|Read: a" text)))
+          (should-not (string-match-p "grep: x\\|read: a" text)))
         ;; Unfold: settled children and running calls are listed again.
         (let ((text (toggle)))
           (should (= 1 (niwa-view-stream-test--count-substring header text)))
-          (should (string-match-p "Read: a" text))
-          (should (= 1 (niwa-view-stream-test--count-substring "● Grep: x" text)))
-          (should (= 1 (niwa-view-stream-test--count-substring "● Grep: y" text)))))
+          (should (string-match-p "read: a" text))
+          (should (= 1 (niwa-view-stream-test--count-substring "● grep: x" text)))
+          (should (= 1 (niwa-view-stream-test--count-substring "● grep: y" text)))))
       (with-current-buffer view-buf
         (should (equal "> quoted\nsecond line" (niwa-view-composer-draft-text)))
         (should (= 2 (length niwa-view--pending-tool-calls))))))
@@ -3286,12 +3286,12 @@ turn's later text, live and after reconstruction."
             (dolist (file '("a" "b" "c" "d"))
               (niwa-view-stream-test--insert-data
                archive (format "%S\n\nresult\n"
-                               (list :name "Read" :args (list :file_path file)))
+                               (list :name "read" :args (list :file_path file)))
                (cons 'tool (concat "old-" file))))
             (niwa-view-stream-test--insert-data archive "Old answer.\n" 'response)
             (niwa-view-stream-test--begin-live-turn view-buf data-buf)
             (niwa-view-stream-test--batch
-             data-buf '((:name "Grep" :args (:pattern "x"))))
+             data-buf '((:name "grep" :args (:pattern "x"))))
             (with-current-buffer view-buf
               (setq niwa-view-segments--number 1
                     niwa-view-segments--buffer archive)
@@ -3309,7 +3309,7 @@ turn's later text, live and after reconstruction."
                   (niwa-view-render-live-update data-buf)
                   (let ((after (niwa-view-stream-test--history view-buf)))
                     (should (equal before after))
-                    (should-not (string-match-p "Grep: x" after)))))))
+                    (should-not (string-match-p "grep: x" after)))))))
         (with-current-buffer view-buf
           (setq niwa-view-segments--number nil
                 niwa-view-segments--buffer nil))
@@ -3491,14 +3491,14 @@ turn's later text, live and after reconstruction."
         (setq-local niwa--session session)
         (niwa-view--start-spinner "Working...")
         (setq niwa-view--pending-tool-calls
-              (list (list "call-1" "Read" "a")))
+              (list (list "call-1" "read" "a")))
         (niwa-view-stream-test--draw-running-rows)
         (setf (niwa-session-pending-follow-ups session)
               (list (list :input "queued while busy"
                           :display-text "queued while busy")))
         (niwa-view--interaction-rebuild)
         (let* ((text (buffer-substring-no-properties (point-min) (point-max)))
-               (calling (string-match-p "● Read: a" text))
+               (calling (string-match-p "● read: a" text))
                (queued (string-match-p "queued while busy" text)))
           (should calling)
           (should queued)
@@ -3516,7 +3516,7 @@ turn's later text, live and after reconstruction."
         (setq niwa-view--data-turn-start
               (with-current-buffer data-buf (copy-marker (point-max))))
         (setq niwa-view--pending-tool-calls
-              (list (list "call-1" "Read" nil)))
+              (list (list "call-1" "read" nil)))
         (add-hook 'after-change-functions
                   (lambda (&rest _ignore)
                     (cl-incf changes))
@@ -3537,7 +3537,7 @@ turn's later text, live and after reconstruction."
       (niwa-view-test--insert-composer-draft "draft\n> keep typing" 8)
       (let ((input-offset (niwa-view-stream-test--draft-offset)))
         (setq niwa-view--pending-tool-calls
-              (list (list "call-1" "Read" nil)))
+              (list (list "call-1" "read" nil)))
         (niwa-view-stream-test--draw-running-rows)
         (should (equal "draft\n> keep typing"
                        (niwa-view-composer-draft-text)))
@@ -3589,7 +3589,7 @@ turn's later text, live and after reconstruction."
                                 (niwa-view-composer-draft-start view-buf))))
           (with-current-buffer data-buf
             (niwa-view-stream-pre-tool
-             '(:name "Read" :args (:file_path "foo.el"))))
+             '(:name "read" :args (:file_path "foo.el"))))
           (should (eq window (selected-window)))
           (should (eq composer (window-buffer window)))
           (with-current-buffer composer
@@ -3627,11 +3627,11 @@ turn's later text, live and after reconstruction."
     (with-current-buffer view-buf
       (let ((inhibit-read-only t))
         (goto-char (niwa-view-transcript-tail-marker))
-        (insert (propertize "Calling Read...\n"
+        (insert (propertize "Calling read...\n"
                             'niwa-view-source '(1 . 2)
                             'niwa-view-type 'response))
         (set-marker-insertion-type (niwa-view-transcript-tail-marker) t)
-        (insert "| Calling Read...\n")
+        (insert "| Calling read...\n")
         (setq niwa-view--in-flight-turn-start
               (copy-marker (point-min) nil))
         (set-marker niwa-view--status-marker (point))
@@ -3639,28 +3639,28 @@ turn's later text, live and after reconstruction."
         (set-marker (niwa-view-transcript-tail-marker) (point))
         (set-marker-insertion-type (niwa-view-transcript-tail-marker) nil))
       (setq niwa-view--pending-tool-calls
-            (list (list "call-1" "Read" nil)))
+            (list (list "call-1" "read" nil)))
       (niwa-view-stream-test--draw-running-rows)
       (let ((text (buffer-substring-no-properties
                    (point-min) (point-max))))
         (should (= 2 (niwa-view-stream-test--count-substring
-                      "Calling Read" text)))
+                      "Calling read" text)))
         (should (= 1 (niwa-view-stream-test--count-substring
-                      "● Read" text))))
+                      "● read" text))))
       ;; Retiring the running row leaves the look-alike text alone.
       (niwa-view--retire-pending-tool-rows)
       (let ((text (buffer-substring-no-properties (point-min) (point-max))))
         (should (= 2 (niwa-view-stream-test--count-substring
-                      "Calling Read" text)))
-        (should-not (string-match-p "● Read" text)))))
+                      "Calling read" text)))
+        (should-not (string-match-p "● read" text)))))
 
   :doc "update replaces spinner text"
   (niwa-view-stream-test--with-buffers
     (with-current-buffer view-buf
       (niwa-view--start-spinner "Thinking...")
-      (niwa-view--update-spinner "Calling Read...")
+      (niwa-view--update-spinner "Calling read...")
       (let ((text (niwa-view-test--rail-text)))
-        (should (string-match-p "Calling Read" text))
+        (should (string-match-p "Calling read" text))
         (should-not (string-match-p "Working" text)))
       (niwa-view--stop-spinner)))
 
@@ -3756,7 +3756,7 @@ turn's later text, live and after reconstruction."
     (with-current-buffer view-buf
       (let ((niwa-view-spinner-style 'ascii)
             (niwa-view--pending-tool-calls
-             '(("call-1" "Read" nil)))
+             '(("call-1" "read" nil)))
             (changes 0))
         (niwa-view--start-spinner "Thinking...")
         (niwa-view-stream-test--draw-running-rows)
@@ -3830,7 +3830,7 @@ turn's later text, live and after reconstruction."
                :entry 'question-entry :activate #'ignore))
         (niwa-view--start-spinner "Working...")
         (goto-char (overlay-start (niwa-view-zone-region 'interaction)))
-        (search-forward "Read")
+        (search-forward "read")
         (let ((question-point (point)))
           (save-excursion
             (goto-char (point-min))
@@ -3868,7 +3868,7 @@ turn's later text, live and after reconstruction."
       (let ((niwa-view-tool-spinner-style 'ascii)
             (niwa-view-spinner-power-policy 'full)
             (niwa-view--pending-tool-calls
-             '(("call-1" "Read" nil))))
+             '(("call-1" "read" nil))))
         (niwa-view-stream-test--draw-running-rows)
         (let ((frame-pos (text-property-any
                           (point-min) (point-max)
@@ -3956,14 +3956,14 @@ turn's later text, live and after reconstruction."
       (let ((niwa-view-tool-spinner-style 'shimmer)
             (niwa-view-spinner-power-policy 'full)
             (niwa-view--pending-tool-calls
-             '(("call-1" "Read" "notes.org"))))
+             '(("call-1" "read" "notes.org"))))
         (niwa-view-stream-test--draw-running-rows)
         (let* ((start (text-property-any (point-min) (point-max)
                                          'niwa-view-inline-spinner-frame t))
                (end (next-single-property-change
                      start 'niwa-view-inline-spinner-frame)))
-          (should (equal "Read" (buffer-substring-no-properties start end)))
-          (should (string-search "Read" (get-text-property start 'display)))
+          (should (equal "read" (buffer-substring-no-properties start end)))
+          (should (string-search "read" (get-text-property start 'display)))
           ;; The sweep keeps the name's settled color.
           (should (eq 'niwa-view-tool-name
                       (niwa-view--tool-animation-face
@@ -4021,7 +4021,7 @@ turn's later text, live and after reconstruction."
       (let ((niwa-view-tool-spinner-style 'ascii)
             (niwa-view-spinner-power-policy 'full)
             (niwa-view--pending-tool-calls
-             '(("call-1" "Read" nil))))
+             '(("call-1" "read" nil))))
         (niwa-view-stream-test--draw-running-rows)
         (goto-char (text-property-any
                     (point-min) (point-max)
@@ -4038,7 +4038,7 @@ turn's later text, live and after reconstruction."
       (let ((niwa-view-tool-spinner-style 'ascii)
             (niwa-view-spinner-power-policy 'full)
             (niwa-view--pending-tool-calls
-             '(("call-1" "Read" nil))))
+             '(("call-1" "read" nil))))
         (niwa-view-stream-test--draw-running-rows)
         (let ((real-pos
                (text-property-any
@@ -4125,9 +4125,9 @@ turn's later text, live and after reconstruction."
               (with-current-buffer data-buf (copy-marker (point-min)))))
       (with-current-buffer data-buf
         (niwa-view-stream-spinner-hook
-         '(:name "Read" :args (:file_path "foo.el")))
+         '(:name "read" :args (:file_path "foo.el")))
         (niwa-view-stream-pre-tool
-         '(:name "Read" :args (:file_path "foo.el"))))
+         '(:name "read" :args (:file_path "foo.el"))))
       (with-current-buffer view-buf
         (should (niwa-view-stream-test--rail-activity 'niwa-view-spinner-frame))
         (should (niwa-view-stream-test--rail-activity 'niwa-view-spinner-frame))
@@ -4141,7 +4141,7 @@ turn's later text, live and after reconstruction."
                      (point-min) (point-max))))
           (should (string-search "Working" (niwa-view-test--rail-text)))
           (should (= 1 (niwa-view-stream-test--count-substring
-                        "● Read: foo.el" text)))))))
+                        "● read: foo.el" text)))))))
 
   :doc "disabled motion keeps a visible one-second metadata timer and live status"
   (niwa-view-stream-test--with-buffers
@@ -4151,7 +4151,7 @@ turn's later text, live and after reconstruction."
             (niwa-view-spinner-power-policy 'full)
             (niwa-view-spinner-animate nil)
             (niwa-view--pending-tool-calls
-             '(("call-1" "Read" nil))))
+             '(("call-1" "read" nil))))
         (niwa-view--start-spinner "Working...")
         (niwa-view-stream-test--draw-running-rows)
         (let* ((tool (text-property-any (point-min) (point-max)
@@ -4187,9 +4187,9 @@ turn's later text, live and after reconstruction."
           (progn
             (with-current-buffer data-buf
               (niwa-view-stream-pre-tool
-               '(:name "Read" :args (:file_path "a")))
+               '(:name "read" :args (:file_path "a")))
               (niwa-view-stream-pre-tool
-               '(:name "Grep" :args (:pattern "x"))))
+               '(:name "grep" :args (:pattern "x"))))
             (with-current-buffer view-buf
               (should (equal "Checking completed work..."
                              niwa-view--spinner-status))
@@ -4200,8 +4200,8 @@ turn's later text, live and after reconstruction."
               (let ((text (buffer-substring-no-properties
                            (point-min) (point-max))))
                 (should (string-search "Checking completed work" (niwa-view-test--rail-text)))
-                (should (string-match-p "- Read: a" text))
-                (should (string-match-p "- Grep: x" text))
+                (should (string-match-p "- read: a" text))
+                (should (string-match-p "- grep: x" text))
                 (should-not (string-search "Checking completed work" text))))
             (niwa-view-stream-test--with-visible-view
               (niwa-view--start-spinner-timer)
@@ -4215,14 +4215,14 @@ turn's later text, live and after reconstruction."
               (should-not niwa-view--spinner-timer-period))
             (with-current-buffer data-buf
               (niwa-view-stream-post-tool
-               '(:name "Read" :args (:file_path "a"))))
+               '(:name "read" :args (:file_path "a"))))
             (with-current-buffer view-buf
               (should (equal "Checking completed work..."
                              niwa-view--spinner-status))
-              (should (equal '("Grep" "x")
+              (should (equal '("grep" "x")
                              (cdar niwa-view--pending-tool-calls)))
               (should (= 1 (length niwa-view--spinner-tool-targets)))
-              (should-not (string-match-p "- Read: a"
+              (should-not (string-match-p "- read: a"
                                           (buffer-string)))
               (should (equal "> quoted\nsecond line"
                              (niwa-view-composer-draft-text)))
@@ -4288,10 +4288,10 @@ turn's later text, live and after reconstruction."
           (should (equal "Running hook..." niwa-view--spinner-status))
           (should (eq owner niwa-view--spinner-owner)))
         (let ((snapshot (niwa-view--spinner-status-snapshot)))
-          (niwa-view--update-spinner "Calling Read..." 'request)
+          (niwa-view--update-spinner "Calling read..." 'request)
           (should-not (niwa-view--claim-spinner-status
                        snapshot "Stale hook..." owner))
-          (should (equal "Calling Read..." niwa-view--spinner-status))
+          (should (equal "Calling read..." niwa-view--spinner-status))
           (should (eq 'request niwa-view--spinner-owner)))))))
 
 (niwa-deftest niwa-view--restore-spinner-status
@@ -4442,14 +4442,14 @@ turn's later text, live and after reconstruction."
   (niwa-view-stream-test--with-buffers
     (niwa-view-stream-test--insert-data
      data-buf
-     "(:name \"Read\" :args (:file_path \"/tmp/test.el\"))\n\nfile content\n"
+     "(:name \"read\" :args (:file_path \"/tmp/test.el\"))\n\nfile content\n"
      '(tool . "call_1"))
     (niwa-view-stream-test--insert-data data-buf "Here is the file.\n" 'response)
     (with-current-buffer data-buf
       (niwa-view-stream-render-response (point-min) (point-max)))
     (with-current-buffer view-buf
       (let ((text (buffer-substring-no-properties (point-min) (niwa-view-transcript-tail))))
-        (should (string-match-p "Read.*test\\.el" text))
+        (should (string-match-p "read.*test\\.el" text))
         (should-not (string-match-p "file content" text))
         (should (string-match-p "Here is the file" text)))))
 
@@ -4458,7 +4458,7 @@ turn's later text, live and after reconstruction."
     (niwa-view-stream-test--insert-data
      data-buf
      (concat
-      "(:name \"Read\" :args (:file_path \"/tmp/test.el\"))\n\n"
+      "(:name \"read\" :args (:file_path \"/tmp/test.el\"))\n\n"
       "updated result"
       (niwa--format-hook-audit-record
        '(:type tool-result-rewrite
@@ -4472,7 +4472,7 @@ turn's later text, live and after reconstruction."
       (niwa-view--full-rerender)
       (let ((text (buffer-substring-no-properties
                    (point-min) (niwa-view-transcript-tail))))
-        (should (string-match-p "Read.*test\\.el" text))
+        (should (string-match-p "read.*test\\.el" text))
         (should (string-match-p "hook changed tool result" text))
         (should-not (string-match-p "original result" text)))
       (goto-char (point-min))
@@ -4489,7 +4489,7 @@ turn's later text, live and after reconstruction."
   (niwa-view-stream-test--with-buffers
     (with-current-buffer data-buf
       (let ((start (point)))
-        (insert "(:name \"Read\" :args (:file_path \"/tmp/test.el\"))\n\nupdated")
+        (insert "(:name \"read\" :args (:file_path \"/tmp/test.el\"))\n\nupdated")
         (put-text-property start (point) 'gptel '(tool . "call_1")))
       (let ((start (point)))
         (insert
@@ -4507,7 +4507,7 @@ turn's later text, live and after reconstruction."
       (niwa-view--full-rerender)
       (let ((text (buffer-substring-no-properties
                    (point-min) (niwa-view-transcript-tail))))
-        (should (string-match-p "Read.*test\\.el" text))
+        (should (string-match-p "read.*test\\.el" text))
         (should (string-match-p "hook changed tool result" text))
         (should-not (string-match-p "original result" text)))
       (goto-char (point-min))
@@ -4749,11 +4749,11 @@ turn's later text, live and after reconstruction."
   (niwa-view-stream-test--with-buffers
     (niwa-view-stream-test--insert-data
      data-buf
-     "\n\n#+begin_tool (Read :file_path \"/tmp/test.el\")\n"
+     "\n\n#+begin_tool (read :file_path \"/tmp/test.el\")\n"
      nil)
     (niwa-view-stream-test--insert-data
      data-buf
-     "(:name \"Read\" :args (:file_path \"/tmp/test.el\"))\n\nfile content\n"
+     "(:name \"read\" :args (:file_path \"/tmp/test.el\"))\n\nfile content\n"
      '(tool . "call_1"))
     (niwa-view-stream-test--insert-data data-buf "\n#+end_tool\n" nil)
     (niwa-view-stream-test--insert-data data-buf "Here is the file.\n" 'response)
@@ -4765,7 +4765,7 @@ turn's later text, live and after reconstruction."
                                      (split-string text "\n"))))
         (should (= 0 you-count))
         (should-not (string-match-p "#\\+begin_tool" text))
-        (should (string-match-p "Read.*test\\.el" text))
+        (should (string-match-p "read.*test\\.el" text))
         (should (string-match-p "Here is the file" text)))))
 
   :doc "permission retry keeps consecutive bash handles distinct"
@@ -4887,7 +4887,7 @@ turn's later text, live and after reconstruction."
       (dotimes (i 4)
         (niwa-view-stream-test--insert-data
          data-buf
-         (format "(:name \"Read\" :args (:file_path \"/tmp/file%d.el\"))\n\ncontent %d\n"
+         (format "(:name \"read\" :args (:file_path \"/tmp/file%d.el\"))\n\ncontent %d\n"
                  i i)
          `(tool . ,(format "call_%d" i))))
       (with-current-buffer data-buf
@@ -4898,7 +4898,7 @@ turn's later text, live and after reconstruction."
           (should-not (string-match-p "Reading 4 files" text))
           (dolist (file '("file0.el" "file1.el" "file2.el" "file3.el"))
             (should (string-match-p
-                     (format "Read: .*%s" (regexp-quote file))
+                     (format "read: .*%s" (regexp-quote file))
                      text)))))))
 
   :doc "renders user turn when in-flight marker outlives echoed user block"
@@ -5081,7 +5081,7 @@ turn's later text, live and after reconstruction."
         (setq niwa-view--in-flight-turn-start
               (copy-marker (niwa-view--history-insertion-marker) nil))
         (setq niwa-view--pending-tool-calls
-              (list (list 'read "Read" nil)))
+              (list (list 'read "read" nil)))
         (niwa-view-stream-test--draw-running-rows)
         (add-hook 'after-change-functions
                   (lambda (&rest _ignore)
@@ -5094,7 +5094,7 @@ turn's later text, live and after reconstruction."
           (should (string-match-p "Partial response" text))
           ;; The redraw replaced the running row instead of adding one.
           (should (= 1 (niwa-view-stream-test--count-substring
-                        "● Read" text)))))))
+                        "● read" text)))))))
 
   :doc "does not duplicate the original user turn after mailbox insertion"
   (niwa-view-stream-test--with-buffers
@@ -5481,7 +5481,7 @@ turn's later text, live and after reconstruction."
        (point-min)
        (with-current-buffer data-buf (copy-marker (point-min) nil)))
       (setq niwa-view--pending-tool-calls
-            (list (list :id "call-1" :name "Read")))
+            (list (list :id "call-1" :name "read")))
       (should (timerp niwa-view--spinner-timer))
       (let (warning later-ran)
         (niwa-test--with-captured-diagnostics warning
@@ -5512,7 +5512,7 @@ turn's later text, live and after reconstruction."
        (point-min)
        (with-current-buffer data-buf (copy-marker (point-min) nil)))
       (setq niwa-view--pending-tool-calls
-            (list (list :id "call-1" :name "Read")))
+            (list (list :id "call-1" :name "read")))
       (should (timerp niwa-view--spinner-timer))
       (let (warning)
         (niwa-test--with-captured-diagnostics warning
@@ -5619,7 +5619,7 @@ turn's later text, live and after reconstruction."
                   (niwa-view-spinner-power-policy 'full)
                   (niwa-view-spinner-battery-framerate 0)
                   (niwa-view--pending-tool-calls
-                   '(("call-1" "Read" nil)))
+                   '(("call-1" "read" nil)))
                   ;; Inside the first shimmer sweep and the breathe fade.
                   (seconds 1.0))
               (cl-letf (((symbol-function 'niwa-view--animation-seconds)
@@ -5707,7 +5707,7 @@ turn's later text, live and after reconstruction."
                   (niwa-view-spinner-power-policy 'full)
                   (niwa-view-spinner-battery-framerate 0)
                   (niwa-view--pending-tool-calls
-                   '(("call-1" "Read" nil))))
+                   '(("call-1" "read" nil))))
               (cl-letf (((symbol-function 'niwa-view--animation-seconds)
                          (lambda () 1.0)))
                 (niwa-view-test--insert-composer-draft
@@ -5736,7 +5736,7 @@ turn's later text, live and after reconstruction."
             (niwa-view-spinner-power-policy 'full)
             (niwa-view-spinner-battery-framerate 0)
             (niwa-view--pending-tool-calls
-             '(("call-1" "Read" nil)))
+             '(("call-1" "read" nil)))
             (seconds 0.72))
         (cl-letf (((symbol-function 'niwa-view--animation-seconds)
                    (lambda () seconds)))
@@ -5760,8 +5760,8 @@ turn's later text, live and after reconstruction."
             (should (equal display (get-text-property
                                     (marker-position (car target)) 'display)))
             (setq niwa-view--pending-tool-calls
-                  '(("call-1" "Read" nil)
-                    ("call-2" "Grep" nil)))
+                  '(("call-1" "read" nil)
+                    ("call-2" "grep" nil)))
             (niwa-view-stream-test--draw-running-rows)
             (should (equal display
                            (get-text-property
@@ -5774,7 +5774,7 @@ turn's later text, live and after reconstruction."
                      (car (cadr niwa-view--spinner-tool-targets)))
                     'display)))
               (setq niwa-view--pending-tool-calls
-                    '(("call-2" "Grep" nil)))
+                    '(("call-2" "grep" nil)))
               (niwa-view-stream-test--draw-running-rows)
               (should (equal second-display
                              (get-text-property
@@ -5817,7 +5817,7 @@ turn's later text, live and after reconstruction."
                       (niwa-view-spinner-battery-framerate 0)
                       (niwa-view-spinner-animate t)
                       (niwa-view--pending-tool-calls
-                       '(("call-1" "Read" nil))))
+                       '(("call-1" "read" nil))))
                   (when (eq main 'static)
                     (niwa-view--start-spinner "Working..."))
                   (niwa-view-stream-test--draw-running-rows)
@@ -5855,8 +5855,8 @@ turn's later text, live and after reconstruction."
                     (should (equal-including-properties
                              display (get-text-property position 'display)))
                     (setq niwa-view--pending-tool-calls
-                          '(("call-1" "Read" nil)
-                            ("call-2" "Grep" nil)))
+                          '(("call-1" "read" nil)
+                            ("call-2" "grep" nil)))
                     (niwa-view-stream-test--draw-running-rows)
                     (let* ((first (car niwa-view--spinner-tool-targets))
                            (second (cadr niwa-view--spinner-tool-targets)))
@@ -5889,7 +5889,7 @@ turn's later text, live and after reconstruction."
               (niwa-view-spinner-power-policy 'full)
               (niwa-view-spinner-battery-framerate 0)
               (niwa-view--pending-tool-calls
-               '(("call-1" "Read" nil))))
+               '(("call-1" "read" nil))))
           (cl-letf (((symbol-function 'niwa-view--animation-seconds)
                      (lambda () seconds)))
             (setq niwa-view--in-flight-turn-start
@@ -5930,7 +5930,7 @@ turn's later text, live and after reconstruction."
                 (niwa-view-spinner-battery-framerate 0)
                 (niwa-view-spinner-animate t)
                 (niwa-view--pending-tool-calls
-                 '(("call-1" "Read" nil))))
+                 '(("call-1" "read" nil))))
             (cl-letf (((symbol-function 'niwa-view--animation-seconds)
                        (lambda () seconds)))
               (setq niwa-view--in-flight-turn-start
@@ -6104,7 +6104,7 @@ turn's later text, live and after reconstruction."
               (redisplay t)
               (with-current-buffer view-buf
                 (setq niwa-view--pending-tool-calls
-                      '(("call-1" "Read" nil)))
+                      '(("call-1" "read" nil)))
                 (niwa-view-stream-test--draw-running-rows)
                 (should (gethash view-buf niwa-view-power--watchers))
                 (should (timerp niwa-view-power--timer))
@@ -6146,7 +6146,7 @@ turn's later text, live and after reconstruction."
                 (should (gethash view-buf niwa-view-power--watchers))
                 (should (equal (with-current-buffer view-buf
                                  niwa-view--pending-tool-calls)
-                               '(("call-1" "Read" nil))))
+                               '(("call-1" "read" nil))))
                 ;; Deleting the last view window has no departing buffer-local
                 ;; callback.  A shared window-state observer must do the cleanup.
                 (delete-window other)
@@ -6480,7 +6480,7 @@ turn's later text, live and after reconstruction."
       (let ((niwa-view-tool-spinner-style 'braille)
             (niwa-view-spinner-power-policy 'full)
             (niwa-view--pending-tool-calls
-             '(("call-1" "Read" nil)))
+             '(("call-1" "read" nil)))
             (original (symbol-function 'niwa-view-animation-frame))
             frames)
         (cl-letf (((symbol-function 'char-displayable-p)
@@ -6929,7 +6929,7 @@ turn's later text, live and after reconstruction."
                     (niwa-view-spinner-battery-framerate 30)
                     (niwa-view-spinner-animate t)
                     (niwa-view--pending-tool-calls
-                     '(("call-1" "Read" nil))))
+                     '(("call-1" "read" nil))))
                 (niwa-view--start-spinner "Working...")
                 (niwa-view-stream-test--draw-running-rows)
                 (niwa-view--spinner-tick)
@@ -7185,11 +7185,11 @@ turn's later text, live and after reconstruction."
             (niwa-view-tool-group-collapse-threshold 3))
         (niwa-view-test--insert-composer-draft "> draft\nsecond line")
         (setq niwa-view--pending-tool-calls
-              '(("1" "Read" "a") ("2" "bash" "sleep") ("3" "Grep" "x")
-                ("4" "Read" "b")))
+              '(("1" "read" "a") ("2" "bash" "sleep") ("3" "grep" "x")
+                ("4" "read" "b")))
         (niwa-view-stream-test--draw-running-rows)
         (should (= 1 (length niwa-view--spinner-tool-targets)))
-        (push '("5" "Grep" "y") niwa-view--pending-tool-calls)
+        (push '("5" "grep" "y") niwa-view--pending-tool-calls)
         (niwa-view-stream-test--draw-running-rows)
         (let* ((target (car (last niwa-view--spinner-tool-targets)))
                (start (marker-position (car target))))
@@ -7300,7 +7300,7 @@ turn's later text, live and after reconstruction."
                     ((symbol-function 'niwa-view--animation-span-in-window-p)
                      (lambda (&rest _) t)))
             (setq niwa-view--pending-tool-calls
-                  '(("1" "Read" "a") ("2" "bash" "sleep")))
+                  '(("1" "read" "a") ("2" "bash" "sleep")))
             (niwa-view-stream-test--draw-running-rows)
             (cl-letf (((symbol-function 'niwa-view--animation-target-frame)
                        (lambda (target &optional _all)
@@ -7327,15 +7327,15 @@ turn's later text, live and after reconstruction."
                          '("#ffffff" . "#000000"))))
                     ((symbol-function 'niwa-view--animation-span-in-window-p)
                      (lambda (&rest _) t)))
-            (setq niwa-view--pending-tool-calls '(("1" "Read" "a")))
+            (setq niwa-view--pending-tool-calls '(("1" "read" "a")))
             (niwa-view-stream-test--draw-running-rows)
             (let ((start (marker-position
                           (caar niwa-view--spinner-tool-targets))))
-              (should (equal "Read" (get-text-property start 'display)))
+              (should (equal "read" (get-text-property start 'display)))
               (cl-letf (((symbol-function 'niwa-view--animation-target-frame)
                          (lambda (&rest _) :multiple)))
                 (niwa-view--start-spinner-timer t)
-                (should (equal "- Read"
+                (should (equal "- read"
                                (get-text-property start 'display)))
                 (should-not niwa-view--spinner-timer)))))))))
 
@@ -7379,7 +7379,7 @@ turn's later text, live and after reconstruction."
                     ((symbol-function 'niwa-view--animation-seconds)
                      (lambda () seconds)))
             (niwa-view--start-spinner "Working...")
-            (setq niwa-view--pending-tool-calls '(("1" "Read" "a")))
+            (setq niwa-view--pending-tool-calls '(("1" "read" "a")))
             (niwa-view-stream-test--draw-running-rows)
             (niwa-view--spinner-tick)
             (niwa-view--interaction-register
@@ -7585,13 +7585,13 @@ turn's later text, live and after reconstruction."
           (goto-char (niwa-view--history-insertion-marker))
           (niwa-view--with-render-boundaries-advancing
             (setq outside (point))
-            (niwa-view--insert-pending-tool-row '("old" "Read" "a"))))
+            (niwa-view--insert-pending-tool-row '("old" "read" "a"))))
         (let ((start (marker-position (niwa-view--history-insertion-marker))))
           (save-excursion
             (goto-char start)
             (niwa-view--with-render-boundaries-advancing
               (niwa-view--insert-pending-run
-               '(("k" "Grep" "x") ("j" "Grep" "y")))))
+               '(("k" "grep" "x") ("j" "grep" "y")))))
           (niwa-view--adopt-tool-animation-targets
            start (marker-position (niwa-view--history-insertion-marker))
            '(("k" "* " 0.48 ""))))
@@ -7614,12 +7614,12 @@ turn's later text, live and after reconstruction."
     (with-current-buffer view-buf
       (let ((niwa-view-tool-spinner-style 'ascii))
         (niwa-view-test--insert-composer-draft "> draft\nline" 3)
-        (setq niwa-view--pending-tool-calls '(("k" "Read" "a")))
+        (setq niwa-view--pending-tool-calls '(("k" "read" "a")))
         (niwa-view-stream-test--draw-running-rows)
         (should niwa-view--spinner-tool-targets)
         (niwa-view--retire-pending-tool-rows)
         (should-not niwa-view--spinner-tool-targets)
-        (should-not (string-search "Read: a" (buffer-string)))
+        (should-not (string-search "read: a" (buffer-string)))
         (should (equal "> draft\nline" (niwa-view-composer-draft-text)))
         (should (= 3 (niwa-view-stream-test--draft-offset)))
         (niwa-view--stop-spinner)))))
@@ -7929,24 +7929,24 @@ at point after TAB and the composer draft."
                    ((("Reading.\n\n" . response)
                      ,@(mapcar
                         (lambda (i)
-                          (cons (format "(:name \"Read\" :args (:file_path \"f%d.el\"))\n\ncontent %d\n" i i)
+                          (cons (format "(:name \"read\" :args (:file_path \"f%d.el\"))\n\ncontent %d\n" i i)
                                 (cons 'tool (format "c%d" i))))
                         '(0 1 2)))
-                    "calls: read 3 files" "Read: f0.el")
+                    "calls: read 3 files" "read: f0.el")
                    ;; tool-summary
                    ((("Reading.\n\n" . response)
-                     ("(:name \"Read\" :args (:file_path \"f0.el\"))\n\ncontent 0\n" tool . "c0")
+                     ("(:name \"read\" :args (:file_path \"f0.el\"))\n\ncontent 0\n" tool . "c0")
                      ("Then.\n\n" . response)
-                     ("(:name \"Read\" :args (:file_path \"f1.el\"))\n\ncontent 1\n" tool . "c1"))
-                    "Read: f0.el" "content 0")
+                     ("(:name \"read\" :args (:file_path \"f1.el\"))\n\ncontent 1\n" tool . "c1"))
+                    "read: f0.el" "content 0")
                    ;; thinking-summary
                    ((("#+begin_reasoning\nPondering deeply.\nSecond thought here.\n#+end_reasoning\n" . ignore)
                      ("Answer.\n\n" . response)
-                     ("(:name \"Read\" :args (:file_path \"f0.el\"))\n\ncontent 0\n" tool . "c0"))
+                     ("(:name \"read\" :args (:file_path \"f0.el\"))\n\ncontent 0\n" tool . "c0"))
                     "Thinking" "Second thought here")
                    ;; response
                    ((("First paragraph here.\n\nSecond paragraph.\n\n" . response)
-                     ("(:name \"Read\" :args (:file_path \"f0.el\"))\n\ncontent 0\n" tool . "c0"))
+                     ("(:name \"read\" :args (:file_path \"f0.el\"))\n\ncontent 0\n" tool . "c0"))
                     "First paragraph" "Second paragraph")))
     (niwa-view-stream-test--with-buffers
       (pcase-let ((`(,before ,tab ,chunk ,row ,draft)
@@ -7972,7 +7972,7 @@ at point after TAB and the composer draft."
                      (niwa-view-stream-test--tab-live-row
                       data-buf view-buf
                       '(("First paragraph here.\n\nSecond paragraph.\n\n" . response)
-                        ("(:name \"Read\" :args (:file_path \"f0.el\"))\n\ncontent 0\n" tool . "c0"))
+                        ("(:name \"read\" :args (:file_path \"f0.el\"))\n\ncontent 0\n" tool . "c0"))
                       "First paragraph" "Second paragraph")))
           (should (equal (butlast before) (butlast tab)))))))
 
@@ -8096,14 +8096,14 @@ at point after TAB and the composer draft."
       (niwa-view-stream-test--tab-live-row
        data-buf view-buf
        '(("First paragraph here.\n\nSecond paragraph.\n\n" . response)
-         ("(:name \"Read\" :args (:file_path \"f0.el\"))\n\ncontent 0\n" tool . "c0"))
-       "Read: f0.el" "content 0")
+         ("(:name \"read\" :args (:file_path \"f0.el\"))\n\ncontent 0\n" tool . "c0"))
+       "read: f0.el" "content 0")
       (with-current-buffer view-buf
         (should (string-search "content 0" (niwa-view-stream-test--history view-buf)))
         (niwa-view-render-mutate
          'test
          (lambda ()
-           (niwa-view-stream-test--live-row "Read: f0.el")
+           (niwa-view-stream-test--live-row "read: f0.el")
            (niwa-view-toggle-section)
            ;; Queued: the owner still holds the view.
            (should (string-search "content 0" (niwa-view-stream-test--history view-buf)))
@@ -8118,12 +8118,12 @@ at point after TAB and the composer draft."
                 niwa-view--in-flight-turn-start
                 (with-current-buffer data-buf (copy-marker start)) nil)
                (niwa-view-stream-test--insert-data
-                data-buf "(:name \"Read\" :args (:file_path \"f0.el\"))\n\ncontent 0\n"
+                data-buf "(:name \"read\" :args (:file_path \"f0.el\"))\n\ncontent 0\n"
                 '(tool . "c0"))
                (niwa-view--render-live-region data-buf nil)
                (niwa-view-disclosure-record-state-for-key
                 (niwa-view-disclosure--state-key-at
-                 (progn (niwa-view-stream-test--live-row "Read: f0.el") (point))
+                 (progn (niwa-view-stream-test--live-row "read: f0.el") (point))
                  nil)
                 nil)
                (niwa-view--render-live-region data-buf nil)))))
@@ -8170,18 +8170,18 @@ at point after TAB and the composer draft."
     (niwa-view-stream-test--tab-live-row
      data-buf view-buf
      '(("First paragraph here.\n\nSecond paragraph.\n\n" . response)
-       ("(:name \"Read\" :args (:file_path \"f0.el\"))\n\ncontent 0\n" tool . "c0"))
-     "Read: f0.el" "content 0")
+       ("(:name \"read\" :args (:file_path \"f0.el\"))\n\ncontent 0\n" tool . "c0"))
+     "read: f0.el" "content 0")
     (with-current-buffer view-buf
-      (should-not (niwa-view-stream-test--folded-p "Read: f0.el"))
+      (should-not (niwa-view-stream-test--folded-p "read: f0.el"))
       (let ((track-mouse t))
-        (niwa-view-stream-test--live-row "Read: f0.el")
+        (niwa-view-stream-test--live-row "read: f0.el")
         (niwa-view-toggle-section)
         (niwa-view-stream-test--insert-data data-buf "Later.\n" 'response)
         (niwa-view-render-live-update data-buf))
       (niwa-view-stream-test--live-row "First paragraph")
       (niwa-view-render--resume-after-mouse view-buf)
-      (should (niwa-view-stream-test--folded-p "Read: f0.el"))
+      (should (niwa-view-stream-test--folded-p "read: f0.el"))
       (should-not (niwa-view-stream-test--folded-p "First paragraph"))
       (should (string-search "Later." (niwa-view-stream-test--history view-buf)))))
 
@@ -8190,17 +8190,17 @@ at point after TAB and the composer draft."
     (niwa-view-stream-test--tab-live-row
      data-buf view-buf
      '(("First paragraph here.\n\nSecond paragraph.\n\n" . response)
-       ("(:name \"Read\" :args (:file_path \"f0.el\"))\n\ncontent 0\n" tool . "c0"))
-     "Read: f0.el" "content 0")
+       ("(:name \"read\" :args (:file_path \"f0.el\"))\n\ncontent 0\n" tool . "c0"))
+     "read: f0.el" "content 0")
     (with-current-buffer view-buf
       (let ((track-mouse t))
         (niwa-view-stream-test--insert-data data-buf "Later.\n" 'response)
         (niwa-view-render-live-update data-buf)
-        (niwa-view-stream-test--live-row "Read: f0.el")
+        (niwa-view-stream-test--live-row "read: f0.el")
         (niwa-view-toggle-section))
       (niwa-view-stream-test--live-row "First paragraph")
       (niwa-view-render--resume-after-mouse view-buf)
-      (should (niwa-view-stream-test--folded-p "Read: f0.el"))
+      (should (niwa-view-stream-test--folded-p "read: f0.el"))
       (should (string-search "Later." (niwa-view-stream-test--history view-buf)))))
 
   :doc "a deferred history TAB follows its source across an earlier insertion"
@@ -8286,7 +8286,7 @@ at point after TAB and the composer draft."
          (with-current-buffer data-buf (copy-marker (point-max))))
         (niwa-view-stream-test--insert-data data-buf "Alpha one.\n\nAlpha two.\n\n" 'response)
         (niwa-view-stream-test--insert-data
-         data-buf "(:name \"Read\" :args (:file_path \"f0.el\"))\n\ncontent 0\n" '(tool . "c0"))
+         data-buf "(:name \"read\" :args (:file_path \"f0.el\"))\n\ncontent 0\n" '(tool . "c0"))
         (niwa-view-stream-test--insert-data data-buf "Alpha three.\n\n" 'response)
         (dotimes (_ 2) (niwa-view-render-live-update data-buf))
         (should niwa-view--live-view-tail-start)
@@ -8300,7 +8300,7 @@ at point after TAB and the composer draft."
         (niwa-view-render-live-update data-buf)
         (let ((text (niwa-view-stream-test--history view-buf)))
           (should-not (string-search "Alpha" text))
-          (should-not (string-search "Read: f0.el" text))
+          (should-not (string-search "read: f0.el" text))
           (should (= 1 (niwa-view-stream-test--count-substring "Beta one." text)))))))
 
   :doc "killing a view detaches its observer from a surviving source"

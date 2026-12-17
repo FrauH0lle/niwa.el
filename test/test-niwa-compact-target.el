@@ -236,7 +236,7 @@
     (test-niwa-compact--insert-agent-task
      invocation "inspect" "Keep this task.")
     (let ((tool-start (point)))
-      (insert "(:name \"Read\" :args (:file_path \"/tmp/f\"))\n\nresult\n")
+      (insert "(:name \"read\" :args (:file_path \"/tmp/f\"))\n\nresult\n")
       (put-text-property tool-start (point) 'gptel '(tool . "call-1"))
       (should (niwa-agent-conversation-save invocation))
       (let ((target (niwa-compact-target-agent-target invocation)))
@@ -633,10 +633,10 @@
   :doc "starting compaction keeps expanded tools open and preserves the draft"
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
-     data-buf "(:name \"Read\" :args (:file_path \"first.el\"))\n\nFirst result\n"
+     data-buf "(:name \"read\" :args (:file_path \"first.el\"))\n\nFirst result\n"
      '(tool . "compact-call-1"))
     (niwa-view-test--insert-data
-     data-buf "(:name \"Read\" :args (:file_path \"second.el\"))\n\nSecond result\n"
+     data-buf "(:name \"read\" :args (:file_path \"second.el\"))\n\nSecond result\n"
      '(tool . "compact-call-2"))
     (with-current-buffer view-buf
       (niwa-view--full-rerender)
@@ -770,7 +770,7 @@
             (niwa-view-test--insert-data data-buf "*** Old prompt\n" nil)
             (niwa-view-test--insert-data
              data-buf
-             "(:name \"Read\" :args (:file_path \"old.el\"))\n\nOld result\n"
+             "(:name \"read\" :args (:file_path \"old.el\"))\n\nOld result\n"
              '(tool . "compact-old"))
             (niwa-view-test--insert-data data-buf "Old response.\n" 'response)
             (with-current-buffer data-buf
@@ -778,7 +778,7 @@
             (niwa-view-test--insert-data data-buf "*** Recent prompt\n" nil)
             (niwa-view-test--insert-data
              data-buf
-             "(:name \"Read\" :args (:file_path \"recent.el\"))\n\nRecent result\n"
+             "(:name \"read\" :args (:file_path \"recent.el\"))\n\nRecent result\n"
              '(tool . "compact-recent"))
             (niwa-view-test--insert-data data-buf "Recent response.\n" 'response)
             (with-current-buffer data-buf

@@ -61,7 +61,7 @@
                    (dotimes (i 8)
                      (insert "#+begin_tool\n"
                              (propertize
-                              (format "(:name \"Read\" :args nil)\nresult %d\n" i)
+                              (format "(:name \"read\" :args nil)\nresult %d\n" i)
                               'gptel (cons 'tool (format "call-%d" i)))
                              "#+end_tool\n\n"))
                    (let ((beg (point))
@@ -89,7 +89,7 @@
                                  "#+end_tool\n\ncontinued result\n"))
                    (with-temp-buffer
                      (org-mode)
-                     (insert "#+begin_tool\n(:name \"Read\" :args (:path \"x\"))\n")
+                     (insert "#+begin_tool\n(:name \"read\" :args (:path \"x\"))\n")
                      (let ((beg (point)))
                        (insert (propertize body 'gptel '(tool . "one")))
                        (let ((end (point)))
@@ -105,7 +105,7 @@
                    (dotimes (_ 2)
                      (with-temp-buffer
                        (org-mode)
-                       (insert "prefix\n#+begin_tool\n(:name \"Read\" :args nil)\n")
+                       (insert "prefix\n#+begin_tool\n(:name \"read\" :args nil)\n")
                        (let ((beg (point)))
                          (insert (propertize "result\n" 'gptel '(tool . "one")))
                          (let ((end (point)))
@@ -129,7 +129,7 @@
 (niwa-deftest niwa-transcript--control-line-positions
   (:doc "indexes candidate control lines within the accessible buffer")
   (with-temp-buffer
-    (insert "ordinary\n# heading\n#+BEGIN_TOOL\n(:name \"Read\")\n#+END_TOOL\n"
+    (insert "ordinary\n# heading\n#+BEGIN_TOOL\n(:name \"read\")\n#+END_TOOL\n"
             "<!-- niwa-render-data -->\n:END:\n<agent-result>\n")
     (let ((case-fold-search t))
       (should (= 5 (length (niwa-transcript--control-line-positions))))

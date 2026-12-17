@@ -90,7 +90,7 @@
                 (should-not (string-search ".gz" text)))
               (dolist (target (list execution-address "sessions://owner/executions/output/executions" "sessions://owner/executions/output/"))
                 (dolist (mode '("content" "count" "files_with_matches"))
-                  (ert-info ((format "Remote Grep %s in %s" mode target))
+                  (ert-info ((format "Remote grep %s in %s" mode target))
                     (let* ((result (test-niwa-spool--tool
                                     session 'grep target :pattern "needle" :output_mode mode))
                            (text (plist-get result :result)))
@@ -113,7 +113,7 @@
       (delete-directory root t))))
 
 (niwa-deftest niwa-execution-spool-remote-publication-authority
-  (:quiet t :doc "remote execution Read honors verified publication over conflicting raw/gzip caches")
+  (:quiet t :doc "remote execution read honors verified publication over conflicting raw/gzip caches")
   (let* ((root (make-temp-file "niwa-spool-published-" t))
          (logical "tool-results/executions/execution.log")
          (fixed (file-name-concat root logical))

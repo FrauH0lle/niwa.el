@@ -77,7 +77,7 @@ One workspace per project, shared by all sessions for that project."
   "Cached state of a tracked file within a workspace.
 
 Stored inside a `niwa-file-cache' on the workspace; updated by
-Read/ApplyPatch tool handlers and polled by external-change detection.
+read/ApplyPatch tool handlers and polled by external-change detection.
 
 PATH is the absolute filesystem path.  CONTENT is the full file
 content as captured at the last read or write, or nil for a
@@ -111,7 +111,7 @@ Stored in the session `touched-files' hash-table, keyed by absolute
 path.  READ-TURN is the session turn count when the file was last
 read by a tool, or nil if never.  MODIFIED-TURN is the same for tool
 modifications.  READ-OFFSET and READ-LIMIT capture the arguments of
-the last read call so that repeated Read calls over the same range
+the last read call so that repeated read calls over the same range
 can be deduplicated when the on-disk mtime is unchanged."
   read-turn
   modified-turn
@@ -648,7 +648,7 @@ pending until the composer is cleared."
   "Activate exact-file drag/drop grants PATHS for SESSION.
 
 Each activated path is recorded as an in-memory session-scoped exact-file
-`Read' grant.  The grant is not persisted and does not broaden to the
+`read' grant.  The grant is not persisted and does not broaden to the
 containing directory.
 
 Return the expanded paths activated."

@@ -1,4 +1,4 @@
-;;; niwa-tool-fs-search.el -- Glob, Grep, and resource privacy -*- lexical-binding: t -*-
+;;; niwa-tool-fs-search.el -- glob, grep, and resource privacy -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
@@ -123,7 +123,7 @@ caller's access before delivery.  A failed check withholds the snapshot."
               (niwa-resource-error-message err address (list directory)))))))
 
 (defun niwa-tool-fs-search--shared (callback args descriptor operation)
-  "Grep the shared item text views DESCRIPTOR names with OPERATION and ARGS.
+  "Search the shared item text views DESCRIPTOR names with OPERATION and ARGS.
 A bare `artifact://' searches HTML metadata and expanded overviews.  The host
 answers asynchronously, so the views are fetched first, one at a time, and
 then searched as virtual documents whose results CALLBACK receives."
@@ -135,7 +135,7 @@ then searched as virtual documents whose results CALLBACK receives."
                     ((or `(,_ "view.png") `(,_ "images" . ,_)
                          `(,_ "library" "sheet.png") `(,_ "library" ,_ "sheet.png")
                          `(,_ "library" ,_ ,_ "view.png")) t))
-                  (error "Grep searches text; %s is an image" address))
+                  (error "grep searches text; %s is an image" address))
                  (t (list components))))
          (metadata (plist-get descriptor :metadata))
          (documents (plist-get metadata :resource-search-documents))
@@ -187,8 +187,8 @@ then searched as virtual documents whose results CALLBACK receives."
 
 (defun niwa-tool-fs-search--shared-output
     (output maps mode numbered before after partial &optional content-limit)
-  "Map ripgrep OUTPUT with MAPS to actual Read locations.
-MODE and NUMBERED select ordinary Grep output.  BEFORE and AFTER count real
+  "Map ripgrep OUTPUT with MAPS to actual read locations.
+MODE and NUMBERED select ordinary grep output.  BEFORE and AFTER count real
 Read context lines.  Files mode uses NUL-delimited paths and short-circuits
 matching.  Other modes use JSON; PARTIAL allows an incomplete final event.
 CONTENT-LIMIT bounds formatting across documents, including context lines."
@@ -305,7 +305,7 @@ filename is not mistaken for a line-number delimiter."
 
 Only path prefixes emitted by ripgrep are rewritten.  Match text and
 context lines remain untouched.  PATH-LIST-P selects NUL-delimited file-list
-output, used by Glob.  SEPARATOR replaces each NUL path delimiter in other
+output, used by glob.  SEPARATOR replaces each NUL path delimiter in other
 output: a newline for headings, or a colon for counts."
   (if (or (null output) (null root) (null address))
       output
@@ -453,8 +453,8 @@ addresses."
           (setq output "Error: Resource search returned an unsafe path"))))))
 
 (defun niwa-tool-fs-search-render-grep (name args result render-data)
-  "Rendering plist for the Grep tool.
-NAME is \"Grep\".  ARGS carries `:pattern' (the search regex).  RESULT
+  "Rendering plist for the grep tool.
+NAME is \"grep\".  ARGS carries `:pattern' (the search regex).  RESULT
 is the raw matches output.  Header shows the pattern and match count
 \(one line per match); body fontifies as `grep-mode' for file:line
 coloring.  `grep-mode' is autoloaded; `niwa-view--fontify-as' falls
@@ -469,14 +469,14 @@ back to text verbatim if activation fails."
                           (length (seq-filter (lambda (l) (not (string-empty-p l)))
                                               (split-string visible "\n")))))))
       (list :header (format "%s: %s (%d matches)"
-                            (or name "Grep") pattern matches)
+                            (or name "grep") pattern matches)
             :body result
             :body-mode 'grep-mode
             :initially-collapsed-p t))))
 
 (defun niwa-tool-fs-search-render-glob (name args result render-data)
-  "Rendering plist for the Glob tool.
-NAME is \"Glob\".  ARGS carries `:pattern'.  RESULT is a newline-separated
+  "Rendering plist for the glob tool.
+NAME is \"glob\".  ARGS carries `:pattern'.  RESULT is a newline-separated
 list of matching files.  Header shows pattern and file count."
   (when (stringp result)
     (let* ((pattern (or (plist-get args :pattern) ""))
@@ -491,7 +491,7 @@ list of matching files.  Header shows pattern and file count."
                                    (not (string-prefix-p "... Results truncated" line)))
                                  lines))))))
       (list :header (format "%s: %s (%d files)"
-                            (or name "Glob") pattern files)
+                            (or name "glob") pattern files)
             :body result
             :body-mode nil
             :initially-collapsed-p t))))
@@ -500,17 +500,17 @@ list of matching files.  Header shows pattern and file count."
 ;;; Search execution
 
 (defconst niwa-tool-fs-search--grep-max-output-bytes (* 200 1024)
-  "Hard cap on Grep tool output size in bytes.
+  "Hard cap on grep tool output size in bytes.
 Prevents catastrophic context overflow when searches hit files with
 very long lines (e.g. JSON log files where a single match line can be
 50KB+).  After line-count truncation, output exceeding this limit is
 cut at the last complete line and a guidance message is appended.")
 
 (defconst niwa-tool-fs-search--glob-default-head-limit 100
-  "Default number of file paths returned by one Glob call.")
+  "Default number of file paths returned by one glob call.")
 
 (defconst niwa-tool-fs-search--glob-max-output-bytes (* 30 1024)
-  "Hard cap on Glob tool output size in bytes.")
+  "Hard cap on glob tool output size in bytes.")
 
 (defconst niwa-tool-fs-search--vcs-directory-names
   '(".git" ".svn" ".hg" ".bzr" ".jj" ".sl")
@@ -523,7 +523,7 @@ cut at the last complete line and a guidance message is appended.")
   "Ripgrep arguments excluding version-control metadata directories.")
 
 (defcustom niwa-tool-fs-search-timeout 20
-  "Seconds before a Glob or Grep helper is terminated."
+  "Seconds before a glob or grep helper is terminated."
   :type 'number
   :group 'niwa)
 
@@ -564,7 +564,7 @@ When GUIDANCE is non-nil, append a byte-limit message after truncation."
           (insert notice))))))
 
 (defun niwa-tool-fs-search--finalize-glob-buffer ()
-  "Bound current buffer and return the model-visible Glob result."
+  "Bound current buffer and return the model-visible glob result."
   (unless (save-excursion
             (goto-char (point-min))
             (looking-at-p (regexp-quote "No files found")))
@@ -587,7 +587,7 @@ When GUIDANCE is non-nil, append a byte-limit message after truncation."
 Reject absolute PATTERNs, parent traversal, and existing symlink escapes.
 Return nil when the literal directory prefix does not exist."
   (when (file-name-absolute-p pattern)
-    (error "Glob pattern must be relative"))
+    (error "The glob pattern must be relative"))
   (let* ((components (split-string pattern "/" t))
          (relative-components
           (seq-remove (lambda (component)
@@ -595,7 +595,7 @@ Return nil when the literal directory prefix does not exist."
                       components))
          prefix)
     (when (member ".." relative-components)
-      (error "Glob pattern must not traverse parent directories"))
+      (error "The glob pattern must not traverse parent directories"))
     (while (and (cdr relative-components)
                 (not (string-match-p "[][?*{]"
                                      (car relative-components))))
@@ -617,7 +617,7 @@ Return nil when the literal directory prefix does not exist."
                    (file-name-as-directory (file-truename directory))))
               (unless (or (string= true-root true-directory)
                           (file-in-directory-p true-directory true-root))
-                (error "Glob pattern escapes the search root"))
+                (error "The glob pattern escapes the search root"))
               (cons directory
                     (string-join relative-components "/")))))))))
 
@@ -710,7 +710,7 @@ downstream callback errors."
 
 (defun niwa-tool-fs-search--start-grep
     (callback rg-args paths read-paths file-glob file-type session)
-  "Start Grep with RG-ARGS over PATHS and call CALLBACK with child results.
+  "Start grep with RG-ARGS over PATHS and call CALLBACK with child results.
 READ-PATHS and SESSION retain the native helper's execution scope.
 Package directories first select files using FILE-GLOB and FILE-TYPE, then
 admit only contained Markdown files before any content search."
@@ -751,7 +751,7 @@ admit only contained Markdown files before any content search."
                    (signal (car err) (cdr err))
                  ;; Either helper can fail before returning its canceller.
                  ;; Startup errors may name private scratch paths.
-                 (reject (format (concat "Package Grep could not continue search (%s); "
+                 (reject (format (concat "Package grep could not continue search (%s); "
                                          "check helper availability and retry")
                                  address))))
              (reject (reason)
@@ -765,12 +765,12 @@ admit only contained Markdown files before any content search."
                  ;; File-list output is not content and must not be paginated.
                  (finish (plist-put (copy-sequence result) :output "")))
                 ((not (memq outcome '(success no-match)))
-                 (reject "Package Grep could not select files; check :glob and :type"))
+                 (reject "Package grep could not select files; check :glob and :type"))
                 ((> (string-bytes output) niwa-tool-fs-search--grep-max-output-bytes)
-                 (reject "Package Grep file list is too large; narrow :path, :glob, or :type"))
+                 (reject "Package grep file list is too large; narrow :path, :glob, or :type"))
                 ((and (eq outcome 'success)
                       (not (string-suffix-p "\0" output)))
-                 (reject "Package Grep returned an incomplete file list; narrow the search"))
+                 (reject "Package grep returned an incomplete file list; narrow the search"))
                 (t
                  (let ((files
                         (cl-remove-if-not
@@ -805,7 +805,7 @@ admit only contained Markdown files before any content search."
   "Match PATTERN against the logical names of (ADDRESS NAME ...) ROWS."
   (when (or (string-empty-p pattern) (file-name-absolute-p pattern)
             (member ".." (split-string pattern "/")))
-    (error "Glob pattern must be nonempty and relative without parent traversal"))
+    (error "The glob pattern must be nonempty and relative without parent traversal"))
   (let ((regexp (wildcard-to-regexp pattern))
         (case-fold-search t))
     (with-temp-buffer
@@ -816,7 +816,7 @@ admit only contained Markdown files before any content search."
         (niwa-tool-fs-search--finalize-glob-buffer)))))
 
 (defun niwa-tool-fs-search--dispatch-resource (callback args attempt operation)
-  "Dispatch prepared ATTEMPT to the Glob or Grep handler OPERATION.
+  "Dispatch prepared ATTEMPT to the glob or grep handler OPERATION.
 Preserve ARGS and return the handler's cancellation value.  CALLBACK receives
 results rewritten in the authored resource domain."
   (niwa-resource-execute-async
@@ -859,7 +859,7 @@ results rewritten in the authored resource domain."
                       (plist-get path :resource-search-no-file-filters)
                       (string-match-p "\\`workspace://\\(?:connections\\|inbox\\|outbox\\)/" authored))
                   (or (niwa-tool-string-arg args :glob) (niwa-tool-string-arg args :type)))
-         (error "Catalogs and Info nodes have no file filters; use Glob for names"))
+         (error "Catalogs and Info nodes have no file filters; use glob for names"))
        (niwa-tool-fs-search--documents callback args path operation))
       ((and (listp path) (plist-member path :shared-view))
        (niwa-tool-fs-search--shared callback args path operation))
@@ -1012,12 +1012,12 @@ optional :path, :glob, :output_mode, :head_limit, :offset, :-i, :-n,
                            (cond ((null v) 250)
                                  ((and (integerp v) (= v 0)) nil)
                                  ((and (integerp v) (< v 0))
-                                  (error "Grep :head_limit must be 0 or greater"))
+                                  (error "grep :head_limit must be 0 or greater"))
                                  ((integerp v) v)
                                  (t 250))))
              (offset (let ((v (or (niwa-tool-integer-arg args :offset) 0)))
                        (when (< v 0)
-                         (error "Grep :offset must be 0 or greater"))
+                         (error "grep :offset must be 0 or greater"))
                        v))
              (case-fold (niwa-tool-truthy-p (plist-get args :-i)))
              (line-numbers (let ((v (plist-get args :-n)))
@@ -1078,7 +1078,7 @@ optional :path, :glob, :output_mode, :head_limit, :offset, :-i, :-n,
                         (push "--json" rg-args))
                       (when (equal output-mode "content") (push "--max-count=1000" rg-args))
                       (dolist (value (list ctx-before ctx-after ctx-around))
-                        (when (and value (< value 0)) (error "Grep context must be 0 or greater"))))
+                        (when (and value (< value 0)) (error "grep context must be 0 or greater"))))
                   (pcase output-mode
                   ("content"
                    (when line-numbers (push "--line-number" rg-args))

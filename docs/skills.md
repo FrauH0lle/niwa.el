@@ -30,7 +30,7 @@ by skill discovery and cockpit refresh.
 
 ## Skill flow
 
-Reading `SKILL.md` through `Read` returns source text. It does not perform
+Reading `SKILL.md` through `read` returns source text. It does not perform
 argument substitution, dependency preparation, configured fork dispatch or
 invocation policy handling. A user can ask the model to consult textual guidance
 without invoking a workflow; that is distinct from prepared skill execution.
@@ -285,10 +285,10 @@ different same-named skill. Hot reload may change content at the same source,
 and skill addresses retain their client-local origin rather than becoming
 execution-target paths. See [`address-to-resource.md`](address-to-resource.md#skill).
 
-Read `skill://` for one row per enabled file-backed source. Glob matches
-canonical names, including disambiguating prefixes. Grep searches descriptions
+Read `skill://` for one row per enabled file-backed source. glob matches
+canonical names, including disambiguating prefixes. grep searches descriptions
 without searching package bodies. Read a returned address to inspect source;
-Glob and Grep there search the selected package. Origin labels are not aliases.
+glob and grep there search the selected package. Origin labels are not aliases.
 The native `skill` call with `name` set to its canonical name still prepares and invokes it.
 Disabled or stale resources retain the provider's normal validation. To edit
 skill sources, use ordinary filesystem paths rather than `skill://` addresses.
@@ -298,7 +298,7 @@ each file-backed skill body. This covers model-side inline `skill` results,
 required and user-inline attachments, every stacked user command, and fork
 prompts. Dependencies still precede their parent, and each contribution names
 its own source rather than borrowing the root's origin. The address identifies
-source for inspection with `Read`; it does not identify a prepared-body snapshot
+source for inspection with `read`; it does not identify a prepared-body snapshot
 or grant invocation authority. Synthetic skills without a source file receive
 no invented address. Preparation, expansion hooks, and invocation records keep
 the raw prepared body; the collapsed skill row and user command Prompt drawer
@@ -796,8 +796,8 @@ Stacked skills intersect their lists with the request roster.
 
 For [inspection grants](tools.md#inspection-grants), use `inspect:FAMILY`,
 for example `bridge-tools: [inspect:executions]` for deferred live status
-without ordinary Read. `bridge-tools: [Read, inspect:executions]` also keeps
-an existing deferred Read. The two entries are independent. Other family keys
+without ordinary read. `bridge-tools: [read, inspect:executions]` also keeps
+an existing deferred read. The two entries are independent. Other family keys
 are `inspect:agents`, `inspect:goal`, `inspect:inbox`, `inspect:info`,
 `inspect:quotas`, `inspect:skills`, `inspect:tasks` and `inspect:tools`.
 

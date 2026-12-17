@@ -95,13 +95,13 @@ BODY sees WORKSPACE, SESSION and the local functions `run', `text' and
        (delete-directory directory t))))
 
 (niwa-deftest niwa-artifact-backend-call
-  (:doc "artifact:// Read and artifact-edit reach a registered adapter; other ids stay local" :quiet t)
+  (:doc "artifact:// read and artifact-edit reach a registered adapter; other ids stay local" :quiet t)
   (niwa-artifact-backend-test--with-session
     (let ((log (list nil)))
       (niwa-artifact-backend-register
        workspace "remote-board" (niwa-artifact-backend-test--fake log))
       (should (string-search "Remote board overview"
-                             (text (run "Read" '(:file_path "artifact://remote-board")))))
+                             (text (run "read" '(:file_path "artifact://remote-board")))))
       (run "artifact-edit" '(:artifact "artifact://remote-board" :action "rename" :title "Renamed"))
       (should (equal '("view" "rename")
                      (mapcar (lambda (args) (plist-get args :action)) (reverse (car log)))))
@@ -114,7 +114,7 @@ BODY sees WORKSPACE, SESSION and the local functions `run', `text' and
       (let ((id (plist-get (parse (run "artifact-create" '(:kind "document" :title "Local notes")))
                            :id)))
         (should (string-search "Local notes"
-                               (text (run "Read" (list :file_path (concat "artifact://" id))))))
+                               (text (run "read" (list :file_path (concat "artifact://" id))))))
         (should (= 2 (length (car log)))))
       ;; A settled turn records no version of it: its origin keeps those.
       (should-not (niwa-artifact-backend-save-version workspace "remote-board" "session-1"))
@@ -137,7 +137,7 @@ BODY sees WORKSPACE, SESSION and the local functions `run', `text' and
       (delete-directory directory t))))
 
 (niwa-deftest niwa-artifact-backend-catalog
-  (:doc "Listings, Grep and the cockpit come from the catalog, local and registered" :quiet t)
+  (:doc "Listings, grep and the cockpit come from the catalog, local and registered" :quiet t)
   (niwa-artifact-backend-test--with-session
     (let* ((log (list nil))
            (local (plist-get (parse (run "artifact-create" '(:kind "document" :title "Local notes")))
@@ -162,13 +162,13 @@ BODY sees WORKSPACE, SESSION and the local functions `run', `text' and
                            #'string<)))
       ;; The model's bare artifact:// listing shows the registered board.
       (niwa-artifact-store-attach session "remote-board")
-      (let ((listing (text (run "Read" '(:file_path "artifact://")))))
+      (let ((listing (text (run "read" '(:file_path "artifact://")))))
         (should (string-search "artifact://remote-board\twhiteboard \"Remote board\" · not shared · attached"
                                listing))
         (should (string-search (format "artifact://%s\tdocument \"Local notes\"" local) listing)))
-      ;; Grep over every item reaches the registered board's view.
+      ;; grep over every item reaches the registered board's view.
       (should (string-search "Remote board overview"
-                             (text (run "Grep" '(:pattern "Remote" :path "artifact://"
+                             (text (run "grep" '(:pattern "Remote" :path "artifact://"
                                                           :output_mode "content")))))
       (should (member "view" (mapcar (lambda (args) (plist-get args :action)) (car log))))
       ;; The cockpit lists and counts it with the local artifacts.
@@ -181,9 +181,9 @@ BODY sees WORKSPACE, SESSION and the local functions `run', `text' and
       (should-not (member "remote-board"
                           (mapcar (lambda (row) (plist-get row :id))
                                   (niwa-artifact-backend-catalog workspace 'ids))))
-      (should-not (string-search "remote-board" (text (run "Read" '(:file_path "artifact://")))))
+      (should-not (string-search "remote-board" (text (run "read" '(:file_path "artifact://")))))
       (should (string-search "Artifact not found"
-                             (text (run "Read" '(:file_path "artifact://remote-board") 'error)))))))
+                             (text (run "read" '(:file_path "artifact://remote-board") 'error)))))))
 
 (niwa-deftest niwa-artifact-backend-register
   (:doc "Registration keeps ids valid and distinct from local artifacts, and is announced")

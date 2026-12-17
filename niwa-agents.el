@@ -565,7 +565,7 @@ prepended automatically so the agent gets a single nudge near the turn
 limit without any per-agent declaration.
 
 The agent's `:tools' spec is resolved; the `:discoverable' portion seeds the
-invocation's `tool-catalog' for live eval or native promotion.  Read
+invocation's `tool-catalog' for live eval or native promotion.  read
 exposes the resulting callable contracts at tools://."
   (niwa-tool-ensure "send-message")
   (niwa-tool-ensure "eval")
@@ -622,7 +622,7 @@ Returns a cons (NAME . PLIST) suitable for the request-local role roster."
 (niwa-define-agent worker
   :description "Implementation agent with broad repository tools and recursive
 delegation authority."
-  :tools ((:tool "Read") (:tool "Glob") (:tool "Grep")
+  :tools ((:tool ("niwa" "read")) (:tool ("niwa" "glob")) (:tool ("niwa" "grep"))
           (:discoverable read)
           (:tool "ApplyPatch") (:discoverable edit) (:tool "bash")
           (:tool ("niwa" "eval"))
@@ -658,7 +658,7 @@ delegation authority."
 needed, web research.  Caller specifies the thoroughness level
 (quick/moderate/thorough) in the prompt.  Returns a structured report -- never
 modifies files."
-  :tools ((:tool "Read") (:tool "Glob") (:tool "Grep")
+  :tools ((:tool ("niwa" "read")) (:tool ("niwa" "glob")) (:tool ("niwa" "grep"))
           (:discoverable read)
           (:discoverable code)
           (:discoverable web)
@@ -685,7 +685,7 @@ modifies files."
   :description "Adversarial verification specialist.  Read-only -- \
 tries to break implementations through edge cases, tests, and code \
 review.  Cannot edit, write, or create files."
-  :tools ((:tool "Read") (:tool "Glob") (:tool "Grep")
+  :tools ((:tool ("niwa" "read")) (:tool ("niwa" "glob")) (:tool ("niwa" "grep"))
           (:discoverable read) (:tool "bash") (:tool ("niwa" "eval")) (:tool "execution-io")
           (:discoverable code)
           (:discoverable elisp)
@@ -703,7 +703,7 @@ review.  Cannot edit, write, or create files."
 (niwa-define-agent reviewer
   :description "Dedicated code review agent.  Read-only -- inspects diffs and \
 returns prioritized structured findings as JSON."
-  :tools ((:tool "Read") (:tool "Glob") (:tool "Grep")
+  :tools ((:tool ("niwa" "read")) (:tool ("niwa" "glob")) (:tool ("niwa" "grep"))
           (:discoverable read) (:tool "bash") (:tool "execution-io")
           (:discoverable code))
   :system-components

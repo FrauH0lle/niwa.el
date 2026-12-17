@@ -2811,6 +2811,9 @@ Update exact tool selectors, hook matchers and skill bridge lists separately.
 Existing-note calls now take `note` addresses and use `close` to mark complete;
 saved receipts and close reasons do not change.
 
+`Read`, `Glob` and `Grep` become exact `niwa` tools `read`, `glob` and `grep`;
+the `read` group remains a group.
+
 The `v0.10.0` step uses a unique settled fork point as the exchange ID only
 when the published index and verified transcript agree on the prompt and
 completion. Unknown turns remain readable in history without an exchange
@@ -2836,7 +2839,7 @@ tool's provider description override goes away with its schema.
 A default child may have inherited a native tool only in its frozen
 `gptel-tools` list. The converter moves each retired `("niwa" NAME)` path
 to an active inspection permission on the role, without adding general
-`Read` or promoting unrelated tools. Other categories are unchanged.
+`read` or promoting unrelated tools. Other categories are unchanged.
 An unqualified name in the table is assumed to mean the built-in unless
 the saved native list binds that name only to another category. If a custom
 tool shadowed a built-in without a saved binding, check the frozen roles on
@@ -2844,7 +2847,7 @@ a migrated copy before using them. The converter does not edit skill files.
 
 Update custom presets and role definitions with the same mapping, preserving
 `(:discoverable ...)`. In skill [bridge lists](skills.md#eval-bridge-tools),
-replace each former inspection name with `inspect:FAMILY`, not `Read`.
+replace each former inspection name with `inspect:FAMILY`, not `read`.
 Use [inspection grants](tools.md#inspection-grants) for new configurations.
 
 Migration never infers a `:history-copy-boundary` from lineage. A fork point

@@ -196,7 +196,7 @@ test('a cut activity label still shows its failure total, without repeating it w
         const target = document.getElementById('transcript');
         for (let n = 1; n <= 3; n++) {
           target.append(window.niwaTranscriptRenderer.renderRecord({id: `tool-${n}`, kind: 'tool',
-            toolUseId: `source-${n}`, activity, presentation: {name: 'Read', body: 'ok', collapsed: true}},
+            toolUseId: `source-${n}`, activity, presentation: {name: 'read', body: 'ok', collapsed: true}},
           null, null, null));
         }
         window.niwaTranscriptRenderer.groupActivity(target);
@@ -260,7 +260,7 @@ test('an archived segment measures its failure total once attached and when reop
         summary: '9 calls: read 4 files, searched 2 patterns, evaluated 1 form, ran 2 commands (1 failed)'};
       window.reply = () => window.archive.handle({t: 'history', reqId: window.sent.at(-1).reqId, segment: 1,
         final: true, records: [1, 2, 3].map(n => ({id: `old-${n}`, kind: 'tool', toolUseId: `old-source-${n}`,
-          activity, presentation: {name: 'Read', body: 'ok', collapsed: true}}))});
+          activity, presentation: {name: 'read', body: 'ok', collapsed: true}}))});
     });
     const segment = page.locator('#history .history-segment');
     const total = segment.locator('.activity-group > summary .activity-failed');
@@ -280,7 +280,7 @@ test('an archived segment measures its failure total once attached and when reop
       final: true, records: [1, 2, 3].map(n => ({id: `older-${n}`, kind: 'tool', toolUseId: `older-source-${n}`,
         activity: {id: 'older-1', failed: 2, running: 0, status: 'failed',
           summary: '9 calls: read 4 files, searched 2 patterns, evaluated 1 form, ran 2 commands (2 failed)'},
-        presentation: {name: 'Read', body: 'ok', collapsed: true}}))}));
+        presentation: {name: 'read', body: 'ok', collapsed: true}}))}));
     const secondTotal = second.locator('.activity-group > summary .activity-failed');
     await second.locator('summary').first().click();
     await page.waitForFunction(() => {
@@ -314,9 +314,9 @@ test('thinking disclosure keeps native toggles, draft and fit at phone and deskt
           const target = document.getElementById('transcript'), renderer = window.niwaTranscriptRenderer;
           const previous = new Map([...target.querySelectorAll('[data-record-id]')].map(node => [node.dataset.recordId, node]));
           target.replaceChildren(...[
-            {id: 'before', kind: 'tool', name: 'Read', activity: {id: 'before', summary: 'Read 2 files'}},
+            {id: 'before', kind: 'tool', name: 'read', activity: {id: 'before', summary: 'Read 2 files'}},
             {id: 'reason', kind: 'thinking', text: '**Compare** the options.\n\nKeep reasoning separate from tool activity.'},
-            {id: 'after', kind: 'tool', name: 'Grep', activity: {id: 'after', summary: 'Search 2 patterns'}},
+            {id: 'after', kind: 'tool', name: 'grep', activity: {id: 'after', summary: 'Search 2 patterns'}},
           ].map(record => renderer.renderRecord(record, null, null, previous.get(record.id))));
           renderer.groupActivity(target);
           renderer.markContinuations(target);

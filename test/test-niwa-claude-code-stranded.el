@@ -43,7 +43,7 @@
 
 (defun niwa-stranded-test--read (file &optional id)
   "Return one tool batch reading FILE under tool call ID."
-  `[((name . "Read") (id . ,(or id "read")) (args . ((file_path . ,file))))])
+  `[((name . "read") (id . ,(or id "read")) (args . ((file_path . ,file))))])
 
 (niwa-deftest niwa-agent-control-list-agents/quiet-seconds (:quiet t)
   (niwa-engine-test--with-claude-session
@@ -53,7 +53,7 @@
       (write-region "EVIDENCE" nil file nil 'silent)
       (setq-local gptel-system-prompt "Liveness fixture"
                   gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
-                                      '("agent-start" "wait-for-mail" "Read")))
+                                      '("agent-start" "wait-for-mail" "read")))
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-tool-fs-read)
                      (lambda (callback args) (setq held (cons callback args)) nil))
@@ -67,7 +67,7 @@
                          . [,(niwa-stranded-test--read file "read-1") ,(niwa-stranded-test--read file "read-2")])))))
             (niwa--insert-user-turn "Delegate two reads")
             (niwa--send-request "Delegate two reads")
-            (niwa-test--await 8 "The child's first Read was not held" held)
+            (niwa-test--await 8 "The child's first read was not held" held)
             (let ((row (niwa-stranded-test--row session "/root/reader")))
               (should (equal "running" (plist-get row :activity)))
               (should (< (plist-get row :quiet_seconds) 5)))
@@ -85,7 +85,7 @@
               (let ((first held))
                 (setq held nil)
                 (funcall read (car first) (cdr first))
-                (niwa-test--await 8 "The child's second Read was not held" held))
+                (niwa-test--await 8 "The child's second read was not held" held))
               (should (< (plist-get (niwa-stranded-test--row session "/root/reader")
                                     :quiet_seconds)
                          5)))
@@ -125,7 +125,7 @@
       (write-region "EVIDENCE" nil file nil 'silent)
       (setq-local gptel-system-prompt "Stall fixture"
                   gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
-                                      '("agent-start" "wait-for-mail" "Read")))
+                                      '("agent-start" "wait-for-mail" "read")))
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-tool-fs-read)
                      (lambda (callback args) (setq held (cons callback args)) nil))
@@ -137,7 +137,7 @@
                      (niwa-stranded-test--launch
                       `(("/root"
                          . [[((name . "agent-start") (id . "spawn")
-                              (args . ((task_name . "reader") (message . "Read."))))]
+                              (args . ((task_name . "reader") (message . "read."))))]
                             [((name . "wait-for-mail") (id . "wait") (args . ((timeout_ms . 30000))))]])
                         ("/root/reader" . [,(niwa-stranded-test--read file)])))))
             (niwa--insert-user-turn "Delegate a read")
@@ -186,7 +186,7 @@
                 (niwa-agent-control--stall-scan session)
                 (should (= 1 (length notices)))
                 (should (equal "/root" (car (car notices))))
-                (should (string-match-p "/root/reader .*Last tool: Read (still running)"
+                (should (string-match-p "/root/reader .*Last tool: read (still running)"
                                         (cdr (car notices))))
                 ;; Fresh activity re-arms the report for the next quiet period.
                 (with-current-buffer (niwa-agent-record-conversation-buffer
@@ -219,7 +219,7 @@
       (write-region "EVIDENCE" nil file nil 'silent)
       (setq-local gptel-system-prompt "Stranded descendant fixture"
                   gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
-                                      '("agent-start" "wait-for-mail" "Read")))
+                                      '("agent-start" "wait-for-mail" "read")))
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-tool-fs-read)
                      (lambda (callback args) (setq held (cons callback args)) nil))
@@ -247,7 +247,7 @@
                         ("/root/lead/helper" . [,(niwa-stranded-test--read file)])))))
             (niwa--insert-user-turn "Delegate to a lead")
             (niwa--send-request "Delegate to a lead")
-            ;; The lead must not finish before its helper is blocked in Read.
+            ;; The lead must not finish before its helper is blocked in read.
             (niwa-test--await 8 "The helper's Read or spawn reply was not held"
               (and held spawn-reply))
             (setq lead (cdr (assoc "/root/lead" (niwa-session-agent-registry session)))

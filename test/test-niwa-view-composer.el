@@ -2285,7 +2285,7 @@ Pass VIEW explicitly to composer bounds used inside BODY."
   (with-temp-buffer
     (insert (propertize "Assistant\n" 'niwa-view-source '(10 . 100)))
     (let ((group (point)))
-      (insert (propertize "  ✓ Read 4 files\n" 'niwa-view-source '(20 . 60)
+      (insert (propertize "  ✓ read 4 files\n" 'niwa-view-source '(20 . 60)
                           'niwa-view-type 'tool-group))
       (insert (propertize "Prose.\n" 'niwa-view-source '(60 . 100)))
       (should (= group (niwa-view--render-anchor-position
@@ -5979,7 +5979,7 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
           (goto-char (+ (niwa-view-composer-draft-start view-buf) 4)))
         (niwa-view--start-spinner "Thinking...")
         (should (= 4 (niwa-view-test--composer-point-offset)))
-        (niwa-view--update-spinner "Calling Read...")
+        (niwa-view--update-spinner "Calling read...")
         (should (= 4 (niwa-view-test--composer-point-offset)))
         (niwa-view--stop-spinner)
         (should (= 4 (niwa-view-test--composer-point-offset)))

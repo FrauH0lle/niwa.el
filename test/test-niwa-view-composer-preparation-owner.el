@@ -53,7 +53,7 @@
                            :implementation-policy policy :token-budget 200))
                (niwa-skills-test--write-skill
                 skills-root "alpha"
-                "name: alpha\ndescription: Source-backed ownership fixture\ncontext: inline\nallowed-tools: Read\n"
+                "name: alpha\ndescription: Source-backed ownership fixture\ncontext: inline\nallowed-tools: read\n"
                 "Read evidence for the requested outcome.")
                (niwa-skills-install session buffer)
                (niwa-view--setup view buffer)

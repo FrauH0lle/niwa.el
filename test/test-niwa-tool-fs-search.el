@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Behavioral coverage for Glob/Grep execution and resource-output privacy.
+;; Behavioral coverage for glob/grep execution and resource-output privacy.
 
 ;;; Code:
 
@@ -36,7 +36,7 @@
 (niwa-deftest niwa-tool-fs-search-resource-startup-errors ()
   ,test
   (test)
-  :doc "Grep exact-file and Glob resource startup errors never expose helper paths"
+  :doc "grep exact-file and glob resource startup errors never expose helper paths"
   (test-niwa-tool-fs-search--with-directory
     (let ((niwa-resource--source-dir tmp-dir))
       (make-directory (file-name-concat tmp-dir "docs"))
@@ -344,7 +344,7 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
     (cons bin marker)))
 
 ;;
-;;; Glob handler
+;;; glob handler
 
 (niwa-deftest niwa-tool-fs-search--rg-outcome ()
   ,test
@@ -809,7 +809,7 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
     (should (string-match-p "Results truncated (limit: 100)" result))))
 
 ;;
-;;; Grep handler
+;;; grep handler
 
 (niwa-deftest niwa-tool-fs-search-grep ()
   ,test
@@ -1371,7 +1371,7 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
 (niwa-deftest niwa-tool-fs-search/work-glob-prefix ()
   ,test
   (test)
-  :doc "Glob on workspace://work/ honours a directory-prefixed ** pattern"
+  :doc "glob on workspace://work/ honours a directory-prefixed ** pattern"
   (let* ((root (make-temp-file "niwa-work-glob-prefix-" t))
          (workspace (niwa-workspace--create :root root))
          (session (niwa-session--create :session-id "owner" :workspace workspace :save-path root))
@@ -1462,11 +1462,11 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
       (setq-local niwa--session (niwa-session--create :session-id "owner" :workspace workspace :working-directory root))
       (niwa-tool-fs--register)
       (pcase-dolist (`(,name ,path ,pending . ,advance)
-                     '(("Glob" "." "niwa-glob") ("Grep" "." "niwa-grep")
-                       ("Glob" "niwa://docs/" "niwa-glob")
-                       ("Grep" "niwa://docs/" "niwa-grep-files")
-                       ("Grep" "niwa://docs/" "niwa-grep" t)
-                       ("Grep" "niwa://docs/a.md" "niwa-grep")))
+                     '(("glob" "." "niwa-glob") ("grep" "." "niwa-grep")
+                       ("glob" "niwa://docs/" "niwa-glob")
+                       ("grep" "niwa://docs/" "niwa-grep-files")
+                       ("grep" "niwa://docs/" "niwa-grep" t)
+                       ("grep" "niwa://docs/a.md" "niwa-grep")))
         (let (launched stopped outcomes cancel)
           (cl-letf (((symbol-function 'niwa-execution-start-helper)
                      (lambda (callback helper &rest _)
@@ -1474,7 +1474,7 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
                        (lambda () (push helper stopped)))))
             (setq cancel (niwa-pipeline-run-tool-outcome
                           (niwa-tool-get name) (lambda (value) (push value outcomes))
-                          (list :pattern (if (equal name "Glob") "*.md" "needle") :path path)))
+                          (list :pattern (if (equal name "glob") "*.md" "needle") :path path)))
             (when advance
               (should (equal (caar launched) "niwa-grep-files"))
               (funcall (cdar launched) hit))
@@ -1547,13 +1547,13 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
             (should-not (string-search "\0" result))))
       (delete-directory root t)))
   (operation address options)
-  :doc "single-root Glob bounds logical files rather than NUL-delimited lines"
+  :doc "single-root glob bounds logical files rather than NUL-delimited lines"
   'glob "niwa://docs/" (:pattern "*.md")
-  :doc "single-root Grep bounds logical matching filenames"
+  :doc "single-root grep bounds logical matching filenames"
   'grep "niwa://docs/" (:pattern "needle" :output_mode "files_with_matches")
-  :doc "single-root Grep content pages retain each match's source after an offset"
+  :doc "single-root grep content pages retain each match's source after an offset"
   'grep "niwa://docs/" (:pattern "needle" :output_mode "content" :offset 1)
-  :doc "explicit-file Grep content pages retain the exact source without NUL separators"
+  :doc "explicit-file grep content pages retain the exact source without NUL separators"
   'grep "niwa://docs/guide-0.md" (:pattern "needle" :output_mode "content" :offset 1))
 
 (niwa-deftest niwa-tool-fs-search/artifact-discovery ()
@@ -1619,7 +1619,7 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
 (niwa-deftest niwa-tool-fs-search/live-history ()
   ,test
   (test)
-  :doc "searches unsaved root history with the same addresses and lines as Read"
+  :doc "searches unsaved root history with the same addresses and lines as read"
   (with-temp-buffer
     (org-mode)
     (let* ((session (niwa-session--create :session-id "s" :name "history"))
@@ -1689,64 +1689,64 @@ Return (BIN-DIRECTORY . MARKER-PATH)."
   ,test
   (test)
   :doc "returns nil for non-string result"
-  (should (null (niwa-tool-fs-search-render-grep "Grep" '(:pattern "p") nil nil)))
+  (should (null (niwa-tool-fs-search-render-grep "grep" '(:pattern "p") nil nil)))
 
   :doc "header includes pattern and match count; body-mode is grep-mode"
   (let* ((body "file1.el:10:match1\nfile1.el:22:match2\nfile2.el:3:match3\n")
          (plist (niwa-tool-fs-search-render-grep
-                 "Grep" '(:pattern "foo") body nil)))
-    (should (string-match-p "\\`Grep: foo " (plist-get plist :header)))
+                 "grep" '(:pattern "foo") body nil)))
+    (should (string-match-p "\\`grep: foo " (plist-get plist :header)))
     (should (string-match-p "3 matches" (plist-get plist :header)))
     (should (eq 'grep-mode (plist-get plist :body-mode))))
 
   :doc "no matches sentinel shows 0 matches, not 1"
   (let* ((plist (niwa-tool-fs-search-render-grep
-                 "Grep" '(:pattern "foo") "No matches found" nil)))
+                 "grep" '(:pattern "foo") "No matches found" nil)))
     (should (string-match-p "0 matches" (plist-get plist :header))))
 
   :doc "error message shows 0 matches, not 1"
   (let* ((plist (niwa-tool-fs-search-render-grep
-                 "Grep" '(:pattern "foo") "Error: search failed (exit code 2)\n\n" nil)))
+                 "grep" '(:pattern "foo") "Error: search failed (exit code 2)\n\n" nil)))
     (should (string-match-p "0 matches" (plist-get plist :header))))
 
   :doc "match count ignores appended system reminders"
   (let* ((body "file.el:1:foo\n\n<system-reminder>\nuse xref\n</system-reminder>")
          (plist (niwa-tool-fs-search-render-grep
-                 "Grep" '(:pattern "foo") body nil)))
+                 "grep" '(:pattern "foo") body nil)))
     (should (string-match-p "1 match" (plist-get plist :header))))
 
   :doc "match count preserves literal system reminder content"
   (let* ((body "file.el:1:<system-reminder>\nfile.el:2:sample\nfile.el:3:</system-reminder>")
          (plist (niwa-tool-fs-search-render-grep
-                 "Grep" '(:pattern "system-reminder") body nil)))
+                 "grep" '(:pattern "system-reminder") body nil)))
     (should (string-match-p "3 matches" (plist-get plist :header)))))
 
 (niwa-deftest niwa-tool-fs-search-render-glob ()
   ,test
   (test)
   :doc "returns nil for non-string result"
-  (should (null (niwa-tool-fs-search-render-glob "Glob" '(:pattern "*.el") nil nil)))
+  (should (null (niwa-tool-fs-search-render-glob "glob" '(:pattern "*.el") nil nil)))
 
   :doc "header includes pattern and file count"
   (let* ((body "a.el\nb.el\nc.el\n")
          (plist (niwa-tool-fs-search-render-glob
-                 "Glob" '(:pattern "*.el") body nil)))
-    (should (string-match-p "\\`Glob: \\*\\.el " (plist-get plist :header)))
+                 "glob" '(:pattern "*.el") body nil)))
+    (should (string-match-p "\\`glob: \\*\\.el " (plist-get plist :header)))
     (should (string-match-p "3 files" (plist-get plist :header))))
 
   :doc "no files sentinel shows 0 files, not 1"
   (let* ((plist (niwa-tool-fs-search-render-glob
-                 "Glob" '(:pattern "*.el") "No files found matching pattern" nil)))
+                 "glob" '(:pattern "*.el") "No files found matching pattern" nil)))
     (should (string-match-p "0 files" (plist-get plist :header))))
 
   :doc "error message shows 0 files, not 1"
   (let* ((plist (niwa-tool-fs-search-render-glob
-                 "Glob" '(:pattern "*.el") "Error: glob failed (exit code 2)\n\n" nil)))
+                 "glob" '(:pattern "*.el") "Error: glob failed (exit code 2)\n\n" nil)))
     (should (string-match-p "0 files" (plist-get plist :header))))
 
   :doc "truncation marker is not counted as a file"
   (let* ((plist (niwa-tool-fs-search-render-glob
-                 "Glob" '(:pattern "*.el")
+                 "glob" '(:pattern "*.el")
                  "a.el\nb.el\n... Results truncated (limit: 2)" nil)))
     (should (string-match-p "2 files" (plist-get plist :header)))))
 

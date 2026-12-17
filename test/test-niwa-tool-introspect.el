@@ -278,9 +278,9 @@ Return the delivered text; omitted optional arguments are nil."
         (info-lookup-cache (copy-tree info-lookup-cache)))
     (unwind-protect
         (niwa-test--with-captured-diagnostics nil
-          (should (string-search "info://elisp" (test-niwa-tool-introspect--ok "Read" :file_path "info://")))
-          (should (string-search "info://cl/Lists" (test-niwa-tool-introspect--ok "Read" :file_path "info://cl")))
-          (should (string-search "Lisp" (test-niwa-tool-introspect--ok "Read" :file_path "info://elisp/Top")))
+          (should (string-search "info://elisp" (test-niwa-tool-introspect--ok "read" :file_path "info://")))
+          (should (string-search "info://cl/Lists" (test-niwa-tool-introspect--ok "read" :file_path "info://cl")))
+          (should (string-search "Lisp" (test-niwa-tool-introspect--ok "read" :file_path "info://elisp/Top")))
           (should (string-match-p "car" (test-niwa-tool-introspect--ok
                                          "emacs-describe" :symbol "car" :aspect "manual"))))
       (dolist (buffer (buffer-list))
@@ -294,9 +294,9 @@ Return the delivered text; omitted optional arguments are nil."
         (Info-file-completions nil))
     (with-temp-file "sample.info"
       (insert "Fixture\n\x1f\nFile: sample,  Node: Café — node\n\nEvidence\n"))
-    (let ((listing (test-niwa-tool-introspect--ok "Read" :file_path "info://sample")))
+    (let ((listing (test-niwa-tool-introspect--ok "read" :file_path "info://sample")))
       (should (string-match "info://sample/[^\n]+" listing))
-      (let ((text (test-niwa-tool-introspect--ok "Read" :file_path (match-string 0 listing))))
+      (let ((text (test-niwa-tool-introspect--ok "read" :file_path (match-string 0 listing))))
         (should (multibyte-string-p text))
         (should (string-search "Café — node" text))))))
 
@@ -321,7 +321,7 @@ Return the delivered text; omitted optional arguments are nil."
                 (goto-char 4)
                 (should (string-match-p
                          "Node: Top"
-                         (test-niwa-tool-introspect--ok "Read" :file_path "info://elisp/Top")))
+                         (test-niwa-tool-introspect--ok "read" :file_path "info://elisp/Top")))
                 (should (eq (current-buffer) caller))
                 (should (= (point) 4))
                 (should (equal (buffer-string) "Caller contents"))))

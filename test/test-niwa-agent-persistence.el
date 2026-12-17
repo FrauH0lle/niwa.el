@@ -51,7 +51,7 @@
    (niwa-agent--create
     :name "default"
     :description "Persisted default agent"
-    :tools '((:tool "Read"))
+    :tools '((:tool "read"))
     :system-prompt "Frozen instructions"
     :context-components '(environment skills)
     :max-turns 12
@@ -67,7 +67,7 @@
                    (niwa-agent-persistence-test--backend)))
               ('gptel-model 'test-model)
               ('gptel-tools
-               (list (gptel-get-tool '("niwa" "Read"))))
+               (list (gptel-get-tool '("niwa" "read"))))
               ('gptel-context context))))
     niwa-agent-request-local-symbols)))
 
@@ -150,12 +150,12 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
   (test)
   :doc "encodes backends, tools, contexts, and ordinary plain values"
   (let ((backend (niwa-agent-persistence-test--backend))
-        (tool (gptel-get-tool '("niwa" "Read"))))
+        (tool (gptel-get-tool '("niwa" "read"))))
     (should (stringp
              (niwa-agent-persistence--encode-local
               'gptel-backend backend)))
     (should
-     (equal '(("niwa" "Read"))
+     (equal '(("niwa" "read"))
             (niwa-agent-persistence--encode-local
              'gptel-tools (list tool))))
     (should
@@ -330,7 +330,7 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
     (should
      (gptel-tool-p
       (car (niwa-agent-persistence--decode-local
-            'gptel-tools '(("niwa" "Read"))))))
+            'gptel-tools '(("niwa" "read"))))))
     (should
      (equal '("/tmp/plain.el")
             (niwa-agent-persistence--decode-local
@@ -342,7 +342,7 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
 		 (should (equal "Missing Backend"
 				(gptel-backend-name (niwa-agent-persistence--decode-local
 						     'gptel-backend "Missing Backend"))))
-  (dolist (path '(("unknown-category" "Read") ("niwa" "MissingBuiltinTool")))
+  (dolist (path '(("unknown-category" "read") ("niwa" "MissingBuiltinTool")))
     (should-error (niwa-agent-persistence--decode-local 'gptel-tools (list path))
                   :type 'niwa-agent-persistence-invalid-data)))
 
@@ -631,7 +631,7 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
             (should (equal '("/tmp/plain.el" ("/tmp/durable.el"))
                            (cdr (assq 'gptel-context locals))))
             (should
-             (equal '(("niwa" "Read"))
+             (equal '(("niwa" "read"))
                     (cdr (assq 'gptel-tools locals))))
             (should (equal "news"
                            (plist-get (car (plist-get saved :mailbox))

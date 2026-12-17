@@ -190,7 +190,7 @@ until they finish; errors leave the original evidence untouched."
 EXECUTOR receives an ordinary path and a wrapped result callback.  Hold raw
 reader leases through asynchronous delivery.  If needed, build a disposable
 logical view off-thread, retaining it through success, failure or cancellation.
-MAX-LINES bounds prefix inflation for a ranged Read.  PROOFS maps local
+MAX-LINES bounds prefix inflation for a ranged read.  PROOFS maps local
 view names to expected checksums and compression flags.  Return a canceller."
   (let* ((lease (list (expand-file-name path)))
          (directory nil) (cancels nil) (released nil) (cancelled nil) (delivered nil)

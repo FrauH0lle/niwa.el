@@ -52,7 +52,7 @@
   (niwa-view-test--with-buffers
     (let ((body (concat "Thought body with **emphasis**.\nA second line.\n"
                         "[Reference](https://example.test)\n\n"
-                        "| Step | State |\n|---|---|\n| Read | Done |")))
+                        "| Step | State |\n|---|---|\n| read | Done |")))
       (niwa-view-test--insert-data
        data-buf (concat "#+begin_reasoning\n" body "\n#+end_reasoning\n") 'ignore)
       (with-current-buffer view-buf
@@ -89,7 +89,7 @@
     (dotimes (i 4)
       (niwa-view-test--insert-data
        data-buf
-       (format "(:name \"Read\" :args (:file_path \"f%d\"))\n\nbody\n" i)
+       (format "(:name \"read\" :args (:file_path \"f%d\"))\n\nbody\n" i)
        (cons 'tool (format "empty-%d" i)))
       ;; Signatures are provider metadata, not transcript body text.
       (niwa-view-test--insert-data
@@ -112,9 +112,9 @@
       "#+begin_tool\n(:name \"ToolCall\" :args (:expression \"(list 1 2)\"))\n\nreturned\n"
       (niwa-tool-render-data-format
        '(:kind ptc :outcome completed
-         :calls ((:id "nested/1" :tool "Read" :status success
+         :calls ((:id "nested/1" :tool "read" :status success
                   :args (:file_path "a.el") :result "first output")
-                 (:id "nested/2" :tool "Read" :status success
+                 (:id "nested/2" :tool "read" :status success
                   :args (:file_path "b.el") :result "second output")))
        "nested")
       "#+end_tool\n")
@@ -128,17 +128,17 @@
         (search-forward "Before nested tool.")
         (search-forward "ToolCall: 2 calls")
         (niwa-view-toggle-section)
-        (search-forward "Read: a.el")
+        (search-forward "read: a.el")
         (niwa-view-toggle-section)
         (should (string-search "first output" (buffer-string)))
         (should-not (string-search "second output" (buffer-string)))
         (goto-char (point-min))
-        (search-forward "Read: a.el")
+        (search-forward "read: a.el")
         (niwa-view-toggle-section)
         (goto-char (point-min))
         (search-forward "ToolCall: 2 calls")
         (niwa-view-toggle-section)
-        (should-not (string-search "Read: a.el" (buffer-string)))
+        (should-not (string-search "read: a.el" (buffer-string)))
         (should-not (string-search "first output" (buffer-string)))
         (should (string-search "Before nested tool." (buffer-string)))
         (should (string-search "After nested tool." (buffer-string)))
@@ -176,7 +176,7 @@
           (with-current-buffer view-buf (niwa-view-render-live-update data-buf))
           (check))
         (niwa-view-test--insert-data
-         data-buf "(:name \"Read\" :args (:file_path \"next.el\"))\n\nfinished\n"
+         data-buf "(:name \"read\" :args (:file_path \"next.el\"))\n\nfinished\n"
          '(tool . "thinking-next"))
         (with-current-buffer view-buf (niwa-view-render-live-update data-buf))
         (check)

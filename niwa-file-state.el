@@ -303,7 +303,7 @@ the range arguments and are stored to support read deduplication."
 (defun niwa-session-forget-read-ranges (session)
   "Stop SESSION's earlier Reads from counting as duplicates.
 Compaction removes their contents from the model's history, so a repeated
-Read must return the file again.  Read turns remain for compaction notices."
+read must return the file again.  Read turns remain for compaction notices."
   (maphash (lambda (_path entry)
              (setf (niwa-file-interaction-read-offset entry) 'compacted))
            (niwa-session-touched-files session)))
@@ -368,7 +368,7 @@ is always updated.  Returns the updated `niwa-file-interaction'."
    offset limit))
 
 (defun niwa-session-read-is-duplicate-p (session path offset limit)
-  "Return non-nil if the previous Read of PATH covers the same range.
+  "Return non-nil if the previous read of PATH covers the same range.
 
 A read is considered a duplicate when SESSION has a prior read
 interaction for PATH with matching OFFSET and LIMIT, no tool-driven

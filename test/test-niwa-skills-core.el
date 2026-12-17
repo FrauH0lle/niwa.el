@@ -85,12 +85,12 @@
               '(:bridge-tools nil) "SKILL.md"))))
 
   :doc "normalizes a declared closed list"
-  (should (equal '("Read" "Grep")
+  (should (equal '("read" "grep")
                  (niwa-skills--parse-bridge-tools
-                  '(:bridge-tools ("Read" "Grep" "Read")) "SKILL.md")))
+                  '(:bridge-tools ("read" "grep" "read")) "SKILL.md")))
 
   :doc "rejects scalar, blank, and non-string entries"
-  (dolist (value '("Read" ("Read" "") ("Read" bash)))
+  (dolist (value '("read" ("read" "") ("read" bash)))
     (should-error
      (niwa-skills--parse-bridge-tools
       (list :bridge-tools value) "SKILL.md")
@@ -102,16 +102,16 @@
 
   :doc "uses unrestricted as identity and empty as absorbing"
   (progn
-    (should (equal '("Read")
+    (should (equal '("read")
                    (niwa-skills-intersect-bridge-tools
-                    :unrestricted '("Read"))))
+                    :unrestricted '("read"))))
     (should-not (niwa-skills-intersect-bridge-tools
-                 '("Read") nil)))
+                 '("read") nil)))
 
   :doc "preserves the left restriction's order"
-  (should (equal '("Grep" "Read")
+  (should (equal '("grep" "read")
                  (niwa-skills-intersect-bridge-tools
-                  '("Grep" "Read" "bash") '("Read" "Grep")))))
+                  '("grep" "read" "bash") '("read" "grep")))))
 
 
 ;;
@@ -382,8 +382,8 @@ description: Delegate work
 context: fork
 agent: general-purpose
 allowed-tools:
-  - Read
-  - Grep
+  - read
+  - grep
 disable-model-invocation: false
 user-invocable: true
 paths:

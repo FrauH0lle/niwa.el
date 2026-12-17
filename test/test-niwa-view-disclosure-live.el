@@ -38,7 +38,7 @@
       (dotimes (i 4)
         (niwa-view-test--insert-data
          data-buf
-         (format "(:name \"Read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n" i i)
+         (format "(:name \"read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n" i i)
          `(tool . ,(format "call_%d" i))))
       (niwa-view-test--insert-data data-buf "More.\n" 'response)
       (with-current-buffer view-buf
@@ -89,7 +89,7 @@
       (dotimes (i 4)
         (niwa-view-test--insert-data
          data-buf
-         (format "(:name \"Read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n" i i)
+         (format "(:name \"read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n" i i)
          `(tool . ,(format "call_%d" i))))
       (with-current-buffer view-buf
         (set-window-buffer (selected-window) view-buf)

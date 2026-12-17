@@ -987,7 +987,7 @@ ENTRIES is an alist of logical names and their content strings."
                (buf (generate-new-buffer "*test-data-buf*"))
                (repair-event
                 '(:time "now" :origin "main" :backend backend
-                  :model model :tool "Read" :outcome repaired
+                  :model model :tool "read" :outcome repaired
                   :repair-enabled t :rules (clamp-range) :paths ((limit))
                   :issue-kinds nil :execution executed :result success)))
           (unwind-protect
@@ -1539,7 +1539,7 @@ ENTRIES is an alist of logical names and their content strings."
                 (niwa-tool-repair-log-event
                  session
                  '(:time "now" :origin "/root" :backend backend
-                         :model model :tool "Read" :outcome repaired
+                         :model model :tool "read" :outcome repaired
                          :repair-enabled t :rules (array-to-list)
                          :paths ((names)) :issue-kinds (wrong-shape)
                          :execution executed :result success))
@@ -2242,7 +2242,7 @@ ENTRIES is an alist of logical names and their content strings."
                (org-entry-put (point-min) "GPTEL_MODEL" "gpt-5.6-sol")
                (org-entry-put (point-min) "GPTEL_REASONING_EFFORT" "max")
                (org-entry-put (point-min) "GPTEL_PRESET" "niwa-implement")
-               (org-entry-put (point-min) "GPTEL_TOOLS" "Read bash")
+               (org-entry-put (point-min) "GPTEL_TOOLS" "read bash")
                (org-entry-put (point-min) "GPTEL_BOUNDS"
                               "((response (1 2)))"))))
           (let ((text (buffer-substring-no-properties (point-min) (point-max))))
@@ -2290,7 +2290,7 @@ ENTRIES is an alist of logical names and their content strings."
             ":GPTEL_TEMPERATURE: 0.7\n"
             ":GPTEL_MAX_TOKENS: 4096\n"
             ":GPTEL_NUM_MESSAGES_TO_SEND: 4\n"
-            ":GPTEL_TOOLS: Read bash\n"
+            ":GPTEL_TOOLS: read bash\n"
             ":GPTEL_FUTURE2: x\n"
             ":GPTEL_FUTURE-V3: y\n"
             ":GPTEL_FUTURE+V4: z\n"
@@ -3063,9 +3063,9 @@ rotation never saves through a rebound temporary visited filename or prompts"
               (setq-local niwa--session session)
               (insert "Initial prompt\n")
               (insert (propertize "Working\n" 'gptel 'response))
-              (insert "#+begin_tool (Read :file_path \"big.txt\")\n")
+              (insert "#+begin_tool (read :file_path \"big.txt\")\n")
               (let ((tool-start (point)))
-                (insert "(:name \"Read\" :args (:file_path \"big.txt\"))\n\n")
+                (insert "(:name \"read\" :args (:file_path \"big.txt\"))\n\n")
                 (insert (make-string 20000 ?x) "\n#+end_tool\n")
                 (put-text-property tool-start (point) 'gptel '(tool . "call-1")))
               (setf (niwa-session-turn-count session) 1)
@@ -4186,8 +4186,8 @@ With DIRECTIVE, wrap the turn in old directive boundary records."
                    :action 'discuss :turn n))))
   (insert (format "Question %d\n" n))
   (insert (propertize (format "Answer %d.\n" n) 'gptel 'response))
-  (insert "#+begin_tool (Read :file \"x\")\n")
-  (insert (propertize "(:name \"Read\" :args (:file \"x\"))\n\nbody\n"
+  (insert "#+begin_tool (read :file \"x\")\n")
+  (insert (propertize "(:name \"read\" :args (:file \"x\"))\n\nbody\n"
                       'gptel (cons 'tool (format "call_%d" n))))
   (insert "#+end_tool\n")
   (insert (propertize "Done.\n" 'gptel 'response))
@@ -4343,7 +4343,7 @@ With DIRECTIVE, wrap the turn in old directive boundary records."
               (lambda () (goto-char (point-max))
                 (insert "#+end_reasoning\nTail prompt\n"))
               (lambda () (goto-char (point-min)) (search-forward "Question 5")
-                (end-of-line) (insert "\n#+begin_tool (Read)\n"))))
+                (end-of-line) (insert "\n#+begin_tool (read)\n"))))
       (funcall edit)
       (should (equal (test-niwa-prompt-cache--oracle)
                      (niwa-session-artifacts--prompt-derive (current-buffer))))))
@@ -4413,7 +4413,7 @@ With DIRECTIVE, wrap the turn in old directive boundary records."
                                           (min (point-max)
                                                (+ (point) (rnd 120)))))
               (4 (at-line) (insert "#+begin_summary\nbody\n#+end_summary\n"))
-              (5 (at-line) (insert "#+begin_tool (Read)\n"))
+              (5 (at-line) (insert "#+begin_tool (read)\n"))
               (6 (at-line) (insert "#+end_tool\n"))
               (7 (at-line)
                  (insert (propertize "inserted answer\n" 'gptel 'response)))
@@ -4444,10 +4444,10 @@ With DIRECTIVE, wrap the turn in old directive boundary records."
   (dolist (scenario
            '(;; An indented opener whose plist arrives later.
              ("First\n  #+begin_tool\n\n"
-              ("(:name \"Read\")\n" . response) ("Later prompt\n"))
+              ("(:name \"read\")\n" . response) ("Later prompt\n"))
              ;; The same with blank lines before the plist.
              ("Q\n#+begin_tool\n\n   "
-              ("\n(:name \"Read\")\n" . response) ("After\n"))
+              ("\n(:name \"read\")\n" . response) ("After\n"))
              ;; An incomplete render-data block that closes afterwards.
              ("Q\n<!-- niwa-render-data -->\n"
               ("#+begin_tool (X)\n") ("<!-- /niwa-render-data -->\n")
@@ -4603,7 +4603,7 @@ With DIRECTIVE, wrap the turn in old directive boundary records."
   (test)
   :doc "plain text and a tool opener whose plist ends well before TO are closed"
   (with-temp-buffer
-    (insert "prompt\n#+begin_tool\n(:name \"Read\")\nmore text here\n")
+    (insert "prompt\n#+begin_tool\n(:name \"read\")\nmore text here\n")
     (should (niwa-session-artifacts--depth-lookahead-closed-p
              1 (point-max))))
   :doc "an opener whose plist could still arrive at TO is open, indented or not"

@@ -430,7 +430,7 @@ Allow encoded slashes below names listed in OPAQUE-CATALOGS, or in every
 component if OPAQUE-CATALOGS is t.  Dot segments are never allowed."
   (when (string-match-p "[][{}*]" tail)
     (signal 'niwa-resource-error
-            '("Use Glob for patterns; percent-encode literal wildcard characters")))
+            '("Use glob for patterns; percent-encode literal wildcard characters")))
   (unless (string-empty-p tail)
     (let* ((raw (split-string tail "/" nil))
            (all-opaque (eq opaque-catalogs t))
@@ -536,7 +536,7 @@ Return a plist containing decoded `:fragment', canonical `:raw', and pointer
            (digest (and at (substring head (1+ at)))))
       (unless (and at (> at 0) (niwa-resource--lowercase-digest-p digest))
         (signal 'niwa-resource-error
-                '("Use an exact skill://NAME@SOURCE-KEY from Read skill://")))
+                '("Use an exact skill://NAME@SOURCE-KEY from read skill://")))
       (let ((parts (niwa-resource--exact-components tail)))
         (list :name (substring (car parts) 0 (- (1+ (length digest))))
               :source-key digest :components (cdr parts))))))
@@ -1438,7 +1438,7 @@ FILE is relative to the artifact's directory.  Shape does not prove origin."
      "\n")))
 
 (defun niwa-resource-text-document (address text)
-  "Return TEXT, read at ADDRESS, as a search document of its Read lines."
+  "Return TEXT, read at ADDRESS, as a search document of its read lines."
   (let ((lines (split-string (string-remove-suffix "\n" text) "\n"))
         (bytes 0) (line 0) spans)
     (dolist (value lines)
@@ -1449,7 +1449,7 @@ FILE is relative to the artifact's directory.  Shape does not prove origin."
 
 (defun niwa-resource--catalog-result (operation address rows empty-message)
   "Serve OPERATION at ADDRESS over (LINK NAME ...) ROWS, or EMPTY-MESSAGE.
-Glob matches names.  Grep cites Read lines but returns links for file hits."
+glob matches names.  grep cites read lines but returns links for file hits."
   (if (eq operation 'glob) rows
     (let ((text (mapconcat (lambda (row)
                              (mapconcat (lambda (field)
@@ -1464,7 +1464,7 @@ Glob matches names.  Grep cites Read lines but returns links for file hits."
         (if rows text empty-message)))))
 
 (defun niwa-resource--artifact-text (documents)
-  "Search artifact DOCUMENTS, pairs of exact addresses and Read text."
+  "Search artifact DOCUMENTS, pairs of exact addresses and read text."
   (let (entries maps)
     (cl-loop for (address . text) in documents
              for name = (concat "artifact/" (file-name-nondirectory address))
@@ -1686,7 +1686,7 @@ When NESTED in an array or object, retain JSON string quoting."
               (format "NOT READY: sessions://%s/agents/%s has an active turn (%s); wait for completion.\n%s"
                       (niwa-resource-encode-component id) path (niwa-agent-record-activity record)
                       (if history-p
-                          (format "Inspect progress with Read(file_path=\"sessions://%s/history/%s\")."
+                          (format "Inspect progress with read(file_path=\"sessions://%s/history/%s\")."
                                   (niwa-resource-encode-component id) path)
                         "Conversation history is not yet available.")))))
      ((not settled)
@@ -1736,7 +1736,7 @@ context.  Other retained agents and their activity remain untouched."
     (niwa-agent-conversation-project-history buffer session)))
 
 (defun niwa-resource-conversation-document (address text)
-  "Map a conversation's TEXT to its concrete ADDRESS for Grep."
+  "Map a conversation's TEXT to its concrete ADDRESS for grep."
   (let ((name "history/conversation"))
     (list :address address :resource-search-documents (list (cons name text))
           :resource-search-maps (list (cons name (niwa-resource-text-document address text))))))
@@ -1930,7 +1930,7 @@ the union index read, which already tolerates missing roots."
           (components
            (or (cdar entries)
                (signal 'niwa-resource-unavailable
-                       '("Tool unavailable to this caller; Read tools:// for current contracts"))))
+                       '("Tool unavailable to this caller; read tools:// for current contracts"))))
           ((eq operation 'glob)
            (cl-loop for (name . _) in entries
                     collect (list (niwa-resource--logical-address 'tools (list name)) name)))
@@ -2339,7 +2339,7 @@ errors before any content or handler is reached."
         (signal 'niwa-resource-error
                 (list (format "%s does not support %s:// resources"
                               (if (eq operation 'apply-patch) "ApplyPatch"
-                                (capitalize (symbol-name operation))) scheme))))
+                                (symbol-name operation)) scheme))))
       (when (eq scheme 'memory)
         (niwa-resource--check-memory-access session components operation))
       ;; A bare directory address names a listing, never a patch endpoint.
@@ -2371,12 +2371,12 @@ errors before any content or handler is reached."
            workspace (string-join (cdr components) "/") session)))
        ((eq scheme 'niwa)
         (when (and (equal (car components) "quotas") (not (eq operation 'read)))
-          (signal 'niwa-resource-error '("Subscription quotas support Read only")))
+          (signal 'niwa-resource-error '("Subscription quotas support read only")))
         (when (and (null components) (not (eq operation 'read)))
           (signal 'niwa-resource-error
-                  '("Bare niwa:// supports Read only; search a catalog")))
+                  '("Bare niwa:// supports read only; search a catalog")))
         (when (and (equal (car components) "models") (caddr components) (eq operation 'glob))
-          (signal 'niwa-resource-error '("Glob needs a backend or the model catalog")))
+          (signal 'niwa-resource-error '("glob needs a backend or the model catalog")))
         (when (and (equal (car components) "presets") (cdr components) (not (eq operation 'read)))
           (signal 'niwa-resource-error '("Search preset names and descriptions at niwa://presets/")))
         (setq data (niwa-resource--refresh-data data)
@@ -2492,7 +2492,7 @@ errors before any content or handler is reached."
        ((not (file-regular-p (plist-get data :source-file)))
         "Skill source file is missing; Read skill:// to discover available skills")
        ((not (file-exists-p path)) "File not found")
-       (t "Read requires a skill file; use Glob or Grep for package directories")))
+       (t "read requires a skill file; use glob or grep for package directories")))
      ((and (eq scheme 'memory) (equal (car components) "journal"))
       "Journal resources require a workspace")
      ((eq scheme 'memory)
@@ -2685,7 +2685,7 @@ Let queued helper callbacks finish their own snapshot cleanup."
 EXECUTOR receives the ordinary path/descriptor, authored address and final
 callback.  Execution spools borrow a disposable logical view owned by
 that callback or the returned canceller, not by attempt consumption.  OPTIONS
-are the operation's arguments, including any Read pagination."
+are the operation's arguments, including any read pagination."
   (let* ((data (gethash attempt niwa-resource--attempt-table))
          (artifact (plist-get data :output-p))
          (handle (nthcdr 3 (plist-get data :components)))

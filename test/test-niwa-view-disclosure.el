@@ -85,11 +85,11 @@ The current buffer is the owning view."
   :doc "moves surviving tool and hidden child states without reviving archived rows"
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
-     data-buf "(:name \"Read\" :args nil)\n\nArchived result\n"
+     data-buf "(:name \"read\" :args nil)\n\nArchived result\n"
      '(tool . "archived-call"))
     (let ((old-end (with-current-buffer data-buf (point-max))))
       (niwa-view-test--insert-data
-       data-buf "(:name \"Read\" :args nil)\n\nSurviving result\n"
+       data-buf "(:name \"read\" :args nil)\n\nSurviving result\n"
        '(tool . "surviving-call"))
       (with-current-buffer view-buf
         (let* ((old-key (list 'source 'tool-summary 1
@@ -130,7 +130,7 @@ The current buffer is the owning view."
   (niwa-view-test--with-buffers
    (niwa-view-test--insert-data
     data-buf
-    "(:name \"Read\" :args (:file_path \"/tmp/f.el\"))\n\nfull content here\nline 2\n"
+    "(:name \"read\" :args (:file_path \"/tmp/f.el\"))\n\nfull content here\nline 2\n"
     '(tool . "call_1"))
    (niwa-view-test--insert-data data-buf "Done.\n" 'response)
    (with-current-buffer data-buf
@@ -152,7 +152,7 @@ The current buffer is the owning view."
        ;; Expand
        (niwa-view-toggle-section)
        (let ((text (buffer-substring-no-properties (point-min) (niwa-view-transcript-tail))))
-         (should (string-match-p "Read: .*f\\.el" text))
+         (should (string-match-p "read: .*f\\.el" text))
          (should (string-match-p "full content here" text)))
        (search-forward "full content here")
        (let ((body-start (match-beginning 0)))
@@ -162,7 +162,7 @@ The current buffer is the owning view."
          (should (looking-at-p "full content here"))))))
 
   :doc "ordinary tool toggles and refreshes preserve following independent deliveries"
-  (dolist (name '("Read" "bash"))
+  (dolist (name '("read" "bash"))
     (let ((niwa-view-tool-group-collapse-threshold 0))
       (niwa-view-test--with-buffers
         (niwa-view-test--insert-data
@@ -281,8 +281,8 @@ The current buffer is the owning view."
   (niwa-view-test--with-buffers
    (with-current-buffer data-buf
      (insert (concat ":PROMPT:\nExpanded follow-up prompt.\n"
-                     ",#+begin_tool (Read :file_path \"/tmp/example.el\")\n"
-                     "(:name \"Read\" :args "
+                     ",#+begin_tool (read :file_path \"/tmp/example.el\")\n"
+                     "(:name \"read\" :args "
                      "(:file_path \"/tmp/example.el\"))\n\n"
                      "Embedded tool output.\n,#+end_tool\n:END:\n")))
    (with-current-buffer view-buf
@@ -308,7 +308,7 @@ The current buffer is the owning view."
      (let ((text (buffer-substring-no-properties
                   (point-min) (niwa-view-transcript-tail))))
        (should (string-search "◆ Prompt" text))
-       (should-not (string-search "Read: /tmp/example.el" text)))))
+       (should-not (string-search "read: /tmp/example.el" text)))))
 
   :doc "collapsing a compound tool takes its nested call rows with it"
   (niwa-view-test--with-buffers
@@ -320,7 +320,7 @@ The current buffer is the owning view."
              '(:header "ToolCall: 1 call (completed)"
                :body "Returned:\nfinal value\n"
                :initially-collapsed-p nil
-               :child-calls ((:id "ptc/1" :tool "Read" :status success
+               :child-calls ((:id "ptc/1" :tool "read" :status success
                               :args (:file_path "a.el")
                               :result "child output")))))
        (let ((inhibit-read-only t))
@@ -332,7 +332,7 @@ The current buffer is the owning view."
          (let ((text (buffer-substring-no-properties
                       (point-min) (niwa-view-transcript-tail))))
            (should (string-match-p "final value" text))
-           (should (string-match-p "Read: a\\.el" text)))
+           (should (string-match-p "read: a\\.el" text)))
          ;; Collapsing the envelope must remove the rows it owns, not
          ;; orphan them under the collapsed header.
          (goto-char (point-min))
@@ -342,7 +342,7 @@ The current buffer is the owning view."
                       (point-min) (niwa-view-transcript-tail))))
            (should (string-match-p "ToolCall: 1 call" text))
            (should-not (string-match-p "final value" text))
-           (should-not (string-match-p "Read: a\\.el" text)))
+           (should-not (string-match-p "read: a\\.el" text)))
          ;; Expanding again brings them back, and the envelope keeps its
          ;; own identity instead of inheriting a row's.
          (goto-char (point-min))
@@ -351,14 +351,14 @@ The current buffer is the owning view."
          (let ((text (buffer-substring-no-properties
                       (point-min) (niwa-view-transcript-tail))))
            (should (string-match-p "final value" text))
-           (should (string-match-p "Read: a\\.el" text)))
+           (should (string-match-p "read: a\\.el" text)))
          (goto-char (point-min))
          (search-forward "final value")
          (should (eq 'tool-summary
                      (get-text-property (match-beginning 0)
                                         'niwa-view-type)))
          (goto-char (point-min))
-         (search-forward "Read: a.el")
+         (search-forward "read: a.el")
          (should (eq 'tool-child
                      (get-text-property (match-beginning 0)
                                         'niwa-view-type)))))))
@@ -375,11 +375,11 @@ The current buffer is the owning view."
           ((:id "group/1" :tool "ToolCall" :status success :result "ok"
             :render-data
             (:kind ptc :outcome completed
-             :calls ((:id "ptc/1" :tool "Read" :status success
+             :calls ((:id "ptc/1" :tool "read" :status success
                       :args (:file_path "a.el") :result "first output")
-                     (:id "ptc/2" :tool "Read" :status success
+                     (:id "ptc/2" :tool "read" :status success
                       :args (:file_path "b.el") :result "second output"))))
-           (:id "group/2" :tool "Read" :status success
+           (:id "group/2" :tool "read" :status success
             :args (:file_path "sibling.el") :result "sibling output")))
         (cons 1 8)))
      (niwa-view-test--insert-composer-draft "> draft\nsecond line" 4)
@@ -393,15 +393,15 @@ The current buffer is the owning view."
                (let ((text (buffer-substring-no-properties
                             (point-min) (niwa-view-transcript-tail))))
                  (should (= (if (zerop (% i 2)) 1 0)
-                            (niwa-view-test--count-substring "Read: a.el" text)))
+                            (niwa-view-test--count-substring "read: a.el" text)))
                  (should (= (if (zerop (% i 2)) 1 0)
-                            (niwa-view-test--count-substring "Read: b.el" text)))
+                            (niwa-view-test--count-substring "read: b.el" text)))
                  (should (= 1 (niwa-view-test--count-substring
-                               "Read: sibling.el" text))))
+                               "read: sibling.el" text))))
                (when (zerop (% i 2))
                  ;; A descendant toggles its own output, not its parent's calls.
                  (goto-char (point-min))
-                 (search-forward "Read: a.el")
+                 (search-forward "read: a.el")
                  (should (equal "    " (get-text-property (point) 'line-prefix)))
                  (niwa-view-toggle-section)
                  (should (string-search "first output" (buffer-string)))
@@ -411,7 +411,7 @@ The current buffer is the owning view."
                  (should (equal "        " (get-text-property (point) 'line-prefix)))
                  (should (equal "        " (get-text-property (point) 'wrap-prefix)))
                  (goto-char (point-min))
-                 (search-forward "Read: a.el")
+                 (search-forward "read: a.el")
                  (should (equal "    " (get-text-property (point) 'line-prefix)))
                  (niwa-view-toggle-section)))
              (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text view-buf t)))
@@ -1183,14 +1183,14 @@ the preceding header."
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data data-buf "Prompt\n" nil)
     (niwa-view-test--insert-data
-     data-buf "(:name \"Read\" :args (:file_path \"/tmp/f.el\"))\n\ncontent\n"
+     data-buf "(:name \"read\" :args (:file_path \"/tmp/f.el\"))\n\ncontent\n"
      '(tool . "call_1"))
     (niwa-view-test--insert-data data-buf "Done.\n" 'response)
     (with-current-buffer view-buf
       (niwa-view--full-rerender)
       (niwa-view-disclosure-reset-state)
       (goto-char (point-min))
-      (search-forward "Read:")
+      (search-forward "read:")
       (let ((tool (get-text-property (point) 'niwa-view-source))
             (response (save-excursion
                         (search-forward "Done.")
@@ -1300,7 +1300,7 @@ the preceding header."
       (dotimes (i 3)
         (niwa-view-test--insert-data
          data-buf
-         (format "(:name \"Read\" :args (:file_path \"/tmp/%d.el\"))\n\nbody %d\n%s\n"
+         (format "(:name \"read\" :args (:file_path \"/tmp/%d.el\"))\n\nbody %d\n%s\n"
                  i i (make-string (+ 300 (* i 100)) ?x))
          (cons 'tool (format "restore-%d" i))))
       (niwa-view-test--insert-data data-buf "Trailing response.\n" 'response)
@@ -1337,14 +1337,14 @@ the preceding header."
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
-     "(:name \"Read\" :args (:file_path \"/tmp/f.el\"))\n\nrestorable body\n"
+     "(:name \"read\" :args (:file_path \"/tmp/f.el\"))\n\nrestorable body\n"
      '(tool . "call_restore"))
     (niwa-view-test--insert-data data-buf "Done.\n" 'response)
     (with-current-buffer data-buf
       (niwa-view-stream-render-response (point-min) (point-max)))
     (with-current-buffer view-buf
       (goto-char (point-min))
-      (search-forward "Read: ")
+      (search-forward "read: ")
       (goto-char (match-beginning 0))
       (let ((key (get-text-property (point) 'niwa-view-source-key)))
         (should key)
@@ -1398,7 +1398,7 @@ the preceding header."
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
-     "(:name \"Read\" :args (:file_path \"/tmp/f.el\"))\n\ntail body\n"
+     "(:name \"read\" :args (:file_path \"/tmp/f.el\"))\n\ntail body\n"
      '(tool . "call_tail"))
     (niwa-view-test--insert-data data-buf "Done.\n" 'response)
     (with-current-buffer data-buf
@@ -1409,7 +1409,7 @@ the preceding header."
       (setq niwa-view--live-view-tail-start
             (copy-marker (point-min) nil))
       (goto-char (point-min))
-      (search-forward "Read: ")
+      (search-forward "read: ")
       (goto-char (match-beginning 0))
       (niwa-view-toggle-section)
       (should-not niwa-view--live-data-tail-start)
@@ -1418,14 +1418,14 @@ the preceding header."
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
-     "(:name \"Read\" :args (:file_path \"/tmp/f.el\"))\n\nanchored body\n"
+     "(:name \"read\" :args (:file_path \"/tmp/f.el\"))\n\nanchored body\n"
      '(tool . "call_anchor"))
     (niwa-view-test--insert-data data-buf "Done.\n" 'response)
     (with-current-buffer data-buf
       (niwa-view-stream-render-response (point-min) (point-max)))
     (with-current-buffer view-buf
       (goto-char (point-min))
-      (search-forward "Read: ")
+      (search-forward "read: ")
       (goto-char (match-beginning 0))
       (let ((section-start (car (niwa-view-disclosure-section-bounds))))
         ;; Park the in-flight marker inside the collapsed row.

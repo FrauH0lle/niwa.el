@@ -2575,8 +2575,8 @@
                 "<agent-message type=\"EXECUTION\" sender=\"/root\" recipient=\"/root\">\n"
                 "Ready.\n</agent-message>\n"
                 (niwa--format-hook-audit-record record)
-                "#+begin_tool (Read)\n"
-                (propertize "(:name \"Read\" :args (:file_path \"file.el\"))\n\nContents\n"
+                "#+begin_tool (read)\n"
+                (propertize "(:name \"read\" :args (:file_path \"file.el\"))\n\nContents\n"
                             'gptel '(tool . "next"))
                 "#+end_tool\n")
         (let ((data (current-buffer))

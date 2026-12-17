@@ -37,9 +37,9 @@
                          (`(,_ ,_ ,_ ,_ (,listing ,page ,document))
                           (niwa-roster-test--turn
                            "Inspect the new note."
-                           `(("Read" :file_path "workspace://notes/")
-                             ("Read" :file_path ,address :limit 2)
-                             ("Read" :file_path ,address))))
+                           `(("read" :file_path "workspace://notes/")
+                             ("read" :file_path ,address :limit 2)
+                             ("read" :file_path ,address))))
                          (edit (list :operations (vector (list :action "edit" :note address :text "Finding")))))
               (should (string-search address listing))
               (should-not (string-search "note-write" listing))
@@ -58,7 +58,7 @@
                 (should (search-forward "edit-text Note #1" (niwa-view-transcript-tail) t))
                 (search-backward "note-write: create review.txt:1"))
               (when (eq route 'native)
-                (let* ((read `("Read" :file_path ,address))
+                (let* ((read `("read" :file_path ,address))
                        (calls (list read (cons "note-write" edit))))
                   (let ((niwa-protected-paths (list (cons file 'inaccessible))))
                     (pcase-let ((`(,hidden ,failure) (nth 4 (niwa-roster-test--turn "Check access." calls))))
@@ -83,7 +83,7 @@
                   (should-not (string-search "edit-text" failure))))
               (kill-buffer (find-buffer-visiting file))
               (niwa--clear-instruction-state (niwa-session-workspace session))
-              (let ((saved (car (nth 4 (niwa-roster-test--turn "Check the note." `(("Read" :file_path ,address)))))))
+              (let ((saved (car (nth 4 (niwa-roster-test--turn "Check the note." `(("read" :file_path ,address)))))))
                 (dolist (part '("closed (done)" "Tags: review" "Finding"))
                   (should (string-search part saved)))
                 (should-not (string-match-p "Too late\\|tools://note-write" saved)))))
@@ -102,7 +102,7 @@
           (niwa-agent-conversation-save-debounce 0)
           (role (niwa-agent--create :name "auditor" :description "Review code" :frozen-p t
                                     :system-prompt "Report the requested evidence."
-                                    :tools '((:tool ("niwa" "Read")) (:tool ("niwa" "note-write"))))))
+                                    :tools '((:tool ("niwa" "read")) (:tool ("niwa" "note-write"))))))
       (write-region "marked\n" nil file nil 'silent)
       (unwind-protect
           (let ((receipt (car (nth 4 (niwa-roster-test--turn
@@ -114,9 +114,9 @@
                          (`(,names ,_ ,_ ,_ (,before ,failure ,after))
                           (niwa-roster-test--turn
                            "Check the finding."
-                           `(("Read" :file_path ,address)
+                           `(("read" :file_path ,address)
                              ("note-write" :operations [(:action "edit" :note ,address :text "Changed")])
-                             ("Read" :file_path ,address)) nil "/root/auditor")))
+                             ("read" :file_path ,address)) nil "/root/auditor")))
               (should (member "note-write" names))
               (should (string-search "Original" before))
               (should-not (string-search "tools://note-write" before))

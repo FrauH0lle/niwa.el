@@ -52,10 +52,10 @@
   (progn
     (niwa-tools-register)
     (let* ((rendering (niwa-view--invoke-renderer
-                       (niwa-tool-get "Grep") '(:status success :count 0)
+                       (niwa-tool-get "grep") '(:status success :count 0)
                        '(:pattern "Warning|Error:|FAILED") "No matches found"))
            (line (niwa-view--rendering-header-line rendering)))
-      (should (string-match-p "✓ Grep:.*(0 matches)" line))
+      (should (string-match-p "✓ grep:.*(0 matches)" line))
       (should (niwa-view--tool-group-entry-p (list :count 1 :rendering rendering))))))
 
 (niwa-deftest niwa-view-tool-outcomes/execution ()
@@ -122,7 +122,7 @@
   (progn
     (niwa-tools-register)
     (let* ((data '(:kind ptc :status success :outcome completed
-                         :calls ((:tool "Read" :id "1" :status error
+                         :calls ((:tool "read" :id "1" :status error
                                         :args (:file_path "missing.log") :result "Unreadable file"))))
            (rendering (niwa-view--invoke-renderer
                        nil data nil "Handled" "ToolCall"))
@@ -130,7 +130,7 @@
       (should (eq 'warning (plist-get rendering :status)))
       (should (eq 'success (plist-get data :status)))
       (should (eq 'error (plist-get child :status)))
-      (should (string-match-p "Read: missing.log (error)" (plist-get child :header)))
+      (should (string-match-p "read: missing.log (error)" (plist-get child :header)))
       (should (plist-get child :initially-collapsed-p))))
   :doc "warning and lifecycle child statuses do not become errors"
   (dolist (status '(warning running cancelled))
@@ -203,11 +203,11 @@
   (dolist (vtype '(tool-summary tool-child tool-group))
     (dolist (case '((error "×" error) (warning "!" niwa-view-tool-warning)))
       (let ((line (niwa-view--rendering-header-line
-                   (list :vtype vtype :header "Read: file.log (details)"
+                   (list :vtype vtype :header "read: file.log (details)"
                          :status (car case)))))
         (should (string-match (cadr case) line))
         (should (eq (caddr case) (get-text-property (match-beginning 0) 'font-lock-face line)))
-        (dolist (label '("Read" "file.log" "details"))
+        (dolist (label '("read" "file.log" "details"))
           (should (string-match label line))
           (should-not (memq (get-text-property (match-beginning 0) 'font-lock-face line)
                             '(error niwa-view-tool-warning))))))))
@@ -223,8 +223,8 @@
     (dotimes (i 4)
       (niwa-view-test--insert-data
        data-buf
-       (concat "#+begin_tool (Grep)\n"
-               (format "(:name \"Grep\" :args (:pattern \"needle%d\"))\n\n%s\n"
+       (concat "#+begin_tool (grep)\n"
+               (format "(:name \"grep\" :args (:pattern \"needle%d\"))\n\n%s\n"
                        i (if (= i 1) "Error: Cannot search file" "file:1:matched"))
                (niwa-tool-render-data-format
                 (if (= i 1) '(:status error) '(:status success :count 1))
@@ -242,7 +242,7 @@
       (goto-char (point-min))
       (search-forward "searched 4 patterns")
       (niwa-view-toggle-section)
-      (should (string-search "× Grep: needle1" (buffer-string)))
+      (should (string-search "× grep: needle1" (buffer-string)))
       (search-forward "needle1")
       (niwa-view-toggle-section)
       (should (string-search "Cannot search file" (buffer-string)))
@@ -259,7 +259,7 @@
     (dolist (case '((warning "warning") (error "failed")))
       (let* ((data (list :status (car case)))
              (display (niwa-collaboration-tool-presentation
-                       (list :name "Grep" :args '(:pattern "needle")
+                       (list :name "grep" :args '(:pattern "needle")
                              :result "Partial output" :render-data data))))
         (should (equal (cadr case) (plist-get display :status)))
         (should (eq t (plist-get display :collapsed))))))

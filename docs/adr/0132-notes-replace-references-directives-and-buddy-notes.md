@@ -166,7 +166,7 @@ clobbering another conversation's later edits.
 ## Consequences
 
 - User and model note operations share identity, authorship, storage and closing.
-  Read follows `workspace://notes/UUID`; `note-write` takes the same address
+  read follows `workspace://notes/UUID`; `note-write` takes the same address
   for existing notes. In Plan it may create review notes with optional prepared
   changes, not change or close existing notes. Sending and closing require the
   user's request in the tool contract; this is not a new permission grant.

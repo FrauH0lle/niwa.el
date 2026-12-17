@@ -12,7 +12,7 @@ by tool hooks. Historical ToolCall rows remain readable but cannot execute.
 
 `tools://` describes the receiving caller's native and live eval routes from
 the existing rosters, without loading schemas. This keeps contracts reachable
-through Read, including via live eval in `niwa-bash`. A contract is not a
+through read, including via live eval in `niwa-bash`. A contract is not a
 grant: each bridge child must still be callable at dispatch. Without eval,
 only callers with promotion authority can receive catalog specialists as
 native tools. The catalog and current restrictions still apply. Independently

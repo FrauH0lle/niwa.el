@@ -113,7 +113,7 @@
                     nil))))
       (write-region "Implementation evidence" nil file nil 'silent)
       (setq-local gptel-system-prompt "Accepted Goal fixture"
-                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
       (niwa-chat-install-request-hooks)
       (cl-letf (((symbol-function 'gptel-request)
                  (lambda (&rest _) (ert-fail "Native Goal fell back to an API request")))
@@ -127,7 +127,7 @@
                     (push (list model effort) launches)
                     (list :meta
                           `((hookCommand . ,hook)
-                            (toolBatches . [[((name . "Read")
+                            (toolBatches . [[((name . "read")
                                               (id . ,(format "evidence-%d" launch-count))
                                               (args . ((file_path . ,file))))]])
                             (promptResponse . ((stopReason . "end_turn")

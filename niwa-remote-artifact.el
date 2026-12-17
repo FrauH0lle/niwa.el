@@ -569,7 +569,7 @@ joining a split string's chunks so one match can span them."
                 (regexp-quote from) "\\)elements/") to text t t 1)))))
 
 (defun niwa-remote-artifact--view-result (alias entry args result)
-  "Map RESULT of a remote view to ALIAS, including Grep's Read ranges.
+  "Map RESULT of a remote view to ALIAS, including grep's read ranges.
 ENTRY identifies the origin; ARGS select the exact view at this attachment."
   (let* ((part (plist-get args :part))
          (base (concat "artifact://" alias))

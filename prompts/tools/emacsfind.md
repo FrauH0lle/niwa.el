@@ -8,7 +8,7 @@ Emacs that match an Orderless pattern.
 
 ### When NOT to use `emacs-find`
 
-- Searching project source text: use Grep.
+- Searching project source text: use grep.
 - Checking whether a known library is loaded: use emacs-describe with
   `aspect="location"`.
 

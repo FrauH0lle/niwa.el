@@ -182,7 +182,7 @@
 (defvar niwa-workspace-additional-roots)
 
 (defconst niwa-side-conversation--tool-names
-  '("Read" "Glob" "Grep"
+  '("read" "glob" "grep"
     "xref-references" "xref-definitions" "imenu" "tree-sitter"
     "web-search" "web-fetch"
     "ApplyPatch" "bash" "execution-io" "execution-stop")

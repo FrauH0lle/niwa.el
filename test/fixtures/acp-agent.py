@@ -615,7 +615,7 @@ for line in sys.stdin:
                     json.loads(bridge.stdout.readline())
                     send({"jsonrpc": "2.0", "method": "notifications/initialized"})
                     send({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                          "params": {"name": "Read", "arguments": {"file_path": path},
+                          "params": {"name": "read", "arguments": {"file_path": path},
                                      "_meta": {"fixtureToolId": "fixture-read"}}})
                     result = json.loads(bridge.stdout.readline())["result"]
                     bridge.stdin.close()

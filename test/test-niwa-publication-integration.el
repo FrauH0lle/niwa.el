@@ -135,7 +135,7 @@
               (with-current-buffer actor
                 (let (receipt)
                   (niwa-pipeline-run-tool-outcome
-                   (niwa-tool-ensure "Read") (lambda (value) (setq receipt value))
+                   (niwa-tool-ensure "read") (lambda (value) (setq receipt value))
                    (list :file_path (format "workspace://inbox/%s/events/review" connection)))
                   (niwa-test--await 5 "Missing review receipt" receipt)
                   (if (eq actor buffer)

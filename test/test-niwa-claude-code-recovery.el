@@ -120,7 +120,7 @@
           (progn
             (write-region "RETAINED TOOL EVIDENCE" nil file nil 'silent)
             (setq-local gptel-system-prompt "Recovery fixture"
-                        gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                        gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
             (niwa-view--setup view buffer)
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
                        (niwa-engine-test--claude-launch
@@ -131,7 +131,7 @@
                                                 (fixtureSessionId . ,(if (= launches 1) "original" "replacement"))
                                                 (echoAllText . t))
                                               (when (= launches 1)
-                                                `((toolBatches . [[((name . "Read") (id . "old-read")
+                                                `((toolBatches . [[((name . "read") (id . "old-read")
                                                                     (args . ((file_path . ,file))))]])))))))))
               (niwa--insert-user-turn "Read this evidence")
               (niwa--send-request "Read this evidence")

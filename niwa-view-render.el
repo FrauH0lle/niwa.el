@@ -1311,7 +1311,7 @@ Skips a leading `#+begin_tool …' / `#+end_reasoning' / blank-line
 preamble before parsing so a segment whose start drifted into the
 org-block scaffolding (incremental render boundary expansion or a
 patched render-data block can shift the gptel-property run) still
-produces a `bash: …' / `Read: …' header instead of bare `Tool'."
+produces a `bash: …' / `read: …' header instead of bare `Tool'."
   (with-current-buffer data-buf
     (let* ((raw (niwa-view--tool-segment-text seg-start seg-end))
            (wrapped-p (niwa-view--tool-wrapped-text-p raw))
@@ -1358,7 +1358,7 @@ produces a `bash: …' / `Read: …' header instead of bare `Tool'."
           :reason (string-trim (match-string 2 result-text)))))
 
 (defun niwa-view--read-args-media-p (args)
-  "Return non-nil when Read ARGS identify a media-capable file."
+  "Return non-nil when read ARGS identify a media-capable file."
   (when-let* ((path (plist-get args :file_path))
               ((stringp path))
               (ext (downcase (or (file-name-extension path) ""))))

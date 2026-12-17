@@ -23,7 +23,7 @@
                            "niwa-execution-test-helpers"))
 
 (niwa-deftest niwa-execution-foreground-truncation-artifact
-  (:doc "a truncated foreground result names an artifact that Read resolves")
+  (:doc "a truncated foreground result names an artifact that read resolves")
   (let* ((root (make-temp-file "niwa-fg-trunc-" t))
          (session (test-niwa-execution--session root))
          (niwa-execution-inline-output-limit 20)
@@ -43,7 +43,7 @@
           (should-not (plist-get (plist-get result :facts) :execution-id))
           (let* ((output (plist-get result :output))
                  (address (and (string-match
-                                "Read(file_path=\"\\(sessions://[^/]+/executions/output/[^\"]+\\)\"" output)
+                                "read(file_path=\"\\(sessions://[^/]+/executions/output/[^\"]+\\)\"" output)
                                (match-string 1 output))))
             (should (string-match-p "tool output truncated" output))
             (should address)
@@ -55,7 +55,7 @@
       (delete-directory root t))))
 
 (niwa-deftest niwa-execution-spool-tools
-  (:doc "Read pagination, directory/file Grep and logical Glob survive compression")
+  (:doc "Read pagination, directory/file grep and logical glob survive compression")
   (let* ((root (make-temp-file "niwa-spool-tools-" t))
          (session (niwa-session--create :session-id "owner" :save-path root))
          (directory (file-name-concat root "tool-results" "executions"))

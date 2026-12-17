@@ -585,7 +585,7 @@
                  "incompatible required target programs: setsid"
                  (niwa-execution-target-readiness-message target))))))
 
-  :doc "behavior-probes the bounded Glob and Grep ripgrep surface"
+  :doc "behavior-probes the bounded glob and grep ripgrep surface"
   (let* ((root (make-temp-file "niwa-target-rg-probe-" t))
          (bin (file-name-concat root "bin"))
          (wrapper (file-name-concat bin "rg"))

@@ -17,11 +17,11 @@
       (pcase-let ((`(,_ ,_ ,_ ,_ (,empty ,created ,page ,active ,contract))
                    (niwa-roster-test--turn
                     "Create a Goal to publish the index."
-                    '(("Read" :file_path "sessions://current/goal")
+                    '(("read" :file_path "sessions://current/goal")
                       ("eval" :expression "(niwa-call-tool \"goal-create\" :objective \"Publish the index\")")
-                      ("Read" :file_path "sessions://current/goal" :limit 1)
-                      ("Read" :file_path "sessions://current/goal")
-                      ("Read" :file_path "tools://goal-update")))))
+                      ("read" :file_path "sessions://current/goal" :limit 1)
+                      ("read" :file_path "sessions://current/goal")
+                      ("read" :file_path "tools://goal-update")))))
         (should (string-search "null" empty))
         (should-not (string-search "goal-create" empty))
         (should (string-search "Publish the index" created))
@@ -41,8 +41,8 @@
                     "Create a Goal to publish the index."
                     '(("goal-create" :objective "Publish the index")
                       ("goal-create" :objective "Replace the index")
-                      ("Read" :file_path "sessions://current/goal")
-                      ("Read" :file_path "tools://goal-update")))))
+                      ("read" :file_path "sessions://current/goal")
+                      ("read" :file_path "tools://goal-update")))))
         (should (member "goal-create" names))
         (should (eq (eq engine 'acp) (not (null (member "goal-update" names)))))
         (should (string-search "Publish the index" created))
@@ -63,8 +63,8 @@
                    (niwa-roster-test--turn
                     "Create a Goal to publish the index."
                     '(("goal-create" :objective "Publish the index")
-                      ("Read" :file_path "sessions://current/goal")))))
-        (should (member "Read" names))
+                      ("read" :file_path "sessions://current/goal")))))
+        (should (member "read" names))
         (should-not (member "eval" names))
         (should (eq (and (eq engine 'acp) (equal ',extra '(:tool "goal-update")))
                     (not (null (member "goal-update" names)))))
@@ -72,7 +72,7 @@
         (should (string-search "Publish the index" active))
         (should-not (string-search "goal-update" active)))))
   (extra)
-  (:tool "Read") (:tool "goal-update"))
+  (:tool ("niwa" "read")) (:tool "goal-update"))
 
 (niwa-deftest niwa-tool-goal-decision (:quiet t)
   (niwa-roster-test--with-engines
@@ -86,7 +86,7 @@
                       nil
                       (list (if ,native '("goal-update" :status "blocked" :summary "Restore service")
                               '("eval" :expression "(niwa-call-tool \"goal-update\" :status \"blocked\" :summary \"Restore service\")"))
-                            '("Read" :file_path "sessions://current/goal")
+                            '("read" :file_path "sessions://current/goal")
                             (if ,native '("goal-update" :status "complete")
                               '("eval" :expression "(niwa-call-tool \"goal-update\" :status \"complete\")")))
                       nil 'goal)))
@@ -111,7 +111,7 @@
                         (niwa-view-toggle-section)
                         (should (search-forward "Goal blocked" (niwa-view-transcript-tail) t)))))
           (check-decision)
-          (niwa-roster-test--turn "Check current status." '(("Read" :file_path "sessions://current/goal")) t t)
+          (niwa-roster-test--turn "Check current status." '(("read" :file_path "sessions://current/goal")) t t)
           (let ((path (niwa-session-save-path session)))
             (test-niwa-session-persistence--release-and-kill buffer session)
             (setq buffer (niwa-session-persistence-restore path nil nil workspace))

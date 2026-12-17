@@ -4,7 +4,7 @@ Start new commands with bash. Completion and monitor events arrive automatically
 poll for evidence, not to keep root work moving. Use execution-stop for a definite
 stop; its stop notice never wakes you.
 
-- Use the `execution_id` returned by bash, batch eval, or monitor. Read
+- Use the `execution_id` returned by bash, batch eval, or monitor. read
   `sessions://current/executions/` to recover your live IDs. Omit `chars`
   or pass an empty string to poll the combined unread stdout/stderr spool.
   Polling monitor output is separate from its stdout event notifications.

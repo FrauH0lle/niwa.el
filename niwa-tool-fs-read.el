@@ -65,7 +65,7 @@
 (autoload 'niwa-workspace-inbox-resource-fetch "niwa-workspace-inbox-resource")
 
 (defvar niwa-tool-fs-read--resource-address nil
-  "Authored resource address for the current Read operation.")
+  "Authored resource address for the current read operation.")
 
 (defvar niwa-tool-fs-read--scratch-directory nil
   "A caller's scratch directory for derived media, deleted by that caller.")
@@ -74,13 +74,13 @@
   "Dynamically scoped remote path and local copy for one media read.")
 
 (defvar niwa-tool-fs-read--fail nil
-  "Function settling the current Read with an error raised after a wait.
+  "Function settling the current read with an error raised after a wait.
 Before the first helper an error signals to the pipeline as a synchronous
 handler's does; a continuation has no such caller, so the helper boundary
 hands its errors here.")
 
 (defvar niwa-tool-fs-read--cleanups nil
-  "Cell whose car lists cleanups the current Read runs when it settles.")
+  "Cell whose car lists cleanups the current read runs when it settles.")
 
 (defvar niwa-tool-fs-read--cancellers nil
   "Optional cell collecting helper cancellers across media continuations.")
@@ -102,11 +102,11 @@ hands its errors here.")
   "Read state a helper continuation restores.")
 
 (defun niwa-tool-fs-read--run (body deliver)
-  "Run Read BODY and call DELIVER exactly once with its result.
-BODY receives the continuation that settles the Read with a result.  An
+  "Run read BODY and call DELIVER exactly once with its result.
+BODY receives the continuation that settles the read with a result.  An
 error BODY signals before its first helper propagates to the caller; one
-raised in a helper continuation settles the Read as an error result.
-Either way the Read's temporary media copies are released."
+raised in a helper continuation settles the read as an error result.
+Either way the read's temporary media copies are released."
   (let* ((caller (mapcar #'symbol-value niwa-tool-fs-read--continuation-variables))
          (niwa-tool-fs-read--synchronous nil)
          (cleanups (list nil))
@@ -139,10 +139,10 @@ Either way the Read's temporary media copies are released."
 
 (defun niwa-tool-fs-read--helper (k name command read-paths &optional writable-roots)
   "Start helper COMMAND as NAME, then call K with its EXIT-CODE and OUTPUT.
-K continues the current Read in its original buffer, pipeline context and
+K continues the current read in its original buffer, pipeline context and
 Read state rather than waiting here: a wait would re-enter the event loop
 from gptel's process callbacks, where quitting is inhibited.  A helper that
-could not run, and any error K raises, settle the Read as an error."
+could not run, and any error K raises, settle the read as an error."
   ;; Converters (pdfinfo, pdftoppm, ImageMagick) open READ-PATHS by name, not
   ;; through a pin, so the child open can race a symlink change.
   (if niwa-tool-fs-read--synchronous
@@ -175,7 +175,7 @@ could not run, and any error K raises, settle the Read as an error."
         cancel))))
 
 (defun niwa-tool-fs-read--visible-path (path)
-  "Return PATH in the current Read operation's visible domain."
+  "Return PATH in the current read operation's visible domain."
   (niwa-tool-fs-visible-path path niwa-tool-fs-read--resource-address))
 
 (defvar-local niwa-tool-fs-read--mode-cache nil
@@ -218,8 +218,8 @@ via `niwa-view--fontify-as'."
     lines))
 
 (defun niwa-tool-fs-read-render (name args result _render-data)
-  "Rendering plist for the Read tool.
-NAME is \"Read\".  ARGS carries `:file_path'.  RESULT is the line-numbered
+  "Rendering plist for the read tool.
+NAME is \"read\".  ARGS carries `:file_path'.  RESULT is the line-numbered
 file content.  Header shows the file basename and line count; body
 fontifies as the file's natural mode when detectable from extension."
   (when (and (stringp result)
@@ -229,7 +229,7 @@ fontifies as the file's natural mode when detectable from extension."
     ;; saved nothing, so the header is simply computed.
     (let ((path (plist-get args :file_path))
           (visible (niwa-tool-fs-strip-system-reminders result)))
-      (list :header (format "%s: %s (%d lines)" (or name "Read")
+      (list :header (format "%s: %s (%d lines)" (or name "read")
                             (niwa-tool-fs-display-path path)
                             (niwa-tool-fs-read--line-count visible))
             :body result
@@ -257,7 +257,7 @@ fontifies as the file's natural mode when detectable from extension."
     ("jpeg" . "image/jpeg")
     ("gif" . "image/gif")
     ("webp" . "image/webp"))
-  "Read-tool media MIME types keyed by lowercase file extension.")
+  "Supported media MIME types keyed by lowercase file extension.")
 
 (defconst niwa-tool-fs-read-media-max-bytes (* 10 1024 1024)
   "Maximum media file size Read will base64-encode directly.")
@@ -269,13 +269,13 @@ fontifies as the file's natural mode when detectable from extension."
   "Maximum aggregate base64 payload size for one PDF page extraction.")
 
 (defconst niwa-tool-fs-read--default-limit 2000
-  "Default maximum number of text lines returned by one Read call.")
+  "Default maximum number of text lines returned by one read call.")
 
 (defconst niwa-tool-fs-read--max-output-chars (* 50 1024)
-  "Maximum number of characters returned by one text Read call.")
+  "Maximum number of characters returned by one text read call.")
 
 (defconst niwa-tool-fs-read--max-pages 20
-  "Maximum number of PDF pages a single Read call may extract.")
+  "Maximum number of PDF pages a single read call may extract.")
 
 (defconst niwa-tool-fs-read--large-attachment-reminder-bytes (* 1024 1024)
   "Minimum PDF attachment size that gets bounded-page guidance.")
@@ -419,7 +419,7 @@ Use DISPLAY-PATH in model-visible errors when non-nil."
 
 (defun niwa-tool-fs-read--with-local-media-source (path function)
   "Call FUNCTION with PATH available as a local converter input.
-Within a Read the temporary copy lives until the Read settles, because
+Within a Read the temporary copy lives until the read settles, because
 FUNCTION may continue from helper callbacks after it returns; otherwise it
 is deleted before returning."
   (cond
@@ -461,7 +461,7 @@ is deleted before returning."
     (setq niwa-tool-fs-read--sessionless-results nil)))
 
 (defun niwa-tool-fs-read--tool-results-dir ()
-  "Return a writable directory for Read-generated media artifacts.
+  "Return a writable directory for read-generated media artifacts.
 A session keeps them with its tool results.  Without one they go to the
 caller's `niwa-tool-fs-read--scratch-directory', or else to a private
 directory that this Emacs deletes when it exits."
@@ -518,7 +518,7 @@ directory that this Emacs deletes when it exits."
 
 (defun niwa-tool-fs-read-pdf-page-count-now (path)
   "Return PDF PATH's page count when `pdfinfo' can determine it.
-Synchronous, for mention expansion; the Read tool waits asynchronously."
+Synchronous, for mention expansion; the read tool waits asynchronously."
   (let ((niwa-tool-fs-read--synchronous t))
     (niwa-tool-fs-read--pdf-page-count path #'identity)))
 
@@ -564,7 +564,7 @@ PAGE-COUNT is PATH's page count, or nil when unknown."
                                    (file-size-human-readable size))
                               (and page-count
                                    (format "%d pages" page-count))))))
-    (format "PDF `%s` is large%s. %s `Read(file_path=\"%s\", pages=\"START-END\")` (max %d pages)."
+    (format "PDF `%s` is large%s. %s `read(file_path=\"%s\", pages=\"START-END\")` (max %d pages)."
             shown
             (if details
                 (format " (%s)" (string-join details ", "))
@@ -614,7 +614,7 @@ RESULT may be a string or a plist carrying `:result'."
   value)
 
 (defun niwa-tool-fs-read--maybe-transform-media (path args k)
-  "Call K with media PATH, optionally transformed per Read ARGS.
+  "Call K with media PATH, optionally transformed per read ARGS.
 
 K receives a cons cell (PATH . MIME).  If ARGS contains `:max_width',
 `:max_height', or `:max_tokens', ImageMagick is required."
@@ -629,7 +629,7 @@ K receives a cons cell (PATH . MIME).  If ARGS contains `:max_width',
                           (plist-get args :max_tokens) "max_tokens"))
              (cmd (niwa-tool-fs-read--imagemagick-command)))
         (unless cmd
-          (error "Cannot resize/compress this image because ImageMagick is unavailable. Install `magick' or `convert', or retry Read without max_width, max_height, and max_tokens to read the original image"))
+          (error "Cannot resize/compress this image because ImageMagick is unavailable. Install `magick' or `convert', or retry read without max_width, max_height, and max_tokens to read the original image"))
         (let* ((output-ext (if max-tokens "jpg"
                              (downcase (or (file-name-extension path) "png"))))
                (output-mime (if max-tokens "image/jpeg" mime))
@@ -683,11 +683,11 @@ DISPLAY-PATH replaces the physical PATH in model-visible text."
             "\n</media-file>")))
 
 (defun niwa-tool-fs-read--media-read-result (text media)
-  "Return Read media TEXT with MEDIA side-channel data."
+  "Return read media TEXT with MEDIA side-channel data."
   (list :result text :media media))
 
 (defun niwa-tool-fs-read--media-dedup-key (args)
-  "Return a stable key for media Read options in ARGS."
+  "Return a stable key for media read options in ARGS."
   (list :media
         :pages (plist-get args :pages)
         :max-width (plist-get args :max_width)
@@ -695,7 +695,7 @@ DISPLAY-PATH replaces the physical PATH in model-visible text."
         :max-tokens (plist-get args :max_tokens)))
 
 (defun niwa-tool-fs-read--media-result-mime (path args)
-  "Return the MIME type expected from a media Read of PATH with ARGS."
+  "Return the MIME type expected from a media read of PATH with ARGS."
   (let ((mime (niwa-tool-fs-read-media-mime-type path)))
     (cond
      ((and (equal mime "application/pdf") (plist-get args :pages))
@@ -706,7 +706,7 @@ DISPLAY-PATH replaces the physical PATH in model-visible text."
      (t mime))))
 
 (defun niwa-tool-fs-read--normalize-read-args (args)
-  "Return ARGS normalized for Read handling."
+  "Return ARGS normalized for read handling."
   (let ((normalized (copy-sequence args)))
     (when-let* ((file-path (plist-get normalized :file_path)))
       (when (stringp file-path)
@@ -824,7 +824,7 @@ Write temporary PNGs to DIRECTORY when the caller owns their lifetime."
                            (concat
                             (mapconcat #'identity (nreverse results) "\n\n")
                             (when (and page-count (< (cdr range) page-count))
-                              (format "\n\nRendered pages %d-%d of %d. Use Read(file_path=%S, pages=\"%d-\") to continue."
+                              (format "\n\nRendered pages %d-%d of %d. Use read(file_path=%S, pages=\"%d-\") to continue."
                                       (car range) (cdr range) page-count
                                       model-path (1+ (cdr range)))))
                            (nreverse media)))
@@ -940,7 +940,7 @@ Return non-nil if any line was truncated."
     (let ((length (- (line-end-position) (point))))
       (when (> char-offset length)
         (let ((print-escape-newlines t))
-          (error "Character offset %d starts after line %d of %s (%d characters).  Use Read(file_path=%S, offset=%d, limit=1, char_offset=0) to restart the line"
+          (error "Character offset %d starts after line %d of %s (%d characters).  Use read(file_path=%S, offset=%d, limit=1, char_offset=0) to restart the line"
                  char-offset start-line path length path start-line)))
       (delete-region (point) (+ (point) char-offset))))
   (let ((line-num start-line)
@@ -956,7 +956,7 @@ Return non-nil if any line was truncated."
             (delete-region (point) line-end)
             (let ((print-escape-newlines t))
               (insert (if (eq path :submission) " [line truncated in submission]"
-                        (format " [... Read(file_path=%S, offset=%d, limit=1, char_offset=%d) to continue this line]"
+                        (format " [... read(file_path=%S, offset=%d, limit=1, char_offset=%d) to continue this line]"
                                 path line-num
                                 (+ 2000 (if (= line-num start-line)
                                             (or char-offset 0) 0)))))))))
@@ -986,7 +986,7 @@ Return non-nil if any line was truncated."
 
 (defun niwa-tool-fs-read--continuation-hint (path next-line)
   "Return continuation guidance for PATH starting at NEXT-LINE."
-  (format "\n\n... Read output truncated. Use Read(file_path=%S, offset=%d, limit=%d) to continue, or use Grep for targeted searches."
+  (format "\n\n... Read output truncated. Use read(file_path=%S, offset=%d, limit=%d) to continue, or use grep for targeted searches."
           (niwa-tool-fs-read--visible-path path)
           next-line niwa-tool-fs-read--default-limit))
 
@@ -997,9 +997,9 @@ The suggested last page is capped at the normal default line limit."
   (let* ((visible (niwa-tool-fs-read--visible-path path))
          (width (min limit niwa-tool-fs-read--default-limit))
          (start (max 1 (1+ (- last-line width)))))
-    (format (concat "Read offset %d starts after the last line of %s. "
+    (format (concat "read offset %d starts after the last line of %s. "
                     "Available lines in this read: 1–%d. "
-                    "Read the last page with Read(file_path=%S, offset=%d, limit=%d).")
+                    "Read the last page with read(file_path=%S, offset=%d, limit=%d).")
             offset visible last-line visible start (1+ (- last-line start)))))
 
 (defun niwa-tool-fs-read--finalize-read-buffer (path start-line line-truncated-next
@@ -1078,14 +1078,14 @@ PATH is not a readable directory, or rg exits with an unexpected code."
 
 (defun niwa-tool-fs-read-list-directory-now (path &optional max-entries)
   "Return PATH's listing as for `niwa-tool-fs-read-list-directory'.
-Synchronous, for mention expansion; the Read tool waits asynchronously."
+Synchronous, for mention expansion; the read tool waits asynchronously."
   (let ((niwa-tool-fs-read--synchronous t))
     (niwa-tool-fs-read-list-directory path #'identity max-entries)))
 
 (defun niwa-tool-fs-read-slurp-file-contents
     (path &optional offset limit display-path char-offset)
   "Return file PATH content with OFFSET and LIMIT.
-Apply Read-tool safety validation before reading.
+Apply read-tool safety validation before reading.
 
 DISPLAY-PATH, when non-nil, is used in model-facing continuation text.
 For `:submission' mark truncation without offering access to unsent text.
@@ -1478,7 +1478,7 @@ content, not a read failure.\n</system-reminder>"
           (if truncated
               (concat result
                       (unless (string-empty-p result) "\n")
-                      (format "... Results truncated (limit: 1000). Use Read(file_path=%S) for a narrower resource."
+                      (format "... Results truncated (limit: 1000). Use read(file_path=%S) for a narrower resource."
                               address))
             (if (string-empty-p result)
                 (format "No files found under %s" address)
@@ -1547,9 +1547,9 @@ Only ordinary unpaged reads consult the owner's READ-HINT function."
 (defun niwa-tool-fs-read--shared (args descriptor address k)
   "Read the shared item view DESCRIPTOR names at ADDRESS, then call K.
 The session's editing host answers asynchronously; K continues in the
-Read's own context, as a helper continuation does.  Text pages like other
+read's own context, as a helper continuation does.  Text pages like other
 virtual text with ARGS, and an image goes through ordinary media delivery
-from a private copy the Read releases."
+from a private copy the read releases."
   (let ((values (mapcar (lambda (symbol) (and (boundp symbol) (symbol-value symbol)))
                         niwa-tool-fs-read--continuation-variables)))
     (niwa-tool-editing-view
@@ -1671,7 +1671,7 @@ Saved history returns a canceller while preparation continues asynchronously."
          (funcall callback (niwa-tool-fs-handler-result result)))))))
 
 (defun niwa-tool-fs-read--workspace-instruction-owner ()
-  "Return the canonical conversation owner for the current Read."
+  "Return the canonical conversation owner for the current read."
   (or (and niwa--agent-invocation
            (niwa-agent-invocation-path niwa--agent-invocation))
       "/root"))

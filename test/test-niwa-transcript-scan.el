@@ -45,8 +45,8 @@
     (org-mode)
     (insert (propertize "Response\n" 'gptel 'response))
     (let ((start (point)))
-      (insert "#+begin_tool (Read :file_path \"a\")\n"
-              "(:name \"Read\" :args (:file_path \"a\"))\n\n"
+      (insert "#+begin_tool (read :file_path \"a\")\n"
+              "(:name \"read\" :args (:file_path \"a\"))\n\n"
               "body\n#+end_tool\n")
       (put-text-property (+ start 10) (- (point) 12)
                          'gptel '(tool . "call_1"))

@@ -65,7 +65,7 @@
           (let ((coding-system-for-write 'no-conversion))
             (write-region (point-min) (point-max) image nil 'silent)))
         (setq-local gptel-system-prompt "Steering fixture"
-                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
         (when (eq mode 'held)
           (niwa-session-set-pending-input-paused session t))
         (cl-labels ((steer ()
@@ -109,7 +109,7 @@
                                       (toolBatches
                                        . ,(apply #'vector
                                                  (mapcar (lambda (id)
-                                                           (vector `((name . "Read") (id . ,id)
+                                                           (vector `((name . "read") (id . ,id)
                                                                      (args . ((file_path . ,file))))))
                                                          (if final '("only")
                                                            '("first" "second")))))))))))

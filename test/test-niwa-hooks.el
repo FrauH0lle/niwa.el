@@ -107,14 +107,14 @@
 (niwa-deftest niwa-hooks--annotate-handlers
   (:doc "annotates every ordered handler without mutating rules or metadata")
   (let* ((rules '((PreToolUse
-                  (:matcher "Read" :hooks ((:command "first" :source old)
+                  (:matcher "read" :hooks ((:command "first" :source old)
                                            (:command "second"))))
                  (Stop (:hooks ((:command "last"))))))
          (before (copy-tree rules))
          (properties '(:source nil :source-file "hooks.el"))
          (annotated (niwa-hooks--annotate-handlers rules properties)))
     (should (equal '((PreToolUse
-                      (:matcher "Read"
+                      (:matcher "read"
                        :hooks ((:command "first" :source nil :source-file "hooks.el")
                                (:command "second" :source nil :source-file "hooks.el"))))
                      (Stop (:hooks ((:command "last" :source nil
@@ -128,7 +128,7 @@
   (:doc "copies rule containers without replacing omitted provenance or callbacks")
   (let* ((callback (lambda (_event) nil))
          (rules `((PreToolUse
-                   (:matcher "Read" :label "keep"
+                   (:matcher "read" :label "keep"
                     :hooks ((:type elisp :function ,callback :source old
                              :source-file "original.el" :source-root "/original/")))
                    (:matcher "empty" :hooks nil)
@@ -186,16 +186,16 @@
 
 (niwa-deftest niwa-hooks--matcher-target
   (:doc "dispatch and inspection select the documented field for every event")
-  (let* ((payload '(:tool-name "Read" :role "worker" :trigger "manual"
+  (let* ((payload '(:tool-name "read" :role "worker" :trigger "manual"
                    :source "resume" :reason "close" nil "not-a-target"))
          (root (make-temp-file "niwa-hooks-targets" t))
          (session (niwa-hooks-test--session root))
          (niwa-hooks-context-frozen-p t))
     (unwind-protect
-        (dolist (case '((PreToolUse :tool-name "Read")
-                        (PermissionDenied :tool-name "Read")
-                        (PostToolUse :tool-name "Read")
-                        (PostToolUseFailure :tool-name "Read")
+        (dolist (case '((PreToolUse :tool-name "read")
+                        (PermissionDenied :tool-name "read")
+                        (PostToolUse :tool-name "read")
+                        (PostToolUseFailure :tool-name "read")
                         (SubagentStart :role "worker")
                         (SubagentStop :role "worker")
                         (PreCompact :trigger "manual")
@@ -742,7 +742,7 @@
 			(niwa-hooks-require-project-trust t)
 			(niwa-hook-rules
 			 '((PreToolUse
-			    ((:matcher "Read"
+			    ((:matcher "read"
 				       :hooks ((:type elisp
 						      :function niwa-hooks-test--rewrite-fn))))))))
 		   (unwind-protect
@@ -783,7 +783,7 @@
 			 (let* ((rules (niwa-hooks-effective-rules session workspace))
 				(defcustom-handler
 				 (car (niwa-hooks--matching-handlers
-				       'PreToolUse '(:tool-name "Read") rules)))
+				       'PreToolUse '(:tool-name "read") rules)))
 				(user-handler
 				 (car (niwa-hooks--matching-handlers
 				       'PostToolUse '(:tool-name "bash") rules)))
@@ -2566,8 +2566,8 @@ Return the words the hook scripts logged to ROOT's log file."
   "Match wildcard, exact alternatives, regex, and symbols."
   (dolist (case '((nil "bash" t)
                   ("*" "bash" t)
-                  ("bash|Read" "Read" t)
-                  ("bash|Read" "Edit" nil)
+                  ("bash|read" "read" t)
+                  ("bash|read" "Edit" nil)
                   ("B.*" "bash" t)
                   (bash "bash" t)
                   ;; An unusable regexp matches nothing rather than
@@ -2657,7 +2657,7 @@ Return the words the hook scripts logged to ROOT's log file."
 		   (puthash "nested_false" :json-false table)
 		   (let* ((payload (json-parse-string
 				    (niwa-hooks--event-json
-				     (list :tool-name "Read" :tool-input table))
+				     (list :tool-name "read" :tool-input table))
 				    :object-type 'alist
 				    :array-type 'list
 				    :false-object :false))
@@ -2886,7 +2886,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			    ((:matcher "bash"
 				       :hooks ((:type elisp
 						      :function niwa-hooks-test--rewrite-fn)))
-			     (:matcher "Read"
+			     (:matcher "read"
 				       :hooks ((:type elisp
 						      :function niwa-hooks-test--deny-fn))))))))
 		   (unwind-protect
@@ -3077,7 +3077,7 @@ Return the words the hook scripts logged to ROOT's log file."
                           (funcall (process-filter proc) proc " "))
                         (funcall send proc text))))
             (niwa-hooks-run-event
-             'PreToolUse '(:tool-name "Read")
+             'PreToolUse '(:tool-name "read")
              (lambda (value) (setq done t decision value)) session nil request)
             (when (eq stage 'cancel-wait) (niwa-request-cancel request))
             (when (memq stage '(cancel-early cancel-wait))
@@ -3853,7 +3853,7 @@ Return the words the hook scripts logged to ROOT's log file."
              (lambda (cb)
                (niwa-hooks-run-event
                 'PostToolUse
-                '(:tool-name "Read" :tool-result "ok")
+                '(:tool-name "read" :tool-result "ok")
                 cb session)))
             (should-not
              (plist-get niwa-reminders--turn-events :items))))
@@ -3923,7 +3923,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			(session (niwa-hooks-test--session root))
 			(niwa-hook-rules
 			 '((PostToolUse
-			    ((:matcher "Read"
+			    ((:matcher "read"
 				       :hooks ((:type elisp
 						      :function niwa-hooks-test--stop-fn)
 					       (:type elisp
@@ -3934,7 +3934,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			       (lambda (cb)
 				 (niwa-hooks-run-event
 				  'PostToolUse
-				  '(:tool-name "Read" :result "ok")
+				  '(:tool-name "read" :result "ok")
 				  cb session)))))
 			 (should (equal (plist-get decision :additional-context)
 					'("later"))))
@@ -4491,7 +4491,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			(niwa-hooks-test--seen-buffer nil)
 			(niwa-hook-rules
 			 `((PostToolUse
-			    ((:matcher "Read"
+			    ((:matcher "read"
 				       :hooks ((:type command
 						      :command
 						      ,(niwa-hooks-test--emacs-command
@@ -4507,7 +4507,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			    (lambda (cb)
 			      (niwa-hooks-run-event
 			       'PostToolUse
-			       '(:tool-name "Read" :result "ok")
+			       '(:tool-name "read" :result "ok")
 			       cb session)))
 			   (should (eq niwa-hooks-test--seen-buffer
 				       dispatch-buffer))))
@@ -4579,7 +4579,7 @@ Return the words the hook scripts logged to ROOT's log file."
 				       :hooks ((:type command :command "exit 99")
 					       (:type elisp
 						      :function niwa-hooks-test--deny-fn)))
-			     (:matcher "Read"
+			     (:matcher "read"
 				       :hooks ((:type command :command "exit 99"))))))))
 		   (unwind-protect
 		       (let ((result
@@ -4630,7 +4630,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			(niwa-hooks-slow-threshold nil)
 			(niwa-hook-rules
 			 '((PreToolUse
-			    ((:matcher "Read"
+			    ((:matcher "read"
 				       :hooks ((:type elisp
 						      :function niwa-hooks-test--deny-fn))))))))
 		   (unwind-protect
@@ -4640,7 +4640,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			 (niwa-hooks-test--await
 			  (lambda (cb)
 			    (niwa-hooks-run-event
-			     'PreToolUse '(:tool-name "Read") cb session)))
+			     'PreToolUse '(:tool-name "read") cb session)))
 			 (should (member (format "niwa [%s]: PreToolUse hook blocked: blocked" root)
 					 messages)))
 		     (delete-directory root t)))
@@ -4650,7 +4650,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			(niwa-hooks-slow-threshold nil)
 			(niwa-hook-rules
 			 '((PostToolUse
-			    ((:matcher "Read"
+			    ((:matcher "read"
 				       :hooks ((:type elisp
 						      :function niwa-hooks-test--notify))))))))
 		   (unwind-protect
@@ -4663,7 +4663,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			 (niwa-hooks-test--await
 			  (lambda (cb)
 			    (niwa-hooks-run-event
-			     'PostToolUse '(:tool-name "Read") cb session)))
+			     'PostToolUse '(:tool-name "read") cb session)))
 			 (should (member "niwa: PostToolUse hook: formatted result"
 					 messages)))
 		     (delete-directory root t))))
@@ -4678,7 +4678,7 @@ Return the words the hook scripts logged to ROOT's log file."
          (niwa-view-spinner-animate nil)
          (niwa-hook-rules
           '((PreToolUse
-             ((:matcher "Read"
+             ((:matcher "read"
                :hooks ((:type elisp :function ignore)))))))
          slow-callback handler-finish hook-result)
     (unwind-protect
@@ -4708,7 +4708,7 @@ Return the words the hook scripts logged to ROOT's log file."
                        (setq handler-finish callback))))
             (with-current-buffer data-buf
               (niwa-hooks-run-event
-               'PreToolUse '(:tool-name "Read")
+               'PreToolUse '(:tool-name "read")
                (lambda (decision) (setq hook-result decision)) session))
             (should slow-callback)
             (funcall slow-callback)
@@ -4790,7 +4790,7 @@ Return the words the hook scripts logged to ROOT's log file."
                    (lambda (_span &rest props)
                      (push (cons 'finish props) telemetry))))
           (niwa-hooks-run-event
-           'PreToolUse '(:tool-name "Read")
+           'PreToolUse '(:tool-name "read")
            (lambda (decision) (setq result decision)) session)
           (should-not result)
           (should-not telemetry))
@@ -4812,7 +4812,7 @@ Return the words the hook scripts logged to ROOT's log file."
                    (lambda (_span &rest props)
                      (push (cons 'finish props) telemetry))))
           (niwa-hooks-run-event
-           'PreToolUse '(:tool-name "Read") #'ignore session)
+           'PreToolUse '(:tool-name "read") #'ignore session)
           (should (equal 0
                          (plist-get (cdr (assq 'hook-event telemetry))
                                     :handler-count)))
@@ -4840,7 +4840,7 @@ is the ordered list of status-transition and slow-status telemetry."
          (niwa-view-spinner-animate nil)
          (niwa-hook-rules
           '((PreToolUse
-             ((:matcher "Read"
+             ((:matcher "read"
                :hooks ((:type elisp :function ignore)))))))
          slow-callback handler-finish records)
     (unwind-protect
@@ -4873,7 +4873,7 @@ is the ordered list of status-transition and slow-status telemetry."
                                records)))))
             (with-current-buffer data-buf
               (niwa-hooks-run-event
-               'PreToolUse '(:tool-name "Read") #'ignore session))
+               'PreToolUse '(:tool-name "read") #'ignore session))
             (when before-slow
               (with-current-buffer view-buf (funcall before-slow)))
             (funcall slow-callback)

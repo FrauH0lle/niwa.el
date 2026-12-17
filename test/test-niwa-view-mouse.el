@@ -113,7 +113,7 @@ UPDATE, like input already queued by the display backend."
 	 data-buf "An assistant response.\n\n" 'response)
 	(niwa-view-test--insert-data
 	 data-buf
-	 "#+begin_tool\n(:name \"Read\" :args (:file_path \"mouse-tool-target.el\"))\n\ncontent\n#+end_tool\n"
+	 "#+begin_tool\n(:name \"read\" :args (:file_path \"mouse-tool-target.el\"))\n\ncontent\n#+end_tool\n"
 	 '(tool . "mouse-tool"))
 	(switch-to-buffer view-buf)
 	(let* ((session (niwa-session--create :name "mouse"))

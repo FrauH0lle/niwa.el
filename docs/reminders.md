@@ -31,7 +31,7 @@ behavior are recorded in [ADR 0115](adr/0115-retain-delivered-conversation-fragm
 
 Staged entries and turn events share this delivery contract. Unsent events remain
 owner-bound and transient; cancellation must not manufacture delivered history.
-Position-bound text such as Read truncation notices, the `/btw` interruption
+Position-bound text such as read truncation notices, the `/btw` interruption
 boundary and compaction summaries remains ordinary durable transcript content.
 
 ## Reminder flow
@@ -234,7 +234,7 @@ on first availability, replaces the whole list on change (including removals),
 and returns after context loss. Losing access clears previously delivered
 choices; an empty role list still allows general-purpose delegation.
 
-Ordinary Read/Grep calls and open editor buffers do not trigger navigation
+Ordinary read/grep calls and open editor buffers do not trigger navigation
 workflow advice; a registered tool alone does not establish that its backend
 works for a particular file.
 
@@ -303,7 +303,7 @@ or restore. If all selected sections are absent, all are delivered again. Explic
   compaction stages a `compact-file-references` entry on the in-flight
   fsm instead, delivered at its next WAIT. Native Claude compaction has no
   gptel request to stage on and enqueues the pending-FIFO reminder.
-- **Path-scoped workspace instructions:** a successful `Read` below
+- **Path-scoped workspace instructions:** a successful `read` below
   the session working directory queues changed `AGENTS.md` and
   `AGENTS.local.md` files as turn events, ordered broad to narrow and
   deduplicated by owner, path, and content. Delivery is acknowledged only at
@@ -378,7 +378,7 @@ system during prompt preparation, even when cached files contain non-ASCII text.
 
 Large PDFs read without a `pages` selector receive an appended
 `<system-reminder>` telling the model to prefer bounded
-`Read(..., pages="START-END")` requests (a Read result rider, thus
+`read(..., pages="START-END")` requests (a read result rider, thus
 positional). Large PDFs attached through `@file` get the same guidance
 as part of the mention's staged entry.
 

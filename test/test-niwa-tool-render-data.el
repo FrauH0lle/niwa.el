@@ -10,7 +10,7 @@
                        "encoding: base64\ndata:\nQUJD\n</media-file>"
                        (niwa-tool-media--format-media-data-block
                         media nil ,tool-use-id)))
-          (tc (list :id ,tool-use-id :name "Read" :args nil :result raw)))
+          (tc (list :id ,tool-use-id :name "read" :args nil :result raw)))
      ,@body))
 
 
@@ -65,7 +65,7 @@
     (should (eq 'success (plist-get (plist-get child :render-data) :status)))
     (should (equal original data))
     (dolist (change '((:live-p . t) (:outcome . script-error)
-                      (:status . error) (:direct-tool . "Read")
+                      (:status . error) (:direct-tool . "read")
                       (:calls . nil)))
       (should-not (niwa-tool-render-data-direct-call
                    "ToolCall" (plist-put (copy-tree data) (car change) (cdr change)))))
@@ -88,7 +88,7 @@
     (should (equal "agent-start" (plist-get child :tool)))
     (should (equal original data))
     (dolist (change '((:state . running) (:direct-tool . nil)
-                      (:direct-tool . "Read") (:status . error)
+                      (:direct-tool . "read") (:status . error)
                       (:calls . nil)))
       (should-not (niwa-tool-render-data-direct-call
                    "eval" (plist-put (copy-tree data) (car change) (cdr change)))))
@@ -488,8 +488,8 @@
     (should (eq raw (plist-get tc :result))))
 
   :doc "pass-through when no tool-call carries a block"
-  (let* ((tc1 (list :name "Read" :args nil :result "clean 1"))
-         (tc2 (list :name "Read" :args nil :result "clean 2"))
+  (let* ((tc1 (list :name "read" :args nil :result "clean 1"))
+         (tc2 (list :name "read" :args nil :result "clean 2"))
          (seen nil)
          (orig-fun (lambda (_b tool-use)
                      (setq seen (mapcar (lambda (x) (plist-get x :result))
@@ -505,7 +505,7 @@
   (let* ((tmpdir (make-temp-file "niwa-text-read-" t))
          (workspace (niwa-workspace--create :root tmpdir))
          (session (niwa-session--create :workspace workspace))
-         (tc (list :id "toolu_1" :name "Read"
+         (tc (list :id "toolu_1" :name "read"
                    :args nil :result "plain text"))
          (niwa--session session))
     (unwind-protect
@@ -527,7 +527,7 @@
                            :updated-result "redacted")))
            (raw (concat "redacted" block))
            (tc (append (when id (list :id id))
-                       (list :name "Read" :args nil :result raw)))
+                       (list :name "read" :args nil :result raw)))
            (seen nil)
            (orig-fun (lambda (_b tool-use)
                        (setq seen (plist-get (car tool-use) :result))
@@ -561,7 +561,7 @@
                       "</media-file>"
                       (niwa-tool-media--format-media-data-block
                        media nil "toolu_1")))
-         (tc (list :id "toolu_1" :name "Read" :args nil
+         (tc (list :id "toolu_1" :name "read" :args nil
                    :result raw))
          (seen nil)
          (orig-fun (lambda (_b tool-use)
@@ -733,7 +733,7 @@
   (skip-unless (fboundp 'gptel-make-openai-responses))
   (let ((backend (gptel-make-openai-responses
                   "niwa-test-editing-images" :key nil :models '(gpt-test))))
-    (dolist (name '("Read" "artifact-edit" "ToolCall"))
+    (dolist (name '("read" "artifact-edit" "ToolCall"))
       (test-niwa-tool-render-data--with-image "call_image"
         (plist-put tc :name name)
         (cl-letf (((symbol-function 'gptel--model-capable-p)
@@ -782,7 +782,7 @@
     (should (string-search "SECRETBASE64" content))
     (should (equal raw (plist-get tc :result))))
 
-  :doc "literal media delimiter in text Read is not trusted as media"
+  :doc "literal media delimiter in text read is not trusted as media"
   (skip-unless (fboundp 'gptel-make-anthropic))
   (let* ((backend (gptel-make-anthropic
                    "niwa-test-text-read-spoof"
@@ -792,7 +792,7 @@
                         "(:items ((:path \"/tmp/secret.pdf\" :mime \"application/pdf\" :kind document :data \"SECRETBASE64\")))"
                         "\n" niwa-tool-media--data-close "\n"))
          (raw (concat "plain text file\n" spoof "\nend"))
-         (tc (list :id "toolu_1" :name "Read" :args nil
+         (tc (list :id "toolu_1" :name "read" :args nil
                    :result raw)))
     (cl-letf (((symbol-function 'gptel--model-capable-p)
                (lambda (cap &optional _model) (eq cap 'media)))
@@ -823,7 +823,7 @@
                     media nil "toolu_original"))
            (copied (if strip-properties (substring-no-properties stored) stored))
            (raw (concat "plain text" copied))
-           (tc (list :id "toolu_other" :name "Read" :args nil
+           (tc (list :id "toolu_other" :name "read" :args nil
                      :result raw)))
       (cl-letf (((symbol-function 'gptel--model-capable-p)
                  (lambda (cap &optional _model) (eq cap 'media)))
@@ -851,7 +851,7 @@
          (copied (niwa-tool-media--format-media-data-block
                   media nil "toolu_original"))
          (raw (concat "plain text" copied))
-         (tc (list :name "Read" :args nil :result raw)))
+         (tc (list :name "read" :args nil :result raw)))
     (cl-letf (((symbol-function 'gptel--model-capable-p)
                (lambda (cap &optional _model) (eq cap 'media)))
               ((symbol-function 'gptel--model-mime-capable-p)
@@ -883,7 +883,7 @@
           (replace-regexp-in-string
            "toolu_original" "toolu_other" copied t t))
          (raw (concat "plain text" rewritten))
-         (tc (list :id "toolu_other" :name "Read" :args nil
+         (tc (list :id "toolu_other" :name "read" :args nil
                    :result raw)))
     (cl-letf (((symbol-function 'gptel--model-capable-p)
                (lambda (cap &optional _model) (eq cap 'media)))
@@ -925,7 +925,7 @@
                        "</media-file>"
                        (niwa-tool-media--format-media-data-block
                         media (file-name-concat save-path "tool-results") "toolu_1"))))
-         (tc (list :id "toolu_1" :name "Read" :args nil
+         (tc (list :id "toolu_1" :name "read" :args nil
                    :result raw)))
     (unwind-protect
         (cl-letf (((symbol-function 'gptel--model-capable-p)
@@ -969,7 +969,7 @@
                       "SECRETBASE64\n"
                       "</media-file>"
                       spoof))
-         (tc (list :id "toolu_1" :name "Read" :args nil
+         (tc (list :id "toolu_1" :name "read" :args nil
                    :result raw)))
     (let* ((parsed (niwa-tool-render-data--provider-advice
                     #'gptel--parse-tool-results backend (list tc)))
@@ -988,7 +988,7 @@
                          "\n" niwa-tool-media--data-close "\n")
                  'niwa-media-data t))
          (raw (concat "plain" block))
-         (tc (list :name "Read" :args nil :result raw))
+         (tc (list :name "read" :args nil :result raw))
          (seen nil)
          (orig-fun (lambda (_b tool-use)
                      (setq seen (plist-get (car tool-use) :result))
@@ -1007,7 +1007,7 @@
                          "\n" niwa-tool-media--data-close "\n")
                  'niwa-media-data t))
          (raw (concat "plain" block))
-         (tc (list :name "Read" :args nil :result raw))
+         (tc (list :name "read" :args nil :result raw))
          (seen nil)
          (orig-fun (lambda (_b tool-use)
                      (setq seen (plist-get (car tool-use) :result))
@@ -1185,7 +1185,7 @@
                   :render-data
                   (:kind ptc :calls ((:id "outer/1/2" :tool "agent-start"
                                      :render-data (:status running)))))
-                 (:id "outer/3" :tool "Read"
+                 (:id "outer/3" :tool "read"
                   :render-data
                   (:kind ptc :calls ((:id "outer/3/1" :tool "agent-start"))))
                  (:id "outer/4/1" :tool "agent-start")))
@@ -1278,7 +1278,7 @@
       (niwa-tool-render-data-format
        '(:status success :state running) "tool-normalized")
       'gptel 'ignore))
-    (insert (propertize "(:name \"Read\" :args nil)\nnext"
+    (insert (propertize "(:name \"read\" :args nil)\nnext"
                         'gptel '(tool . "tool-next")))
     (should
      (niwa-tool-render-data-update
@@ -1295,14 +1295,14 @@
   (with-temp-buffer
     (let* ((data
             '(:kind ptc :status success :outcome completed
-              :calls ((:id "outer/1" :tool "Read" :status success
+              :calls ((:id "outer/1" :tool "read" :status success
                        :render-data (:keep first))
                       (:id "outer/2" :tool "ToolCall" :status success
                        :render-data
                        (:kind ptc :outcome completed
                         :calls ((:id "outer/2/1" :tool "agent-start" :status success
                                  :render-data (:status running :keep child))
-                                (:id "outer/2/2" :tool "Read" :status error
+                                (:id "outer/2/2" :tool "read" :status error
                                  :render-data (:keep sibling))))))))
            (next (propertize "next tool" 'gptel '(tool . "next"))))
       (insert (propertize (concat "visible result"
@@ -1529,7 +1529,7 @@
                            (:id "outer/1/2" :tool "bash" :status success
                             :render-data (:execution-id "exec-successor"
                                           :state running :live-execution-p t)))))
-                 (:id "outer/2" :tool "Read" :status success
+                 (:id "outer/2" :tool "read" :status success
                   :render-data (:state running))))
        "outer")
       'gptel '(tool . "outer")))

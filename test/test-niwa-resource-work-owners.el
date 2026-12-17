@@ -35,19 +35,19 @@
           (peer (niwa--chat-buffer "Peer" t workspace))
           (address "workspace://work/%CE%B2%23%25.md"))
       (with-current-buffer author
-        (should (string-search "workspace://work/" (niwa-work-test--call t "Read" :file_path "workspace://")))
+        (should (string-search "workspace://work/" (niwa-work-test--call t "read" :file_path "workspace://")))
         (niwa-work-test--call t "ApplyPatch" :patch
                               (format "*** Begin Patch\n*** Add File: %s\n+# Here\n+handoff text\n*** End Patch" address))
         (let ((save (niwa-session-save-path niwa--session)))
           (kill-buffer author)
           (delete-directory save t)))
       (with-current-buffer peer
-        (dolist (result (list (niwa-work-test--call t "Read" :file_path "workspace://work/")
-                              (niwa-work-test--call t "Glob" :path "workspace://work/" :pattern "*.md")
-                              (niwa-work-test--call t "Grep" :path "workspace://work/" :pattern "handoff")))
+        (dolist (result (list (niwa-work-test--call t "read" :file_path "workspace://work/")
+                              (niwa-work-test--call t "glob" :path "workspace://work/" :pattern "*.md")
+                              (niwa-work-test--call t "grep" :path "workspace://work/" :pattern "handoff")))
           (should (string-search address result)))
-        (should (string-search "handoff text" (niwa-work-test--call t "Read" :file_path address :offset 2 :limit 1)))
-        (niwa-work-test--call nil "Read" :file_path "work://shared/")))))
+        (should (string-search "handoff text" (niwa-work-test--call t "read" :file_path address :offset 2 :limit 1)))
+        (niwa-work-test--call nil "read" :file_path "work://shared/")))))
 
 (niwa-deftest niwa-resource-work-private
   (:doc "Only the caller can discover, search or change its own private files" :quiet t)
@@ -57,25 +57,25 @@
            (root (concat "sessions://" (niwa-session-session-id (buffer-local-value 'niwa--session author))))
            (address (concat root "/work/secret.md")))
       (with-current-buffer author
-        (should (string-search (concat root "/work/") (niwa-work-test--call t "Read" :file_path "sessions://current")))
+        (should (string-search (concat root "/work/") (niwa-work-test--call t "read" :file_path "sessions://current")))
         (niwa-work-test--call t "ApplyPatch" :patch
                               "*** Begin Patch\n*** Add File: sessions://current/work/secret.md\n+secret\n*** End Patch")
         (niwa-work-test--call t "ApplyPatch" :patch
                               "*** Begin Patch\n*** Add File: sessions://current/plans/draft.md\n+secret plan\n*** End Patch")
-        (dolist (result (list (niwa-work-test--call t "Read" :file_path "sessions://current/work/")
-                              (niwa-work-test--call t "Glob" :path "sessions://current/work/" :pattern "*.md")
-                              (niwa-work-test--call t "Grep" :path "sessions://current/work/" :pattern "secret")))
+        (dolist (result (list (niwa-work-test--call t "read" :file_path "sessions://current/work/")
+                              (niwa-work-test--call t "glob" :path "sessions://current/work/" :pattern "*.md")
+                              (niwa-work-test--call t "grep" :path "sessions://current/work/" :pattern "secret")))
           (should-not (string-search "draft.md" result))
           (should (string-search address result))))
       (with-current-buffer peer
-        (should-not (string-search "/work/" (niwa-work-test--call t "Read" :file_path root)))
-        (niwa-work-test--call nil "Read" :file_path address)
-        (niwa-work-test--call nil "Glob" :path (concat root "/work/") :pattern "*")
-        (niwa-work-test--call nil "Grep" :path address :pattern "secret")
+        (should-not (string-search "/work/" (niwa-work-test--call t "read" :file_path root)))
+        (niwa-work-test--call nil "read" :file_path address)
+        (niwa-work-test--call nil "glob" :path (concat root "/work/") :pattern "*")
+        (niwa-work-test--call nil "grep" :path address :pattern "secret")
         (niwa-work-test--call nil "ApplyPatch" :patch
                               (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" address)))
       (with-current-buffer author
-        (should (string-search "secret" (niwa-work-test--call t "Read" :file_path address)))))))
+        (should (string-search "secret" (niwa-work-test--call t "read" :file_path address)))))))
 
 (niwa-deftest niwa-resource-work-plans
   (:doc "Coordination can inspect but not change drafts and published acceptance" :quiet t)
@@ -92,27 +92,27 @@
                               "*** Begin Patch\n*** Add File: sessions://current/plans/draft.md\n+draft text\n*** End Patch")
         (should-not (niwa-session-plan-metadata owner))
         (should-not (niwa-session-goal owner))
-        (should (string-search "draft.md" (niwa-work-test--call t "Read" :file_path plans)))
+        (should (string-search "draft.md" (niwa-work-test--call t "read" :file_path plans)))
         (niwa-plan-accept "archived choice" owner author)
         (setq archive (concat plans (file-name-nondirectory
                                      (plist-get (niwa-session-plan-metadata owner) :accepted-path))))
         (niwa-work-test--call nil "ApplyPatch" :patch
                               (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" archive))
-        (niwa-work-test--call nil "Read" :file_path (concat root "/work/plans/draft.md")))
+        (niwa-work-test--call nil "read" :file_path (concat root "/work/plans/draft.md")))
       (with-current-buffer peer
-        (should (string-search plans (niwa-work-test--call t "Read" :file_path root)))
-        (let ((listing (niwa-work-test--call t "Read" :file_path plans)))
+        (should (string-search plans (niwa-work-test--call t "read" :file_path root)))
+        (let ((listing (niwa-work-test--call t "read" :file_path plans)))
           (dolist (item (list "accepted" "execution" archive draft))
             (should (string-search item listing))))
-        (should (string-search "archived choice" (niwa-work-test--call t "Read" :file_path archive)))
-        (should (string-search archive (niwa-work-test--call t "Grep" :path plans :pattern "archived")))
-        (should (string-search draft (niwa-work-test--call t "Glob" :path plans :pattern "*.md")))
+        (should (string-search "archived choice" (niwa-work-test--call t "read" :file_path archive)))
+        (should (string-search archive (niwa-work-test--call t "grep" :path plans :pattern "archived")))
+        (should (string-search draft (niwa-work-test--call t "glob" :path plans :pattern "*.md")))
         (niwa-work-test--call nil "ApplyPatch" :patch
                               (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" draft))
-        (should (string-search "draft text" (niwa-work-test--call t "Read" :file_path draft)))
+        (should (string-search "draft text" (niwa-work-test--call t "read" :file_path draft)))
         (niwa-coordination-register-task workspace (niwa-session-session-id niwa--session) t)
-        (niwa-work-test--call nil "Read" :file_path draft)
-        (niwa-work-test--call nil "Grep" :path plans :pattern "draft")))))
+        (niwa-work-test--call nil "read" :file_path draft)
+        (niwa-work-test--call nil "grep" :path plans :pattern "draft")))))
 
 (niwa-deftest niwa-resource-work-saved-plan
   (:doc "Saved plans use the verified publication, not fixed cache bytes" :quiet t)
@@ -135,12 +135,12 @@
         (with-temp-file cache (insert "stale cache")))
       (with-current-buffer peer
         (let ((link (concat plans (file-name-nondirectory archive)))
-              (listing (niwa-work-test--call t "Read" :file_path plans)))
+              (listing (niwa-work-test--call t "read" :file_path plans)))
           (should (string-search "Saved plans" listing))
           (should (string-search "acceptance: accepted" listing))
           (should (string-search link listing))
-          (should (string-search "published choice" (niwa-work-test--call t "Read" :file_path link)))
-          (should (string-search link (niwa-work-test--call t "Grep" :path plans :pattern "published")))
+          (should (string-search "published choice" (niwa-work-test--call t "read" :file_path link)))
+          (should (string-search link (niwa-work-test--call t "grep" :path plans :pattern "published")))
           (should-not (get-buffer (niwa-session-buffer-name "Author" workspace))))))))
 
 (niwa-deftest niwa-resource-work-plan-alias
@@ -157,8 +157,8 @@
           (make-symbolic-link (file-name-concat local "private") (file-name-concat local "plans"))
           (should (file-regular-p (file-name-concat local "plans/note.md")))))
       (with-current-buffer peer
-        (niwa-work-test--call nil "Read" :file_path (concat plans "note.md"))
-        (niwa-work-test--call nil "Grep" :path plans :pattern "secret")))))
+        (niwa-work-test--call nil "read" :file_path (concat plans "note.md"))
+        (niwa-work-test--call nil "grep" :path plans :pattern "secret")))))
 
 (niwa-deftest niwa-resource-work-managed-plan
   (:doc "Patch edits drafts, not the current publication or its accepted archive" :quiet t)
@@ -172,7 +172,7 @@
         (should (niwa-session-artifacts-save niwa--session (current-buffer) nil t))
         (niwa-work-test--call t "ApplyPatch" :patch
                               (format "*** Begin Patch\n*** Update File: %s\n@@\n-old\n+revised\n*** End Patch" draft))
-        (should (string-search "revised" (niwa-work-test--call t "Read" :file_path draft)))
+        (should (string-search "revised" (niwa-work-test--call t "read" :file_path draft)))
         (should-not (niwa-session-plan-metadata niwa--session))
         (niwa-plan-accept "snapshot" niwa--session (current-buffer))
         (should (niwa-session-artifacts-save niwa--session (current-buffer) nil t))
@@ -198,9 +198,9 @@
                     (should (string-search draft result))))
                 (should (equal snapshot (niwa-session-artifacts-read-artifact niwa--session logical t)))
                 (should (equal bytes (and (file-exists-p cache) (niwa-session-artifacts-read-file-raw cache))))
-                (should (string-search "snapshot" (niwa-work-test--call t "Read" :file_path link))))))
+                (should (string-search "snapshot" (niwa-work-test--call t "read" :file_path link))))))
           (should-not launched)
-          (should (string-search "revised" (niwa-work-test--call t "Read" :file_path draft)))
+          (should (string-search "revised" (niwa-work-test--call t "read" :file_path draft)))
           (should-not (file-exists-p (file-name-concat save "local/plans/shadow.md")))
           (should (equal publication (plist-get (niwa-session-publication niwa--session) :artifacts)))
           (should (equal before (niwa-session-plan-metadata niwa--session)))
@@ -218,15 +218,15 @@
         (niwa-work-test--call t "ApplyPatch" :patch
                               "*** Begin Patch\n*** Add File: sessions://current/plans/draft.md\n+secret\n*** End Patch"))
       (with-current-buffer (niwa--chat-buffer "Peer" t workspace)
-        (should (string-search "secret" (niwa-work-test--call t "Read" :file_path (concat plans "draft.md"))))
+        (should (string-search "secret" (niwa-work-test--call t "read" :file_path (concat plans "draft.md"))))
         (dolist (identity '(nil "another target"))
           (cl-letf (((niwa-execution-target-incarnation target) identity))
-            (let ((text (niwa-work-test--call t "Read" :file_path root)))
+            (let ((text (niwa-work-test--call t "read" :file_path root)))
               (should (string-search "isolation: unknown" text))
               (should-not (string-search plans text)))
-            (niwa-work-test--call nil "Read" :file_path (concat plans "draft.md"))
-            (niwa-work-test--call nil "Glob" :path plans :pattern "*")
-            (niwa-work-test--call nil "Grep" :path plans :pattern "secret")
+            (niwa-work-test--call nil "read" :file_path (concat plans "draft.md"))
+            (niwa-work-test--call nil "glob" :path plans :pattern "*")
+            (niwa-work-test--call nil "grep" :path plans :pattern "secret")
             (should (equal identity (niwa-execution-target-incarnation target)))))))))
 
 (niwa-deftest niwa-resource-work-delivery
@@ -247,7 +247,7 @@
                        (lambda (deliver &rest args)
                          (apply start (lambda (value) (setq pending (lambda () (funcall deliver value)))) args))))
               (let ((cancel (niwa-pipeline-run-tool-outcome
-                             (niwa-tool-ensure "Grep") (lambda (value) (push value outcomes))
+                             (niwa-tool-ensure "grep") (lambda (value) (push value outcomes))
                              (list :pattern "match" :path plans :output_mode "content"))))
                 (niwa-test--await 10 "Missing pending plan match" pending)
                 (should-not outcomes)
@@ -280,9 +280,9 @@
                                 (format "*** Begin Patch\n*** Add File: %s\n+remote note\n*** End Patch" link)))
         (should (file-regular-p (file-name-concat native ".niwa/shared/share.md")))
         (with-current-buffer (niwa--chat-buffer "Reader" t project)
-          (should (string-search "remote note" (niwa-work-test--call t "Read" :file_path link))))
+          (should (string-search "remote note" (niwa-work-test--call t "read" :file_path link))))
         (with-current-buffer (niwa--chat-buffer "Local" t workspace)
-          (niwa-work-test--call nil "Read" :file_path link))))))
+          (niwa-work-test--call nil "read" :file_path link))))))
 
 (niwa-deftest niwa-resource-work-mixed
   (:quiet t :doc "Sticky and inherited Plan reject both directions of a mixed move atomically")
@@ -302,9 +302,9 @@
                          (niwa-work-test--call
                           nil "ApplyPatch" :patch
                           (format "*** Begin Patch\n*** Add File: sessions://current/plans/new.md\n+partial\n*** Update File: %s\n*** Move to: %s\n*** End Patch" source dest))))
-                (niwa-work-test--call nil "Read" :file_path dest)))
-            (should (string-search "private" (niwa-work-test--call t "Read" :file_path private)))
-            (should (string-search "shared" (niwa-work-test--call t "Read" :file_path shared)))
+                (niwa-work-test--call nil "read" :file_path dest)))
+            (should (string-search "private" (niwa-work-test--call t "read" :file_path private)))
+            (should (string-search "shared" (niwa-work-test--call t "read" :file_path shared)))
             (should-not (file-exists-p (file-name-concat (niwa-session-save-path niwa--session) "local/plans")))))))))
 
 (niwa-deftest niwa-resource-work-plan-bounds
@@ -315,14 +315,14 @@
              (file (concat dir "/a%23b.md")))
         (niwa-work-test--call t "ApplyPatch" :patch
                               (format "*** Begin Patch\n*** Add File: %s\n+first\n+second\n+third\n*** End Patch" file))
-        (let ((text (niwa-work-test--call t "Read" :file_path file :offset 2 :limit 1)))
+        (let ((text (niwa-work-test--call t "read" :file_path file :offset 2 :limit 1)))
           (should (string-search "second" text))
           (should-not (string-search "first" text))
           (should-not (string-search "third" text)))
         (dolist (path (list dir file))
-          (should (string-search file (niwa-work-test--call t "Grep" :path path :pattern "second")))
-          (should (string-search file (niwa-work-test--call t "Glob" :path path :pattern "*.md"))))
-        (niwa-work-test--call nil "Glob" :path (concat dir "/missing.md") :pattern "*")))))
+          (should (string-search file (niwa-work-test--call t "grep" :path path :pattern "second")))
+          (should (string-search file (niwa-work-test--call t "glob" :path path :pattern "*.md"))))
+        (niwa-work-test--call nil "glob" :path (concat dir "/missing.md") :pattern "*")))))
 
 (niwa-deftest niwa-resource-work-transaction
   (:quiet t :doc "Ordinary and private edits share unsaved-buffer rejection and post-write rollback")

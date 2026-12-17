@@ -18,7 +18,7 @@ evidence live in `.niwa/state/journal/`.
 Public-entry discovery batches fresh expiry-marker checks and bounded reads in
 groups of 16. Completed-turn coverage uses the same bounded read batching;
 malformed coverage fails closed. These observations are not cached across calls.
-`memory://journal/` supports ordinary Read, Glob, and Grep over validated published
+`memory://journal/` supports ordinary read, glob, and grep over validated published
 records, with cached composer completion.
 Read lists records newest first. Curated memory searches exclude them.
 The main conversation receives a bounded recent-digest map as retained context.
@@ -358,7 +358,7 @@ decisions use their native record-creation time. Delayed digest generation can
 therefore publish evidence whose ordinary recall period has already ended;
 unprocessed evidence remains available for consolidation and human inspection.
 Reading, retrying, reviewing and changing the address namespace do not reset it.
-At the limit, ordinary Read/Glob/Grep, exact addresses, discovery and completion
+At the limit, ordinary read/glob/grep, exact addresses, discovery and completion
 exclude an entry even if physical storage must retain it. Recall checks use the
 client's current UTC clock; native cleanup and automatic review use the execution
 target's clock. Machines should have synchronized clocks for matching boundaries.

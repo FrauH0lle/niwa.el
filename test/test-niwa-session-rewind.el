@@ -136,7 +136,7 @@ them are set, so the committing save keeps them."
   (with-temp-buffer
     (insert "First prompt\n")
     (insert (propertize "Initial answer.\n" 'gptel 'response))
-    (insert (propertize "(:name \"Read\" :args (:file_path \"/tmp/f\"))\n\nbody\n"
+    (insert (propertize "(:name \"read\" :args (:file_path \"/tmp/f\"))\n\nbody\n"
                         'gptel '(tool . "call_1")))
     (insert "Conti")
     (insert (propertize "nuing the answer.\n" 'gptel 'response))

@@ -63,7 +63,7 @@ other consumers invoke renderers with this variable nil.")
 Parallel struct alongside `gptel-tool'.  `niwa-tool' holds behavioral
 metadata (permissions, groups, read-only status).  The `gptel-tool' is
 created as a side effect of registration and handles serialization."
-  name              ; string: "Read", "ApplyPatch", "bash"
+  name              ; string: "read", "ApplyPatch", "bash"
   handler           ; function: the actual tool implementation
   description       ; string: short LLM-facing schema description
   summary           ; string: searchable catalog summary
@@ -119,7 +119,7 @@ created as a side effect of registration and handles serialization."
      niwa-tool-exec-registration niwa-tool-exec--register)
     ("emacs-describe" "emacs-find"
      niwa-tool-introspect niwa-tool-introspect--register)
-    ("Glob" "Grep" "Read"
+    ("glob" "grep" "read"
      niwa-tool-fs niwa-tool-fs--register)
     ("ApplyPatch" niwa-tool-patch-registration niwa-tool-patch-register)
     ("artifact-create" "artifact-edit" "artifact-save-image"

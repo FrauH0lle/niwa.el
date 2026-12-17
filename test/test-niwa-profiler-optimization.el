@@ -142,7 +142,7 @@
                          (point-min) (niwa-view-transcript-tail)))
              (source (with-current-buffer data (buffer-string))))
          (should (string-match-p "Result 39" reference))
-         (should (string-match-p "Read" reference))
+         (should (string-match-p "read" reference))
          ;; Drive callbacks twice to cover repeated planning/publication,
          ;; not merely a no-op after the first completed job.
          (dotimes (_ 2)

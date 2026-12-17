@@ -382,7 +382,7 @@ else is refused, because a log cannot be made smaller by resampling.")
     ("application/json" . "json") ("text/x-patch" . "patch"))
   "Accepted guest attachment MIME types and their file extensions.
 
-Extensions the Read tool treats as media -- pdf and the image types --
+Extensions the read tool treats as media -- pdf and the image types --
 reach the model as media; the rest reach it as text.  Nothing here
 comes from the guest: the saved name is host-generated, so a guest
 filename can never steer a write.")

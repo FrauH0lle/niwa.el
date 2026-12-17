@@ -778,7 +778,7 @@ CURRENT-LINES supplies anchor eligibility after earlier pending edits."
                              (t "a middle substring"))))
                  (format
                   (concat " is only %s of file line %d. Context and removal lines"
-                          " must be whole lines; Read(file_path=%S, offset=%d, limit=1)")
+                          " must be whole lines; read(file_path=%S, offset=%d, limit=1)")
                   relation (car candidate) path (car candidate)))
              " was not found as a whole line")))))))
 
@@ -836,7 +836,7 @@ a hunk on its own.  The winning pass label is recorded on HUNK as `:match-pass'
                   (or (niwa-tool-patch--mismatch-detail
                        (or baseline-lines lines) hunk path lines) "")))
         (1 (car starts))
-        (_ (error "%s%s is ambiguous in %s; add distinguishing context or use @@ N from Read"
+        (_ (error "%s%s is ambiguous in %s; add distinguishing context or use @@ N from read"
                   label where path))))))
 
 (defun niwa-tool-patch--section-label (lines start)

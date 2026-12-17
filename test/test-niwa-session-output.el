@@ -1,7 +1,7 @@
 ;;; test-niwa-session-output.el --- Local retained output proofs -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; Exercise the local view worker via ordinary Read and Grep.
+;; Exercise the local view worker via ordinary read and grep.
 
 ;;; Code:
 
@@ -43,7 +43,7 @@
       (delete-directory root t))))
 
 (niwa-deftest niwa-session-output-local-proof
-  (:doc "Collection Grep checks the same retained bytes as exact Grep and Read")
+  (:doc "Collection grep checks the same retained bytes as exact grep and read")
   (test-niwa-session-output--proof nil))
 
 (niwa-deftest niwa-session-output-local-gzip-proof

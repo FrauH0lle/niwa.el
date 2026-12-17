@@ -43,7 +43,7 @@ Prior completed review, rejection or reversal outcomes do not start an additiona
 seven-day reconsideration timer; rejection evidence remains available to later
 reviews. A review leaves notes that open sessions are using for later. A note is in use while a
 session whose buffer is live, or one of its sub-agents, named that file in a
-`workspace://work/` Read, Glob, Grep or ApplyPatch within a separate 24-hour access
+`workspace://work/` read, glob, grep or ApplyPatch within a separate 24-hour access
 window. Folder
 listings and searches do not count, and neither does another session merely
 running a turn. This evidence lives in the editor that ran the tool and is not
@@ -65,7 +65,7 @@ rows with the first Markdown heading (empty when absent), not a model-generated
 summary or a maintained index. It says capture/application safety checks remain pending;
 these rows do not certify current dependency/reference absence. Incomplete
 observations stay visible. Listing never writes an index or marks all entries
-in use, and direct Read/Glob/Grep keep their existing contracts.
+in use, and direct read/glob/grep keep their existing contracts.
 
 **Capture.** Each general review walks the folder without following links
 (at most 4,096 entries). Only Markdown (`.md`, case-insensitive) enters model

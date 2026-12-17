@@ -50,27 +50,27 @@
   ,test
   (test)
   :doc "registers and retrieves by category+name"
-  (let ((tool (niwa-tool--create :name "Read" :category "niwa")))
+  (let ((tool (niwa-tool--create :name "read" :category "niwa")))
     (niwa-tool-register tool)
-    (should (eq tool (niwa-tool-get "Read" "niwa"))))
+    (should (eq tool (niwa-tool-get "read" "niwa"))))
 
   :doc "retrieves by name only (first match)"
-  (let ((tool (niwa-tool--create :name "Read" :category "niwa")))
+  (let ((tool (niwa-tool--create :name "read" :category "niwa")))
     (niwa-tool-register tool)
-    (should (eq tool (niwa-tool-get "Read"))))
+    (should (eq tool (niwa-tool-get "read"))))
 
   :doc "returns nil for unknown tool"
   (should (null (niwa-tool-get "Nonexistent")))
 
   :doc "overwrites existing entry"
-  (let ((tool1 (niwa-tool--create :name "Read" :category "niwa"
+  (let ((tool1 (niwa-tool--create :name "read" :category "niwa"
                                      :description "v1"))
-        (tool2 (niwa-tool--create :name "Read" :category "niwa"
+        (tool2 (niwa-tool--create :name "read" :category "niwa"
                                      :description "v2")))
     (niwa-tool-register tool1)
     (niwa-tool-register tool2)
     (should (equal "v2" (niwa-tool-description
-                         (niwa-tool-get "Read" "niwa"))))))
+                         (niwa-tool-get "read" "niwa"))))))
 
 (niwa-deftest niwa-tool-ensure
   (:before-each (niwa-tool-clear-registry)
@@ -156,9 +156,9 @@
   (test)
   :doc "finds tools by group"
   (progn
-    (niwa-tool-register (niwa-tool--create :name "Read" :category "niwa"
+    (niwa-tool-register (niwa-tool--create :name "read" :category "niwa"
                                                  :groups '(read)))
-    (niwa-tool-register (niwa-tool--create :name "Grep" :category "niwa"
+    (niwa-tool-register (niwa-tool--create :name "grep" :category "niwa"
                                                  :groups '(read)))
     (niwa-tool-register (niwa-tool--create :name "Edit" :category "niwa"
                                                  :groups '(edit)))
@@ -184,7 +184,7 @@
   (test)
   :doc "returns non-nil for existing group"
   (progn
-    (niwa-tool-register (niwa-tool--create :name "Read" :category "niwa"
+    (niwa-tool-register (niwa-tool--create :name "read" :category "niwa"
                                                  :groups '(read)))
     (should (niwa-tool-group-exists-p 'read)))
 
@@ -199,9 +199,9 @@
   (:before-each
    (progn
      (niwa-tool-clear-registry)
-     (niwa-tool-register (niwa-tool--create :name "Read" :category "niwa"
+     (niwa-tool-register (niwa-tool--create :name "read" :category "niwa"
                                                   :groups '(read)))
-     (niwa-tool-register (niwa-tool--create :name "Grep" :category "niwa"
+     (niwa-tool-register (niwa-tool--create :name "grep" :category "niwa"
                                                   :groups '(read)))
      (niwa-tool-register (niwa-tool--create :name "Edit" :category "niwa"
                                                   :groups '(edit)))

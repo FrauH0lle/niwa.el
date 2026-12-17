@@ -114,7 +114,7 @@ With ALL, return all matching params, newest first."
                       (should (string-search "DESTINATION-SYSTEM"
                                              (if native (alist-get 'prompt (alist-get 'systemPrompt options))
                                                (format "%S" (plist-get data :messages)))))
-                      (should (member "Read" tools))
+                      (should (member "read" tools))
                       (should-not (member "bash" tools)))
                     (when native
                       (niwa-test--await 5 "ACP prompt did not finish" finish-prompt)
@@ -140,7 +140,7 @@ With ALL, return all matching params, newest first."
           (niwa-preset--define
            'launch-task `(:backend ,(if native (niwa-claude-code-register) check-backend)
                           :model ,(intern (car models)) :system "DESTINATION-SYSTEM"
-                          :tools ((:tool "Read"))
+                          :tools ((:tool "read"))
                           :model-workloads ((verifier :provider ,(nth 1 providers)))))
           (let* ((chat (niwa-coordination-chat workspace))
                  (session (buffer-local-value 'niwa--session chat))

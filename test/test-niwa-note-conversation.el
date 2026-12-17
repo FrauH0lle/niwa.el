@@ -628,10 +628,10 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
       (with-current-buffer data
         (niwa-define-preset note-test-base
           :description "Custom base" :system "CUSTOM-BASE-SYSTEM"
-          :tools ((:tool "Read")))
+          :tools ((:tool "read")))
         (niwa-preset-apply 'note-test-base)
         (should (equal "CUSTOM-BASE-SYSTEM" gptel-system-prompt))
-        (should (equal '("Read") (mapcar #'gptel-tool-name gptel-tools)))
+        (should (equal '("read") (mapcar #'gptel-tool-name gptel-tools)))
         (should-not gptel-use-context)
         (should (equal '(workspace-config memory environment tools skills resources)
                        (niwa-system-context-components session))))
@@ -715,7 +715,7 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
       (gptel-make-openai "Other" :key "test" :models '(note-reasoner))
       (niwa-define-preset note-test-base
         :description "Custom note base" :system "CUSTOM-FIRST-SYSTEM"
-        :tools ((:tool "Read")))
+        :tools ((:tool "read")))
       (let ((note (niwa-note-create "Explain this code")))
         (overlay-put note 'niwa-note-settings
                      '(:preset note-test-base :provider "Other:note-reasoner"

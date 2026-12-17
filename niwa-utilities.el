@@ -1362,7 +1362,7 @@ TOTAL-LENGTH is the complete character count.  HEAD and TAIL must contain at
 least PREVIEW-SIZE prefix and suffix characters respectively when the complete
 text is oversized.  The result contains `:text', `:head', `:tail', and the
 exact `:omitted-chars'.  A non-nil ARTIFACT address is named after the
-truncation marker with the Read call that retrieves the saved output."
+truncation marker with the read call that retrieves the saved output."
   (let ((preview-size (or preview-size 2000)))
     (if (<= total-length preview-size)
         (let ((text (substring head 0 total-length)))
@@ -1394,7 +1394,7 @@ truncation marker with the Read call that retrieves the saved output."
                   "[niwa: tool output truncated; omitted %d chars]\n"
                   omitted)
                  (if artifact
-                     (format "[niwa: full output saved at %s; Read(file_path=%S, offset=1, limit=2000) and continue with the returned offset]\n"
+                     (format "[niwa: full output saved at %s; read(file_path=%S, offset=1, limit=2000) and continue with the returned offset]\n"
                              artifact artifact)
                    "")
                  tail-text)

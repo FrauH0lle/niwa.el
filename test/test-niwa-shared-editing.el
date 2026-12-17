@@ -1085,7 +1085,7 @@
     ;; The state just committed serves while this Emacs holds the item;
     ;; without the lease, only the store does.
     (cl-letf (((symbol-function 'niwa-shared-editing--read)
-               (lambda (&rest _) (error "Read"))))
+               (lambda (&rest _) (error "read"))))
       (should (= 2 (niwa-shared-editing-save-version workspace "board")))
       (niwa-artifact-lease-release workspace "board")
       (should-error (niwa-shared-editing-save-version workspace "board")))

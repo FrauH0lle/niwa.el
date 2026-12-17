@@ -121,7 +121,7 @@
     (should-not (string-search "VERDICT:" main))
     (should (string-search "Validate the evidence" main))
     (should (string-match-p "Resource addresses" main))
-    (should (string-match-p "Read`, `Glob`, `Grep" main))
+    (should (string-match-p "read`, `glob`, `grep" main))
     (should (string-match-p "permitted `ApplyPatch`" main))
     (should (string-match-p "not an attachment, skill invocation, or delegation"
                            main))
@@ -130,7 +130,7 @@
     (should (string-match-p "niwa://" main))
     (should (string-search "niwa://docs/memory.md" main))
     (should-not (string-search "- `sessions://current/work/`" main))
-    (should (string-search "Search the skill catalog by purpose with Grep" main))
+    (should (string-search "Search the skill catalog by purpose with grep" main))
     (should-not (string-search "skill://" main))
     (dolist (scheme '("sessions://current/executions/output/" "agent://"
                       "history://" "mcp://"))

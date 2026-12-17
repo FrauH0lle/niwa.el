@@ -38,7 +38,7 @@ Data model
   niwa-memory-proposal.el  bounded consolidation reply and captured-scope validation
   niwa-memory-scope.el     bounded memory/instruction before-state and original target checks
   niwa-memory-reference.el bounded, dated workspace-path reference observations
-  niwa-memory-investigation.el request-local Read/Glob/Grep scope, budgets, and cancellation
+  niwa-memory-investigation.el request-local read/glob/grep scope, budgets, and cancellation
   niwa-memory-review.el    bounded sessionless consolidation request and validated reply
   niwa-memory-cycle.el     target-clock finite shared-note cohort admission and authenticated attempt recovery
   niwa-memory-pass.el      consolidation gates, admission, settlement, and checked auto apply
@@ -213,7 +213,7 @@ Chat / view
   niwa-note-merge.el       separate localized three-way smerge editor with checked explicit confirmation
   niwa-notes-list.el       workspace notes grouped by attention, visit/edit/tag/send/close/restore actions
   niwa-note-mentions.el    explicit note number/tag attachments, current code and UUID lookup
-  niwa-note-resource.el    read-only workspace note documents for Read, Glob and Grep
+  niwa-note-resource.el    read-only workspace note documents for read, glob and grep
   niwa-note-write.el       model note mutations, read-only authority and batched store sync
   niwa-mentions.el         @note, @ref and @file mention expansion
   niwa-persistence.el      workspace note store, export/import, restore and Rewind timing and stored-data pruning
@@ -303,7 +303,7 @@ Turn engines (Claude Code through ACP and MCP)
 Tools (each dispatches through niwa-pipeline)
   niwa-tool-fs.el          filesystem tool registration and shared path/resource primitives
   niwa-tool-fs-read.el     Read text/media decoding and bounded output
-  niwa-tool-fs-search.el   Glob/Grep execution and resource-output privacy
+  niwa-tool-fs-search.el   glob/grep execution and resource-output privacy
   niwa-tool-patch-registration.el ApplyPatch catalog and callback autoloads
   niwa-tool-patch.el       ApplyPatch parsing, matching, proposal baselines and rendering
   niwa-tool-note.el        note-write catalog and handler autoloads
@@ -326,7 +326,7 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-editing.el     artifact-create, artifact-edit, artifact-save-image, artifact:// views
   niwa-tool-skills.el      Skill preparation tool
   niwa-tool-introspect.el  emacs-describe/emacs-find introspection
-  niwa-tool-usage.el       Explicit quota Read: access and parallel retrieval
+  niwa-tool-usage.el       Explicit quota read: access and parallel retrieval
   niwa-buddy.el            edit recording, diff assembly, briefs, review requests
   niwa-buddy-feed.el       /buddy: feed a session's plan, Goal, or exchange to Buddy
   niwa-buddy-note.el       Buddy-authored workspace notes and review-local tools

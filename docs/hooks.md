@@ -132,7 +132,7 @@ JSON shape:
 ## Matching
 
 `matcher` is event-specific.  For tool events it matches the niwa tool
-name (`bash`, `Read`, `ApplyPatch`, `agent-start`, MCP names when wrapped).
+name (`bash`, `read`, `ApplyPatch`, `agent-start`, MCP names when wrapped).
 For agent events it matches agent role.  For compaction it matches
 `manual` or `auto`.
 

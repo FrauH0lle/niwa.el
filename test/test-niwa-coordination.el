@@ -413,7 +413,7 @@
         (with-current-buffer chat
           (let (outcome)
             (niwa-pipeline-run-tool-outcome
-             (niwa-tool-ensure "Read") (lambda (value) (setq outcome value))
+             (niwa-tool-ensure "read") (lambda (value) (setq outcome value))
              (list :file_path (plist-get started :address)))
             (niwa-test--await 5 "Missing private request" outcome)
             (should (eq 'success (plist-get outcome :status)))
@@ -1516,18 +1516,18 @@ Return the segment number it ends in."
           (should (cl-some (lambda (f) (string-match-p "/\\.publications/.*\\.data\\'" f))
                            relative)))
         (dolist (file files)
-          ;; The real Read tool returns the text files and refuses the binary ones.
+          ;; The real read tool returns the text files and refuses the binary ones.
           (let ((outcome (condition-case err
                              (niwa-coordination-test--run-tool
-                              task "Read" (list :file_path file))
+                              task "read" (list :file_path file))
                            (error (format "ERROR %S" err)))))
             (if (string-suffix-p ".data" file)
                 (should (string-match-p "Cannot read binary file" outcome))
               (should (string-match-p marker outcome)))))
-        ;; The real Grep tool lists the text file the marker is in.
+        ;; The real grep tool lists the text file the marker is in.
         (should (string-match-p "input-history\\.eld"
                                 (niwa-coordination-test--run-tool
-                                 task "Grep" (list :pattern marker :path root-dir))))))))
+                                 task "grep" (list :pattern marker :path root-dir))))))))
 
 (niwa-deftest niwa-coordination-register-task/overlapping-origin (:quiet t)
   (niwa-coordination-test--with-workspace

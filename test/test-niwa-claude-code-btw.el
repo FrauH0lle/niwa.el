@@ -274,7 +274,7 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
       (setq-local gptel-model 'opus gptel-reasoning-effort 'high)
       (setq overrides
             (list :meta `((responseText . "Read completed")
-                          (toolBatches . [[((name . "Read") (id . "side-read")
+                          (toolBatches . [[((name . "read") (id . "side-read")
                                            (args . ((file_path . ,file))))]]))))
       (let ((side (buffer-local-value 'niwa--data-buffer view)) owner)
         (with-current-buffer view
@@ -312,7 +312,7 @@ Expose root, buffer, session, parent-file, fork-file, view and launches."
                   (list :text "Frozen selected context"
                         :media (list (list image :mime "image/png"))))
       (let* ((parts (niwa-claude-code-btw--content
-                     (concat "Read @file:" file) gptel-model))
+                     (concat "read @file:" file) gptel-model))
              (text (alist-get 'text (aref parts 0))))
         (should (string-search "Frozen selected context" text))
         (should (string-search "Fresh mention body" text))

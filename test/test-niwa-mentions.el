@@ -208,7 +208,7 @@ Returns (buffer . overlay)."
          (default-directory elsewhere)
          (token "@file:notes.txt#L2")
          (prepared (niwa-mentions-prepare-user-input
-                    (concat "Read " token) session))
+                    (concat "read " token) session))
          (start (string-match (regexp-quote token) prepared))
          (binding (get-text-property
                    start 'niwa-mention-binding prepared)))
@@ -246,7 +246,7 @@ Returns (buffer . overlay)."
          (braced "@file:{notes file.txt}")
          (ranged "@file:notes.txt#L2")
          (prepared (niwa-mentions-prepare-user-input
-                    (format "Read %s. Then %s." braced ranged)
+                    (format "read %s. Then %s." braced ranged)
                     session)))
     (unwind-protect
         (dolist (token (list braced ranged))
@@ -511,7 +511,7 @@ Returns (buffer . overlay)."
                          (plist-get result :placeholder)))
           (should (stringp (plist-get result :reminder)))
           (should (string-match-p "hello world" (plist-get result :reminder)))
-          (should (string-match-p "Do not call Read"
+          (should (string-match-p "Do not call read"
                                   (plist-get result :reminder)))
           (should (equal (cons 'file (cons tmp "")) (plist-get result :key)))
           (should (stringp (plist-get result :hash))))
@@ -722,7 +722,7 @@ Returns (buffer . overlay)."
                            (plist-get result :hash)))))
       (delete-file tmp)))
 
-  :doc "PDF mentions enforce Read's aggregate encoded limit and remove converter output"
+  :doc "PDF mentions enforce read's aggregate encoded limit and remove converter output"
   (let ((tmp (make-temp-file "niwa-file-" nil ".pdf" "%PDF-1.4\n"))
         (png (unibyte-string #x89 ?P ?N ?G ?\r ?\n #x1a ?\n))
         (niwa-tool-fs-read--pdf-pages-max-base64-chars 20)
@@ -842,7 +842,7 @@ Returns (buffer . overlay)."
                                   (plist-get result :reminder))))
       (delete-directory dir t)))
 
-  :doc "records file read on session so Read tool can dedupe"
+  :doc "records file read on session so read tool can dedupe"
   (let* ((tmp (make-temp-file "niwa-file-" nil ".txt" "hello world\n"))
          (ws (niwa-workspace--create :type 'project :id "mention-dedup"
                                         :root temporary-file-directory
@@ -2205,7 +2205,7 @@ injector would once the payload exists."
                          (lambda (_path) 2))
                         ((symbol-function 'niwa-tool-fs-read-pdf-page-images-now)
                          (lambda (_path _count) '("page one" "page two"))))
-                (insert (propertize (format "Read @file:%s" tmp) 'gptel 'prompt))
+                (insert (propertize (format "read @file:%s" tmp) 'gptel 'prompt))
                 (niwa--transform-expand-mentions fsm)
                 (setq staged (mapcar #'cadr (gptel-context--collect-media)))
                 (should

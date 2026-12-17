@@ -1,7 +1,7 @@
 ;;; niwa-tool-usage.el --- Subscription quota reads -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; Explicit quota Read selects one backend or collects plain readings
+;; Explicit quota read selects one backend or collects plain readings
 ;; from all configured Codex OAuth and Claude Code backends in parallel.
 
 ;;; Code:

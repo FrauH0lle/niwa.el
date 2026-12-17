@@ -243,12 +243,12 @@ It shows recognized GitHub repository and GitLab host and project identifiers,
 not settings, credentials or grants. A stopped connector's live capabilities
 are unknown. Read `workspace://inbox/` to find stored receipts, even after a
 connector stops. Follow the connection's `events/` or `threads/` links or
-Grep their summaries. This never acknowledges an event or wakes a session.
-An exact thread Read can also show the [Inbox actions](tools.md#inbox)
+grep their summaries. This never acknowledges an event or wakes a session.
+An exact thread read can also show the [Inbox actions](tools.md#inbox)
 available to this session. These are local routing choices, not reply grants.
 
 Read a stored event or thread to find the running connector's applicable
-view link. Only an explicit Read of that link contacts the provider. Clicking
+view link. Only an explicit read of that link contacts the provider. Clicking
 the link shows guidance, not the body. The bundled connectors offer `body`
 on opening and comment events and `review` on enabled PR or MR threads.
 Each page fetches again: check the returned revisions and any omissions.
@@ -438,7 +438,7 @@ Niwa checks the running package or, when stopped, the locally installed
 package. A missing or invalid package offers no actions. This contract grants
 no authority and adds no wire requests.
 
-An Outbox package names its operations in `outbox_actions`. Read
+An Outbox package names its operations in `outbox_actions`. read
 `workspace://connections/NAME` for the exact names and inputs. For example,
 this connector accepts `operation: "comment"`, not `operation: "reply"`:
 

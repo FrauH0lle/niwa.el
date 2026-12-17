@@ -87,7 +87,7 @@
                 (should (functionp resume))
                 (should (zerop launches))
                 (should (niwa-turn-busy-p buffer))
-                (setq-local gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                (setq-local gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
                 (when (eq abort-p t) (niwa-abort buffer))
                 ;; A formatter can complete in a different buffer, and a
                 ;; duplicate or late callback must not dispatch another turn.
@@ -113,14 +113,14 @@
         (write-region "RESTORE SELECTED EVIDENCE" nil file nil 'silent)
         (setq-local gptel-system-prompt "Restore fixture" gptel-use-context 'user
                     gptel-context (list file)
-                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
                     (lambda (_system mcp _model _effort &optional id hook)
                       (list :meta `((hookCommand . ,hook) (compactBeforeBatch . 0)
                                     (compactAcknowledgement . ,(if receipt t :false))
                                     (responseText . "Completed")
-                                    (toolBatches . [[((name . "Read") (id . "read-selected")
+                                    (toolBatches . [[((name . "read") (id . "read-selected")
                                                       (args . ((file_path . ,file))))]])))))))
           (insert "Use the selected evidence")
           (niwa--send-request "Use the selected evidence")

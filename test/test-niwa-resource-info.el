@@ -52,62 +52,62 @@
                    (ert-fail "Manual content loaded during discovery"))
                  nil))))
     (should (equal (concat "1\t" base)
-                   (string-trim (test-niwa-info--call t "Read" :file_path "info://")))))
+                   (string-trim (test-niwa-info--call t "read" :file_path "info://")))))
   :doc "follow a manual to a reserved node name and compare its actual text"
-  (let* ((listing (test-niwa-info--call t "Read" :file_path base))
+  (let* ((listing (test-niwa-info--call t "read" :file_path base))
          (links (split-string (replace-regexp-in-string "^ *[0-9]+\t" "" listing) "\n" t)))
     (should (equal (list (concat base "/Top") address) links))
     (should (equal text (replace-regexp-in-string
-                         "^ *[0-9]+\t" "" (test-niwa-info--call t "Read" :file_path (cadr links))))))
-  :doc "Grep matches only the selected node and leads back to the exact Read line"
-  (let* ((result (test-niwa-info--call t "Grep" :path address :pattern "needle|Other"
+                         "^ *[0-9]+\t" "" (test-niwa-info--call t "read" :file_path (cadr links))))))
+  :doc "grep matches only the selected node and leads back to the exact read line"
+  (let* ((result (test-niwa-info--call t "grep" :path address :pattern "needle|Other"
                                        :output_mode "content" :offset 1 :head_limit 1))
-         (line (test-niwa-info--call t "Read" :file_path address :offset 4 :limit 1)))
+         (line (test-niwa-info--call t "read" :file_path address :offset 4 :limit 1)))
     (should (string-search (concat address ":4:Second needle") result))
-    (should (equal address (string-trim (test-niwa-info--call t "Grep" :path address
+    (should (equal address (string-trim (test-niwa-info--call t "grep" :path address
                                                               :pattern "Second"))))
     (should-not (string-search "First" result))
     (should (equal "4\tSecond needle\n" line))
-    (should (equal "4\tneedle\n" (test-niwa-info--call t "Read" :file_path address
+    (should (equal "4\tneedle\n" (test-niwa-info--call t "read" :file_path address
                                                       :offset 4 :char_offset 7)))
-    (should (string-search "No matches" (test-niwa-info--call t "Grep" :path address
+    (should (string-search "No matches" (test-niwa-info--call t "grep" :path address
                                                              :pattern "Other")))
     (should (string-search (concat address ":2")
-                           (test-niwa-info--call t "Grep" :path address :pattern "needle"
+                           (test-niwa-info--call t "grep" :path address :pattern "needle"
                                                  :output_mode "count"))))
-  :doc "Glob matches decoded names, not node bodies or paths, and caps results"
+  :doc "glob matches decoded names, not node bodies or paths, and caps results"
   (progn
-    (should (equal base (string-trim (test-niwa-info--call t "Glob" :path "info://"
+    (should (equal base (string-trim (test-niwa-info--call t "glob" :path "info://"
                                                             :pattern "caf*#*"))))
-    (should (equal address (string-trim (test-niwa-info--call t "Glob" :path base
+    (should (equal address (string-trim (test-niwa-info--call t "glob" :path base
                                                                :pattern "a/B*%23*"))))
-    (should (string-search "No files" (test-niwa-info--call t "Glob" :path base
+    (should (string-search "No files" (test-niwa-info--call t "glob" :path base
                                                            :pattern "*needle*")))
     (with-temp-file "many.info"
       (insert "Fixture\n")
       (dotimes (n 101) (insert (format "\x1f\nFile: many,  Node: N%03d\n\n" n))))
-    (let ((matches (test-niwa-info--call t "Glob" :path "info://many" :pattern "**/*")))
+    (let ((matches (test-niwa-info--call t "glob" :path "info://many" :pattern "**/*")))
       (should (string-search "info://many/N099" matches))
       (should (string-search "truncated" matches))
       (should-not (string-search "info://many/N100" matches))))
-  :doc "Plan permits inspection but not arbitrary files, wildcard reads, broad Grep or edits"
+  :doc "Plan permits inspection but not arbitrary files, wildcard reads, broad grep or edits"
   (with-temp-buffer
     (setq-local niwa--session (niwa-session--create :name "info" :plan-mode t))
-    (should (string-search "First needle" (test-niwa-info--call t "Read" :file_path address)))
+    (should (string-search "First needle" (test-niwa-info--call t "read" :file_path address)))
     (dolist (bad '("info:///etc/passwd" "info://missing/Top" "info://%2e%2e/Top"
                    "info://%2Fetc%2Fpasswd/Top" "info://x/*" "info://x/%2A"
                    "info://x//y" "info://x/%ff" "info://x/To?" "info://x/Top#q"))
-      (test-niwa-info--call nil "Read" :file_path bad))
+      (test-niwa-info--call nil "read" :file_path bad))
     (dolist (suffix '("/top" "/Top.extra" "/Missing"))
-      (let ((message (test-niwa-info--call nil "Read" :file_path (concat base suffix))))
-        (should (string-search (concat "Read " base) message))
+      (let ((message (test-niwa-info--call nil "read" :file_path (concat base suffix))))
+        (should (string-search (concat "read " base) message))
         (should-not (string-search default-directory message))))
     (dolist (path (list "info://" base))
-      (test-niwa-info--call nil "Grep" :path path :pattern "Other"))
-    (test-niwa-info--call nil "Grep" :path address :pattern "needle" :glob "*.md")
-    (test-niwa-info--call nil "Grep" :path address :pattern "needle" :type "md")
-    (test-niwa-info--call nil "Glob" :path address :pattern "*")
-    (test-niwa-info--call nil "Glob" :path base :pattern "../*")
+      (test-niwa-info--call nil "grep" :path path :pattern "Other"))
+    (test-niwa-info--call nil "grep" :path address :pattern "needle" :glob "*.md")
+    (test-niwa-info--call nil "grep" :path address :pattern "needle" :type "md")
+    (test-niwa-info--call nil "glob" :path address :pattern "*")
+    (test-niwa-info--call nil "glob" :path base :pattern "../*")
     (test-niwa-info--call nil "ApplyPatch" :patch
                           (concat "*** Begin Patch\n*** Delete File: " address "\n*** End Patch"))
     (should (file-exists-p (concat manual ".info"))))
@@ -117,11 +117,11 @@
     (make-symbolic-link (expand-file-name (concat manual ".info")) "installed/link.info")
     (copy-file (concat manual ".info") "installed/copy.info")
     (with-temp-file "installed/figure.png.gz" (insert "not a manual"))
-    (should (equal "info://copy" (string-trim (test-niwa-info--call t "Glob" :pattern "*"
+    (should (equal "info://copy" (string-trim (test-niwa-info--call t "glob" :pattern "*"
                                                                    :path "info://"))))
-    (should (string-search "Other evidence" (test-niwa-info--call t "Read" :file_path "info://copy/Top")))
+    (should (string-search "Other evidence" (test-niwa-info--call t "read" :file_path "info://copy/Top")))
     (dolist (bad '("info://link/Top" "info://copy/Top/"))
-      (test-niwa-info--call nil "Read" :file_path bad)))
+      (test-niwa-info--call nil "read" :file_path bad)))
   :doc "split manuals list node tags without opening linked bodies or accepting redirected parts"
   (let ((Info-directory-list (list (expand-file-name "installed")))
         (before (buffer-list)))
@@ -129,17 +129,17 @@
     (with-temp-file "installed/split.info"
       (insert "Fixture\n\x1f\nIndirect:\nsplit.info-1: 8\n\x1f\nTag Table:\n"
               "(Indirect)\nNode: Top\1778\nRef: Aside\17740\n\x1f\nEnd Tag Table\n"))
-    (let ((listing (test-niwa-info--call t "Read" :file_path "info://split")))
+    (let ((listing (test-niwa-info--call t "read" :file_path "info://split")))
       (should (string-search "info://split/Top" listing))
       (should-not (string-search "Aside" listing)))
     (copy-file (concat manual ".info") "installed/split.info-1")
-    (should (string-search "Other evidence" (test-niwa-info--call t "Read" :file_path "info://split/Top")))
+    (should (string-search "Other evidence" (test-niwa-info--call t "read" :file_path "info://split/Top")))
     (delete-file "installed/split.info-1")
     (make-symbolic-link (expand-file-name (concat manual ".info")) "installed/split.info-1")
-    (test-niwa-info--call nil "Read" :file_path "info://split/Top")
+    (test-niwa-info--call nil "read" :file_path "info://split/Top")
     (dolist (buffer (seq-difference (buffer-list) before))
       (should-not (string-prefix-p " *info tag table*" (buffer-name buffer)))))
-  :doc "cancelling selected-node Grep settles once and removes the private snapshot"
+  :doc "cancelling selected-node grep settles once and removes the private snapshot"
   (let ((temporary-file-directory default-directory) outcomes)
     (with-temp-buffer
       (setq-local niwa--session (niwa-session--create :name "info"))
@@ -147,7 +147,7 @@
       (unwind-protect
           (progn
             (niwa-pipeline-run-tool-outcome
-             (niwa-tool-ensure "Grep") (lambda (value) (push value outcomes))
+             (niwa-tool-ensure "grep") (lambda (value) (push value outcomes))
              (list :path address :pattern "needle" :output_mode "content"))
             (should-not outcomes)
             (should (directory-files temporary-file-directory nil "^niwa-resource-search-"))
@@ -179,23 +179,23 @@
               (history Info-history-list))
           (with-current-buffer data-buf
             (should (string-search "info://elisp/Lists"
-                                   (test-niwa-info--call t "Glob" :pattern "Lists" :path "info://elisp")))
+                                   (test-niwa-info--call t "glob" :pattern "Lists" :path "info://elisp")))
             (should (equal expected (replace-regexp-in-string
                                      "^ *[0-9]+\t" ""
-                                     (test-niwa-info--call t "Read" :file_path "info://elisp/Lists"))))
-            (test-niwa-info--call nil "Read" :file_path "info://elisp/Lists.missing"))
+                                     (test-niwa-info--call t "read" :file_path "info://elisp/Lists"))))
+            (test-niwa-info--call nil "read" :file_path "info://elisp/Lists.missing"))
           (should (eq history Info-history-list))
           (should (compare-window-configurations before (current-window-configuration)))
           (should (= position (point)))
           (should (= start (window-start)))
           (should (equal draft (niwa-view-composer-draft-text)))
           (should (= 3 (niwa-view-test--composer-point-offset)))))))
-  :doc "Eval only follows an exact node guess with Read in the caller's tool roster"
+  :doc "Eval only follows an exact node guess with read in the caller's tool roster"
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "info" default-directory)
-    (let ((expression (format "(niwa-call-tool \"Read\" :file_path %S :limit 1)" address)))
-      (setf (niwa-session-tool-catalog niwa--session) '((("niwa" "Read") . "Read")))
+    (let ((expression (format "(niwa-call-tool \"read\" :file_path %S :limit 1)" address)))
+      (setf (niwa-session-tool-catalog niwa--session) '((("niwa" "read") . "read")))
       (should (string-search name (test-niwa-info--call t "eval" :expression expression)))
-      (setf (niwa-session-tool-catalog niwa--session) '((("niwa" "Glob") . "Glob")))
+      (setf (niwa-session-tool-catalog niwa--session) '((("niwa" "glob") . "glob")))
       (let ((failure (test-niwa-info--call nil "eval" :expression expression)))
         (should (string-search "not available" failure))
         (should-not (string-search name failure)))))
@@ -213,11 +213,11 @@
       (let ((links (nth 2 (niwa-resource-capf))))
         (should (member address links))
         (should-not (member (concat base "/%2A") links)))))
-  :doc "a rendered Grep citation opens the selected line, not a file or web URL"
+  :doc "a rendered grep citation opens the selected line, not a file or web URL"
   (save-window-excursion
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
-      (insert (test-niwa-info--call t "Grep" :path address :pattern "Second"
+      (insert (test-niwa-info--call t "grep" :path address :pattern "Second"
                                     :output_mode "content"))
       (niwa-view--decorate-markdown-in-range (point-min) (point-max))
       (goto-char (point-min))

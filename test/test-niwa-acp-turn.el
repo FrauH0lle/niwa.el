@@ -52,7 +52,7 @@
                  :args (list niwa-test--acp-peer) :cwd root
                  :mcp mcp :tool-id-field :fixtureToolId))
          (vector `((type . "text") (text . ,(concat "read:" path))))
-         (list (niwa-tool-ensure "Read"))
+         (list (niwa-tool-ensure "read"))
          (lambda (id) (setq retained-id id)))
         (niwa-test--await 5 "External turn did not settle" (not (niwa-turn-busy-p buffer))))
       (should (equal "fixture-session" retained-id))
@@ -291,7 +291,7 @@
                                                     (cachedReadTokens . 1000)
                                                     (cachedWriteTokens . 17))))))))
        (vector `((type . "text") (text . ,(concat "read:" path))))
-       (list (niwa-tool-ensure "Read")))
+       (list (niwa-tool-ensure "read")))
       (niwa-test--await 5 "Paused Goal did not settle" (not (niwa-turn-busy-p buffer)))
       (should (= 1 calls))
       (should (string-search "goal-paused" (buffer-string)))
@@ -336,7 +336,7 @@
 
 (defmacro niwa-acp-turn-test--with-receipt-race (acknowledgement &rest body)
   "Run BODY in a waiting Claude turn whose prompt ACKNOWLEDGEMENT is scripted.
-BODY delivers the receipt and a Read call through `connection', `content' and
+BODY delivers the receipt and a read call through `connection', `content' and
 `dispatch'; the call must then succeed without failing the turn."
   (declare (indent 1) (debug t))
   `(niwa-engine-test--with-claude-session
@@ -346,7 +346,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
            dispatch content connection tool-result)
        (write-region "evidence" nil file nil 'silent)
        (setq-local gptel-system-prompt "Order fixture"
-                   gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                   gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
        (advice-add 'niwa-mcp-start :around
                    (lambda (orig tools d &rest rest) (setq dispatch d) (apply orig tools d rest))
                    '((name . niwa-acp-turn-test--capture)))
@@ -394,7 +394,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
                                                  (message . ((role . "user")
                                                              (content . ,content)))))))))
                        "\n"))
-      (funcall dispatch "Read" (list :file_path file)
+      (funcall dispatch "read" (list :file_path file)
                (list :claudecode/toolUseId "order-1")
                (lambda (result) (setq tool-result result)))))
 
@@ -407,7 +407,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
       (while (and (not (file-exists-p receipt-written)) (< (float-time) deadline))
         (thread-yield)))
     (should (file-exists-p receipt-written))
-    (funcall dispatch "Read" (list :file_path file)
+    (funcall dispatch "read" (list :file_path file)
              (list :claudecode/toolUseId "order-1")
              (lambda (result) (setq tool-result result))))
 
@@ -422,12 +422,12 @@ BODY delivers the receipt and a Read call through `connection', `content' and
                :cwd root :mcp mcp :tool-id-field :claudecode/toolUseId
                :announces-tool-calls t
                :meta `((lateAnnouncement . t)
-                       (toolBatches . [[((name . "Read") (args . ((file_path . ,path)))
+                       (toolBatches . [[((name . "read") (args . ((file_path . ,path)))
                                          (id . "first"))]]))))
-       [((type . "text") (text . "Read once"))] (list (niwa-tool-ensure "Read")))
+       [((type . "text") (text . "Read once"))] (list (niwa-tool-ensure "read")))
       (niwa-test--await 5 "Turn did not settle" (not (niwa-turn-busy-p buffer)))
       (let ((text (string-search "Text streamed before first." (buffer-string)))
-            (row (string-search "#+begin_tool (Read" (buffer-string))))
+            (row (string-search "#+begin_tool (read" (buffer-string))))
         (should text)
         (should row)
         (should (< text row))))))
@@ -437,14 +437,14 @@ BODY delivers the receipt and a Read call through `connection', `content' and
   (niwa-engine-test--with-session
     (let* ((path (file-name-concat root "source.txt"))
            (start (symbol-function 'niwa-mcp-start))
-           (read (niwa-tool-ensure "Read"))
+           (read (niwa-tool-ensure "read"))
            (registered (gptel-tool-description (niwa-tool-gptel-tool read)))
            schemas dispatch result)
       (write-region "evidence" nil path nil 'silent)
       (with-current-buffer buffer
         (setq-local gptel-tools
                     (plist-get (niwa-tool-resolve-gptel
-                                '((:tool "Read" :description "Short read.")))
+                                '((:tool "read" :description "Short read.")))
                                :active)))
       (cl-letf (((symbol-function 'niwa-mcp-start)
                  (lambda (tools callback &rest rest)
@@ -461,11 +461,11 @@ BODY delivers the receipt and a Read call through `connection', `content' and
       (niwa-test--await 5 "Turn did not start"
         (string-search "waiting" (buffer-string)))
       (let ((schema (aref (funcall schemas) 0)))
-        (should (equal "Read" (plist-get schema :name)))
+        (should (equal "read" (plist-get schema :name)))
         (should (equal "Short read." (plist-get schema :description))))
       ;; The registered tool keeps its description and still runs the call.
       (should (equal registered (gptel-tool-description (niwa-tool-gptel-tool read))))
-      (funcall dispatch "Read" (list :file_path path) '(:fixtureToolId "read-1")
+      (funcall dispatch "read" (list :file_path path) '(:fixtureToolId "read-1")
                (lambda (value) (setq result value)))
       (niwa-test--await 5 "Read was not answered" result)
       (should (eq :json-false (plist-get result :isError)))
@@ -495,10 +495,10 @@ BODY delivers the receipt and a Read call through `connection', `content' and
                    :args (list niwa-test--acp-peer) :cwd root :mcp mcp
                    :tool-id-field :fixtureToolId :announces-tool-calls t))
            [((type . "text") (text . "wait"))]
-           (list (niwa-tool-ensure "Read"))))
+           (list (niwa-tool-ensure "read"))))
         (niwa-test--await 5 "Turn did not start"
           (string-search "waiting" (buffer-string)))
-        (let ((cancel (funcall dispatch "Read" (list :file_path path)
+        (let ((cancel (funcall dispatch "read" (list :file_path path)
                                '(:fixtureToolId "unannounced")
                                (lambda (value) (setq result value)))))
           (should (= 0 calls))
@@ -535,12 +535,12 @@ BODY delivers the receipt and a Read call through `connection', `content' and
                  :args (list niwa-test--acp-peer) :cwd root :mcp mcp
                  :tool-id-field :fixtureToolId :announces-tool-calls t))
          [((type . "text") (text . "wait"))]
-         (list (niwa-tool-ensure "Read"))))
+         (list (niwa-tool-ensure "read"))))
       (niwa-test--await 5 "Turn did not start"
         (string-search "waiting" (buffer-string)))
       (dolist (meta '((:fixtureToolId "silent") (:fixtureToolId "progress" :progressToken 7)))
         (let (result)
-          (funcall dispatch "Read" (list :file_path path) meta
+          (funcall dispatch "read" (list :file_path path) meta
                    (lambda (value) (setq result value)))
           (niwa-test--await 5 "Call did not finish" result)
           (push (plist-get (niwa-engine-info request) :niwa-mcp-idle-bounded) seen)))
@@ -566,9 +566,9 @@ BODY delivers the receipt and a Read call through `connection', `content' and
        (lambda (mcp _hook)
          (list :command (executable-find "python3") :args (list niwa-test--acp-peer)
                :cwd root :mcp mcp :tool-id-field :claudecode/toolUseId
-               :meta `((toolBatches . [[((name . "Read") (args . ((file_path . ,path))) (id . "first"))
-                                       ((name . "Read") (args . ((file_path . ,path))) (id . "second"))]]))))
-       [((type . "text") (text . "Read twice"))] (list (niwa-tool-ensure "Read")))
+               :meta `((toolBatches . [[((name . "read") (args . ((file_path . ,path))) (id . "first"))
+                                       ((name . "read") (args . ((file_path . ,path))) (id . "second"))]]))))
+       [((type . "text") (text . "Read twice"))] (list (niwa-tool-ensure "read")))
       (with-timeout (5 (ert-fail "Hook stop did not settle"))
         (while (niwa-turn-busy-p buffer) (accept-process-output nil .01)))
       (should (= 1 calls))
@@ -579,7 +579,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
   (dolist (decision '((:result "redacted") (:block "withheld")))
     (niwa-engine-test--with-session
       (let* ((path (file-name-concat root "source.txt"))
-             (tool (copy-niwa-tool (niwa-tool-ensure "Read")))
+             (tool (copy-niwa-tool (niwa-tool-ensure "read")))
              observed
              (gptel-post-tool-call-functions
               (list (lambda (_) decision)
@@ -633,7 +633,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
            (list :command (executable-find "python3") :args (list niwa-test--acp-peer)
                  :cwd root :mcp mcp :tool-id-field :fixtureToolId))
          [((type . "text") (text . "read:/missing-original-file"))]
-         (list (niwa-tool-ensure "Read")))
+         (list (niwa-tool-ensure "read")))
         (with-timeout (5 (ert-fail "Pre-hook did not settle"))
           (while (niwa-turn-busy-p buffer) (accept-process-output nil .01)))
         (should (string-search (if synthetic "synthetic evidence" "replacement evidence") (buffer-string)))
@@ -641,7 +641,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
 
   :doc "an asynchronous result publication error closes the turn instead of stranding MCP"
   (niwa-engine-test--with-session
-    (let* ((tool (copy-niwa-tool (niwa-tool-ensure "Read")))
+    (let* ((tool (copy-niwa-tool (niwa-tool-ensure "read")))
            (path (file-name-concat root "source.txt"))
            complete)
       (write-region "evidence" nil path nil 'silent)
@@ -665,7 +665,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
   :doc "hook denials stay denied and unsupported controls fail before effects"
   (dolist (decision '((:block "denied") (:confirm t) (:confirm nil) (:name "Other")))
     (niwa-engine-test--with-session
-      (let* ((tool (copy-niwa-tool (niwa-tool-ensure "Read")))
+      (let* ((tool (copy-niwa-tool (niwa-tool-ensure "read")))
              (calls 0)
              (gptel-pre-tool-call-functions
               (list (lambda (_) decision) (lambda (_) '(:block nil)))))
@@ -781,7 +781,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
 
     :doc "an asynchronous result lost with its bridge stays local and the agent settles the turn"
     (niwa-engine-test--with-session
-      (let ((tool (copy-niwa-tool (niwa-tool-ensure "Read")))
+      (let ((tool (copy-niwa-tool (niwa-tool-ensure "read")))
             (niwa-telemetry-enabled t)
             (barrier (file-name-concat root "reply"))
             (path (file-name-concat root "source.txt")))
@@ -803,7 +803,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
                  :cwd root :mcp mcp :tool-id-field :claudecode/toolUseId
                  :meta `((dropBridge . t) (replyBarrier . ,barrier)
                          (responseText . "AGENT-OUTCOME-2291")
-                         (toolBatches . [[((name . "Read") (id . "lost-1")
+                         (toolBatches . [[((name . "read") (id . "lost-1")
                                            (args . ((file_path . ,path))))]]))))
          [((type . "text") (text . "batch"))] (list tool))
         (niwa-test--await 10 "Lost reply turn did not settle"
@@ -854,9 +854,9 @@ BODY delivers the receipt and a Read call through `connection', `content' and
                             '(:continue t))
                  :meta `((hookCommand . ,hook) (replyBarrier . ,barrier)
                          (responseText . "CHILD-OUTCOME-6620")
-                         (toolBatches . [[((name . "Read") (id . "child-read")
+                         (toolBatches . [[((name . "read") (id . "child-read")
                                            (args . ((file_path . ,path))))]]))))
-         [((type . "text") (text . "batch"))] (list (niwa-tool-ensure "Read"))
+         [((type . "text") (text . "batch"))] (list (niwa-tool-ensure "read"))
          nil nil
          (lambda (status)
            (setq terminal-status status)
@@ -884,7 +884,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
         (write-region "Evidence" nil file nil 'silent)
         (write-region "PATH-GUIDANCE-4319" nil (file-name-concat directory "AGENTS.md") nil 'silent)
         (setq-local gptel-system-prompt "Lost hook fixture"
-                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
         (advice-add 'niwa-claude-code-context-prepare :around hold)
         (unwind-protect
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
@@ -893,9 +893,9 @@ BODY delivers the receipt and a Read call through `connection', `content' and
                           (list :observe #'niwa-claude-code-context-observe
                                 :meta `((hookCommand . ,hook) (replyBarrier . ,barrier)
                                         (responseText . "Done")
-                                        (toolBatches . [[((name . "Read") (id . "first-read")
+                                        (toolBatches . [[((name . "read") (id . "first-read")
                                                           (args . ((file_path . ,file))))]
-                                                        [((name . "Read") (id . "second-read")
+                                                        [((name . "read") (id . "second-read")
                                                           (args . ((file_path . ,file))))]])))))))
               (insert "Read with applicable instructions")
               (niwa--send-request "Read with applicable instructions")
@@ -1015,7 +1015,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
                  :args (list niwa-test--acp-peer) :cwd root
                  :mcp mcp :tool-id-field :fixtureToolId))
          (vector `((type . "text") (text . ,(concat "read:" path))))
-         (list (niwa-tool-ensure "Read")))
+         (list (niwa-tool-ensure "read")))
         (advice-add 'niwa-provider-stall-message :before
                     (lambda (&rest _) (push t stalls)) '((name . stall-probe)))
         (unwind-protect
@@ -1049,7 +1049,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
                        :args (list niwa-test--acp-peer) :cwd root
                        :mcp mcp :tool-id-field :fixtureToolId))
                (vector `((type . "text") (text . ,(concat "read-stall:" path))))
-               (list (niwa-tool-ensure "Read")))
+               (list (niwa-tool-ensure "read")))
               (niwa-test--await 8 "Stalled tool turn did not settle"
                 (not (niwa-turn-busy-p buffer))))
           (advice-remove 'niwa-acp--send 'prompt-probe)))

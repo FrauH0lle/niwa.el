@@ -55,7 +55,7 @@
           (let ((source (file-name-concat root "SKILL.md")))
             (with-temp-file source (insert "Skill body"))
             (should (string-search
-                     "use Glob or Grep"
+                     "use glob or grep"
                      (niwa-resource--unavailable-reason
                       (list :scheme 'skill :source-file source
                             :physical-path root :unavailable-p t))))))
@@ -203,7 +203,7 @@
                       default-directory (file-name-as-directory root))
           (let (result)
             (niwa-pipeline--step-handler
-             (list :tool (niwa-tool--create :name "Read" :handler #'niwa-tool-fs-read :async-p t)
+             (list :tool (niwa-tool--create :name "read" :handler #'niwa-tool-fs-read :async-p t)
                    :args '(:file_path "sessions://here/agents/root/missing")
                    :resource-attempts
                    (list (cons "sessions://here/agents/root/missing"
@@ -244,7 +244,7 @@
                         result)
                    (niwa-pipeline--step-handler
                     (list :tool (niwa-tool--create
-                                 :name "Read" :handler #'niwa-tool-fs-read :async-p t)
+                                 :name "read" :handler #'niwa-tool-fs-read :async-p t)
                           :args args :resource-attempts (list (cons address attempt)))
                     (lambda (context) (setq result context))
                     (lambda (&rest failure) (ert-fail failure)))
@@ -263,16 +263,16 @@
                      (text (plist-get failure :result)))
                 (should (eq 'error (plist-get failure :handler-status)))
                 (should (equal text
-                               (format (concat "Error: Read offset 999 starts after the last line of %s. "
+                               (format (concat "Error: read offset 999 starts after the last line of %s. "
                                                "Available lines in this read: 1–%d. "
-                                               "Read the last page with Read(file_path=%S, offset=%d, limit=2).")
+                                               "Read the last page with read(file_path=%S, offset=%d, limit=2).")
                                        address last address start)))
                 (should-not (string-search root text))
                 (should-not (string-search "Resource unavailable:" text))
                 (should-not (string-search "Error: Error:" text))
                 ;; Parse and execute the authored call, not a reconstructed path.
                 (should (string-match
-                         "Read(file_path=\\(\".*\"\\), offset=\\([0-9]+\\), limit=\\([0-9]+\\))" text))
+                         "read(file_path=\\(\".*\"\\), offset=\\([0-9]+\\), limit=\\([0-9]+\\))" text))
                 (let* ((retry (list :file_path (car (read-from-string (match-string 1 text)))
                                     :offset (string-to-number (match-string 2 text))
                                     :limit (string-to-number (match-string 3 text))))

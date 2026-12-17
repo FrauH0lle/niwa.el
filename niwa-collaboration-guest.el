@@ -1350,7 +1350,7 @@ with literal text, mutually exclusive with `:invoke'."
           (when (buffer-live-p view-buffer)
             ;; Attachments ride the same pipeline as clipboard images
             ;; pasted in Emacs: saved under the session media directory,
-            ;; then mentioned and read-granted by the queue seam.  Read
+            ;; then mentioned and read-granted by the queue seam.  read
             ;; decides text or media from the extension, so nothing here
             ;; has to.
             ;; Both are durable, and the queue seam still refuses a prompt

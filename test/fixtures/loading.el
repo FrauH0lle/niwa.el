@@ -399,7 +399,7 @@ temporary one."
              (niwa-install)
              ;; Persisted references recover the catalog before implementations.
              (niwa-tool-clear-registry)
-             (dolist (name '("bash" "eval" "Read" "Glob" "ApplyPatch" "web-fetch"
+             (dolist (name '("bash" "eval" "read" "glob" "ApplyPatch" "web-fetch"
                              "emacs-describe" "emacs-find" "imenu" "tree-sitter"
                              "xref-definitions" "xref-references"))
                (should (niwa-tool-ensure name)))
@@ -419,7 +419,7 @@ temporary one."
              (let ((file (file-name-concat root "sample.txt")))
                (write-region "cold read evidence\n" nil file nil 'silent)
                (let (result)
-                 (funcall (niwa-tool-handler (niwa-tool-ensure "Read"))
+                 (funcall (niwa-tool-handler (niwa-tool-ensure "read"))
                           (lambda (value) (setq result value)) (list :file_path file))
                  (should (string-match-p "cold read evidence" (plist-get result :result)))))
              (let ((tool (niwa-tool-ensure "ApplyPatch")))
@@ -431,8 +431,8 @@ temporary one."
                                        '(:url "https://example.com/path"))))))
             ('renderers
              (niwa-install)
-             (dolist (row '(("Read" (:file_path "sample.txt") nil)
-                            ("Glob" (:pattern "*.el") nil)
+             (dolist (row '(("read" (:file_path "sample.txt") nil)
+                            ("glob" (:pattern "*.el") nil)
                             ("bash" (:command "printf hello") nil)
                             ("ApplyPatch" nil (:kind patch :files nil))
                             ("web-fetch" (:url "https://example.com") nil)))

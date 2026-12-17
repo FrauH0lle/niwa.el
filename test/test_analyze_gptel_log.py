@@ -76,7 +76,7 @@ class LogAnalyzerTests(unittest.TestCase):
     def test_streamed_response_content_tools_and_errors_keep_log_order(self):
         text = entry("request body", {"input": [{"role": "user", "content": "Inspect"}]})
         for event in (
-            {"type": "response.output_item.done", "item": {"type": "function_call", "name": "Read", "arguments": "{\"file_path\":\"a.el\"}"}},
+            {"type": "response.output_item.done", "item": {"type": "function_call", "name": "read", "arguments": "{\"file_path\":\"a.el\"}"}},
             {"type": "response.output_item.done", "item": {"type": "message", "content": [{"text": "Found it"}]}},
             {"type": "response.completed", "response": {}},
             {"type": "response.failed", "response": {"error": {"code": "unavailable", "message": "Try later"}}},
@@ -85,7 +85,7 @@ class LogAnalyzerTests(unittest.TestCase):
         text += entry("request body", {"input": []})
         events = self.analyze(text, "--json")
         self.assertEqual(["request", "stream_finish", "error", "request"], [event["type"] for event in events])
-        self.assertEqual(["Read a.el"], events[1]["tool_calls"])
+        self.assertEqual(["read a.el"], events[1]["tool_calls"])
         self.assertEqual("Found it", events[1]["content_preview"])
         self.assertEqual("unavailable", events[2]["error_code"])
         self.assertGreater(events[2]["line"], events[1]["line"])

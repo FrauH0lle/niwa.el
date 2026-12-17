@@ -28,7 +28,7 @@
   (let (outcome)
     (with-current-buffer data
       (niwa-pipeline-run-tool-outcome
-       (niwa-tool-ensure "Read") (lambda (value) (setq outcome value))
+       (niwa-tool-ensure "read") (lambda (value) (setq outcome value))
        (list :file_path address)))
     (with-timeout (10 (ert-fail "Read did not settle"))
       (while (not outcome) (accept-process-output nil 0.01)))

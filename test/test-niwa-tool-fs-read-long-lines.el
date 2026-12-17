@@ -31,7 +31,7 @@
 (defun test-niwa-read-long-lines--retry (text)
   "Extract the exact character continuation arguments from TEXT, or nil."
   (when (string-match
-         "Read(file_path=\\(\".*\"\\), offset=\\([0-9]+\\), limit=1, char_offset=\\([0-9]+\\)) to continue this line"
+         "read(file_path=\\(\".*\"\\), offset=\\([0-9]+\\), limit=1, char_offset=\\([0-9]+\\)) to continue this line"
          text)
     (list :file_path (car (read-from-string (match-string 1 text)))
           :offset (string-to-number (match-string 2 text))
@@ -72,7 +72,7 @@
           (should (= 7849 (length line)))
           (dolist (address (list file "sessions://s/executions/output/executions/escaped%20log.log" "sessions://s/history/root"))
             (let* ((grep (test-niwa-read-long-lines--call
-                          "Grep" (list :path address :pattern "DECISIVE"
+                          "grep" (list :path address :pattern "DECISIVE"
                                        :output_mode "content")))
                    ;; History adds a role heading. Discover the line from the
                    ;; same projection the caller searches, not raw Org offsets.
@@ -84,7 +84,7 @@
               (while args
                 (cl-incf pages)
                 (should (<= pages 4))
-                (let* ((result (test-niwa-read-long-lines--call "Read" args))
+                (let* ((result (test-niwa-read-long-lines--call "read" args))
                        (retry (test-niwa-read-long-lines--retry result)))
                   (should-not (string-prefix-p "Error:" result))
                   (should (<= (length result) niwa-tool-fs-read--max-output-chars))
@@ -92,7 +92,7 @@
                     (should-not (string-search base result)))
                   (should (string-match "\\`[ ]*[0-9]+\t" result))
                   (let* ((start (match-end 0))
-                         (end (if retry (string-search " [... Read(" result start)
+                         (end (if retry (string-search " [... read(" result start)
                                 (or (string-search "\n" result start) (length result)))))
                     (setq reconstructed (concat reconstructed (substring result start end))))
                   (when retry
@@ -120,7 +120,7 @@
           (with-temp-file file (insert (make-string 2000 ?a) "tail\nnext\n"))
           (cl-labels ((read-page (&rest options)
                        (test-niwa-read-long-lines--call
-                        "Read" (append (list :file_path file :offset 1) options))))
+                        "read" (append (list :file_path file :offset 1) options))))
             (should (string-search "char_offset=2000" (read-page :limit 1)))
             (should (string-prefix-p "1\ttail\n" (read-page :char_offset 2000)))
             (should (string-search "unchanged" (read-page :char_offset 2000)))
@@ -150,15 +150,15 @@
             (with-temp-file image (insert "not decoded"))
             (should (string-search "only supported for text"
                                    (test-niwa-read-long-lines--call
-                                    "Read" (list :file_path image :char_offset 1))))
+                                    "read" (list :file_path image :char_offset 1))))
             (should (string-search "NOT READY"
                                    (test-niwa-read-long-lines--call
-                                    "Read" '(:file_path "sessions://here/agents/root/busy"
+                                    "read" '(:file_path "sessions://here/agents/root/busy"
                                              :char_offset 2000 :limit 1))))
             (with-temp-file file
               (dotimes (_ 100) (insert (make-string 3000 ?x) "\n")))
             (let ((page (test-niwa-read-long-lines--call
-                         "Read" (list :file_path file :limit 100))))
+                         "read" (list :file_path file :limit 100))))
               (should (string-search "Read output truncated" page))
               ;; Existing aggregate cap excludes the final continuation hint.
               (should (< (length page) (+ niwa-tool-fs-read--max-output-chars 1000))))))
@@ -192,7 +192,7 @@
                          (retry (test-niwa-read-long-lines--retry page)))
                     (should (equal file (plist-get retry :file_path)))))
                 (let* ((page (test-niwa-read-long-lines--call
-                              "Read" (list :file_path file :offset 1 :limit 1)))
+                              "read" (list :file_path file :offset 1 :limit 1)))
                        (retry (test-niwa-read-long-lines--retry page)))
                   (should-not (string-prefix-p "Error:" page))
                   (should retry)
@@ -200,7 +200,7 @@
                   (should-not (string-search "/niwamock:" page))
                   (should (string-prefix-p
                            "1\ttail\n"
-                           (test-niwa-read-long-lines--call "Read" retry))))))))
+                           (test-niwa-read-long-lines--call "read" retry))))))))
       (delete-directory base t))))
 
 (provide 'test-niwa-tool-fs-read-long-lines)

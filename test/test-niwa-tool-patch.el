@@ -146,7 +146,7 @@
       (should (string-match-p "operation 3.*hunk 1.*patch line 9" text))
       (should (string-match-p "removal line.*prefix of file line 2" text))
       (should (string-match-p "whole lines" text))
-      (should (string-match-p "Read.*update.txt.*offset.*2" text)))
+      (should (string-match-p "read.*update.txt.*offset.*2" text)))
     (should-not (file-exists-p added-path))
     (should (equal "delete me\n" (niwa-test--read-file delete-path)))
     (should (equal original (niwa-test--read-file update-path))))
@@ -202,7 +202,7 @@
     (should (string-match-p
              (format "patch line %d.*does not match" (or (nth 2 case) 3))
              (plist-get result :result)))
-    (should-not (string-match-p "file line\\|Read(" (plist-get result :result)))
+    (should-not (string-match-p "file line\\|read(" (plist-get result :result)))
     (should (equal (car case) (niwa-test--read-file update-path))))
 
   :doc "Escaped excerpts stay bounded even when an unmatched line is very long"
@@ -301,7 +301,7 @@
     (let ((text (plist-get result :result)))
       (should (string-match-p "operation 1.*hunk 1.*patch line 3" text))
       (should (string-match-p "prefix of file line 1" text))
-      (should (string-match-p "Read(file_path=\"sessions://current/work/notes/new.txt\"" text))
+      (should (string-match-p "read(file_path=\"sessions://current/work/notes/new.txt\"" text))
       (should-not (string-match-p (regexp-quote root) text))
       (should-not (string-match-p (regexp-quote (niwa-session-save-path session)) text)))))
 

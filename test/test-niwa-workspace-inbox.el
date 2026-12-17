@@ -606,7 +606,7 @@ ACP preparation never dequeues, so confirm its hook receipt as the SDK would."
                    (with-current-buffer (niwa-session-root-buffer target)
                      (let (outcome)
                        (niwa-pipeline-run-tool-outcome
-                        (niwa-tool-ensure "Read") (lambda (value) (setq outcome value))
+                        (niwa-tool-ensure "read") (lambda (value) (setq outcome value))
                         (list :file_path (format "workspace://inbox/%s/events/a" connection)))
                        (niwa-test--await 5 "Missing corrected receipt" outcome)
                        (should (eq 'success (plist-get outcome :status)))

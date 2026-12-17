@@ -1030,7 +1030,7 @@ function testCompactionRendering() {
   assert.equal(findByClass(closed, 'compaction-body'), null);
 
   const ledger = new Element('div');
-  const tool = id => renderer.renderRecord({id, kind: 'tool', name: 'Read',
+  const tool = id => renderer.renderRecord({id, kind: 'tool', name: 'read',
     activity: {...record.activity, id}});
   ledger.append(tool('t1'), turn, tool('t2'));
   renderer.groupActivity(ledger);
@@ -1069,7 +1069,7 @@ function testThinkingRendering() {
     assert.match(textOf(fold), /Updated reasoning\./);
   }
   const ledger = new Element('div');
-  const tool = id => renderer.renderRecord({id, kind: 'tool', name: 'Read',
+  const tool = id => renderer.renderRecord({id, kind: 'tool', name: 'read',
     activity: {...record.activity, id}});
   ledger.append(tool('t1'), turn, tool('t2'));
   renderer.groupActivity(ledger);
@@ -1761,7 +1761,7 @@ async function main() {
   // A Read result is highlighted from its path's extension, with the
   // line-number gutter kept out of the highlighter.
   await deliver({t: 'record', record: {
-    id: 'read', kind: 'tool', revision: 0, name: 'Read', status: 'completed',
+    id: 'read', kind: 'tool', revision: 0, name: 'read', status: 'completed',
     summary: 'Read', detail: 'niwa-view.el',
     result: '  1\t(defun demo ()\n  2\t  "doc")',
   }});
@@ -1776,7 +1776,7 @@ async function main() {
   // Grep rows carry path and line as their own structure, and each
   // match line picks its language from its own path.
   await deliver({t: 'record', record: {
-    id: 'grep', kind: 'tool', revision: 0, name: 'Grep', status: 'completed',
+    id: 'grep', kind: 'tool', revision: 0, name: 'grep', status: 'completed',
     summary: 'Grep', detail: 'defun',
     result: 'niwa-view.el:42:(defun demo ()\nrelay/main.go:9:func main() {',
   }});
@@ -1812,7 +1812,7 @@ async function main() {
 
   // Glob dims the directory so basenames scan.
   await deliver({t: 'record', record: {
-    id: 'glob', kind: 'tool', revision: 0, name: 'Glob', status: 'completed',
+    id: 'glob', kind: 'tool', revision: 0, name: 'glob', status: 'completed',
     summary: 'Glob', detail: '**/*.el', result: 'relay/viewer/viewer.js',
   }});
   const globFlat = JSON.stringify(findByRecordId(nodes.transcript, 'glob'),
@@ -2149,7 +2149,7 @@ async function main() {
   await deliver({t: 'agent', reqId: agentFetch.reqId,
                  path: '/root/worker-1', digest: 'd1', final: true,
                  records: [{id: 'a1', kind: 'assistant', text: 'Looking'},
-                           {id: 'a2', kind: 'tool', name: 'Read', result: 'Found it'},
+                           {id: 'a2', kind: 'tool', name: 'read', result: 'Found it'},
                            {id: 'a3', kind: 'user', text: 'Continue'},
                            {id: 'a4', kind: 'assistant', text: 'Continuing'}]});
   assert.deepEqual(agentFetch,
@@ -3235,9 +3235,9 @@ async function main() {
   const approvedRecord = {id: 'approved-call', kind: 'tool', name: 'ToolCall',
     status: 'running', result: '', presentation: {
       id: 'root', name: 'ToolCall', status: 'running', collapsed: true,
-      children: [{id: 'child', name: 'Read', status: 'running', collapsed: true,
+      children: [{id: 'child', name: 'read', status: 'running', collapsed: true,
         body: 'retained body', approval: 'Safe <inspection>'},
-        {id: 'sibling', name: 'Read', status: 'running', collapsed: true}],
+        {id: 'sibling', name: 'read', status: 'running', collapsed: true}],
     }};
   await deliverTo(sockets[1], {t: 'record', record: approvedRecord});
   let approvedTurn = findByRecordId(nodes.transcript, approvedRecord.id);

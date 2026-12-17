@@ -43,7 +43,7 @@
                   (when (eq kind 'skill)
                     (niwa-skills-test--write-skill
                      skills-root "alpha"
-                     "name: alpha\ndescription: Ordinary staged ownership fixture\ncontext: inline\nallowed-tools: Read\n"
+                     "name: alpha\ndescription: Ordinary staged ownership fixture\ncontext: inline\nallowed-tools: read\n"
                      "Read evidence for the separate ordinary question.")
                     (niwa-skills-install session buffer))
                   (niwa-prompt-submission-set-outcome

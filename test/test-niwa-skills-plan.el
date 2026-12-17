@@ -164,7 +164,7 @@ persisted enablement when supplied."
                   '(:body "command" :hook-context "command-context"
                     :hook-audits (command-audit)
                     :request-context
-                    (:bridge-tools ("Read" "Grep")
+                    (:bridge-tools ("read" "grep")
                      :hook-rules (hook) :invoked-skills (command-record)
                      :model selected :effort high)))
             (list :entry instruction
@@ -175,7 +175,7 @@ persisted enablement when supplied."
                                       (instruction-record))))))))
     (should (= 1 (plist-get aggregate :command-count)))
     (should (equal '("command") (plist-get aggregate :command-bodies)))
-    (should (equal '("Read" "Grep") (plist-get aggregate :bridge-tools)))
+    (should (equal '("read" "grep") (plist-get aggregate :bridge-tools)))
     (should (equal '(hook) (plist-get aggregate :hook-rules)))
     (should (equal '("beta")
                    (mapcar
@@ -186,16 +186,16 @@ persisted enablement when supplied."
   (let ((first (niwa-skill-plan-entry--create :name "a" :role 'command))
         (second (niwa-skill-plan-entry--create :name "b" :role 'command)))
     (should
-     (equal '("Grep")
+     (equal '("grep")
             (plist-get
              (niwa-skills-plan--aggregate-prepared
               (list
                (list :entry first :outcome
                      '(:body "a" :request-context
-                       (:bridge-tools ("Read" "Grep"))))
+                       (:bridge-tools ("read" "grep"))))
                (list :entry second :outcome
                      '(:body "b" :request-context
-                       (:bridge-tools ("Grep" "bash"))))))
+                       (:bridge-tools ("grep" "bash"))))))
              :bridge-tools)))))
 
 (niwa-deftest niwa-skills-plan--prepared-outcome ()

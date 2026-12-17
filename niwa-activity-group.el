@@ -40,9 +40,9 @@
 (eval-when-compile (require 'cl-lib))
 
 (defconst niwa-activity-group--verbs
-  '(("Grep" "searched %d pattern" "searched %d patterns")
-    ("Glob" "matched %d glob" "matched %d globs")
-    ("Read" "read %d file" "read %d files")
+  '(("grep" "searched %d pattern" "searched %d patterns")
+    ("glob" "matched %d glob" "matched %d globs")
+    ("read" "read %d file" "read %d files")
     ("bash" "ran %d command" "ran %d commands")
     ("eval" "evaluated %d form" "evaluated %d forms")
     ("Eval" "evaluated %d form" "evaluated %d forms")

@@ -230,7 +230,7 @@ Without OWNER, use the current conversation, including before admission."
                                 '(nil user))))))))
     (lambda (name)
       (and (or (niwa-tools-promotion-valid-p owner name)
-               (and (equal name "Read") (plist-get (niwa-tools-limited-read owner) :native)))
+               (and (equal name "read") (plist-get (niwa-tools-limited-read owner) :native)))
            (not (and invocation (member name '("monitor" "notify" "schedule" "Delegate" "Inbox"))))
            (not (and unattended-p (equal name "ask")))
            (or (not (equal name "Delegate"))
@@ -318,17 +318,17 @@ that copy while authorization and dispatch keep using TOOLS."
     (niwa-session-tool-catalog ctx)))
 
 (defun niwa-tools--ordinary-bridge-p (limit restriction)
-  "Check the original ordinary Read grant in LIMIT against live RESTRICTION."
+  "Check the original ordinary read grant in LIMIT against live RESTRICTION."
   (and (plist-get limit :ordinary-bridge)
-       (or (eq restriction :unrestricted) (member "Read" restriction))
-       (member "Read" (niwa-tools--catalog-tool-names (plist-get limit :owner)))))
+       (or (eq restriction :unrestricted) (member "read" restriction))
+       (member "read" (niwa-tools--catalog-tool-names (plist-get limit :owner)))))
 
 (defun niwa-tools-limited-read (engine &optional source)
-  "Return ENGINE's inspection-only Read grant unless SOURCE retains ordinary Read."
+  "Return ENGINE's inspection-only read grant unless SOURCE retains ordinary read."
   (when-let* ((engine) (limit (plist-get (niwa-engine-info engine) :niwa-limited-read)))
     (unless (if (eq source 'eval)
                 (niwa-tools--ordinary-bridge-p limit (niwa-tools--dispatch-restriction (plist-get limit :owner) engine))
-              (and (plist-get limit :promoted) (niwa-tools-promotion-valid-p engine "Read")))
+              (and (plist-get limit :promoted) (niwa-tools-promotion-valid-p engine "read")))
       limit)))
 
 (defun niwa-tools--inspection-specs (owner)
@@ -367,7 +367,7 @@ that copy while authorization and dispatch keep using TOOLS."
     (executions . "sessions://current/executions/")
     (tools . "tools://")
     (agents . "sessions:// or sessions://current/agents/"))
-  "Restricted Read entry points by inspection family.")
+  "Restricted read entry points by inspection family.")
 
 (defun niwa-tools--native-with-catalog (tools engine visible)
   "Project ENGINE's native TOOLS to callable providers under VISIBLE."
@@ -375,13 +375,13 @@ that copy while authorization and dispatch keep using TOOLS."
          (eval (and (funcall visible "eval") (cl-find (niwa-tool-get "eval" "niwa") tools :key #'niwa-tool-for-gptel)))
          (providers (if (or eval (not (member '(:inspect tools) (niwa-tools--inspection-specs owner))))
                         tools (niwa-tools--expand-catalog tools engine owner)))
-         (read-tool (niwa-tool-get "Read")))
+         (read-tool (niwa-tool-for-call "read")))
     (when (and engine owner read-tool (not (cl-find read-tool tools :key #'niwa-tool-for-gptel))
                (not (plist-member (niwa-engine-info engine) :niwa-limited-read)))
       ;; Later samples may lose authority but cannot originate a grant.
       (setf (plist-get (niwa-engine-info engine) :niwa-limited-read) nil)
       (let* ((promoted (cl-find read-tool providers :key #'niwa-tool-for-gptel))
-             (ordinary (and eval (member "Read" (niwa-tools--eval-roster owner :engine engine :include-hidden t))))
+             (ordinary (and eval (member "read" (niwa-tools--eval-roster owner :engine engine :include-hidden t))))
              (routes (niwa-tools--inspection-routes owner engine eval))
              (native (cl-loop for (family . route) in routes when (eq route 'native) collect family))
              (bridge (cl-loop for (family . route) in routes when (eq route 'eval) collect family))
@@ -391,7 +391,7 @@ that copy while authorization and dispatch keep using TOOLS."
           (let ((offer (gptel--copy-tool eval)))
             (setf (gptel-tool-description offer)
                   (concat (gptel-tool-description eval)
-                          " Use (niwa-call-tool \"Read\" :file_path ADDRESS) only for "
+                          " Use (niwa-call-tool \"read\" :file_path ADDRESS) only for "
                           (mapconcat addresses bridge ", ") "."))
             (push offer offers)
             (setq providers (cl-subst offer eval providers))))
@@ -410,7 +410,7 @@ that copy while authorization and dispatch keep using TOOLS."
                                               (niwa-agent-invocation-parent-session owner))
                       :providers offers :native native :bridge bridge
                       :promoted promoted :ordinary-bridge ordinary)))))
-    ;; A promoted Read can narrow to independent inspections between samples.
+    ;; A promoted read can narrow to independent inspections between samples.
     (if-let* ((limit (niwa-tools-limited-read engine)) (promoted (plist-get limit :promoted)))
         (cl-subst (car (plist-get limit :providers)) promoted providers)
       providers)))
@@ -445,16 +445,16 @@ tool handlers can determine which context (session vs agent invocation)
 owns the current tool call.  Nil outside tool dispatch.")
 
 (defun niwa-tools-route-hint (owner engine)
-  "Return a recovery hint only if OWNER can reach Read on ENGINE."
+  "Return a recovery hint only if OWNER can reach read on ENGINE."
   (let ((native (delq nil (mapcar #'niwa-tool-for-gptel (niwa-tools--native-tools owner engine))))
         (visible (niwa-tools-visibility engine)))
     (cond
      ((niwa-tools-limited-read engine 'eval) nil)
-     ((and (not (niwa-tools-limited-read engine)) (memq (niwa-tool-get "Read") native) (funcall visible "Read"))
-      " Read tools:// for current routes.")
+     ((and (not (niwa-tools-limited-read engine)) (memq (niwa-tool-for-call "read") native) (funcall visible "read"))
+      " read tools:// for current routes.")
      ((and (memq (niwa-tool-get "eval" "niwa") native) (funcall visible "eval")
-           (member "Read" (niwa-tools--eval-roster owner :engine engine)))
-      " For current routes use live eval: (niwa-call-tool \"Read\" :file_path \"tools://\")."))))
+           (member "read" (niwa-tools--eval-roster owner :engine engine)))
+      " For current routes use live eval: (niwa-call-tool \"read\" :file_path \"tools://\")."))))
 
 (defun niwa-tools--synthetic-unknown-tool (name)
   "Return an unregistered display-only gptel tool for unknown NAME."
@@ -603,13 +603,13 @@ inheritance.  Membership and skill restrictions still apply."
                    (when-let* ((buffer (niwa-tools--owner-buffer owner)))
                      (with-current-buffer buffer (niwa-tools-visibility))))))
     (when (and limit (not (niwa-tools--ordinary-bridge-p limit restriction)))
-      ;; The synthetic native Read cannot keep a withdrawn bridge grant alive.
-      (setq available (remove "Read" available))
+      ;; The synthetic native read cannot keep a withdrawn bridge grant alive.
+      (setq available (remove "read" available))
       (when (and (not include-hidden)
                  (cl-some (lambda (family) (eq 'eval (niwa-tools-inspection-allowed-p owner engine family)))
                           (plist-get limit :bridge)))
-        (push "Read" available)
-        (unless (eq restriction :unrestricted) (push "Read" restriction))))
+        (push "read" available)
+        (unless (eq restriction :unrestricted) (push "read" restriction))))
     (seq-filter (lambda (name)
                   (and (or (null selected) (equal name selected))
                        (or include-hidden (and visible (funcall visible name)))
@@ -743,7 +743,7 @@ with catalog order preserved within each group."
                                                 (niwa-tool-description tool))))
            (when full
              (concat
-              "\nLive contract; calls still face current permissions and hooks. If unavailable, Read tools:// again.\n"
+              "\nLive contract; calls still face current permissions and hooks. If unavailable, read tools:// again.\n"
               (if provider
                   (format "Native: call %s directly.\n%s\nNative arguments (:optional t marks optional inputs):\n%S"
                           (gptel-tool-name provider) (gptel-tool-description provider)
@@ -893,7 +893,7 @@ live eval, excluding native tools.  Without native eval there is none."
            "## Tools\n"
            "Specialists callable from live eval as "
            "`(niwa-call-tool \"NAME\" :ARG VALUE ...)`."
-           (when (or (member "Read" native) (member "Read" roster))
+           (when (or (member "read" native) (member "read" roster))
              " Read `tools://` for current contracts and `niwa://docs/tools/eval.md` for the rules.")
            "\n\n"
            (string-join (reverse lines) ", ")
@@ -1153,7 +1153,7 @@ data BUFFER's view postpones it."
 
 (defun niwa-tools-steering-expand (session entry &optional fresh model)
   "Expand steering ENTRY for SESSION from the current request buffer.
-Expansion reads a dropped file through a real Read check, so ENTRY's grants
+Expansion reads a dropped file through a real read check, so ENTRY's grants
 are activated first; the caller restores them when delivery fails.  FRESH
 excludes historical mention deduplication.  MODEL optionally supplies the
 captured request's media capabilities; otherwise use the ambient model.

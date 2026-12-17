@@ -19,7 +19,7 @@
       (let ((file (file-name-concat root "evidence.txt"))
             (launches 0) record invocation)
         (write-region "Evidence" nil file nil 'silent)
-        (dolist (name '("Read" "send-message")) (niwa-tool-ensure name))
+        (dolist (name '("read" "send-message")) (niwa-tool-ensure name))
         (unwind-protect
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
                        (niwa-engine-test--claude-launch
@@ -32,7 +32,7 @@
                                                          (cl-loop for batch below 5 collect
                                                                   (vconcat
                                                                    (cl-loop for tool below 2 collect
-                                                                            `((name . "Read")
+                                                                            `((name . "read")
                                                                               (id . ,(format "%d-%d-%d" launches batch tool))
                                                                               (args . ((file_path . ,file)))))))))))))))
               (dotimes (phase 2)
@@ -41,7 +41,7 @@
                      session "limited" "Read the evidence in several steps."
                      (lambda (value) (setq record (plist-get value :record)))
                      :agent (niwa-agent--create :name "limited" :description "Read evidence"
-                                                  :tools '(Read) :max-turns limit
+                                                  :tools '((:tool ("niwa" "read"))) :max-turns limit
                                                   :system-prompt "Read evidence")
                      :on-invocation (lambda (value) (setq invocation value)))
                   (niwa-agent-control-send-message session "/root/limited" "Continue the investigation.")
@@ -80,12 +80,12 @@
           (niwa-hooks-slow-threshold nil)
           (niwa-hook-rules
            `((PreToolUse
-              ((:matcher "Read"
+              ((:matcher "read"
                 :hooks ((:type command :command ,command :timeout 1
                          :fail-closed t)))))))
           (launches 0) record invocation)
       (write-region "Evidence" nil file nil 'silent)
-      (niwa-tool-ensure "Read")
+      (niwa-tool-ensure "read")
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
@@ -93,13 +93,13 @@
                         (cl-incf launches)
                         (list :meta `((hookCommand . ,hook) (suppressResponseOnStop . t)
                                       (responseText . "All work completed")
-                                      (toolBatches . [[((name . "Read") (id . ,(format "read-%d" launches))
+                                      (toolBatches . [[((name . "read") (id . ,(format "read-%d" launches))
                                                         (args . ((file_path . ,file))))]])))))))
             (niwa-agent-control-spawn
              session "guarded" "Read the evidence."
              (lambda (value) (setq record (plist-get value :record)))
              :agent (niwa-agent--create :name "guarded" :description "Read evidence"
-                                          :tools '(Read) :system-prompt "Read evidence")
+                                          :tools '((:tool ("niwa" "read"))) :system-prompt "Read evidence")
              :on-invocation (lambda (value) (setq invocation value)))
             (niwa-test--await 10 "Hook-stopped child did not settle"
               (niwa-agent-invocation-runtime-settled-p invocation))
@@ -137,7 +137,7 @@
   (niwa-engine-test--with-claude-session
     (let ((file (file-name-concat root "evidence.txt")) record invocation)
       (write-region "Evidence" nil file nil 'silent)
-      (niwa-tool-ensure "Read")
+      (niwa-tool-ensure "read")
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
@@ -145,13 +145,13 @@
                         (list :meta `((hookCommand . "cat >/dev/null; printf '%s' '{\"continue\": false, \"stopReason\": \"The owning niwa turn is unavailable.\"}'")
                                       (suppressResponseOnStop . t) (preToolHook . t)
                                       (responseText . "Partial work")
-                                      (toolBatches . [[((name . "Read") (id . "read-1")
+                                      (toolBatches . [[((name . "read") (id . "read-1")
                                                         (args . ((file_path . ,file))))]])))))))
             (niwa-agent-control-spawn
              session "bridged" "Read the evidence."
              (lambda (value) (setq record (plist-get value :record)))
              :agent (niwa-agent--create :name "bridged" :description "Read evidence"
-                                          :tools '(Read) :system-prompt "Read evidence")
+                                          :tools '((:tool ("niwa" "read"))) :system-prompt "Read evidence")
              :on-invocation (lambda (value) (setq invocation value)))
             (niwa-test--await 10 "Bridge-stopped child did not settle"
               (niwa-agent-invocation-runtime-settled-p invocation))

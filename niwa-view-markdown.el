@@ -271,7 +271,7 @@ Trailing sentence punctuation is not part of the address.")
 A shared item opens in the local browser and a file-backed address
 opens the file.  A note address jumps to the note in its
 source buffer.  Resolution runs here, on click, never during a redraw."
-  ;; The catalog strips Grep's :LINE before canonicalizing a file name.
+  ;; The catalog strips grep's :LINE before canonicalizing a file name.
   (unless (string-match-p "\\`artifact://[^/]+/files/" address)
     (setq address
           (condition-case err
@@ -280,7 +280,7 @@ source buffer.  Resolution runs here, on click, never during a redraw."
   (cond
    ((string-prefix-p "niwa://quotas/" address)
     (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer))
-                                "Use Read %s to fetch account-wide subscription quotas" address))
+                                "Use read %s to fetch account-wide subscription quotas" address))
    ((or (equal address "artifact://")
         (string-match-p "\\`artifact://[^/]+/files\\(?:/\\|\\'\\)" address))
     (niwa-view--display-catalog address))
@@ -358,7 +358,7 @@ Resolution waits for the click, so a redraw does no note lookup."
   "Buffer whose caller context applies to nested discovery links.")
 
 (defun niwa-view--display-catalog (address)
-  "Show discovery ADDRESS or a Grep citation without visiting a backing file."
+  "Show discovery ADDRESS or a grep citation without visiting a backing file."
   (let ((scope (niwa-diagnostic-scope (current-buffer)))
         (origin (or niwa-view--catalog-origin (bound-and-true-p niwa--data-buffer) (current-buffer)))
         (line 1) preview)

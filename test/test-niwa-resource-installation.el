@@ -240,7 +240,7 @@
 (niwa-deftest niwa-tool-fs-search--start-grep ()
   ,test
   (test)
-  :doc "public package Grep whitelists before content and retains deadline and cancellation"
+  :doc "public package grep whitelists before content and retains deadline and cancellation"
   (let* ((root (make-temp-file "niwa-package-grep-lifecycle-" t))
          (docs (file-name-concat root "docs"))
          (guide (file-name-concat docs "guide.md"))
@@ -301,7 +301,7 @@
                 (deliver 0 (list :exit-code 0 :output (concat guide "\0")))
                 (should (= 1 (length calls)))
                 (should-not results))
-              ;; A downstream failure is not a second Grep result.  Both stages
+              ;; A downstream failure is not a second grep result.  Both stages
               ;; remain closed to late callbacks, even before cancellation.
               (let ((cancel (invoke)))
                 (deliver 0 (list :exit-code 0 :output (concat guide "\0")))
@@ -413,7 +413,7 @@
                  #'ignore
                  (list :cancel-cell cancel-cell
                        :tool (niwa-tool--create
-                              :name (if (eq operation 'grep) "Grep" "Glob")
+                              :name (if (eq operation 'grep) "grep" "glob")
                               :handler (if (eq operation 'grep)
                                            #'niwa-tool-fs-search-grep
                                          #'niwa-tool-fs-search-glob)

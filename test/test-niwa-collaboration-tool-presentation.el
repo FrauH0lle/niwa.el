@@ -95,9 +95,9 @@
     (let* ((record (niwa-collaboration--tool-record
                     '(:name "ToolCall" :result "done"
                       :render-data (:kind ptc :outcome completed
-                                    :calls ((:id "env/1" :tool "Read" :args (:file_path "a.el")
+                                    :calls ((:id "env/1" :tool "read" :args (:file_path "a.el")
                                              :status success :batch 0 :result "A")
-                                            (:id "env/2" :tool "Read" :args (:file_path "b.el")
+                                            (:id "env/2" :tool "read" :args (:file_path "b.el")
                                              :status error :batch 0 :result "Error: missing"))))
                     "fixture"))
            (display (plist-get record :presentation))
@@ -111,7 +111,7 @@
 
   :doc "budgets the whole display and falls back for malformed metadata"
   (let* ((niwa-collaboration--max-tool-result-bytes 2048)
-         (parsed (list :name "Read" :args '(:file_path "a.el")
+         (parsed (list :name "read" :args '(:file_path "a.el")
                        :result (make-string 10000 ?x)))
          (display (niwa-collaboration-tool-presentation parsed)))
     (should (plist-get display :truncated))
@@ -144,8 +144,8 @@
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
                           :renderer #'ignore))
-    (let* ((data '(:kind ptc :direct-tool "Read" :outcome script-error :status error
-                   :calls ((:id "env/1" :tool "Read" :status success :result "child OK"))))
+    (let* ((data '(:kind ptc :direct-tool "read" :outcome script-error :status error
+                   :calls ((:id "env/1" :tool "read" :status success :result "child OK"))))
            (display (niwa-collaboration-tool-presentation
                      (list :name "ToolCall" :result "Error: envelope failed" :render-data data))))
       (should (equal "ToolCall" (plist-get display :name)))
@@ -154,7 +154,7 @@
     (let ((display (niwa-collaboration-tool-presentation
                     '(:name "ToolCall" :result "Permission denied"
                       :render-data (:kind ptc :outcome tool-error
-                                    :calls ((:id "env/1" :tool "Read" :status denied
+                                    :calls ((:id "env/1" :tool "read" :status denied
                                              :result "Permission denied")))))))
       (should (equal "denied"
                      (plist-get (aref (plist-get display :children) 0) :status)))))

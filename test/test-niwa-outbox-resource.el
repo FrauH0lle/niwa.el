@@ -39,7 +39,7 @@
 
 (defun niwa-outbox-resource-test--read (address)
   "Read ADDRESS as the current caller."
-  (niwa-outbox-resource-test--call t "Read" :file_path address))
+  (niwa-outbox-resource-test--call t "read" :file_path address))
 
 (niwa-deftest niwa-outbox-resource-replies
   (:doc "The creator follows opaque IDs, not event names; no other root can guess a draft")
@@ -65,12 +65,12 @@
               (niwa-workspace-inbox-set-observer workspace connection "ticket:7" (niwa-session-session-id niwa--session) t)
               (should-not (string-search connection (niwa-outbox-resource-test--read root)))
               (dolist (address (list link next))
-                (niwa-outbox-resource-test--call nil "Read" :file_path address))
+                (niwa-outbox-resource-test--call nil "read" :file_path address))
               (should (equal sid (niwa-workspace-inbox-route workspace connection "ticket:7"))))
             (should (equal (list staged draft) (niwa-workspace-outbox-sends workspace)))))))))
 
 (niwa-deftest niwa-outbox-resource-search
-  (:doc "Glob matches recorded IDs; Grep cites Read lines and never indexes another creator's draft")
+  (:doc "glob matches recorded IDs; grep cites read lines and never indexes another creator's draft")
   (niwa-inbox-test--with-workspace
     (with-current-buffer (niwa--chat-buffer "Creator" t workspace)
       (let* ((sid (niwa-session-session-id niwa--session))
@@ -79,27 +79,27 @@
              (link (concat root (niwa-resource-encode-component (plist-get record :id)))))
         (niwa-workspace-outbox-stage workspace connection "evt/4" "Résumé private" "other" "th" t)
         (should (equal link (string-trim (niwa-outbox-resource-test--call
-                                         t "Glob" :pattern "send:evt/4:*" :path root))))
-        (should-not (string-search link (niwa-outbox-resource-test--call t "Glob" :pattern "*tail*" :path root)))
+                                         t "glob" :pattern "send:evt/4:*" :path root))))
+        (should-not (string-search link (niwa-outbox-resource-test--call t "glob" :pattern "*tail*" :path root)))
         (dolist (path (list root link))
-          (let ((hit (niwa-outbox-resource-test--call t "Grep" :pattern "Résumé" :path path :output_mode "content")))
+          (let ((hit (niwa-outbox-resource-test--call t "grep" :pattern "Résumé" :path path :output_mode "content")))
             (should-not (string-search "private" hit))
             (should (string-match (concat (regexp-quote link) ":\\([0-9]+\\):Résumé tail") hit))
             (let* ((line (string-to-number (match-string 1 hit)))
-                   (page (niwa-outbox-resource-test--call t "Read" :file_path link :offset line :limit 1 :char_offset 7)))
+                   (page (niwa-outbox-resource-test--call t "read" :file_path link :offset line :limit 1 :char_offset 7)))
               (should-not (string-search "Résumé" page))
               (should (string-search "tail" page))))
-          (should (equal link (string-trim (niwa-outbox-resource-test--call t "Grep" :pattern "tail" :path path)))))
-        (niwa-outbox-resource-test--call nil "Glob" :pattern "*" :path link)
-        (niwa-outbox-resource-test--call nil "Grep" :pattern "tail" :path root :type "elisp")
+          (should (equal link (string-trim (niwa-outbox-resource-test--call t "grep" :pattern "tail" :path path)))))
+        (niwa-outbox-resource-test--call nil "glob" :pattern "*" :path link)
+        (niwa-outbox-resource-test--call nil "grep" :pattern "tail" :path root :type "elisp")
         (niwa-outbox-resource-test--call nil "ApplyPatch" :patch
                                          (format "*** Begin Patch\n*** Delete File: %s\n*** End Patch" link))
         (dolist (bad '("a/b" "a/" "*" "%2E%2E" "%xy" "a?q" "a#b"))
-          (niwa-outbox-resource-test--call nil "Read" :file_path (concat root bad)))
+          (niwa-outbox-resource-test--call nil "read" :file_path (concat root bad)))
         (should (equal record (niwa-workspace-outbox-find-send workspace (plist-get record :id))))))))
 
 (niwa-deftest niwa-outbox-resource-cancel
-  (:doc "Grep sends only permitted text to the helper and removes it on cancellation" :quiet t)
+  (:doc "grep sends only permitted text to the helper and removes it on cancellation" :quiet t)
   (niwa-inbox-test--with-workspace
     (with-current-buffer (niwa--chat-buffer "Creator" t workspace)
       (niwa-workspace-outbox-stage workspace connection "a" "Visible" (niwa-session-session-id niwa--session) "th" t)
@@ -110,7 +110,7 @@
                      (setq snapshot default-directory deliver callback)
                      (plist-get options :teardown-callback))))
           (setq cancel (niwa-pipeline-run-tool-outcome
-                        (niwa-tool-ensure "Grep") (lambda (value) (push value outcomes))
+                        (niwa-tool-ensure "grep") (lambda (value) (push value outcomes))
                         '(:path "workspace://outbox/" :pattern "."))))
         (unwind-protect
             (with-temp-buffer
@@ -133,7 +133,7 @@
       (should-not (file-exists-p (niwa-workspace-outbox--file workspace))))))
 
 (niwa-deftest niwa-outbox-resource-citation
-  (:doc "A Grep citation opens the item at the matching line in the original caller's context" :quiet t)
+  (:doc "A grep citation opens the item at the matching line in the original caller's context" :quiet t)
   (niwa-inbox-test--with-workspace
     (let* ((caller (niwa--chat-buffer "Caller" t workspace))
            (session (buffer-local-value 'niwa--session caller)))
@@ -142,7 +142,7 @@
         (with-temp-buffer
           (switch-to-buffer (current-buffer))
           (setq-local niwa--session session)
-          (insert (niwa-outbox-resource-test--call t "Grep" :pattern "Match" :path "workspace://outbox/" :output_mode "content"))
+          (insert (niwa-outbox-resource-test--call t "grep" :pattern "Match" :path "workspace://outbox/" :output_mode "content"))
           (niwa-view--decorate-markdown-in-range (point-min) (point-max))
           (goto-char (point-min))
           (search-forward "workspace://outbox/")
@@ -176,15 +176,15 @@
              (id (plist-get draft :id))
              (link (concat root (niwa-resource-encode-component id))))
         (with-current-buffer chat
-          (niwa-outbox-resource-test--call nil "Read" :file_path link)
+          (niwa-outbox-resource-test--call nil "read" :file_path link)
           (should-not (string-search link (niwa-outbox-resource-test--read root)))
-          (should-not (string-search link (niwa-outbox-resource-test--call t "Glob" :pattern "*" :path root)))
-          (niwa-outbox-resource-test--call nil "Grep" :pattern "Never-copy" :path link)
-          (should-not (string-search link (niwa-outbox-resource-test--call t "Grep" :pattern "Never-copy" :path root))))
+          (should-not (string-search link (niwa-outbox-resource-test--call t "glob" :pattern "*" :path root)))
+          (niwa-outbox-resource-test--call nil "grep" :pattern "Never-copy" :path link)
+          (should-not (string-search link (niwa-outbox-resource-test--call t "grep" :pattern "Never-copy" :path root))))
         (niwa-workspace-outbox-approve workspace id (niwa-workspace-outbox-review-hash draft))
         (with-current-buffer writer
           (should (string-search "approved" (niwa-outbox-resource-test--read link))))
-        (with-current-buffer chat (niwa-outbox-resource-test--call nil "Read" :file_path link))
+        (with-current-buffer chat (niwa-outbox-resource-test--call nil "read" :file_path link))
         (should (zerop posts))
         (niwa-workspace-outbox-deliver workspace id adapter)
         (niwa-test--await 5 "Missing chat receipt"
@@ -199,11 +199,11 @@
             (dolist (field (list link "sent" "receipt" connection "ticket"))
               (should (string-search field receipt)))
             (should-not (string-search "Never-copy" receipt)))
-          (should (string-search link (niwa-outbox-resource-test--call t "Glob" :pattern "*" :path root)))
+          (should (string-search link (niwa-outbox-resource-test--call t "glob" :pattern "*" :path root)))
           (dolist (path (list root link))
-            (should (string-search link (niwa-outbox-resource-test--call t "Grep" :pattern "sent" :path path)))
-            (should-not (string-search link (niwa-outbox-resource-test--call t "Grep" :pattern "Never-copy" :path path)))))
-        (with-current-buffer other (niwa-outbox-resource-test--call nil "Read" :file_path link))
+            (should (string-search link (niwa-outbox-resource-test--call t "grep" :pattern "sent" :path path)))
+            (should-not (string-search link (niwa-outbox-resource-test--call t "grep" :pattern "Never-copy" :path path)))))
+        (with-current-buffer other (niwa-outbox-resource-test--call nil "read" :file_path link))
         (with-temp-buffer
           (setq-local niwa--session (niwa-session-create "Reopened" (test-niwa-session-persistence--make-workspace
                                                                   (niwa-workspace-root workspace))))
@@ -217,7 +217,7 @@
         (should (= 1 posts))))))
 
 (niwa-deftest niwa-outbox-resource-delayed
-  (:doc "Pending Grep cannot outlive chat access or deliver creator text to a receipt reader" :quiet t)
+  (:doc "Pending grep cannot outlive chat access or deliver creator text to a receipt reader" :quiet t)
   (niwa-inbox-test--with-workspace
     (let ((link "workspace://outbox/send%3Atest")
           (start (symbol-function 'niwa-execution-start-helper)))
@@ -236,7 +236,7 @@
                        (lambda (deliver &rest args)
                          (apply start (lambda (value) (setq pending (lambda () (funcall deliver value)))) args))))
               (niwa-pipeline-run-tool-outcome
-               (niwa-tool-ensure "Grep") (lambda (value) (setq outcome value))
+               (niwa-tool-ensure "grep") (lambda (value) (setq outcome value))
                (list :pattern pattern :path (if creator link "workspace://outbox/") :output_mode "content"))
               (niwa-test--await 10 "Missing pending Outbox search" pending))
             (should-not outcome)
@@ -246,7 +246,7 @@
                   (should (string-search "receipt only" (niwa-outbox-resource-test--read link))))
               (niwa-coordination--with-store
                workspace (lambda (store) (niwa-coordination--write workspace (plist-put store :chat-id "new"))))
-              (niwa-outbox-resource-test--call nil "Read" :file_path link))
+              (niwa-outbox-resource-test--call nil "read" :file_path link))
             (with-temp-buffer (funcall pending))
             (should-not (string-search pattern (plist-get outcome :result)))
             (should (eq 'error (plist-get outcome :status)))
@@ -260,7 +260,7 @@
             (record (list :id "send:route:abc" :connection connection :thread-id "thread"
                           :routing-reply t :session-id "writer" :text "Template text" :status 'sent)))
         (niwa-workspace-outbox--write workspace (list :sends (list (append record '(:chat-receipt pending)))))
-        (niwa-outbox-resource-test--call nil "Read" :file_path link)
+        (niwa-outbox-resource-test--call nil "read" :file_path link)
         (niwa-workspace-outbox--write workspace (list :sends (list (append record '(:chat-receipt t)))))
         (let ((text (niwa-outbox-resource-test--read link)))
           (dolist (field (list link "routing-reply" "Saved Outbox observed"))
@@ -290,7 +290,7 @@
                                  "+VERSION = 1" (niwa-pub-test--git dir "rev-parse" "HEAD")))
               (should (string-search field text)))
             (should-not (string-search (plist-get record :bundle) text))
-            (should (string-search link (niwa-outbox-resource-test--call t "Grep" :pattern "Draft words" :path root)))
+            (should (string-search link (niwa-outbox-resource-test--call t "grep" :pattern "Draft words" :path root)))
             (should-not (niwa-pub-test-adapter-calls adapter))
             (niwa-publication-approve workspace id (plist-get record :request-hash))
             (should (eq 'published (niwa-publication-publish workspace id)))
@@ -298,7 +298,7 @@
               (should (string-search "published" receipt))
               (should (string-search "https://example.invalid/pr/2" receipt)))
             (with-current-buffer (niwa-coordination-chat workspace)
-              (niwa-outbox-resource-test--call nil "Read" :file_path link)
+              (niwa-outbox-resource-test--call nil "read" :file_path link)
               (should-not (string-search link (niwa-outbox-resource-test--read root))))
             (niwa-pub-test--commit dir "hello.py" "VERSION = 2\n" "update")
             (let* ((update (niwa-publication-stage workspace connection sid "issue:6" dir
@@ -314,7 +314,7 @@
               (should (string-search "+VERSION = 2" updated))
               (should-not (string-search "+VERSION = 2" (niwa-outbox-resource-test--read link)))
               (niwa-publication--write workspace (list (plist-put (copy-sequence update) :expected-remote-head nil)))
-              (niwa-outbox-resource-test--call nil "Read" :file_path link)
+              (niwa-outbox-resource-test--call nil "read" :file_path link)
               (let ((incomplete (niwa-outbox-resource-test--read next)))
                 (should-not (string-search link incomplete))
                 (should (string-search "prior receipt head unavailable" incomplete))))
@@ -348,7 +348,7 @@
               (insert (if publication "(:sends nil)" "(:items nil)"))))
           (should-not (file-exists-p remote))
           (should (string-search "Saved Outbox observed" (niwa-outbox-resource-test--read base)))
-          (should (string-search "No files found" (niwa-outbox-resource-test--call t "Glob" :pattern "*" :path base)))
+          (should (string-search "No files found" (niwa-outbox-resource-test--call t "glob" :pattern "*" :path base)))
           (should-not (file-exists-p remote))
           ;; A different client writes without invalidating this TRAMP connection's miss.
           (with-temp-file file
@@ -364,10 +364,10 @@
                   ((or 'unreadable 'cached-unreadable)
                    (set-file-modes file 0)
                    (when (file-readable-p file) (ert-skip "Can bypass file modes"))))
-                (setq results (list (niwa-outbox-resource-test--outcome "Read" :file_path base)
-                                    (niwa-outbox-resource-test--outcome "Read" :file_path link)
-                                    (niwa-outbox-resource-test--outcome "Glob" :path base :pattern "*")
-                                    (niwa-outbox-resource-test--outcome "Grep" :path base :pattern "Synthetic"))))
+                (setq results (list (niwa-outbox-resource-test--outcome "read" :file_path base)
+                                    (niwa-outbox-resource-test--outcome "read" :file_path link)
+                                    (niwa-outbox-resource-test--outcome "glob" :path base :pattern "*")
+                                    (niwa-outbox-resource-test--outcome "grep" :path base :pattern "Synthetic"))))
             (set-file-modes state #o700)
             (set-file-modes file #o600))
           (should-not (file-exists-p marker))
@@ -402,7 +402,7 @@
             (should (string-search "Saved Outbox" (niwa-outbox-resource-test--read root)))
             (dolist (form (list '(:unexpected "Private") nil (list key) (list key '("Private"))))
               (with-temp-file file (prin1 form (current-buffer)))
-              (let ((failure (niwa-outbox-resource-test--call nil "Read" :file_path root)))
+              (let ((failure (niwa-outbox-resource-test--call nil "read" :file_path root)))
                 (should (string-search "Saved Outbox unavailable" failure))
                 (should-not (string-search "Private" failure)))
               (should (equal (prin1-to-string form) (with-temp-buffer (insert-file-contents file) (buffer-string)))))
@@ -417,9 +417,9 @@
         (dolist (file (list (niwa-publication--file workspace) (niwa-workspace-outbox--file workspace)))
           (make-directory (file-name-directory file) t)
           (with-temp-file file (insert "(:broken Private-text"))
-          (dolist (failure (list (niwa-outbox-resource-test--call nil "Read" :file_path root)
-                                 (niwa-outbox-resource-test--call nil "Glob" :pattern "*" :path root)
-                                 (niwa-outbox-resource-test--call nil "Grep" :pattern "Private" :path root)))
+          (dolist (failure (list (niwa-outbox-resource-test--call nil "read" :file_path root)
+                                 (niwa-outbox-resource-test--call nil "glob" :pattern "*" :path root)
+                                 (niwa-outbox-resource-test--call nil "grep" :pattern "Private" :path root)))
             (should (string-search "unavailable" failure))
             (should-not (string-search (file-name-nondirectory file) failure))
             (should-not (string-search "Private-text" failure)))
@@ -453,7 +453,7 @@
               (should (eq 'unknown (plist-get unknown :status)))
               (should (string-search "unknown" item))
               (should (string-search "Do not repeat" item))
-              (should (string-search link (niwa-outbox-resource-test--call t "Grep" :pattern "unknown" :path link)))
+              (should (string-search link (niwa-outbox-resource-test--call t "grep" :pattern "unknown" :path link)))
               (should (equal unknown (niwa-workspace-outbox-find-send reopened id)))
               (should (= posts 1)))))))))
 

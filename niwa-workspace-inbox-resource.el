@@ -100,7 +100,7 @@ LIMITED renders the lookup summary instead of the ordinary record."
      (requested
       (if (equal requested view)
           (list :inbox-view components :resource-status 'on-demand
-                :result "Use Read on this address to request current connector content.")
+                :result "Use read on this address to request current connector content.")
         :unsupported))
      ((eq operation 'complete) (when child (list child)))
      ((eq operation 'glob) (list (list link id)))
@@ -276,7 +276,7 @@ Only workspace chat (CHAT-P) can see connections outside visible THREADS."
         (error (signal 'niwa-resource-unavailable '("Stored Inbox unavailable; check workspace storage"))))
     (:missing (signal 'niwa-resource-unavailable '("Record unavailable; Read workspace://")))
     (:unsupported (signal 'niwa-resource-unavailable
-                          (list (concat "View unavailable; check the running connector and Read workspace://"
+                          (list (concat "View unavailable; check the running connector and read workspace://"
                                         (niwa-resource--canonical-components (take 4 components))))))
     (result result)))
 
@@ -300,7 +300,7 @@ before delivering even a provider failure."
            (funcall callback nil "Record unavailable; Read workspace://"))
           ((eq status 'fetched)
            (funcall callback (concat "On demand " (format-time-string "%FT%T%z") "\n" body) nil))
-          (t (funcall callback nil (format "Connector %s: %s unavailable; retry or Read workspace://%s"
+          (t (funcall callback nil (format "Connector %s: %s unavailable; retry or read workspace://%s"
                                           (cadr components) (nth 4 components)
                                           (niwa-resource--canonical-components (take 4 components)))))))))))
 

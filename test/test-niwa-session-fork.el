@@ -102,7 +102,7 @@
            :turn-count 1
            :reminders (list reminder)
            :last-observed-date "2026-08-13"
-           :tool-catalog '(((:tool "Read") . "Read"))
+           :tool-catalog '(((:tool "read") . "read"))
            :messages '((:type RESULT :payload "message"))
            :agent-registry (list (cons "/root/worker" record))
            :agent-reservations '((reserved))

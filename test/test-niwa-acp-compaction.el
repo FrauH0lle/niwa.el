@@ -183,7 +183,7 @@
     (let ((file (file-name-concat root "evidence.txt")))
       (write-region "Tool evidence" nil file nil 'silent)
       (setq-local gptel-system-prompt "Tool compaction fixture"
-                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
                   (lambda (_system mcp _model _effort &optional id hook)
@@ -193,9 +193,9 @@
                                                     [((sessionUpdate . "compaction_update") (compactionId . "tools")
                                                       (status . "completed")
                                                       (summary . [((type . "text") (text . "Read evidence before compaction."))]))])
-                                  (toolBatches . [[((name . "Read") (id . "before-compact")
+                                  (toolBatches . [[((name . "read") (id . "before-compact")
                                                     (args . ((file_path . ,file))))]
-                                                  [((name . "Read") (id . "after-compact")
+                                                  [((name . "read") (id . "after-compact")
                                                     (args . ((file_path . ,file))))]])))))))
         (niwa--insert-user-turn "Read before and after compaction")
         (niwa--send-request "Read before and after compaction")
@@ -205,7 +205,7 @@
       (should (= 1 (how-many "^#\\+begin_tool" (point-min) (point-max))))
       (should (string-search "after-compact" (buffer-string)))
       (should-not (string-search "before-compact" (buffer-string)))
-      ;; The summary replaced the first Read, so the second returns contents.
+      ;; The summary replaced the first read, so the second returns contents.
       (should (string-search "Tool evidence" (buffer-string)))
       (should-not (string-search "unchanged since last read" (buffer-string)))
       (should (or (cl-some (lambda (body) (string-search "Compaction omitted older transcript" body))
@@ -271,7 +271,7 @@
           busy timer snapshot hook-seen)
       (write-region "Busy target evidence" nil file nil 'silent)
       (setq-local gptel-system-prompt "Busy compaction fixture"
-                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-transport-busy-p) (lambda (&optional _path) busy))
                     ((symbol-function 'niwa-claude-code-launch)
@@ -296,7 +296,7 @@
                                                         [((sessionUpdate . "compaction_update") (compactionId . "busy") (status . "in_progress"))
                                                          ((sessionUpdate . "compaction_update") (compactionId . "busy") (status . "completed")
                                                           (summary . [((type . "text") (text . "SUMMARY AFTER TARGET IDLE"))]))])
-                                      (toolBatches . [[((name . "Read") (id . "after-busy")
+                                      (toolBatches . [[((name . "read") (id . "after-busy")
                                                         (args . ((file_path . ,file))))]])))))))
             (niwa--insert-user-turn "Wait for the target")
             (niwa--send-request "Wait for the target")

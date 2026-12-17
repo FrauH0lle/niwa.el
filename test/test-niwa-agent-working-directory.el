@@ -58,7 +58,7 @@
          (session (niwa-session-create "main" workspace session-root))
          (parent (generate-new-buffer " *agent-cwd-dispatch-parent*"))
          (provider (niwa-tool-gptel-tool (niwa-tool-get "agent-start")))
-         (rules '(("Read" :path "/not-granted/**" :action deny)))
+         (rules '(("read" :path "/not-granted/**" :action deny)))
          (grants '((:path "/already-granted.txt" :access read)))
          launches)
     (unwind-protect

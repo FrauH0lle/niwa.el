@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Exercise Read, Glob and Grep over real workspace notes and source files.
+;; Exercise read, glob and grep over real workspace notes and source files.
 
 ;;; Code:
 
@@ -98,14 +98,14 @@
   (niwa-resource-notes-test--workspace
     (with-temp-buffer
       (setq-local niwa--session session)
-      (let* ((root (niwa-resource-notes-test--call t "Read" :file_path "workspace://"))
+      (let* ((root (niwa-resource-notes-test--call t "read" :file_path "workspace://"))
              (collection (progn (should (string-match "workspace://notes/" root))
                                 (match-string 0 root)))
-             (listing (niwa-resource-notes-test--call t "Read" :file_path collection))
+             (listing (niwa-resource-notes-test--call t "read" :file_path collection))
              (link (concat collection (overlay-get note 'niwa-uuid))))
         (should (string-search link listing))
         (should (string-search "(marked-code)"
-                               (niwa-resource-notes-test--call t "Read" :file_path link))))))
+                               (niwa-resource-notes-test--call t "read" :file_path link))))))
   :doc "complete the collection, not the notes themselves"
   (niwa-resource-notes-test--workspace
     (with-temp-buffer
@@ -139,8 +139,8 @@
         (kill-buffer (find-buffer-visiting file))
         (niwa--clear-instruction-state workspace)
         (should-not (string-search address (niwa-resource-notes-test--call
-                                            t "Read" :file_path "workspace://notes/")))
-        (niwa-resource-notes-test--call nil "Read" :file_path address)
+                                            t "read" :file_path "workspace://notes/")))
+        (niwa-resource-notes-test--call nil "read" :file_path address)
         (let ((text (plist-get (niwa-mentions-expand-user-input
                                 (niwa-mentions-prepare-user-input bound session) session) :text)))
           (should (string-match-p "unavailable.*unavailable" text)))
@@ -169,7 +169,7 @@
     (write-region "before\n(unrelated!!)\nafter\n" nil file nil 'silent)
     (with-temp-buffer
       (setq-local niwa--session session)
-      (let ((text (niwa-resource-notes-test--call t "Read" :file_path address)))
+      (let ((text (niwa-resource-notes-test--call t "read" :file_path address)))
         (should (string-search "Code unavailable" text))
         (should-not (string-search "unrelated" text)))))
   :doc "inaccessible live source is not disclosed in exact reads or search"
@@ -177,17 +177,17 @@
     (with-temp-buffer
       (setq-local niwa--session session)
       (let* ((niwa-protected-paths (list (cons file 'inaccessible)))
-             (text (niwa-resource-notes-test--call t "Read" :file_path address)))
+             (text (niwa-resource-notes-test--call t "read" :file_path address)))
         (should (string-search "Review this" text))
         (should (string-search "Code unavailable" text))
         (should-not (string-search "marked-code" text))
         (should-not (string-search "source.el" text))
         (dolist (path (list "workspace://notes/" address))
           (should-not (string-search address (niwa-resource-notes-test--call
-                                             t "Grep" :pattern "marked-code" :path path))))
+                                             t "grep" :pattern "marked-code" :path path))))
         (setq niwa-protected-paths (list (cons file 'read-only)))
         (should (string-search "(marked-code)"
-                               (niwa-resource-notes-test--call t "Read" :file_path address))))))
+                               (niwa-resource-notes-test--call t "read" :file_path address))))))
   :doc "neither a vanished file nor a deleted range is a current live source"
   (niwa-resource-notes-test--workspace
     (with-temp-buffer
@@ -199,7 +199,7 @@
             (goto-char (overlay-start note))
             (insert "stale-code")
             (delete-file file)))
-        (let ((text (niwa-resource-notes-test--call t "Read" :file_path address)))
+        (let ((text (niwa-resource-notes-test--call t "read" :file_path address)))
           (should (string-search "Code unavailable" text))
           (should-not (string-match-p "marked-code\\|stale-code" text))))))
   :doc "cold inspection does not install notes, publish changes or start a conversation"
@@ -214,10 +214,10 @@
         (insert "Unsent draft")
         (should-not (niwa-notes-open workspace))
         (should (string-search address (niwa-resource-notes-test--call
-                                        t "Glob" :pattern "????????-*" :path "workspace://notes/")))
+                                        t "glob" :pattern "????????-*" :path "workspace://notes/")))
         (should (string-search address (niwa-resource-notes-test--call
-                                        t "Grep" :pattern "Review this" :path address)))
-        (should (string-search "unsent" (niwa-resource-notes-test--call t "Read" :file_path address)))
+                                        t "grep" :pattern "Review this" :path address)))
+        (should (string-search "unsent" (niwa-resource-notes-test--call t "read" :file_path address)))
         (should (eq (selected-window) window))
         (should (equal "Unsent draft" (buffer-string)))
         (should (= (point) (point-max)))
@@ -235,12 +235,12 @@
       (setq-local niwa--session session)
       (niwa-note-edit "Review λ一\nReview again" note)
       (let* ((hit (niwa-resource-notes-test--call
-                   t "Grep" :pattern "Review" :path "workspace://notes/"
+                   t "grep" :pattern "Review" :path "workspace://notes/"
                    :output_mode "content" :head_limit 1))
              (parts (progn (should (string-match "\\(workspace://notes/[^:]+\\):\\([0-9]+\\):Review λ一" hit))
                            (list (match-string 1 hit) (string-to-number (match-string 2 hit)))))
              (text (niwa-resource-notes-test--call
-                    t "Read" :file_path (car parts) :offset (cadr parts) :limit 1 :char_offset 7)))
+                    t "read" :file_path (car parts) :offset (cadr parts) :limit 1 :char_offset 7)))
         (should (equal address (car parts)))
         (should-not (string-search "Review again" hit))
         (should (string-search "λ一" text))
@@ -252,12 +252,12 @@
       (dolist (guess (list "workspace://notes/1" (concat address ".md") (concat address "/")
                            "workspace://notes/AAAA1111-2222-3333-4444-555555555555"
                            (format "notes://%s.md" (overlay-get note 'niwa-uuid))))
-        (niwa-resource-notes-test--call nil "Read" :file_path guess))
+        (niwa-resource-notes-test--call nil "read" :file_path guess))
       (niwa-session-artifacts-assert-new-mutation-authority session)
       (dolist (path (list "workspace://notes/" address))
         (niwa-resource-notes-test--call nil "ApplyPatch" :patch
                                         (concat "*** Begin Patch\n*** Delete File: " path "\n*** End Patch")))
-      (should (string-search "Review this" (niwa-resource-notes-test--call t "Read" :file_path address)))))
+      (should (string-search "Review this" (niwa-resource-notes-test--call t "read" :file_path address)))))
   :doc "a rendered collection link opens the retained note document in its caller's workspace"
   (niwa-resource-notes-test--workspace
     (niwa-note-done note)
@@ -292,11 +292,11 @@
       (niwa-note-done note)
       (niwa-instruction-store-flush t)
       (let ((niwa-notes-closed-max-age-days 0))
-        (niwa-resource-notes-test--call nil "Read" :file_path address)
+        (niwa-resource-notes-test--call nil "read" :file_path address)
         (should-not (string-search address (niwa-resource-notes-test--call
-                                            t "Glob" :pattern "*" :path "workspace://notes/"))))
-      (should (string-search "closed (done)" (niwa-resource-notes-test--call t "Read" :file_path address)))))
-  :doc "cancelling note Grep discards the snapshot and ignores late output"
+                                            t "glob" :pattern "*" :path "workspace://notes/"))))
+      (should (string-search "closed (done)" (niwa-resource-notes-test--call t "read" :file_path address)))))
+  :doc "cancelling note grep discards the snapshot and ignores late output"
   (niwa-resource-notes-test--workspace
     (with-temp-buffer
       (setq-local niwa--session session)
@@ -306,7 +306,7 @@
                      (setq snapshot default-directory deliver callback)
                      (plist-get options :teardown-callback))))
           (setq cancel (niwa-pipeline-run-tool-outcome
-                        (niwa-tool-ensure "Grep") (lambda (value) (push value outcomes))
+                        (niwa-tool-ensure "grep") (lambda (value) (push value outcomes))
                         '(:path "workspace://notes/" :pattern "marked-code"))))
         (should (file-exists-p (file-name-concat snapshot (overlay-get note 'niwa-uuid))))
         (funcall cancel)
@@ -316,7 +316,7 @@
         (should (eq 'cancelled (plist-get (car outcomes) :reason)))))))
 
 (niwa-deftest niwa-resource-workspace-note-delivery
-  (:quiet t :doc "Revoke access after Grep matches live code or a path without code")
+  (:quiet t :doc "Revoke access after grep matches live code or a path without code")
   (niwa-resource-notes-test--workspace
     (with-current-buffer (overlay-buffer note)
       (goto-char (overlay-start note))
@@ -335,13 +335,13 @@
                        (lambda (deliver &rest args)
                          (apply start (lambda (value) (setq pending (lambda () (funcall deliver value)))) args))))
               (niwa-pipeline-run-tool-outcome
-               (niwa-tool-ensure "Grep") (lambda (value) (setq outcome value))
+               (niwa-tool-ensure "grep") (lambda (value) (setq outcome value))
                (list :pattern pattern :path path :output_mode "content")))
             (niwa-test--await 10 "Missing pending note matches" pending)
             (should-not outcome)
             (let ((niwa-protected-paths (list (cons file (if revoke 'inaccessible 'read-only)))))
               (when revoke
-                (should-not (string-search pattern (niwa-resource-notes-test--call t "Read" :file_path address))))
+                (should-not (string-search pattern (niwa-resource-notes-test--call t "read" :file_path address))))
               (funcall pending))
             (if revoke
                 (progn
@@ -353,9 +353,9 @@
 (defun niwa-resource-notes-test--store-errors (root address &rest guidance)
   "Check GUIDANCE for ADDRESS and its collection without revealing ROOT."
   (dolist (path (list address "workspace://notes/"))
-    (dolist (message (list (niwa-resource-notes-test--call nil "Read" :file_path path)
-                           (niwa-resource-notes-test--call nil "Glob" :pattern "*" :path path)
-                           (niwa-resource-notes-test--call nil "Grep" :pattern "Review" :path path)))
+    (dolist (message (list (niwa-resource-notes-test--call nil "read" :file_path path)
+                           (niwa-resource-notes-test--call nil "glob" :pattern "*" :path path)
+                           (niwa-resource-notes-test--call nil "grep" :pattern "Review" :path path)))
       (should (string-match-p (concat (regexp-quote path) "\\(?:[ )]\\|\\'\\)") message))
       (dolist (private (list root ".niwa" "instructions.el"))
         (should-not (string-search private message)))
@@ -518,7 +518,7 @@
 (niwa-deftest niwa-tool-fs-search-grep/notes (:quiet t)
   ,test
   (test)
-  :doc "searches note text and source with followable addresses and Read line numbers"
+  :doc "searches note text and source with followable addresses and read line numbers"
   (niwa-resource-notes-test--workspace
     (dolist (path (list "workspace://notes/" address))
       (dolist (mode '("files_with_matches" "content" "count"))

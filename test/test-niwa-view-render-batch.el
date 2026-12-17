@@ -612,13 +612,13 @@ Turns below TEXT stay offscreen, so they remain pending placeholders."
     (niwa-view-test--insert-data data-buf "Prompt\n" nil)
     (niwa-view-test--insert-data
      data-buf
-     (concat "(:name \"Read\" :args (:file_path \"/tmp/remembered.el\"))\n\n"
+     (concat "(:name \"read\" :args (:file_path \"/tmp/remembered.el\"))\n\n"
              (make-string 800 ?x) "\nUntruncated last body line.\n")
      '(tool . "remembered"))
     (niwa-view-test--insert-data data-buf "Done.\n" 'response)
     (with-current-buffer view-buf
       (niwa-view--full-rerender)
-      (goto-char (point-min)) (search-forward "Read:")
+      (goto-char (point-min)) (search-forward "read:")
       (niwa-view-toggle-section)
       (should (string-search "Untruncated last body line." (buffer-string)))
       (niwa-view-test--insert-composer-draft "> draft\nsecond line" 4)

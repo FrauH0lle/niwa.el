@@ -24,7 +24,7 @@
             record root-turn)
         (write-region "Evidence" nil file nil 'silent)
         (setq-local gptel-system-prompt "Root fixture"
-                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
         (niwa-session-add-reminder
          session (niwa-reminders-make-user-revised-patch "ROOT-ONLY-REMINDER"))
         (unwind-protect
@@ -37,14 +37,14 @@
                                         (promptAcknowledgement . ,(if (or (not root-turn) receipt) t :false))
                                         (responseText . "Completed")
                                         (toolBatches . ,(if root-turn
-                                                            (vector (vector `((name . "Read") (id . "root-read")
+                                                            (vector (vector `((name . "read") (id . "root-read")
                                                                               (args . ((file_path . ,file))))))
                                                           []))))))))
               (niwa-agent-control-spawn
                session "reader" "Inspect this task."
                (lambda (value) (setq record (plist-get value :record)))
                :agent (niwa-agent--create :name "reader" :description "Read evidence"
-                                            :tools '(Read) :system-prompt "Child fixture"
+                                            :tools '((:tool ("niwa" "read"))) :system-prompt "Child fixture"
                                             :reminders (list (niwa-reminders-make-user-revised-patch "CHILD-ONLY-REMINDER"))))
               (niwa-test--await 5 "Roster child did not settle"
                 (not (niwa-agent-control-active-turn-p session)))
@@ -81,7 +81,7 @@
              (commits 0) queued)
         (write-region "Evidence" nil file nil 'silent)
         (setq-local gptel-system-prompt "Reminder fixture"
-                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
         (unless (eq receipt 'silent)
           (niwa-reminders-install-defaults session)
           (niwa-session-add-reminder session reminder)
@@ -107,8 +107,8 @@
                             :meta `((hookCommand . ,hook) (promptAcknowledgement . ,(if receipt t :false))
                                     (compactBeforeBatch . ,(when (eq receipt 'compact) 0))
                                     (responseText . "Completed")
-                                    (toolBatches . [[((name . "Read") (id . "read-1") (args . ((file_path . ,file))))]
-                                                    [((name . "Read") (id . "read-2") (args . ((file_path . ,file))))]])))))))
+                                    (toolBatches . [[((name . "read") (id . "read-1") (args . ((file_path . ,file))))]
+                                                    [((name . "read") (id . "read-2") (args . ((file_path . ,file))))]])))))))
           (insert "Use current reminders")
           (niwa--send-request "Use current reminders")
           (niwa-test--await 5 "Reminder turn did not settle" (not (niwa-turn-busy-p buffer)))
@@ -172,15 +172,15 @@
               (list :status 'accepted :accepted-path plan-path))
         (niwa-reminders-install-defaults session)
         (setq-local gptel-system-prompt "Plan reference fixture"
-                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
                     (lambda (_system mcp _model _effort &optional id hook)
                       (list :meta `((hookCommand . ,hook) (compactBeforeBatch . 1)
                                     (compactAcknowledgement . ,(if receipt t :false))
                                     (responseText . "Completed")
-                                    (toolBatches . [[((name . "Read") (id . "read-1") (args . ((file_path . ,file))))]
-                                                    [((name . "Read") (id . "read-2") (args . ((file_path . ,file))))]])))))))
+                                    (toolBatches . [[((name . "read") (id . "read-1") (args . ((file_path . ,file))))]
+                                                    [((name . "read") (id . "read-2") (args . ((file_path . ,file))))]])))))))
           (insert "Continue the accepted plan")
           (niwa--send-request "Continue the accepted plan")
           (niwa-test--await 5 "Accepted-plan turn did not settle"
@@ -205,7 +205,7 @@
         (write-region "Other evidence" nil other nil 'silent)
         (write-region "ORIGINAL-PATH-GUIDANCE-5341" nil instructions nil 'silent)
         (setq-local gptel-system-prompt "Compacted path context fixture"
-                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
         (cl-letf (((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
                     (lambda (_system mcp _model _effort &optional id hook)
@@ -224,9 +224,9 @@
                             :meta `((hookCommand . ,hook) (compactBeforeBatch . 1) (preToolHook . t)
                                     (compactAcknowledgement . ,(if (eq change 'missing-receipt) :false t))
                                     (responseText . "Completed")
-                                    (toolBatches . [[((name . "Read") (id . "scoped-read") (args . ((file_path . ,file))))]
-                                                    [((name . "Read") (id . "other-read") (args . ((file_path . ,other))))]])
-                                    (continuationPrompts . [((toolBatches . [[((name . "Read") (id . "continued-other")
+                                    (toolBatches . [[((name . "read") (id . "scoped-read") (args . ((file_path . ,file))))]
+                                                    [((name . "read") (id . "other-read") (args . ((file_path . ,other))))]])
+                                    (continuationPrompts . [((toolBatches . [[((name . "read") (id . "continued-other")
                                                                                (args . ((file_path . ,other))))]]))])))))))
           (insert "Continue with current path instructions after compaction")
           (niwa--send-request "Continue with current path instructions after compaction")
@@ -261,7 +261,7 @@
       (write-region "BROAD-2358" nil (file-name-concat second-dir "AGENTS.md") nil 'silent)
       (write-region "LOCAL-4863" nil (file-name-concat second-dir "AGENTS.local.md") nil 'silent)
       (write-region "DEEP-3297" nil (file-name-concat deep-dir "AGENTS.md") nil 'silent)
-      (niwa-tool-ensure "Read")
+      (niwa-tool-ensure "read")
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
@@ -271,13 +271,13 @@
                           (list :meta `((hookCommand . ,hook) (fixtureSessionId . ,system)
                                         (compactBeforeBatch . ,(unless first 1))
                                         (responseText . "Completed")
-                                        (toolBatches . [[((name . "Read") (id . "scoped-read") (args . ((file_path . ,file))))]
-                                                        [((name . "Read") (id . "other-read") (args . ((file_path . ,other))))]]))))))))
+                                        (toolBatches . [[((name . "read") (id . "scoped-read") (args . ((file_path . ,file))))]
+                                                        [((name . "read") (id . "other-read") (args . ((file_path . ,other))))]]))))))))
             (dolist (name '("first" "second"))
               (niwa-agent-control-spawn
                session name "Read the assigned evidence."
                (lambda (value) (should-not (plist-get value :error)) (push (plist-get value :record) records))
-               :agent (niwa-agent--create :name name :description "Read evidence" :tools '(Read) :system-prompt name))
+               :agent (niwa-agent--create :name name :description "Read evidence" :tools '((:tool ("niwa" "read"))) :system-prompt name))
               (niwa-test--await 5 "Scoped child did not settle"
                 (not (niwa-agent-control-active-turn-p session)))
               (should (string-suffix-p "Completed" (niwa-agent-record-settled-result (car records)))))

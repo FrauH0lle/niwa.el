@@ -1701,7 +1701,7 @@
                      (:hook-rules (rule))
                      (:model model)
                      (:effort high)
-                     (:bridge-tools ("Read"))))
+                     (:bridge-tools ("read"))))
     (should-not
      (niwa-view--steering-request-context-supported-p context)))
   (should-not

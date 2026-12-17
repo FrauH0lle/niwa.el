@@ -22,7 +22,7 @@
 (niwa-deftest niwa-tool-fs-search-virtual-authority (:quiet t)
   ,test
   (test)
-  :doc "registered virtual Grep reads session resources through local helpers"
+  :doc "registered virtual grep reads session resources through local helpers"
   (let* ((root (make-temp-file "niwa-search-authority-" t))
          (workspace (niwa-workspace--create :root root :id root :type 'project))
          (session (niwa-session--create :session-id "s"
@@ -66,9 +66,9 @@
                                          :reads reads) launches)
                              (apply start-helper callback name command reads writes keys))))
                   (niwa-pipeline-run-tool
-                   (niwa-tool-get "Grep") (lambda (value) (setq result value))
+                   (niwa-tool-get "grep") (lambda (value) (setq result value))
                    (list :path address :pattern "DECISIVE" :output_mode "content"))
-                  (niwa-test--await 10 "registered Grep settlement" result))
+                  (niwa-test--await 10 "registered grep settlement" result))
                 (should (string-search "DECISIVE" result))
                 (should (string-search (string-remove-suffix "/" address) result))
                 (should (= 1 (length launches)))

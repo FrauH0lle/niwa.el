@@ -703,7 +703,7 @@
                                               (map-nested-elt event '(params message message content)))
                                          (try-interrupt)))
                             :meta `((hookCommand . ,hook) (suppressResponseOnStop . t) (preToolHook . t)
-                                    (toolBatches . [[((name . "Read") (id . "read-evidence")
+                                    (toolBatches . [[((name . "read") (id . "read-evidence")
                                                       (args . ((file_path . ,file))))]])))))))
           (when ,acp (niwa-claude-code-register))
           (setq watchdog (niwa-session-mail-test--root workspace "Watchdog")
@@ -711,7 +711,7 @@
                 session (buffer-local-value 'niwa--session worker))
           (niwa-session-mail-test--bound-job workspace watchdog "Watchdog" 'workspace)
           (with-current-buffer worker
-            (setq-local gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+            (setq-local gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
             (niwa--submit-generated-turn "Read the evidence" nil nil nil 'background-event))
           (niwa-test--await 10 "Background prompt did not reach provider"
             (if ,acp (file-exists-p (concat gate ".ready")) payloads))

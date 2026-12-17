@@ -32,11 +32,11 @@
                           (list :args (list peer)
                                 :meta `((fixtureSessionId . ,native)
                                         (responseText . ,(format "%s phase %d complete" native phase))
-                                        (toolBatches . [[((name . "Read")
+                                        (toolBatches . [[((name . "read")
                                                          (id . ,(format "%s-%d" native phase))
                                                          (args . ((file_path . ,evidence))))]]))))))))
             (niwa-claude-code-register)
-            (dolist (name '("Read" "send-message")) (niwa-tool-ensure name))
+            (dolist (name '("read" "send-message")) (niwa-tool-ensure name))
             (make-directory scope t)
             (write-region (format "Use RESTART-PATH-PHASE-%d" phase) nil instructions nil 'silent)
             (write-region "Restart evidence" nil evidence nil 'silent)
@@ -65,7 +65,7 @@
                   (error "Child restore failed: %s" niwa-test--captured))))
             (with-current-buffer buffer
               (setq-local gptel-system-prompt "Root restart fixture"
-                          gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                          gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
               (goto-char (point-max))
               (insert (format "\nRoot turn %d" phase))
               (let ((owner (niwa--send-request (format "Root turn %d" phase))))
@@ -79,7 +79,7 @@
                    session "reader" "Read the evidence."
                    (lambda (result) (setq child (plist-get result :record)))
                    :agent (niwa-agent--create :name "reader" :description "Inspect evidence"
-                                                :tools '(Read) :system-prompt "Child restart fixture"))
+                                                :tools '((:tool ("niwa" "read"))) :system-prompt "Child restart fixture"))
                 (setq child (niwa-agent-control--record-at-path session "/root/reader"))
                 (should child)
                 (setq-local gptel-model 'haiku)

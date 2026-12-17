@@ -595,7 +595,7 @@
       (should (string-match-p "\\`sessions://[^/]+/executions/output/executions/" address))
       (should (string-match-p "tool output truncated" output))
       (should (string-match-p
-               (regexp-quote (format "Read(file_path=%S, offset=1" address))
+               (regexp-quote (format "read(file_path=%S, offset=1" address))
                output)))))
 
 (niwa-deftest niwa-execution--collect-stderr ()

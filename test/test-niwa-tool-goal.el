@@ -170,7 +170,7 @@ and `verify-callback' delivers the verifier outcome."
         (niwa-session-tool-inspections niwa--session) '((:inspect goal)))
   (let (outcome)
     (niwa-pipeline-run-tool-outcome
-     (niwa-tool-ensure "Read") (lambda (value) (setq outcome value))
+     (niwa-tool-ensure "read") (lambda (value) (setq outcome value))
      '(:file_path "sessions://current/goal"))
     (niwa-test--await 5 "Goal read did not settle" outcome)
     (ert-info ((format "%S" outcome))
@@ -535,7 +535,7 @@ and `verify-callback' delivers the verifier outcome."
     (setq-local niwa--agent-invocation nil)
     (plist-put (gptel-fsm-info fsm) :context '(:niwa-context-summary t))
     (should-not (niwa-tool-goal-available-p 'goal fsm))
-    (should (niwa-tool-goal-available-p "Read" fsm)))
+    (should (niwa-tool-goal-available-p "read" fsm)))
 
   :doc "an unrelated root dispatch does not lend visibility or tools to other owners"
   (niwa-tool-goal-test--with-request
@@ -545,19 +545,19 @@ and `verify-callback' delivers the verifier outcome."
     (with-temp-buffer
       (let ((parent (niwa-session--create :root-buffer (current-buffer)
                                           :tool-catalog '((("niwa" "goal-create") . "goal")
-                                                          (("niwa" "Glob") . "files")))))
+                                                          (("niwa" "glob") . "files")))))
         (setq-local niwa--session parent
-                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-get "Read"))))
+                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-get "read"))))
         (with-temp-buffer
           (let ((child (niwa-agent-invocation--create
                         :parent-session parent :buffer (current-buffer)
-                        :tool-catalog '((("niwa" "Grep") . "search")))))
+                        :tool-catalog '((("niwa" "grep") . "search")))))
             (setq-local niwa--session parent niwa--agent-invocation child
                         gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-get "ApplyPatch"))))
             (with-current-buffer (plist-get (gptel-fsm-info fsm) :buffer)
-              (should (equal '("ApplyPatch" "Grep") (niwa-tools--eval-roster child)))
-              (should (equal '("Read" "Glob") (niwa-tools--eval-roster parent)))
-              (should (equal '("Read" "goal-create" "Glob")
+              (should (equal '("ApplyPatch" "grep") (niwa-tools--eval-roster child)))
+              (should (equal '("read" "glob") (niwa-tools--eval-roster parent)))
+              (should (equal '("read" "goal-create" "glob")
                              (niwa-tools--eval-roster parent :include-hidden t)))
               (should (equal '("goal-create") (niwa-tools--eval-roster
                                            parent :include-hidden t :restriction '("goal-create"))))))))))

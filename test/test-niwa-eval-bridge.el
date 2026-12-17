@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 ;; Exercise the gptel tool callback and Claude Code MCP bridge with the same
-;; real eval, Read, cancellation, and child process paths.
+;; real eval, read, cancellation, and child process paths.
 
 ;;; Code:
 
@@ -79,7 +79,7 @@
                        (list :cancel (lambda () (cl-incf cancelled))))))
           (setq-local gptel-tools
                       (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-get name)))
-                              '("eval" "Read" "agent-start" "wait-for-mail" "bash" "execution-io")))
+                              '("eval" "read" "agent-start" "wait-for-mail" "bash" "execution-io")))
           (setf (niwa-session-tool-catalog niwa--session)
                 '((("niwa" "EvalProbe") . "Fixture effect")
                   (("niwa" "EvalWait") . "Fixture wait")))
@@ -110,11 +110,11 @@
                                     (niwa-call-tool \"EvalProbe\" :value \"late\"))" catalog))
               (should (string-search "not available in this eval" (car (result))))
               (should-not received))
-            (send "(list niwa-eval-test--editor-state (niwa-call-tool \"EvalProbe\" :value (niwa-call-tool \"Read\" :file_path \"input.txt\")))")
+            (send "(list niwa-eval-test--editor-state (niwa-call-tool \"EvalProbe\" :value (niwa-call-tool \"read\" :file_path \"input.txt\")))")
             (pcase-let ((`(,text . ,facts) (result)))
               (should (string-match-p "(editor-only 1)" text))
               (should (string-match-p "bridge sample" (car received)))
-              (should (equal '("Read" "EvalProbe")
+              (should (equal '("read" "EvalProbe")
                              (mapcar (lambda (row) (plist-get row :tool))
                                      (plist-get facts :calls))))
               (should (equal (car received) (plist-get (car (plist-get facts :calls)) :result))))
@@ -190,14 +190,14 @@
         (dolist (allowed '(nil t))
           (setq-local gptel-tools
                       (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-get name)))
-                              (if allowed '("eval" "Read" "Glob" "Grep") '("eval"))))
+                              (if allowed '("eval" "read" "glob" "grep") '("eval"))))
           (setq-local niwa--current-request
                       (niwa-request--create
                        :origin "/root" :session niwa--session
                        :context (list :buffer (current-buffer) :tools gptel-tools)))
-          (dolist (case '((("Read" :file_path "mcp://docs/db%3Aone") "body")
-                          (("Glob" :path "mcp://docs" :pattern "Map") "mcp://docs/db%3Aone")
-                          (("Grep" :path "mcp://docs" :pattern "Map") "mcp://docs/db%3Aone")))
+          (dolist (case '((("read" :file_path "mcp://docs/db%3Aone") "body")
+                          (("glob" :path "mcp://docs" :pattern "Map") "mcp://docs/db%3Aone")
+                          (("grep" :path "mcp://docs" :pattern "Map") "mcp://docs/db%3Aone")))
             (let (output)
               (niwa-eval-test--send
                'gptel (prin1-to-string (cons 'niwa-call-tool (car case))) "live"
@@ -218,13 +218,13 @@
           (niwa--define-presets)
           (cl-letf (((symbol-function 'niwa-agents--setup-for-request) #'ignore))
             (niwa-preset-apply 'niwa-bash))
-          (should-not (member "Read" (mapcar #'gptel-tool-name gptel-tools)))
+          (should-not (member "read" (mapcar #'gptel-tool-name gptel-tools)))
           (setq-local niwa--current-request
                       (niwa-request--create
                        :origin "/root" :session niwa--session
                        :context (list :buffer (current-buffer) :tools gptel-tools)))
           (niwa-eval-test--send
-           'gptel "(niwa-call-tool \"Read\" :file_path \"niwa://docs/tools/execution.md\")" "live"
+           'gptel "(niwa-call-tool \"read\" :file_path \"niwa://docs/tools/execution.md\")" "live"
            (lambda (result &rest _) (setq output result)))
           (niwa-eval-test--wait (lambda () output))
           (should (string-search "eval process and state" (format "%s" output))))

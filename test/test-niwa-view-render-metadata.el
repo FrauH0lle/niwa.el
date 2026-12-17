@@ -105,8 +105,8 @@
                    data-buf "real-call" '(:exit-code 0))))))
     (niwa-view-test--insert-data
      data-buf
-     (concat "#+begin_tool (Read :file_path \"neighbor.el\")\n"
-             "(:name \"Read\" :args (:file_path \"neighbor.el\"))\n\n"
+     (concat "#+begin_tool (read :file_path \"neighbor.el\")\n"
+             "(:name \"read\" :args (:file_path \"neighbor.el\"))\n\n"
              "neighbor output\n#+end_tool\n")
      '(tool . "neighbor-call"))
     (with-current-buffer view-buf
@@ -134,7 +134,7 @@
           (let ((row (match-beginning 0)))
             (should (eq 'tool-summary (get-text-property row 'niwa-view-type)))
             (should (string-search "✓ bash: cat transcript" (buffer-string)))
-            (should (string-search "Read: neighbor.el" (buffer-string)))
+            (should (string-search "read: neighbor.el" (buffer-string)))
             (should-not (string-search "? bash" (buffer-string)))
             (if expanded
                 (should-not (get-text-property row 'niwa-view-collapsed))

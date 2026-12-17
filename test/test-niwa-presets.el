@@ -362,8 +362,8 @@
               (niwa-tool-resolve (plist-get metadata :tool-specs)))
              (active
               (mapcar #'niwa-tool-name (plist-get resolved :active))))
-        (should (equal '("ApplyPatch" "Delegate" "Glob" "Grep" "Inbox" "Read" "bash" "eval" "execution-io"
-                         "monitor" "notify" "schedule" "skill")
+        (should (equal '("ApplyPatch" "Delegate" "Inbox" "bash" "eval" "execution-io" "glob" "grep"
+                         "monitor" "notify" "read" "schedule" "skill")
                        (sort active #'string<))))))
 
   :doc "offers schedule in the implementation preset's native roster"
@@ -465,7 +465,7 @@
         (gptel--known-presets nil))
     (niwa-tools-register)
     (niwa--define-presets)
-    (pcase-dolist (`(,preset . ,names) '((niwa-lean "Read" "bash" "ApplyPatch" "eval")
+    (pcase-dolist (`(,preset . ,names) '((niwa-lean "read" "bash" "ApplyPatch" "eval")
                                          (niwa-bash "bash" "eval")))
       (with-temp-buffer
         (niwa-preset--refresh-tools preset)
@@ -485,17 +485,17 @@
                                           (plist-get (niwa-preset--resolved-metadata preset)
                                                      :tool-specs))
                                          :discoverable))))
-        (should (equal (append (and (eq preset 'niwa-bash) '("Read"))
+        (should (equal (append (and (eq preset 'niwa-bash) '("read"))
                                '("execution-io" "execution-stop"))
                        deferred))))
     ;; Negative control: the default preset offers the registered tools.
     (with-temp-buffer
       (niwa-preset--refresh-tools 'niwa-implement)
-      (let ((read (cl-find "Read" gptel-tools :key #'gptel-tool-name :test #'equal)))
-        (should (eq read (niwa-tool-gptel-tool (niwa-tool-get "Read")))))))
+      (let ((read (cl-find "read" gptel-tools :key #'gptel-tool-name :test #'equal)))
+        (should (eq read (niwa-tool-gptel-tool (niwa-tool-get "read")))))))
 
   :doc "keeps lean description copies until a registration invalidates them"
-  (let ((specs '((:tool "Read" :description "Short."))))
+  (let ((specs '((:tool "read" :description "Short."))))
     (niwa-tools-register)
     (let* ((active (plist-get (niwa-tool-resolve-gptel specs) :active))
            (first (car active)))
@@ -510,13 +510,13 @@
   :doc "an extra naming a preset's described tool adds no duplicate"
   (let ((niwa-preset--registry nil)
         (gptel--known-presets nil)
-        (niwa-preset-extra-tool-specs '((niwa-lean (:tool "bash") (:tool "Glob")))))
+        (niwa-preset-extra-tool-specs '((niwa-lean (:tool "bash") (:tool "glob")))))
     (niwa-tools-register)
     (niwa--define-presets)
     (with-temp-buffer
       (niwa-preset--refresh-tools 'niwa-lean)
       (niwa-preset--setup-extras 'niwa-lean)
-      (should (equal '("Read" "bash" "ApplyPatch" "eval" "Glob")
+      (should (equal '("read" "bash" "ApplyPatch" "eval" "glob")
                      (mapcar #'gptel-tool-name gptel-tools)))
       ;; The preset's short description wins over the extra's registered one.
       (should (string-search "Manual: niwa://docs/tools/execution.md"
@@ -578,7 +578,7 @@
     (niwa-define-tool
       :name "TestRead"
       :handler #'ignore
-      :description "Read"
+      :description "read"
       :groups (testgrp))
     (niwa-define-preset test-preset
       :description "A test preset"
@@ -870,8 +870,8 @@
           '((catalog-test (:discoverable (:tool "tree-sitter"))))))
     (niwa-tools-register)
     (niwa-preset--define 'catalog-test
-                           '(:tools ((:tool "Read") (:tool "eval") (:discoverable (:tool "imenu")))))
-    (niwa-preset--define 'read-test '(:tools ((:tool "Read"))))
+                           '(:tools ((:tool "read") (:tool "eval") (:discoverable (:tool "imenu")))))
+    (niwa-preset--define 'read-test '(:tools ((:tool "read"))))
     (with-temp-buffer
       (setq-local niwa--session session)
       (dotimes (_ 2)
@@ -883,7 +883,7 @@
           (dolist (name '("tree-sitter" "imenu"))
             (should (string-search "[live eval" (cdr (assoc name entries)))))
           (should (equal before gptel-tools))
-          (should (equal '("Read" "eval") (mapcar #'gptel-tool-name gptel-tools)))
+          (should (equal '("read" "eval") (mapcar #'gptel-tool-name gptel-tools)))
           (should (equal '("imenu" "tree-sitter")
                          (mapcar #'cadar (niwa-session-tool-catalog session))))))
       (niwa-preset--setup-catalog 'read-test)
@@ -1072,7 +1072,7 @@
                  '("alpha" "beta")))
         ;; A native Agent extra lands after the preset's own tools.
         (niwa-preset-extra-tool-specs
-         '((test-session-a (:tool "agent-start") (:tool "Glob"))))
+         '((test-session-a (:tool "agent-start") (:tool "glob"))))
         schema
         (buffer-a (generate-new-buffer " *preset-agent-a*"))
         (buffer-b (generate-new-buffer " *preset-agent-b*"))
@@ -1084,10 +1084,10 @@
               (gptel-model 'gpt-4o-mini))
           (niwa-tools-register)
           (niwa-define-preset test-session-a
-            :tools ((:tool "Read") (:tool "agent-start"))
+            :tools ((:tool "read") (:tool "agent-start"))
             :agents (alpha beta))
           (niwa-define-preset test-session-b
-            :tools ((:tool "Read") (:tool "agent-start"))
+            :tools ((:tool "read") (:tool "agent-start"))
             :agents ())
           (niwa-preset-apply 'test-session-a buffer-a)
           (with-current-buffer buffer-a
@@ -1108,7 +1108,7 @@
             (should (= 1 (funcall agent-count)))
             (niwa-agents--setup-for-request 'test-session-a)
             (should (= 1 (funcall agent-count)))
-            (dolist (name '("Read" "Glob"))
+            (dolist (name '("read" "glob"))
               (should (memq (niwa-tool-gptel-tool (niwa-tool-get name))
                             gptel-tools)))
             (should (equal schema (niwa-presets-test--payload-agent)))))
@@ -1184,7 +1184,7 @@
         (gptel--known-presets nil))
     (niwa-tools-register)
     (niwa--define-presets)
-    (niwa-define-preset test-preset :tools ((:tool "Read")) :agents ())
+    (niwa-define-preset test-preset :tools ((:tool "read")) :agents ())
     (with-temp-buffer
       (setq-local niwa--session (niwa-session--create :name "test"))
       (niwa-preset-apply 'niwa-implement)

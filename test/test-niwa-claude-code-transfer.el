@@ -54,12 +54,12 @@
       (niwa-model-set-session-provider
        session (niwa-model-resolve-provider "Claude Code:sonnet") buffer)
       (setq-local gptel-system-prompt "Transfer fixture"
-                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read")))
+                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read")))
                   gptel-prompt-transform-functions nil)
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
                   (lambda (_system mcp _model _effort &optional id _hook)
-                    (list :meta `((toolBatches . [[((name . "Read") (id . "transfer-read")
+                    (list :meta `((toolBatches . [[((name . "read") (id . "transfer-read")
                                                     (args . ((file_path . ,source))))]])
                                   (compactionEvents .
                                                     [((sessionUpdate . "agent_message_chunk")

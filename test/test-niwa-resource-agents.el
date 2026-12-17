@@ -39,7 +39,7 @@
                       :invocation (niwa-agent-invocation--create :started-at (current-time))
                       :working-directory cwd :settled-result "private payload")))
         (niwa-session--set-agent-registry niwa--session (list (cons "/root/work" record)))
-        (let ((tree (niwa-resource-agents-test--call t "Read" :file_path "sessions://current/agents/")))
+        (let ((tree (niwa-resource-agents-test--call t "read" :file_path "sessions://current/agents/")))
           (dolist (field '("/root " "default" "/root/work " "worker" "waiting" "quiet_seconds"))
             (should (string-search field tree)))
           (should (string-search cwd tree))
@@ -65,7 +65,7 @@
                                  :working-directory (file-name-concat remote "next")))))
         (with-temp-buffer
           (setq-local niwa--session owner niwa--agent-invocation turn default-directory cwd)
-          (let ((text (niwa-resource-agents-test--call t "Read" :file_path "sessions://current/agents/")))
+          (let ((text (niwa-resource-agents-test--call t "read" :file_path "sessions://current/agents/")))
             (should (string-search (concat "sessions://" (niwa-session-session-id owner) "/agents/root/work") text))
             (should-not (string-search "/niwamock:" text))
             (should (string-search (file-name-concat native "active") text))
@@ -81,11 +81,11 @@
                       :settled-outcome 'completed :settled-result "{\"a/b\":\"first\"}"))
              (alias "sessions://current/agents/root/work#/a~1b"))
         (niwa-session--set-agent-registry niwa--session (list (cons "/root/work" record)))
-        (let* ((tree (niwa-resource-agents-test--call t "Read" :file_path "sessions://here/agents/"))
+        (let* ((tree (niwa-resource-agents-test--call t "read" :file_path "sessions://here/agents/"))
                (link (car (member "sessions://here/agents/root/work" (split-string tree)))))
           (should link)
-          (should (string-search "first" (niwa-resource-agents-test--call t "Read" :file_path link)))
-          (should (string-search "first" (niwa-resource-agents-test--call t "Read" :file_path alias)))
+          (should (string-search "first" (niwa-resource-agents-test--call t "read" :file_path link)))
+          (should (string-search "first" (niwa-resource-agents-test--call t "read" :file_path alias)))
           (let ((attempt (niwa-resource-prepare 'read alias (list :session niwa--session))))
             (setf (niwa-agent-record-activity record) 'starting)
             (let ((status (plist-get (niwa-resource-execute attempt) :result)))
@@ -94,7 +94,7 @@
               (should-not (string-search "first" status))))
           (setf (niwa-agent-record-activity record) 'idle
                 (niwa-agent-record-settled-result record) "{\"a/b\":\"second\"}")
-          (should (string-search "second" (niwa-resource-agents-test--call t "Read" :file_path alias)))
+          (should (string-search "second" (niwa-resource-agents-test--call t "read" :file_path alias)))
           (should (equal "{\"a/b\":\"second\"}" (niwa-agent-record-settled-result record))))))))
 
 (niwa-deftest niwa-resource-agents-peer
@@ -110,33 +110,33 @@
                                               :mailbox mail)))
       (niwa-session--set-agent-registry peer (list (cons "/root/work" record)))
       (with-current-buffer caller
-        (should (string-search link (niwa-resource-agents-test--call t "Read" :file_path base)))
+        (should (string-search link (niwa-resource-agents-test--call t "read" :file_path base)))
         (let* ((niwa-admission-lag-gate t)
                (niwa-admission--closed-since (float-time))
-               (tree (niwa-resource-agents-test--call t "Read" :file_path link)))
+               (tree (niwa-resource-agents-test--call t "read" :file_path link)))
           (should (string-search "/root/work" tree))
           (should (string-search "delayed_by=editor lag" tree))
           (dolist (secret (list (concat link "root/work") "private" "queued mail"))
             (should-not (string-search secret tree))))
         (dolist (tail '("root/work" "root/work#/x" "root/absent"))
           (should (string-search "owning session" (niwa-resource-agents-test--call
-                                                   nil "Read" :file_path (concat link tail)))))
-        (let ((hit (niwa-resource-agents-test--call t "Glob" :pattern "root/*" :path link)))
+                                                   nil "read" :file_path (concat link tail)))))
+        (let ((hit (niwa-resource-agents-test--call t "glob" :pattern "root/*" :path link)))
           (should (string-search (concat link ":3") hit))
           (should (string-search "/root/work" hit))
-          (should (equal hit (niwa-resource-agents-test--call t "Grep" :pattern "worker" :path link)))
+          (should (equal hit (niwa-resource-agents-test--call t "grep" :pattern "worker" :path link)))
           (should-not (string-search (concat link "root/work") hit)))
         (let ((attempt (niwa-resource-prepare 'read link (list :session niwa--session))))
           (niwa-coordination-set-external-origin niwa--session t)
           (should-error (niwa-resource-execute attempt) :type 'niwa-resource-unavailable)
-          (niwa-resource-agents-test--call nil "Read" :file_path link)
-          (dolist (name '("Glob" "Grep"))
+          (niwa-resource-agents-test--call nil "read" :file_path link)
+          (dolist (name '("glob" "grep"))
             (niwa-resource-agents-test--call nil name :path link :pattern "work")))
         (should (eq 'idle (niwa-agent-record-activity record)))
         (should (equal '((:wake t :body "queued mail")) (niwa-agent-record-mailbox record)))))))
 
 (niwa-deftest niwa-resource-agents-search
-  (:doc "Match exactly the requested subtree and cite Read lines, never search payloads")
+  (:doc "Match exactly the requested subtree and cite read lines, never search payloads")
   (niwa-coordination-test--with-workspace
     (with-temp-buffer
       (setq-local niwa--session (niwa-session-create "Caller" workspace nil "here"))
@@ -148,24 +148,24 @@
                                     :settled-outcome 'completed :settled-result "needle"))))
       (let* ((link "sessions://here/agents/")
              (alias "sessions://current/agents/")
-             (hits (niwa-resource-agents-test--call t "Grep" :path alias :pattern "^/root/a(/| )"
+             (hits (niwa-resource-agents-test--call t "grep" :path alias :pattern "^/root/a(/| )"
                                                    :output_mode "content"))
-             (names (niwa-resource-agents-test--call t "Glob" :path alias :pattern "root/a/*")))
+             (names (niwa-resource-agents-test--call t "glob" :path alias :pattern "root/a/*")))
         (should (string-search (concat link "root/a/b") names))
         (should (equal names (niwa-resource-agents-test--call
-                              t "Grep" :path alias :pattern "^/root/a/" :head_limit 1)))
+                              t "grep" :path alias :pattern "^/root/a/" :head_limit 1)))
         (should-not (string-search "root/ab" names))
         (should-not (string-search "/root/ab" hits))
         (should (string-search (concat link ":3:/root/a ") hits))
         (should (string-search (concat link ":4:/root/a/b ") hits))
         (should (string-search "/root/a/b " (niwa-resource-agents-test--call
-                                             t "Read" :file_path link :offset 4 :limit 1)))
-        (should-not (string-search link (niwa-resource-agents-test--call t "Grep" :path alias :pattern "needle")))
-        (dolist (name '("Glob" "Grep"))
+                                             t "read" :file_path link :offset 4 :limit 1)))
+        (should-not (string-search link (niwa-resource-agents-test--call t "grep" :path alias :pattern "needle")))
+        (dolist (name '("glob" "grep"))
           (niwa-resource-agents-test--call nil name :path (concat link "root/a") :pattern "needle"))
         (niwa-resource-agents-test--call nil "ApplyPatch" :patch
                                          (concat "*** Begin Patch\n*** Delete File: " link "root/a\n*** End Patch"))
-        (should (string-search "needle" (niwa-resource-agents-test--call t "Read" :file_path (string-trim names))))))))
+        (should (string-search "needle" (niwa-resource-agents-test--call t "read" :file_path (string-trim names))))))))
 
 (niwa-deftest niwa-resource-agents-links
   (:doc "Follow the roster through an activity citation to a result, not a transcript")
@@ -183,7 +183,7 @@
         (should (string-search "`sessions://`" roster))
         (should (string-search "agents" roster))
         (should-not (string-search "agent://" roster))
-        (insert (niwa-resource-agents-test--call t "Grep" :pattern "worker" :output_mode "content"
+        (insert (niwa-resource-agents-test--call t "grep" :pattern "worker" :output_mode "content"
                                                  :path "sessions://current/agents/"))
         (niwa-view--decorate-markdown-in-range (point-min) (point-max))
         (unwind-protect
@@ -214,7 +214,7 @@
                        (lambda (deliver &rest args)
                          (apply start (lambda (value) (setq pending (lambda () (funcall deliver value)))) args))))
               (let ((cancel (niwa-pipeline-run-tool-outcome
-                             (niwa-tool-ensure "Grep") (lambda (value) (push value outcomes))
+                             (niwa-tool-ensure "grep") (lambda (value) (push value outcomes))
                              (list :pattern "^/root" :path link :output_mode "content"))))
                 (niwa-test--await 10 "Missing pending activity" pending)
                 (should-not outcomes)
@@ -247,7 +247,7 @@
                                                 finish (lambda () (funcall deliver value))))
                                   options))))
                 (setq cancel (niwa-pipeline-run-tool-outcome
-                              (niwa-tool-ensure "Grep") (lambda (value) (push value outcomes))
+                              (niwa-tool-ensure "grep") (lambda (value) (push value outcomes))
                               '(:pattern "root" :path "sessions://current/agents/"))))
               (niwa-test--await 5 "Helper did not start" (file-exists-p marker))
               (should (directory-files-recursively input "."))
@@ -265,7 +265,7 @@
           (when finish (funcall finish)))))))
 
 (niwa-deftest niwa-resource-agents-direct-cancel
-  (:quiet t :doc "Direct Grep cancellation stops the helper once and discards late callbacks")
+  (:quiet t :doc "Direct grep cancellation stops the helper once and discards late callbacks")
   (niwa-coordination-test--with-workspace
     (with-temp-buffer
       (setq-local niwa--session (niwa-session-create "Caller" workspace root "here"))

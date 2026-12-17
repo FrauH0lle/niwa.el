@@ -73,7 +73,7 @@
            (temporary-file-directory (file-name-as-directory root)) results)
       (unwind-protect
           (let ((cancel (niwa-pipeline-run-tool-outcome
-                         (niwa-tool-ensure "Grep") (lambda (value) (push value results))
+                         (niwa-tool-ensure "grep") (lambda (value) (push value results))
                          '(:path "niwa://presets/" :pattern "review"))))
             (should (directory-files-recursively root "entries\\'"))
             (funcall cancel)

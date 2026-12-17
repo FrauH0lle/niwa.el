@@ -30,7 +30,7 @@
 
 (defun niwa-schedule-resource-test--read (address &rest args)
   "Read ADDRESS with ARGS."
-  (apply #'niwa-schedule-resource-test--call t "Read" :file_path address args))
+  (apply #'niwa-schedule-resource-test--call t "read" :file_path address args))
 
 (niwa-deftest niwa-schedule-resource-wakes
   (:doc "The caller's background link lists only its wakes with schedule timing" :quiet t)
@@ -106,7 +106,7 @@
               (when (equal mode "bound")
                 (should (string-search (concat "sessions://" sid) item)))))
           (should-not (string-search "Watchdog" (niwa-schedule-resource-test--read "sessions://current/schedules/")))
-          (niwa-schedule-resource-test--call nil "Read" :file_path "sessions://current/schedules/s-a00123")
+          (niwa-schedule-resource-test--call nil "read" :file_path "sessions://current/schedules/s-a00123")
           (should (equal before (with-temp-buffer (insert-file-contents file) (buffer-string))))
           (should-not (file-exists-p (file-name-concat (file-name-directory file) "runs")))
           (should-not payloads))))))
@@ -147,13 +147,13 @@
           (let ((text (niwa-schedule-resource-test--read addr)))
             (should-not (string-search sid text))
             (should (string-search "unavailable" text))))
-        (niwa-schedule-resource-test--call nil "Read" :file_path target)
+        (niwa-schedule-resource-test--call nil "read" :file_path target)
         (should-not (string-search sid (niwa-schedule-resource-test--call
-                                        t "Grep" :pattern "Watchdog" :path "workspace://schedules/" :output_mode "content")))
+                                        t "grep" :pattern "Watchdog" :path "workspace://schedules/" :output_mode "content")))
         (should-not payloads)))))
 
 (niwa-deftest niwa-schedule-resource-search
-  (:doc "Collection and exact searches cite the same bounded Read lines and resolved IDs" :quiet t)
+  (:doc "Collection and exact searches cite the same bounded read lines and resolved IDs" :quiet t)
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa--chat-buffer "Owner" t workspace)
       (niwa--ensure-chat-preset (current-buffer))
@@ -172,10 +172,10 @@
                        (link (string-replace "current" sid address)))
                   (dolist (path (list dir address))
                     (should (equal link (string-trim (niwa-schedule-resource-test--call
-                                                     t "Glob" :pattern (concat "*" (substring id -4)) :path path))))
+                                                     t "glob" :pattern (concat "*" (substring id -4)) :path path))))
                     (should-not (string-search link (niwa-schedule-resource-test--call
-                                                     t "Glob" :pattern needle :path path)))
-                    (let ((hit (niwa-schedule-resource-test--call t "Grep" :pattern needle :path path
+                                                     t "glob" :pattern needle :path path)))
+                    (let ((hit (niwa-schedule-resource-test--call t "grep" :pattern needle :path path
                                                                  :output_mode "content" :head_limit 1)))
                       (should (string-search (concat link ":1:" link) hit))
                       (should (string-search needle hit))))
@@ -186,27 +186,27 @@
           (setf (niwa-session-schedules niwa--session) nil))))))
 
 (defun niwa-schedule-resource-test--defer ()
-  "Offer search and ordinary Read, with schedule only through live eval."
+  "Offer search and ordinary read, with schedule only through live eval."
   (setq-local niwa-preset-extra-tool-specs
-              '((niwa-lean (:inspect tools) (:discoverable (:tool "schedule")) (:tool "Glob") (:tool "Grep"))))
+              '((niwa-lean (:inspect tools) (:discoverable (:tool "schedule")) (:tool "glob") (:tool "grep"))))
   (niwa-preset-apply 'niwa-lean)
   (should-not (member "schedule" (mapcar #'gptel-tool-name gptel-tools))))
 
 (niwa-deftest niwa-schedule-resource-deferred
-  (:doc "A root with ordinary Read and deferred schedule can inspect jobs on both engines" :quiet t)
+  (:doc "A root with ordinary read and deferred schedule can inspect jobs on both engines" :quiet t)
   (niwa-roster-test--with-engines
     (niwa-schedule-resource-test--defer)
     (niwa-schedule-resource-test--job workspace)
     (pcase-let ((`(,names ,_ ,_ ,_ (,contract ,root ,listing ,job ,glob ,grep ,reply))
                  (niwa-roster-test--turn
                   "Inspect jobs."
-                  '(("Read" :file_path "tools://schedule") ("Read" :file_path "workspace://")
-                    ("Read" :file_path "workspace://schedules/")
-                    ("Read" :file_path "workspace://schedules/s-b12345")
-                    ("Glob" :pattern "*" :path "workspace://schedules/")
-                    ("Grep" :pattern "Sweep" :path "workspace://schedules/" :output_mode "content")
+                  '(("read" :file_path "tools://schedule") ("read" :file_path "workspace://")
+                    ("read" :file_path "workspace://schedules/")
+                    ("read" :file_path "workspace://schedules/s-b12345")
+                    ("glob" :pattern "*" :path "workspace://schedules/")
+                    ("grep" :pattern "Sweep" :path "workspace://schedules/" :output_mode "content")
                     ("eval" :expression "(niwa-call-tool \"schedule\" :action \"cancel\" :id \"s-b12345\")")))))
-      (should (member "Read" names))
+      (should (member "read" names))
       (should (member "eval" names))
       (should-not (member "schedule" names))
       (should (string-search "niwa-call-tool" contract))
@@ -228,7 +228,7 @@
      "name: closed\ndescription: No bridge\nbridge-tools: []" "Inspect $ARGUMENTS here")
     (niwa-skills-install session buffer)
     (niwa-schedule-resource-test--job workspace)
-    (let ((calls '(("Read" :file_path "workspace://schedules/s-b12345"))))
+    (let ((calls '(("read" :file_path "workspace://schedules/s-b12345"))))
       (dolist (plan '(nil t))
         (when plan (niwa-plan-mode-enter session))
         (pcase-let ((`(,names ,input ,_ ,_ (,denied)) (niwa-roster-test--turn "$closed jobs" calls)))
@@ -252,7 +252,7 @@
     (pcase-let ((`(,names ,input ,_ ,_ (,contract ,job))
                  (niwa-roster-test--turn
                   "$closed jobs"
-                  '(("Read" :file_path "tools://schedule") ("Read" :file_path "workspace://schedules/s-b12345")))))
+                  '(("read" :file_path "tools://schedule") ("read" :file_path "workspace://schedules/s-b12345")))))
       (should (string-search "Inspect jobs here" input))
       (should (member "schedule" names))
       (should (string-search "Native: call schedule" contract))
@@ -271,8 +271,8 @@
         (niwa-schedule-resource-test--defer)
         (niwa-schedule-resource-test--run workspace (niwa-session-session-id niwa--session))
         (cl-labels ((deny (path)
-                      (niwa-schedule-resource-test--call nil "Read" :file_path path)
-                      (dolist (tool '("Glob" "Grep"))
+                      (niwa-schedule-resource-test--call nil "read" :file_path path)
+                      (dolist (tool '("glob" "grep"))
                         (niwa-schedule-resource-test--call nil tool :path path :pattern "*"))))
           (should-not (string-search "/schedules/" (niwa-schedule-resource-test--read other)))
           (deny (concat other "/schedules/"))
@@ -282,9 +282,9 @@
           (let ((niwa-tools--current-engine
                  (gptel-make-fsm :info (list :buffer caller :tools gptel-tools
                                              :niwa-request niwa--current-request)))
-                (expr (format "(niwa-call-tool \"Read\" :file_path %S)" run)))
+                (expr (format "(niwa-call-tool \"read\" :file_path %S)" run)))
             (should (string-search "done" (niwa-schedule-resource-test--call t "eval" :mode "live" :expression expr)))
-            (setf (niwa-request-bridge-tools niwa--current-request) '("Read" "Glob" "Grep"))
+            (setf (niwa-request-bridge-tools niwa--current-request) '("read" "glob" "grep"))
             (niwa-schedule-resource-test--call nil "eval" :mode "live" :expression expr))
           (dolist (origin '("/root" "/root/worker"))
             (setf (niwa-request-origin niwa--current-request) origin)
@@ -315,19 +315,19 @@
                        (lambda (deliver &rest args)
                          (apply start (lambda (value) (setq pending (lambda () (funcall deliver value)))) args))))
               (let ((cancel (niwa-pipeline-run-tool-outcome
-                             (niwa-tool-ensure "Grep") (lambda (value) (push value outcomes))
+                             (niwa-tool-ensure "grep") (lambda (value) (push value outcomes))
                              '(:pattern "done" :path "workspace://schedules/s-b12345/runs/" :output_mode "content"))))
                 (niwa-test--await 10 "Missing pending match" pending)
                 (should-not outcomes)
                 (pcase action
                   ('cancel (funcall cancel))
                   ('hide (niwa-coordination-set-external-origin niwa--session t))
-                  ('restrict (setf (niwa-request-bridge-tools niwa--current-request) '("Grep")))
+                  ('restrict (setf (niwa-request-bridge-tools niwa--current-request) '("grep")))
                   ('empty (setf (plist-get (niwa-engine-info niwa-tools--current-engine) :tools) nil))
                   ('child (setf (niwa-request-origin niwa--current-request) "/root/worker"))
                   ('replace (setq-local niwa--current-request
                                         (niwa-request--create :session niwa--session :origin "/root"
-                                                              :bridge-tools '("Grep")))))
+                                                              :bridge-tools '("grep")))))
                 (with-current-buffer peer (funcall pending) (funcall pending))
                 (setq-local niwa--current-request nil)
                 (should (= (length outcomes) 1))
@@ -339,7 +339,7 @@
                       (should (eq 'error (plist-get outcome :status))))))))))))))
 
 (niwa-deftest niwa-schedule-resource-links
-  (:doc "Rendered job and Grep links reopen in the originating caller's current audience" :quiet t)
+  (:doc "Rendered job and grep links reopen in the originating caller's current audience" :quiet t)
   (niwa-coordination-test--with-workspace
     (let* ((caller (niwa--chat-buffer "Owner" t workspace))
            (peer (niwa--chat-buffer "Result title" t workspace))
@@ -354,7 +354,7 @@
             (switch-to-buffer caller)
             (niwa--ensure-chat-preset caller)
             (let ((inhibit-read-only t))
-              (insert job "\n" (niwa-schedule-resource-test--call t "Grep" :pattern "done" :path dir
+              (insert job "\n" (niwa-schedule-resource-test--call t "grep" :pattern "done" :path dir
                                                                  :output_mode "content"))
               (niwa-view--decorate-markdown-in-range (point-min) (point-max)))
             (cl-labels ((follow (address expected)
@@ -398,7 +398,7 @@
 
 (defun niwa-schedule-resource-test--failure (address)
   "Return the public error for ADDRESS without backing paths."
-  (let ((text (niwa-schedule-resource-test--call nil "Read" :file_path address)))
+  (let ((text (niwa-schedule-resource-test--call nil "read" :file_path address)))
     (should-not (string-match-p "\\.eld\\|/niwamock:\\|\\.niwa/\\|niwa-coordination-" text))
     text))
 
@@ -480,7 +480,7 @@
       (niwa-schedule-resource-test--store workspace "s-111111/schedule.eld" '(bad))
       (make-directory (file-name-concat (niwa-workspace-state-dir workspace) "schedules/s-222222/schedule.eld") t)
       (should-not (string-search "schedule.eld" (niwa-schedule-resource-test--call
-                                                 nil "Read" :file_path "workspace://schedules/s-222222")))
+                                                 nil "read" :file_path "workspace://schedules/s-222222")))
       (niwa-schedule-resource-test--store workspace "s-b12345/runs/10.eld"
                                           '(:schedule-id "s-111111" :scheduled-at 10 :fired-at 12 :status wrong-job))
       (niwa-schedule-resource-test--store workspace "s-b12345/runs/12.eld"
@@ -488,19 +488,19 @@
       (let* ((dir "workspace://schedules/s-b12345/runs/")
              (exact (niwa-schedule-resource-test--read (concat dir "1700000900"))))
         (dolist (id '("10" "12" "13" "01700000900"))
-          (niwa-schedule-resource-test--call nil "Read" :file_path (concat dir id)))
+          (niwa-schedule-resource-test--call nil "read" :file_path (concat dir id)))
         (should (string-search "done" exact))
         (should-not (string-search "incomplete" exact))
         (dolist (path (list dir "workspace://schedules/"))
           (dolist (text (list (niwa-schedule-resource-test--read path)
-                              (niwa-schedule-resource-test--call t "Glob" :pattern "*" :path path)
-                              (niwa-schedule-resource-test--call t "Grep" :pattern "." :path path :output_mode "content")))
+                              (niwa-schedule-resource-test--call t "glob" :pattern "*" :path path)
+                              (niwa-schedule-resource-test--call t "grep" :pattern "." :path path :output_mode "content")))
             (should-not (string-match-p "wrong-\\|/10\\b\\|/13\\b" text))
             (should (string-search "incomplete" text))
             (should (string-search "s-b12345" text))))))))
 
 (niwa-deftest niwa-schedule-resource-pages
-  (:doc "Bound long rows and resume Read and Grep on the same wake-up IDs" :quiet t)
+  (:doc "Bound long rows and resume read and grep on the same wake-up IDs" :quiet t)
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa--chat-buffer "Owner" t workspace)
       (niwa--ensure-chat-preset (current-buffer))
@@ -518,7 +518,7 @@
               (should (string-search "End" (niwa-schedule-resource-test--read dir :offset 1 :limit 1 :char_offset 2000)))
               (should (string-search "Next" (niwa-schedule-resource-test--read dir :offset 2 :limit 1)))
               (let ((pages (mapcar (lambda (offset)
-                                     (niwa-schedule-resource-test--call t "Grep" :pattern "pending" :path dir
+                                     (niwa-schedule-resource-test--call t "grep" :pattern "pending" :path dir
                                                                         :head_limit 1 :offset offset)) '(0 1))))
                 (dolist (id '("w-111111" "w-222222"))
                   (should (= 1 (cl-count-if (lambda (page) (string-search id page)) pages))))))
@@ -539,7 +539,7 @@
           (should (member "workspace://schedules/" (complete "workspace://")))
           (should (member dir (complete (substring dir 0 -3))))
           (setq-local niwa--current-request (niwa-request--create :session niwa--session :origin "/root"
-                                                                 :bridge-tools '("Read")))
+                                                                 :bridge-tools '("read")))
           (should-not (member "workspace://schedules/" (complete "workspace://")))
           (should-not (member dir (complete (substring dir 0 -3))))
           (setq-local niwa--current-request nil))))))
@@ -564,11 +564,11 @@
                   (dolist (bad (list (concat job "/") (concat run "/more") (concat job "/runs")
                                      (concat dir "%2E%2E") (concat dir "*") (concat wake "#sel")
                                      "sessions://current/schedules" "sessions://current/schedules/w-123abc/"))
-                    (niwa-schedule-resource-test--call nil "Read" :file_path bad))
+                    (niwa-schedule-resource-test--call nil "read" :file_path bad))
                   (dolist (address (list job run wake))
                     (niwa-schedule-resource-test--read address)
-                    (niwa-schedule-resource-test--call t "Grep" :pattern "." :path address)
-                    (niwa-schedule-resource-test--call nil "Grep" :pattern "." :path address :glob "**/*.el"))
+                    (niwa-schedule-resource-test--call t "grep" :pattern "." :path address)
+                    (niwa-schedule-resource-test--call nil "grep" :pattern "." :path address :glob "**/*.el"))
                   (should-not (niwa-session-save-path niwa--session))
                   (should (eq timer niwa-schedule--timer))
                   (should (equal wakes (niwa-session-schedules niwa--session))))

@@ -25,17 +25,17 @@ required-field schema feeds native provider tools and eval bridge validation;
 an omitted label is refused before execution rather than left to prompt advice.
 
 Tools with meaningful advanced behavior point to packaged Markdown and name
-the cases that need it. Read, Glob, and Grep share
+the cases that need it. read, glob, and grep share
 [`tools/files.md`](tools/files.md); ApplyPatch uses
 [`tools/applypatch.md`](tools/applypatch.md); bash uses
 [`tools/execution.md`](tools/execution.md); the eval specialist call shape is in
 [`tools/eval.md`](tools/eval.md) and the address families in
-[`tools/resources.md`](tools/resources.md). Models retrieve these through Read at stable
+[`tools/resources.md`](tools/resources.md). Models retrieve these through read at stable
 `niwa://docs/` addresses, with no mandatory full-manual load for ordinary calls.
 Simple tools do not need manuals. Keep consequential prerequisites, authority
 boundaries, irreversible effects, and ordinary grammar visible in descriptions.
 
-Every built-in role exposing these tools also has Read. Manual retrieval uses
+Every built-in role exposing these tools also has read. Manual retrieval uses
 the installed `docs/` tree, including `docs/tools/` in Eask packages, and needs
 no source checkout or session-specific address. Missing guidance is an ordinary
 Read failure; use only the known contract or report the missing manual. A
@@ -57,7 +57,7 @@ Explicit custom tool rosters still control which tools their root advertises.
 
 `note-write` creates, edits, tags, closes, deletes and sends notes through an
 ordered `operations` array. It belongs to the discoverable `notes` group;
-Read, Glob and Grep expose notes at `workspace://notes/`. Create takes a source
+read, glob and grep expose notes at `workspace://notes/`. Create takes a source
 path and inclusive 1-based line range. Use `match` to anchor exact,
 case-sensitive text within those lines instead of the whole range. It can span
 lines. If the text appears more than once, specify its 1-based `occurrence`.
@@ -101,12 +101,12 @@ user notes and Buddy remarks alone.
 
 ## Shared editing
 
-Workspace-owned collaborative whiteboards and documents are read with Read and
-Grep at `artifact://` addresses: one hashed line per element or block, full
+Workspace-owned collaborative whiteboards and documents are read with read and
+grep at `artifact://` addresses: one hashed line per element or block, full
 elements, board renderings, discussions, history and the host's element
 libraries. Oversized overview entries point to their full element instead of
 truncating its text. Full elements, long discussions and contribution lists
-fit Read's physical-line bound; self-described `string-chunks(...)` values
+fit read's physical-line bound; self-described `string-chunks(...)` values
 reconstruct by decoding and joining their JSON string lines before editing.
 `artifact-create` attaches the new item to the session. Pass its address as
 `artifact` to `artifact-edit`, naming existing elements or blocks by ID and hash.
@@ -303,7 +303,7 @@ provider/model/policy changes can still change the cached prefix. History withou
 ### Programmatic tool calling with eval
 
 In live eval, ordinary Emacs Lisp composes tools. For example,
-`(niwa-call-tool "Read" :file_path "README.md")` returns the tool's Lisp result.
+`(niwa-call-tool "read" :file_path "README.md")` returns the tool's Lisp result.
 Only calls made through `niwa-call-tool` traverse the regular pipeline for
 lookup, validation, hooks, and cancellation. Arbitrary Lisp is not mediated
 by tool hooks. Batch eval has no tool bridge.
@@ -379,7 +379,7 @@ uses `:get-paths` so native checks and snapshots cover every affected path.
 A `path-or-resource` argument may declare `:access read`, for a tool that
 mutates something else and only reads the file or resource that argument
 names. Its plain path is canonicalized and authorized as a read, so a mutating
-tool's source file needs the same authority as Read, not write authority. A
+tool's source file needs the same authority as read, not write authority. A
 resource address is prepared with the `read` operation and reaches the handler
 as the same authorized attempt Read receives. The key is not part of the
 provider schema. `artifact-edit`'s `source` is the one such argument.
@@ -440,7 +440,7 @@ resource addresses use a separate path-or-resource contract, so a recognized
 `scheme://` address is not rejected as a web URL and ordinary paths retain
 their current behavior.
 Ordinary paths of either type are canonicalized before authorization, symlinks
-included, and the handler receives that canonical path. A Read, Grep or Glob
+included, and the handler receives that canonical path. A read, grep or glob
 through a workspace symlink is therefore authorized, and performed, on the
 file it reaches.
 
@@ -458,9 +458,9 @@ Code navigation answers the location it was asked for or reports why it
 cannot. A `tree-sitter` line or column the file does not have is an error, never
 the nearest position that does exist; the buffer is widened first, and the
 column is an Emacs display column, so a tab counts as the width it displays.
-Read and Grep pagination follows the same policy: a negative `offset`,
-`limit`, or `head_limit` is an error, a Read range starting past the last
-line is an error naming the offset, and a Grep offset past the last output
+read and grep pagination follows the same policy: a negative `offset`,
+`limit`, or `head_limit` is an error, a read range starting past the last
+line is an error naming the offset, and a grep offset past the last output
 line returns an error about the range instead of returning an empty success
 indistinguishable from no matches.
 `imenu` descends every nesting level and prefixes each leaf with its category
@@ -570,7 +570,7 @@ the text `pdftotext -layout` extracts; the bytes go to a private temporary file
 for a helper that always runs on this machine, whatever the session's execution
 target, under the web timeout. With durable session storage, a PDF of at most
 25 MiB is also saved as a `WebFetch-*.pdf` session artifact, and the result
-leads with its `sessions://SID/executions/output/` address, which `Read` opens as a document or as
+leads with its `sessions://SID/executions/output/` address, which `read` opens as a document or as
 rendered pages. The saved copy covers what extraction misses: scans, figures
 and layout. A PDF yielding only whitespace says so; a failed extraction, or a
 missing `pdftotext`, still succeeds with the saved address. Without a saved
@@ -638,15 +638,15 @@ session's broader preset must not replace them.
 ## Resource addresses in filesystem-shaped tools
 
 The closed resource resolver accepts the documented `scheme://` families
-without adding a model-facing tool. `Read` supports every family subject to access. Other
+without adding a model-facing tool. `read` supports every family subject to access. Other
 operations outside the [operation matrix](address-to-resource.md#supported-families)
 fail explicitly. Bare addresses list only when the family defines discovery.
 Read `niwa://` without a session to find `niwa://docs/`, `niwa://models/` and `niwa://presets/`.
-Glob and Grep search individual catalogs, not the catalog directory itself.
+glob and grep search individual catalogs, not the catalog directory itself.
 
-Read `skill://` for exact `skill://NAME@SOURCE-KEY` addresses. Glob matches
-canonical names and Grep searches the catalog. At a selected address, Read
-inspects source and Glob/Grep search package files. None invokes a skill.
+Read `skill://` for exact `skill://NAME@SOURCE-KEY` addresses. glob matches
+canonical names and grep searches the catalog. At a selected address, read
+inspects source and glob/grep search package files. None invokes a skill.
 
 Resource preparation runs after validation and `PreToolUse`, before snapshots
 and tool execution. It resolves the address into a typed attempt without
@@ -673,9 +673,9 @@ adds that group to its catalog. Before extras and request restrictions:
 
 | Preset | Native tools | Deferred tools via live eval |
 | --- | --- | --- |
-| `niwa-implement` | Read, bash, execution-io, monitor, Glob, Grep, ApplyPatch, eval, skill, notify, schedule, Delegate, Inbox | Permitted specialists, including execution-stop and agent-start |
-| `niwa-lean` | Read, bash, ApplyPatch, eval | execution-io and execution-stop |
-| `niwa-bash` | bash, eval | Read, execution-io and execution-stop |
+| `niwa-implement` | read, bash, execution-io, monitor, glob, grep, ApplyPatch, eval, skill, notify, schedule, Delegate, Inbox | Permitted specialists, including execution-stop and agent-start |
+| `niwa-lean` | read, bash, ApplyPatch, eval | execution-io and execution-stop |
+| `niwa-bash` | bash, eval | read, execution-io and execution-stop |
 
 Both lean presets include deferred execution inspection. Named roles with bash
 also get native execution-io. Every named role gets native send-message, and a
@@ -691,15 +691,15 @@ short descriptions that point to the `niwa://docs/tools/` manuals.
 
 Conversations offering native eval with specialist context enabled receive a
 retained **specialist tool listing**; the lean presets (`niwa-lean`,
-`niwa-bash`) omit the listing and keep manual access through Read.
+`niwa-bash`) omit the listing and keep manual access through read.
 bash-only callers can use live eval with
-`(niwa-call-tool "Read" :file_path "tools://")` when permitted; bash itself
+`(niwa-call-tool "read" :file_path "tools://")` when permitted; bash itself
 does not interpret addresses. Neither lean preset adds skill. An explicit
 `$skill` in the composer uses user preparation independently of model tools;
 reading `skill://` never invokes it. The listing names catalog tools the
 current role and request may call through live eval,
 excluding native tools, with a pointer to the
-[eval manual](tools/eval.md) and `tools://` when Read is reachable. Signatures
+[eval manual](tools/eval.md) and `tools://` when read is reachable. Signatures
 and summaries are not repeated there. `skill` is
 native because it prepares prompt content for the next turn. Interactive tools
 such as `ask` can wait inside live eval. `niwa-tools-listing-section` renders
@@ -715,7 +715,7 @@ Every registered tool has a summary. An omitted `:summary` defaults to the first
 sentence of the tool's description, at most 160 characters. Built-in summaries
 describe useful outcomes in ordinary vocabulary; for example, introspection
 summaries identify Emacs, and task summaries expose plan/checklist tracking,
-ownership, and dependencies. Grep searches visible catalog rows; the retained
+ownership, and dependencies. grep searches visible catalog rows; the retained
 listing shows names only. Discovery does not load native schemas. Search results
 are ordinary later transcript content. The retained listing is the only
 availability roster; no per-turn availability reminder is prepended to task
@@ -734,10 +734,10 @@ native tools; only pre-admission discovery uses the buffer configuration.
 Use `(:inspect FAMILY)` in a preset or agent tool list for native inspection,
 or `(:discoverable (:inspect FAMILY))` for deferred inspection. Groups include
 the following grants with the group's own native or deferred status. The last
-column is the **limit** when ordinary Read is absent, not a grant to follow
+column is the **limit** when ordinary read is absent, not a grant to follow
 every link. Session paths here refer only to the caller's session.
 
-| Group | Family | Inspection-only Read |
+| Group | Family | Inspection-only read |
 | --- | --- | --- |
 | `util` | `skills` | `skill://` catalog, not package files |
 | `util` | `tools` | `tools://` and callable contracts |
@@ -754,19 +754,19 @@ eval or, when eval is unavailable, native `(:inspect tools)` for promotion.
 That spec permits promotion of eligible catalog entries, not the whole registry.
 [Bridge restrictions](skills.md#eval-bridge-tools) still apply to deferred
 entries, including promoted ones. For instance, `inspect:executions` can keep
-status available without `Read`; `Read` does not stand for `inspect:quotas`.
+status available without `read`; `read` does not stand for `inspect:quotas`.
 
-When necessary Niwa offers a turn-local Read on the granted route (native or
-through live eval). It grants no ordinary files, Glob, Grep, edits or controls.
-Losing promoted Read does not turn a remaining inspection into general Read.
-Ordinary Read follows the [resource rules](address-to-resource.md), including
+When necessary Niwa offers a turn-local read on the granted route (native or
+through live eval). It grants no ordinary files, glob, grep, edits or controls.
+Losing promoted read does not turn a remaining inspection into general read.
+Ordinary read follows the [resource rules](address-to-resource.md), including
 separate checks for tasks, Goal, Inbox and quotas. Owner, audience and current
 request restrictions still apply. For saved roles see [migration](sessions.md#explicit-session-migration).
 
 ### Callable contracts
 
-Read `tools://` for both native and live eval routes. Glob matches callable
-names; Grep searches the visible summaries. Read a returned link to see
+Read `tools://` for both native and live eval routes. glob matches callable
+names; grep searches the visible summaries. Read a returned link to see
 the actual offered native description
 and argument schema, or a live eval contract and expression template when the
 tool is available only through the bridge. Neither operation changes provider
@@ -938,7 +938,7 @@ safe raw-text fallback.
 
 Renderers that remove appended system reminders from
 their display body must strip only an explicit trailing appended block.
-Tool output may legitimately contain marker-shaped text, especially Read
+Tool output may legitimately contain marker-shaped text, especially read
 output with line prefixes, so renderer cleanup should first check for the
 marker and never treat arbitrary file content as hidden guidance.
 
@@ -1044,9 +1044,9 @@ results; normalization still happens before durable output and previews are made
 When `:max-result-size` is set and result exceeds the effective limit
 (min of tool value and 50,000-char global cap), the full result is saved
 to the owning session's `tool-results/` directory and replaced with a preview wrapped in
-`<persisted-output>` XML. The LLM can `Read` the file to see the full
+`<persisted-output>` XML. The LLM can `read` the file to see the full
 output, and the notice provides a followable `sessions://SID/executions/output/` address plus exact
-bounded `Read` continuation and `Grep` recovery calls. `Grep` accepts an
+bounded `read` continuation and `grep` recovery calls. `grep` accepts an
 explicit artifact address; absolute session-storage paths remain internal.
 When persistence is unavailable, the notice says the omitted text is
 unavailable and asks for a narrower rerun. Oversized error results are
@@ -1057,9 +1057,9 @@ boundaries, and reports the exact omitted character count. The persisted file
 remains complete. bash and eval do not apply an earlier prefix-only cap. Ephemeral requests and calls without durable session storage cannot persist
 output.
 
-Per-tool character limits are: Grep 20k, bash/eval 30k,
-Glob 30k, ask 30k, `xref-definitions`, `xref-references` and `imenu` 20k, `tree-sitter` 30k,
-web-fetch 50k. Read/ApplyPatch: nil (self-bounded or short). Agent
+Per-tool character limits are: grep 20k, bash/eval 30k,
+glob 30k, ask 30k, `xref-definitions`, `xref-references` and `imenu` 20k, `tree-sitter` 30k,
+web-fetch 50k. read/ApplyPatch: nil (self-bounded or short). Agent
 `RESULT` mailbox records inline at most a 32,768-character preview of the final response;
 the retained agent resource keeps the complete latest settled payload and
 terminal outcome.
@@ -1071,7 +1071,7 @@ Native tool implementations launch short-lived external helpers through the
 bash and batch eval.
 The external-helper execution boundary returns an idempotent cancellation
 function. Sessionless request owners can stop their own helper children while
-preserving normal terminal delivery and cleanup. Glob/Grep return this handle
+preserving normal terminal delivery and cleanup. glob/grep return this handle
 when they launch a helper; synchronous no-match paths settle directly.
 
 Callers continue from the helper's callback instead of waiting for it.
@@ -1080,11 +1080,11 @@ That includes gptel's process callbacks, which run with quitting
 inhibited, so a helper that never settled wedged the turn. The affected
 callers are:
 
-- **Read:** PDF page counts, page rendering, image transforms, and directory
+- **read:** PDF page counts, page rendering, image transforms, and directory
   listings. It delivers its result once the helpers settle. The pipeline's
-  handler context and Read's own state are restored for each continuation.
+  handler context and read's own state are restored for each continuation.
   A failure after a helper becomes the ordinary `Error:` tool result.
-  Temporary local copies of remote media live until the Read settles.
+  Temporary local copies of remote media live until the read settles.
 - **Final patch:** a turn's final patch runs one `diff` per touched file
   while the turn's settlement hold stays in place.
 - **Edited-file reminder:** its diffs are prepared before a request is
@@ -1113,24 +1113,24 @@ scoped to the individual spawn and never change the user's global TRAMP
 connection properties.
 
 `niwa-tool-fs.el` owns registration and the shared path/resource result
-primitives. `niwa-tool-fs-read.el` owns text/media decoding and bounded Read
-output; `niwa-tool-fs-search.el` owns Glob/Grep execution and private
+primitives. `niwa-tool-fs-read.el` owns text/media decoding and bounded read
+output; `niwa-tool-fs-search.el` owns glob/grep execution and private
 resource-output rewriting. Diff generation belongs to the shared Utilities
 owner, while pre-turn file snapshots belong to Pipeline.
 
 External helpers include `diff`, `rg`, `pdfinfo`, `pdftoppm`, and ImageMagick's
-`magick` or `convert`. Directory Read does not follow descendant symbolic links
+`magick` or `convert`. Directory read does not follow descendant symbolic links
 beyond its root. Helpers consuming target files stage scratch on that target.
 Unified diff presentation runs locally because both content snapshots are local.
 
-Glob and Grep keep the helper's private scratch working directory and pass
+glob and grep keep the helper's private scratch working directory and pass
 absolute authorized search roots to ripgrep. Both narrow a
 directory-qualified pattern by its leading literal components.
 Absolute patterns, parent traversal, and existing symlink escapes are
 rejected. Missing qualified directories settle as ordinary no-match results.
 Both tools search hidden
 files and exclude `.git`, `.svn`, `.hg`, `.bzr`, `.jj`, and `.sl` metadata at
-any depth. Glob deliberately ignores ignore files. Grep respects ignore rules
+any depth. glob deliberately ignores ignore files. grep respects ignore rules
 during ordinary traversal, while an explicit `path` or positive `glob` may
 select ignored content; explicit scope takes precedence. Neither sorts results
 or follows symlinks. Both share
@@ -1605,7 +1605,7 @@ time as `now`. Read `sessions://current/schedules/` for wake-ups and
 `workspace://schedules/` for workspace jobs.
 
 The same root can [inspect schedules](address-to-resource.md#schedules)
-with Read, Glob and Grep. Follow a workspace job's `runs/` link to see
+with read, glob and grep. Follow a workspace job's `runs/` link to see
 outcomes and available execution sessions. Changes still require `schedule`.
 
 Local times follow one daylight-saving rule for one-shot and cron timing: a
@@ -1812,7 +1812,7 @@ failures and issues one failure notice until a run succeeds.
 
 `Inbox` changes routing, not assignments or reply permission. Use the exact
 `connection` and `thread_id` from a stored thread or Router offer. A complete
-ordinary thread Read can suggest applicable actions and input limits for a
+ordinary thread read can suggest applicable actions and input limits for a
 native or live eval call. Reading is optional; Niwa checks access and thread
 state at execution. The tool is unavailable to child agents and in Plan.
 

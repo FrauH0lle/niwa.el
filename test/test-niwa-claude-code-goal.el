@@ -110,7 +110,7 @@
            crossings readings)
       (write-region "Evidence" nil file nil 'silent)
       (setq-local gptel-system-prompt "Goal fixture"
-                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
                   (lambda (_system mcp _model _effort &optional id hook)
@@ -122,8 +122,8 @@
                           :meta `((hookCommand . ,hook)
                                   (sdkBeforeBatches . ,(vconcat (mapcar #'vconcat before)))
                                   (sdkAfterBatches . ,(vconcat (mapcar #'vconcat after)))
-                                  (toolBatches . [[((name . "Read") (id . "read-one") (args . ((file_path . ,file))))]
-                                                  [((name . "Read") (id . "read-two") (args . ((file_path . ,file))))]])
+                                  (toolBatches . [[((name . "read") (id . "read-one") (args . ((file_path . ,file))))]
+                                                  [((name . "read") (id . "read-two") (args . ((file_path . ,file))))]])
                                   (promptResponse . ((stopReason . "end_turn")
                                                      (usage . ((inputTokens . 30) (outputTokens . 45)
                                                                (cachedWriteTokens . 50) (cachedReadTokens . 1000)))))))))))
@@ -163,7 +163,7 @@
           (progn
             (write-region "Evidence" nil file nil 'silent)
             (setq-local gptel-system-prompt "Goal continuation fixture"
-                        gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                        gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
             (niwa-chat-install-request-hooks)
             (niwa-view--setup view buffer)
             (cl-letf (((symbol-function 'niwa-claude-code-launch)
@@ -180,7 +180,7 @@
                                              (push decision decisions)
                                              decision))
                                 :meta `((hookCommand . ,hook)
-                                        (toolBatches . [[((name . "Read")
+                                        (toolBatches . [[((name . "read")
                                                           (id . ,(format "read-%d" launches))
                                                           (args . ((file_path . ,file))))]])
                                         (promptResponse . ((stopReason . "end_turn")
@@ -223,7 +223,7 @@
                     nil))))
       (write-region "Evidence" nil file nil 'silent)
       (setq-local gptel-system-prompt "Goal stable prompt fixture"
-                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
+                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
       (niwa-chat-install-request-hooks)
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
@@ -231,7 +231,7 @@
                     (cl-incf launches)
                     (push system systems)
                     (list :meta `((hookCommand . ,hook)
-                                  (toolBatches . [[((name . "Read")
+                                  (toolBatches . [[((name . "read")
                                                     (id . ,(format "read-%d" launches))
                                                     (args . ((file_path . ,file))))]])
                                   (promptResponse . ((stopReason . "end_turn")
@@ -259,7 +259,7 @@
            (file (file-name-concat root "evidence.txt"))
            (launches 0) record invocation warnings readings)
       (write-region "Evidence" nil file nil 'silent)
-      (niwa-tool-ensure "Read")
+      (niwa-tool-ensure "read")
       (setq-local gptel-system-prompt "Goal parent fixture" gptel-tools nil)
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
@@ -280,7 +280,7 @@
                                                                                      (cache_creation_input_tokens . 10)
                                                                                      (cache_read_input_tokens . 500)
                                                                                      (output_tokens . 20))))))]])
-                                        (toolBatches . [[((name . "Read") (id . ,(format "child-read-%d" launches))
+                                        (toolBatches . [[((name . "read") (id . ,(format "child-read-%d" launches))
                                                           (args . ((file_path . ,file))))]])
                                         ;; The missing input counter must retain streamed input.
                                         (promptResponse . ((stopReason . "end_turn")
@@ -295,7 +295,7 @@
                    session "reader" "Read the evidence."
                    (lambda (value) (setq record (plist-get value :record)))
                    :agent (niwa-agent--create :name "reader" :description "Read evidence"
-                                                :tools '(Read) :system-prompt "Read evidence")
+                                                :tools '((:tool ("niwa" "read"))) :system-prompt "Read evidence")
                    :on-invocation (lambda (value) (setq invocation value)))
                 (niwa-agent-control-send-message session "/root/reader" "Read again.")
                 (setq invocation (niwa-agent-record-invocation record)))

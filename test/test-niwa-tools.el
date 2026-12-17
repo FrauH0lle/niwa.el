@@ -79,7 +79,7 @@
   :doc "registers actions and editor queries without standalone inspection tools"
   (let ((gptel--known-tools nil))
     (niwa-tools-register)
-    (dolist (name '("Read" "bash" "skill" "Inbox" "Outbox" "emacs-describe" "emacs-find"
+    (dolist (name '("read" "bash" "skill" "Inbox" "Outbox" "emacs-describe" "emacs-find"
                     "imenu" "tree-sitter" "xref-definitions" "xref-references"))
       (should (eq (niwa-tool-gptel-tool (niwa-tool-get name "niwa"))
                   (gptel-get-tool (list "niwa" name)))))
@@ -105,7 +105,7 @@
         (progn
           (with-current-buffer buf
             (setq-local gptel-tools
-                        (list (niwa-tools-test--make-fake-gptel-tool "Read")
+                        (list (niwa-tools-test--make-fake-gptel-tool "read")
                               (niwa-tools-test--make-fake-gptel-tool "Edit"))))
           (should (= 2 (niwa-tools-active-count buf))))
       (when (buffer-live-p buf) (kill-buffer buf)))))
@@ -154,7 +154,7 @@
                       gptel-use-context nil
                       gptel-system-prompt "Stable task policy."
                       gptel-tools
-                      (list (niwa-tools-test--make-fake-gptel-tool "Read")))
+                      (list (niwa-tools-test--make-fake-gptel-tool "read")))
           (let* ((fsm (gptel-request "Inspect a file." :dry-run t))
                  (info (gptel-fsm-info fsm))
                  (original (copy-tree (plist-get info :data) t)))
@@ -162,7 +162,7 @@
             ;; called by Plan filtering.
             (niwa-tools--request-data-set-tools info)
             (should (equal original (plist-get info :data)))
-            (dolist (names '(("Read" "imenu") ("Read") nil ("Read")))
+            (dolist (names '(("read" "imenu") ("read") nil ("read")))
               (let* ((tools (mapcar #'niwa-tools-test--make-fake-gptel-tool names))
                      (gptel-tools tools)
                      (expected (gptel--request-data backend nil))
@@ -398,7 +398,7 @@
              (niwa-tools--handle-steering-inject fsm)
              :type 'error))
           ;; The delivered entry keeps its grant; the entry that never
-          ;; reached the model must not leave a durable exact-file Read
+          ;; reached the model must not leave a durable exact-file read
           ;; grant behind, because it stays pending for the user to drop.
           (should
            (equal (list delivered)
@@ -855,7 +855,7 @@ function returning the states entered by test handlers."
   ,test
   (test)
 
-  :doc "unknown deferred tool gives a live Read route without ToolSearch and transitions"
+  :doc "unknown deferred tool gives a live read route without ToolSearch and transitions"
   (let* ((session (niwa-tools-test--make-session))
          (tool-use (list (list :name "imenu"
                                :args '(:file_path "niwa-tools.el")
@@ -868,12 +868,12 @@ function returning the states entered by test handlers."
     (unwind-protect
         (let ((inhibit-message t)
               (gptel-confirm-tool-calls nil))
-          (niwa-tool-ensure "Read")
+          (niwa-tool-ensure "read")
           (setf (niwa-session-tool-catalog session)
-                '((("niwa" "Read") . "Read files") (("niwa" "imenu") . "File outline")))
+                '((("niwa" "read") . "Read files") (("niwa" "imenu") . "File outline")))
           (gptel--handle-tool-use fsm)
           (let ((result (niwa-tools-test--tool-use-result fsm "imenu")))
-            (should (string-search "(niwa-call-tool \"Read\" :file_path \"tools://\")" result))
+            (should (string-search "(niwa-call-tool \"read\" :file_path \"tools://\")" result))
             (should-not (string-search "ToolSearch" result))
             (should (equal result
                            (niwa-tools-test--tool-result-string
@@ -901,7 +901,7 @@ function returning the states entered by test handlers."
                    (niwa-tools-test--tool-use-result fsm "imenu")))
            fsm)
           (should (string-search "Unknown tool imenu" orig-result))
-          (should-not (string-match-p "ToolSearch\\|Read\\|Eval" orig-result)))
+          (should-not (string-match-p "ToolSearch\\|read\\|Eval" orig-result)))
       (kill-buffer buf)))
 
   :doc "truly unknown tool returns generic guidance and transitions"
@@ -919,7 +919,7 @@ function returning the states entered by test handlers."
           (let ((result (niwa-tools-test--tool-use-result
                          fsm "NoSuchTool")))
             (should (string-match-p "Unknown tool NoSuchTool" result))
-            (should-not (string-match-p "ToolSearch\\|Read\\|Eval" result))
+            (should-not (string-match-p "ToolSearch\\|read\\|Eval" result))
             (should (equal result
                            (niwa-tools-test--tool-result-string
                             fsm "NoSuchTool"))))
@@ -1122,13 +1122,13 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
          (tools (mapcar (lambda (name)
                           (niwa-tool-gptel-tool
                            (niwa-tool-get name "niwa")))
-                        '("Read" "ApplyPatch" "eval" "bash"))))
+                        '("read" "ApplyPatch" "eval" "bash"))))
     (unwind-protect
         (progn
           (setf (niwa-session-plan-mode session) t)
           (plist-put (gptel-fsm-info fsm) :tools tools)
           (niwa-tools--handle-plan-tool-filter fsm)
-          (should (equal '("Read" "ApplyPatch" "bash")
+          (should (equal '("read" "ApplyPatch" "bash")
                          (mapcar #'gptel-tool-name
                                  (plist-get (gptel-fsm-info fsm) :tools))))
           (let* ((payload (append
@@ -1137,7 +1137,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
                             :tools)
                            nil)))
             (should (= 3 (length payload)))
-            (should (equal "Read" (plist-get (car payload) :name)))))
+            (should (equal "read" (plist-get (car payload) :name)))))
       (kill-buffer buf)))
 
   :doc "exposes goal-update only to a root request attributed to an active Goal"
@@ -1188,7 +1188,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
   :doc "parent Plan hides Eval and promotes notes only with the retained role's grant"
   (dolist (grant '(nil (:inspect tools)))
     (let* ((session (niwa-tools-test--make-session))
-           (specs (append '((:tool "Read") (:tool "ApplyPatch") (:tool "eval")
+           (specs (append '((:tool "read") (:tool "ApplyPatch") (:tool "eval")
                             (:tool "bash") (:discoverable notes))
                           (when grant (list grant))))
            (agent (niwa-agent--create :name "worker" :frozen-p t :tools specs))
@@ -1196,7 +1196,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
            (buf+fsm (niwa-tools-test--make-fsm-with-ctx invocation))
            (fsm (cdr buf+fsm))
            (info (gptel-fsm-info fsm))
-           (expected (append '("Read" "ApplyPatch" "bash") (when grant '("note-write")))))
+           (expected (append '("read" "ApplyPatch" "bash") (when grant '("note-write")))))
       (unwind-protect
           (progn
             (setf (niwa-session-plan-mode session) t
@@ -1216,7 +1216,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
          (tools (mapcar (lambda (name)
                           (niwa-tool-gptel-tool
                            (niwa-tool-get name "niwa")))
-                        '("Read" "ApplyPatch" "eval" "bash"))))
+                        '("read" "ApplyPatch" "eval" "bash"))))
     (unwind-protect
         (progn
           (with-current-buffer buf
@@ -1224,7 +1224,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
                         (niwa-request--create :plan-read-only t)))
           (plist-put (gptel-fsm-info fsm) :tools tools)
           (niwa-tools--handle-plan-tool-filter fsm)
-          (should (equal '("Read" "ApplyPatch" "bash")
+          (should (equal '("read" "ApplyPatch" "bash")
                          (mapcar #'gptel-tool-name
                                  (plist-get (gptel-fsm-info fsm) :tools)))))
       (kill-buffer buf))))
@@ -1258,7 +1258,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
           (should-not (funcall visible "goal-update"))
           (setf (niwa-session-plan-mode session) t)
           (setq visible (niwa-tools-visibility (cdr owner)))
-          (should (funcall visible "Read"))
+          (should (funcall visible "read"))
           (should (funcall visible "monitor"))
           (should (funcall visible "ApplyPatch"))
           (should-not (funcall visible "eval"))
@@ -1340,24 +1340,24 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
   (let* ((session (niwa-tools-test--make-session))
          (owner (niwa-tools-test--native-owner session))
          (gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-get name "niwa")))
-                              '("Read" "ApplyPatch" "eval" "goal-create" "goal-update"))))
+                              '("read" "ApplyPatch" "eval" "goal-create" "goal-update"))))
     (unwind-protect
         (progn
           ;; goal-create can enable goal-update before the native turn ends.
-          (should (equal '("Read" "ApplyPatch" "eval" "goal-create" "goal-update")
+          (should (equal '("read" "ApplyPatch" "eval" "goal-create" "goal-update")
                          (mapcar #'niwa-tool-name (niwa-tools-native-roster (cdr owner)))))
           (should (niwa-tool-p (car (niwa-tools-native-roster (cdr owner)))))
           (setf (niwa-session-plan-mode session) t)
-          (should (equal '("Read" "ApplyPatch")
+          (should (equal '("read" "ApplyPatch")
                          (mapcar #'niwa-tool-name (niwa-tools-native-roster (cdr owner)))))
           (let ((gptel-tools (list (niwa-tools-test--make-fake-gptel-tool "Unregistered"))))
             (should-error (niwa-tools-native-roster (cdr owner))))
           ;; A matching name alone cannot authorize a replaced tool object.
-          (let ((gptel-tools (list (niwa-tools-test--make-fake-gptel-tool "Read"))))
+          (let ((gptel-tools (list (niwa-tools-test--make-fake-gptel-tool "read"))))
             (should-error (niwa-tools-native-roster (cdr owner))))
           ;; Equal names in separate categories retain the offered identity.
-          (let* ((tool (niwa-tools-test--make-fake-gptel-tool "Read" "external"))
-                 (registered (niwa-tool--create :name "Read" :category "external"
+          (let* ((tool (niwa-tools-test--make-fake-gptel-tool "read" "external"))
+                 (registered (niwa-tool--create :name "read" :category "external"
                                                    :gptel-tool tool))
                  (gptel-tools (list tool)))
             (niwa-tool-register registered)
@@ -1367,7 +1367,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
   :doc "local schema copies retain native authority but foreign implementations do not"
   (let* ((session (niwa-tools-test--make-session))
          (owner (niwa-tools-test--native-owner session))
-         (registered (niwa-tool-get "Read" "niwa"))
+         (registered (niwa-tool-get "read" "niwa"))
          (local (gptel--copy-tool (niwa-tool-gptel-tool registered)))
          (gptel-tools (list local)))
     (unwind-protect
@@ -2027,7 +2027,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
       (should-not (string-search "Ghost" section))
       (should-not (string-search "more tools are omitted" section))))
 
-  :doc "does not advertise a Read or ToolSearch route absent from the offer"
+  :doc "does not advertise a read or ToolSearch route absent from the offer"
   (with-temp-buffer
     (setq-local niwa--session
                 (niwa-session--create
@@ -2036,7 +2036,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
                 (list (niwa-tool-gptel-tool (niwa-tool-get "eval"))))
     (let ((section (niwa-tools-listing-section)))
       (should-not (string-match-p "niwa://\\|ToolSearch\\|tools://" section))
-      (push (niwa-tool-gptel-tool (niwa-tool-ensure "Read")) gptel-tools)
+      (push (niwa-tool-gptel-tool (niwa-tool-ensure "read")) gptel-tools)
       (should (string-search "niwa://docs/tools/eval.md" (niwa-tools-listing-section)))
       (should (string-search "tools://" (niwa-tools-listing-section)))
       (should (< (length section) 400))))

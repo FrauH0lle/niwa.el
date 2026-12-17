@@ -52,7 +52,7 @@
   :doc "plain guidance does not bypass explicit preparation"
   (let ((policy (niwa-system-render-prompt-file "prompts/system/skill-policy.md")))
     (dolist (text '("$SkillName" "Quoted, escaped, or Markdown-code" "native skill"
-                    "optional" "Search the skill catalog by purpose with Grep" "Reading does not invoke"))
+                    "optional" "Search the skill catalog by purpose with grep" "Reading does not invoke"))
       (should (string-search text policy)))))
 
 (niwa-deftest niwa-skills--post-tool-activate ()
@@ -126,9 +126,9 @@
   (let* ((session (niwa-skills-test--make-session))
          (skill (niwa-skill--create :name "elisp" :path-patterns '("*.el")
                                     :active-p t :model-invocable-p t))
-         (call '(:tool-name "Read" :tool-category "niwa" :tool-input (:file_path "a.el"))))
+         (call '(:tool-name "read" :tool-category "niwa" :tool-input (:file_path "a.el"))))
     (setf (niwa-session-skills session) (list skill))
-    (niwa-tool-ensure "Read")
+    (niwa-tool-ensure "read")
     (niwa-tool-ensure "skill")
     (with-temp-buffer
       (setq-local niwa--session session
@@ -238,7 +238,7 @@
                     :active-p nil :model-invocable-p t
                     :workspace ws))
          (fake-tool (niwa-tool--create
-                     :name "Read"
+                     :name "read"
                      :handler #'ignore
                      :get-path (lambda (args) (plist-get args :path)))))
     (unwind-protect
@@ -255,7 +255,7 @@
                           (niwa-request--create :id "request-1"
                                                    :session session))
               (niwa-skills--post-tool-activate
-               (list :tool-name "Read" :tool-input '(:path "lib/foo.el")))
+               (list :tool-name "read" :tool-input '(:path "lib/foo.el")))
               (should (niwa-skill-active-p skill))
               (should (niwa-skill-active-p user-only))
               (should-not (niwa-skill-active-p disabled))

@@ -3,7 +3,7 @@
 ;;; Commentary:
 
 ;; The model reads the workspace's shared items through `artifact://' addresses
-;; with Read and Grep, served here from the workspace editing host, and
+;; with read and grep, served here from the workspace editing host, and
 ;; changes them with artifact-create and artifact-edit inside the ordinary tool
 ;; permission pipeline.  Each change names its target by the content hash the
 ;; model read, and uses the same host commit queue as human edits, including
@@ -214,7 +214,7 @@ CALLBACK once with (:text TEXT [:read-hint FUNCTION]),
 \(:data BASE64 :mime MIME) or (:error MESSAGE).
 SEARCH `glob' returns names in :rows.  Other non-nil
 SEARCH values return mapped search documents derived
-from the same Read lines, joining output string chunks only for matching.
+from the same read lines, joining output string chunks only for matching.
 A remote HTML artifact's `files' lists its files and `files/PATH' is one
 file's text; searched, they are every text file at or under the path."
   (condition-case err
@@ -398,7 +398,7 @@ enough file."
 (defun niwa-tool-editing--image-source (source continue)
   "Read the image SOURCE names, then call CONTINUE with its base64 content.
 SOURCE is a file path or a readable resource address; resource reads use
-the attempt the pipeline prepared and authorized, as Read does.  Signal an
+the attempt the pipeline prepared and authorized, as read does.  Signal an
 error when SOURCE is no readable image, or call CONTINUE from the host's
 reply for an artifact:// image."
   (if-let* ((attempt (niwa-tool-fs-resource-attempt source)))

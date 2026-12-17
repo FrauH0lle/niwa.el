@@ -58,10 +58,10 @@
   (with-temp-buffer
     (setq-local niwa--session (niwa-tool-ui-test--session)
                 gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
-                                    '("Read" "eval")))
+                                    '("read" "eval")))
     (setf (niwa-session-tool-catalog niwa--session)
           '((("niwa" "agent-start") . "Start a child")))
-    (niwa-tool-ui-test--inspect "Read" :file_path "tools://agent-start")))
+    (niwa-tool-ui-test--inspect "read" :file_path "tools://agent-start")))
 
 (defun niwa-tool-ui-test--insert-rendering (rendering)
   "Insert RENDERING before the current view's composer."
@@ -818,7 +818,7 @@
       (delete-directory root t)))))
 
 (niwa-deftest niwa-tool-ui-agent-activity
-  (:doc "Read preserves sorted multibyte agent paths and Grep selects a subtree without private IDs"
+  (:doc "Read preserves sorted multibyte agent paths and grep selects a subtree without private IDs"
    :after-each (niwa-workspace-clear-registry))
   (with-temp-buffer
     (setq-local niwa--session (niwa-tool-ui-test--session))
@@ -833,8 +833,8 @@
                        :id "default--private-a" :path "/root/alpha"
                        :role "default" :activity 'running))))
     (let* ((path "sessions://current/agents/")
-           (tree (niwa-tool-ui-test--inspect "Read" :file_path path))
-           (hits (niwa-tool-ui-test--inspect "Grep" :path path :pattern "^/root/alpha(/| )")))
+           (tree (niwa-tool-ui-test--inspect "read" :file_path path))
+           (hits (niwa-tool-ui-test--inspect "grep" :path path :pattern "^/root/alpha(/| )")))
       (should (multibyte-string-p tree))
       (should (< (string-search "/root " tree) (string-search "/root/alpha" tree)
                  (string-search "/root/café" tree)))

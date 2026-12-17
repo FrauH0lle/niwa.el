@@ -49,7 +49,7 @@
                         'gptel 'ignore))
     (insert (propertize "private note\n" 'gptel 'ignore))
     (insert (propertize
-             "#+begin_tool\n(:name \"Read\" :args (:file_path \"facts.txt\"))\n\nUseful tool fact.\n#+end_tool\n"
+             "#+begin_tool\n(:name \"read\" :args (:file_path \"facts.txt\"))\n\nUseful tool fact.\n#+end_tool\n"
              'gptel '(tool . "history-call")))
     (let ((native (symbol-function 'niwa-transcript-segments))
           (scans 0) text)
@@ -289,9 +289,9 @@
             (let ((response-start (point)))
               (insert "I will inspect the project.\n")
               (put-text-property response-start (point) 'gptel 'response))
-            (insert "#+begin_tool (Read :file_path \"src.el\")\n")
+            (insert "#+begin_tool (read :file_path \"src.el\")\n")
             (let ((content-start (point)))
-              (insert "(:name \"Read\" :args (:file_path \"src.el\"))\n\n"
+              (insert "(:name \"read\" :args (:file_path \"src.el\"))\n\n"
                       "visible tool result\n")
               (put-text-property content-start (point)
                                  'gptel '(tool . "call-read")))
@@ -978,7 +978,7 @@
 			 (niwa-agent-conversation-record-activity
 			  invocation
 			  '(:type tool-finish
-				  :tool-name "Read"
+				  :tool-name "read"
 				  :summary "Read done"))
 			 (let ((entry
 				(cdr (assoc agent-id
@@ -988,7 +988,7 @@
 			   ;; The live tail stays bounded however long the agent runs.
 			   (dotimes (_ 20)
 			     (niwa-agent-conversation-record-activity
-			      invocation '(:type tool-start :tool-name "Read" :summary "Read")
+			      invocation '(:type tool-start :tool-name "read" :summary "read")
 			      t))
 			   (should (= niwa-agent-conversation--live-activity-limit
 				      (length (niwa-agent-invocation-activity invocation))))))

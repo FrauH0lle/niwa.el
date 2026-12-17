@@ -120,7 +120,7 @@
                    (outcome nil))
           (with-current-buffer data-buf
             (niwa-pipeline-run-tool-outcome
-             (niwa-tool-ensure "Read") (lambda (value) (setq outcome value))
+             (niwa-tool-ensure "read") (lambda (value) (setq outcome value))
              '(:file_path "info://elisp/Top"))
             (niwa-test--await 5 "Info did not finish" outcome)
             (should (eq 'success (plist-get outcome :status)))

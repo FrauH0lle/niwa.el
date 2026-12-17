@@ -145,7 +145,7 @@ SEEN-SCRATCHES extended with this query's root."
 (niwa-deftest niwa-history-search-start/tool-round-trip (:quiet t)
   ,test
   (test)
-  :doc "round-trips saved bash and quoted ToolCall metadata through history Read"
+  :doc "round-trips saved bash and quoted ToolCall metadata through history read"
   ;; The published 2026-10-19T16-39-e2fc4dd69926 segment contains these
   ;; shapes: response, blank separator, Org header, Lisp call, result.  Its
   ;; canonical tool spans include the separator before the header.  Keep
@@ -181,7 +181,7 @@ SEEN-SCRATCHES extended with this query's root."
          (buffer (cdr source)))
     (unwind-protect
         (progn
-          ;; Kill the producer: Read must use published bytes, restoration,
+          ;; Kill the producer: read must use published bytes, restoration,
           ;; canonical classification and evidence projection, not live state.
           (with-current-buffer buffer (set-buffer-modified-p nil))
           (kill-buffer buffer)

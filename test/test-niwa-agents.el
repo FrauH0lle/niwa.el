@@ -220,7 +220,7 @@
   (should (niwa-agent--specs-contain-tool-p
            '((:tool "agent-start")) "agent-start"))
   (should-not (niwa-agent--specs-contain-tool-p
-               '((:tool "Read")) "agent-start")))
+               '((:tool "read")) "agent-start")))
 
 (niwa-deftest niwa-agent-invocation-create
   (:before-each (test-niwa-agents--restore-builtins))
@@ -248,7 +248,7 @@
        (cdr spec)
        (lambda (symbol value)
          (when (eq symbol 'gptel-tools) (setq tools value))))
-      (should (= 1 (cl-count "Read" tools :key #'gptel-tool-name :test #'equal)))
+      (should (= 1 (cl-count "read" tools :key #'gptel-tool-name :test #'equal)))
       (should (member '(:inspect tools)
                       (niwa-agent-invocation-tool-inspections
                        (niwa-agent-invocation-create (niwa-agent-get name)))))
@@ -273,13 +273,13 @@
   ,test
   (test)
   :doc "makes a permitted send-message native once, keeping inherited tools first"
-  (let* ((read (niwa-tool-gptel-tool (niwa-tool-get "Read" "niwa")))
+  (let* ((read (niwa-tool-gptel-tool (niwa-tool-get "read" "niwa")))
          (catalog '((("niwa" "send-message") . "s") (("niwa" "imenu") . "i")))
          (tools (niwa-agent-default-native-tools catalog (list read))))
-    (should (equal '("Read" "send-message") (mapcar #'gptel-tool-name tools)))
+    (should (equal '("read" "send-message") (mapcar #'gptel-tool-name tools)))
     (should (equal tools (niwa-agent-default-native-tools catalog tools))))
   :doc "adds nothing the inherited catalog does not permit"
-  (let ((read (niwa-tool-gptel-tool (niwa-tool-get "Read" "niwa"))))
+  (let ((read (niwa-tool-gptel-tool (niwa-tool-get "read" "niwa"))))
     (should (equal (list read)
                    (niwa-agent-default-native-tools
                     '((("niwa" "imenu") . "i")) (list read))))))
@@ -351,7 +351,7 @@
   :doc "materializes dynamic instructions and effective tools once"
   (let* ((prompt "Initial instructions.")
          (niwa-agent-extra-tool-specs
-          '((freeze_test (:tool "Read"))))
+          '((freeze_test (:tool "read"))))
          (agent
           (niwa-agent--create
            :name "freeze_test"
@@ -369,7 +369,7 @@
                    (niwa-agent-system-prompt frozen)))
     (should (member '(:tool "agent-start")
                     (niwa-agent--effective-specs frozen)))
-    (should (member '(:tool "Read")
+    (should (member '(:tool "read")
                     (niwa-agent--effective-specs frozen)))
     (should-not (member '(:tool "Write")
                         (niwa-agent--effective-specs frozen)))
@@ -410,7 +410,7 @@
 
   :doc "worker has independent broad implementation capabilities"
   (let ((tools (test-niwa-agents--resolved-tool-names "worker")))
-    (dolist (tool '("Read" "ApplyPatch" "bash" "eval"
+    (dolist (tool '("read" "ApplyPatch" "bash" "eval"
                     "xref-definitions" "skill" "task-write"))
       (should (member tool tools))))
 
@@ -433,13 +433,13 @@
         (should-not (member "execution-io" active)))
       (should-not (member "execution-io" catalog))))
 
-  :doc "shared editing stays discoverable to the worker; every role reads through Read"
+  :doc "shared editing stays discoverable to the worker; every role reads through read"
   (dolist (name '("worker" "explorer" "reviewer" "verifier"))
     (let* ((resolved (niwa-tool-resolve
                       (niwa-agent--effective-specs (niwa-agent-get name))))
            (active (mapcar #'niwa-tool-name (plist-get resolved :active)))
            (catalog (mapcar #'niwa-tool-name (plist-get resolved :discoverable))))
-      (should (member "Read" active))
+      (should (member "read" active))
       (dolist (tool '("artifact-create" "artifact-edit"))
         (should-not (member tool active)))
       (dolist (tool '("artifact-create" "artifact-edit"))

@@ -4,7 +4,7 @@
 
 ;; Already-compressed execution output follows existing session ownership:
 ;; file-workspace Save As copies it, Fork excludes it, and cooperative control
-;; transfer keeps it at the same path.  Exercise real compression and Read.
+;; transfer keeps it at the same path.  Exercise real compression and read.
 
 ;;; Code:
 
@@ -40,8 +40,8 @@ only after successful compression; production retirement is tested elsewhere."
     gzip))
 
 (defun test-niwa-execution-spool-copies--read (session)
-  "Read SESSION's stable execution address through the public Read handler.
-The shared Read helper waits at most ten seconds and cancels on unwind."
+  "Read SESSION's stable execution address through the public read handler.
+The shared read helper waits at most ten seconds and cancels on unwind."
   (let* ((address "sessions://current/executions/output/executions/retained.log")
          (attempt (niwa-resource-prepare 'read address (list :session session)))
          (niwa-resource-current-attempts (list (cons address attempt)))

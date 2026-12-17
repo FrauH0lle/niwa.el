@@ -25,7 +25,7 @@
              '(:type injected-reminders :phase turn-start
                :items ((:type fixture :body "Full workspace observation must not enter the digest."))))
             (propertize "Assistant: I will isolate state.\n" 'gptel 'response))
-    (dolist (name '("Read" "skill"))
+    (dolist (name '("read" "skill"))
       (insert "#+begin_tool\n")
       (let ((start (point)))
         (insert (format "(:name %S :args (:name \"fixture\"))\n\n" name)

@@ -134,7 +134,7 @@
            (dotimes (i 2)
              (niwa-view-test--insert-data
               data-buf
-              (format "(:name \"Read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n" i i)
+              (format "(:name \"read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n" i i)
               `(tool . ,(format "call_%d" i)))
              (when (= i 0)
                (niwa-view-test--insert-data data-buf records nil)))))

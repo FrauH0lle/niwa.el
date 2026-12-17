@@ -11,7 +11,7 @@ Info manual section, or global value from the running Emacs.
 ### When NOT to use `emacs-describe`
 
 - Browsing installed Info manuals or named nodes: follow `info://` instead.
-- Searching project files: use Grep, Glob, or Read.
+- Searching project files: use grep, glob, or read.
 - Reading credentials or other private values.
 
 ### How to use `emacs-describe`
@@ -51,7 +51,7 @@ Reports the library's path and whether it is loaded.
 <example>
 emacs-describe(symbol="my-project-helper", aspect="source")
 <reasoning>
-For code in the workspace, Grep and Read show the file itself, including
+For code in the workspace, grep and read show the file itself, including
 unloaded edits.
 </reasoning>
 </example>

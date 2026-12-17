@@ -406,7 +406,7 @@
 
   :doc "drops the retired activity history"
   (let* ((raw '(("agent--one" :agent-path "/root/one" :status completed
-                 :activity ((:type tool-start :summary "Read")))))
+                 :activity ((:type tool-start :summary "read")))))
          (out (niwa-session-codec-sanitize-agent-transcripts raw)))
     (should-not (plist-member (cdar out) :activity))
     (should (eq 'completed (plist-get (cdar out) :status)))
@@ -793,7 +793,7 @@
                   :workspace saved-plist
                   :working-directory saved-root
                   :permission-rules
-                  `(("Read" :path ,(file-name-concat saved-root "src/**")
+                  `(("read" :path ,(file-name-concat saved-root "src/**")
                             :action allow))
                   :resource-grants
                   `((:path ,(file-name-concat saved-root "out")
@@ -839,7 +839,7 @@
             :working-directory "/srv/project/"
             :target-incarnation "remote-host-a"
             :permission-rules
-            '(("Read" :path "/srv/project/src/**" :action allow)
+            '(("read" :path "/srv/project/src/**" :action allow)
               ("Bash" :pattern "git status"
                :file-system ((:path "/srv/shared/input" :access read))
                :action allow))

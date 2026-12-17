@@ -235,7 +235,7 @@
   :doc "formats bounded actionable feedback without sensitive values"
   (let* ((tool
           (niwa-tool--create
-           :name "Read"
+           :name "read"
            :args '((file_path path :required "Path")
                    (command string :optional "Command")
                    (count integer :optional "Count"))))
@@ -586,7 +586,7 @@
   :doc "unwraps exact HTTP and HTTPS auto-links in the final path component"
   (let ((tool
          (niwa-tool--create
-          :name "Read"
+          :name "read"
           :args '((file_path path :required "Path")))))
     (dolist (case '(("[notes.md](http://notes.md)" . "notes.md")
                     ("/tmp/[notes.md](https://notes.md)" . "/tmp/notes.md")))
@@ -603,7 +603,7 @@
   :doc "leaves non-degenerate Markdown and near misses unchanged"
   (let ((tool
          (niwa-tool--create
-          :name "Read"
+          :name "read"
           :args '((file_path path :required "Path")))))
     (dolist (path '("[click](https://example.com)"
                     "[notes.md](ftp://notes.md)"
@@ -929,7 +929,7 @@
          (session (niwa-session--create :name "main"))
          (niwa-tool-repair-log-limit 2)
          (event '(:time "now" :origin "/root" :backend backend
-                        :model model :tool "Read" :outcome invalid
+                        :model model :tool "read" :outcome invalid
                         :repair-enabled t :rules nil :paths nil
                         :issue-kinds nil :execution executed :result success)))
     (unwind-protect
@@ -958,7 +958,7 @@
       (niwa-tool-repair-log-event
        session
        '(:time "now" :origin "/root" :backend backend
-               :model model :tool "Read" :outcome repaired
+               :model model :tool "read" :outcome repaired
                :repair-enabled t :rules (array-to-list) :paths ((names))
                :issue-kinds (wrong-shape) :execution executed
                :result success)))
@@ -978,7 +978,7 @@
       (niwa-tool-repair-log-event
        side
        '(:time "now" :origin "/root" :backend backend
-               :model model :tool "Read" :outcome repaired
+               :model model :tool "read" :outcome repaired
                :repair-enabled t :rules (array-to-list) :paths ((names))
                :issue-kinds (wrong-shape) :execution executed
                :result success)))
@@ -991,7 +991,7 @@
   (let* ((root (make-temp-file "niwa-noop-repair-" t))
          (session (niwa-session--create :name "main"))
          (event '(:time "now" :origin "/root" :backend backend
-                        :model model :tool "Read" :outcome valid
+                        :model model :tool "read" :outcome valid
                         :repair-enabled t :rules nil :paths nil
                         :issue-kinds nil :execution executed :result success))
          (niwa-tool-repair-persist-log t)
@@ -1036,7 +1036,7 @@
            (niwa-tool-repair-log-event
             session
             '(:time "now" :origin "/root" :backend backend
-                    :model model :tool "Read" :outcome repaired
+                    :model model :tool "read" :outcome repaired
                     :repair-enabled t :rules nil :paths nil
                     :issue-kinds nil :execution executed :result success)))
           (should warned)
@@ -1050,7 +1050,7 @@
          (second (gptel-make-openai
                   "OpenRouter" :key "test" :models '(router-model)))
          (session (niwa-session--create :name "main"))
-         (base '(:time "now" :origin "/root" :model model :tool "Read"
+         (base '(:time "now" :origin "/root" :model model :tool "read"
                        :outcome repaired :repair-enabled t :rules nil :paths nil
                        :issue-kinds nil :execution executed :result success)))
     (niwa-tool-repair-log-event
@@ -1079,7 +1079,7 @@
     (let* ((session (niwa-session--create :name "main"))
            (event
             (list :time "now" :origin "/root" :backend 'backend :model 'model
-                  :tool "Read" :outcome "sentinel-outcome"
+                  :tool "read" :outcome "sentinel-outcome"
                   :repair-enabled t :rules rules :paths paths
                   :issue-kinds issue-kinds :execution "sentinel-execution"
                   :result "sentinel-result"
@@ -1109,13 +1109,13 @@
           (niwa-session--create
            :name "main" :execution-target target :save-path root))
          (event '(:time "now" :origin "/root" :backend backend
-                        :model model :tool "Read" :outcome repaired
+                        :model model :tool "read" :outcome repaired
                         :repair-enabled t :rules (array-to-list)
                         :paths ((names)) :issue-kinds (wrong-shape)
                         :execution executed :result success))
          (later-event
           '(:time "later" :origin "/root" :backend backend
-                  :model model :tool "Read" :outcome invalid
+                  :model model :tool "read" :outcome invalid
                   :repair-enabled t :rules nil :paths ((names))
                   :issue-kinds (wrong-shape)
                   :execution not-executed :result none))
@@ -1157,12 +1157,12 @@
          (restored (file-name-concat root "restored"))
          (session (niwa-session--create :name "main"))
          (event '(:time "now" :origin "/root" :backend backend
-                        :model model :tool "Read" :outcome repaired
+                        :model model :tool "read" :outcome repaired
                         :repair-enabled t :rules (array-to-list)
                         :paths ((names)) :issue-kinds (wrong-shape)
                         :execution executed :result success))
          (later-event '(:time "later" :origin "/root" :backend backend
-                              :model model :tool "Read" :outcome invalid
+                              :model model :tool "read" :outcome invalid
                               :repair-enabled t :rules nil :paths ((names))
                               :issue-kinds (wrong-shape)
                               :execution not-executed :result none))
@@ -1232,7 +1232,7 @@
         (original-event (symbol-function 'niwa-tool-repair--event))
         (constructed 0))
     (with-temp-buffer
-      (let ((entry (list :tool "Read" :status 'valid :repairs nil :issues nil
+      (let ((entry (list :tool "read" :status 'valid :repairs nil :issues nil
                          :session session :buffer (current-buffer)
                          :execution 'executed :telemetry-recorded nil)))
         (setq-local niwa-tool-repair--in-flight (list entry))
@@ -1251,7 +1251,7 @@
   (let* ((session (niwa-session--create :name "main"))
          (secret-path (intern "file\nsentinel-secret"))
          (entry
-          (list :tool "Read" :status 'invalid :repairs nil
+          (list :tool "read" :status 'invalid :repairs nil
                 :issues
                 (list (list :path (list secret-path) :kind 'wrong-type
                             :expected 'path :actual 'string

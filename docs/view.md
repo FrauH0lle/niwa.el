@@ -944,7 +944,7 @@ trailing activity run. They count toward the run's grouping threshold
 together with its settled calls, so a parallel batch has the shape it will
 keep: above the threshold one group row such as
 `● 10 calls: read 9 files, searched 1 pattern · 2 running ▸`, otherwise one
-`● Read: path` row per call. When the batch settles, the next render draws
+`● read: path` row per call. When the batch settles, the next render draws
 `✓` in place of `●` and drops the running count, which the `▸` follows;
 nothing else moves. Calls
 after assistant prose, a reminder, or a row that cannot fold start their own
@@ -1081,7 +1081,7 @@ of truth. The zones and rail are display and interaction chrome.
 Terminology:
 
 - **History region**: rendered transcript above `niwa-view--status-marker`.
-  Running tool calls such as `● Read: path` are part of the in-flight turn's
+  Running tool calls such as `● read: path` are part of the in-flight turn's
   history, not status-zone content. Empty-input `execution-io` polls with
   a nonempty execution ID do not add running rows or a separate pre-tool
   spinner. Invalid poll arguments keep their running row.
@@ -2509,7 +2509,7 @@ Markdown rendering adds small view-only affordances:
   `sessions://SID/executions/output/` and `skill://` files open read-only. `niwa://` discovery,
   `niwa://docs/` directories, packaged Markdown and `info://` listings and
   nodes open in a read-only preview
-  without selecting its window. Grep citations open at the matching line.
+  without selecting its window. grep citations open at the matching line.
   `workspace://notes/UUID` links and rendered `@note:N` mentions jump to the
   open note in its source buffer. UUID links to retained closed notes and
   links from `workspace://notes/` preview the note document instead. Other
@@ -2587,7 +2587,7 @@ one tool retain independent collapse state across rerenders. Each audit is
 drawn in that remembered state, so a streamed update never has to toggle it
 afterward.
 
-Read-tool syntax selection keeps a bounded per-buffer path cache. Its rule
+read-tool syntax selection keeps a bounded per-buffer path cache. Its rule
 snapshot includes copied regular expressions, so replacing or mutating
 `auto-mode-alist` invalidates cached selections, including misses.
 
@@ -2781,7 +2781,7 @@ Please inspect the view layout.
 Assistant
 I'll inspect the associated files.
 
-  ● Read: niwa-view.el
+  ● read: niwa-view.el
 
 -- 1 pending input --------------------------------------------
 
@@ -2840,8 +2840,8 @@ Update the view docs and verify the spinner layout.
 Assistant
 I'll update the docs, run the focused checks, and ask before any risky action.
 
-  ● Read: docs/view.md
-  ● Grep: status zone
+  ● read: docs/view.md
+  ● grep: status zone
 
 -- tasks -------------------------------------------------------
   Main 2 open

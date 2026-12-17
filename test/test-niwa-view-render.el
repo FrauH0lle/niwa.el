@@ -364,22 +364,22 @@
                  (current-buffer) (point-min) (point-max))))
       (should (string-match-p "encoded-payload" line))
       (should-not (string-match-p "Tool (0 lines)" line))))
-  :doc "Read tool summary"
+  :doc "read tool summary"
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
-     "(:name \"Read\" :args (:file_path \"/home/user/src/main.el\"))\n\nline 1\nline 2\nline 3\n"
+     "(:name \"read\" :args (:file_path \"/home/user/src/main.el\"))\n\nline 1\nline 2\nline 3\n"
      '(tool . "call_1"))
     (with-current-buffer data-buf
       (let ((summary (niwa-view--tool-one-liner data-buf (point-min) (point-max))))
-        (should (string-match-p "Read" summary))
+        (should (string-match-p "read" summary))
         (should (string-match-p "main\\.el" summary))
         (should (string-match-p "3 lines" summary))
         (should (string-match "✓" summary))
         (should (eq 'niwa-view-tool-marker
                     (get-text-property (match-beginning 0)
                                        'font-lock-face summary)))
-        (should (string-match "Read" summary))
+        (should (string-match "read" summary))
         (should (eq 'niwa-view-tool-name
                     (get-text-property (match-beginning 0)
                                        'font-lock-face summary))))))
@@ -422,7 +422,7 @@
 
   :doc "fallback suppresses marker-only tool fragments"
   (niwa-view-test--with-buffers
-    (niwa-view-test--insert-data data-buf "#+begin_tool (Read :file_path \"x\")\n" '(tool . "call_4"))
+    (niwa-view-test--insert-data data-buf "#+begin_tool (read :file_path \"x\")\n" '(tool . "call_4"))
     (with-current-buffer data-buf
       (should-not (niwa-view--tool-one-liner
                    data-buf (point-min) (point-max)))))
@@ -431,7 +431,7 @@
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
-     "(:name \"Read\" :args (:file_path \"/tmp/missing.el\"))\n\nError: File does not exist\n"
+     "(:name \"read\" :args (:file_path \"/tmp/missing.el\"))\n\nError: File does not exist\n"
      '(tool . "call_error"))
     (with-current-buffer data-buf
       (let ((summary (niwa-view--tool-one-liner data-buf (point-min) (point-max))))
@@ -1146,8 +1146,8 @@
       (with-current-buffer view-buf
         (setq niwa-view--pending-tool-calls
               (list (list (niwa-view--pending-tool-claim-key
-                           '(:name "Read" :args (:file_path "a")))
-                          "Read" "a")))
+                           '(:name "read" :args (:file_path "a")))
+                          "read" "a")))
         (cl-letf (((symbol-function 'niwa-view--schedule-tool-boundary-render)
                    (lambda (buffer) (push buffer scheduled)))
                   ((symbol-function 'niwa-view-render-live-update)
@@ -1368,7 +1368,7 @@
             (goto-char (niwa-view--history-insertion-marker))
             (niwa-view--with-render-boundaries-advancing
               (niwa-view--insert-pending-tool-row
-               (list 'read "Read" "a.el")))))
+               (list 'read "read" "a.el")))))
         (should (text-property-any
                  (point-min) (niwa-view-transcript-tail)
                  'niwa-view-pending-tool-live t))
@@ -1784,8 +1784,8 @@
      data-buf
      (concat "#+begin_reasoning\n"
              "I will inspect the file.\n"
-             "#+begin_tool (Read :file_path \"a.el\")\n"
-             "(:name \"Read\" :args (:file_path \"a.el\"))\n\n"
+             "#+begin_tool (read :file_path \"a.el\")\n"
+             "(:name \"read\" :args (:file_path \"a.el\"))\n\n"
              "tool result line\n"
              "#+end_tool\n"
              "Then I will summarize.\n"
@@ -1797,11 +1797,11 @@
         (should (= 2 (how-many "Thinking\\.\\.\\. (1 lines)"
                                 (point-min)
                                 (niwa-view-transcript-tail))))
-        (should (string-match-p "Read: a.el" text))
+        (should (string-match-p "read: a.el" text))
         (should (string-match-p "I will inspect the file" text))
         (should (string-match-p "Then I will summarize" text))
         (should-not (string-match-p "tool result line" text))
-        (should-not (string-match-p "(:name \\\"Read\\\"" text)))
+        (should-not (string-match-p "(:name \\\"read\\\"" text)))
       (goto-char (point-min))
       (search-forward "Thinking...")
       (niwa-view-toggle-section)
@@ -1810,7 +1810,7 @@
       (goto-char (point-min))
       (search-forward "Thinking...")
       (niwa-view-toggle-section)
-      (search-forward "Read: a.el")
+      (search-forward "read: a.el")
       (search-forward "Thinking...")
       (niwa-view-toggle-section)
       (should-not (string-search "Then I will summarize" (niwa-view-render-test--view-text)))
@@ -1819,7 +1819,7 @@
         (should (string-match-p "I will inspect the file" text))
         (should (string-match-p "Then I will summarize" text))
         (should-not (string-match-p "tool result line" text))
-        (should-not (string-match-p "(:name \\\"Read\\\"" text)))))
+        (should-not (string-match-p "(:name \\\"read\\\"" text)))))
   :doc "render-data-only segments after responses stay hidden"
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data data-buf "Handoff\n\nBody.\n" nil)
@@ -1844,7 +1844,7 @@
     (niwa-view-test--insert-data data-buf "First answer.\n" 'response)
     (niwa-view-test--insert-data
      data-buf
-     "(:name \"Read\" :args (:file_path \"a.el\"))\n\ncontents\n"
+     "(:name \"read\" :args (:file_path \"a.el\"))\n\ncontents\n"
      '(tool . "call_visual"))
     (niwa-view-test--insert-data data-buf "Second answer.\n" 'response)
     (with-current-buffer view-buf
@@ -1853,7 +1853,7 @@
         (goto-char (point-min))
         (search-forward "First answer")
         (setq first-end (point))
-        (search-forward "Read")
+        (search-forward "read")
         (setq tool-pos (match-beginning 0))
         (search-forward "Second answer")
         (setq second-pos (match-beginning 0))
@@ -1905,8 +1905,8 @@
               ":END:\n\n"
               "Prompt\n\n"
               "Assistant intro.\n"
-              "\n#+begin_tool (Read :file_path \"/tmp/a.png\")\n"
-              "(:name \"Read\" :args (:file_path \"/tmp/a.png\"))\n\n"
+              "\n#+begin_tool (read :file_path \"/tmp/a.png\")\n"
+              "(:name \"read\" :args (:file_path \"/tmp/a.png\"))\n\n"
               "<media-file>\n"
               "data:\n"
               "<native media block attached>\n"
@@ -1941,23 +1941,23 @@
       (let ((text (niwa-view-render-test--view-text)))
         (should (string-match-p "Prompt" text))
         (should (string-match-p "Assistant intro" text))
-        (should (string-match-p "Read: \\(?:/tmp/\\)?a\\.png" text))
+        (should (string-match-p "read: \\(?:/tmp/\\)?a\\.png" text))
         (should (string-match-p "Assistant close" text))
         (should-not (string-match-p "GPTEL_BOUNDS" text))
         (should-not (string-match-p ":PROPERTIES:" text))
         (should-not (string-match-p "<media-file>" text))
-        (should-not (string-match-p "(:name \"Read\"" text)))))
+        (should-not (string-match-p "(:name \"read\"" text)))))
 
   :doc "preserves tool and thinking fold state across full rerender"
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
-     "(:name \"Read\" :args (:file_path \"input.pdf\"))\n\nfirst\n"
+     "(:name \"read\" :args (:file_path \"input.pdf\"))\n\nfirst\n"
      '(tool . "call_0"))
     (niwa-view-test--insert-data data-buf "thinking\nmore thinking\n" 'ignore)
     (niwa-view-test--insert-data
      data-buf
-     "(:name \"Read\" :args (:file_path \"output.pdf\"))\n\nline\n"
+     "(:name \"read\" :args (:file_path \"output.pdf\"))\n\nline\n"
      '(tool . "call_1"))
     (with-current-buffer view-buf
       (niwa-view--full-rerender)
@@ -2005,7 +2005,7 @@
     (niwa-view-test--insert-data
      data-buf
      (concat
-      "(:name \"Read\" :args (:file_path \"audit.el\"))\n\ncontents\n"
+      "(:name \"read\" :args (:file_path \"audit.el\"))\n\ncontents\n"
       (niwa--format-hook-audit-record
        '(:type tool-input-rewrite
                :event "PreToolUse"
@@ -2210,7 +2210,7 @@
       (niwa-view-test--insert-data data-buf "First\n" nil)
       (niwa-view-test--insert-data
        data-buf
-       "(:name \"Read\" :args (:file_path \"input.pdf\"))\n\nfirst\nsecond\nthird\n"
+       "(:name \"read\" :args (:file_path \"input.pdf\"))\n\nfirst\nsecond\nthird\n"
        '(tool . "call_0"))
       (niwa-view-test--insert-data data-buf "\n\nSecond\n" nil)
       (with-current-buffer data-buf
@@ -2364,14 +2364,14 @@
   :doc "preserves in-flight live tail when data has no assistant replacement yet"
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
-     data-buf "Read files\nAssistant\nCalling Read...\n" nil)
+     data-buf "Read files\nAssistant\nCalling read...\n" nil)
     (with-current-buffer view-buf
       (let ((inhibit-read-only t)
             (start nil))
         (goto-char (niwa-view-transcript-tail))
         (set-marker-insertion-type (niwa-view-transcript-tail-marker) t)
         (setq start (point))
-        (insert "Assistant\nCalling Read...\nAgent: reviewer done\n")
+        (insert "Assistant\nCalling read...\nAgent: reviewer done\n")
         (setq niwa-view--in-flight-turn-start (copy-marker start nil))
         (set-marker niwa-view--status-marker (point))
         (set-marker niwa-view--interaction-marker (point))
@@ -2381,7 +2381,7 @@
       (let ((text (niwa-view-render-test--view-text)))
         (should (string-match-p "Read files" text))
         (should (string-match-p "Assistant" text))
-        (should (string-match-p "Calling Read" text))
+        (should (string-match-p "Calling read" text))
         (should (string-match-p "reviewer done" text)))))
 
   :doc "stable-prefix matching stays within the latest assistant turn"
@@ -2657,7 +2657,7 @@
     (niwa-view-test--insert-data data-buf "Prompt\n" nil)
     (niwa-view-test--insert-data
      data-buf
-     "Assistant answer.\n(:name \"Read\" :args (:file_path \"a.el\"))\n\nok\n"
+     "Assistant answer.\n(:name \"read\" :args (:file_path \"a.el\"))\n\nok\n"
      'response)
     (niwa-view-test--insert-data data-buf "\n\nFollow-up\n" nil)
     (with-current-buffer view-buf
@@ -3045,7 +3045,7 @@
       (dotimes (i 6)
         (niwa-view-test--insert-data
          data-buf
-         (format "(:name \"Read\" :args (:file_path \"f%d.el\"))\n\ncontent %d\n" i i)
+         (format "(:name \"read\" :args (:file_path \"f%d.el\"))\n\ncontent %d\n" i i)
          `(tool . ,(format "call_%d" i)))
         (with-current-buffer view-buf (niwa-view-render-live-update data-buf))
         (niwa-view-test--insert-data
@@ -3102,7 +3102,7 @@
         (niwa-view-test--insert-data data-buf "Checking the file.\n\n" 'response)
         (update)
         (niwa-view-test--insert-data
-         data-buf "(:name \"Read\" :args (:file_path \"a.el\"))\n\ncontents\n"
+         data-buf "(:name \"read\" :args (:file_path \"a.el\"))\n\ncontents\n"
          '(tool . "call_a"))
         (update)
         ;; Activity that follows prose gets a blank line, not a rule.
@@ -3126,7 +3126,7 @@
         (dotimes (i (if interleaved 8 4))
           (niwa-view-test--insert-data
            data-buf
-           (format "(:name \"Read\" :args (:file_path \"f%d.el\"))\n\ncontent %d\n" i i)
+           (format "(:name \"read\" :args (:file_path \"f%d.el\"))\n\ncontent %d\n" i i)
            `(tool . ,(format "call_%d" i)))
           (when (and interleaved (= i 3))
             (niwa-view-test--insert-data
@@ -3149,7 +3149,7 @@
           ;; The audit arrives at the next tool boundary while the reader
           ;; is inspecting an earlier expanded child of the activity group.
           (niwa-view-test--insert-data
-           data-buf "(:name \"Read\" :args (:file_path \"next.el\"))\n\nnext\n"
+           data-buf "(:name \"read\" :args (:file_path \"next.el\"))\n\nnext\n"
            '(tool . "call-next"))
           (niwa-view-test--insert-data
            data-buf
@@ -3175,7 +3175,7 @@
             (should (= (window-start) (line-beginning-position))))))))
 
   :doc "an audited child keeps its expansion and cursor when promoted out of a group"
-  (dolist (name '("Read" "ApplyPatch"))
+  (dolist (name '("read" "ApplyPatch"))
     (niwa-view-test--with-buffers
       (when (equal name "ApplyPatch")
         (niwa-tool-register
@@ -3188,7 +3188,7 @@
           "#+begin_tool
 "
           (format "(:name %S :args (:file_path \"f%d.el\"))\n\ncontent %d\n"
-                  (if (= i 4) name "Read") i i)
+                  (if (= i 4) name "read") i i)
           (when (and (= i 4) (equal name "ApplyPatch"))
             (niwa-tool-render-data-format
              '(:kind patch :applied 1 :total 1
@@ -3204,10 +3204,10 @@
          (with-current-buffer data-buf (copy-marker (point-min))))
         (niwa-view-render-live-update data-buf)
         (goto-char (point-min))
-        (search-forward (if (equal name "Read") "read 5 files" "ApplyPatch"))
+        (search-forward (if (equal name "read") "read 5 files" "ApplyPatch"))
         (niwa-view-toggle-section)
         (goto-char (point-min))
-        (search-forward (if (equal name "Read") "f4.el" "ApplyPatch:"))
+        (search-forward (if (equal name "read") "f4.el" "ApplyPatch:"))
         (niwa-view-toggle-section)
         (goto-char (point-min))
         (search-forward "content 4")
@@ -3590,10 +3590,10 @@
       (niwa-view-test--insert-data data-buf "Assistant text.\n" 'response)
           (niwa-view-test--insert-data
        data-buf
-       (concat "(:name \"ToolCall\" :args (:expression \"(Read :file_path \\\"x\\\")\"))\n\nread result"
+       (concat "(:name \"ToolCall\" :args (:expression \"(read :file_path \\\"x\\\")\"))\n\nread result"
                (niwa-tool-render-data-format
-                '(:kind ptc :direct-tool "Read" :outcome completed
-                  :calls ((:id "draft-envelope/1" :tool "Read" :args (:file_path "x")
+                '(:kind ptc :direct-tool "read" :outcome completed
+                  :calls ((:id "draft-envelope/1" :tool "read" :args (:file_path "x")
                            :status success :result "read result"))) "draft-envelope"))
        '(tool . "draft-envelope"))
       (niwa-view-test--insert-data
@@ -3886,7 +3886,7 @@
   (:doc "activity reuse observes source edits and leaves coalescing counts independent")
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
-     data-buf "(:name \"Read\" :args (:file_path \"one.el\"))\n\nbody\n" '(tool . "entry"))
+     data-buf "(:name \"read\" :args (:file_path \"one.el\"))\n\nbody\n" '(tool . "entry"))
     (with-current-buffer view-buf
       (let* ((niwa-view--activity-entry-cache (make-hash-table :test #'equal))
              (segment (list 'tool 1 (with-current-buffer data-buf (point-max))))
@@ -3913,7 +3913,7 @@
   (niwa-view-test--with-buffers
     (dotimes (i 2)
       (niwa-view-test--insert-data
-       data-buf (format "(:name \"Read\" :args (:file_path \"f%d.el\"))\n\nbody\n" i)
+       data-buf (format "(:name \"read\" :args (:file_path \"f%d.el\"))\n\nbody\n" i)
        `(tool . ,(format "call-%d" i)))
       (niwa-view-test--insert-data
        data-buf "#+begin_reasoning\nThinking.\n#+end_reasoning\n" 'ignore))
@@ -3946,7 +3946,7 @@
            data-buf
            (if (= i 1)
                "(:name \"PollBoundary\" :args nil)\n\nlatest\n"
-             (format "(:name \"Read\" :args (:file_path \"f%d.el\"))\n\nbody\n" i))
+             (format "(:name \"read\" :args (:file_path \"f%d.el\"))\n\nbody\n" i))
            `(tool . ,(format "call-%d" i)))
           (when (and mixed (= i 1))
             (niwa-view-test--insert-data
@@ -4029,7 +4029,7 @@
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
                            :renderer #'ignore))
-    (dolist (name '("eval" "Read" "Grep" "Glob" "bash" "web-fetch"
+    (dolist (name '("eval" "read" "grep" "glob" "bash" "web-fetch"
                     "web-search" "DisplayProbe"))
       (dolist (status '(success error))
         (with-temp-buffer
@@ -4068,9 +4068,9 @@
              '((:direct-tool . nil) (:live-p . t) (:kind . other)
                (:outcome . script-error) (:outcome . denied)
                (:outcome . interrupted) (:status . error)
-               (:direct-tool . "Read") (:calls . nil)
+               (:direct-tool . "read") (:calls . nil)
                (:calls . ((:tool "Eval" :status success)
-                          (:tool "Read" :status success)))))
+                          (:tool "read" :status success)))))
       (with-temp-buffer
         (let* ((data (plist-put
                       (copy-tree '(:kind ptc :direct-tool "Eval"
@@ -4201,7 +4201,7 @@
         (should (search-forward "body must survive cache"
                                 (niwa-view-transcript-tail) t)))))
 
-  :doc "direct Eval mixed with Read and Grep survives cached redraw and disclosure"
+  :doc "direct Eval mixed with read and grep survives cached redraw and disclosure"
   (niwa-view-test--with-buffers
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
@@ -4218,10 +4218,10 @@
            (heading "read 1 file, searched 1 pattern, evaluated 1 form")
            eval-start eval-end original)
       (niwa-view-test--insert-data
-       data-buf "(:name \"Read\" :args (:file_path \"file.el\"))\n\nfile body\n"
+       data-buf "(:name \"read\" :args (:file_path \"file.el\"))\n\nfile body\n"
        '(tool . "read"))
       (niwa-view-test--insert-data
-       data-buf "(:name \"Grep\" :args (:pattern \"defun\"))\n\nfile.el:1:match\n"
+       data-buf "(:name \"grep\" :args (:pattern \"defun\"))\n\nfile.el:1:match\n"
        '(tool . "grep"))
       (setq eval-start (with-current-buffer data-buf (point-max)))
       (niwa-view-test--insert-data
@@ -4525,8 +4525,8 @@
 
   :doc "tool name and argument get distinct faces"
   (let ((line (niwa-view--rendering-header-line
-               '(:vtype tool-summary :header "Read: tools://eval"))))
-    (should (string-match "Read" line))
+               '(:vtype tool-summary :header "read: tools://eval"))))
+    (should (string-match "read" line))
     (should (eq 'niwa-view-tool-name
                 (get-text-property (match-beginning 0)
                                    'font-lock-face line)))
@@ -4538,8 +4538,8 @@
   :doc "trailing line counts get the metadata face"
   (let ((line (niwa-view--rendering-header-line
                '(:vtype tool-summary
-                 :header "Read: niwa-tools.el (95 lines)"))))
-    (should (string-match "Read" line))
+                 :header "read: niwa-tools.el (95 lines)"))))
+    (should (string-match "read" line))
     (should (eq 'niwa-view-tool-name
                 (get-text-property (match-beginning 0)
                                    'font-lock-face line)))
@@ -4556,8 +4556,8 @@
   (let ((line (niwa-view--rendering-header-line
                '(:vtype tool-summary
                  :header
-                 "Grep: sanitize-gptel-bounds|GPTEL_BOUNDS (720 matches)"))))
-    (should (string-match "Grep" line))
+                 "grep: sanitize-gptel-bounds|GPTEL_BOUNDS (720 matches)"))))
+    (should (string-match "grep" line))
     (should (eq 'niwa-view-tool-name
                 (get-text-property (match-beginning 0)
                                    'font-lock-face line)))
@@ -5060,7 +5060,7 @@
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
-     "#+begin_tool\n(:name \"Read\" :args (:file_path \"a.el\"))\n\nfirst result\n#+end_tool\n"
+     "#+begin_tool\n(:name \"read\" :args (:file_path \"a.el\"))\n\nfirst result\n#+end_tool\n"
      '(tool . "first"))
     (let ((niwa-view-tool-group-collapse-threshold 1))
       (with-current-buffer view-buf
@@ -5078,7 +5078,7 @@
             (niwa-view-composer-insert "\nsecond line" (point) view-buf))
           (niwa-view-test--insert-data
            data-buf
-           "#+begin_tool\n(:name \"Read\" :args (:file_path \"b.el\"))\n\nsecond result\n#+end_tool\n"
+           "#+begin_tool\n(:name \"read\" :args (:file_path \"b.el\"))\n\nsecond result\n#+end_tool\n"
            '(tool . "second"))
           (niwa-view--full-rerender)
           (let ((draft (niwa-view-composer-draft-text nil t)))
@@ -5304,7 +5304,7 @@
   (:doc "pre-read complete spans are reused while partial spans still recover their enclosing tool")
   (with-temp-buffer
     (insert "#+begin_tool\n"
-            (propertize "(:name \"Read\" :args nil)\n\nbody\n"
+            (propertize "(:name \"read\" :args nil)\n\nbody\n"
                         'gptel '(tool . "partial"))
             "#+end_tool\n")
     (let ((raw (buffer-string)))
@@ -5323,7 +5323,7 @@
   (niwa-view-test--with-buffers
     (with-current-buffer data-buf
       (insert "#+begin_tool\n"
-              (propertize "(:name \"Read\" :args (:file_path \"one.el\"))\n\nbody\n"
+              (propertize "(:name \"read\" :args (:file_path \"one.el\"))\n\nbody\n"
                           'gptel '(tool . "cold"))
               "#+end_tool\n"))
     (with-current-buffer view-buf
@@ -5345,7 +5345,7 @@
   (niwa-view-test--with-buffers
     (with-current-buffer data-buf
       (insert "#+begin_tool\n"
-              (propertize "(:name \"Read\" :args (:file_path \"one.el\"))\n\nbody\n"
+              (propertize "(:name \"read\" :args (:file_path \"one.el\"))\n\nbody\n"
                           'gptel '(tool . "cached"))
               "#+end_tool\n"))
     (with-current-buffer view-buf
@@ -5378,7 +5378,7 @@
   (niwa-view-test--with-buffers
     (with-current-buffer data-buf
       (insert "#+begin_tool\n"
-              (propertize "(:name \"Read\" :args (:file_path \"one.el\"))\n\nbody\n"
+              (propertize "(:name \"read\" :args (:file_path \"one.el\"))\n\nbody\n"
                           'gptel '(tool . "cached"))
               "#+end_tool\n\n"))
     (with-current-buffer view-buf
@@ -5404,7 +5404,7 @@
           (let ((start (point)))
             (insert "#+begin_tool\n"
                     (propertize
-                     (format "(:name \"Read\" :args (:file_path \"file-%d.el\"))\n\nbody\n" i)
+                     (format "(:name \"read\" :args (:file_path \"file-%d.el\"))\n\nbody\n" i)
                      'gptel (cons 'tool (format "cached-%d" i)))
                     "#+end_tool\n\n")
             (push (cons start (1- (point))) ranges))))
@@ -5433,7 +5433,7 @@
           (let ((start (point)))
             (insert "#+begin_tool\n"
                     (propertize
-                     (format "(:name \"Read\" :args (:file_path \"file-%d.el\"))\n\nbody\n" i)
+                     (format "(:name \"read\" :args (:file_path \"file-%d.el\"))\n\nbody\n" i)
                      'gptel (cons 'tool (format "cold-%d" i)))
                     "#+end_tool\n\n")
             (push (cons start (1- (point))) ranges))))
@@ -5459,7 +5459,7 @@
     (let (metadata-start end)
       (with-current-buffer data-buf
         (insert "#+begin_tool\n"
-                (propertize "(:name \"Read\" :args nil)\n\nbody\n"
+                (propertize "(:name \"read\" :args nil)\n\nbody\n"
                             'gptel '(tool . "cached")))
         (setq metadata-start (point))
         (insert (substring-no-properties
@@ -5773,12 +5773,12 @@
     (niwa-view-mode)
     (let ((inhibit-read-only t))
       (niwa-view--render-expanded-body
-       '(:header "Read: file.el"
+       '(:header "read: file.el"
          :body "body text\n```elisp\n(+ 1 2)\n```\n"
          :body-mode markdown-mode)
        (cons 1 10)))
     (goto-char (point-min))
-    (should (looking-at-p "  ✓ Read: file\\.el"))
+    (should (looking-at-p "  ✓ read: file\\.el"))
     (search-forward "body text")
     (let ((body-start (match-beginning 0)))
       (should (equal "    " (get-text-property body-start 'line-prefix)))
@@ -5804,7 +5804,7 @@
   (progn
     (niwa-tool-register
      (niwa-tool--create
-      :name "Grep"
+      :name "grep"
       :category "niwa"
       :renderer (lambda (name args result _data)
                   (list :header (format "%s: %s (%d matches)"
@@ -5815,10 +5815,10 @@
                         :initially-collapsed-p t))))
     (let ((rendering
            (niwa-view--child-call-rendering
-            '(:id "ptc/1" :tool "Grep" :status success
+            '(:id "ptc/1" :tool "grep" :status success
               :args (:pattern "defcustom")
               :result "a.el:1\nb.el:2\n"))))
-      (should (equal "Grep: defcustom (2 matches)"
+      (should (equal "grep: defcustom (2 matches)"
                      (plist-get rendering :header)))
       (should (eq 'grep-mode (plist-get rendering :body-mode)))
       (should (eq 'tool-child (plist-get rendering :vtype)))
@@ -5842,22 +5842,22 @@
       :renderer (lambda (_name _args result _data)
                   (list :header "ToolCall: 1 call (completed)"
                         :body result
-                        :child-calls '((:id "x" :tool "Read"))
+                        :child-calls '((:id "x" :tool "read"))
                         :coalesce-key "ptc"
                         :initially-collapsed-p t))))
     (let ((rendering
            (niwa-view--child-call-rendering
             '(:id "ptc/1" :tool "ToolCall" :status success
-              :args (:expression "(Read :file_path \"a\")")
+              :args (:expression "(read :file_path \"a\")")
               :result "inner value"))))
-      (should (equal '((:id "x" :tool "Read"))
+      (should (equal '((:id "x" :tool "read"))
                      (plist-get rendering :child-calls)))
       (should-not (plist-get rendering :coalesce-key))))
 
   :doc "keeps media references on the row without payload bytes"
   (let ((rendering
          (niwa-view--child-call-rendering
-          '(:id "ptc/1" :tool "Read" :status success
+          '(:id "ptc/1" :tool "read" :status success
             :args (:file_path "shot.png")
             :result "image"
             :media ((:mime "image/png" :kind image :path "shot.png"))))))
@@ -5872,7 +5872,7 @@
     (dotimes (i 4)
       (niwa-view-test--insert-data
        data-buf
-       (format "\n(:name \"Read\" :args (:file_path \"/tmp/f%d\"))\n\nbody\n" i)
+       (format "\n(:name \"read\" :args (:file_path \"/tmp/f%d\"))\n\nbody\n" i)
        (cons 'tool (format "call_%d" i))))
     (let (run-start run-end)
       (with-current-buffer data-buf
@@ -5898,7 +5898,7 @@
                 (cl-loop for i from from below to
                          do (niwa-view-test--insert-data
                              data-buf
-                             (format "\n(:name \"Read\" :args (:file_path \"/tmp/f%d\"))\n\nbody\n" i)
+                             (format "\n(:name \"read\" :args (:file_path \"/tmp/f%d\"))\n\nbody\n" i)
                              (cons 'tool (format "call_%d" i))))))
       (reads 0 3)
       (niwa-view-test--insert-data
@@ -5931,15 +5931,15 @@
       (niwa-view--render-expanded-body
        '(:header "ToolCall: 2 calls (completed)"
          :body "Returned:\nfinal"
-         :child-calls ((:id "ptc/1" :tool "Read" :status success
+         :child-calls ((:id "ptc/1" :tool "read" :status success
                         :args (:file_path "a.el") :result "first")
-                       (:id "ptc/2" :tool "Read" :status success
+                       (:id "ptc/2" :tool "read" :status success
                         :args (:file_path "b.el") :result "second")))
        (cons 1 10)))
     (let ((text (buffer-substring-no-properties (point-min) (point-max))))
       (should (string-match-p "ToolCall: 2 calls" text))
-      (should (string-match-p "Read: a\\.el" text))
-      (should (string-match-p "Read: b\\.el" text))
+      (should (string-match-p "read: a\\.el" text))
+      (should (string-match-p "read: b\\.el" text))
       ;; Collapsed rows show headers only.
       (should-not (string-match-p "first" text)))
     (goto-char (point-min))
@@ -5962,9 +5962,9 @@
       (niwa-view--render-expanded-body
        '(:header "ToolCall: 2 calls (completed)"
          :body "Returned:\nfinal"
-         :child-calls ((:id "ptc/1" :tool "Read" :status success
+         :child-calls ((:id "ptc/1" :tool "read" :status success
                         :args (:file_path "a.el") :result "first output")
-                       (:id "ptc/2" :tool "Read" :status success
+                       (:id "ptc/2" :tool "read" :status success
                         :args (:file_path "b.el") :result "second output")))
        (cons 1 10)))
     (goto-char (point-min))
@@ -5974,14 +5974,14 @@
     (let ((text (buffer-substring-no-properties (point-min) (point-max))))
       (should (string-match-p "first output" text))
       (should-not (string-match-p "second output" text))
-      (should (string-match-p "Read: b\\.el" text)))
+      (should (string-match-p "read: b\\.el" text)))
     ;; Collapsing it again leaves one header per row.
     (goto-char (point-min))
     (search-forward "first output")
     (niwa-view-toggle-section)
     (let ((text (buffer-substring-no-properties (point-min) (point-max))))
       (should-not (string-match-p "first output" text))
-      (should (= 1 (niwa-view-test--count-substring "Read: a.el" text)))))
+      (should (= 1 (niwa-view-test--count-substring "read: a.el" text)))))
 
   :doc "a collapsed block shows no rows at all"
   (with-temp-buffer
@@ -5991,12 +5991,12 @@
        '(:header "ToolCall: 1 call (completed)"
          :body "Returned:\nfinal"
          :initially-collapsed-p t
-         :child-calls ((:id "ptc/1" :tool "Read" :status success
+         :child-calls ((:id "ptc/1" :tool "read" :status success
                         :args (:file_path "a.el") :result "first")))
        (cons 1 10)))
     (let ((text (buffer-substring-no-properties (point-min) (point-max))))
       (should (string-match-p "ToolCall: 1 call" text))
-      (should-not (string-match-p "Read" text))))
+      (should-not (string-match-p "read" text))))
 
   :doc "draws a concurrent gutter and keeps it across a toggle"
   (with-temp-buffer
@@ -6005,15 +6005,15 @@
       (niwa-view--render-expanded-body
        '(:header "ToolCall: 3 calls (completed)"
          :body "Returned:\nfinal"
-         :child-calls ((:id "ptc/1" :tool "Grep" :status success
+         :child-calls ((:id "ptc/1" :tool "grep" :status success
                         :args (:pattern "x") :result "hit")
-                       (:id "ptc/2" :tool "Read" :status success
+                       (:id "ptc/2" :tool "read" :status success
                         :batch 1 :args (:file_path "a.el") :result "first out")
-                       (:id "ptc/3" :tool "Read" :status success
+                       (:id "ptc/3" :tool "read" :status success
                         :batch 1 :args (:file_path "b.el") :result "second")))
        (cons 1 10)))
     (goto-char (point-min))
-    (search-forward "Grep")
+    (search-forward "grep")
     (should (equal "    " (get-text-property (match-beginning 0) 'line-prefix)))
     (search-forward "a.el")
     (should (equal "  \u250c " (get-text-property (match-beginning 0) 'line-prefix)))
@@ -6229,7 +6229,7 @@
   (with-temp-buffer
     (niwa-view-mode)
     (let ((rendering
-           '(:header "Read: /tmp/file (1 line)"
+           '(:header "read: /tmp/file (1 line)"
                      :body "updated result"
                      :initially-collapsed-p t
                      :hook-audits
@@ -6349,7 +6349,7 @@
     (niwa-view-mode)
     (let ((inhibit-read-only t))
       (niwa-view--insert-rendered-tool
-       '(:header "Read: file.el" :body "ordinary result"
+       '(:header "read: file.el" :body "ordinary result"
                  :initially-collapsed-p t)
        (cons 1 40))
       (should-not (string-match-p "repair" (buffer-string))))))
@@ -6425,12 +6425,12 @@
   (dolist (prefix '("" "\n\n" "#+end_reasoning\n\n#+begin_tool\n"
                     ":PROPERTIES:\n:X: (:name \"Drawer\")\n:END:\n#+begin_tool\n"
                     "#+begin_tool (:name \"Marker\")\n"))
-    (let* ((call "(:name \"Read\" :args (:file_path \"file.el\"))")
+    (let* ((call "(:name \"read\" :args (:file_path \"file.el\"))")
            (raw (concat prefix call "\n\n  result\n(:name \"Quoted\")\n#+end_tool\n"))
            (start (niwa-view--tool-readable-start raw))
            (parsed (read-from-string raw start)))
       (should (= start (length prefix)))
-      (should (equal (plist-get (car parsed) :name) "Read"))
+      (should (equal (plist-get (car parsed) :name) "read"))
       (should (string-prefix-p "\n\n  result\n" (substring raw (cdr parsed)))))))
 
 (niwa-deftest niwa-view--tool-call-parse ()
@@ -6455,7 +6455,7 @@
                (with-temp-buffer
                  (niwa-view-render-initialize)
                  (insert
-                  "(:name \"Read\" :args (:file_path \"audit.el\"))\n\n"
+                  "(:name \"read\" :args (:file_path \"audit.el\"))\n\n"
                   (niwa--format-hook-audit-record
                    '(:type tool-result-rewrite
                            :event "PostToolUse"
@@ -6478,12 +6478,12 @@
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
-     "(:name \"Read\" :args (:file_path \"/tmp/f\"))\n\nplain result\n"
+     "(:name \"read\" :args (:file_path \"/tmp/f\"))\n\nplain result\n"
      '(tool . "call_1"))
     (with-current-buffer data-buf
       (let ((call (niwa-view--tool-call-parse
                    data-buf (point-min) (point-max))))
-        (should (equal "Read" (plist-get call :name)))
+        (should (equal "read" (plist-get call :name)))
         (should (equal "call_1" (plist-get call :tool-use-id)))
         (should (equal '(:file_path "/tmp/f") (plist-get call :args)))
         (should (string-match-p "plain result" (plist-get call :result)))
@@ -6492,7 +6492,7 @@
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
-     "(:name \"Read\" :args (:file_path \"/tmp/f\"))\n\n  1\tfirst\n  2\tsecond\n"
+     "(:name \"read\" :args (:file_path \"/tmp/f\"))\n\n  1\tfirst\n  2\tsecond\n"
      '(tool . "call_1"))
     (with-current-buffer data-buf
       (let ((call (niwa-view--tool-call-parse
@@ -6504,7 +6504,7 @@
     (niwa-view-test--insert-data data-buf "prefix\n" 'response)
     (niwa-view-test--insert-data
      data-buf
-     "\n(:name \"Grep\" :args (:pattern \"task\"))\n\nNo matches found\n"
+     "\n(:name \"grep\" :args (:pattern \"task\"))\n\nNo matches found\n"
      '(tool . "call_1"))
     (niwa-view-test--insert-data data-buf "suffix\n" 'response)
     (with-current-buffer data-buf
@@ -6516,7 +6516,7 @@
              (call (niwa-view--tool-call-parse
                     data-buf (cadr tool-seg) (caddr tool-seg))))
         (should (= 1 (length segs)))
-        (should (equal "Grep" (plist-get call :name)))
+        (should (equal "grep" (plist-get call :name)))
         (should (equal '(:pattern "task") (plist-get call :args)))
         (should (string-match-p "No matches found" (plist-get call :result))))))
   :doc "parser skips leading org drawer and block scaffolding"
@@ -6524,15 +6524,15 @@
     (niwa-view-test--insert-data
      data-buf
      (concat ":PROPERTIES:\n:GPTEL_MODEL: x\n:END:\n"
-             "#+begin_tool (Read :file_path \"/tmp/f\")\n"
-             "(:name \"Read\" :args (:file_path \"/tmp/f\"))\n\n"
+             "#+begin_tool (read :file_path \"/tmp/f\")\n"
+             "(:name \"read\" :args (:file_path \"/tmp/f\"))\n\n"
              "file body\n"
              "#+end_tool\n")
      '(tool . "call_1"))
     (with-current-buffer data-buf
       (let ((call (niwa-view--tool-call-parse
                    data-buf (point-min) (point-max))))
-        (should (equal "Read" (plist-get call :name)))
+        (should (equal "read" (plist-get call :name)))
         (should (string-match-p "file body" (plist-get call :result)))
         (should-not (string-match-p "GPTEL_MODEL"
                                     (plist-get call :result))))))
@@ -6554,7 +6554,7 @@
 	        (should (equal "Edit" (plist-get call :name)))
 	        (should (equal "visible body" (plist-get call :result)))
 	        (should (equal render-data (plist-get call :render-data)))))))
-  :doc "keeps numbered render markers in Read output as literal text"
+  :doc "keeps numbered render markers in read output as literal text"
   (niwa-view-test--with-buffers
     (let ((literal
            (concat "158 " niwa-tool-render-data-open
@@ -6562,7 +6562,7 @@
                    "\n160 " niwa-tool-render-data-close)))
       (niwa-view-test--insert-data
        data-buf
-       (concat "(:name \"Read\" :args (:file_path \"/tmp/f\"))\n\n"
+       (concat "(:name \"read\" :args (:file_path \"/tmp/f\"))\n\n"
                literal "\n")
        '(tool . "call_1"))
       (with-current-buffer data-buf
@@ -6577,12 +6577,12 @@
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
-     "(:name \"Read\" :args (:file_path \"/tmp/f\"))\n\nbody\n#+end_tool"
+     "(:name \"read\" :args (:file_path \"/tmp/f\"))\n\nbody\n#+end_tool"
      '(tool . "call_1"))
     (with-current-buffer data-buf
       (let ((call (niwa-view--tool-call-parse
                    data-buf (point-min) (point-max))))
-        (should (equal "Read" (plist-get call :name)))
+        (should (equal "read" (plist-get call :name)))
         (should (equal "body\n#+end_tool" (plist-get call :result))))))
   :doc "recovers render-data when restored bounds start inside the tool marker"
   (niwa-view-test--with-buffers
@@ -6668,7 +6668,7 @@
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
-     (concat "(:name \"Read\" :args (:file_path \"/tmp/f\"))\n\n"
+     (concat "(:name \"read\" :args (:file_path \"/tmp/f\"))\n\n"
              "outer before\n"
              "#+begin_tool (bash :command \"echo nested\")\n"
              "(:name \"bash\" :args (:command \"echo nested\"))\n"
@@ -6679,7 +6679,7 @@
     (with-current-buffer data-buf
       (let ((call (niwa-view--tool-call-parse
                    data-buf (point-min) (point-max))))
-        (should (equal "Read" (plist-get call :name)))
+        (should (equal "read" (plist-get call :name)))
         (should (string-match-p "outer before" (plist-get call :result)))
         (should (string-match-p
                  "#\\+begin_tool (bash :command \"echo nested\")"
@@ -6717,8 +6717,8 @@
   (niwa-view-test--with-buffers
     (with-current-buffer data-buf
       (let (real-start real-end)
-        (insert "#+begin_tool (Read :file_path \"/quoted\")\n"
-                "(:name \"Read\" :args (:file_path \"/quoted\"))\n"
+        (insert "#+begin_tool (read :file_path \"/quoted\")\n"
+                "(:name \"read\" :args (:file_path \"/quoted\"))\n"
                 "quoted body\n"
                 "#+end_tool\n\n"
                 "Normal assistant text before real tool.\n")
@@ -6769,8 +6769,8 @@
           (insert "[niwa: tool output truncated; omitted 8858 chars]\n")
           (put-text-property bad-start (point) 'gptel '(tool . "bad-edit")))
         (setq second-start (point))
-        (insert "#+begin_tool (Read :file_path \"next.el\")\n"
-                "(:name \"Read\" :args (:file_path \"next.el\"))\n\n"
+        (insert "#+begin_tool (read :file_path \"next.el\")\n"
+                "(:name \"read\" :args (:file_path \"next.el\"))\n\n"
                 "body\n#+end_tool\n")
         (put-text-property second-start (point) 'gptel '(tool . "read"))
         (let ((tool-segs (cl-remove-if-not
@@ -6781,7 +6781,7 @@
           (let ((second-call (niwa-view--tool-call-parse
                               data-buf (cadr (cadr tool-segs))
                               (caddr (cadr tool-segs)))))
-            (should (equal "Read" (plist-get second-call :name)))))))))
+            (should (equal "read" (plist-get second-call :name)))))))))
 
 
 (niwa-deftest niwa-view--tool-call-parse/malformed-without-marker ()
@@ -6796,8 +6796,8 @@
           (insert "(:name \"Edit\" :args (:file_path \"niwa-chat.el\" :old_string \"unterminated\n")
           (put-text-property bad-start (point) 'gptel '(tool . "bad-edit")))
         (setq second-start (point))
-        (insert "#+begin_tool (Read :file_path \"next.el\")\n"
-                "(:name \"Read\" :args (:file_path \"next.el\"))\n\n"
+        (insert "#+begin_tool (read :file_path \"next.el\")\n"
+                "(:name \"read\" :args (:file_path \"next.el\"))\n\n"
                 "body\n#+end_tool\n")
         (put-text-property second-start (point) 'gptel '(tool . "read"))
         (let ((tool-segs (cl-remove-if-not
@@ -6808,7 +6808,7 @@
           (let ((second-call (niwa-view--tool-call-parse
                               data-buf (cadr (cadr tool-segs))
                               (caddr (cadr tool-segs)))))
-            (should (equal "Read" (plist-get second-call :name)))))))))
+            (should (equal "read" (plist-get second-call :name)))))))))
 
 
 (niwa-deftest niwa-view--tool-fallback-line ()
@@ -7896,7 +7896,7 @@
             (setq-local niwa--session session))
           (niwa-view-test--insert-data
            data-buf
-           (concat "(:name \"Read\" :args (:file_path \"/tmp/copied.txt\"))\n\n"
+           (concat "(:name \"read\" :args (:file_path \"/tmp/copied.txt\"))\n\n"
                    "plain text" copied)
            '(tool . "toolu_other"))
           (with-current-buffer data-buf
@@ -7906,7 +7906,7 @@
                                      (plist-get parsed :result))))))
       (delete-directory tmpdir t)))
 
-  :doc "media Read keeps copied side-channel visible without current tool id"
+  :doc "media read keeps copied side-channel visible without current tool id"
   (let* ((tmpdir (make-temp-file "niwa-view-media-no-id-" t))
          (ws (niwa-workspace--create :root tmpdir))
          (save-path (file-name-as-directory
@@ -7926,7 +7926,7 @@
             (setq-local niwa--session session))
           (niwa-view-test--insert-data
            data-buf
-           (concat "(:name \"Read\" :args (:file_path \"/tmp/a.png\"))\n\n"
+           (concat "(:name \"read\" :args (:file_path \"/tmp/a.png\"))\n\n"
                    "plain text" copied)
            '(tool . nil))
           (with-current-buffer data-buf
@@ -7936,7 +7936,7 @@
                                      (plist-get parsed :result))))))
       (delete-directory tmpdir t)))
 
-  :doc "media Read keeps copied side-channel before generated side-channel"
+  :doc "media read keeps copied side-channel before generated side-channel"
   (let* ((tmpdir (make-temp-file "niwa-view-media-copied-prefix-" t))
          (ws (niwa-workspace--create :root tmpdir))
          (save-path (file-name-as-directory
@@ -7964,7 +7964,7 @@
             (setq-local niwa--session session))
           (niwa-view-test--insert-data
            data-buf
-           (concat "(:name \"Read\" :args (:file_path \"/tmp/a.png\"))\n\n"
+           (concat "(:name \"read\" :args (:file_path \"/tmp/a.png\"))\n\n"
                    result)
            '(tool . "toolu_wrong"))
           (with-current-buffer data-buf
@@ -7976,7 +7976,7 @@
                                      (plist-get parsed :result))))))
       (delete-directory tmpdir t)))
 
-  :doc "media Read can strip resumed duplicate block with wrong gptel id"
+  :doc "media read can strip resumed duplicate block with wrong gptel id"
   (let* ((tmpdir (make-temp-file "niwa-view-media-duplicate-" t))
          (ws (niwa-workspace--create :root tmpdir))
          (save-path (file-name-as-directory
@@ -7997,7 +7997,7 @@
             (setq-local niwa--session session))
           (niwa-view-test--insert-data
            data-buf
-           (concat "(:name \"Read\" :args (:file_path \"/tmp/a.png\"))\n\n"
+           (concat "(:name \"read\" :args (:file_path \"/tmp/a.png\"))\n\n"
                    result)
            '(tool . "toolu_wrong"))
           (with-current-buffer data-buf
@@ -8153,7 +8153,7 @@
 
   :doc "marker positions and integer positions build equal keys"
   (with-temp-buffer
-    (insert "#+begin_tool (Read)\n#+end_tool\n")
+    (insert "#+begin_tool (read)\n#+end_tool\n")
     (let ((buf (current-buffer)))
       (should (equal (niwa-view--tool-cache-key buf 2 9 nil)
                      (niwa-view--tool-cache-key
@@ -8194,7 +8194,7 @@
                  (cl-incf computations)
                  (funcall real start end))))
       (with-temp-buffer
-        (insert "#+begin_tool (Read :file_path \"x\")\nbody\n#+end_tool\n")
+        (insert "#+begin_tool (read :file_path \"x\")\nbody\n#+end_tool\n")
         (put-text-property (point-min) (point-max) 'gptel '(tool . "c1"))
         (let ((bounds (niwa-view--tool-block-bounds
                        (point-min) (point-max))))
@@ -8582,7 +8582,7 @@
       (dotimes (i 4)
         (niwa-view-test--insert-data
          data-buf
-         (format "(:name \"Read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
+         (format "(:name \"read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
                  i i)
          `(tool . ,(format "call_%d" i)))
         (when (= i 1)
@@ -8619,7 +8619,7 @@
         (niwa-view-test--insert-data
          data-buf
          (format
-          "(:name \"Read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
+          "(:name \"read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
           i i)
          `(tool . ,(format "call_%d" i)))
         (when (memq i '(1 2))
@@ -8661,7 +8661,7 @@
     (dotimes (i 4)
       (niwa-view-test--insert-data
        data-buf
-       (format "(:name \"Read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
+       (format "(:name \"read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
                i i)
        `(tool . ,(format "call_%d" i))))
     (with-current-buffer data-buf
@@ -8710,7 +8710,7 @@
   (test)
   :doc "plain collapsed tool rows are groupable"
   (should (niwa-view--tool-group-entry-p
-           '(:count 1 :rendering (:header "Read: f (1 line)"))))
+           '(:count 1 :rendering (:header "read: f (1 line)"))))
   :doc "rows demanding individual presentation are not"
   (dolist (rendering
            '(nil
@@ -8727,8 +8727,8 @@
            '((:header "h" :status error)
              (:header "h" :status failed)
              (:header "h" :status blocked)
-             (:header "Read: preparing result…" :vtype tool-preparing
-              :status running :group-tool "Read" :initially-collapsed-p t)))
+             (:header "read: preparing result…" :vtype tool-preparing
+              :status running :group-tool "read" :initially-collapsed-p t)))
     (should (niwa-view--tool-group-entry-p
              (list :count 1 :rendering rendering))))
   :doc "coalesced rows are not groupable"
@@ -8781,17 +8781,17 @@
                                 sum (string-to-number (match-string 1 line))
                                 do (setq start (match-end 0))))))
         ;; A failed bash after the cut is still counted on the row.
-        (let ((line (funcall header (funcall tool "Read") (funcall tool "Read")
-                             (funcall tool "Grep") (funcall tool "eval")
+        (let ((line (funcall header (funcall tool "read") (funcall tool "read")
+                             (funcall tool "grep") (funcall tool "eval")
                              (funcall tool "bash" 'failed)
-                             (funcall tool "Read" 'running))))
+                             (funcall tool "read" 'running))))
           (should-not (string-match-p "ran 1 command" line))
           (should (string-match-p "… (1 failed) · 1 running ▸\\'"
                                   (substring-no-properties line)))
           (should (= 1 (funcall failed line))))
         ;; A visible failure keeps its own count; only hidden ones join the tail.
         (setq width 80)
-        (let ((line (funcall header (funcall tool "Grep" 'failed) (funcall tool "Read")
+        (let ((line (funcall header (funcall tool "grep" 'failed) (funcall tool "read")
                              (funcall tool "eval") (funcall tool "web-fetch")
                              (funcall tool "bash" 'failed)
                              (funcall tool "bash" 'failed))))
@@ -8802,9 +8802,9 @@
         ;; A cut never leaves a count half shown.
         (setq width 50)
         (dotimes (n 12)
-          (let ((line (funcall header (funcall tool "Read")
+          (let ((line (funcall header (funcall tool "read")
                                (funcall tool (make-string (1+ n) ?X) 'failed)
-                               (funcall tool "Grep") (funcall tool "eval")
+                               (funcall tool "grep") (funcall tool "eval")
                                (funcall tool "web-fetch"))))
             (should (= 1 (funcall failed line)))
             (should-not (string-match-p "([0-9]*\\( fa?i?l?e?\\)?…" line))))))))
@@ -8830,9 +8830,9 @@
   :doc "plain tool rows are members named for the summary, with their status"
   (let ((entry (niwa-view--activity-group-entry
                 '(:kind tool :count 1
-                  :rendering (:status error :group-tool "Grep")))))
+                  :rendering (:status error :group-tool "grep")))))
     (should (eq 'member (plist-get entry :role)))
-    (should (equal "Grep" (plist-get entry :name)))
+    (should (equal "grep" (plist-get entry :name)))
     (should (eq 'failed (plist-get entry :status))))
   :doc "rows carrying audits, coalescing rows and notices are boundaries"
   (dolist (entry '((:kind tool :count 1
@@ -8864,9 +8864,9 @@
                  (mapcar (lambda (entry)
                            (plist-get (niwa-view--pending-activity-entry entry)
                                       :status))
-                         '((k1 "Read" "a" nil)
-                           (k2 "Read" "b" (:settled t))
-                           (k3 "Grep" "x" (:settled error))))))
+                         '((k1 "read" "a" nil)
+                           (k2 "read" "b" (:settled t))
+                           (k3 "grep" "x" (:settled error))))))
   (should (equal "Tool" (plist-get (niwa-view--pending-activity-entry
                                     '(k4 nil nil nil))
                                    :name))))
@@ -8874,7 +8874,7 @@
 (niwa-deftest niwa-view--insert-tool-group ()
   ,test
   (test)
-  :doc "mixed Read and bash runs fold only above the threshold across redraws"
+  :doc "mixed read and bash runs fold only above the threshold across redraws"
   (niwa-view-test--with-buffers
     (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry))
           (niwa-view-tool-group-collapse-threshold 2))
@@ -8898,7 +8898,7 @@
                                   id)))
                         (put-text-property start (point) 'niwa-render-data t)))
                     (insert "#+end_tool\n"))))
-        (tool "r1" "Read" '(:file_path "/tmp/a.el"))
+        (tool "r1" "read" '(:file_path "/tmp/a.el"))
         (tool "b1" "bash" '(:command "echo one"))
         (tool "b2" "bash" '(:command "echo two"))
         (niwa-view-test--insert-data data-buf "Then two more.\n\n" 'response)
@@ -8941,7 +8941,7 @@
       (niwa-view-test--insert-data
        data-buf
        (format
-        "(:name \"Read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
+        "(:name \"read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
         i i)
        `(tool . ,(format "call_%d" i))))
     (niwa-view-test--insert-data data-buf "Done.\n" 'response)
@@ -8976,8 +8976,8 @@
                   (get-text-property (point) 'niwa-view-type)))
       (niwa-view-toggle-section)
       (let ((text (niwa-view-render-test--view-text)))
-        (should (string-match-p "Read: .*f0\\.el" text))
-        (should (string-match-p "Read: .*f3\\.el" text)))
+        (should (string-match-p "read: .*f0\\.el" text))
+        (should (string-match-p "read: .*f3\\.el" text)))
       (goto-char (point-min))
       (search-forward "f0.el")
       (should (eq 'tool-child
@@ -9005,7 +9005,7 @@
         (niwa-view-test--insert-data
          data-buf
          (format
-          "(:name \"Read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
+          "(:name \"read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
           i i)
          `(tool . ,(format "call_%d" i)))
         (when (= i 3)
@@ -9077,7 +9077,7 @@
       (niwa-view-test--insert-data
        data-buf
        (format
-        "(:name \"Read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
+        "(:name \"read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
         i i)
        `(tool . ,(format "call_%d" i)))
       (when (= i 0)
@@ -9111,7 +9111,7 @@
         (niwa-view-test--insert-data
          data-buf
          (format
-          "(:name \"Read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
+          "(:name \"read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
           i i)
          `(tool . ,(format "call_%d" i)))
         (when (= i 1)
@@ -9149,7 +9149,7 @@
        (if (= i 4)
            "(:name \"bash\" :args (:command \"false\"))\n\nError: command failed\n"
          (format
-          "(:name \"Read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
+          "(:name \"read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
           i i))
        `(tool . ,(format "call_%d" i)))
       (with-current-buffer data-buf
@@ -9189,7 +9189,7 @@
         (niwa-view-test--insert-data
          data-buf
          (format
-          "(:name \"Read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
+          "(:name \"read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
           i i)
          `(tool . ,(format "call_%d" i))))
       (niwa-view-test--insert-data data-buf "Done.\n" 'response)
@@ -9198,15 +9198,15 @@
       (with-current-buffer view-buf
         (let ((text (niwa-view-render-test--view-text)))
           (should-not (string-match-p "read 4 files" text))
-          (should (string-match-p "Read: .*f0\\.el" text))
-          (should (string-match-p "Read: .*f3\\.el" text))))))
+          (should (string-match-p "read: .*f0\\.el" text))
+          (should (string-match-p "read: .*f3\\.el" text))))))
 
   :doc "delivered messages join tool groups and preserve expansion and cursor on refresh"
   (niwa-view-test--with-buffers
     (dotimes (i 4)
       (niwa-view-test--insert-data
        data-buf
-       (format "#+begin_tool\n(:name \"Read\" :args (:file_path \"f%d.el\"))\n\ncontent %d\n#+end_tool\n" i i)
+       (format "#+begin_tool\n(:name \"read\" :args (:file_path \"f%d.el\"))\n\ncontent %d\n#+end_tool\n" i i)
        `(tool . ,(format "call_%d" i)))
       (when (= i 1)
         (niwa-view-test--insert-data
@@ -9249,7 +9249,7 @@
       (dotimes (i 4)
         (niwa-view-test--insert-data
          data-buf
-         (format "#+begin_tool\n(:name \"Read\" :args (:file_path \"f%d.el\"))\n\ncontent %d\n#+end_tool\n" i i)
+         (format "#+begin_tool\n(:name \"read\" :args (:file_path \"f%d.el\"))\n\ncontent %d\n#+end_tool\n" i i)
          `(tool . ,(format "call_%d" i))))
       (niwa-view-render-live-update data-buf)
       (niwa-view-test--insert-data
@@ -9271,7 +9271,7 @@
         (set-window-start (selected-window) (point-min))
         (niwa-view-test--insert-data
          data-buf
-         "#+begin_tool\n(:name \"Read\" :args (:file_path \"f4.el\"))\n\nlast\n#+end_tool\n"
+         "#+begin_tool\n(:name \"read\" :args (:file_path \"f4.el\"))\n\nlast\n#+end_tool\n"
          '(tool . "call_4"))
         (dolist (refresh '(niwa-view-render-live-update
                            niwa-view--full-rerender))
@@ -9291,7 +9291,7 @@
     (dotimes (i 4)
       (niwa-view-test--insert-data
        data-buf
-       (format "#+begin_tool\n(:name \"Read\" :args (:file_path \"f%d.el\"))\n\ncontent %d\n#+end_tool\n" i i)
+       (format "#+begin_tool\n(:name \"read\" :args (:file_path \"f%d.el\"))\n\ncontent %d\n#+end_tool\n" i i)
        `(tool . ,(format "call_%d" i)))
       (when (= i 1)
         (niwa-view-test--insert-data
@@ -9312,7 +9312,7 @@
     (dotimes (i 4)
       (niwa-view-test--insert-data
        data-buf
-       (format "#+begin_tool\n(:name \"Read\" :args (:file_path \"f%d.el\"))\n\ncontent %d\n#+end_tool\n" i i)
+       (format "#+begin_tool\n(:name \"read\" :args (:file_path \"f%d.el\"))\n\ncontent %d\n#+end_tool\n" i i)
        `(tool . ,(format "call_%d" i)))
       (when (memq i '(1 2))
         (niwa-view-test--insert-data
@@ -9330,7 +9330,7 @@
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
-     "#+begin_tool\n(:name \"Read\" :args (:file_path \"f0.el\"))\n\ncontent\n#+end_tool\n"
+     "#+begin_tool\n(:name \"read\" :args (:file_path \"f0.el\"))\n\ncontent\n#+end_tool\n"
      '(tool . "call_0"))
     (niwa-view-test--insert-data
      data-buf
@@ -9349,7 +9349,7 @@
         (dotimes (i 3)
           (niwa-view-test--insert-data
            data-buf
-           (format "#+begin_tool\n(:name \"Read\" :args (:file_path \"f%d.el\"))\n\ncontent\n#+end_tool\n" (1+ i))
+           (format "#+begin_tool\n(:name \"read\" :args (:file_path \"f%d.el\"))\n\ncontent\n#+end_tool\n" (1+ i))
            `(tool . ,(format "call_%d" (1+ i)))))
         (niwa-view-render-live-update data-buf)
         (should (= column (current-column)))
@@ -9608,9 +9608,9 @@
   ,test
   (test)
   :doc "hands the in-flight entries to exactly one claimant"
-  (let ((cell (list '(("k" "Read" "a")))))
+  (let ((cell (list '(("k" "read" "a")))))
     (let ((niwa-view--render-pending cell))
-      (should (equal '(("k" "Read" "a")) (niwa-view--take-render-pending)))
+      (should (equal '(("k" "read" "a")) (niwa-view--take-render-pending)))
       (should-not (niwa-view--take-render-pending)))
     (should-not (car cell)))
   :doc "claims nothing outside a live render"
@@ -9640,8 +9640,8 @@
   (test)
   :doc "only shimmer animates the label"
   (let ((niwa-view-tool-spinner-style 'shimmer))
-    (let ((label (niwa-view--pending-label "Read" 'k)))
-      (should (equal "Read" (substring-no-properties label)))
+    (let ((label (niwa-view--pending-label "read" 'k)))
+      (should (equal "read" (substring-no-properties label)))
       (should (get-text-property 0 'niwa-view-inline-spinner-frame label))
       (should (eq 'k (get-text-property 0 'niwa-view-tool-animation-id
                                         label))))
@@ -9650,14 +9650,14 @@
                 (get-text-property
                  0 'niwa-view-tool-animation-face
                  (niwa-view--pending-label
-                  (propertize "Read" 'font-lock-face 'niwa-view-tool-name) 'k))))
+                  (propertize "read" 'font-lock-face 'niwa-view-tool-name) 'k))))
     (should (eq 'niwa-view-ephemeral
                 (get-text-property 0 'niwa-view-tool-animation-face
-                                   (niwa-view--pending-label "Read" 'k)))))
+                                   (niwa-view--pending-label "read" 'k)))))
   (let ((niwa-view-tool-spinner-style 'braille))
     (should-not (get-text-property
                  0 'niwa-view-inline-spinner-frame
-                 (niwa-view--pending-label "Read" 'k)))))
+                 (niwa-view--pending-label "read" 'k)))))
 
 (niwa-deftest niwa-view--running-header ()
   ,test
@@ -9665,9 +9665,9 @@
   :doc "replaces the settled marker and appends the running count"
   (let* ((niwa-view-tool-spinner-style 'shimmer)
          (line (concat (propertize "  ✓ " 'font-lock-face 'niwa-view-tool-marker)
-                       "Read 4 files"))
+                       "read 4 files"))
          (running (niwa-view--running-header line 2)))
-    (should (equal "  ● Read 4 files · 2 running"
+    (should (equal "  ● read 4 files · 2 running"
                    (substring-no-properties running)))
     (should (equal "  ✓ " (substring-no-properties
                            (get-text-property
@@ -9677,7 +9677,7 @@
     (should (get-text-property (1- (length running))
                                'niwa-view-pending-tool-live running)))
   :doc "a virtual group has no settled marker to restore"
-  (let ((running (niwa-view--running-header "  ✓ Read 4 files" 4 t)))
+  (let ((running (niwa-view--running-header "  ✓ read 4 files" 4 t)))
     (should-not (get-text-property 0 'niwa-view-settled-marker running))))
 
 (niwa-deftest niwa-view--group-header-text ()
@@ -9688,7 +9688,7 @@
                    (car (niwa-activity-group-partition
                          (list '(:role member :kind tool :name "bash" :status failed)
                                '(:role member :kind tool :name "bash" :status completed)
-                               '(:role member :kind tool :name "Read" :status completed))
+                               '(:role member :kind tool :name "read" :status completed))
                          nil))
                    :summary))
          (line (niwa-view--group-header-text "×" 'error summary))
@@ -9708,10 +9708,10 @@
   (test)
   :doc "running calls become pending children named by their tool"
   (let ((children (niwa-view--pending-children
-                   '(("a" "Read" "x") ("b" "Grep" nil)))))
+                   '(("a" "read" "x") ("b" "grep" nil)))))
     (should (equal '(pending pending)
                    (mapcar (lambda (child) (plist-get child :kind)) children)))
-    (should (equal '("Read" "Grep")
+    (should (equal '("read" "grep")
                    (mapcar (lambda (child) (plist-get child :tool)) children)))))
 
 (niwa-deftest niwa-view--insert-pending-tool-row ()
@@ -9720,9 +9720,9 @@
   :doc "draws a sourceless running row in the settled row grammar"
   (with-temp-buffer
     (let ((niwa-view-tool-spinner-style 'shimmer))
-      (niwa-view--insert-pending-tool-row '("k" "Read" "a.el"))
-      (niwa-view--insert-pending-tool-row '("j" "Grep" nil))
-      (should (equal "  ● Read: a.el\n  ● Grep\n" (buffer-string)))
+      (niwa-view--insert-pending-tool-row '("k" "read" "a.el"))
+      (niwa-view--insert-pending-tool-row '("j" "grep" nil))
+      (should (equal "  ● read: a.el\n  ● grep\n" (buffer-string)))
       (should-not (text-property-not-all (point-min) (point-max)
                                          'niwa-view-pending-tool-live t))
       (should-not (text-property-not-all (point-min) (point-max)
@@ -9736,7 +9736,7 @@
     (let ((niwa-view-tool-spinner-style 'shimmer)
           (niwa-view-tool-group-collapse-threshold 2))
       (niwa-view--insert-pending-run
-       '(("a" "Read" "x") ("b" "Read" "y") ("c" "Grep" "z")))
+       '(("a" "read" "x") ("b" "read" "y") ("c" "grep" "z")))
       (should (equal "  ● 3 calls: read 2 files, searched 1 pattern · 3 running ▸\n"
                      (buffer-string)))
       (should-not (text-property-not-all (point-min) (point-max)
@@ -9745,8 +9745,8 @@
   (with-temp-buffer
     (let ((niwa-view-tool-spinner-style 'shimmer)
           (niwa-view-tool-group-collapse-threshold 2))
-      (niwa-view--insert-pending-run '(("a" "Read" "x") ("b" "Grep" "z")))
-      (should (equal "  ● Read: x\n  ● Grep: z\n" (buffer-string))))))
+      (niwa-view--insert-pending-run '(("a" "read" "x") ("b" "grep" "z")))
+      (should (equal "  ● read: x\n  ● grep: z\n" (buffer-string))))))
 
 (niwa-deftest niwa-view--retire-pending-decorations ()
   ,test
@@ -9759,16 +9759,16 @@
       (let ((start (point)))
         (insert (niwa-view--running-header
                  (concat (propertize "  ✓ " 'font-lock-face 'niwa-view-tool-marker)
-                         "Read 4 files")
+                         "read 4 files")
                  1)
                 "\n")
         (add-text-properties start (point)
                              `(niwa-view-source ,source
                                niwa-view-type tool-group)))
-      (niwa-view--insert-pending-tool-row '("k" "Grep" "x"))
+      (niwa-view--insert-pending-tool-row '("k" "grep" "x"))
       (insert "after\n")
       (should (niwa-view--retire-pending-decorations (point-min) (point-max)))
-      (should (equal "before\n  ✓ Read 4 files\nafter\n" (buffer-string)))
+      (should (equal "before\n  ✓ read 4 files\nafter\n" (buffer-string)))
       (goto-char (point-min))
       (search-forward "✓")
       (let ((pos (match-beginning 0)))
@@ -9786,14 +9786,14 @@
   :doc "keeps ordinary text and drops running rows from a preserved tail"
   (let ((text (with-temp-buffer
                 (insert "Assistant\n")
-                (niwa-view--insert-pending-tool-row '("k" "Read" "a"))
+                (niwa-view--insert-pending-tool-row '("k" "read" "a"))
                 (buffer-string))))
     (should (equal "Assistant\n"
                    (niwa-view--strip-pending-decorations-from-string text))))
   :doc "an only-running tail leaves nothing"
   (should-not (niwa-view--strip-pending-decorations-from-string
                (with-temp-buffer
-                 (niwa-view--insert-pending-tool-row '("k" "Read" "a"))
+                 (niwa-view--insert-pending-tool-row '("k" "read" "a"))
                  (buffer-string))))
   (should-not (niwa-view--strip-pending-decorations-from-string nil)))
 

@@ -407,7 +407,7 @@
                                  (cadr (should-error (funcall execute 'read "artifact://gone")))))
           (should (string-search "Unknown artifact:// address"
                                  (cadr (should-error (niwa-resource-prepare 'read "artifact://board/nope" context)))))
-          (should (string-search "Glob does not support artifact://"
+          (should (string-search "glob does not support artifact://"
                                  (cadr (should-error (niwa-resource-prepare 'glob "artifact://board" context)))))
           (should (string-search "ApplyPatch does not support artifact://"
                                  (cadr (should-error (niwa-resource-prepare 'apply-patch "artifact://board" context))))))
@@ -672,30 +672,30 @@
                               text)))))
             (dolist (session (list nil plan))
               (setq-local niwa--session session)
-              (should (string-search "niwa://docs/" (call t "Read" :file_path "niwa://")))
+              (should (string-search "niwa://docs/" (call t "read" :file_path "niwa://")))
               (should (string-search "installed needle"
-                                     (call t "Read" :file_path "niwa://docs/index.md")))
+                                     (call t "read" :file_path "niwa://docs/index.md")))
               (should (string-search "niwa://docs/index.md"
-                                     (call t "Glob" :pattern "**/*" :path "niwa://docs/")))
+                                     (call t "glob" :pattern "**/*" :path "niwa://docs/")))
               (dolist (pattern '("*.never-here" "*.el" "!index.md"))
                 (should (equal "No files found matching pattern"
-                               (call t "Glob" :pattern pattern :path "niwa://docs/"))))
+                               (call t "glob" :pattern pattern :path "niwa://docs/"))))
               (should (string-search "niwa://docs/index.md:1:installed needle"
-                                     (call t "Grep" :pattern "needle" :path "niwa://docs/"
+                                     (call t "grep" :pattern "needle" :path "niwa://docs/"
                                            :output_mode "content")))
               (dolist (glob '("*.never-here" "*.el" "!index.md"))
                 (should (equal "No matches found"
-                               (call t "Grep" :pattern "needle" :glob glob
+                               (call t "grep" :pattern "needle" :glob glob
                                      :path "niwa://docs/"))))
-              (call nil "Read" :file_path "niwa://docs/internal.el")
-              (call nil "Read" :file_path "niwa://docs/index.md/")
-              (call nil "Glob" :pattern "*" :path "niwa://")
-              (call nil "Grep" :pattern "needle" :path "niwa://docs/*.md")
+              (call nil "read" :file_path "niwa://docs/internal.el")
+              (call nil "read" :file_path "niwa://docs/index.md/")
+              (call nil "glob" :pattern "*" :path "niwa://")
+              (call nil "grep" :pattern "needle" :path "niwa://docs/*.md")
               (call nil "ApplyPatch" :patch (concat "*** Begin Patch\n"
                                                   "*** Delete File: niwa://docs/index.md\n"
                                                   "*** End Patch"))
               (should (file-exists-p "docs/index.md")))
-            (should (string-search "ordinary needle" (call t "Read" :file_path "local[1].md")))
+            (should (string-search "ordinary needle" (call t "read" :file_path "local[1].md")))
             (with-temp-file "docs/other.md" (insert "another manual\n"))
             (let* ((remote (niwa-workspace--create :root "/ssh:docs.invalid:/workspace/"))
                    (session (niwa-session-create "remote" remote))
@@ -720,10 +720,10 @@
                              (error "Refusing remote helper"))
                            (apply start callback options))))
                 (should (equal "niwa://docs/index.md"
-                               (call t "Glob" :pattern "INDEX.*" :path "niwa://docs/")))
+                               (call t "glob" :pattern "INDEX.*" :path "niwa://docs/")))
                 (dolist (address '("niwa://docs/" "niwa://docs/index.md"))
                   (should (string-search "installed needle"
-                                         (call t "Grep" :pattern "needle" :path address
+                                         (call t "grep" :pattern "needle" :path address
                                                :output_mode "content")))))
               (should-not remote-scratch)
               (should (equal (mapcar (lambda (args) (plist-get args :name)) (reverse helpers))
@@ -1032,7 +1032,7 @@
                    (plist-get (niwa-resource-execute attempt) :result)))))
 
 (niwa-deftest niwa-resource-agent-pending-read
-  (:doc "active agent Read returns status rather than stale payload or a pagination error")
+  (:doc "active agent read returns status rather than stale payload or a pagination error")
   (with-temp-buffer
     (org-mode)
     (let* ((record (niwa-agent-record--create
@@ -1048,7 +1048,7 @@
         (dolist (address '("sessions://here/agents/root/reviewer" "sessions://here/agents/root/reviewer#/findings/0/path"))
           (let (result)
             (niwa-pipeline-run-tool
-             (niwa-tool-get "Read") (lambda (value) (setq result value))
+             (niwa-tool-get "read") (lambda (value) (setq result value))
              (list :file_path address :offset 1000000 :limit 1))
             (should (stringp result))
             (should (string-search "NOT READY" result))
@@ -1069,7 +1069,7 @@
       (cl-labels ((read-agent (options)
                     (let (result)
                       (niwa-pipeline-run-tool
-                       (niwa-tool-get "Read") (lambda (value) (setq result value))
+                       (niwa-tool-get "read") (lambda (value) (setq result value))
                        (append (list :file_path "sessions://here/agents/root/reviewer") options))
                       result)))
         (let ((status (read-agent nil)))
@@ -1148,9 +1148,9 @@
         (insert "Root assistant answer\nsecond answer line\n"
                 "[media: image; MIME image/png; path /private/raw.png]\n")
         (put-text-property start (point) 'gptel 'response))
-      (insert "#+begin_tool (Read :file_path \"src.el\")\n")
+      (insert "#+begin_tool (read :file_path \"src.el\")\n")
       (let ((start (point)))
-        (insert "(:name \"Read\" :args (:file_path \"src.el\"))\n\n"
+        (insert "(:name \"read\" :args (:file_path \"src.el\"))\n\n"
                 "visible tool evidence\n")
         (put-text-property start (point) 'gptel '(tool . "history-read")))
       (insert "#+end_tool\n"

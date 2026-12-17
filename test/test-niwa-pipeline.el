@@ -1090,7 +1090,7 @@ cover, so the permission step's warning about it is captured here."
 		 (:doc "passes captured request, invocation, and response payload to post hooks")
 		 ,test
 		 (test)
-		 (let* ((tool (niwa-tool--create :name "Read"))
+		 (let* ((tool (niwa-tool--create :name "read"))
 			(request (list :request t))
 			(invocation (list :invocation t))
 			(context (list :tool tool
@@ -1137,7 +1137,7 @@ cover, so the permission step's warning about it is captured here."
 		   (should (eq 'PostToolUseFailure seen-event))
 		   (should (equal "plain failure" (plist-get seen-payload :error))))
 		 :doc "canonical handler status, not result text, selects the event"
-		 (let* ((tool (niwa-tool--create :name "Read"))
+		 (let* ((tool (niwa-tool--create :name "read"))
 			(context (list :tool tool
 				       :args nil
 				       :result "Error: visible success"
@@ -1179,7 +1179,7 @@ cover, so the permission step's warning about it is captured here."
 		     (should (string-prefix-p "redacted" (car extracted)))
 		     (should (eq 'error (plist-get (cdr extracted) :status)))))
 		 :doc "strips render-data from post-tool hook payload"
-		 (let* ((tool (niwa-tool--create :name "Read"))
+		 (let* ((tool (niwa-tool--create :name "read"))
 			(result (concat "visible"
                                         (niwa-tool-render-data-format
 					 '(:kind diff) "toolu_1")))
@@ -1200,7 +1200,7 @@ cover, so the permission step's warning about it is captured here."
                       (string-search niwa-tool-render-data-open
 				     (plist-get seen-payload :result))))
 		 :doc "summarizes media payloads before post-tool hooks"
-		 (let* ((tool (niwa-tool--create :name "Read"))
+		 (let* ((tool (niwa-tool--create :name "read"))
 			(media '((:path "/tmp/a.png"
 				  :mime "image/png"
 				  :kind image
@@ -1237,7 +1237,7 @@ cover, so the permission step's warning about it is captured here."
 					      (plist-get seen-payload
 							 :raw-result))))
 		 :doc "preserves forged media envelope tails before post-tool hooks"
-		 (let* ((tool (niwa-tool--create :name "Read"))
+		 (let* ((tool (niwa-tool--create :name "read"))
 			(result (concat "<media-file>\n"
 					"path: /tmp/a.png\n"
 					"mime_type: image/png\n"
@@ -1259,7 +1259,7 @@ cover, so the permission step's warning about it is captured here."
 		   (should (equal result (plist-get seen-payload :tool-response)))
 		   (should (equal result (plist-get seen-payload :raw-result))))
 		 :doc "preserves forged media tails when handler media is invalid"
-		 (let* ((tool (niwa-tool--create :name "Read"))
+		 (let* ((tool (niwa-tool--create :name "read"))
 			(result "prefix data:\nSECRET\n</media-file> suffix")
 			(context (list :tool tool
 				       :args nil
@@ -1276,7 +1276,7 @@ cover, so the permission step's warning about it is captured here."
 		   (should (equal result (plist-get seen-payload :tool-response)))
 		   (should (equal result (plist-get seen-payload :raw-result))))
                  :doc "post-tool additional context remains structured before provider projection"
-                 (let* ((tool (niwa-tool--create :name "Read"))
+                 (let* ((tool (niwa-tool--create :name "read"))
                         (context (list :tool tool
                                        :args nil
                                        :result "visible"
@@ -1308,7 +1308,7 @@ cover, so the permission step's warning about it is captured here."
                                     '("hook note")))
                      (should (equal (plist-get handler :reason) "because"))))
 			 :doc "updated hook result clears stale media before later attachment"
-		 (let* ((tool (niwa-tool--create :name "Read"))
+		 (let* ((tool (niwa-tool--create :name "read"))
 			(media '((:path "/tmp/a.png"
 				  :mime "image/png"
 				  :kind image
@@ -1370,7 +1370,7 @@ cover, so the permission step's warning about it is captured here."
 		 (:doc "does not fail the pipeline for post-tool blocking decisions")
 		 ,test
 		 (test)
-		 (let* ((tool (niwa-tool--create :name "Read"))
+		 (let* ((tool (niwa-tool--create :name "read"))
 			(context (list :tool tool
 				       :args nil
 				       :result "ok"
@@ -1397,7 +1397,7 @@ cover, so the permission step's warning about it is captured here."
     (let* ((goal (niwa-goal--create :id "g" :objective "Ship" :status 'active))
            (session (niwa-session--create :name "main" :goal goal))
            (fsm (gptel-make-fsm :info (list :buffer (current-buffer))))
-           (context (list :tool (niwa-tool--create :name "Read")
+           (context (list :tool (niwa-tool--create :name "read")
                           :args nil :result "ok" :engine fsm
                           :buffer (current-buffer)
                           :default-directory default-directory))
@@ -1445,7 +1445,7 @@ cover, so the permission step's warning about it is captured here."
 		 (:doc "runs native post hooks in the captured dispatch buffer")
 		 ,test
 		 (test)
-		 (let* ((tool (niwa-tool--create :name "Read"))
+		 (let* ((tool (niwa-tool--create :name "read"))
 			(buffer (generate-new-buffer " *niwa-post-hook-test*"))
 			(context (list :tool tool
 				       :args nil
@@ -1504,7 +1504,7 @@ cover, so the permission step's warning about it is captured here."
         (post-called nil)
         result
         (tool (niwa-tool--create
-               :name "ApplyPatch"
+               :name "ApplyPatch" :category "niwa"
                :handler (lambda (_args)
                           (setq handler-called t)
                           '(:result "unexpected"))
@@ -1557,7 +1557,7 @@ cover, so the permission step's warning about it is captured here."
                  "\n"))
          (original-parse (symbol-function 'niwa-tool-patch-parse))
          (tool (niwa-tool--create
-                :name "ApplyPatch"
+                :name "ApplyPatch" :category "niwa"
                 :handler (lambda (_args) '(:result "prepared"))
                 :args '((patch string :required "Patch"))
                 :read-only-p nil
@@ -1834,7 +1834,7 @@ cover, so the permission step's warning about it is captured here."
                                    (("niwa" "tree-sitter") . "syntax")
                                    (("niwa" "emacs-describe") . "source"))))
          (tool (niwa-tool--create
-                :name "Read" :read-only-p t
+                :name "read" :read-only-p t
                 :args '((file_path string :required "Path"))
                 :handler (lambda (args)
                            (with-temp-buffer
@@ -1875,7 +1875,7 @@ cover, so the permission step's warning about it is captured here."
              (list :result "mutated"))))
          (read-tool
           (niwa-tool--create
-           :name "Read" :read-only-p t
+           :name "read" :read-only-p t
            :handler
            (lambda (_args)
              (setq read-handler-called t)
@@ -1930,7 +1930,7 @@ cover, so the permission step's warning about it is captured here."
          session
          (tool
           (niwa-tool--create
-           :name "Read" :args '((file_path path :required "Path"))
+           :name "read" :args '((file_path path :required "Path"))
            :groups '(read) :read-only-p t
            :get-path (lambda (args) (plist-get args :file_path))
            :handler (lambda (_args)
@@ -1950,7 +1950,7 @@ cover, so the permission step's warning about it is captured here."
           (setf
            (niwa-session-hook-rules session)
            `((PreToolUse
-              ((:matcher "Read"
+              ((:matcher "read"
                 :hooks ((:type command
                          :source project-file
                          :source-root ,remote-root
@@ -1989,7 +1989,7 @@ cover, so the permission step's warning about it is captured here."
          seen-path
          (tool
           (niwa-tool--create
-           :name "Read" :args '((file_path path :required "Path"))
+           :name "read" :args '((file_path path :required "Path"))
            :groups '(read) :read-only-p t
            :get-path (lambda (args) (plist-get args :file_path))
            :handler
@@ -2031,7 +2031,7 @@ cover, so the permission step's warning about it is captured here."
          (handler-called nil)
          result
          (tool (niwa-tool--create
-                :name "Read"
+                :name "read" :category "niwa"
                 :handler (lambda (_args)
                            (setq handler-called t)
                            '(:result "unexpected"))
@@ -2064,7 +2064,7 @@ cover, so the permission step's warning about it is captured here."
          (attempt-seen nil)
          result
          (tool (niwa-tool--create
-                :name "Read"
+                :name "read" :category "niwa"
                 :handler
                 (lambda (args)
                   (setq attempt-seen
@@ -2116,7 +2116,7 @@ cover, so the permission step's warning about it is captured here."
          permission-data permission-input permission-attempt
          handler-input handler-attempt pre-input post-input result
          (tool (niwa-tool--create
-                :name "Read"
+                :name "read" :category "niwa"
                 :handler
                 (lambda (args)
                   (setq handler-input (plist-get args :file_path)
@@ -2183,7 +2183,7 @@ cover, so the permission step's warning about it is captured here."
                   :source-file "/tmp/pipeline-second/SKILL.md"
                   :source-dir "/tmp/pipeline-second"))
          (tool (niwa-tool--create
-                :name "Read"
+                :name "read" :category "niwa"
                 :handler (lambda (_args)
                            (ert-fail "Unresolved alias reached handler"))
                 :args '((file_path path-or-resource :required "Path"))
@@ -2892,7 +2892,7 @@ cover, so the permission step's warning about it is captured here."
 					   :workspace ws
 					   :execution-target
 					   (niwa-execution-target-create tmpdir)))
-			;; Handler mimics Grep/Glob: all work, including the callback,
+			;; Handler mimics grep/glob: all work, including the callback,
 			;; runs inside `with-temp-buffer'.  If step-persist were
 			;; reading `current-buffer' it would see the temp buffer and
 			;; fail to find the session, truncating instead of persisting.
@@ -3248,14 +3248,14 @@ cover, so the permission step's warning about it is captured here."
 			 (should (string-suffix-p "</persisted-output>" persisted))
 				 ;; Preview should mention the size
 				 (should (string-match-p "500 chars" persisted))
-				 (should (string-match-p "Use Read(file_path=" persisted))
-				 (should (string-match-p "or Grep(pattern=" persisted))
+				 (should (string-match-p "Use read(file_path=" persisted))
+				 (should (string-match-p "or grep(pattern=" persisted))
 				 (should (string-match-p
 					      "Full output saved to: sessions://owner/executions/output/TestTool-[^[:space:]]+\\.txt"
 					      persisted))
 				 (should-not (string-search save-path persisted))
-				 (should (string-match-p "Read(file_path=\"sessions://owner/executions/output/" persisted))
-				 (should (string-match-p "Grep(pattern=PATTERN, path=\"sessions://owner/executions/output/"
+				 (should (string-match-p "read(file_path=\"sessions://owner/executions/output/" persisted))
+				 (should (string-match-p "grep(pattern=PATTERN, path=\"sessions://owner/executions/output/"
 							      persisted))
 			 ;; The persisted file should exist and contain the full result
 			 (let ((files (directory-files
@@ -3979,7 +3979,7 @@ cover, so the permission step's warning about it is captured here."
 		 ,test
 		 (test)
 		 :doc "claims matching duplicate tool calls in dispatch order"
-		 (let* ((tool (niwa-tool--create :name "Read"))
+		 (let* ((tool (niwa-tool--create :name "read"))
 			(tool-call-args '(:file_path "a.png"))
 			(pipeline-args '(:file_path "a.png"
 					 :offset nil
@@ -3988,9 +3988,9 @@ cover, so the permission step's warning about it is captured here."
 					 :max_width nil
 					 :max_height nil
 					 :max_tokens nil))
-			(call-1 (list :id "toolu_1" :name "Read"
+			(call-1 (list :id "toolu_1" :name "read"
 				      :args tool-call-args))
-			(call-2 (list :id "toolu_2" :name "Read"
+			(call-2 (list :id "toolu_2" :name "read"
 				      :args tool-call-args))
 			(info (list :tool-use (list call-1 call-2)))
 			(fsm (gptel-make-fsm :info info)))
