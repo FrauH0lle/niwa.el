@@ -228,7 +228,7 @@ test(
         assert.equal(reply.status, 'success', JSON.stringify(reply));
         return reply.result;
       }
-      const open = file_path => tool('Read', { file_path });
+      const open = file_path => tool('read', { file_path });
       await tool('artifact-create', {kind: 'document', title: 'Snapshots'});
       const doc = JSON.parse((await origin('ReadShared')).result).find(i => i.kind === 'document').id;
       for (const id of [boardId, 'guest']) {
@@ -244,7 +244,7 @@ test(
         } else {
           assert.doesNotMatch(overview, /Discussions|Versions|\/(discussions|versions)\//);
           for (const part of ['discussions/', 'versions/']) {
-            const denied = await origin('Read', {file_path: root + '/' + part});
+            const denied = await origin('read', {file_path: root + '/' + part});
             assert.equal(denied.status, 'error');
             assert.match(denied.result, /Unsupported/);
           }
@@ -257,9 +257,9 @@ test(
         }
         const [first, second] = (await open(index)).match(/artifact:\/\/[^\s]+/g);
         assert.deepEqual([first, second], [index + box.id, index + drawn.id]);
-        assert.equal((await tool('Glob', {path: index, pattern: 'mcp_*'})).trim(), first);
+        assert.equal((await tool('glob', {path: index, pattern: 'mcp_*'})).trim(), first);
         const hash = (await open(first)).match(/hash ([a-f0-9]{12})/)[1];
-        assert.ok((await tool('Grep', {path: index, pattern: 'rectangle'})).includes(first));
+        assert.ok((await tool('grep', {path: index, pattern: 'rectangle'})).includes(first));
         if (id === 'guest') {
           const edit = {artifact: root, action: 'patch', changes: [{id: box.id, hash, set: {width: 99}}]};
           await tool('artifact-edit', edit);
@@ -302,17 +302,17 @@ test(
         'local namesake');
       const local = JSON.parse((await client('artifact-create', {kind: 'whiteboard', title: 'Local'})).result).id;
       const read = async file_path => {
-        const reply = await client('Read', {file_path});
+        const reply = await client('read', {file_path});
         assert.equal(reply.status, 'success', reply.result);
         return reply.result;
       };
       assert.match(await read(`artifact://${local}/library/`), /Caller cube/);
       const link = (text, label) => text.match(new RegExp(`${label}: (artifact://[^\\s]+)`))[1];
       const png = async (file_path, alias, id) => {
-        const reply = await client('Read', {file_path});
+        const reply = await client('read', {file_path});
         assert.equal(reply.status, 'success', reply.result);
         assert.ok(reply.image, reply.result);
-        const direct = await origin('Read', {file_path: file_path.replace(`://${alias}/`, `://${id}/`)});
+        const direct = await origin('read', {file_path: file_path.replace(`://${alias}/`, `://${id}/`)});
         assert.ok(reply.image === direct.image, `wrong picture for ${file_path}`);
         return page.evaluate(async data => {
           const bitmap = await createImageBitmap(new Blob([Uint8Array.fromBase64(data)], {type: 'image/png'}));
@@ -339,9 +339,9 @@ test(
         assert.equal(name, catalog + 'My%20library');
         const named = await read(name), item = link(named, 'Preview');
         assert.equal(item, name + '/cube/view.png');
-        assert.equal((await client('Glob', {path: catalog, pattern: 'My*'})).result.trim(), name);
-        assert.equal((await client('Glob', {path: name, pattern: 'cub*'})).result.trim(), item);
-        assert.equal((await client('Grep', {path: name, pattern: 'Origin cube'})).result.trim(), name);
+        assert.equal((await client('glob', {path: catalog, pattern: 'My*'})).result.trim(), name);
+        assert.equal((await client('glob', {path: name, pattern: 'cub*'})).result.trim(), item);
+        assert.equal((await client('grep', {path: name, pattern: 'Origin cube'})).result.trim(), name);
         const combined = await png(link(listing, 'Sheet'), alias, id);
         const sheet = await png(link(named, 'Sheet'), alias, id);
         const single = await png(item, alias, id);
@@ -379,7 +379,7 @@ test(
       await rm(file);
       assert.doesNotMatch(await read('artifact://private/library/'), /Caller cube|Origin cube/);
       for (const suffix of ['', '/sheet.png', '/cube/view.png']) {
-        const missing = await client('Read', {file_path: 'artifact://private/library/My%20library' + suffix});
+        const missing = await client('read', {file_path: 'artifact://private/library/My%20library' + suffix});
         assert.equal(missing.status, 'error');
         assert.match(missing.result, /No element library/);
       }
@@ -394,12 +394,12 @@ test(
       // Revoking at the origin cuts the package off, saying why.
       await origin('ArtifactSharing', { id: boardId, operation: 'revoke' });
       for (const part of ['view.png', 'library/', 'library/sheet.png', 'library/My%20library/cube/view.png']) {
-        const denied = await client('Read', {file_path: `artifact://library/${part}`});
+        const denied = await client('read', {file_path: `artifact://library/${part}`});
         assert.equal(denied.status, 'error');
         assert.match(denied.result, /revoked|unavailable/i);
         assert.ok(!denied.image);
       }
-      assert.equal((await origin('Read', {file_path: `artifact://guest/elements/${box.id}`})).status, 'error');
+      assert.equal((await origin('read', {file_path: `artifact://guest/elements/${box.id}`})).status, 'error');
       const after = await mcp.call('read_artifact', { name: 'board' });
       assert.equal(after.isError, true, after.text);
       assert.match(after.text, /revoked this artifact link/);
@@ -411,7 +411,7 @@ test(
       const alt = `{"src":"${localImage}"}`;
       await origin('ArtifactSharing', {id: doc, operation: 'share', alias: 'snap'});
       const remoteImage = localImage.replace(doc, 'snap');
-      assert.equal((await tool('Glob', {path: 'artifact://snap/images/', pattern: 'img-*'})).trim(), remoteImage);
+      assert.equal((await tool('glob', {path: 'artifact://snap/images/', pattern: 'img-*'})).trim(), remoteImage);
       const source = (await open('artifact://snap/images/')).match(/artifact:\/\/[^\s]+/)[0];
       assert.equal(source, remoteImage);
       const image = {artifact: 'artifact://snap', action: 'image', source, alt};
@@ -423,7 +423,7 @@ test(
       assert.ok((await open('artifact://snap')).includes(line));
       const block = `artifact://snap/elements/${node.attrs.id}`;
       assert.ok((await open(block)).includes(`"src": "${source}"`));
-      assert.ok((await tool('Grep', {path: 'artifact://snap/elements/', pattern: source})).includes(block));
+      assert.ok((await tool('grep', {path: 'artifact://snap/elements/', pattern: source})).includes(block));
       const patchImage = {artifact: 'artifact://snap', action: 'patch', changes: [{id: node.attrs.id,
         hash: line.slice(0, 12), set: {attrs: {...node.attrs, alt: 'Updated'}}}]};
       const updated = await tool('artifact-edit', patchImage);
@@ -449,7 +449,7 @@ test(
         assert.ok(exact.includes(`"src": "${source}"`));
         assert.doesNotMatch(preview, /artifact:|data:/);
       }
-      const missing = await origin('Read', {file_path: 'artifact://snap/elements/missing'});
+      const missing = await origin('read', {file_path: 'artifact://snap/elements/missing'});
       assert.equal(missing.status, 'error');
       assert.match(missing.result, /Read artifact:\/\/snap /);
       const start = `See ${localImage} `;
@@ -463,12 +463,12 @@ test(
       const full = await open(longBlock);
       assert.ok(full.includes(localImage));
       assert.match(full, /TAR"\n.*"GET/);
-      assert.equal((await tool('Grep', {path: 'artifact://snap', pattern: 'TARGET'})).trim(), longBlock);
-      const matches = await tool('Grep', {path: 'artifact://snap/elements/', pattern: 'TARGET', output_mode: 'content'});
+      assert.equal((await tool('grep', {path: 'artifact://snap', pattern: 'TARGET'})).trim(), longBlock);
+      const matches = await tool('grep', {path: 'artifact://snap/elements/', pattern: 'TARGET', output_mode: 'content'});
       const numbers = [...matches.matchAll(/elements\/long:(\d+):/g)].map(m => Number(m[1]));
       assert.equal(numbers.length, 2, matches);
       assert.equal(numbers[1], numbers[0] + 1);
-      const chunk = await tool('Read', {file_path: longBlock, offset: numbers[0], limit: 2});
+      const chunk = await tool('read', {file_path: longBlock, offset: numbers[0], limit: 2});
       assert.match(chunk, /TAR"\n.*"GET/);
       const missingSource = await origin('artifact-edit', {...image, source: 'artifact://snap/images/missing'});
       assert.equal(missingSource.status, 'error');
@@ -554,18 +554,21 @@ test(
       await until(async () => (await heading()) === 'Hello, world');
       assert.equal(await reloadButton.isHidden(), true);
       const address = 'artifact://landing/files/index.html';
-      assert.match((await origin('Read', {file_path: address})).result, /Hello, world/);
+      assert.match((await origin('read', {file_path: address})).result, /Hello, world/);
       await origin('apply-patch', {patch: `*** Begin Patch\n*** Update File: ${address}\n@@\n-<h1>Hello, world</h1>\n+<h1>Authored</h1>\n*** End Patch`});
       assert.equal((await origin('HtmlFile', {id: 'landing', file: 'index.html'})).text,
         html.replace('Hello', 'Authored'));
       await until(async () => (await heading()) === 'Authored');
       const remote = 'artifact://outside/files/index.html';
       const patch = `*** Begin Patch\n*** Update File: ${remote}\n@@\n-<h1>Authored</h1>\n+<h1>Attached</h1>\n*** End Patch`;
-      assert.match((await origin('Read', { file_path: remote })).result, /Authored/);
+      assert.match((await origin('read', { file_path: remote })).result, /Authored/);
       assert.equal((await origin('apply-patch', { patch })).status, 'success');
       assert.equal((await origin('HtmlFile', { id: 'landing', file: 'index.html' })).text,
         html.replace('Hello', 'Attached'));
       await until(async () => (await heading()) === 'Attached');
+      // The origin's two patches superseded the MCP client's last read.
+      assert.equal((await mcp.call('read_artifact', { name: 'site' })).text,
+        html.replace('Hello', 'Attached'));
       const editHeading = async (before, after) => {
         const edit = await mcp.call('edit_artifact_file', { name: 'site', file: 'index.html',
           old_string: `<h1>${before}</h1>`, new_string: `<h1>${after}</h1>` });
@@ -612,7 +615,7 @@ test(
         + `content.\nCurrent content of index.html:\n${changed}`);
       assert.equal((await origin('HtmlFile', { id: 'landing', file: 'index.html' })).text, changed);
       await origin('ArtifactSharing', { id: 'landing', operation: 'revoke' });
-      for (const result of [await origin('Read', { file_path: remote }), await origin('apply-patch', { patch })]) {
+      for (const result of [await origin('read', { file_path: remote }), await origin('apply-patch', { patch })]) {
         assert.equal(result.status, 'error');
         assert.ok(!JSON.stringify(result).includes(site.edit));
         assert.match(result.result, /revoked|unavailable/i);
@@ -621,7 +624,7 @@ test(
       assert.deepEqual(errors, []);
       await writeFile(join(directory, 'stop'), '');
       await until(() => host.exitCode !== null);
-      const offline = await client('Read', {file_path: 'artifact://private/library/My%20library/cube/view.png'});
+      const offline = await client('read', {file_path: 'artifact://private/library/My%20library/cube/view.png'});
       assert.equal(offline.status, 'error');
       assert.match(offline.result, /unavailable|offline/i);
       assert.ok(!offline.image);
