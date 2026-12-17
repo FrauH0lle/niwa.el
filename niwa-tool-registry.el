@@ -138,11 +138,18 @@ created as a side effect of registration and handles serialization."
      niwa-tool-web-registration niwa-tool-web--register))
   "Built-in tool names followed by their feature and registrar.")
 
+(defun niwa-tool--builtin-registrar (name)
+  "Return the built-in registration entry for NAME, if any."
+  (cl-find-if (lambda (entry) (member name (butlast entry 2)))
+              niwa-tool--builtin-registrars))
+
 (defun niwa-tool-get (name &optional category)
   "Look up a niwa-tool by NAME, optionally scoped to CATEGORY.
 
-If CATEGORY is provided, look up by exact (CATEGORY NAME) key.  If
-CATEGORY is nil, search all entries for the first matching NAME."
+Without CATEGORY, built-in names select their owning category even
+before registration.  Other names select the first matching entry."
+  (when-let* (((null category)) (entry (niwa-tool--builtin-registrar name)))
+    (setq category (if (memq 'niwa-tool-web-registration entry) "niwa-web" "niwa")))
   (if category
       (gethash (list category name) niwa-tool--registry)
     (let (found)
@@ -179,9 +186,7 @@ edit it."
 (defun niwa-tool-ensure (name)
   "Return tool NAME, loading its built-in registrar when necessary."
   (or (niwa-tool-get name)
-      (when-let* ((entry (cl-find-if (lambda (candidate)
-                                       (member name (butlast candidate 2)))
-                                     niwa-tool--builtin-registrars))
+      (when-let* ((entry (niwa-tool--builtin-registrar name))
                   (feature (nth (- (length entry) 2) entry))
                   (registrar (car (last entry))))
         (require feature)

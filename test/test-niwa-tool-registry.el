@@ -77,8 +77,18 @@
    :after-each (niwa-tool-clear-registry))
   ,test
   (test)
-  :doc "returns an existing tool without loading its built-in owner"
-  (let ((tool (niwa-tool--create :name "Bash" :category "custom"))
+  :doc "a foreign namesake cannot block cold registration or replace a built-in grant"
+  (let ((foreign (niwa-tool--create :name "Ask" :category "custom"))
+        (gptel--known-tools nil))
+    (niwa-tool-register foreign)
+    (let ((builtin (niwa-tool-ensure "Ask")))
+      (should (equal "niwa" (niwa-tool-category builtin)))
+      (should (eq (gptel-get-tool '("niwa" "Ask")) (niwa-tool-gptel-tool builtin)))
+      (should (equal (list builtin foreign)
+                     (plist-get (niwa-tool-resolve '((:tool "Ask") (:tool ("custom" "Ask")))) :active)))))
+
+  :doc "returns an existing built-in without reloading its owner"
+  (let ((tool (niwa-tool--create :name "Bash" :category "niwa"))
         (require-called nil))
     (niwa-tool-register tool)
     (cl-letf (((symbol-function 'require)
