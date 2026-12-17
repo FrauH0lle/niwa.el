@@ -396,7 +396,7 @@
       (should (eq 'niwa-implement (niwa-session-preset-name session)))))
 
   :doc "raw tool replacement alone suspends session grants until teardown"
-  (dolist (spec '((:tools ("Eval")) (:tools (:eval nil)) (:tools (:function identity))
+  (dolist (spec '((:tools ("eval")) (:tools (:eval nil)) (:tools (:function identity))
                   (:tools (:function ignore))
                   (:system "Temporary") (:tools (:append ("Bash")))))
     (niwa-engine-test--with-claude-session
@@ -419,7 +419,7 @@
           (niwa-with-preset spec (niwa--send-request "Check tools"))
           (niwa-test--await 5 "Temporary scope did not settle" (not (niwa-turn-busy-p buffer))))
         (should (eq 'success (niwa-session-last-outcome session)))
-        (cond ((equal spec '(:tools ("Eval"))) (should (equal '("Eval") offered)))
+        (cond ((equal spec '(:tools ("eval"))) (should (equal '("eval") offered)))
               ((member spec '((:tools (:eval nil)) (:tools (:function ignore)))) (should-not offered))
               (t (should (member "Read" offered))))
         (should (equal catalog (niwa-session-tool-catalog session)))

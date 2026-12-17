@@ -499,13 +499,13 @@ skill's hooks for this call only."
 
 (defun niwa-skills-preparation--run-elisp-expression-async
     (expression marker callback &optional hooks)
-  "Run EXPRESSION through the Eval tool pipeline, then call CALLBACK.
+  "Run EXPRESSION through the eval tool pipeline, then call CALLBACK.
 
 CALLBACK receives either \\=(:status ok :output STRING) or
 \\=(:status error :reason SYMBOL :message STRING).  MARKER is the
 original elisp-injection marker used in diagnostics.  HOOKS are the
 skill's hooks for this call only."
-  (let ((tool (niwa-tool-ensure "Eval")))
+  (let ((tool (niwa-tool-ensure "eval")))
     (when tool
       (setq tool (copy-niwa-tool tool))
       (setf (niwa-tool-args tool)
@@ -519,7 +519,7 @@ skill's hooks for this call only."
      ((null tool)
       (funcall callback
                `(:status error :reason elisp-failure
-                         :message "Eval tool is not registered.")))
+                         :message "eval tool is not registered.")))
      (t
       (condition-case err
           (progn

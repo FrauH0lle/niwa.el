@@ -21,14 +21,14 @@ Avoid repeating a workflow policy across tools; suitability should explain this
 tool's actual behavior.
 
 Bash requires both `command` and a short human-readable `description`. The same
-required-field schema feeds native provider tools and Eval bridge validation;
+required-field schema feeds native provider tools and eval bridge validation;
 an omitted label is refused before execution rather than left to prompt advice.
 
 Tools with meaningful advanced behavior point to packaged Markdown and name
 the cases that need it. Read, Glob, and Grep share
 [`tools/files.md`](tools/files.md); ApplyPatch uses
 [`tools/applypatch.md`](tools/applypatch.md); Bash uses
-[`tools/execution.md`](tools/execution.md); the Eval specialist call shape is in
+[`tools/execution.md`](tools/execution.md); the eval specialist call shape is in
 [`tools/eval.md`](tools/eval.md) and the address families in
 [`tools/resources.md`](tools/resources.md). Models retrieve these through Read at stable
 `niwa://docs/` addresses, with no mandatory full-manual load for ordinary calls.
@@ -132,7 +132,7 @@ flowchart TD
     Capture --> Execute[Run handler and render transform]
     Execute --> Post[PostToolUse or failure hooks]
     Post --> Outcome[Canonical structured outcome]
-    Outcome --> Nested[Eval bridge consumer]
+    Outcome --> Nested[eval bridge consumer]
     Outcome --> Provider[Provider projection and result persistence]
 ```
 
@@ -141,7 +141,7 @@ resource preparation, hooks, or the handler can terminate a call with a failure;
 native integrity checks can refuse an unsafe mutation.
 Provider projection adds hook context and repair feedback, persists oversized
 output when declared, queues any Goal-budget warning, then attaches render data
-and media. It does not feed that presentation back into the Eval bridge.
+and media. It does not feed that presentation back into the eval bridge.
 
 Bash checks session mutation authority at managed execution admission, using
 the analyzed command after hook rewrites. The pipeline does not apply Bash's
@@ -177,7 +177,7 @@ step. Batch callers retain synchronous chaining unless transport requires deferr
 The structured outcome boundary is not a second pipeline. It captures status,
 canonical result, raw result, render-data, media, tool-use identity, parent
 identity, and call source after common execution. Provider-only projection text
-never becomes input to an Eval child. Text-only metadata stripping preserves
+never becomes input to an eval child. Text-only metadata stripping preserves
 non-string result values, including nil, for hooks and nested callers. Provider
 projection uses gptel's normal text conversion when attaching display metadata,
 so numeric and other non-text results retain their underlying tool renderer.
@@ -202,7 +202,7 @@ call. Child Plan restrictions still apply through native checks in the ordinary
 pipeline. Its MCP result removes trusted display metadata and
 includes captured media blocks; the separate outcome retains canonical display
 data. Pipeline context carries the owning engine, so Goal tools and nested
-Eval children retain request authority with either a real gptel FSM or an external
+eval children retain request authority with either a real gptel FSM or an external
 request. The private asynchronous MCP transport owns connection cleanup and
 pending call and hook-control cancellation. Every server socket lives under one
 owner-only directory, `$XDG_RUNTIME_DIR/niwa-mcp-UID` (else under
@@ -294,15 +294,15 @@ reminder bodies, excludes encoded provider metadata, and removes records with
 retired history. Source edits, partial selection, compaction and deliberate
 provider/model/policy changes can still change the cached prefix. History without complete fragments uses normal backend serialization.
 
-### Programmatic tool calling with Eval
+### Programmatic tool calling with eval
 
-In live Eval, ordinary Emacs Lisp composes tools. For example,
+In live eval, ordinary Emacs Lisp composes tools. For example,
 `(niwa-call-tool "Read" :file_path "README.md")` returns the tool's Lisp result.
 Only calls made through `niwa-call-tool` traverse the regular pipeline for
 lookup, validation, hooks, and cancellation. Arbitrary Lisp is not mediated
-by tool hooks. Batch Eval has no tool bridge.
+by tool hooks. Batch eval has no tool bridge.
 
-Each child has source `eval` and an `Eval-ID/N` identity. Open the Eval row to
+Each child has source `eval` and an `eval-ID/N` identity. Open the eval row to
 inspect its child calls without sending intermediate results to the model.
 Async calls suspend the Lisp thread while Emacs handles the tool. A failed
 call signals `niwa-tool-error`; evaluation stops unless Lisp handles it.
@@ -339,7 +339,7 @@ tool-results directory and calls that boundary from the attach, hook, render,
 and gptel parse steps; it does not construct provider-specific media blocks.
 The transcript reference contains only an opaque record id and its owning tool
 use id. Native delivery follows that captured provenance, regardless of the
-provider-facing tool name, so Eval bridge calls and editing tools retain
+provider-facing tool name, so eval bridge calls and editing tools retain
 their images. Replay never rereads the original filesystem path. Remote records are
 published and replayed through the session artifact manifest; a fixed-path
 cache is never an authority fallback. In-memory retention is bounded by
@@ -379,7 +379,7 @@ as the same authorized attempt Read receives. The key is not part of the
 provider schema. `SharedEdit`'s `source` is the one such argument.
 
 After native checks, the `capture-coverage` step records a turn’s mutating `eval`
-tools (Bash, Eval), `edit` tools without `:snapshot-p`, and Agent and
+tools (Bash, eval), `edit` tools without `:snapshot-p`, and Agent and
 SendMessage as untracked effects. The session keeps them per turn in the
 optional `:untracked-effects` field (absent means none); Rewind lists them as
 known coverage gaps. It has no reader for former directive attempts.
@@ -656,7 +656,7 @@ Standalone or sticky Plan mode keeps session-only `ApplyPatch` available, includ
 retained agents, but rejects any ordinary, shared, memory, or bare endpoint before
 local materialization. Mixed local/ordinary and ordinary-only proposals
 therefore fail before either side is touched. Note conversations use the same
-Plan boundary. `Eval` is unavailable under Plan. See
+Plan boundary. `eval` is unavailable under Plan. See
 [`address-to-resource.md`](address-to-resource.md) for canonical grammar,
 freshness, and lifecycle contracts.
 
@@ -665,11 +665,11 @@ freshness, and lifecycle contracts.
 Tools carry `:groups`. `(:discoverable GROUP)` in a preset or agent tool list
 adds that group to its catalog. Before extras and request restrictions:
 
-| Preset | Native tools | Deferred tools via live Eval |
+| Preset | Native tools | Deferred tools via live eval |
 | --- | --- | --- |
-| `niwa-implement` | Read, Bash, WriteStdin, Monitor, Glob, Grep, ApplyPatch, Eval, Skill, Notify, Schedule, Delegate, Inbox | Permitted specialists, including StopExecution and Agent |
-| `niwa-lean` | Read, Bash, ApplyPatch, Eval | WriteStdin and StopExecution |
-| `niwa-bash` | Bash, Eval | Read, WriteStdin and StopExecution |
+| `niwa-implement` | Read, Bash, WriteStdin, Monitor, Glob, Grep, ApplyPatch, eval, skill, Notify, Schedule, Delegate, Inbox | Permitted specialists, including StopExecution and Agent |
+| `niwa-lean` | Read, Bash, ApplyPatch, eval | WriteStdin and StopExecution |
+| `niwa-bash` | Bash, eval | Read, WriteStdin and StopExecution |
 
 Both lean presets include deferred execution inspection. Named roles with Bash
 also get native WriteStdin. Every named role gets native SendMessage, and a
@@ -683,20 +683,20 @@ tool with TEXT as its description, leaving the registered tool and its
 permissions unchanged; the lean presets (`niwa-lean`, `niwa-bash`) use it for
 short descriptions that point to the `niwa://docs/tools/` manuals.
 
-Conversations offering native Eval with specialist context enabled receive a
+Conversations offering native eval with specialist context enabled receive a
 retained **specialist tool listing**; the lean presets (`niwa-lean`,
 `niwa-bash`) omit the listing and keep manual access through Read.
-Bash-only callers can use live Eval with
+Bash-only callers can use live eval with
 `(niwa-call-tool "Read" :file_path "tools://")` when permitted; Bash itself
-does not interpret addresses. Neither lean preset adds Skill. An explicit
+does not interpret addresses. Neither lean preset adds skill. An explicit
 `$skill` in the composer uses user preparation independently of model tools;
 reading `skill://` never invokes it. The listing names catalog tools the
-current role and request may call through live Eval,
+current role and request may call through live eval,
 excluding native tools, with a pointer to the
-[Eval manual](tools/eval.md) and `tools://` when Read is reachable. Signatures
-and summaries are not repeated there. `Skill` is
+[eval manual](tools/eval.md) and `tools://` when Read is reachable. Signatures
+and summaries are not repeated there. `skill` is
 native because it prepares prompt content for the next turn. Interactive tools
-such as `Ask` can wait inside live Eval. `niwa-tools-listing-section` renders
+such as `Ask` can wait inside live eval. `niwa-tools-listing-section` renders
 it from the receiving conversation's catalog, so an agent sees its own
 specialists. Retained observations use that conversation's admitted engine and
 actual native tool set, including current root Goal attribution; an unrelated
@@ -744,14 +744,14 @@ every link. Session paths here refer only to the caller's session.
 | `elisp` | `info` | `info://`, manuals and nodes |
 
 Native grants survive an empty skill bridge list. Deferred grants need live
-Eval or, when Eval is unavailable, native `(:inspect tools)` for promotion.
+eval or, when eval is unavailable, native `(:inspect tools)` for promotion.
 That spec permits promotion of eligible catalog entries, not the whole registry.
 [Bridge restrictions](skills.md#eval-bridge-tools) still apply to deferred
 entries, including promoted ones. For instance, `inspect:executions` can keep
 status available without `Read`; `Read` does not stand for `inspect:quotas`.
 
 When necessary Niwa offers a turn-local Read on the granted route (native or
-through live Eval). It grants no ordinary files, Glob, Grep, edits or controls.
+through live eval). It grants no ordinary files, Glob, Grep, edits or controls.
 Losing promoted Read does not turn a remaining inspection into general Read.
 Ordinary Read follows the [resource rules](address-to-resource.md), including
 separate checks for tasks, Goal, Inbox and quotas. Owner, audience and current
@@ -759,18 +759,18 @@ request restrictions still apply. For saved roles see [migration](sessions.md#ex
 
 ### Callable contracts
 
-Read `tools://` for both native and live Eval routes. Glob matches callable
+Read `tools://` for both native and live eval routes. Glob matches callable
 names; Grep searches the visible summaries. Read a returned link to see
 the actual offered native description
-and argument schema, or a live Eval contract and expression template when the
+and argument schema, or a live eval contract and expression template when the
 tool is available only through the bridge. Neither operation changes provider
-schemas. Live Eval checks its initial roster and the current roster before
+schemas. Live eval checks its initial roster and the current roster before
 each child call. If a route disappears, refresh `tools://` rather than
 assuming an earlier contract still applies.
 
 Native schema additions can invalidate a cached prefix containing much more
 than the changed tool. Role/configuration changes can still alter schemas;
-Discovery and Eval do not. Provider cache hit guarantees remain separate
+Discovery and eval do not. Provider cache hit guarantees remain separate
 from payload stability.
 
 Plan filtering retains the shared payload writer and the cache boundary chosen
@@ -876,7 +876,7 @@ collapsed row. Renderers may then omit body and child-row construction, while
 retaining the same header, status, visibility, grouping and disclosure decisions.
 An initially expanded rendering must still supply its body. Expansion and browser
 projection request the full rendering. Bash uses this context to defer output
-cleanup and command-prefix construction; Eval defers returned-value formatting,
+cleanup and command-prefix construction; eval defers returned-value formatting,
 line counting and child-row construction. Metadata decoding and status
 classification still happen before the collapsed row is shown.
 
@@ -891,7 +891,7 @@ the visible result: `error` when `niwa-view--tool-result-error-p` matches,
 otherwise `success`. Lookup tries the exact status first, then `default`, then
 the generic renderer. Built-in count and success-summary renderers register
 only for `success`, so a failed search, fetch, or mutation uses the generic
-error summary and retains its diagnostic body. Bash and Eval retain
+error summary and retains its diagnostic body. Bash and eval retain
 their structured failure details. This dispatch also applies to nested calls
 and wrapped tools; unregistered tools use the generic renderer.
 
@@ -901,7 +901,7 @@ running/cancelled lifecycle states. Visual status does not change the
 pipeline's `success`/`error` outcome or participate in renderer dispatch.
 Errors use a red `×` (`error` face); warnings use `!` with warning highlighting.
 Only the marker is emphasized. Expected empty results are successful.
-Completed Eval forms with handled child failures or warning disclosures
+Completed eval forms with handled child failures or warning disclosures
 carry a visual warning; failed programs carry an error. Children retain their
 own outcomes and start collapsed, including in the browser projection.
 
@@ -1048,10 +1048,10 @@ truncated but not persisted according to
 the canonical status produced at the handler boundary. Every
 oversized preview keeps equal head and tail budgets, prefers nearby newline
 boundaries, and reports the exact omitted character count. The persisted file
-remains complete. Bash and Eval do not apply an earlier prefix-only cap. Ephemeral requests and calls without durable session storage cannot persist
+remains complete. Bash and eval do not apply an earlier prefix-only cap. Ephemeral requests and calls without durable session storage cannot persist
 output.
 
-Per-tool character limits are: Grep 20k, Bash/Eval 30k,
+Per-tool character limits are: Grep 20k, Bash/eval 30k,
 Glob 30k, Ask 30k, `xref-definitions`, `xref-references` and `imenu` 20k, `tree-sitter` 30k,
 web-fetch 50k. Read/ApplyPatch: nil (self-bounded or short). Agent
 `RESULT` mailbox records inline at most a 32,768-character preview of the final response;
@@ -1062,7 +1062,7 @@ terminal outcome.
 
 Native tool implementations launch short-lived external helpers through the
 `niwa-execution.el` facade, backed by the same opaque process owner used by
-Bash and batch Eval.
+Bash and batch eval.
 The external-helper execution boundary returns an idempotent cancellation
 function. Sessionless request owners can stop their own helper children while
 preserving normal terminal delivery and cleanup. Glob/Grep return this handle
@@ -1210,7 +1210,7 @@ submitted input available on disclosure; failed control operations, including
 denials and invalid handles, remain visible. A successfully collected nonzero
 command exit is not a failed polling operation. The model still receives each
 observation, and retained polling and delivery records remain inspectable in
-execution history. Direct and Eval child execution tools follow the same
+execution history. Direct and eval child execution tools follow the same
 presentation rules.
 Each `WriteStdin` attempt records
 its requested `yield_time_ms` and the
@@ -1443,7 +1443,7 @@ same for every child in the session, including queued scheduler work and
 process-group descendants. Record-owned teardown also releases helper scratch
 directories when normal callbacks are suppressed. Ordinary yielded completion
 still uses the captured owner context and never launches an unsolicited model
-request. Bash, Eval, and filesystem helpers all resolve that owner through the
+request. Bash, eval, and filesystem helpers all resolve that owner through the
 same request-first execution-context resolver.
 
 ### Real transport acceptance
@@ -1807,7 +1807,7 @@ failures and issues one failure notice until a run succeeds.
 `Inbox` changes routing, not assignments or reply permission. Use the exact
 `connection` and `thread_id` from a stored thread or Router offer. A complete
 ordinary thread Read can suggest applicable actions and input limits for a
-native or live Eval call. Reading is optional; Niwa checks access and thread
+native or live eval call. Reading is optional; Niwa checks access and thread
 state at execution. The tool is unavailable to child agents and in Plan.
 
 - `bind`: the owner's workspace chat or current Router can attach an existing
@@ -1908,8 +1908,8 @@ workspace reads can recover a marker from saved input history and session
 metadata.  That is an accepted limitation, not an isolation test.  Delegate
 does not publish replies.
 
-## Eval execution scope
+## eval execution scope
 
-Use live Eval for editor state or to compose Niwa tools. Use batch Eval for
-separate Lisp computation and Bash for shell commands. Neither Eval mode is
-sandboxed. See [Eval process and state](tools/execution.md#eval-process-and-state).
+Use live eval for editor state or to compose Niwa tools. Use batch eval for
+separate Lisp computation and Bash for shell commands. Neither eval mode is
+sandboxed. See [eval process and state](tools/execution.md#eval-process-and-state).

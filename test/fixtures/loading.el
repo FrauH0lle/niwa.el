@@ -399,7 +399,7 @@ temporary one."
              (niwa-install)
              ;; Persisted references recover the catalog before implementations.
              (niwa-tool-clear-registry)
-             (dolist (name '("Bash" "Eval" "Read" "Glob" "ApplyPatch" "web-fetch"
+             (dolist (name '("Bash" "eval" "Read" "Glob" "ApplyPatch" "web-fetch"
                              "emacs-describe" "emacs-find" "imenu" "tree-sitter"
                              "xref-definitions" "xref-references"))
                (should (niwa-tool-ensure name)))
@@ -411,7 +411,7 @@ temporary one."
                (with-temp-buffer
                  (setq-local niwa--session session)
                  (funcall (gptel-tool-function
-                           (niwa-tool-gptel-tool (niwa-tool-ensure "Eval")))
+                           (niwa-tool-gptel-tool (niwa-tool-ensure "eval")))
                           (lambda (value) (setq result value)) "(+ 20 22)")
                  (niwa-test-loading--await (lambda () result)))
                (should (equal "Result:\n42" (niwa-tool-render-data-strip result))))

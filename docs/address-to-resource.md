@@ -98,7 +98,7 @@ the returned links: IDs are opaque, encoded as one component and scoped to
 their connection. Threadless events supply `event_ref`, not a thread link.
 A complete, unpaged ordinary thread Read can append applicable
 [Inbox actions](tools.md#inbox) after the numbered lines. The hint names
-live Eval when that's the only route. It isn't search content or permission
+live eval when that's the only route. It isn't search content or permission
 to act. Limited inspections and event reads never include it.
 Glob matches immediate logical names or IDs; Grep cites the same lines as
 Read and rechecks visibility and content before returning results. Neither
@@ -178,8 +178,8 @@ model edits, subject to their own permissions.
 ### Schedules
 
 A root that can call [Schedule](tools.md#schedule) directly or through live
-Eval can inspect pending and expired wake-ups at `sessions://current/schedules/`.
-Skill bridge restrictions can remove the Eval route or prevent promotion,
+eval can inspect pending and expired wake-ups at `sessions://current/schedules/`.
+Skill bridge restrictions can remove the eval route or prevent promotion,
 but don't revoke an independent native offer. Inspection still requires an
 ordinary reader. A bound job, including Watchdog,
 belongs to `workspace://schedules/`, not to the session it wakes. Completion
@@ -565,7 +565,7 @@ the saved exchange. Inspection never resumes a session.
 
 Only the owning session sees recorded Read, Glob and Grep calls and replies
 for `sessions://SID/executions/output/` or any `artifact://` address, including
-structured calls inside Eval or ToolCall. History does not resolve these
+structured calls inside eval or ToolCall. History does not resolve these
 addresses or infer their era. Authored text, ordinary Bash evidence and
 execution status remain visible under the usual history rules.
 
@@ -626,7 +626,7 @@ Inbox-triggered task. Separate workspace consolidation can
 still extract reusable findings.
 
 This is a Niwa memory-surface restriction, not a filesystem sandbox. Bash and
-live Eval can still read files available to their execution environment. Use
+live eval can still read files available to their execution environment. Use
 deployment isolation to keep personal or global data out of reach. Read-only
 project memory can still inform a task's external replies.
 

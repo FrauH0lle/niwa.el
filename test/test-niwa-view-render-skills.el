@@ -349,7 +349,7 @@
                  :context 'inline :model-invocable-p t :active-p t))
          (workspace (niwa-workspace--create :type 'test :root root :id root))
          (session (niwa-session--create :workspace workspace :skills (list skill)))
-         (tool (niwa-tool-ensure "Skill"))
+         (tool (niwa-tool-ensure "skill"))
          result)
     (unwind-protect
         (with-temp-buffer
@@ -368,7 +368,7 @@
                              tool data '(:name "plain") visible)))
             (should (string-search (niwa-resource--skill-address skill) visible))
             (should (equal body (plist-get data :prompt)))
-            (should (equal "Skill: plain (2 lines)" (plist-get rendering :header)))
+            (should (equal "skill: plain (2 lines)" (plist-get rendering :header)))
             (should (equal body (plist-get rendering :body)))
             (should (plist-get rendering :initially-collapsed-p))
             (with-temp-file source (insert "Changed after delivery"))
@@ -390,9 +390,9 @@
     (should (equal body (plist-get envelope :result)))
     (should-not (plist-get envelope :render-data))
     (let ((rendering (niwa-skills--render-skill-tool
-                      "Skill" '(:name "synthetic") (plist-get envelope :result) nil)))
+                      "skill" '(:name "synthetic") (plist-get envelope :result) nil)))
       (should (equal body (plist-get rendering :body)))
-      (should (equal "Skill: synthetic (2 lines)" (plist-get rendering :header))))))
+      (should (equal "skill: synthetic (2 lines)" (plist-get rendering :header))))))
 
 (niwa-deftest niwa-view--inline-skill-info ()
   ,test

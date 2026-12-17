@@ -76,7 +76,7 @@ Read the relevant contracts before planning or changing an unfamiliar area.
 - [`mentions.md`](mentions.md) — `@note`/`@ref`/`@file`/`@agent`/`@mcp`
   expansion, dedup, completion CAPFs
 - [`skills.md`](skills.md) — SKILL.md discovery, `$skill` invocation and local slash
-  commands, model-side Skill, allowed-tools, model / effort
+  commands, model-side skill, allowed-tools, model / effort
   overrides, forked skill dispatch, review skill
 - [`hooks.md`](hooks.md) — hook subsystem:
   lifecycle events, config layers, command/Elisp handlers, pipeline

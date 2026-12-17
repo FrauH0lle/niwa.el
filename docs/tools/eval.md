@@ -1,6 +1,6 @@
-# Eval specialists
+# eval specialists
 
-Specialist tools that are not native tools are called from live Eval:
+Specialist tools that are not native tools are called from live eval:
 
 ```elisp
 (niwa-call-tool "NAME" :ARG VALUE ...)
@@ -11,7 +11,7 @@ objects, and `t` or `:json-false` for booleans.
 
 Read `tools://` for the current catalog. Glob matches names and Grep searches
 summaries. Follow a returned link for arguments, restrictions and the calling
-route. If Read itself is deferred, use live Eval:
+route. If Read itself is deferred, use live eval:
 
 ```elisp
 (niwa-call-tool "Read" :file_path "tools://")

@@ -37,8 +37,8 @@
   (let ((request (niwa-request--create)))
     (niwa-request-note-untracked-effect request "Bash" "first")
     (niwa-request-note-untracked-effect request "Bash" "second")
-    (niwa-request-note-untracked-effect request "Eval" "third")
-    (should (equal '(("Eval" . "third") ("Bash" . "first"))
+    (niwa-request-note-untracked-effect request "eval" "third")
+    (should (equal '(("eval" . "third") ("Bash" . "first"))
                    (niwa-request-untracked-effects request)))))
 
 

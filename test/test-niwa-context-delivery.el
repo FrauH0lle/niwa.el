@@ -477,7 +477,7 @@
                          :agent agent
                          :tool-catalog '((("niwa" "imenu") . "Outline")))))
           (setq-local gptel-tools
-                      (list (niwa-tool-gptel-tool (niwa-tool-get "Eval"))))
+                      (list (niwa-tool-gptel-tool (niwa-tool-get "eval"))))
           (let ((fsm (gptel-make-fsm :info (list :buffer (current-buffer)
                                                 :tools gptel-tools))))
             (niwa-context-delivery-stage fsm)

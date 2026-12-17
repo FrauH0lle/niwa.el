@@ -9,7 +9,7 @@ boundaries. A stable system component explains user invocation, optional
 selection, and guidance lifetime. A retained Skills observation points to
 `skill://`. The searchable catalog includes each enabled source once, with
 its canonical name, description and exact address. Disabled model invocation
-limits preparation, not discovery. Read inspects source; Skill prepares and
+limits preparation, not discovery. Read inspects source; skill prepares and
 invokes it. Neither discovery nor inspection proves invocation.
 
 Path-scoped skills use optional recipient-local notices. Matching file activity
@@ -24,7 +24,7 @@ selected for its useful scope and approach. A new message does not automatically
 end its applicability; authored scope, task completion, and user direction do.
 Enablement is separate from invocation arguments such as `$foo off`.
 
-Leading user commands and model-side Skill calls own invocation policy. Inline
+Leading user commands and model-side skill calls own invocation policy. Inline
 user mentions attach instructions. Required `!$skill` dependencies also attach
 instructions; they never inherit command, agent, model, effort, hook, or consuming
 request permission policy. Only literal authored declarations create dependency
@@ -36,7 +36,7 @@ rolled back.
 The [skills manual](../skills.md) owns discovery roots, syntax, soft unavailable
 mentions, hook ordering, request ownership, frontmatter, and preparation details.
 The built-in worker and explorer have skill capabilities; verifier and reviewer
-do not. Skill remains read-only in the tool classification because actual
+do not. skill remains read-only in the tool classification because actual
 injection or child effects pass through their own permission-gated tools.
 
 ## Rationale and consequences

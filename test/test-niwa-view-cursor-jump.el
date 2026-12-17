@@ -127,11 +127,11 @@
   :doc "pipeline accepted permission redraw keeps the Ask focus"
   (niwa-view-stream-handle-pipeline-event
    (list :type 'permission-approved :data-buffer data-buf
-         :tool-use-id "ask-tool" :name "Eval" :args nil
+         :tool-use-id "ask-tool" :name "eval" :args nil
          :permission-approvals '("test")))
   :doc "full rerender keeps the Ask focus"
   (niwa-view--full-rerender)
-  :doc "live Eval window restoration keeps the visited live zone"
+  :doc "live eval window restoration keeps the visited live zone"
   (let ((expression (format "(with-current-buffer %S (niwa-view--full-rerender))"
                             (buffer-name view-buf)))
         result)

@@ -17,7 +17,7 @@
 (autoload 'niwa-tool-exec--write-stdin "niwa-tool-exec")
 
 (defun niwa-tool-exec--register ()
-  "Register managed execution and Eval tools."
+  "Register managed execution and eval tools."
   (niwa-define-tool
    :name "Bash"
    :description "Execute Bash commands."
@@ -62,9 +62,9 @@
    :prompt-file "prompts/tools/writestdin.md"
    :handler #'niwa-tool-exec--write-stdin
    :args ((execution_id string :required
-                        "Your yielded execution ID from Bash, Eval (batch), or Monitor.")
+                        "Your yielded execution ID from Bash, eval (batch), or Monitor.")
           (chars string :optional
-                 "Input to send. Omit or use an empty string to poll. Eval rejects non-empty input. Ordinary input requires a Bash PTY; a single Ctrl-C interrupts Bash or Monitor.")
+                 "Input to send. Omit or use an empty string to poll. eval rejects non-empty input. Ordinary input requires a Bash PTY; a single Ctrl-C interrupts Bash or Monitor.")
           (yield_time_ms integer :optional
                          "Wait before returning: polls default to 5000ms and clamp positive shorter waits to 5000ms (maximum 300000); input defaults to 250ms (250-30000)."
                          :minimum 250 :maximum 300000))
@@ -75,18 +75,18 @@
 
   (niwa-define-tool
    :name "StopExecution"
-   :description "Stop one yielded Bash, Eval (batch), or Monitor execution owned by the caller."
+   :description "Stop one yielded Bash, eval (batch), or Monitor execution owned by the caller."
    :prompt-file "prompts/tools/stopexecution.md"
    :handler #'niwa-tool-exec--stop-execution
    :args ((execution_id string :required
-                        "Your yielded execution ID from Bash, Eval (batch), or Monitor."))
+                        "Your yielded execution ID from Bash, eval (batch), or Monitor."))
    :async-p t
    :max-result-size 30000
    :groups (eval)
    :renderer #'niwa-tool-exec--render-bash)
 
   (niwa-define-tool
-   :name "Eval"
+   :name "eval"
    :description "Evaluate Emacs Lisp and compose Niwa tools with niwa-call-tool in live mode."
    :prompt-file "prompts/tools/eval.md"
    :handler #'niwa-tool-exec--eval

@@ -2,21 +2,21 @@ Invoke a reusable prompt recipe (skill) by name.
 
 A skill supplies task-specific instructions or a configured agent workflow.
 
-### When to use `Skill`
+### When to use `skill`
 
 - The user requests the skill and its prepared guidance is not already present.
 - An available skill's scope and approach would help the task. A description
   match alone does not require invocation.
 
-### When NOT to use `Skill`
+### When NOT to use `skill`
 
 - To discover names and purposes, Read `skill://`.
 - The relevant prepared guidance is already in context and unchanged; reuse it.
 
-### How to use `Skill`
+### How to use `skill`
 
 - `Read` inspects a skill's source through its registered `skill://` address
-  from the catalog; `Skill` runs its preparation and configured
+  from the catalog; `skill` runs its preparation and configured
   workflow. Reading the source does not invoke the skill.
 - Use the exact canonical name from the user or catalog,
   including a namespace when present. Queried dormant skills can be invoked;
@@ -35,14 +35,14 @@ A skill supplies task-specific instructions or a configured agent workflow.
 <example>
 - The user requests a typeset comparison memo, and artifact-doc was discovered
   as model-invocable with its prepared guidance not yet loaded:
-Skill(name="artifact-doc", arguments="Create a typeset memo comparing the two cache designs, using the supplied measurements.")
+skill(name="artifact-doc", arguments="Create a typeset memo comparing the two cache designs, using the supplied measurements.")
 Use the returned prepared guidance, including its dependencies, for that request.
 </example>
 
 ### Examples of bad usage
 
 <example>
-Skill(name="artifact-doc") called again immediately after its prepared guidance loaded for the same request
+skill(name="artifact-doc") called again immediately after its prepared guidance loaded for the same request
 <reasoning>
 Reuse the loaded guidance unless new arguments or changed instructions require
 another invocation.

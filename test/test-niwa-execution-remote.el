@@ -277,7 +277,7 @@ before returning."
 
 (defun test-niwa-execution-remote--exercise-tools-and-resources
     (session root buffer)
-  "Exercise Bash, live Eval, Read, and a target skill."
+  "Exercise Bash, live eval, Read, and a target skill."
   (let* ((resource (file-name-concat root "explicit-resource.txt"))
          (skill-dir (file-name-concat root ".niwa" "skills"
                                       "remote-acceptance"))
@@ -348,7 +348,7 @@ before returning."
           (should (string-prefix-p "user-exit-trap" result)))))
     (let ((eval-result
            (test-niwa-execution-remote--run-tool
-            session "Eval"
+            session "eval"
             '(:expression
               "(progn (write-region \"live eval target\\n\" nil \"live-eval.txt\" nil 'silent) 'live-eval-ok)"
               :mode "live"))))
@@ -420,10 +420,10 @@ target filesystem, Bash and Eval use their production paths in BUFFER."
               (should (file-exists-p (file-name-concat child "cwd-patch.txt")))
               (dolist (spec '(("Bash" (:command "cat ./cwd-marker.txt"
                                       :description "Read child cwd marker"))
-                              ("Eval" (:expression
+                              ("eval" (:expression
                                        "(with-temp-buffer (insert-file-contents \"cwd-marker.txt\") (buffer-string))"
                                        :mode "live"))
-                              ("Eval" (:expression
+                              ("eval" (:expression
                                        "(with-temp-buffer (insert-file-contents \"cwd-marker.txt\") (buffer-string))"
                                        :mode "batch"))))
                 (let ((result (test-niwa-execution-remote--run-tool
@@ -432,7 +432,7 @@ target filesystem, Bash and Eval use their production paths in BUFFER."
                            (equal (plist-get (cadr spec) :mode) "batch"))
                       (should
                        (string-prefix-p
-                        (concat "Error: Batch Eval is unavailable for remote sessions; "
+                        (concat "Error: Batch eval is unavailable for remote sessions; "
                                 "use Live Eval or Bash on the execution target")
                         result))
                     (should (string-search "child-marker" result))

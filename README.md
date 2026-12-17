@@ -991,7 +991,7 @@ display rendering.
 ### Available Tools
 
 Read `tools://` to see what the current request permits. Follow a returned
-link for arguments and the native or live Eval calling route. Discovery does
+link for arguments and the native or live eval calling route. Discovery does
 not add tools. See [presets and inspection grants](docs/tools.md#discovery-and-stable-native-tools).
 
 **File operations:** `Read`, `ApplyPatch`, `Glob`, `Grep`.
@@ -1022,7 +1022,7 @@ at `workspace://requests/`. Find stored threads at `workspace://inbox/`,
 use `Inbox` for routing and subscriptions, and stage replies with `Outbox`.
 
 **Execution:** `Bash` for shell commands, `Monitor` for stdout events, and
-`Eval` for Lisp in the running editor or a new batch process. Live Eval can
+`eval` for Lisp in the running editor or a new batch process. Live eval can
 call Niwa tools through `niwa-call-tool`. Read `sessions://current/executions/`
 for live status; use `WriteStdin` to poll and `StopExecution` to stop.
 
@@ -1030,7 +1030,7 @@ for live status; use `WriteStdin` to poll and `StopExecution` to stop.
 YouTube descriptions and transcripts)
 
 **Skills:** Read `skill://` for descriptions and available instructions.
-`Skill` prepares and invokes an eligible skill; reading source does not.
+`skill` prepares and invokes an eligible skill; reading source does not.
 
 **Emacs introspection:** `emacs-describe` (a symbol's or library's documentation,
 source, location, manual section, or global value),
@@ -1157,10 +1157,10 @@ control which input can start work. For posts that require review, Outbox
 approval applies only to the exact content reviewed. See
 [Tool execution and access](docs/permissions.md).
 
-`Eval` runs Lisp in the editor (`live`) or a new Emacs process (`batch`). Live
+`eval` runs Lisp in the editor (`live`) or a new Emacs process (`batch`). Live
 Lisp can call Niwa tools through `niwa-call-tool`. [Rewind](docs/sessions.md#rewind)
 can prepare recorded file reversals and offer saved workspace differences for
-review, including Bash and Eval edits. It does not write working files for you.
+review, including Bash and eval edits. It does not write working files for you.
 
 ### Hooks
 
@@ -1329,7 +1329,7 @@ Useful commands:
 |--------------------------------------------|--------------------------------------------------------------------------|
 | `niwa-protected-paths`                  | Protected path globs mapped to `read-only` or `inaccessible`.             |
 | `niwa-bash-dangerous-commands`          | Command names classified as dangerous by Bash analysis.                  |
-| `niwa-eval-expression-display-limit`    | Lines of an `Eval` expression to show in the confirmation prompt.        |
+| `niwa-eval-expression-display-limit`    | Lines of an `eval` expression to show in the confirmation prompt.        |
 | `niwa-model-tiers`                      | Default named provider/effort tier map inherited by session presets.     |
 | `niwa-model-workloads`                  | Default tier/provider/effort policy per model workload.                  |
 | `niwa-model-context-limit`              | Fallback context window in tokens when model metadata is absent.         |
@@ -1357,7 +1357,7 @@ deterministic visible prefixes.
 A skill can:
 
 - Be invoked in the chat input (`$<skill-name>`) or as a
-  model-side `Skill` tool call.
+  model-side `skill` tool call.
 - Inline its body into the current request, or fork into a sub-agent (with
   `context: fork` and an optional `agent: <name>`).
 - Select model and reasoning effort when a single leading inline command owns
@@ -1564,7 +1564,7 @@ The maintained detail docs live in [`docs/`](docs/):
 - [`docs/mentions.md`](docs/mentions.md) — `@note`, `@ref`, `@file`, `@agent`, and
   `@mcp` expansion.
 - [`docs/skills.md`](docs/skills.md) — `SKILL.md` discovery, local slash
-  commands, `$skill` invocation, model-side `Skill`, and forked skills.
+  commands, `$skill` invocation, model-side `skill`, and forked skills.
 - [`docs/hooks.md`](docs/hooks.md) — hook configuration, trust model, events,
   dry runs, and logs.
 - [`docs/sessions.md`](docs/sessions.md) — persisted session layout, resume,

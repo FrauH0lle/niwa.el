@@ -179,7 +179,7 @@ sample boundaries; see [Agents](agents.md) for their sample accounting.
 ### Session workflow guidance (evaluated from current state)
 
 - **Plan-mode workflow:** the first delivered `plan-mode` reminder
-  describes read-only project inspection, unavailable Eval, session-only
+  describes read-only project inspection, unavailable eval, session-only
   ApplyPatch in standalone/sticky Plan, including note conversations.
   It retains exploration-first behavior,
   replacement semantics, exact proposal tags, and the preferred
@@ -229,7 +229,7 @@ updates only on change. Read `tools://` and follow a link for the current
 contract and route. No generic availability reminder repeats each turn.
 
 With the `tools` component, **Agent Choices** is a separate retained observation
-when Agent is callable natively or via live Eval. It matches `tools://Agent`
+when Agent is callable natively or via live eval. It matches `tools://Agent`
 on first availability, replaces the whole list on change (including removals),
 and returns after context loss. Losing access clears previously delivered
 choices; an empty role list still allows general-purpose delegation.

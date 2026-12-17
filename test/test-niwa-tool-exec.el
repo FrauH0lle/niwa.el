@@ -1116,7 +1116,7 @@ A synchronous result must come with exactly one matching acknowledgement."
     (should (= 12345 (nth 5 captured)))
     (should-not (plist-member captured :yield-time-ms)))
   :doc "registers Eval mode and preserve_ui optional arguments"
-  (let* ((tool (niwa-tool-get "Eval"))
+  (let* ((tool (niwa-tool-get "eval"))
          (args (gptel-tool-args (niwa-tool-gptel-tool tool)))
          (mode (seq-find (lambda (arg)
                            (equal "mode" (plist-get arg :name)))
@@ -1171,7 +1171,7 @@ A synchronous result must come with exactly one matching acknowledgement."
   (should-error
    (niwa-tool-exec-test--call-eval #'ignore (list))
    :type 'error)
-  :doc "live Eval returns without an execution ID"
+  :doc "live eval returns without an execution ID"
   (let (reply)
     (niwa-tool-exec-test--call-eval
      (lambda (result) (setq reply result))
@@ -1210,7 +1210,7 @@ A synchronous result must come with exactly one matching acknowledgement."
       (niwa-pipeline-run-tool-outcome
        (niwa-tool-ensure "Read") (lambda (outcome) (setq listed outcome))
        '(:file_path "sessions://current/executions/"))
-      (niwa-test--await 5 "Missing live Eval status" listed)
+      (niwa-test--await 5 "Missing live eval status" listed)
       (should (eq 'success (plist-get listed :status)))
       (should (string-search (format "execution_id=\"%s\"" id) (plist-get listed :result)))
       (dolist (chars '("input" "\C-c"))
@@ -1231,7 +1231,7 @@ A synchronous result must come with exactly one matching acknowledgement."
         (should-not (plist-get event :whole-output-truncated-p))
         (let* ((render-data (niwa-execution-transcript-terminal-render-data event))
                (rendered (niwa-tool-exec--render-eval
-                          "Eval" (list :mode "batch" :expression expression)
+                          "eval" (list :mode "batch" :expression expression)
                           (plist-get yielded :result) render-data)))
           (should (equal (plist-get inline :result) (plist-get rendered :body)))
           (should (eq 'success (plist-get rendered :status))))
@@ -1326,7 +1326,7 @@ A synchronous result must come with exactly one matching acknowledgement."
                (lambda (result) (setq stopped result)) (list :execution_id id))
               (with-timeout (10 (error "Eval did not stop"))
                 (while (null stopped) (accept-process-output nil 0.02)))
-              (should (string-prefix-p "Eval stopped" (plist-get stopped :result)))
+              (should (string-prefix-p "eval stopped" (plist-get stopped :result)))
               (should (string-search "stop progress" (plist-get stopped :result)))
               (should (eq 'stopped (plist-get (plist-get stopped :render-data) :termination)))
               (should (equal '(stopped . "stopped")
@@ -1475,7 +1475,7 @@ A synchronous result must come with exactly one matching acknowledgement."
        :mode "batch"))
     (with-timeout (30 (error "Unreadable error timed out"))
       (while (null result) (accept-process-output nil 0.05)))
-    (should (string-prefix-p "Error: Eval failed with error wrong-type-argument" result))
+    (should (string-prefix-p "Error: eval failed with error wrong-type-argument" result))
     (should (eq 'error (plist-get envelope :status)))
     (should (eq 'failure (plist-get (plist-get envelope :render-data) :outcome)))
     (should (string-search "#<buffer" result))
@@ -1609,7 +1609,7 @@ A synchronous result must come with exactly one matching acknowledgement."
             (niwa-session--create :name "main" :workspace workspace)))
       (dolist (failure '(child-result start-signal))
         (let ((tool (niwa-tool--create
-                     :name "Eval"
+                     :name "eval"
                      :handler #'niwa-tool-exec--eval
                      :args '((expression string :required "Expression")
                              (mode string :optional "Mode"
@@ -1636,7 +1636,7 @@ A synchronous result must come with exactly one matching acknowledgement."
              tool (lambda (value) (setq result value))
              '(:expression "(+ 1 2)" :mode "batch")))
           (should
-           (string-match-p "Failed to start Eval batch process" result))
+           (string-match-p "Failed to start eval batch process" result))
           (should
            (equal '(PreToolUse PostToolUseFailure) (nreverse events)))))))
   :doc "live mode does not use the child-process seam"

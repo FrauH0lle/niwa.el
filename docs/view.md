@@ -835,7 +835,7 @@ names (`2 attached skills (artifact, artifact-design)`), so the prompt drawer
 holds the prepared body alone and no `<system-reminder>` markup renders as
 prose.
 
-A `Skill` tool row does the same for a model-side invocation. A tool segment
+A `skill` tool row does the same for a model-side invocation. A tool segment
 carries its own proof of structure, so the reminder scan does not descend into
 it and reminders welded into a tool result would render as prose. The Skill
 tool's render data therefore carries the bare skill body and the attachment
@@ -1021,7 +1021,7 @@ each archive once per view and rereads it only when its published hash, staged
 write, or file size and modification time change. Show result first unfolds the turn holding
 the source-backed Bash row. A separate execution-history disclosure
 preserves inspectable polling and delivery records.
-The same rules apply to execution tools called from live Eval. Completion
+The same rules apply to execution tools called from live eval. Completion
 lookup follows the receiving transcript's own history:
 root session segments or numbered agent compaction archives. A missing earlier
 archive does not hide available later terminal evidence. If the source row is
@@ -1699,7 +1699,7 @@ parent prompt and is available only from the live root chat or Plan composer;
 historical, agent, and side scopes cannot create one.
 
 The status zone shows one **background work** panel for everything that runs
-beside the conversation: active agents, yielded Bash/Eval calls, and Monitors.
+beside the conversation: active agents, yielded Bash/eval calls, and Monitors.
 Other items that leave the panel stay in place for ten seconds
 (`niwa-view-execution-grace-seconds`) as inert rows. Without an observed
 terminal state or settled agent outcome, the row reads `· Ended`. Known
@@ -2599,7 +2599,7 @@ headers/status — such as pending Plan approval — and collapsed-header cache
 entries should omit large bodies
 so expansion can recompute body content when needed. The collapsed projection
 also requests summary-only renderer work: Bash skips output cleanup and prefix
-construction, and Eval skips returned-value formatting and nested-row
+construction, and eval skips returned-value formatting and nested-row
 construction. Status and warning classification still run. Live expanded Bash
 output, explicitly expanded disclosures, and browser projection retain their
 complete bodies. This defers body formatting, not transcript or metadata decoding.

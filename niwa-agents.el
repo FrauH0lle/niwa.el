@@ -194,7 +194,7 @@ symbols, (:group X), (:tool X), (:inspect X), (:discoverable X)).
 
 Merged into the role's resolved tool list before a retained agent freezes its
 configuration. Active entries flow into the sub-agent's gptel tool set and
-deferred tools seed the invocation's `tool-catalog' for live Eval or
+deferred tools seed the invocation's `tool-catalog' for live eval or
 native promotion.  Inspection grants are tracked separately."
   :group 'niwa
   :type '(alist :key-type symbol :value-type (repeat sexp)))
@@ -565,10 +565,10 @@ prepended automatically so the agent gets a single nudge near the turn
 limit without any per-agent declaration.
 
 The agent's `:tools' spec is resolved; the `:discoverable' portion seeds the
-invocation's `tool-catalog' for live Eval or native promotion.  Read
+invocation's `tool-catalog' for live eval or native promotion.  Read
 exposes the resulting callable contracts at tools://."
   (niwa-tool-ensure "SendMessage")
-  (niwa-tool-ensure "Eval")
+  (niwa-tool-ensure "eval")
   (let* ((reminders (niwa-reminders-clone-list
                      (niwa-agent-reminders agent)))
          (resolved (niwa-tool-resolve (niwa-agent--effective-specs agent)))
@@ -625,7 +625,7 @@ delegation authority."
   :tools ((:tool "Read") (:tool "Glob") (:tool "Grep")
           (:discoverable read)
           (:tool "ApplyPatch") (:discoverable edit) (:tool "Bash")
-          (:tool "Eval")
+          (:tool ("niwa" "eval"))
           (:tool "WriteStdin")
           (:discoverable code)
           (:discoverable web)
@@ -633,7 +633,7 @@ delegation authority."
           (:discoverable (:inspect executions))
           (:discoverable (:tool "StopExecution"))
           (:discoverable (:tool "Ask"))
-          (:discoverable (:tool "Skill"))
+          (:discoverable (:tool ("niwa" "skill")))
           (:discoverable (:inspect skills))
           (:discoverable (:tool "TaskWrite"))
           (:discoverable (:inspect tasks))
@@ -664,7 +664,7 @@ modifies files."
           (:discoverable web)
           (:discoverable elisp)
           (:discoverable (:tool "Ask"))
-          (:discoverable (:tool "Skill"))
+          (:discoverable (:tool ("niwa" "skill")))
           (:discoverable (:inspect skills))
           (:discoverable (:tool "TaskWrite"))
           (:discoverable (:inspect tasks))
@@ -686,7 +686,7 @@ modifies files."
 tries to break implementations through edge cases, tests, and code \
 review.  Cannot edit, write, or create files."
   :tools ((:tool "Read") (:tool "Glob") (:tool "Grep")
-          (:discoverable read) (:tool "Bash") (:tool "Eval") (:tool "WriteStdin")
+          (:discoverable read) (:tool "Bash") (:tool ("niwa" "eval")) (:tool "WriteStdin")
           (:discoverable code)
           (:discoverable elisp)
           (:discoverable (:tool "Ask")))

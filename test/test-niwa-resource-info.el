@@ -194,9 +194,9 @@
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "info" default-directory)
     (let ((expression (format "(niwa-call-tool \"Read\" :file_path %S :limit 1)" address)))
       (setf (niwa-session-tool-catalog niwa--session) '((("niwa" "Read") . "Read")))
-      (should (string-search name (test-niwa-info--call t "Eval" :expression expression)))
+      (should (string-search name (test-niwa-info--call t "eval" :expression expression)))
       (setf (niwa-session-tool-catalog niwa--session) '((("niwa" "Glob") . "Glob")))
-      (let ((failure (test-niwa-info--call nil "Eval" :expression expression)))
+      (let ((failure (test-niwa-info--call nil "eval" :expression expression)))
         (should (string-search "not available" failure))
         (should-not (string-search name failure)))))
   :doc "completion uses installed names and known Info completions without opening files"

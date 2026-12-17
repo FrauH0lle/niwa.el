@@ -26,7 +26,7 @@
 (defun niwa-tool-skills--register ()
   "Register the Skill tool."
   (niwa-define-tool
-    :name "Skill"
+    :name "skill"
     :description "Invoke a reusable prompt recipe (skill) by name."
     :prompt-file "prompts/tools/skill.md"
     :handler #'niwa-skills--invoke-handler

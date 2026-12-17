@@ -562,7 +562,7 @@ spanning lines")))
             (should (= 2 (length bodies)))
             (should (string-match-p "host already attached the skill"
                                     (car bodies)))
-            (should (string-match-p "must follow it without calling `Skill`"
+            (should (string-match-p "must follow it without calling `skill`"
                                     (car bodies)))
             (should (string-match-p "Alpha body" (car bodies)))
             (should (string-match-p "Beta body" (cadr bodies)))

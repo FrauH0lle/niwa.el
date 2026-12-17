@@ -1822,16 +1822,18 @@ async function main() {
                /relay\/viewer\/viewer\.js/);
 
   // Eval answers with a printed Lisp value.
-  await deliver({t: 'record', record: {
-    id: 'eval', kind: 'tool', revision: 0, name: 'Eval', status: 'completed',
-    summary: 'Eval', detail: '(+ 1 2)', result: '(setq x "done")',
-  }});
-  assert.match(JSON.stringify(findByRecordId(nodes.transcript, 'eval'),
-                              (k, v) => (k === 'parent' ? undefined : v)),
-               /"className":"tok-str"/);
+  for (const name of ['eval', 'Eval']) {
+    await deliver({t: 'record', record: {
+      id: name, kind: 'tool', revision: 0, name, status: 'completed',
+      summary: name, detail: '(+ 1 2)', result: '(setq x "done")',
+    }});
+    assert.match(JSON.stringify(findByRecordId(nodes.transcript, name),
+                                (k, v) => (k === 'parent' ? undefined : v)),
+                 /"className":"tok-str"/);
+  }
 
   await deliver({t: 'remove',
-                 ids: ['read', 'grep', 'plain', ...locations, 'glob', 'eval']});
+                 ids: ['read', 'grep', 'plain', ...locations, 'glob', 'eval', 'Eval']});
 
   // Guest badge renders on the attributed prompt only.
   const guestTurn = findByRecordId(nodes.transcript, 'guest-user');

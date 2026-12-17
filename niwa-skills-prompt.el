@@ -60,7 +60,7 @@ notice throttle, not skill activation, invocation, or authority state.")
 (defun niwa-skills--activation-reminder (path skill)
   "Return an optional discovery notice for SKILL matching PATH."
   (format
-   "Optional skill `%s` matches the path `%s` from your tool call: %s\nRead `skill://` for details or call native Skill if offered. This notice does not invoke the skill."
+   "Optional skill `%s` matches the path `%s` from your tool call: %s\nRead `skill://` for details or call native skill if offered. This notice does not invoke the skill."
    (niwa-skill-name skill) path
    (niwa-skills--entry-description skill)))
 
@@ -79,7 +79,7 @@ Each skill has its own coalescing key, so observing another path cannot erase
 a different skill's notice.  Acknowledgement belongs to BUFFER and commits
 only after delivery.  Path notices do not change the catalog pointer."
   (with-current-buffer buffer
-    (when (cl-find "Skill" gptel-tools :key #'gptel-tool-name :test #'equal)
+    (when (cl-find "skill" gptel-tools :key #'gptel-tool-name :test #'equal)
       (dolist (skill skills)
         (let ((fact (list (niwa-skill-name skill)
                           (niwa-skill-source-file skill)

@@ -72,7 +72,7 @@ children inherit it unless they select another directory. Conversation Fork and
 Worktree Fork still start with no retained agents under
 [ADR 0062](adr/0062-do-not-clone-live-agents-into-session-forks.md). Fresh agents
 there inherit the forked session's directory. The directory applies consistently
-to Bash and Eval, ordinary relative Read/Glob/Grep/ApplyPatch paths, and
+to Bash and eval, ordinary relative Read/Glob/Grep/ApplyPatch paths, and
 environment observations. Workspace instruction discovery
 in an external linked checkout uses that checkout's root. Logical resource
 addresses such as `sessions://current/work/` retain their own roots.
@@ -263,7 +263,7 @@ wait started by the callback. The triggering mail remains queued until ordinary
 conversation delivery acknowledges it; another WaitAgent observes that mail
 immediately even when the previous callback failed.
 Cancelling an individual tool call (including MCP timeout or disconnect, and a
-live `Eval` that wraps the wait) also releases that call's wait, timer and
+live `eval` that wraps the wait) also releases that call's wait, timer and
 waiting activity, without cancelling the surrounding turn or a later wait.
 `InterruptAgent` aborts one retained non-root agent's current turn by canonical
 path, returns its previous activity, and leaves its identity, conversation,
@@ -314,7 +314,7 @@ every-turn reminder repeats it. Direct tool rosters and native tool checks
 remain in force. Role names do not impose extra hidden reminder policy.
 
 Every named role receives `SendMessage` and `(:discoverable (:inspect agents))`.
-Native `(:inspect tools)` lets roles without Eval, including explorer and
+Native `(:inspect tools)` lets roles without eval, including explorer and
 reviewer, use eligible specialists directly. Possession of
 `Agent` grants transitive delegation authority and automatically supplies the
 complete `Agent`, `WaitAgent`, and `InterruptAgent` control
@@ -414,7 +414,7 @@ per-section inclusion flags and no automatic skills inference: selecting
 The built-ins all receive scoped `AGENTS.md` / `AGENTS.local.md` and
 environment context without inheriting the main coding-assistant role. Worker
 also receives memory; Explorer, verifier, and reviewer do not. Worker and
-Explorer select the `skill://` catalog pointer and expose `Skill`;
+Explorer select the `skill://` catalog pointer and expose `skill`;
 verifier and reviewer remain skill-free. Worker, Explorer, and verifier share
 the reporting tone, while reviewer relies on its strict output contract.
 
@@ -853,7 +853,7 @@ authority: a spawn or follow-up made while sticky Plan is active stamps the
 new invocation. The stamp is copied into every nested invocation and request,
 including forked skills and their preparation. Those turns keep Plan's tool
 limits after the root workflow advances to approval or implementation, or
-the user leaves Plan. `Eval` and other edit tools remain unavailable; note
+the user leaves Plan. `eval` and other edit tools remain unavailable; note
 conversations also use Plan.
 
 A caller with Plan authority cannot direct a turn that lacks it.

@@ -46,9 +46,10 @@ Handles historical ToolCall rows and live Eval rows whose expression is one
 own presentation.  The child is display metadata only; it never replaces the
 provider's call identity."
   (when (and (stringp (plist-get data :direct-tool))
-             (if (equal name "Eval")
+             (if (member name '("eval" "Eval"))
                  (and (eq (plist-get data :kind) 'eval)
-                      (not (memq (plist-get data :state) '(running queued))))
+                      (memq (plist-get data :state) '(nil completed))
+                      (memq (plist-get data :status) '(nil success)))
                (and (equal name "ToolCall")
                     (eq (plist-get data :kind) 'ptc)
                     (not (plist-get data :live-p))
@@ -57,7 +58,9 @@ provider's call identity."
            (child (and (consp calls) (null (cdr calls)) (car calls))))
       (when (and child
                  (equal (plist-get child :tool) (plist-get data :direct-tool))
-                 (not (eq (plist-get child :status) 'running))
+                 (if (equal name "ToolCall")
+                     (not (eq (plist-get child :status) 'running))
+                   (eq (plist-get child :status) 'success))
                  (not (and (eq (plist-get data :status) 'error)
                            (not (eq (plist-get child :status) 'error)))))
         (let ((facts (plist-get child :render-data)))
@@ -73,7 +76,7 @@ provider's call identity."
   "Return the result to display for CHILD, the direct child of tool NAME.
 RESULT is NAME's own result.  Eval wraps its child's value in a `Result:'
 envelope, so its child shows its own recorded result; other tools show RESULT."
-  (if (and child (equal name "Eval"))
+  (if (and child (member name '("eval" "Eval")))
       (or (plist-get child :result) result)
     result))
 
@@ -499,7 +502,7 @@ is iterative and bounded by the number of components in TOOL-USE-ID."
                             (equal (plist-get call :id) id)))
                      (plist-get parent :calls))
                     parent
-                    (and (member (plist-get (car tail) :tool) '("Eval" "ToolCall"))
+                    (and (member (plist-get (car tail) :tool) '("eval" "Eval" "ToolCall"))
                          (plist-get (car tail) :render-data)))))
           (when (and tail (null path))
             (list root data tail)))))))

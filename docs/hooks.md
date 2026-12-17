@@ -513,7 +513,7 @@ prepared contribution; `:additional-context` is appended inside a
 `<hook-context>` block. A blocking decision stops the complete plan before any
 request or child dispatch. After all expansions settle, `UserPromptSubmit`
 sees the complete inert prompt without receiving earlier context in its event
-payload. Model-side Skill calls do not fire this event. Expansion context is
+payload. Model-side skill calls do not fire this event. Expansion context is
 merged afterward with start and prompt-submit context, in lifecycle order, and
 persisted in the accepted turn's durable disclosure.
 

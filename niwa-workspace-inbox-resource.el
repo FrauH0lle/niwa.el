@@ -145,7 +145,7 @@ LIMITED renders the lookup summary instead of the ordinary record."
         (push (if (and router (equal subscribe "router")) "subscribe([task_session])" "subscribe") choices))
       (when (and observing (assoc "unsubscribe" actions)) (push "unsubscribe" choices))
       (when choices (concat "Inbox actions: " (string-join (nreverse choices) "; ")
-                            (when (eq route 'eval) " via live Eval"))))))
+                            (when (eq route 'eval) " via live eval"))))))
 
 (defun niwa-workspace-inbox-resource--inbox (operation components threads session snapshot limited)
   "Run OPERATION on COMPONENTS within visible THREADS for SESSION and SNAPSHOT.

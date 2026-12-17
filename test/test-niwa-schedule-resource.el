@@ -186,7 +186,7 @@
           (setf (niwa-session-schedules niwa--session) nil))))))
 
 (defun niwa-schedule-resource-test--defer ()
-  "Offer search and ordinary Read, with Schedule only through live Eval."
+  "Offer search and ordinary Read, with Schedule only through live eval."
   (setq-local niwa-preset-extra-tool-specs
               '((niwa-lean (:inspect tools) (:discoverable (:tool "Schedule")) (:tool "Glob") (:tool "Grep"))))
   (niwa-preset-apply 'niwa-lean)
@@ -205,9 +205,9 @@
                     ("Read" :file_path "workspace://schedules/s-b12345")
                     ("Glob" :pattern "*" :path "workspace://schedules/")
                     ("Grep" :pattern "Sweep" :path "workspace://schedules/" :output_mode "content")
-                    ("Eval" :expression "(niwa-call-tool \"Schedule\" :action \"cancel\" :id \"s-b12345\")")))))
+                    ("eval" :expression "(niwa-call-tool \"Schedule\" :action \"cancel\" :id \"s-b12345\")")))))
       (should (member "Read" names))
-      (should (member "Eval" names))
+      (should (member "eval" names))
       (should-not (member "Schedule" names))
       (should (string-search "niwa-call-tool" contract))
       (should (string-search "Schedule" contract))
@@ -236,7 +236,7 @@
           (should-not (member "Schedule" names))
           (should (string-search "Only the owning root" denied))))
       (pcase-let ((`(,names ,_ ,_ ,_ (,job)) (niwa-roster-test--turn "Inspect jobs." calls)))
-        (should-not (member "Eval" names))
+        (should-not (member "eval" names))
         (should (member "Schedule" names))
         (should (string-search "Sweep" job))))))
 
@@ -283,9 +283,9 @@
                  (gptel-make-fsm :info (list :buffer caller :tools gptel-tools
                                              :niwa-request niwa--current-request)))
                 (expr (format "(niwa-call-tool \"Read\" :file_path %S)" run)))
-            (should (string-search "done" (niwa-schedule-resource-test--call t "Eval" :mode "live" :expression expr)))
+            (should (string-search "done" (niwa-schedule-resource-test--call t "eval" :mode "live" :expression expr)))
             (setf (niwa-request-bridge-tools niwa--current-request) '("Read" "Glob" "Grep"))
-            (niwa-schedule-resource-test--call nil "Eval" :mode "live" :expression expr))
+            (niwa-schedule-resource-test--call nil "eval" :mode "live" :expression expr))
           (dolist (origin '("/root" "/root/worker"))
             (setf (niwa-request-origin niwa--current-request) origin)
             (unless (equal origin "/root") (setf (niwa-request-bridge-tools niwa--current-request) :unrestricted))

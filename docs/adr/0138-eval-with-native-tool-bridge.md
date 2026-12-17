@@ -4,20 +4,20 @@ Status: accepted. Supersedes [ADR 0111](0111-run-programmatic-tool-calls-in-a-cl
 and [ADR 0133](0133-add-persistent-sandbox-eval.md).
 
 Niwa no longer uses a closed language or a persistent confined child for
-composition. `Eval` runs ordinary Lisp in the editor (`live`) or a new
+composition. `eval` runs ordinary Lisp in the editor (`live`) or a new
 unconfined `emacs -Q --batch` process (`batch`). Live Lisp can call Niwa tools
 with `(niwa-call-tool "Read" :file_path "README.md")`. Those calls use the
 ordinary tool pipeline and retain child rows. Arbitrary Lisp is not mediated
 by tool hooks. Historical ToolCall rows remain readable but cannot execute.
 
-`tools://` describes the receiving caller's native and live Eval routes from
+`tools://` describes the receiving caller's native and live eval routes from
 the existing rosters, without loading schemas. This keeps contracts reachable
-through Read, including via live Eval in `niwa-bash`. A contract is not a
-grant: each bridge child must still be callable at dispatch. Without Eval,
+through Read, including via live eval in `niwa-bash`. A contract is not a
+grant: each bridge child must still be callable at dispatch. Without eval,
 only callers with promotion authority can receive catalog specialists as
 native tools. The catalog and current restrictions still apply. Independently
 native tools, including
-Skill where offered, are not bridge promotions.
+skill where offered, are not bridge promotions.
 
 The closed interpreter and its checkpoints were useful when Niwa treated
 code composition as a separate confinement boundary. Now that admitted work

@@ -151,10 +151,10 @@ Memory terms below are defined operationally in the [curated-memory](docs/memory
   or interaction surface.
 - **tool** — A model-callable operation routed through niwa's validation, hooks, execution, rendering, and persistence pipeline.
 - **tool attempt** — One validated model tool call with pre-use hooks and native state checks. It receives one post-use outcome only when its handler runs; a model retry is a separate attempt.
-- **tool catalog** — The caller's callable tools at `tools://`, with links to their current native or live Eval contracts. Discovery does not change native schemas or grant authority.
+- **tool catalog** — The caller's callable tools at `tools://`, with links to their current native or live eval contracts. Discovery does not change native schemas or grant authority.
 - **inspection grant** — `(:inspect FAMILY)` authorizes a bounded observation, not ordinary file access or an action. A deferred grant also needs a permitted route. See [inspection grants](docs/tools.md#inspection-grants).
-- **Eval bridge** — `niwa-call-tool` in live Lisp calls a Niwa tool through the ordinary pipeline and returns its result to that Lisp expression.
-- **Eval child call** — One nested ordinary pipeline attempt with source `eval` and identity derived from its envelope. It is audit-visible but is not a provider-authored transcript message.
+- **eval bridge** — `niwa-call-tool` in live Lisp calls a Niwa tool through the ordinary pipeline and returns its result to that Lisp expression.
+- **eval child call** — One nested ordinary pipeline attempt with source `eval` and identity derived from its envelope. It is audit-visible but is not a provider-authored transcript message.
 - **permission-denied hook** — The `PermissionDenied` hook emitted exactly once after any final denial of a valid tool attempt, including rejection by `PreToolUse`. Its payload preserves the event that originated the denial.
 - **tool input repair** — A deterministic correction to a tool call that either responds to a specific contract violation or is explicitly requested by the tool. Ordinary default values are tool semantics, not repairs.
 - **allowed root** — A directory used to bound workspace file discovery, not OS access.
@@ -166,15 +166,15 @@ Memory terms below are defined operationally in the [curated-memory](docs/memory
 - **execution output artifact** — The session-owned file containing the complete merged output of a yielded or oversized Bash execution when the displayed result is only a preview.
 - **execution outcome** — The canonical interpretation of a Bash exit: `success`, `failure`, `no-match`, `different`, or `false`. It does not replace or rewrite the raw exit code or command output.
 - **external tool helper** — A short-lived process used by a native tool, for example to search files or convert media. It runs on the applicable execution target.
-- **live Eval** — Evaluation inside the running Emacs. `niwa-call-tool` calls the ordinary tool pipeline; arbitrary Lisp is not mediated by its hooks.
-- **batch Eval** — A fresh, unconfined child Emacs per invocation; no definitions persist.
+- **live eval** — Evaluation inside the running Emacs. `niwa-call-tool` calls the ordinary tool pipeline; arbitrary Lisp is not mediated by its hooks.
+- **batch eval** — A fresh, unconfined child Emacs per invocation; no definitions persist.
 - **mention binding** — The association created when a mention's exact target first becomes known. A bound mention never falls back to a same-named target, editing its visible token removes the association, and an unavailable target becomes an explicit annotation in the temporary request without blocking the turn or changing the stored user text.
 - **malformed mention binding** — A binding whose stored shape or visible token is inconsistent, so its intended target cannot be trusted. It blocks live submission or causes persisted history to be quarantined rather than being reinterpreted as an unbound mention.
 - **unbound mention** — A mention whose exact target is not yet known. It remains eligible for live resolution rather than preserving a missing-target result.
-- **skill** — A reusable prompt package discovered from configured skill directories and invoked by `$skill` syntax or model-side `Skill` tool.
+- **skill** — A reusable prompt package discovered from configured skill directories and invoked by `$skill` syntax or model-side `skill` tool.
 - **skill invocation role** — The interpretation of one skill use as either an instruction or a command. The invocation surface determines the role; the skill does not declare it.
 - **skill instruction invocation** — An embedded `$skill` mention that contributes a prepared skill body to the current consumer without invocation arguments or changes to the consumer's request policy.
-- **skill command invocation** — A leading `$skill` invocation or model-side `Skill` call that supplies arguments and runs according to the skill's execution context.
+- **skill command invocation** — A leading `$skill` invocation or model-side `skill` call that supplies arguments and runs according to the skill's execution context.
 - **skill execution context** — The location in which a skill command runs: `inline` in the current session context or `fork` in a dedicated sub-agent.
 - **skill mention binding** — The association between one user-written `$skill` token and the exact discovered skill source it names, independent of later same-name lookup.
 - **skill policy override** — Session-preset model and reasoning-effort policy applied to an existing skill invocation without changing or duplicating the skill.
@@ -190,7 +190,7 @@ Memory terms below are defined operationally in the [curated-memory](docs/memory
 - **sub-agent stop hook** — The `SubagentStop` lifecycle hook emitted whenever one agent turn settles. It does not end the retained agent or its conversation. _Avoid_: agent end hook
 - **prompt submission hook** — The `UserPromptSubmit` hook emitted once for each root or retained-agent task input. Mailbox delivery and internal requests such as compaction and automatic continuations are not prompt submissions.
 - **pending hook context** — Model context produced when no request is sent, retained by the originating root or agent conversation and consumed exactly once by its next accepted task input. It never crosses between agents or into the root session.
-- **prompt expansion hook** — The `UserPromptExpansion` hook emitted once per canonical skill actually prepared from a user `$skill` invocation. Repeated mentions of the same skill and model-side `Skill` calls do not create additional expansion events.
+- **prompt expansion hook** — The `UserPromptExpansion` hook emitted once per canonical skill actually prepared from a user `$skill` invocation. Repeated mentions of the same skill and model-side `skill` calls do not create additional expansion events.
 - **hook context composition** — The non-recursive ordering that runs start hooks, user skill expansion hooks, and the prompt submission hook before merging their context once into model input. Hook output is never reinterpreted as another skill invocation or rerun through earlier hooks.
 - **turn terminal hook** — The single observational hook emitted when a turn settles: `Stop` for root success, `StopFailure` for root error or abort, and `SubagentStop` for any settled agent turn. It cannot reject settlement or continue the turn.
 - **plugin cockpit** — A session cockpit surface for inspecting installed plugins and managing one selected plugin at a time.

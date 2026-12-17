@@ -82,7 +82,7 @@
     (should-not niwa-view--in-flight-turn-start))
   :doc "stream stop preserves the background header and actual agent row"
   (niwa-view-stream-stop)
-  :doc "live Eval restoration does not return a background reader to Assistant"
+  :doc "live eval restoration does not return a background reader to Assistant"
   (let ((expression (format "(with-current-buffer %S (niwa-view--full-rerender))"
                             (buffer-name view-buf)))
         result)

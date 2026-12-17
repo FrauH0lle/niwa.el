@@ -115,7 +115,7 @@ created as a side effect of registration and handles serialization."
   '(("Agent" "InterruptAgent" "SendMessage" "WaitAgent"
      niwa-tool-ui niwa-tool-ui--register)
     ("Ask" niwa-tool-ask niwa-tool-ask-register)
-    ("Bash" "Eval" "Monitor" "StopExecution" "WriteStdin"
+    ("Bash" "eval" "Monitor" "StopExecution" "WriteStdin"
      niwa-tool-exec-registration niwa-tool-exec--register)
     ("emacs-describe" "emacs-find"
      niwa-tool-introspect niwa-tool-introspect--register)
@@ -130,7 +130,7 @@ created as a side effect of registration and handles serialization."
     ("Inbox" niwa-tool-inbox niwa-tool-inbox--register)
     ("imenu" "tree-sitter" "xref-definitions" "xref-references"
      niwa-tool-code niwa-tool-code--register)
-    ("Skill" niwa-tool-skills niwa-tool-skills--register)
+    ("skill" niwa-tool-skills niwa-tool-skills--register)
     ("TaskWrite" niwa-tool-task niwa-tool-task--register)
     ("NoteWrite" niwa-tool-note niwa-tool-note-register)
     ("Notify" niwa-tool-notify niwa-tool-notify-register)
@@ -194,9 +194,9 @@ edit it."
         (niwa-tool-get name))))
 
 (defun niwa-tool-callable-p (tool)
-  "Return non-nil if TOOL has an unambiguous route through live Eval."
+  "Return non-nil if TOOL has an unambiguous route through live eval."
   (let ((name (niwa-tool-call-name tool)))
-    (and (not (member name '("Eval" "Skill")))
+    (and (not (member name '("eval" "skill")))
          (not (string-search "/" (niwa-tool-category tool)))
          (eq tool (niwa-tool-for-call name)))))
 
@@ -396,14 +396,14 @@ and `niwa-tool-clear-registry'."
                ((symbolp item)
                 (let ((grant (list :inspect item)))
                   (cl-pushnew (if later (list :discoverable grant) grant) inspections :test #'equal)))
-               ((and later (not (equal (niwa-tool-name item) "Skill"))) (push item deferred))
+               ((and later (not (equal (niwa-tool-call-name item) "skill"))) (push item deferred))
                (t (push item active))))))
         (setq active (delete-dups (nreverse active))
               deferred (cl-remove-if (lambda (tool) (memq tool active))
                                      (delete-dups (nreverse deferred))))
         (dolist (tool deferred)
           (unless (niwa-tool-callable-p tool)
-            (error "Tool %s cannot be discovered through live Eval; expose it natively"
+            (error "Tool %s cannot be discovered through live eval; expose it natively"
                    (niwa-tool-call-name tool))))
         (let ((result (list :active active :discoverable deferred :inspections inspections)))
           (puthash specs result niwa-tool--resolve-cache)
@@ -841,7 +841,7 @@ Optional (both forms):
   :contextualize    FN           Native only.  Called in the owner's buffer as
                                  (fn args summary) with the registered
                                  specification; returns (ARGS . SUMMARY)
-                                 for live Eval contracts.  Must not edit
+                                 for live eval contracts.  Must not edit
                                  its inputs.
   :category         STRING       Tool category (default \"niwa\")
   :groups           LIST         Group symbols: (read edit tasks agents ...)

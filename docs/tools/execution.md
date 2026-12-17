@@ -1,4 +1,4 @@
-# Bash, Monitor, and Eval execution
+# Bash, Monitor, and eval execution
 
 Bash and Monitor start directly on the session's execution target. Use an OS
 account, container, or VM to constrain files, credentials, or network access.
@@ -6,18 +6,18 @@ See [tool execution and access](../permissions.md).
 
 ## Yielding, polling, and input
 
-Bash and batch Eval wait for `yield_time_ms` (default 10000, range 250–30000),
-then return an `execution_id` if still running. Live Eval ignores this argument.
+Bash and batch eval wait for `yield_time_ms` (default 10000, range 250–30000),
+then return an `execution_id` if still running. Live eval ignores this argument.
 Completion of a yielded root-owned command automatically wakes an idle root;
 polling just to keep the task moving is unnecessary. Continue other work or end
 the turn and handle the delivered result. Use WriteStdin with empty `chars`
 when intermediate unread output is needed; a quiet interval does not establish
-completion. Bash and batch Eval have no automatic execution timeout; a native
+completion. Bash and batch eval have no automatic execution timeout; a native
 `timeout` command can enforce a Bash deadline. Shell backgrounding (`&`) bypasses this managed lifetime and should
 be replaced with a small yield interval.
 
 WriteStdin and StopExecution support Monitor IDs as well as yielded Bash and
-batch Eval IDs. They are scoped to the calling agent in the current session;
+batch eval IDs. They are scoped to the calling agent in the current session;
 monitors belong to root. Read `sessions://current/executions/` for live
 caller-owned executions, not completed ones or other agents' commands. A known settled ID
 can still be observed while its execution record is retained.
@@ -32,7 +32,7 @@ completed execution stops that execution's unread notifications from waking
 the model; they are still delivered at the next turn. Pipe-mode stdin is closed.
 Bash's `tty=true` provides a PTY whose stdin stays writable for prompts, REPLs,
 and tools requiring a terminal. Monitor has no PTY and rejects ordinary input.
-Batch Eval has no PTY and rejects all non-empty input, including Ctrl-C;
+Batch eval has no PTY and rejects all non-empty input, including Ctrl-C;
 use StopExecution to kill its child. Its final observation includes the value,
 STDOUT, MESSAGES and any BACKTRACE, in the same format as inline completion.
 A single Ctrl-C character requests a process-group interrupt in either PTY or
@@ -85,7 +85,7 @@ holds it.
 
 ## Transcript presentation
 
-The initiating Bash, Monitor, or batch Eval row owns the current state and output.
+The initiating Bash, Monitor, or batch eval row owns the current state and output.
 Bash's compact header shows the command, status, and elapsed time; Monitor uses
 the Watching presentation above. Expanded details contain the
 execution ID, working directory, output counts, routine exit facts, the full
@@ -98,7 +98,7 @@ entire unread chunk; observation omission counts remain unchanged.
 Live progress displays the execution owner's bounded output tail without an
 additional line cap.
 Launch failures retain their diagnostic separately from stdout: expanding the
-original execution row (including an Eval child) or its read-only fallback shows
+original execution row (including an eval child) or its read-only fallback shows
 the failure cause even when the command produced no output. Errors after launch
 remain visible without being mislabeled as startup failures.
 When the original row is gone, read-only evidence marks a truncated preview unless a readable retained output
@@ -142,14 +142,14 @@ but do not create separate transcript rows, even when they collect new output
 or the terminal result. That output belongs to the initiating execution row. Actual
 input and stop actions remain compact linked interactions; submitted input is
 available on disclosure rather than in the collapsed label. Their `Show result`
-link opens the original execution row, including an Eval child, or shows retained
+link opens the original execution row, including an eval child, or shows retained
 read-only evidence (or an explicit absence) if the row is unavailable. Failed control
 operations, such as an invalid execution handle, remain
 visible. A command's nonzero exit is recorded on the command, not presented as
 a failed input or polling operation that successfully observed it. The model
 still receives the original failure status, command outcome, and output.
 Retained tool records remain inspectable through
-the execution-history disclosure. These rules also apply to calls from live Eval.
+the execution-history disclosure. These rules also apply to calls from live eval.
 
 Only a command that actually yielded receives a completion breadcrumb. Whether
 completion was polled or delivered independently, the original command row
@@ -181,10 +181,10 @@ answers and execution completions remain separate. Hiding these redundant
 presentation rows does not remove the model-visible results or change polling,
 delivery, execution ownership, or process lifecycle.
 
-## Eval process and state
+## eval process and state
 
-Live Eval runs one Emacs Lisp form in the editor process. With `preserve_ui`
-(default true), Eval restores the window layout before waiting on a bridge
+Live eval runs one Emacs Lisp form in the editor process. With `preserve_ui`
+(default true), eval restores the window layout before waiting on a bridge
 call and on return. Calls through `niwa-call-tool` use Niwa's ordinary tool
 pipeline; arbitrary Lisp is not mediated by hooks.
 
@@ -196,26 +196,26 @@ unless handled with `condition-case`. Each call has its own transcript row.
 Asynchronous calls wait for their result or yield without blocking the command
 loop. Interrupting the turn stops evaluation and cancels pending work where
 possible; continuing does not replay the form or undo completed effects. Lisp
-runs with the editor's authority and is not sandboxed; Eval must not be used
+runs with the editor's authority and is not sandboxed; eval must not be used
 to work around a tool denial.
 
-Live and batch Eval print the result with `print-circle`: an object that
+Live and batch eval print the result with `print-circle`: an object that
 occurs more than once prints once as `#1=` and later as `#1#`. This keeps a
 function or structure that shares parts from doubling its text at every
 level. The printer does not truncate the result; the ordinary tool-result
 limits still apply afterwards. Printing done by the form itself, such as
 `prin1-to-string`, uses the form's own `print-circle` binding.
 
-Live Eval cannot ask a minibuffer question. It runs in a worker thread, so a
+Live eval cannot ask a minibuffer question. It runs in a worker thread, so a
 `minibuffer-setup-hook` refuses `read-string`, `y-or-n-p`, a passphrase
 prompt and any other minibuffer question there with `inhibited-interaction`
 and its prompt, instead of waiting; `sit-for` and other event reads are
 untouched. When `epg-pinentry-mode` is `loopback`, GnuPG runs with pinentry
 mode `error` for the form. A key passphrase cached by gpg-agent still works.
 A symmetric file, such as a symmetric `~/.authinfo.gpg`, always fails in live
-Eval, because loopback never caches symmetric passphrases.
+eval, because loopback never caches symmetric passphrases.
 
-A live Eval form's remote file operations run on the main thread. TRAMP has
+A live eval form's remote file operations run on the main thread. TRAMP has
 no thread support, so each TRAMP file operation the form makes waits in the
 worker while the main thread runs it, once no other remote command is in
 flight. The operation runs in the form's current buffer and sees the form's
@@ -228,11 +228,11 @@ belongs to the worker, like a local process the form starts. A form that
 calls TRAMP's internal functions directly, instead of file functions, is not
 covered.
 
-Batch Eval starts a separate, unconfined `emacs -Q --batch` process for each
+Batch eval starts a separate, unconfined `emacs -Q --batch` process for each
 call, with the session working directory and the editor's current load path.
 It does not share editor buffers, definitions, or the live tool bridge. It
 uses the managed `yield_time_ms` and execution controls above, but has no TTY.
-Batch Eval is unavailable on remote targets; use Bash for remote processes.
+Batch eval is unavailable on remote targets; use Bash for remote processes.
 
 ## Shell composition and outcomes
 

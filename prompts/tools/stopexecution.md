@@ -1,4 +1,4 @@
-Stop one yielded Bash, Eval (batch), or Monitor execution owned by this agent.
+Stop one yielded Bash, eval (batch), or Monitor execution owned by this agent.
 
 ### When to use `StopExecution`
 
@@ -12,7 +12,7 @@ Stop one yielded Bash, Eval (batch), or Monitor execution owned by this agent.
 
 ### How to use `StopExecution`
 
-- Use the opaque `execution_id` from Bash, batch Eval, or Monitor. Read
+- Use the opaque `execution_id` from Bash, batch eval, or Monitor. Read
   `sessions://current/executions/` to recover your live IDs. Only the caller's
   yielded executions are addressable; monitors belong to root.
 - Returns the execution's final observation. Stopping ends that execution; it

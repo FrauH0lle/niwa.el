@@ -238,7 +238,7 @@
         (should (string-search (concat (cadr spec) " purpose") line))
         (should (string-search (concat (cadr spec) " secret-body $ARGUMENTS")
                                (funcall call "Read" :file_path address)))))
-    (should (string-search "not model-invocable" (funcall call "Skill" :name "niwa:demo")))
+    (should (string-search "not model-invocable" (funcall call "skill" :name "niwa:demo")))
     (should (equal catalog (funcall call "Read" :file_path "skill://")))
     (should-not (string-search "agents:demo" (niwa-skills-prompt-section session))))
   :doc "search logical names and purposes, not bodies; follow hits into one package"

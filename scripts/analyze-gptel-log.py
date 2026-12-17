@@ -77,7 +77,7 @@ def extract_tool_calls(msg: dict) -> list:
             elif name == "Grep":
                 pattern = args.get("pattern", "?")
                 detail = f" /{pattern[:30]}/"
-            elif name == "Skill":
+            elif name in ("skill", "Skill"):
                 skill = args.get("name", "?")
                 detail = f" {skill}"
 
@@ -162,7 +162,7 @@ def _extract_responses_api_calls(items: list) -> list:
                 detail = f" {args.get('pattern', '?')}"
             elif name == "Grep":
                 detail = f" /{str(args.get('pattern', '?'))[:30]}/"
-            elif name == "Skill":
+            elif name in ("skill", "Skill"):
                 detail = f" {args.get('name', '?')}"
         calls.append(f"{name}{detail}")
     return calls

@@ -510,13 +510,16 @@ and opt out; output-driven renderers (Grep, Bash, Read, ...) work
 straight off ARGS and RESULT without needing render-data.
 NAME is needed when no registered tool exists for a historical row."
   (setq name (or name (and tool (niwa-tool-name tool))))
+  ;; Historical evidence uses current renderers, never dispatch aliases.
+  (when (member name '("Eval" "Skill"))
+    (setq tool (niwa-tool-for-call (downcase name))))
   (if-let* ((child (niwa-tool-render-data-direct-call name render-data)))
       (let* ((result (niwa-tool-render-data-direct-result name child result))
              (name (plist-get child :tool))
              (underlying (niwa-tool-for-call name))
              (data (plist-get child :render-data)))
         (or (niwa-view--invoke-renderer underlying data
-                                           (plist-get child :args) result)
+                                           (plist-get child :args) result name)
             (niwa-view--generic-tool-rendering
              name (plist-get child :args) result nil data)))
     (if (and (equal name "ToolCall") (eq (plist-get render-data :kind) 'ptc))
@@ -530,7 +533,7 @@ NAME is needed when no registered tool exists for a historical row."
              (fn (and renderer
                       (niwa-view--renderer-for-status renderer status))))
         (when renderer
-        (let ((tool-label (or (and tool (niwa-tool-name tool)) "tool")))
+        (let ((tool-label (or name "tool")))
             (cond
              ((not fn)
               (when (niwa-view--renderer-malformed-p renderer status)

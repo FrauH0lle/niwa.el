@@ -1869,7 +1869,7 @@ account identity: whose quota a worker uses is the host-wide account shown in
 the Account panel.
 **Show in conversation** asks the host to locate the original call in its
 owner's current or archived conversation, then loads exactly that segment.
-It opens the tool row, including a nested Eval child and its enclosing
+It opens the tool row, including a nested eval child and its enclosing
 activity disclosure; child-owned rows open that child's transcript sheet.
 Source scrolling uses the unobscured transcript viewport between the sticky
 header, with room for its pinned prompt row, and the dock, rather than the whole
@@ -2102,7 +2102,7 @@ The host applies the menu rules at receipt and queued delivery, checking
 the original grant, tier and invitation, current policy, session eligibility,
 invocation kind and arguments. Losing one skill rejects the whole selection.
 
-Browser tool rows use the host's bounded semantic presentation tree. Eval rows
+Browser tool rows use the host's bounded semantic presentation tree. `eval` rows
 show nested tool calls and returned output. Skill bodies render as safe
 Markdown, with delivered dependencies in separate collapsed foldouts. Missing
 historical dependency bodies are labelled unavailable rather than reread from
@@ -2129,7 +2129,7 @@ completion, retained output remains available through the result link. After
 compaction, that row appears only in **Earlier conversation**, where projection
 uses later completion evidence from the session's segments to show the final result
 without a duplicate current-segment output card. This also applies to Bash
-children of Eval. If an intervening archive is unreadable and the command
+children of eval. If an intervening archive is unreadable and the command
 is no longer running, its original row keeps the available output but warns
 that completion evidence is unavailable instead of guessing an outcome.
 Yielded root and child executions produce one compact, output-free completion

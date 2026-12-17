@@ -51,7 +51,7 @@
       (should-not (niwa-skills-prompt-section session))))
   :doc "plain guidance does not bypass explicit preparation"
   (let ((policy (niwa-system-render-prompt-file "prompts/system/skill-policy.md")))
-    (dolist (text '("$SkillName" "Quoted, escaped, or Markdown-code" "native Skill"
+    (dolist (text '("$SkillName" "Quoted, escaped, or Markdown-code" "native skill"
                     "optional" "Search the skill catalog by purpose with Grep" "Reading does not invoke"))
       (should (string-search text policy)))))
 
@@ -79,7 +79,7 @@
             (dolist (buffer buffers)
               (with-current-buffer buffer
                 (setq-local niwa--session session
-                            gptel-tools (list (gptel-make-tool :name "Skill")))
+                            gptel-tools (list (gptel-make-tool :name "skill")))
                 (if (eq buffer (car buffers))
                     (setq-local niwa--current-request
                                 (niwa-request--create :id "root-1" :session session))
@@ -113,7 +113,7 @@
                 (setq gptel-tools nil)
                 (niwa-skills--post-tool-activate call)
                 (should-not (plist-get niwa-reminders--turn-events :items))
-                (setq gptel-tools (list (gptel-make-tool :name "Skill")))
+                (setq gptel-tools (list (gptel-make-tool :name "skill")))
                 (niwa-skills--post-tool-activate
                  '(:tool-name "PathRead" :tool-input (:path "unrelated.txt")))
                 (should-not (plist-get niwa-reminders--turn-events :items))
@@ -122,25 +122,25 @@
       (mapc #'kill-buffer buffers)
       (delete-directory root t)))
 
-  :doc "offers path guidance only when this recipient has native Skill"
+  :doc "offers path guidance only when this recipient has native skill"
   (let* ((session (niwa-skills-test--make-session))
          (skill (niwa-skill--create :name "elisp" :path-patterns '("*.el")
                                     :active-p t :model-invocable-p t))
          (call '(:tool-name "Read" :tool-category "niwa" :tool-input (:file_path "a.el"))))
     (setf (niwa-session-skills session) (list skill))
     (niwa-tool-ensure "Read")
-    (niwa-tool-ensure "Skill")
+    (niwa-tool-ensure "skill")
     (with-temp-buffer
       (setq-local niwa--session session
                   niwa--agent-invocation
                   (niwa-agent-invocation--create
                    :buffer (current-buffer) :parent-session session
-                   :tool-catalog '((("niwa" "Skill") . "Invoke a skill")))
-                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Eval")))
+                   :tool-catalog '((("niwa" "skill") . "Invoke a skill")))
+                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "eval")))
                   niwa--current-request (niwa-request--create :bridge-tools nil))
       (niwa-skills--post-tool-activate call)
       (should-not (plist-get (niwa-reminders--stage-turn-events (current-buffer)) :entries))
-      (push (niwa-tool-gptel-tool (niwa-tool-ensure "Skill")) gptel-tools)
+      (push (niwa-tool-gptel-tool (niwa-tool-ensure "skill")) gptel-tools)
       (niwa-skills--post-tool-activate call)
       (should (plist-get (niwa-reminders--stage-turn-events (current-buffer)) :entries))))
 
@@ -192,7 +192,7 @@
             (with-temp-buffer
               (setq-local default-directory (file-name-as-directory root))
               (setq-local niwa--session session
-                          gptel-tools (list (gptel-make-tool :name "Skill")))
+                          gptel-tools (list (gptel-make-tool :name "skill")))
               (setq-local niwa--current-request
                           (niwa-request--create :id "request-1"
                                                    :session session))
@@ -250,7 +250,7 @@
                      (lambda (_name &optional _cat) fake-tool)))
             (with-temp-buffer
               (setq-local niwa--session session
-                          gptel-tools (list (gptel-make-tool :name "Skill")))
+                          gptel-tools (list (gptel-make-tool :name "skill")))
               (setq-local niwa--current-request
                           (niwa-request--create :id "request-1"
                                                    :session session))

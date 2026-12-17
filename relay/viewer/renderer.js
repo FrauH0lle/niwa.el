@@ -235,7 +235,7 @@
     if (LOCATED_TOOLS.has(name)) return renderGrepResult(text);
     if (name === 'Glob') return renderPathList(text);
     // Eval answers with a printed Lisp value.
-    if (name === 'Eval') {
+    if (name === 'eval' || name === 'Eval') {
       const pre = el('pre', 'result');
       highlightInto(pre, text, 'lisp');
       return pre;

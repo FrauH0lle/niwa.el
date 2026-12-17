@@ -2479,7 +2479,7 @@ TOOL-PROP."
   ,test
   (test)
   :doc "recognizes only Skill calls whose instruction result reaches the model"
-  (should (niwa-transcript--instruction-tool-p '(:name "Skill")))
+  (should (niwa-transcript--instruction-tool-p '(:name "skill")))
   (should (niwa-transcript--instruction-tool-p
            '(:name "ToolCall" :args (:expression "(Skill :name \"x\")"))))
   (dolist (expression '("'(Skill)" "(progn (Skill) 1)" "(Read)" "("))

@@ -239,14 +239,14 @@
       (let ((reopened (niwa-coordination-chat workspace)))
         (with-current-buffer third
           (setq-local gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
-                                          '("Read" "Eval"))))
+                                          '("Read" "eval"))))
         (save-window-excursion
           (switch-to-buffer third)
-          (let ((result (niwa-requests-test--call reopened "Eval" :mode "live" :expression expr)))
+          (let ((result (niwa-requests-test--call reopened "eval" :mode "live" :expression expr)))
             (should (string-search "Review 739" result))
             (should (string-search "Dropped: Already reviewed" result)))
           (switch-to-buffer reopened)
-          (let ((error (niwa-requests-test--call third '("Eval") :mode "live" :expression expr)))
+          (let ((error (niwa-requests-test--call third '("eval") :mode "live" :expression expr)))
             (should (string-search "unavailable" error))
             (should-not (string-search "Already reviewed" error)))))
       (should (= 2 (length payloads))))))

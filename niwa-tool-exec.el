@@ -1,8 +1,8 @@
-;;; niwa-tool-exec.el --- Bash and Eval tool adapters -*- lexical-binding: t -*-
+;;; niwa-tool-exec.el --- Bash and eval tool adapters -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
-;; Bash and Eval lifecycle adapters, result formatting, and rendering.
+;; Bash and eval lifecycle adapters, result formatting, and rendering.
 ;; Registration lives in `niwa-tool-exec-registration'.
 ;; `niwa-execution' owns their operating-system children;
 
@@ -640,7 +640,7 @@ CALLBACK receives the envelope.  ARGS has :command; KIND may be `monitor'."
 
 
 ;;
-;;; Eval
+;;; eval
 
 (defun niwa-tool-exec--eval-format-result
     (value output result-format &optional messages backtrace err)
@@ -649,7 +649,7 @@ Include nonempty MESSAGES and, on printed error ERR, BACKTRACE.
 VALUE is already printed with shared and circular structure labels,
 so child values need not be read."
   (concat
-   (cond (err (concat "Error: Eval failed with error " err))
+   (cond (err (concat "Error: eval failed with error " err))
          ((equal result-format "injection") value)
          (t (concat "Result:\n" value)))
    (mapconcat
@@ -686,14 +686,14 @@ EVALUATE reports whether the form dispatched any tool calls."
                    backtrace
                    (and err
                         (if (eq (car err) 'inhibited-interaction)
-                            (format "inhibited-interaction: live Eval cannot prompt the user%s; supply the value in the expression"
+                            (format "inhibited-interaction: live eval cannot prompt the user%s; supply the value in the expression"
                                     (if (stringp (cadr err)) (format " (%s)" (cadr err)) ""))
                           (format "%S: %S" (car err) (cdr err))))))))
       (kill-buffer standard-output))))
 
 (defun niwa-tool-exec--eval-batch-script
     (expression result-file workdir load-path-value)
-  "Return batch Eval source for EXPRESSION writing RESULT-FILE.
+  "Return batch eval source for EXPRESSION writing RESULT-FILE.
 WORKDIR and LOAD-PATH-VALUE configure the child Emacs."
   (let ((print-circle t) (print-gensym t) (print-length nil) (print-level nil))
     (concat
@@ -711,7 +711,7 @@ WORKDIR and LOAD-PATH-VALUE configure the child Emacs."
                       (current-buffer))))))))))
 
 (defun niwa-tool-exec--eval-read-batch-result (result-file)
-  "Read the batch Eval result plist from RESULT-FILE."
+  "Read the batch eval result plist from RESULT-FILE."
   (when (file-exists-p result-file)
     (with-temp-buffer
       (insert-file-contents result-file)
@@ -775,7 +775,7 @@ ARGS carries the original tool arguments, including the yield interval."
                 :output
                 (cond
                  ((eq (plist-get child-result :termination) 'stopped)
-                  (concat "Eval stopped"
+                  (concat "eval stopped"
                           (if (string-empty-p (or diagnostics ""))
                               "."
                             (format ":\n%s" diagnostics))))
@@ -786,11 +786,11 @@ ARGS carries the original tool arguments, including the yield interval."
                    (plist-get payload :backtrace)
                    (plist-get payload :error)))
                  ((plist-get child-result :error)
-                  (format "Failed to start Eval batch process: %s"
+                  (format "Failed to start eval batch process: %s"
                           (plist-get child-result :error)))
                  (t
                   (format
-                   "Error: Eval batch process failed with exit code %s%s"
+                   "Error: eval batch process failed with exit code %s%s"
                    exit-code
                    (if (string-empty-p (or diagnostics ""))
                        ""
@@ -806,7 +806,7 @@ ARGS carries the original tool arguments, including the yield interval."
        (funcall cleanup)
        (funcall callback
                 (list :result
-                      (format "Failed to start Eval batch process: %s" err)
+                      (format "Failed to start eval batch process: %s" err)
                       :status 'error))
        nil))))
 
@@ -815,13 +815,13 @@ ARGS carries the original tool arguments, including the yield interval."
   (let ((expression (plist-get args :expression))
         (result-format (plist-get args :result-format)))
     (unless (stringp expression) (error "Parameter expression is required"))
-    (when (eq (plist-get args :tty) t) (error "Eval does not support TTY execution"))
+    (when (eq (plist-get args :tty) t) (error "eval does not support TTY execution"))
     (if (equal (plist-get args :mode) "batch")
         (progn
           (when-let* ((session (niwa-queue--current-session))
                       (target (niwa-session-execution-target session))
                       ((niwa-execution-target-remote-p target)))
-            (error "Batch Eval is unavailable for remote sessions; use Live Eval or Bash on the execution target"))
+            (error "Batch eval is unavailable for remote sessions; use live eval or Bash on the execution target"))
           (niwa-tool-exec--eval-batch callback expression result-format args))
       (let ((default-directory (niwa-conversation-working-directory)))
         (niwa-eval-bridge-run
@@ -963,7 +963,7 @@ the full command, bounded output and execution details."
             :initially-collapsed-p t))))
 
 (defun niwa-tool-exec--render-eval (name args result render-data)
-  "Return rendering plist for Eval NAME with ARGS, RESULT and RENDER-DATA."
+  "Return rendering plist for eval NAME with ARGS, RESULT and RENDER-DATA."
   (when (stringp result)
     (let* ((expression (or (plist-get args :expression) ""))
            (first-line (car (split-string expression "\n")))
@@ -979,7 +979,7 @@ the full command, bounded output and execution details."
                        (and (string-prefix-p "Error:" result) 'error)))
            (result (or (plist-get render-data :execution-output) result)))
       (list :header (format "%s: %s %s"
-                            (or name "Eval")
+                            (or name "eval")
                             mode
                             (niwa--truncate-display (niwa-tool-web-summary first-line) 60 "..."))
             :body result

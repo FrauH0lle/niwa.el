@@ -687,7 +687,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
 (defun niwa-acp-turn-test--eval-interruption (engine)
   "Check the Eval cancellation transcript through ENGINE."
   (niwa-engine-test--with-session
-    (let* ((tool (niwa-tool-ensure "Eval"))
+    (let* ((tool (niwa-tool-ensure "eval"))
            (display (symbol-function 'gptel--display-tool-results))
            (id "eval-interruption")
            (script (concat "(progn (niwa-call-tool \"EvalFixture\" :phase \"effect\") "
@@ -717,7 +717,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
                (list :command (executable-find "python3") :args (list niwa-test--acp-peer)
                      :cwd root :mcp mcp :tool-id-field :claudecode/toolUseId
                      :meta `((dropBridge . t) (replyBarrier . ,barrier)
-                             (toolBatches . [[((name . "Eval") (id . ,id)
+                             (toolBatches . [[((name . "eval") (id . ,id)
                                                (args . ((expression . ,script))))]]))))
              [((type . "text") (text . "batch"))] (list tool))
           (setq fsm
@@ -729,7 +729,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
                              :data (list :messages []) :niwa-request request
                              :callback #'gptel-curl--stream-insert-response
                              :tools (list (niwa-tool-gptel-tool tool))
-                             :tool-use (list (list :name "Eval" :id id
+                             :tool-use (list (list :name "eval" :id id
                                                    :args (list :expression script))))))
           (setf (niwa-request-fsm request) fsm)
           (let ((gptel-confirm-tool-calls nil))
@@ -754,7 +754,7 @@ BODY delivers the receipt and a Read call through `connection', `content' and
              (prepared (niwa-view--prepare-tool-segment buffer (nth 1 segment) (nth 2 segment)))
              (display (niwa-view--render-prepared-tool prepared buffer)))
         (should (= 1 (length segments)))
-        (should (string-match-p "Eval: live" (plist-get display :header)))
+        (should (string-match-p "eval: live" (plist-get display :header)))
         (should (string-search "completed child effects were not undone" (plist-get display :body)))
         (should (equal '(success cancelled)
                        (mapcar (lambda (call) (plist-get call :status))

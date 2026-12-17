@@ -2729,7 +2729,7 @@ acquiring the session lock, resume queues a model-visible reconciliation
 reminder: prior commands may still run or have partial effects, so the next
 turn must inspect current state and prefer the newest user request. Aborting a
 live root request queues the same reminder before the explicit save boundary.
-Saved ToolCall rows remain readable, but Eval expressions are not checkpointed
+Saved ToolCall rows remain readable, but eval expressions are not checkpointed
 or replayed. Resume atomically reconciles
 running execution rows across the restored segment and its archived predecessors
 before rendering the view. The scan proceeds newest to oldest: a later
@@ -3116,7 +3116,7 @@ version. Legacy snapshots, mixed or ambiguous paths, dirty buffers, links,
 remote files, and creations, deletions and binary changes are not selected.
 Separate, best-effort Git snapshots bookend supported local workspace turns,
 not TRAMP or Plan/Note draft work. The unselected candidate section lists
-saved differences they observed, including Bash, Eval and human saves, without
+saved differences they observed, including Bash, eval and human saves, without
 attributing the changes to any one actor. A candidate for the same
 file leaves the checked tool edit in place or reports that it cannot separate
 the changes. A candidate whose saved postimage no longer matches is held;
@@ -3133,7 +3133,7 @@ children and worktrees are kept; forks after the boundary become detached from
 the Source's visible history.
 
 Every settled model turn, including the first, owns a durable pre-turn
-checkpoint. The review groups untracked Bash, Eval, Agent and SendMessage effects
+checkpoint. The review groups untracked Bash, eval, Agent and SendMessage effects
 by tool and shows capture gaps separately. Gaps don't block conversation
 Rewind. The superseded head stays published for conversation-only Redo.
 

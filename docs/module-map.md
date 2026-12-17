@@ -65,7 +65,7 @@ Data model
   niwa-execution-transcript.el durable execution render data and archive reconciliation
   niwa-execution-scheduler.el fair session-scoped Bash admission
   niwa-execution-telemetry.el safe execution facts and profiler adaptation
-  niwa-eval-capture.el     shared Eval value, output, message and backtrace capture
+  niwa-eval-capture.el     shared eval value, output, message and backtrace capture
   niwa-pin.el              symlink-refusing opens and writes of authorized tool paths
   niwa-telemetry.el        append-only lifecycle events and profiler capture
   niwa-telemetry-usage.el  frozen per-provider-call identity and normalized usage
@@ -308,9 +308,9 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-patch.el       ApplyPatch parsing, matching, proposal baselines and rendering
   niwa-tool-note.el        NoteWrite catalog and handler autoloads
   niwa-tool-code.el        xref-references, xref-definitions, imenu, tree-sitter
-  niwa-tool-exec-registration.el Bash/Eval/execution-control catalog and callback autoloads
+  niwa-tool-exec-registration.el Bash/eval/execution-control catalog and callback autoloads
   niwa-eval-bridge.el     live Emacs Lisp to ordinary Niwa tool dispatch
-  niwa-tool-exec.el        Bash/Eval lifecycle and rendering
+  niwa-tool-exec.el        Bash/eval lifecycle and rendering
   niwa-tool-web-registration.el web-search/web-fetch catalog and callback autoloads
   niwa-tool-web.el         web-search/web-fetch execution and rendering
   niwa-interaction-prompt.el  shared interaction overlay lifecycle

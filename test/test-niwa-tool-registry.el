@@ -100,16 +100,16 @@
   :doc "loads only Bash's owner and returns the requested tool"
   (let ((tool (niwa-tool-ensure "Bash")))
     (should (equal "Bash" (niwa-tool-name tool)))
-    (should (equal '("Bash" "Eval" "Monitor"
-                     "StopExecution" "WriteStdin")
+    (should (equal '("Bash" "Monitor"
+                     "StopExecution" "WriteStdin" "eval")
                    (sort (mapcar #'niwa-tool-name
                                  (niwa-tool-all))
                          #'string<))))
 
   :doc "Skill lazily registers only the invocation tool"
   (progn
-    (should (equal "Skill" (niwa-tool-name (niwa-tool-ensure "Skill"))))
-    (should (equal '("Skill") (mapcar #'niwa-tool-name (niwa-tool-all)))))
+    (should (equal "skill" (niwa-tool-name (niwa-tool-ensure "skill"))))
+    (should (equal '("skill") (mapcar #'niwa-tool-name (niwa-tool-all)))))
 
   :doc "Ask lazily registers only its direct owner"
   (progn
@@ -247,10 +247,10 @@
 
   :doc "rejects deferred Eval after native precedence"
   (progn
-    (niwa-tool-register (niwa-tool--create :name "Eval" :category "niwa"))
-    (should-error (niwa-tool-resolve '((:discoverable (:tool "Eval")))))
-    (let ((resolved (niwa-tool-resolve '((:tool "Eval")
-                                         (:discoverable (:tool "Eval"))))))
+    (niwa-tool-register (niwa-tool--create :name "eval" :category "niwa"))
+    (should-error (niwa-tool-resolve '((:discoverable (:tool "eval")))))
+    (let ((resolved (niwa-tool-resolve '((:tool "eval")
+                                         (:discoverable (:tool "eval"))))))
       (should (= 1 (length (plist-get resolved :active))))
       (should-not (plist-get resolved :discoverable))))
 
@@ -993,7 +993,7 @@
   :doc "native-only exceptions cannot enter Eval through a colliding identity"
   (let ((niwa-tool--registry (make-hash-table :test #'equal)))
     (dolist (spec '(("Good" "server" t) ("Probe" "server/team" nil)
-                    ("team/Probe" "server" t) ("list" "niwa" t) ("Eval" "niwa" nil) ("Skill" "niwa" nil)))
+                    ("team/Probe" "server" t) ("list" "niwa" t) ("eval" "niwa" nil) ("skill" "niwa" nil)))
       (let ((tool (niwa-tool--create :name (car spec) :category (cadr spec))))
         (niwa-tool-register tool)
         (should (eq (not (null (niwa-tool-callable-p tool))) (nth 2 spec)))))))

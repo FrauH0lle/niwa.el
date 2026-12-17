@@ -202,7 +202,7 @@ Use THREAD if supplied, else the fixture's default thread."
     `(("Read" :file_path ,source)
       ("ApplyPatch" :patch ,(format "*** Begin Patch\n*** Add File: %s\n+PATCH-MARKER\n*** End Patch\n" patch))
       ("Bash" :command "printf BASH-MARKER" :description "Print inert acceptance marker")
-      ("Eval" :mode "live"
+      ("eval" :mode "live"
        :expression ,(format "(concat \"LIVE-MARKER \" (niwa-call-tool \"Read\" :file_path %S))" bridge)))))
 
 (defun niwa-admission-test--parity (engine)
@@ -239,15 +239,15 @@ Use THREAD if supplied, else the fixture's default thread."
                 (should (eq 'claimed (plist-get (niwa-workspace-inbox-find-receipt workspace connection "repeat") :phase)))))
             (should (= 1 (length rosters)))
             (let ((names (sort (car rosters) #'string<)))
-              (dolist (name '("Read" "ApplyPatch" "Bash" "Eval"))
+              (dolist (name '("Read" "ApplyPatch" "Bash" "eval"))
                 (should (member name names)))
               (if baseline (should (equal baseline names)) (setq baseline names)))
             (should (= 4 (length results)))
             (dolist (pair '(("Read" . "READ-MARKER") ("ApplyPatch" . "Applied patch: 1 change")
                             ("Bash" . "BASH-MARKER")
-                            ("Eval" . "LIVE-MARKER")))
+                            ("eval" . "LIVE-MARKER")))
               (should (string-search (cdr pair) (cdr (assoc (car pair) results)))))
-            (should (string-search "BRIDGE-MARKER" (cdr (assoc "Eval" results))))
+            (should (string-search "BRIDGE-MARKER" (cdr (assoc "eval" results))))
             (with-temp-buffer
               (insert-file-contents patch)
               (should (equal "PATCH-MARKER\n" (buffer-string))))
@@ -1540,7 +1540,7 @@ Releasing it offers the held wake."
           ;; Even an existing tool grant for another thread cannot authorize this reply.
           (with-current-buffer observer (niwa-preset-add-session-tool '(:tool "Outbox")))
           (setq calls `(("Outbox" :operation "reply" :connection ,connection :event_ref "continuation" :text "Do not post")
-                        ("Eval" :mode "live"
+                        ("eval" :mode "live"
                          :expression ,(format "(niwa-call-tool \"SendMessage\" :target %S :message \"PRIVATE-FINDING\")"
                                                address)))
                 results nil acp-probe-buffer observer
@@ -1548,9 +1548,9 @@ Releasing it offers the held wake."
           (offer "continuation" "ISSUE-CONTINUATION")
           (niwa-admission-test--wait-turn observer "ISSUE-CONTINUATION" #'prompts)
           (niwa-test--await 5 "Observer continuation turn did not return both tool results"
-            (and (assoc "Outbox" results) (assoc "Eval" results)))
+            (and (assoc "Outbox" results) (assoc "eval" results)))
           (should (string-search "no inbox event" (format "%s" (cdr (assoc "Outbox" results)))))
-          (should (string-search address (format "%s" (cdr (assoc "Eval" results)))))
+          (should (string-search address (format "%s" (cdr (assoc "eval" results)))))
           (should-not (niwa-workspace-outbox-sends workspace))
           (niwa-test--await 5 "Private finding did not reach the primary mailbox"
             (setq findings (cl-remove-if-not

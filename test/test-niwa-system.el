@@ -353,7 +353,7 @@
     (should (string-match-p "`sessions://`" prompt))
     (should (string-match-p "execution output" prompt))
     (should-not (string-match-p "{{RESOURCE_ROSTER}}" prompt))
-    (should-not (string-match-p "Eval" prompt))
+    (should-not (string-match-p "eval" prompt))
     (should-not (string-match-p "{{PTC_GUIDANCE}}" prompt)))
 
   :doc "keeps earlier orchestration bytes stable when Eval becomes active"
@@ -372,7 +372,7 @@
                  (before (niwa-system--join-parts (niwa-system--tool-orchestration-prompt context) (niwa-system--resource-roster context))))
             (with-current-buffer buffer
               (setq-local gptel-tools
-                          (list (gptel-make-tool :name "Eval"
+                          (list (gptel-make-tool :name "eval"
                                                  :function #'ignore
                                                  :description "test"))))
             (should (equal before
@@ -477,7 +477,7 @@
              (skills-pos (string-match-p "## Skills" prompt)))
         (should-not (string-search "Review a spec" prompt))
         (should (string-search "Read `skill://`" prompt))
-        (should (string-match-p "native Skill" prompt))
+        (should (string-match-p "native skill" prompt))
         (should (and env-pos skills-pos))
         (should (< env-pos skills-pos)))))
 

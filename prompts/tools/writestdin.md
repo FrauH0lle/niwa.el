@@ -1,14 +1,14 @@
-Poll a Bash, Eval (batch), or Monitor execution, or send input to a Bash PTY.
+Poll a Bash, eval (batch), or Monitor execution, or send input to a Bash PTY.
 
 Start new commands with Bash. Completion and Monitor events arrive automatically;
 poll for evidence, not to keep root work moving. Use StopExecution for a definite
 stop; its stop notice never wakes you.
 
-- Use the `execution_id` returned by Bash, batch Eval, or Monitor. Read
+- Use the `execution_id` returned by Bash, batch eval, or Monitor. Read
   `sessions://current/executions/` to recover your live IDs. Omit `chars`
   or pass an empty string to poll the combined unread stdout/stderr spool.
   Polling Monitor output is separate from its stdout event notifications.
-- Eval returns its formatted value and diagnostics at completion and
+- eval returns its formatted value and diagnostics at completion and
   rejects all non-empty input, including Ctrl-C. StopExecution kills its child.
 - Ordinary input requires Bash with `tty=true` at launch; Monitor rejects it.
   A single Ctrl-C character requests an interrupt in either mode (unavailable

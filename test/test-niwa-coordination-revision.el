@@ -1,7 +1,7 @@
 ;;; test-niwa-coordination-revision.el --- Delegated revision acceptance -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; A fixture model composes Bash and Delegate through live Eval on each engine.
+;; A fixture model composes Bash and Delegate through live eval on each engine.
 ;; The named checkout, test output and report are effects of the worker turn.
 
 ;;; Code:
@@ -75,7 +75,7 @@
                             (run-at-time 0 nil
                                          (lambda ()
                                            (plist-put info :tool-use
-                                                      (list (list :name "Eval" :id "test-revision"
+                                                      (list (list :name "eval" :id "test-revision"
                                                                   :args (list :expression script))))
                                            (gptel--fsm-transition fsm 'TOOL))))
                         (let ((niwa-coordination-test--answers '("Noted.")))
@@ -86,7 +86,7 @@
                   ((symbol-function 'niwa-claude-code-launch)
                    (niwa-engine-test--claude-launch
                     (lambda (&rest _)
-                      `(:meta ((toolBatches . [[((name . "Eval") (id . "test-revision")
+                      `(:meta ((toolBatches . [[((name . "eval") (id . "test-revision")
                                                 (args . ((expression . ,script))))]])
                                (responseText . "Done.")))))))
           (when acp-p

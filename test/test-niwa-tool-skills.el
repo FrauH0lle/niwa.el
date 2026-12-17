@@ -22,8 +22,8 @@
   :doc "registers only Skill with skill-name extraction"
   (progn
     (niwa-tool-skills--register)
-    (should (equal '("Skill") (mapcar #'niwa-tool-name (niwa-tool-all))))
-    (let ((skill (niwa-tool-get "Skill" "niwa")))
+    (should (equal '("skill") (mapcar #'niwa-tool-name (niwa-tool-all))))
+    (let ((skill (niwa-tool-get "skill" "niwa")))
       (should skill)
       (should (equal "example"
                      (funcall (niwa-tool-get-name skill)

@@ -79,7 +79,7 @@
   :doc "registers actions and editor queries without standalone inspection tools"
   (let ((gptel--known-tools nil))
     (niwa-tools-register)
-    (dolist (name '("Read" "Bash" "Skill" "Inbox" "Outbox" "emacs-describe" "emacs-find"
+    (dolist (name '("Read" "Bash" "skill" "Inbox" "Outbox" "emacs-describe" "emacs-find"
                     "imenu" "tree-sitter" "xref-definitions" "xref-references"))
       (should (eq (niwa-tool-gptel-tool (niwa-tool-get name "niwa"))
                   (gptel-get-tool (list "niwa" name)))))
@@ -861,7 +861,7 @@ function returning the states entered by test handlers."
                                :args '(:file_path "niwa-tools.el")
                                :id "call_1")))
          (fixture (niwa-tools-test--make-tool-use-fsm
-                   tool-use (list (niwa-tool-gptel-tool (niwa-tool-ensure "Eval"))) session))
+                   tool-use (list (niwa-tool-gptel-tool (niwa-tool-ensure "eval"))) session))
          (buf (plist-get fixture :buffer))
          (fsm (plist-get fixture :fsm))
          (transitions (plist-get fixture :transitions)))
@@ -1122,7 +1122,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
          (tools (mapcar (lambda (name)
                           (niwa-tool-gptel-tool
                            (niwa-tool-get name "niwa")))
-                        '("Read" "ApplyPatch" "Eval" "Bash"))))
+                        '("Read" "ApplyPatch" "eval" "Bash"))))
     (unwind-protect
         (progn
           (setf (niwa-session-plan-mode session) t)
@@ -1188,7 +1188,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
   :doc "parent Plan hides Eval and promotes notes only with the retained role's grant"
   (dolist (grant '(nil (:inspect tools)))
     (let* ((session (niwa-tools-test--make-session))
-           (specs (append '((:tool "Read") (:tool "ApplyPatch") (:tool "Eval")
+           (specs (append '((:tool "Read") (:tool "ApplyPatch") (:tool "eval")
                             (:tool "Bash") (:discoverable notes))
                           (when grant (list grant))))
            (agent (niwa-agent--create :name "worker" :frozen-p t :tools specs))
@@ -1216,7 +1216,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
          (tools (mapcar (lambda (name)
                           (niwa-tool-gptel-tool
                            (niwa-tool-get name "niwa")))
-                        '("Read" "ApplyPatch" "Eval" "Bash"))))
+                        '("Read" "ApplyPatch" "eval" "Bash"))))
     (unwind-protect
         (progn
           (with-current-buffer buf
@@ -1252,7 +1252,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
          (owner (niwa-tools-test--native-owner session)))
     (unwind-protect
         (let ((visible (niwa-tools-visibility (cdr owner))))
-          (should (funcall visible "Eval"))
+          (should (funcall visible "eval"))
           (should (funcall visible "Monitor"))
           (should (funcall visible "CreateGoal"))
           (should-not (funcall visible "UpdateGoal"))
@@ -1261,7 +1261,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
           (should (funcall visible "Read"))
           (should (funcall visible "Monitor"))
           (should (funcall visible "ApplyPatch"))
-          (should-not (funcall visible "Eval"))
+          (should-not (funcall visible "eval"))
           (should-not (funcall visible "CreateGoal"))
           (should-not (funcall visible "UpdateGoal")))
       (kill-buffer (car owner))))
@@ -1340,11 +1340,11 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
   (let* ((session (niwa-tools-test--make-session))
          (owner (niwa-tools-test--native-owner session))
          (gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-get name "niwa")))
-                              '("Read" "ApplyPatch" "Eval" "CreateGoal" "UpdateGoal"))))
+                              '("Read" "ApplyPatch" "eval" "CreateGoal" "UpdateGoal"))))
     (unwind-protect
         (progn
           ;; CreateGoal can enable UpdateGoal before the native turn ends.
-          (should (equal '("Read" "ApplyPatch" "Eval" "CreateGoal" "UpdateGoal")
+          (should (equal '("Read" "ApplyPatch" "eval" "CreateGoal" "UpdateGoal")
                          (mapcar #'niwa-tool-name (niwa-tools-native-roster (cdr owner)))))
           (should (niwa-tool-p (car (niwa-tools-native-roster (cdr owner)))))
           (setf (niwa-session-plan-mode session) t)
@@ -1980,7 +1980,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
     (let* ((session (niwa-session--create :tool-catalog '((("niwa" "Probe") . "Probe")
                                                          (("niwa" "Ghost") . "Ghost"))))
            (info (list :buffer (current-buffer) :niwa-request nil
-                       :tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Eval")))))
+                       :tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "eval")))))
            (context (list :buffer (current-buffer) :engine (gptel-make-fsm :info info))))
       (niwa-define-tool :name "Probe" :handler #'ignore :description "Probe contract")
       (setq-local niwa--session session
@@ -1995,7 +1995,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
   (:before-each
    (progn
      (niwa-tool-clear-registry)
-     (niwa-tool-ensure "Eval")
+     (niwa-tool-ensure "eval")
      (niwa-define-tool
       :name "ListedProbe" :handler #'ignore :summary "Probe summary"
       :description "Listed probe contract"
@@ -2018,7 +2018,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
                                  (("niwa" "Ghost") . "s"))))
     (setq-local gptel-tools
                 (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-get name)))
-                        '("Eval" "NativeProbe")))
+                        '("eval" "NativeProbe")))
     (let ((section (niwa-tools-listing-section)))
       (should (string-prefix-p "## Tools\n" section))
       (should (string-search "ListedProbe, OtherProbe" section))
@@ -2033,7 +2033,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
                 (niwa-session--create
                  :tool-catalog '((("niwa" "ListedProbe") . "s"))))
     (setq-local gptel-tools
-                (list (niwa-tool-gptel-tool (niwa-tool-get "Eval"))))
+                (list (niwa-tool-gptel-tool (niwa-tool-get "eval"))))
     (let ((section (niwa-tools-listing-section)))
       (should-not (string-match-p "niwa://\\|ToolSearch\\|tools://" section))
       (push (niwa-tool-gptel-tool (niwa-tool-ensure "Read")) gptel-tools)
@@ -2050,7 +2050,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
                 niwa--current-request
                 (niwa-request--create :bridge-tools '("OtherProbe")))
     (setq-local gptel-tools
-                (list (niwa-tool-gptel-tool (niwa-tool-get "Eval"))))
+                (list (niwa-tool-gptel-tool (niwa-tool-get "eval"))))
     (let ((section (niwa-tools-listing-section)))
       (should (string-search "OtherProbe" section))
       (should-not (string-search "ListedProbe" section))))
@@ -2064,7 +2064,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
                 (niwa-agent-invocation--create
                  :tool-catalog '((("niwa" "OtherProbe") . "s"))))
     (setq-local gptel-tools
-                (list (niwa-tool-gptel-tool (niwa-tool-get "Eval"))))
+                (list (niwa-tool-gptel-tool (niwa-tool-get "eval"))))
     (let ((section (niwa-tools-listing-section)))
       (should (string-search "OtherProbe" section))
       (should-not (string-search "ListedProbe" section))))
@@ -2076,7 +2076,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
                  :tool-catalog '((("niwa" "OtherProbe") . "s")
                                  (("niwa" "ListedProbe") . "s"))))
     (setq-local gptel-tools
-                (list (niwa-tool-gptel-tool (niwa-tool-get "Eval"))))
+                (list (niwa-tool-gptel-tool (niwa-tool-get "eval"))))
     (let* ((niwa-model-context-limit 100)
            (gptel-model nil)
            ;; 100 tokens * 4 chars * 0.03 = 12 chars: room for one short name.
@@ -2095,7 +2095,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
     (setq-local gptel-tools nil)
     (should-not (niwa-tools-listing-section))
     (setq-local gptel-tools
-                (list (niwa-tool-gptel-tool (niwa-tool-get "Eval"))))
+                (list (niwa-tool-gptel-tool (niwa-tool-get "eval"))))
     (setf (niwa-session-tool-catalog niwa--session) nil)
     (should-not (niwa-tools-listing-section))))
 
@@ -2107,7 +2107,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
   :doc "native and external observations retain Goal ownership and request-local tools"
   (let* ((session (niwa-tools-test--make-session))
          (niwa-system-retained-components '(tools))
-         (toolcall (niwa-tool-gptel-tool (niwa-tool-get "Eval"))))
+         (toolcall (niwa-tool-gptel-tool (niwa-tool-get "eval"))))
     (require 'niwa-claude-code-context)
     (setf (niwa-session-tool-catalog session)
           (mapcar (lambda (name) (cons (list "niwa" name) name))
@@ -2155,7 +2155,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
                   gptel-model 'test
                   gptel-use-tools nil
                   gptel-use-context nil
-                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-get "Eval")))
+                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-get "eval")))
                   niwa--session
                   (niwa-session--create :tool-catalog '((("niwa" "imenu") . "Outline"))))
       (let ((fsm (gptel-request "Inspect" :dry-run t :system "Test")))

@@ -1483,10 +1483,10 @@ turn's later text, live and after reconstruction."
     (should-not (niwa-view--routine-pending-poll-p
                  (list :name "WriteStdin" :args args))))
   (should-not (niwa-view--routine-pending-poll-p
-           '(:name "Eval"
+           '(:name "eval"
              :args (:expression "(WriteStdin :execution_id \"exec-1\" :chars \"\" :yield_time_ms 5000)"))))
   (should-not (niwa-view--routine-pending-poll-p
-           '(:name "Eval"
+           '(:name "eval"
              :args (:expression "(WriteStdin :execution_id \"exec-1\")"))))
   (should-not (niwa-view--routine-pending-poll-p
                '(:name "ToolCall"
@@ -1516,11 +1516,11 @@ turn's later text, live and after reconstruction."
       (niwa-view-stream-spinner-hook
        '(:name "WriteStdin" :args (:execution_id "exec-1" :chars "")))
       (niwa-view-stream-spinner-hook
-       '(:name "Eval"
+       '(:name "eval"
          :args (:expression "(WriteStdin :execution_id \"exec-1\" :chars \"\")"))))
     (with-current-buffer view-buf
       (should-not (string-search "Calling WriteStdin" (niwa-view-test--rail-text)))
-      (should (string-search "Calling Eval" (niwa-view-test--rail-text))))
+      (should (string-search "Calling eval" (niwa-view-test--rail-text))))
     (with-current-buffer data-buf
       (niwa-view-stream-spinner-hook
        '(:name "WriteStdin"

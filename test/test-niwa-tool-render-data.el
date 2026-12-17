@@ -84,21 +84,25 @@
                  :calls ((:id "e/1" :tool "Agent" :status success
                           :args (:task_name "x") :render-data (:kind agent)))))
          (original (copy-tree data))
-         (child (niwa-tool-render-data-direct-call "Eval" data)))
+         (child (niwa-tool-render-data-direct-call "eval" data)))
     (should (equal "Agent" (plist-get child :tool)))
     (should (equal original data))
     (dolist (change '((:state . running) (:direct-tool . nil)
                       (:direct-tool . "Read") (:status . error)
                       (:calls . nil)))
       (should-not (niwa-tool-render-data-direct-call
-                   "Eval" (plist-put (copy-tree data) (car change) (cdr change)))))
+                   "eval" (plist-put (copy-tree data) (car change) (cdr change)))))
     (let ((two (copy-tree data)))
       (setf (plist-get two :calls) (append (plist-get two :calls)
                                            (copy-tree (plist-get two :calls))))
-      (should-not (niwa-tool-render-data-direct-call "Eval" two)))
+      (should-not (niwa-tool-render-data-direct-call "eval" two)))
     (let ((running (copy-tree data)))
       (setf (plist-get (car (plist-get running :calls)) :status) 'running)
-      (should-not (niwa-tool-render-data-direct-call "Eval" running)))
+      (should-not (niwa-tool-render-data-direct-call "eval" running)))
+    (let ((failed (copy-tree data)))
+      (setf (plist-get failed :status) 'error
+            (plist-get (car (plist-get failed :calls)) :status) 'error)
+      (should-not (niwa-tool-render-data-direct-call "eval" failed)))
     (should-not (niwa-tool-render-data-direct-call "Bash" data))))
 
 (niwa-deftest niwa-tool-render-data-extract

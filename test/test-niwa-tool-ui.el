@@ -54,11 +54,11 @@
     (plist-get outcome :result)))
 
 (defun niwa-tool-ui-test--agent-contract ()
-  "Read the Agent contract offered through live Eval."
+  "Read the Agent contract offered through live eval."
   (with-temp-buffer
     (setq-local niwa--session (niwa-tool-ui-test--session)
                 gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
-                                    '("Read" "Eval")))
+                                    '("Read" "eval")))
     (setf (niwa-session-tool-catalog niwa--session)
           '((("niwa" "Agent") . "Start a child")))
     (niwa-tool-ui-test--inspect "Read" :file_path "tools://Agent")))
@@ -137,7 +137,7 @@
       (should (string-match-p "Select a named role for its specialization"
                               (plist-get role-arg :description)))))
 
-  :doc "Agent native schema and live Eval contract accept free-form names"
+  :doc "Agent native schema and live eval contract accept free-form names"
   (progn
     (niwa-tool-ui--register)
     (let* ((tool (niwa-tool-get "Agent"))
@@ -638,7 +638,7 @@
                     (niwa-agent--create
                      :name "freeze_test"
                      :description "Mutated role"
-                     :tools '((:tool "Eval"))
+                     :tools '((:tool "eval"))
                      :system-prompt "Mutated instructions."))
               (niwa-tool-ui--send-message
                '(:target "/root/frozen" :message "Follow-up child task."))
@@ -650,7 +650,7 @@
                              followup)))
                 (should (equal "Initial frozen instructions."
                                (niwa-agent-system-prompt frozen-agent)))
-                (should-not (member '(:tool "Eval")
+                (should-not (member '(:tool "eval")
                                     (niwa-agent-tools frozen-agent)))
                 (with-current-buffer frozen-buffer
                   (let ((text (buffer-string)))

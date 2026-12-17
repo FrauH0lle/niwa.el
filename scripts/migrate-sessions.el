@@ -200,7 +200,9 @@ Return POLICY itself when no conversion is needed."
     (("niwa" "Imenu") . ("niwa" "imenu"))
     (("niwa" "Treesitter") . ("niwa" "tree-sitter"))
     (("niwa" "XrefDefinitions") . ("niwa" "xref-definitions"))
-    (("niwa" "XrefReferences") . ("niwa" "xref-references")))
+    (("niwa" "XrefReferences") . ("niwa" "xref-references"))
+    (("niwa" "Eval") . ("niwa" "eval"))
+    (("niwa" "Skill") . ("niwa" "skill")))
   "Exact ((OLD-CATEGORY OLD-NAME) . (NEW-CATEGORY NEW-NAME)) mappings.
 Only structured grants migrate, never historical calls or free text.")
 

@@ -5,7 +5,7 @@ argument-hint: "[what to build]"
 context: inline
 user-invocable: true
 allowed-tools:
-  - Eval
+  - eval
 ---
 
 $ARGUMENTS

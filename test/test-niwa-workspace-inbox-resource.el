@@ -151,7 +151,7 @@
               (should (string-search "On demand" read))
               (if (equal view "message")
                   (should (string-search body (niwa-inbox-resource-test--call
-                                               t "Eval" :mode "live" :expression
+                                               t "eval" :mode "live" :expression
                                                (format "(niwa-call-tool \"Read\" :file_path %S)" link))))
                 (should-not (string-search "TAIL" read))
                 (should (string-search "char_offset=2000" read))
@@ -472,10 +472,10 @@
                  (niwa-roster-test--turn
                   "Inspect and unsubscribe."
                   '(("Read" :file_path "tools://Inbox") ("Read" :file_path "workspace://inbox/full/threads/12")
-                    ("Eval" :mode "live" :expression
+                    ("eval" :mode "live" :expression
                      "(niwa-call-tool \"Inbox\" :action \"unsubscribe\" :connection \"full\" :thread_id \"12\")")))))
       (should (member "Read" names))
-      (should (member "Eval" names))
+      (should (member "eval" names))
       (should-not (member "Inbox" names))
       (should (string-search "niwa-call-tool" contract))
       (should (string-search "Inbox" contract))
@@ -483,7 +483,7 @@
       (should (string-search "Alpine" thread))
       (should (string-search "subscribed" reply))
       (should (string-search "false" reply))
-      (should (string-search "Inbox actions: unsubscribe via live Eval" thread)))))
+      (should (string-search "Inbox actions: unsubscribe via live eval" thread)))))
 
 (niwa-deftest niwa-workspace-inbox-resource-restrict
   (:doc "Narrowing a skill bridge withdraws actions, not independent inspection or native grants" :quiet t)
@@ -507,10 +507,10 @@
       (pcase-let ((`(,names ,input ,_ ,_ (,before ,narrow ,after ,denied))
                    (niwa-roster-test--turn
                     "$observe" `(,read ("Narrow" :label "restrict") ,read
-                                 ("Eval" :expression ,(prin1-to-string (cons 'niwa-call-tool action)))))))
+                                 ("eval" :expression ,(prin1-to-string (cons 'niwa-call-tool action)))))))
         (should (string-search "Check subscriptions" input))
         (should-not (member "Inbox" names))
-        (should (string-search "unsubscribe via live Eval" before))
+        (should (string-search "unsubscribe via live eval" before))
         (should-not (string-search "tools://" before))
         (should (string-search "Read only" narrow))
         (should (string-search "Alpine" after))
@@ -521,7 +521,7 @@
                    (niwa-roster-test--turn "Use native Inbox." `(("Narrow" :label "restrict") ,read ,action))))
         (should (member "Inbox" names))
         (should (string-search "Inbox actions: unsubscribe" thread))
-        (should-not (string-search "via live Eval" thread))
+        (should-not (string-search "via live eval" thread))
         (should-not (string-search "tools://" thread))
         (should (string-search "\"subscribed\":false" reply))))))
 
@@ -760,7 +760,7 @@
         (let ((niwa--current-request (niwa-request--create :session niwa--session :origin "/root/worker"
                                                           :bridge-tools :unrestricted)))
           (niwa-inbox-resource-test--call nil "Read" :file_path thread))
-        ;; Without Eval, native tools inspection would promote deferred Inbox.
+        ;; Without eval, native tools inspection would promote deferred Inbox.
         (let ((gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Read"))))
               (grants (niwa-session-tool-inspections niwa--session)))
           (should (member '(:inspect tools) grants))
@@ -998,7 +998,7 @@
       (let* ((address "workspace://inbox/route/events/note%3A1")
              (expression (format "(niwa-call-tool \"Read\" :file_path %S)" address)))
         (niwa-inbox-resource-test--seed workspace "route" "12" nil "Alpine")
-        (should (string-search "Alpine" (niwa-inbox-resource-test--call t "Eval" :mode "live" :expression expression)))
+        (should (string-search "Alpine" (niwa-inbox-resource-test--call t "eval" :mode "live" :expression expression)))
         (let ((niwa--current-request (niwa-request--create :session niwa--session :origin "/root"
                                                           :bridge-tools '("Read" "Glob" "Grep"))))
           (dolist (path (list address "workspace://inbox/" "workspace://connections/"))

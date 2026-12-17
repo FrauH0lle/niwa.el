@@ -46,7 +46,7 @@ the base prompt's tool-orchestration section.
   Follow a job's `runs/` link for outcomes and visible execution sessions.
   Glob matches IDs. Grep searches rows, without file filters.
 - `tools://` - Read for callable tools, Glob for names or Grep for a purpose.
-  Read the returned link for current arguments and the native or live Eval
+  Read the returned link for current arguments and the native or live eval
   route. Keep encoded names intact. On refusal refresh the list; discovery
   neither runs tools nor grants access.
 - `sessions://current/work/` - private files. `sessions://current/plans/` lists
@@ -103,7 +103,7 @@ the base prompt's tool-orchestration section.
   omit those calls outside their proven owner, including in retained child
   transcripts after a copy. Child records have no per-session boundary, so
   this also covers later lookups there. Ordinary child text and tools remain.
-  An Eval or ToolCall row with a recorded bridge block whose ownership
+  An eval or ToolCall row with a recorded bridge block whose ownership
   cannot be verified is also withheld from other sessions.
   History shows tool results without their internal render metadata.
 - `workspace://history/` - Read saved titles, dates and session links. Glob

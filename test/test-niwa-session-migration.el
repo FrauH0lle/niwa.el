@@ -865,12 +865,19 @@ Each role supplies a name, tool specs and native provider paths."
             '(("observer" (read (:tool ("niwa" "Read") :description "Read or Eval")
                            (:inspect tasks) (:tool ("extra" "Read")))
                (("niwa" "Read") ("extra" "Read")))
-              ("default" nil (("niwa" "Eval") ("niwa" "Outbox")))
+              ("default" (eval (:group eval) (:tool "Eval") (:discoverable (:tool ("niwa" "Skill"))))
+               (("niwa" "Eval") ("niwa" "Skill")))
+              ("external" ((:tool "Skill")) (("extra" "Skill")))
               ("restricted" nil nil)))))
       (should (eq 'migrated (plist-get (cdar (niwa-migrate-sessions source)) :status)))
       (let* ((saved (niwa-session-persistence-load-sidecar
                      (plist-get (niwa-session-publication-read source head) :sidecar)))
              (snapshot (niwa-migrate-session--snapshot source)))
+        (let ((config (plist-get (cl-find "default" expected :key (lambda (entry) (plist-get entry :role))
+                                          :test #'equal) :configuration)))
+          (setf (plist-get (plist-get config :agent) :tools)
+                '(eval (:group eval) (:tool ("niwa" "eval")) (:discoverable (:tool ("niwa" "skill"))))
+                (alist-get 'gptel-tools (plist-get config :request-locals)) '(("niwa" "eval") ("niwa" "skill"))))
         (should (equal "v0.11.0" (plist-get saved :version)))
         (should (equal expected (plist-get saved :agent-registry)))
         (should (eq 'current (plist-get (cdar (niwa-migrate-sessions source)) :status)))
@@ -918,6 +925,25 @@ Each role supplies a name, tool specs and native provider paths."
       (should (equal '(("niwa" "emacs-describe") ("niwa" "imenu") ("niwa" "tree-sitter")
                        ("niwa" "xref-definitions") ("niwa" "xref-references") ("extra" "Imenu"))
                      (alist-get 'gptel-tools (plist-get config :request-locals)))))))
+
+(niwa-deftest niwa-migrate-session-eval-history (:quiet t)
+  (niwa-migration-test--with-source "v0.10.0"
+    (let* ((manifest (file-name-concat source head))
+           (data (niwa-migrate-session--read manifest))
+           (entry (assoc "segment-0001.chat.org" (plist-get data :artifacts)))
+           (chat (file-name-concat source (plist-get (cdr entry) :published))))
+      (with-temp-file chat
+        (insert "#+begin_tool (Eval)\n"
+                (prin1-to-string '(:name "Eval" :args (:expression "(niwa-call-tool \"Read\" :file_path \"Skill\")")))
+                "\n\nSkill"
+                (niwa-tool-render-data-format
+                 '(:kind eval :calls ((:tool "Read" :status success :unknown "Eval"))) "call")
+                "\n#+end_tool\n"))
+      (setf (plist-get (cdr entry) :sha256) (niwa-migrate-session--hash chat))
+      (niwa-migrate-session--write manifest data)
+      (should (niwa-migrate-session-copy source destination))
+      (should (equal (niwa-migrate-session--hash chat)
+                     (niwa-migrate-session--hash (file-name-concat destination (plist-get (cdr entry) :published))))))))
 
 (niwa-deftest niwa-migrate-session-inspections (:quiet t)
   ,test

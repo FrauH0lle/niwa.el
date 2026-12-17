@@ -510,7 +510,7 @@ offset until complete. Manual: niwa://docs/tools/files.md."
 and stderr. A command still running after `yield_time_ms` (default 10 s, at \
 most 30 s) keeps running and returns an `execution_id`; its completion is \
 delivered to you automatically, so do not poll. Use the native `timeout` \
-command for a deadline. Through Eval, WriteStdin reads unread output or sends \
+command for a deadline. Through eval, WriteStdin reads unread output or sends \
 input and StopExecution stops a command. Manual: niwa://docs/tools/execution.md."
   "Short Bash description for the lean presets.")
 
@@ -540,19 +540,19 @@ new-path`. Manual: niwa://docs/tools/applypatch.md."
   "Evaluate one Emacs Lisp form. In `live` mode (default), \
 `(niwa-call-tool \"NAME\" :ARG VALUE ...)` returns a tool's Lisp value. \
 For callable contracts use Read, or `(niwa-call-tool \"Read\" :file_path \"tools://\")` \
-when Read is available through Eval. Read `skill://` for descriptions and available instructions. \
+when Read is available through eval. Read `skill://` for descriptions and available instructions. \
 Pass arrays as vectors, objects as keyword plists and booleans \
 as t or :json-false; a failed call signals `niwa-tool-error`. `batch` runs a \
 separate `emacs -Q --batch` process. Lisp runs unsandboxed with Emacs's \
-authority; do not use Eval to work around a tool denial. Manual: \
+authority; do not use eval to work around a tool denial. Manual: \
 niwa://docs/tools/execution.md."
-  "Short Eval description for the lean presets.")
+  "Short eval description for the lean presets.")
 
 (defconst niwa-preset--lean-execution-tools
   '((:discoverable (:tool "WriteStdin"))
     (:discoverable (:inspect executions))
     (:discoverable (:tool "StopExecution")))
-  "Execution controls the lean presets reach through Eval.")
+  "Execution controls the lean presets reach through eval.")
 
 ;;;###autoload
 (defun niwa--define-presets ()
@@ -566,7 +566,7 @@ niwa://docs/tools/execution.md."
     :tools ((:tool "Read") (:tool "Glob") (:tool "Grep")
             (:discoverable read)
             (:tool "ApplyPatch") (:discoverable edit) (:tool "Bash")
-            (:tool "Eval")
+            (:tool ("niwa" "eval"))
             (:tool "WriteStdin") (:tool "Monitor") (:tool "Notify")
             (:tool "Schedule") (:tool "Delegate") (:tool "Inbox")
             (:inspect tools)
@@ -586,12 +586,12 @@ niwa://docs/tools/execution.md."
   ;; tools with short descriptions, and only workspace and environment
   ;; observations.  They change no default until measurements show a gain.
   (niwa-define-preset niwa-lean
-    :description "Lean: Read, Bash, ApplyPatch and Eval with a short prompt"
+    :description "Lean: Read, Bash, ApplyPatch and eval with a short prompt"
     :context-components '(workspace-config environment)
     :tools `((:tool "Read" :description ,niwa-preset--lean-read)
              (:tool "Bash" :description ,niwa-preset--lean-bash)
              (:tool "ApplyPatch" :description ,niwa-preset--lean-applypatch)
-             (:tool "Eval" :description ,niwa-preset--lean-eval)
+             (:tool ("niwa" "eval") :description ,niwa-preset--lean-eval)
              ,@niwa-preset--lean-execution-tools)
     :agents nil
     :system (lambda ()
@@ -599,10 +599,10 @@ niwa://docs/tools/execution.md."
                'lean :retained t :session niwa--session
                :refresh-buffer (current-buffer))))
   (niwa-define-preset niwa-bash
-    :description "Lean: Bash and Eval with a short autonomous-task prompt"
+    :description "Lean: Bash and eval with a short autonomous-task prompt"
     :context-components '(workspace-config environment)
     :tools `((:tool "Bash" :description ,niwa-preset--lean-bash)
-             (:tool "Eval" :description ,niwa-preset--lean-eval)
+             (:tool ("niwa" "eval") :description ,niwa-preset--lean-eval)
              ;; Reads the niwa:// manuals the descriptions point to.
              (:discoverable (:tool "Read"))
              ,@niwa-preset--lean-execution-tools)
@@ -956,7 +956,7 @@ alist with niwa-specific handlers added:
   1a.  Direct-child roster refresh (WAIT state handler)
   1b.  Inbound agent-message delivery (WAIT state handler)
   1c.  Deferred tool injection (WAIT state handler)
-  1d.  Eval bridge roster (WAIT state handler)
+  1d.  eval bridge roster (WAIT state handler)
   1e.  System-reminder delivery at the final provider-dispatch seam
   2.  Ordered final patch, request callback, and terminal settlement"
   ;; 1. Add the pre-sample WAIT handlers in execution order.

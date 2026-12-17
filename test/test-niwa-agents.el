@@ -178,9 +178,9 @@
            (tools (test-niwa-agents--resolved-tool-names name)))
       (if (member name '("worker" "explorer"))
           (progn
-            (should (member "Skill" tools))
+            (should (member "skill" tools))
             (should (member '(:discoverable (:inspect skills)) grants)))
-        (should-not (member "Skill" tools))
+        (should-not (member "skill" tools))
         (should-not (member '(:discoverable (:inspect skills)) grants)))
       (should-not (member '(:inspect skills) grants)))))
 
@@ -253,7 +253,7 @@
                       (niwa-agent-invocation-tool-inspections
                        (niwa-agent-invocation-create (niwa-agent-get name)))))
       (should (= (if (member name '("worker" "verifier")) 1 0)
-                 (cl-count "Eval" tools :key #'gptel-tool-name :test #'equal))))))
+                 (cl-count "eval" tools :key #'gptel-tool-name :test #'equal))))))
 
 (niwa-deftest niwa-agent--declared-specs/test
   (:before-each (test-niwa-agents--restore-builtins))
@@ -261,11 +261,11 @@
   (test)
   :doc "appends role-specific user extras before authority augmentation"
   (let* ((niwa-agent-extra-tool-specs
-          '((explorer (:tool "Eval"))))
+          '((explorer (:tool "eval"))))
          (specs (niwa-agent--declared-specs
                  (niwa-agent-get "explorer"))))
     (should (member '(:discoverable (:tool "Agent")) specs))
-    (should (member '(:tool "Eval") specs))
+    (should (member '(:tool "eval") specs))
     (should-not (member '(:tool "SendMessage") specs))))
 
 (niwa-deftest niwa-agent-default-native-tools
@@ -361,7 +361,7 @@
            :reminders (list (niwa-reminders-make-pending-events))))
          (frozen (niwa-agent-freeze agent)))
     (setq prompt "Mutated instructions.")
-    (setf (niwa-agent-tools agent) '((:tool "Eval")))
+    (setf (niwa-agent-tools agent) '((:tool "eval")))
     (setq niwa-agent-extra-tool-specs
           '((freeze_test (:tool "Write"))))
     (should (niwa-agent-frozen-p frozen))
@@ -373,7 +373,7 @@
                     (niwa-agent--effective-specs frozen)))
     (should-not (member '(:tool "Write")
                         (niwa-agent--effective-specs frozen)))
-    (should-not (member '(:tool "Eval")
+    (should-not (member '(:tool "eval")
                         (niwa-agent--effective-specs frozen)))
     (should
      (equal '((pending-events))
@@ -410,8 +410,8 @@
 
   :doc "worker has independent broad implementation capabilities"
   (let ((tools (test-niwa-agents--resolved-tool-names "worker")))
-    (dolist (tool '("Read" "ApplyPatch" "Bash" "Eval"
-                    "xref-definitions" "Skill" "TaskWrite"))
+    (dolist (tool '("Read" "ApplyPatch" "Bash" "eval"
+                    "xref-definitions" "skill" "TaskWrite"))
       (should (member tool tools))))
 
   :doc "every named role reports natively; worker and verifier also evaluate natively"
@@ -425,9 +425,9 @@
       (should (member '(:discoverable (:inspect agents)) (plist-get resolved :inspections)))
       (should-not (member '(:inspect agents) (plist-get resolved :inspections)))
       (if (member name '("worker" "verifier"))
-          (should (member "Eval" active))
-        (should-not (member "Eval" active)))
-      (should-not (member "Eval" catalog))
+          (should (member "eval" active))
+        (should-not (member "eval" active)))
+      (should-not (member "eval" catalog))
       (if (member "Bash" active)
           (should (member "WriteStdin" active))
         (should-not (member "WriteStdin" active)))

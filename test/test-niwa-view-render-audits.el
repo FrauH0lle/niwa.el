@@ -1994,7 +1994,7 @@
         (progn
           (with-current-buffer data
             (insert (propertize
-                     (concat "(:name \"Eval\")\n\nResult:\noutput"
+                     (concat "(:name \"eval\")\n\nResult:\noutput"
                              (niwa-tool-render-data-format
                               '(:kind eval :direct-tool "Bash"
                                 :calls ((:id "outer/1" :tool "Bash"
@@ -2010,7 +2010,7 @@
                ,(cons (with-current-buffer data (point-min))
                       (with-current-buffer data (point-max)))
                niwa-view-tool-child
-               (:id "outer" :tool "Eval"
+               (:id "outer" :tool "eval"
                 :render-data (:kind eval :direct-tool "Bash"
                               :calls ((:id "outer/1" :tool "Bash"
                                        :status success))))))

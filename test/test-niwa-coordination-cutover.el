@@ -70,7 +70,7 @@
     (let* ((address (match-string 0 listing))
            (expression (format "(niwa-call-tool \"SendMessage\" :target %S :message \"mail-violet\")" address)))
       (should (string-search (concat "Queued for " address)
-                             (niwa-cutover-test--turn "Mail the active helper." (list "Eval" :expression expression)))))
+                             (niwa-cutover-test--turn "Mail the active helper." (list "eval" :expression expression)))))
     (dolist (actor (list task sibling))
       (let* ((mail (niwa-agent-control--mailbox (buffer-local-value 'niwa--session actor) "/root"))
              (messages (cl-loop for entry in mail when (equal "mail-violet" (plist-get entry :payload)) collect entry)))
@@ -264,9 +264,9 @@
         (pcase-let ((`(,names ,_ ,result ,_)
                      (niwa-roster-test--turn
                       "Check available coordination routes."
-                      '(("Eval" :expression "(niwa-call-tool \"Schedule\" :action \"cancel\" :id \"w-missing\")")
-                        ("Eval" :expression "(niwa-call-tool \"Delegate\" :action \"report\" :summary \"none\")")))))
-          (should (member "Eval" names))
+                      '(("eval" :expression "(niwa-call-tool \"Schedule\" :action \"cancel\" :id \"w-missing\")")
+                        ("eval" :expression "(niwa-call-tool \"Delegate\" :action \"report\" :summary \"none\")")))))
+          (should (member "eval" names))
           (if (eq preset 'niwa-implement)
               (dolist (name '("Schedule" "Delegate" "Read")) (should (member name names)))
             (should-not (member "Delegate" names))

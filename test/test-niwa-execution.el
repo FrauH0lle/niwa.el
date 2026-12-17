@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Tests the bounded one-shot process boundary used by Bash, fresh Eval, and
+;; Tests the bounded one-shot process boundary used by Bash, fresh eval, and
 ;; native external helpers.
 
 ;;; Code:

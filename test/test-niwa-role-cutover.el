@@ -110,7 +110,7 @@ Return the path for a follow-up through the decoded configuration."
         (should (string-search "Explore the fixture." input))
         (dolist (name '("Read" "imenu" "SendMessage" "NoteWrite"))
           (should (member name names)))
-        (should-not (member "Eval" names))
+        (should-not (member "eval" names))
         (should (string-search "local-check" reply))))))
 
 (defun niwa-cutover--specialist (migrated promote)

@@ -362,8 +362,8 @@
               (niwa-tool-resolve (plist-get metadata :tool-specs)))
              (active
               (mapcar #'niwa-tool-name (plist-get resolved :active))))
-        (should (equal '("ApplyPatch" "Bash" "Delegate" "Eval" "Glob" "Grep" "Inbox" "Monitor" "Notify" "Read"
-                         "Schedule" "Skill" "WriteStdin")
+        (should (equal '("ApplyPatch" "Bash" "Delegate" "Glob" "Grep" "Inbox" "Monitor" "Notify" "Read"
+                         "Schedule" "WriteStdin" "eval" "skill")
                        (sort active #'string<))))))
 
   :doc "offers Schedule in the implementation preset's native roster"
@@ -393,7 +393,7 @@
         (should (member name deferred))
         (should-not (member name active)))
       ;; Eval and execution follow-up tools do not need specialist discovery.
-      (dolist (name '("Eval" "WriteStdin" "Monitor"))
+      (dolist (name '("eval" "WriteStdin" "Monitor"))
         (should (member name active))
         (should-not (member name deferred)))))
 
@@ -465,8 +465,8 @@
         (gptel--known-presets nil))
     (niwa-tools-register)
     (niwa--define-presets)
-    (pcase-dolist (`(,preset . ,names) '((niwa-lean "Read" "Bash" "ApplyPatch" "Eval")
-                                         (niwa-bash "Bash" "Eval")))
+    (pcase-dolist (`(,preset . ,names) '((niwa-lean "Read" "Bash" "ApplyPatch" "eval")
+                                         (niwa-bash "Bash" "eval")))
       (with-temp-buffer
         (niwa-preset--refresh-tools preset)
         (should (equal names (mapcar #'gptel-tool-name gptel-tools)))
@@ -516,7 +516,7 @@
     (with-temp-buffer
       (niwa-preset--refresh-tools 'niwa-lean)
       (niwa-preset--setup-extras 'niwa-lean)
-      (should (equal '("Read" "Bash" "ApplyPatch" "Eval" "Glob")
+      (should (equal '("Read" "Bash" "ApplyPatch" "eval" "Glob")
                      (mapcar #'gptel-tool-name gptel-tools)))
       ;; The preset's short description wins over the extra's registered one.
       (should (string-search "Manual: niwa://docs/tools/execution.md"
@@ -870,7 +870,7 @@
           '((catalog-test (:discoverable (:tool "tree-sitter"))))))
     (niwa-tools-register)
     (niwa-preset--define 'catalog-test
-                           '(:tools ((:tool "Read") (:tool "Eval") (:discoverable (:tool "imenu")))))
+                           '(:tools ((:tool "Read") (:tool "eval") (:discoverable (:tool "imenu")))))
     (niwa-preset--define 'read-test '(:tools ((:tool "Read"))))
     (with-temp-buffer
       (setq-local niwa--session session)
@@ -881,9 +881,9 @@
         (let ((before (copy-sequence gptel-tools))
               (entries (niwa-tools-resource-entries (list :buffer (current-buffer)))))
           (dolist (name '("tree-sitter" "imenu"))
-            (should (string-search "[live Eval" (cdr (assoc name entries)))))
+            (should (string-search "[live eval" (cdr (assoc name entries)))))
           (should (equal before gptel-tools))
-          (should (equal '("Read" "Eval") (mapcar #'gptel-tool-name gptel-tools)))
+          (should (equal '("Read" "eval") (mapcar #'gptel-tool-name gptel-tools)))
           (should (equal '("imenu" "tree-sitter")
                          (mapcar #'cadar (niwa-session-tool-catalog session))))))
       (niwa-preset--setup-catalog 'read-test)

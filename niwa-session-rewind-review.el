@@ -148,7 +148,7 @@
     (when (or (and unavailable (niwa-workspace-snapshot-available-p session first-discarded))
               (cl-some (lambda (turn)
                          (and (>= (car turn) first-discarded) (not (memq (car turn) covered))
-                              (or (assoc "Bash" (cdr turn)) (assoc "Eval" (cdr turn)))))
+                              (or (assoc "Bash" (cdr turn)) (assoc "eval" (cdr turn)) (assoc "Eval" (cdr turn)))))
                        (niwa-session-untracked-effects session)))
       (push (list :snapshot-gap "Workspace snapshot unavailable for some turns; Bash and Eval edits are uncovered there.") rows))
     rows))

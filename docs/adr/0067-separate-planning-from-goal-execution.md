@@ -12,14 +12,14 @@ modes; a session with an unfinished Goal cannot enter it.
 
 Sticky Plan on the checkout permits ApplyPatch only for session-owned `sessions://current/work/` and `sessions://current/plans/` descendants,
 excluding workspace-shared files and ordinary filesystem paths. Other edit
-tools and Eval are unavailable, and Bash is limited to recognized read-only
+tools and eval are unavailable, and Bash is limited to recognized read-only
 commands. These workflow limits cannot be widened by ordinary allow rules;
 they are not an OS sandbox.
 
 **New private Plan** runs a new local session using the same immutable draft
 target as Notes. Bash may run experiments there under ordinary command policy;
 ApplyPatch can write draft files or a separate session-owned `sessions://current/work/` and `sessions://current/plans/` proposal.
-Eval and the other Plan ceilings stay in place. The draft is a project copy,
+eval and the other Plan ceilings stay in place. The draft is a project copy,
 not OS isolation. The original checkout is never a fallback for a missing copy.
 
 Private Plan Here acceptance makes a transcript-only fork in the original

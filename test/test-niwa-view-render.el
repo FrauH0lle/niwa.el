@@ -4029,7 +4029,7 @@
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
                            :renderer #'ignore))
-    (dolist (name '("Eval" "Read" "Grep" "Glob" "Bash" "web-fetch"
+    (dolist (name '("eval" "Read" "Grep" "Glob" "Bash" "web-fetch"
                     "web-search" "DisplayProbe"))
       (dolist (status '(success error))
         (with-temp-buffer
@@ -4207,7 +4207,7 @@
      (niwa-tool--create :name "ToolCall" :category "niwa"
                            :renderer #'ignore))
     (niwa-tool-register
-     (niwa-tool--create :name "Eval" :category "niwa"
+     (niwa-tool--create :name "eval" :category "niwa"
                            :renderer #'niwa-tool-exec--render-eval))
     (let* ((niwa-view-tool-group-collapse-threshold 1)
            (data '(:kind ptc :direct-tool "Eval" :outcome completed
@@ -4525,12 +4525,12 @@
 
   :doc "tool name and argument get distinct faces"
   (let ((line (niwa-view--rendering-header-line
-               '(:vtype tool-summary :header "Read: tools://Eval"))))
+               '(:vtype tool-summary :header "Read: tools://eval"))))
     (should (string-match "Read" line))
     (should (eq 'niwa-view-tool-name
                 (get-text-property (match-beginning 0)
                                    'font-lock-face line)))
-    (should (string-match "Eval" line))
+    (should (string-match "eval" line))
     (should (eq 'niwa-view-tool-argument
                 (get-text-property (match-beginning 0)
                                    'font-lock-face line))))
@@ -4734,7 +4734,7 @@
       :renderer (lambda (name args result data)
                   (list :header (concat name ": " (plist-get args :value))
                         :body result :status (plist-get data :status)))))
-    (let* ((tool (niwa-tool--create :name "Eval" :renderer #'ignore))
+    (let* ((tool (niwa-tool--create :name "eval" :renderer #'ignore))
            (data '(:kind eval :direct-tool "DisplayProbe"
                    :calls ((:id "e/1" :tool "DisplayProbe" :args (:value "input")
                             :status success :result "answer"))))
@@ -8782,7 +8782,7 @@
                                 do (setq start (match-end 0))))))
         ;; A failed Bash after the cut is still counted on the row.
         (let ((line (funcall header (funcall tool "Read") (funcall tool "Read")
-                             (funcall tool "Grep") (funcall tool "Eval")
+                             (funcall tool "Grep") (funcall tool "eval")
                              (funcall tool "Bash" 'failed)
                              (funcall tool "Read" 'running))))
           (should-not (string-match-p "ran 1 command" line))
@@ -8792,7 +8792,7 @@
         ;; A visible failure keeps its own count; only hidden ones join the tail.
         (setq width 80)
         (let ((line (funcall header (funcall tool "Grep" 'failed) (funcall tool "Read")
-                             (funcall tool "Eval") (funcall tool "web-fetch")
+                             (funcall tool "eval") (funcall tool "web-fetch")
                              (funcall tool "Bash" 'failed)
                              (funcall tool "Bash" 'failed))))
           (should (string-match-p "searched 1 pattern (1 failed)" line))
@@ -8804,7 +8804,7 @@
         (dotimes (n 12)
           (let ((line (funcall header (funcall tool "Read")
                                (funcall tool (make-string (1+ n) ?X) 'failed)
-                               (funcall tool "Grep") (funcall tool "Eval")
+                               (funcall tool "Grep") (funcall tool "eval")
                                (funcall tool "web-fetch"))))
             (should (= 1 (funcall failed line)))
             (should-not (string-match-p "([0-9]*\\( fa?i?l?e?\\)?…" line))))))))

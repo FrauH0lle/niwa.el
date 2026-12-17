@@ -48,13 +48,13 @@
         (pcase-let ((`(,names ,_ ,result ,schemas)
                      (niwa-roster-test--turn
                       "Which commands are running?"
-                      (if bash '(("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")"))
+                      (if bash '(("eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")"))
                         '(("Read" :file_path "tools://"))))))
           (should (equal (sort names #'string<)
-                         (if bash '("Bash" "Eval") '("ApplyPatch" "Bash" "Eval" "Read"))))
-          (should (string-search "tools://WriteStdin WriteStdin [live Eval" result))
-          (should-not (string-search "tools://Skill" result))
-          (let ((description (plist-get (cl-find "Eval" schemas :key (lambda (s) (plist-get s :name))
+                         (if bash '("Bash" "eval") '("ApplyPatch" "Bash" "Read" "eval"))))
+          (should (string-search "tools://WriteStdin WriteStdin [live eval" result))
+          (should-not (string-search "tools://skill" result))
+          (let ((description (plist-get (cl-find "eval" schemas :key (lambda (s) (plist-get s :name))
                                                   :test #'equal) :description)))
             (should (string-search "(niwa-call-tool \"Read\" :file_path \"tools://\")" description))
             (should (string-search "skill://" description))))))))
@@ -72,15 +72,15 @@
       (should (equal (niwa-skill-bridge-tools (niwa-session-get-skill session "limited")) '("imenu")))
       (pcase-let ((`(,names ,input ,result ,_)
                    (niwa-roster-test--turn "$limited this file"
-                                          '(("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")")))))
+                                          '(("eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")")))))
         (should (string-search "Outline this file here" input))
-        (should-not (member "Eval" names))
-        (should (string-search (if (eq engine 'acp) "lacks its admitted tool" "Unknown tool Eval") result))
+        (should-not (member "eval" names))
+        (should (string-search (if (eq engine 'acp) "lacks its admitted tool" "Unknown tool eval") result))
         (when (eq preset 'niwa-bash) (should-not (string-search "tools://" result)))
         (pcase preset
           ('niwa-bash (should (equal names '("Bash"))))
           ('niwa-lean (should (equal (sort names #'string<) '("ApplyPatch" "Bash" "Read"))))
-          (_ (should (member "Skill" names))
+          (_ (should (member "skill" names))
              (should (member "imenu" names))
              (should-not (member "Agent" names))))))))
 
@@ -91,7 +91,7 @@
    "name: closed\ndescription: No bridge\nbridge-tools: []
 hooks:
   PreToolUse:
-    - matcher: Eval
+    - matcher: eval
       hooks:
         - type: elisp
           function: niwa-roster-test--observe" "Inspect $ARGUMENTS here")
@@ -122,7 +122,7 @@ hooks:
           (should (= attempts 1)))
         (pcase-let ((`(,_ ,input ,result ,_)
                      (niwa-roster-test--turn
-                      "Check current work." '(("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")")))))
+                      "Check current work." '(("eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")")))))
           (should-not events)
           (should-not (string-search "Inspect first here" input))
           (should (string-search (if replacement "Read is not available" "tools://WriteStdin") result))
@@ -147,7 +147,7 @@ hooks:
           (should (eq 'error (niwa-session-last-outcome session)))
           (should-not niwa-skills--pending-request-context)
           (should-not (niwa-session-external-conversations session)))))
-    (let ((calls '(("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")"))))
+    (let ((calls '(("eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")"))))
       (should (string-search "tools://WriteStdin" (nth 2 (niwa-roster-test--turn "Check current work." calls))))
       (let ((niwa-hooks-require-project-trust nil) events)
         (cl-letf (((symbol-function 'niwa-roster-test--observe)
@@ -155,13 +155,13 @@ hooks:
           (pcase-let ((`(,names ,input ,result ,_)
                        (niwa-roster-test--turn "$closed again" calls)))
             (should (string-search "Inspect again here" input))
-            (should (equal events '("Eval")))
+            (should (equal events '("eval")))
             (pcase-let ((`(,record) (niwa-session-invoked-skills session)))
               (should (eq 'user (niwa-skill-invocation-record-origin record)))
               (should (equal (file-name-concat root ".niwa/skills/closed/SKILL.md")
                              (niwa-skill-invocation-record-source-path record)))
               (should (string-search "Inspect again here" (niwa-skill-invocation-record-prepared-body record))))
-            (should-not (member "Skill" names))
+            (should-not (member "skill" names))
             (should (string-search "Read is not available" result))
             (should-not (string-search "Read tools://" result))))))))
 
@@ -190,7 +190,7 @@ hooks:
     (pcase-let ((`(,names ,_ ,result ,_)
                  (niwa-roster-test--turn
                   "Explain the demo."
-                  '(("Skill" :name "closed" :arguments "demo.el")
+                  '(("skill" :name "closed" :arguments "demo.el")
                     ("imenu" :file_path "demo.el") ("Read" :file_path "niwa://") ("Narrow" :label "close")
                     ("imenu" :file_path "demo.el") ("Read" :file_path "demo.el")
                     ("Read" :file_path "niwa://") ("Read" :file_path "tools://")))))
@@ -221,15 +221,15 @@ hooks:
                  (niwa-roster-test--turn
                   "Outline this session's work."
                   '(("Read" :file_path "tools://")
-                    ("Eval" :expression "(niwa-call-tool \"TaskList\")")
+                    ("eval" :expression "(niwa-call-tool \"TaskList\")")
                     ("Read" :file_path "sessions://current/tasks/")
                     ("Read" :file_path "sessions://current/goal")
                     ("Schedule" :action "list")
                     ("Read" :file_path "sessions://current/schedules/")))))
       (should (equal (sort names #'string<)
-                     '("ApplyPatch" "Bash" "Eval" "Glob" "Grep" "Monitor" "Notify"
-                       "Read" "Schedule" "Skill" "WriteStdin")))
-      (should (string-search "tools://Agent Agent [live Eval" result))
+                     '("ApplyPatch" "Bash" "Glob" "Grep" "Monitor" "Notify"
+                       "Read" "Schedule" "WriteStdin" "eval" "skill")))
+      (should (string-search "tools://Agent Agent [live eval" result))
       (should (string-search "TaskList is not available" result))
       (niwa-roster-test--actions schemas "Schedule" ["create" "change" "cancel"]
                                  "sessions://current/schedules/" "workspace://schedules/")
@@ -248,7 +248,7 @@ hooks:
                   "Check coordination and record the next task."
                   '(("Read" :file_path "tools://SendMessage") ("Read" :file_path "tools://WaitAgent")
                     ("Read" :file_path "tools://WriteStdin") ("Read" :file_path "tools://StopExecution")
-                    ("Eval" :expression "(niwa-call-tool \"TaskWrite\" :tasks [(:subject \"Check receipts\")])")
+                    ("eval" :expression "(niwa-call-tool \"TaskWrite\" :tasks [(:subject \"Check receipts\")])")
                     ("Read" :file_path "sessions://current/tasks/")))))
       (should (string-match-p "sessions://[^[:alnum:]]" mail))
       (should (string-search "sessions://current/agents/" wait))
@@ -273,14 +273,14 @@ hooks:
         (pcase-let ((`(,_ ,input ,result ,_)
                      (niwa-roster-test--turn
                       "$pair review count.py with a partner."
-                      '(("Read" :file_path "tools://Agent") ("Skill" :name "pair")
-                        ("Eval" :expression "(niwa-call-tool \"Skill\" :name \"pair\")")))))
+                      '(("Read" :file_path "tools://Agent") ("skill" :name "pair")
+                        ("eval" :expression "(niwa-call-tool \"skill\" :name \"pair\")")))))
           (should (equal questions '("Partner effort: " "Partner model: ")))
           (dolist (marker '("Partner selection" "Claude Code:sonnet" ":effort high" "review count.py"))
             (should (string-search marker input)))
-          (should (string-search "Agent [live Eval" result))
+          (should (string-search "Agent [live eval" result))
           (should (string-search "already attached" result))
-          (should (string-search "Skill is not available" result)))))))
+          (should (string-search "skill is not available" result)))))))
 
 (niwa-deftest niwa-presets-roster-unattended (:quiet t)
   (niwa-roster-test--with-engines
@@ -291,7 +291,7 @@ hooks:
                  (lambda (prompt &rest _) (push prompt questions) (user-error "Unattended selector attempted"))))
         (pcase-let ((`(,_ ,input ,result ,_)
                      (niwa-roster-test--turn "$pair review count.py with a partner."
-                                            '(("Read" :file_path "tools://") ("Skill" :name "pair")) nil t)))
+                                            '(("Read" :file_path "tools://") ("skill" :name "pair")) nil t)))
           (should (string-search "$pair review" input))
           (should-not (string-search "Partner selection" input))
           (should-not (string-search "tools://Ask" result))
@@ -304,11 +304,11 @@ hooks:
       (niwa-preset-apply preset)
       (let* ((bash (eq preset 'niwa-bash))
              (calls `(("ListExecutions")
-                      ,(if bash '("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://WriteStdin\")")
+                      ,(if bash '("eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://WriteStdin\")")
                          '("Read" :file_path "tools://WriteStdin"))
                       ,(if (eq preset 'niwa-implement) '("WriteStdin" :execution_id "absent")
-                         '("Eval" :expression "(niwa-call-tool \"WriteStdin\" :execution_id \"absent\")"))
-                      ("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"sessions://current/executions/\")"))))
+                         '("eval" :expression "(niwa-call-tool \"WriteStdin\" :execution_id \"absent\")"))
+                      ("eval" :expression "(niwa-call-tool \"Read\" :file_path \"sessions://current/executions/\")"))))
         (dolist (compact '(nil t))
           (pcase-let ((`(,names ,input ,result ,_)
                        (niwa-roster-test--turn "Check my running commands." calls compact)))
@@ -329,19 +329,19 @@ hooks:
       (pcase-let ((`(,names ,input ,result ,_)
                    (niwa-roster-test--turn
                     "$pair review local code."
-                    '(("Read" :file_path "tools://") ("Skill" :name "pair")
-                      ("Eval" :expression "(niwa-call-tool \"Skill\" :name \"pair\")")
+                    '(("Read" :file_path "tools://") ("skill" :name "pair")
+                      ("eval" :expression "(niwa-call-tool \"skill\" :name \"pair\")")
                       ("Read" :file_path "workspace://inbox/")) nil (niwa-agent-get role))))
         (should (string-search "$pair review local code." input))
         (should-not (string-search "Partner selection" input))
-        (should (member "Skill" names))
+        (should (member "skill" names))
         (should (string-search "not model-invocable" result))
         (should-not (member "ToolSearch" names))
         (should-not (string-search "tools://Inbox" result))
         (if (equal role "worker")
-            (progn (should (string-search "Skill is not available" result))
-                   (should (string-search "tools://imenu imenu [live Eval" result)))
-          (should-not (member "Eval" names))
+            (progn (should (string-search "skill is not available" result))
+                   (should (string-search "tools://imenu imenu [live eval" result)))
+          (should-not (member "eval" names))
           (should (string-search "tools://imenu imenu [Native" result)))))))
 
 (niwa-deftest niwa-presets-roster-inheritance (:quiet t)
@@ -363,10 +363,10 @@ hooks:
     (pcase-let ((`(,names ,input ,result ,schemas)
                  (niwa-roster-test--turn
                   "$jobs now"
-                  '(("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"sessions://current/executions/\")")
-                    ("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")")
-                    ("Eval" :expression "(niwa-call-tool \"WriteStdin\" :execution_id \"absent\")")))))
-      (should (equal names '("Bash" "Eval")))
+                  '(("eval" :expression "(niwa-call-tool \"Read\" :file_path \"sessions://current/executions/\")")
+                    ("eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")")
+                    ("eval" :expression "(niwa-call-tool \"WriteStdin\" :execution_id \"absent\")")))))
+      (should (equal names '("Bash" "eval")))
       (should (string-search "Status only: now" input))
       (should (string-search "No yielded executions." result))
       (should (string-search "WriteStdin is not available" result))
@@ -450,7 +450,7 @@ hooks:
                        (niwa-roster-test--turn (if ,native "$closed progress" "Check progress.") batch)))
             (when ,native (should (string-search "Inspect progress here" input)))
             (should (member "Read" names))
-            (should-not (member "Eval" names))
+            (should-not (member "eval" names))
             (should-not (member "ToolSearch" names))
             (dolist (call calls) (should-not (member (car call) names)))
             (let ((proofs '("Task proof" "Goal proof" "Quota proof" "Stored proof"))
@@ -493,13 +493,13 @@ hooks:
                      "$check receipt"
                      `(("Read" :file_path "sessions://current/executions/")
                        ,(if ordinary '("Read" :file_path "demo.txt")
-                          '("Eval" :expression "(condition-case nil (niwa-call-tool \"Read\" :file_path \"workspace://inbox/route/events/note%3A1\") (niwa-tool-error \"Receipt denied\"))"))
-                       ,@(when ordinary '(("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"workspace://inbox/route/events/note%3A1\")")))
-                       ("Eval" :expression ,attempt)
-                       ("Narrow" :label "close") ("Eval" :expression ,attempt)
+                          '("eval" :expression "(condition-case nil (niwa-call-tool \"Read\" :file_path \"workspace://inbox/route/events/note%3A1\") (niwa-tool-error \"Receipt denied\"))"))
+                       ,@(when ordinary '(("eval" :expression "(niwa-call-tool \"Read\" :file_path \"workspace://inbox/route/events/note%3A1\")")))
+                       ("eval" :expression ,attempt)
+                       ("Narrow" :label "close") ("eval" :expression ,attempt)
                        ("Read" :file_path "workspace://inbox/route/events/note%3A1")))))
         (should (string-search "Inspect: receipt" input))
-        (should (member "Eval" names))
+        (should (member "eval" names))
         (should (member "Read" names))
         (pcase-let ((`(,before ,after) (split-string result "Closed")))
           (should (string-search "Stored proof" after))
@@ -515,7 +515,7 @@ hooks:
         (when ordinary (should (= 2 (1- (length (split-string result "Outside this inspection"))))))
         (when jobs
           (should (string-search "sessions://current/executions/"
-                                 (plist-get (seq-find (lambda (item) (equal (plist-get item :name) "Eval")) schemas)
+                                 (plist-get (seq-find (lambda (item) (equal (plist-get item :name) "eval")) schemas)
                                             :description))))))))
 
 (niwa-deftest niwa-presets-roster-fallback (:quiet t)
@@ -529,12 +529,12 @@ hooks:
       (niwa-skills-test--write-skill (file-name-concat root ".niwa/skills") "check"
                                     "name: check\ndescription: Check jobs\nbridge-tools: [Read, inspect:executions]" "Inspect now")
       (niwa-skills-install session buffer)
-      (pcase-let* ((file '("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"demo.txt\")"))
-                   (status '("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"sessions://current/executions/\")"))
+      (pcase-let* ((file '("eval" :expression "(niwa-call-tool \"Read\" :file_path \"demo.txt\")"))
+                   (status '("eval" :expression "(niwa-call-tool \"Read\" :file_path \"sessions://current/executions/\")"))
                    (`(,names ,input ,result ,_)
                     (niwa-roster-test--turn
                      "$check" `(,file ("Narrow" :label "jobs") ,status
-                               ("Eval" :expression "(mapcar (lambda (path)
+                               ("eval" :expression "(mapcar (lambda (path)
   (condition-case err (niwa-call-tool \"Read\" :file_path path)
     (niwa-tool-error (concat path \" denied: \" (cadr err)))))
   '(\"demo.txt\" \"sessions://current/executions/output/\" \"workspace://inbox/route/events/note%3A1\"))")
@@ -563,7 +563,7 @@ hooks:
                     ("Read" :file_path "workspace://inbox/route/events/note%3A1/body")
                     ("Read" :file_path "workspace://inbox/route/events/note%3A2")
                     ("Read" :file_path "workspace://inbox/") ("Read" :file_path "sessions://current/executions/")))))
-      (should-not (member "Eval" names))
+      (should-not (member "eval" names))
       (should (member "Read" names))
       (should-not (member "InboxLookup" names))
       (should (string-search (if (eq engine 'acp) "lacks its admitted tool" "Unknown tool InboxLookup") result))
@@ -619,7 +619,7 @@ hooks:
                         `(("Read" :file_path ,event) ("Read" :file_path ,review)))))
             (should (member "Read" names))
             (should-not (member "InboxLookup" names))
-            (should-not (member "Eval" names))
+            (should-not (member "eval" names))
             (should (= 2 (length replies)))
             (if declared
                 (progn (should (string-search "Body proof" (car replies)))
@@ -645,19 +645,19 @@ hooks:
     (pcase-let ((`(,names ,_ ,result ,schemas ,replies)
                  (niwa-roster-test--turn
                   "Find my assignments."
-                  '(("Delegate" :action "status") ("Eval" :expression "(niwa-call-tool \"Delegate\" :action \"threads\")")
+                  '(("Delegate" :action "status") ("eval" :expression "(niwa-call-tool \"Delegate\" :action \"threads\")")
                     ("Read" :file_path "workspace://requests/")
-                    ("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"workspace://inbox/route/threads/\")")
+                    ("eval" :expression "(niwa-call-tool \"Read\" :file_path \"workspace://inbox/route/threads/\")")
                     ("Inbox" :action "review" :connection "route" :thread_id "issue:2")
-                    ("Skill" :name "pair") ("Eval" :expression "(niwa-call-tool \"Skill\" :name \"pair\")")
-                    ("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"workspace://inbox/route/events/note%3A1\")")))))
+                    ("skill" :name "pair") ("eval" :expression "(niwa-call-tool \"skill\" :name \"pair\")")
+                    ("eval" :expression "(niwa-call-tool \"Read\" :file_path \"workspace://inbox/route/events/note%3A1\")")))))
       (should (member "Delegate" names))
       (niwa-roster-test--actions schemas "Delegate" ["start" "report"]
                                  "workspace://requests/" "workspace://inbox/")
       (should (member "Inbox" names))
       (should (string-search "Unsupported Inbox action" result))
       (should (string-search "not model-invocable" result))
-      (should (string-search "Skill is not available" result))
+      (should (string-search "skill is not available" result))
       (should (string-search "Stored proof" result))
       (should (string-search "Delegate input is invalid" (nth 0 replies)))
       (should (string-search "Delegate input is invalid" (nth 1 replies)))
@@ -677,17 +677,17 @@ hooks:
                  (lambda (thread) (plist-put thread :owner (list :session (niwa-session-session-id session))))))
         (niwa-workspace-inbox-restore-session-tools session)
         (niwa-preset-add-session-tool '(:inspect quotas))
-        (niwa-preset-add-session-tool '(:tool "Skill")))
+        (niwa-preset-add-session-tool '(:tool "skill")))
       (pcase-let ((`(,names ,_ ,result ,_)
                    (niwa-roster-test--turn
                     "Which records can I inspect?"
                     '(("Read" :file_path "niwa://") ("Read" :file_path "workspace://inbox/route/events/note%3A1")
                       ("Read" :file_path "tools://")))))
-        (should-not (member "Eval" names))
+        (should-not (member "eval" names))
         (let ((allowed (not (eq mode 'absent))))
           (should (eq allowed (and (string-search "Stored proof" result) t)))
           (should (eq allowed (and (string-search "niwa://quotas/" result) t)))
-          (should (eq allowed (and (member "Skill" names) t)))
+          (should (eq allowed (and (member "skill" names) t)))
           (should-not (member "InboxLookup" names)))))))
 
 (provide 'test-niwa-presets-roster)

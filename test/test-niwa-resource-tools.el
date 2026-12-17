@@ -45,9 +45,9 @@
                :context (list :buffer (current-buffer) :tools gptel-tools))))
 
 (niwa-deftest niwa-resource-tools-routes
-  (:doc "Read distinguishes native contracts and an invocable live Eval template")
+  (:doc "Read distinguishes native contracts and an invocable live eval template")
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
-    (niwa-resource-tools-test--admit "Read" "Eval" "Skill")
+    (niwa-resource-tools-test--admit "Read" "eval" "skill")
     (let ((calls 0) (native (copy-sequence gptel-tools)))
       (niwa-tool-register
        (niwa-tool--create :name "Observe" :category "plugin" :read-only-p t
@@ -58,24 +58,24 @@
       (setf (niwa-session-tool-catalog niwa--session)
             '((("plugin" "Observe") . "Measure rainfall")))
       (let ((index (niwa-resource-tools-test--call t "Read" :file_path "tools://")))
-        (should (string-search "tools://Skill" index))
+        (should (string-search "tools://skill" index))
         (should (string-match "\\(tools://plugin%2FObserve\\).*Measure rainfall" index))
         (let* ((link (match-string 1 index))
                (text (niwa-resource-tools-test--call t "Read" :file_path link)))
-          (dolist (part '("Only in winter" "Town to sample" "required" "live Eval" "tools://"))
+          (dolist (part '("Only in winter" "Town to sample" "required" "live eval" "tools://"))
             (should (string-search part text)))
           (should (string-match "(niwa-call-tool \"plugin/Observe\" :town \"<town>\")" text))
           (should (equal native gptel-tools))
           (should (zerop calls))
           (should (string-search "Snow at Oslo"
                                  (niwa-resource-tools-test--call
-                                  t "Eval" :expression
+                                  t "eval" :expression
                                   (string-replace "<town>" "Oslo" (match-string 0 text)))))
           (should (= calls 1))))
-      (let ((skill (niwa-resource-tools-test--call t "Read" :file_path "tools://Skill")))
+      (let ((skill (niwa-resource-tools-test--call t "Read" :file_path "tools://skill")))
         (should (string-search "Native" skill))
         (should (string-search "arguments" skill))
-        (should-not (string-search "niwa-call-tool \"Skill\"" skill))))))
+        (should-not (string-search "niwa-call-tool \"skill\"" skill))))))
 
 (niwa-deftest niwa-resource-tools-coordination
   (:doc "Inspecting Delegate on a cold roster does not initialize coordination" :quiet t)
@@ -113,9 +113,9 @@
           (should-not (string-search "tools://" restricted)))
         (setf (plist-get (niwa-request-context niwa--current-request) :tools) nil)
         (should (string-search "Native: none" (page)))
-        (niwa-resource-tools-test--admit "Read" "Eval")
+        (niwa-resource-tools-test--admit "Read" "eval")
         (let ((via-eval (niwa-resource-tools-test--call
-                         t "Eval" :expression "(niwa-call-tool \"Read\" :file_path \"niwa://presets/niwa-lean\")")))
+                         t "eval" :expression "(niwa-call-tool \"Read\" :file_path \"niwa://presets/niwa-lean\")")))
           (should (string-search "Roles: none" via-eval))
           (should (string-search "Context: workspace-config, environment" via-eval)))
         (should-not payloads)))))
@@ -258,7 +258,7 @@
             (should-not (string-search "Agent Choices" (send)))
             (setf (niwa-session-tool-catalog niwa--session) '((("niwa" "Agent") . "Launch"))
                   (plist-get (gptel-fsm-info fsm) :tools)
-                  (list (car gptel-tools) (niwa-tool-gptel-tool (niwa-tool-get "Eval" "niwa"))))
+                  (list (car gptel-tools) (niwa-tool-gptel-tool (niwa-tool-get "eval" "niwa"))))
             (should (equal empty (choices)))
             (niwa-agents-set-specs '(("worker" :description "Implement changes")))
             (should (string-search "Implement changes" (choices)))
@@ -298,7 +298,7 @@
       (niwa-resource-tools-test--call nil "Read" :file_path "tools://emacs-find"))))
 
 (niwa-deftest niwa-resource-tools-lean
-  (:doc "The Bash preset can discover its own Read route through live Eval without ToolSearch")
+  (:doc "The Bash preset can discover its own Read route through live eval without ToolSearch")
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
     (niwa-tools-register)
     (niwa--define-presets)
@@ -307,8 +307,8 @@
                 (niwa-request--create :origin "/root" :session niwa--session
                                       :context (list :buffer (current-buffer) :tools gptel-tools)))
     (let ((index (niwa-resource-tools-test--call
-                  t "Eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")")))
-      (should (string-search "tools://Read Read [live Eval" index))
+                  t "eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")")))
+      (should (string-search "tools://Read Read [live eval" index))
       (should (string-search "tools://Bash Bash [Native" index))
       (should-not (string-search "tools://ToolSearch" index)))))
 
@@ -343,14 +343,14 @@
                (index (niwa-resource-tools-test--call t "Read" :file_path "tools://"))
                (contract (niwa-resource-tools-test--call (and route t) "Read" :file_path "tools://Agent")))
           (should (member "Read" served))
-          (should (eq plan (not (member "Eval" served))))
+          (should (eq plan (not (member "eval" served))))
           (should (eq (eq route 'native) (and (member "Agent" served) t)))
           (should (string-search (if route "Agent listed" "Agent restricted")
                                  (niwa-resource-tools-test--call t "Read" :file_path "niwa://models/Roster/base")))
           (pcase route
             ('native (should (string-search "tools://Agent Agent [Native" index))
                      (should (string-search "Native: call Agent directly" contract)))
-            ('eval (should (string-search "tools://Agent Agent [live Eval" index))
+            ('eval (should (string-search "tools://Agent Agent [live eval" index))
                    (should (string-search "(niwa-call-tool \"Agent\"" contract)))
             (_ (should-not (string-search "tools://Agent " index))
                (should (string-search "unavailable" contract)))))))))
@@ -370,7 +370,7 @@
            (listing (niwa-tools-listing-section)))
       (dolist (name '("TaskWrite" "imenu" "emacs-describe" "Agent" "SendMessage" "tools://"))
         (should (string-search name listing)))
-      (dolist (name '("Eval," "WriteStdin" "Monitor" "Bash"))
+      (dolist (name '("eval," "WriteStdin" "Monitor" "Bash"))
         (should-not (string-search name listing)))
       (cl-labels ((search-tools (query)
                     (niwa-resource-tools-test--call t "Grep" :path "tools://" :pattern query)))
@@ -399,7 +399,7 @@
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
     (niwa-tools-register)
     (niwa-define-preset search-tools
-      :tools ((:tool "Read") (:tool "Eval") (:tool "Glob") (:tool "Grep") (:inspect tools)))
+      :tools ((:tool "Read") (:tool "eval") (:tool "Glob") (:tool "Grep") (:inspect tools)))
     (niwa-preset-apply 'search-tools)
     (setq-local niwa--current-request
                 (niwa-request--create :origin "/root" :session niwa--session
@@ -444,7 +444,7 @@
 (niwa-deftest niwa-resource-tools-restricted
   (:doc "An agent cannot guess root, missing, hidden or skill-excluded tools")
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
-    (niwa-resource-tools-test--admit "Read" "Eval" "Monitor" "Glob" "Grep")
+    (niwa-resource-tools-test--admit "Read" "eval" "Monitor" "Glob" "Grep")
     (setf (niwa-session-tool-catalog niwa--session) '((("niwa" "TaskWrite") . "Root only")))
     (setq-local niwa--agent-invocation
                 (niwa-agent-invocation--create
@@ -465,7 +465,7 @@
       (should-not (string-search "TaskWrite" (niwa-resource-tools-test--call
                                              t "Glob" :path "tools://" :pattern "Task*")))
       (setf (niwa-agent-invocation-plan-read-only niwa--agent-invocation) t)
-      (read-tools nil "Eval")
+      (read-tools nil "eval")
       (read-tools nil "emacs-find")
       (setq-local gptel--known-backends nil)
       (gptel-make-openai "Restricted" :models '(base))
@@ -523,7 +523,7 @@
 (niwa-deftest niwa-resource-tools-delayed
   (:doc "Grep withholds an Eval route withdrawn before results arrive")
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
-    (niwa-resource-tools-test--admit "Read" "Eval" "Grep")
+    (niwa-resource-tools-test--admit "Read" "eval" "Grep")
     (setf (niwa-session-tool-catalog niwa--session) '((("niwa" "emacs-find") . "Find"))
           (niwa-request-bridge-tools niwa--current-request) '("emacs-find"))
     (let ((args '(:path "tools://" :pattern "^emacs-find ")) result)
@@ -540,7 +540,7 @@
 (niwa-deftest niwa-resource-tools-model-delayed
   (:doc "Model Grep withholds launch hints when the caller loses its Agent route")
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
-    (niwa-resource-tools-test--admit "Read" "Eval" "Grep")
+    (niwa-resource-tools-test--admit "Read" "eval" "Grep")
     (setq-local gptel--known-backends nil)
     (gptel-make-openai "Roster" :models '(base))
     (setf (niwa-session-tool-catalog niwa--session) '((("niwa" "Agent") . "Launch"))
@@ -558,9 +558,9 @@
       (should-not (string-search "Agent listed" (plist-get result :result))))))
 
 (niwa-deftest niwa-resource-tools-revocation
-  (:doc "A contract grants no authority, even within a single live Eval")
+  (:doc "A contract grants no authority, even within a single live eval")
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
-    (niwa-resource-tools-test--admit "Read" "Eval")
+    (niwa-resource-tools-test--admit "Read" "eval")
     (let ((calls 0) (session niwa--session))
       (niwa-tool-register
        (niwa-tool--create :name "Observe" :category "niwa" :read-only-p t
@@ -580,7 +580,7 @@
         (should (string-search
                  "tools://"
                  (niwa-resource-tools-test--call
-                  nil "Eval" :expression
+                  nil "eval" :expression
                   "(progn (niwa-call-tool \"Withdraw\") (niwa-call-tool \"Observe\"))")))
         (should (zerop calls))
         (let ((miss (niwa-resource-tools-test--call nil "Read" :file_path link)))
@@ -613,7 +613,7 @@
         (with-temp-buffer
           (setq-local niwa--data-buffer data)
           (switch-to-buffer (current-buffer))
-          (insert "tools://Eval\ntools://Agent")
+          (insert "tools://eval\ntools://Agent")
           (niwa-view--decorate-markdown-in-range (point-min) (point-max))
           (should-error (button-activate (button-at (point-min))) :type 'user-error)
           (button-activate (button-at (1- (point-max))))
@@ -625,7 +625,7 @@
 (niwa-deftest niwa-resource-tools-links
   (:doc "Completion and rendered catalog clicks follow the receiving buffer's current routes")
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
-    (niwa-resource-tools-test--admit "Read" "Eval")
+    (niwa-resource-tools-test--admit "Read" "eval")
     (setf (niwa-session-tool-catalog niwa--session)
           '((("niwa" "emacs-find") . "Find") (("niwa" "emacs-describe") . "Describe"))
           (niwa-request-bridge-tools niwa--current-request) '("emacs-find"))

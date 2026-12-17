@@ -150,7 +150,7 @@ deferred tool), individual reply and rendered view buffer."
                (short (car (last (split-string name "/"))))
                (native (eq route 'native))
                (call (if native (cons short args)
-                       (list "Eval" :expression (prin1-to-string `(niwa-call-tool ,name ,@args)))))
+                       (list "eval" :expression (prin1-to-string `(niwa-call-tool ,name ,@args)))))
                (`(,_ ,_ ,_ ,_ (,listing ,contract))
                 (niwa-roster-test--turn
                  "Check the offered operation."
@@ -159,7 +159,7 @@ deferred tool), individual reply and rendered view buffer."
                 (niwa-roster-test--turn "Run the operation." (list call)))
                (schema (seq-find (lambda (item) (equal short (plist-get item :name))) schemas)))
     (should (= (if native 1 0) (cl-count short names :test #'equal)))
-    (should (string-search (format "%s %s [%s;" address name (if native "Native" "live Eval")) listing))
+    (should (string-search (format "%s %s [%s;" address name (if native "Native" "live eval")) listing))
     (should (string-search (if native (format "Native: call %s directly." short)
                              (format "(niwa-call-tool %S" name)) contract))
     (list (if (plist-member schema :parameters)
@@ -190,14 +190,14 @@ the promoted subset of the native offer."
                 "Check available operations."
                 (pcase call
                   ('Read '(("Read" :file_path "tools://")))
-                  ('Eval '(("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")")))
+                  ('Eval '(("eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")")))
                   ('Bash '(("Bash" :command "true" :description "Check shell")))) nil origin))
          (wire (car turn)) (reply (car (nth 4 turn))) (start 0) (case-fold-search nil))
     (should observed)
     (if (eq call 'Bash) (setq native wire)
       ;; The Eval receipt can repeat the child's entire result.
       (setq reply (substring reply 0 (string-search niwa-tool-render-data-open reply)))
-      (while (string-match "tools://[^ ]+ \\([^ ]+\\) \\[\\(Native\\|live Eval\\);" reply start)
+      (while (string-match "tools://[^ ]+ \\([^ ]+\\) \\[\\(Native\\|live eval\\);" reply start)
         (if (equal (match-string 2 reply) "Native")
             (push (match-string 1 reply) native)
           (push (match-string 1 reply) deferred))

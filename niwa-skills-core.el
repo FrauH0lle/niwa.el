@@ -131,7 +131,7 @@ identity, or nil when resolution failed."
   "A single skill loaded from a SKILL.md file.
 
 NAME is the invocation identifier (the string typed after `/' and
-matched by `Skill(name=...)').  Resolution: frontmatter `name' if
+matched by `skill(name=...)').  Resolution: frontmatter `name' if
 present and valid, otherwise the skill directory name.  RAW-NAME
 immutably records that validated identifier before discovery qualifies
 NAME.  Raw skill names must match `[a-z0-9-]+' and be 1-64 chars.

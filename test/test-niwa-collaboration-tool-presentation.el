@@ -27,7 +27,7 @@
   :doc "direct Skill displays its prepared body without changing envelope identity"
   (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
     (niwa-tool-register
-     (niwa-tool--create :name "Skill" :category "niwa"
+     (niwa-tool--create :name "skill" :category "niwa"
                           :renderer #'niwa-skills--render-skill-tool))
     (let* ((parsed '(:name "ToolCall" :tool-use-id "call-1"
                      :args (:expression "(Skill :name \"artifact-dashboard\")")
@@ -58,7 +58,7 @@
       :renderer (lambda (name args result data)
                   (list :header (concat name ": " (plist-get args :value))
                         :body result :status (plist-get data :status)))))
-    (let* ((parsed '(:name "Eval" :tool-use-id "call-2"
+    (let* ((parsed '(:name "eval" :tool-use-id "call-2"
                      :args (:expression "(niwa-call-tool \"DisplayProbe\" :value \"v\")")
                      :result "Result:\nanswer"
                      :render-data
@@ -73,13 +73,13 @@
   :doc "dependency bodies and composed children survive the JSON allowlist"
   (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
     (niwa-tool-register
-     (niwa-tool--create :name "Skill" :category "niwa"
+     (niwa-tool--create :name "skill" :category "niwa"
                           :renderer #'niwa-skills--render-skill-tool))
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
                           :renderer #'ignore))
     (let* ((record (niwa-collaboration--tool-record
-                    '(:name "Skill" :args (:name "dashboard") :result "Model guidance"
+                    '(:name "skill" :args (:name "dashboard") :result "Model guidance"
                       :render-data (:kind skill-invocation :prompt "# Dashboard"
                                     :attachments ("base" "missing")
                                     :attachment-bodies (("base" . "# Base\nDelivered body"))))
@@ -119,7 +119,7 @@
     (should (< (string-bytes (json-encode display)) 4096))
     (niwa-test--with-captured-diagnostics nil
       (should-not (niwa-collaboration-tool-presentation
-                   '(:name "Skill" :result "Visible fallback"
+                   '(:name "skill" :result "Visible fallback"
                      :render-data (:attachments malformed))))))
 
   :doc "structural budget marks omitted live children as truncated"

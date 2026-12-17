@@ -462,7 +462,7 @@ context.
 The model reads shared items with Read and Grep at `artifact://` addresses and
 changes them with `SharedCreate` and `SharedEdit`. In the implementation and
 worker roles, Grep `tools://` for whiteboards or documents and follow the
-returned links for live Eval contracts. The Resources reminder lists `artifact://`
+returned links for live eval contracts. The Resources reminder lists `artifact://`
 for a session workspace even before its first item.
 
 | Address | Read returns |

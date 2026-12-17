@@ -1,4 +1,4 @@
-;;; niwa-eval-bridge.el --- Niwa tool calls from live Eval -*- lexical-binding: t -*-
+;;; niwa-eval-bridge.el --- Niwa tool calls from live eval -*- lexical-binding: t -*-
 
 ;;; Commentary:
 ;; Live Lisp runs in the editor process.  A bridge call parks its Lisp thread
@@ -7,6 +7,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'macroexp)
 (require 'niwa-structs)
 
 (autoload 'niwa-pipeline-active-tool-use-id "niwa-pipeline")
@@ -28,10 +29,10 @@
 (defvar read-eval)
 
 (defvar niwa-eval-bridge--call nil
-  "Bridge entry bound only while evaluating a live Eval expression.")
+  "Bridge entry bound only while evaluating a live eval expression.")
 
 (defun niwa-eval-bridge--refuse-question ()
-  "Refuse a minibuffer question asked in a live Eval thread.
+  "Refuse a minibuffer question asked in a live eval thread.
 This runs from `minibuffer-setup-hook'.  The question would wait in that
 worker thread, which runs the editor's timers and process callbacks for as
 long as it stays open.  Signal `inhibited-interaction' with the prompt
@@ -47,11 +48,11 @@ untouched."
 (define-error 'niwa-tool-error "Niwa tool failed")
 
 (defun niwa-call-tool (name &rest args)
-  "Call Niwa tool NAME with keyword ARGS during live Eval.
+  "Call Niwa tool NAME with keyword ARGS during live eval.
 Return the tool's Lisp result, or signal `niwa-tool-error' on failure.
 Pending calls are cancellable."
   (unless niwa-eval-bridge--call
-    (error "Call niwa-call-tool from live Eval only"))
+    (error "Call niwa-call-tool from live eval only"))
   (unless (and (stringp name) (cl-evenp (length args))
                (cl-loop for key in args by #'cddr always (keywordp key)))
     (signal 'niwa-tool-error '("Expected (niwa-call-tool \"Name\" :keyword value ...)")))
@@ -70,10 +71,11 @@ Pending calls are cancellable."
              (form (car parsed)))
         (and (eq (car-safe form) 'niwa-call-tool)
              (stringp (cadr form))
-             ;; Only whitespace or comments may follow the form.
-             (condition-case nil
-                 (ignore (read-from-string expression (cdr parsed)))
-               (end-of-file t))
+             (proper-list-p form)
+             (cl-every #'macroexp-const-p (cddr form))
+             ;; Reading a second form also signals EOF for incomplete input.
+             (string-match-p (rx string-start (* (or space (seq ";" (* nonl)))) string-end)
+                             (substring expression (cdr parsed)))
              (cadr form)))
     (error nil)))
 
@@ -93,7 +95,7 @@ registration."
                      (format "eval-%s" (gensym))))
          (owner (niwa-tools--current-context))
          (roster (niwa-tools--eval-roster owner :engine engine))
-         (mutex (make-mutex "Niwa Eval"))
+         (mutex (make-mutex "Niwa eval"))
          (ready (make-condition-variable mutex))
          (direct (and expression (niwa-eval-bridge--direct-tool expression)))
          (order 0) calls side-channel pending-cancel cancelled settled worker layout)
@@ -179,7 +181,7 @@ registration."
          (call (name args)
            (unless (member name roster)
              (signal 'niwa-tool-error
-                     (list (format "Tool %s is not available in this Eval" name))))
+                     (list (format "Tool %s is not available in this eval" name))))
            (restore-layout)
            ;; Emacs locks a process to the thread that created it.  The form
            ;; may have started some; this wait cannot serve them.
@@ -229,7 +231,7 @@ registration."
                                       (when preserve-ui
                                         (setq layout (niwa-view-capture-window-configuration)))
                                       (funcall evaluate (lambda () calls)))))
-                              (quit (list :status 'error :result "Error: Eval interrupted"))
+                              (quit (list :status 'error :result "Error: eval interrupted"))
                               (error (list :status 'error :result (error-message-string err))))
                           (restore-layout))))
                    (niwa-transport-run-on-main-thread
@@ -238,7 +240,7 @@ registration."
                         (setq settled t)
                         (when calls (progress 'terminal))
                         (funcall callback (receipt envelope))))))))
-             "Niwa live Eval"))
+             "Niwa live eval"))
       (list :cancel
             (lambda ()
               (unless (or cancelled settled)
@@ -250,8 +252,8 @@ registration."
                 (when (eq (plist-get (car calls) :status) 'running)
                   (setf (plist-get (car calls) :status) 'cancelled))
                 (when calls (progress 'terminal))
-                (receipt (list :status 'error :result "Eval interrupted"
-                               :message "Eval interrupted; completed child effects were not undone."))))))))
+                (receipt (list :status 'error :result "eval interrupted"
+                               :message "eval interrupted; completed child effects were not undone."))))))))
 
 (provide 'niwa-eval-bridge)
 ;;; niwa-eval-bridge.el ends here

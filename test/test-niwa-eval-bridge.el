@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 ;; Exercise the gptel tool callback and Claude Code MCP bridge with the same
-;; real Eval, Read, cancellation, and child process paths.
+;; real eval, Read, cancellation, and child process paths.
 
 ;;; Code:
 
@@ -37,7 +37,7 @@
 
 (defun niwa-eval-test--send (engine expression mode callback)
   "Send EXPRESSION and MODE via ENGINE, delivering to CALLBACK."
-  (let* ((tool (niwa-tool-get "Eval"))
+  (let* ((tool (niwa-tool-get "eval"))
          (args (list :expression expression :mode mode)))
     (if (eq engine 'claude)
         (niwa-mcp-tools-call
@@ -79,7 +79,7 @@
                        (list :cancel (lambda () (cl-incf cancelled))))))
           (setq-local gptel-tools
                       (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-get name)))
-                              '("Eval" "Read" "Agent" "WaitAgent" "Bash" "WriteStdin")))
+                              '("eval" "Read" "Agent" "WaitAgent" "Bash" "WriteStdin")))
           (setf (niwa-session-tool-catalog niwa--session)
                 '((("niwa" "EvalProbe") . "Fixture effect")
                   (("niwa" "EvalWait") . "Fixture wait")))
@@ -99,6 +99,17 @@
                             (cons output render-data)
                           (niwa-tool-render-data-extract output niwa--session nil t))))
             (fresh-request)
+            (dolist (name '("eval" "skill"))
+              (send (format "(niwa-call-tool %S)" name))
+              (should (string-search "not available in this eval" (car (result)))))
+            (let ((catalog (niwa-session-tool-catalog niwa--session)))
+              (send "(progn (setf (niwa-session-tool-catalog niwa--session) nil)
+                            (niwa-call-tool \"EvalProbe\" :value \"revoked\"))")
+              (should (string-search "no longer available" (car (result))))
+              (send (format "(progn (setf (niwa-session-tool-catalog niwa--session) '%S)
+                                    (niwa-call-tool \"EvalProbe\" :value \"late\"))" catalog))
+              (should (string-search "not available in this eval" (car (result))))
+              (should-not received))
             (send "(list niwa-eval-test--editor-state (niwa-call-tool \"EvalProbe\" :value (niwa-call-tool \"Read\" :file_path \"input.txt\")))")
             (pcase-let ((`(,text . ,facts) (result)))
               (should (string-match-p "(editor-only 1)" text))
@@ -149,7 +160,7 @@
               (send (format "(niwa-call-tool \"WriteStdin\" :execution_id %S :yield_time_ms 2000)"
                             execution-id))
               (should (string-match-p "ready" (car (result)))))
-            (send "(emacs-pid)" "batch")
+            (send "(unless (fboundp 'niwa-call-tool) (emacs-pid))" "batch")
             (let ((text (car (result))))
               (should (string-match "Result:\n\\([0-9]+\\)" text))
               (should-not (= (emacs-pid) (string-to-number (match-string 1 text)))))
@@ -179,7 +190,7 @@
         (dolist (allowed '(nil t))
           (setq-local gptel-tools
                       (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-get name)))
-                              (if allowed '("Eval" "Read" "Glob" "Grep") '("Eval"))))
+                              (if allowed '("eval" "Read" "Glob" "Grep") '("eval"))))
           (setq-local niwa--current-request
                       (niwa-request--create
                        :origin "/root" :session niwa--session
@@ -192,7 +203,7 @@
                'gptel (prin1-to-string (cons 'niwa-call-tool (car case))) "live"
                (lambda (result &rest _) (setq output result)))
               (niwa-eval-test--wait (lambda () output))
-              (should (string-search (if allowed (cadr case) "not available in this Eval") output))))
+              (should (string-search (if allowed (cadr case) "not available in this eval") output))))
           (should (equal calls (when allowed '((current "db:one"))))))))))
 
 (ert-deftest niwa-eval-bridge-bash-preset-reads-manuals ()
@@ -216,7 +227,7 @@
            'gptel "(niwa-call-tool \"Read\" :file_path \"niwa://docs/tools/execution.md\")" "live"
            (lambda (result &rest _) (setq output result)))
           (niwa-eval-test--wait (lambda () output))
-          (should (string-search "Eval process and state" (format "%s" output))))
+          (should (string-search "eval process and state" (format "%s" output))))
       (delete-directory root t))))
 
 (defun niwa-eval-test--receipt (expression handler &rest args)
@@ -270,6 +281,8 @@
 (ert-deftest niwa-eval-bridge-marks-a-direct-call ()
   (dolist (case '((" ; note\n(niwa-call-tool \"Agent\" :task_name \"x\")\n; end" . "Agent")
                   ("(progn (niwa-call-tool \"A\"))" . nil)
+                  ("(niwa-call-tool \"A\") (" . nil)
+                  ("(niwa-call-tool \"A\" :value (compute))" . nil)
                   ("(niwa-call-tool \"A\") (niwa-call-tool \"B\")" . nil)
                   ("(niwa-call-tool name)" . nil)
                   ("(niwa-call-tool \"A\"" . nil)
@@ -335,7 +348,7 @@
 (ert-deftest niwa-eval-live-refuses-minibuffer-questions ()
   (require 'epg-config)
   (should (memq #'niwa-eval-bridge--refuse-question minibuffer-setup-hook))
-  ;; Outside a live Eval thread, questions keep their usual course.
+  ;; Outside a live eval thread, questions keep their usual course.
   (should-not (niwa-eval-bridge--refuse-question))
   (let ((pinentry (default-value 'epg-pinentry-mode)))
     (unwind-protect
@@ -348,7 +361,7 @@
             (let ((receipt (niwa-eval-test--receipt
                             "(niwa-eval-bridge--refuse-question)" #'ignore)))
               (should (eq 'error (plist-get receipt :status)))
-              (should (string-match-p "live Eval cannot prompt the user (Passphrase:)"
+              (should (string-match-p "live eval cannot prompt the user (Passphrase:)"
                                       (plist-get receipt :result)))))
           (let ((receipt (niwa-eval-test--receipt "epg-pinentry-mode" #'ignore)))
             (should (string-match-p "Result:\nerror" (plist-get receipt :result)))))
@@ -399,7 +412,7 @@
          (session (niwa-session--create :execution-target target)))
     (cl-letf (((symbol-function 'niwa-queue--current-session) (lambda () session)))
       (should (string-match-p
-               "Batch Eval is unavailable for remote sessions"
+               "Batch eval is unavailable for remote sessions"
                (error-message-string
                 (should-error (niwa-tool-exec--eval
                                #'ignore '(:expression "42" :mode "batch")))))))))

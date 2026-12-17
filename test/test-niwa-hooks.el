@@ -2987,7 +2987,7 @@ Return the words the hook scripts logged to ROOT's log file."
                         (lambda ()
                           (niwa-hooks-run-event
                            'PreToolUse '(:tool-name "Bash") callback session)
-                          ;; Stay alive without dispatching, as a live Eval
+                          ;; Stay alive without dispatching, as a live eval
                           ;; bridge wait does: only the main thread can reap.
                           (with-mutex mutex
                             (while (not released) (condition-wait gate))))))))

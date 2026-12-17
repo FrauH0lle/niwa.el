@@ -334,7 +334,7 @@
            (owner (car source)) (buffer (cdr source))
            (directory (niwa-session-save-path owner))
            (path "shared://landing/files/site.css")
-           (name (pcase card ('historical "ToolCall") ((or 'project 'container 'indirect) "Eval")
+           (name (pcase card ('historical "ToolCall") ((or 'project 'container 'indirect) "eval")
                         (_ "ApplyPatch")))
            (data (list :kind 'patch :applied 1 :files
                        (list (list :kind 'update :path (if card path "style.css") :size 20)))))

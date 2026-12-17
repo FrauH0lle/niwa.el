@@ -67,7 +67,7 @@ For example:
 ```
 
 A single leading user-invoked inline skill may override the planning model or
-effort for that request. Instruction skills and model-side Skill calls do not.
+effort for that request. Instruction skills and model-side skill calls do not.
 Retained agents keep their own workload policies. Plan Summary preparation
 uses the shared `summarization` workload.
 
@@ -154,7 +154,7 @@ ordinary discussion; the diagnostic does not try to infer plan intent from prose
 Recover the complete Plan contract here when its earlier reminder is unavailable:
 
 - Inspect and discuss, not implement. Outside a private draft, use observational
-  Bash commands and patch only session-owned `sessions://current/work/` and `sessions://current/plans/` descendants. Eval is
+  Bash commands and patch only session-owned `sessions://current/work/` and `sessions://current/plans/` descendants. eval is
   unavailable. Children inherit these limits;
   delegate independent investigation or
   critique of a draft supplied in the task when useful.
@@ -373,7 +373,7 @@ and ordinary system-reminder batches; attachments do not increase the reminder
 batch count.
 
 Previously user-invoked user-only skills retain their resolved invocation
-records across handoff. A redundant model-side Skill read returns the recorded
+records across handoff. A redundant model-side skill read returns the recorded
 prepared guidance in that conversation without re-running commands, injections,
 hooks or policy. It is not a new user invocation; the
 guidance remains subject to the original task's scope and applicability.

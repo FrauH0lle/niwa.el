@@ -378,7 +378,7 @@ TRAMP let-binds the timer lists to nil around its critical sections, and a
 process filter or sentinel can run inside one. A plain timer armed there either
 fires inside TRAMP's own wait, nested in the remote command, or is discarded
 with the binding. Continuations armed from that context use
-`niwa-transport-run-at-time`: pipeline yields, live Eval tool dispatch,
+`niwa-transport-run-at-time`: pipeline yields, live eval tool dispatch,
 WaitAgent timeouts, stream-bridge flushes, and child process settlement and
 retirement. Inside a TRAMP handler frame it holds the timer and arms it when
 the outermost frame returns. The continuation neither disappears nor runs
@@ -387,7 +387,7 @@ fires once; its callers check that their work is current. Agent conversation
 saves refused as busy are requeued through `niwa-transport-run-when-idle`
 rather than dropped.
 
-The depth counter and TRAMP's lock describe one thread. Live Eval runs its
+The depth counter and TRAMP's lock describe one thread. Live eval runs its
 form in a worker thread, and TRAMP has no thread support: Emacs locks a
 connection process to the thread that opened it, and with the process
 unlocked the main thread's timers and commands would still send on that
@@ -401,7 +401,7 @@ calls `niwa-transport-run-on-main-thread` therefore queues its function and
 writes one byte to an echoing helper process owned by the main thread. The
 output ends that wait, and the helper's filter, which only the main thread
 runs, arms the timer there. A function whose timer still fires in another
-thread is handed over again. Live Eval hands tool dispatch and its result to
+thread is handed over again. Live eval hands tool dispatch and its result to
 the main thread the same way.
 
 `niwa-transport-with-exclusive-connection` suspends existing timers the
@@ -623,8 +623,8 @@ Agent policy or request-owning skill policy. Skill preset entries use
 `$skill-name` workload symbols and are consumed before request realization.
 
 The [preset rosters](tools.md#discovery-and-stable-native-tools) include two
-lean choices. `niwa-lean` offers Read, Bash, ApplyPatch and Eval with a short
-role prompt (`prompts/system/lean.md`). `niwa-bash` offers Bash and Eval with
+lean choices. `niwa-lean` offers Read, Bash, ApplyPatch and eval with a short
+role prompt (`prompts/system/lean.md`). `niwa-bash` offers Bash and eval with
 a short autonomous-task prompt (`prompts/system/bash.md`). To use it for
 Delegate, include it in `niwa-launch-menu` and set
 `niwa-launch-default-preset` accordingly. New workspace jobs independently
@@ -633,7 +633,7 @@ presets point to the `niwa://docs/tools/` manuals and defer WriteStdin,
 StopExecution and live execution inspection. `niwa-bash` also defers Read.
 They name no agent roles and receive only workspace configuration and environment
 observations: no memory, journal, skills, tool listing, resources or Goal.
-Their prompts do not describe composing tools in Eval; Eval's description
+Their prompts do not describe composing tools in eval; eval's description
 already does. A `(:tool NAME :description TEXT)` spec gives a preset a copy of
 the provider tool with TEXT as its description; gptel requests and Claude
 Code's MCP schemas both offer that copy, while authorization and dispatch use
@@ -679,7 +679,7 @@ tool descriptions own suitability and calling contracts.
 
 The shared tool-orchestration component describes useful delegation and batching
 without search/file thresholds. Dependencies, waits, approvals, and conflicting
-mutations remain sequential. Eval's description distinguishes Lisp computation
+mutations remain sequential. eval's description distinguishes Lisp computation
 from tool calls through `niwa-call-tool`.
 Resource availability remains context-specific. Provider cache reuse still depends on provider policy and request configuration.
 
@@ -887,9 +887,9 @@ dormant and user-only guidance. Skill preparation remains a separate action.
 Stable invocation policy applies even with an empty catalog.
 
 The [specialist listing](tools.md#discovery-and-stable-native-tools) names
-tools callable through live Eval but not offered natively, within the listing
+tools callable through live eval but not offered natively, within the listing
 budget. Read `tools://` for summaries and links to contracts. An agent sees
-its own specialists, not its root's. Without native Eval there is no listing.
+its own specialists, not its root's. Without native eval there is no listing.
 
 ### Cache boundaries
 
@@ -931,7 +931,7 @@ atomic mention bindings preserve locator identity without side effects.
 Standalone/sticky Plan mode keeps session-only `ApplyPatch` available across the
 root and retained-agent tree. Any ordinary, shared, memory, or bare endpoint,
 including mixed and ordinary-only proposals, is rejected before local
-materialization. Other file-edit tools and `Eval` remain unavailable; NoteWrite
+materialization. Other file-edit tools and `eval` remain unavailable; NoteWrite
 may create review notes but cannot mutate existing ones. Requests and
 agent invocations stamped Plan read-only, such as forked skills or mail-woken
 agent turns from a Plan session, follow the same rules after Plan ends. The

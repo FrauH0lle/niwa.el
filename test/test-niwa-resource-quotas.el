@@ -29,9 +29,9 @@
           calls)
      (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session)
        (niwa-tools-register)
-       (niwa-define-preset quota-denied :tools ((:tool "Read") (:tool "Eval")))
+       (niwa-define-preset quota-denied :tools ((:tool "Read") (:tool "eval")))
        (niwa-define-preset quota-reader
-         :tools ((:tool "Read") (:tool "Eval") (:discoverable (:inspect quotas))))
+         :tools ((:tool "Read") (:tool "eval") (:discoverable (:inspect quotas))))
        (niwa-preset-apply 'quota-reader)
        (setq-local gptel-backend claude gptel-model 'test-model)
        (cl-letf (((symbol-function 'niwa-auth-assert-ready) #'ignore)
@@ -216,12 +216,12 @@
            (gptel-make-fsm :info (list :buffer (current-buffer) :tools gptel-tools
                                        :niwa-request niwa--current-request)))
           (expr (format "(niwa-call-tool \"Read\" :file_path %S :offset 2 :limit 1)" link)))
-      (let ((page (niwa-quota-test--call t "Eval" :mode "live" :expression expr)))
+      (let ((page (niwa-quota-test--call t "eval" :mode "live" :expression expr)))
         (should (string-search link page))
         (should-not (string-search "used_percent" page))
         (should (equal '(http) calls)))
       (setf (niwa-request-bridge-tools niwa--current-request) '("Read"))
-      (should (string-search "denied" (niwa-quota-test--call nil "Eval" :mode "live" :expression expr)))
+      (should (string-search "denied" (niwa-quota-test--call nil "eval" :mode "live" :expression expr)))
       (should (equal '(http) calls)))))
 
 (niwa-deftest niwa-resource-quota-plan

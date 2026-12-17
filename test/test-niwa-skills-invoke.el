@@ -260,7 +260,7 @@
            root "eval-skill"
            "name: eval-skill
 allowed-tools:
-  - Eval
+  - eval
 " "result=!el`(+ 2 4)`")
           (let ((skill (car (niwa-skills-scan root '(".")))))
             (with-temp-buffer
@@ -1747,7 +1747,7 @@ hooks:
   :doc "ignored model-side inline policy renders a warning without changing result"
   (let ((rendering
          (niwa-skills--render-skill-tool
-          "Skill" '(:name "review") "Prepared body"
+          "skill" '(:name "review") "Prepared body"
           '(:kind skill-invocation
                   :ignored-policy-fields (model effort)))))
     (should (eq 'warning (plist-get rendering :status)))
@@ -1759,7 +1759,7 @@ hooks:
   :doc "warning names only the policy field actually ignored"
   (let ((rendering
          (niwa-skills--render-skill-tool
-          "Skill" '(:name "review") "Prepared body"
+          "skill" '(:name "review") "Prepared body"
           '(:kind skill-invocation
                   :ignored-policy-fields (effort)))))
     (should (string-match-p "ignored effort" (plist-get rendering :header)))
@@ -1768,7 +1768,7 @@ hooks:
   :doc "ordinary skill rendering remains successful and unchanged"
   (let ((rendering
          (niwa-skills--render-skill-tool
-          "Skill" '(:name "review") "Prepared body" nil)))
+          "skill" '(:name "review") "Prepared body" nil)))
     (should-not (plist-get rendering :status))
     (should (equal "Prepared body" (plist-get rendering :body)))
     (should-not (string-match-p "ignored" (plist-get rendering :header))))
@@ -1776,7 +1776,7 @@ hooks:
   :doc "attachment reminders leave the body and name themselves in the header"
   (let ((rendering
          (niwa-skills--render-skill-tool
-          "Skill" '(:name "root")
+          "skill" '(:name "root")
           (concat "<system-reminder>\nAttached child\n</system-reminder>"
                   "\n\nRoot body")
           '(:kind skill-invocation :prompt "Root body"
@@ -1997,7 +1997,7 @@ description: Yell
          (skill (niwa-skill--create
                  :name "costly" :body "Prepared body"
                  :context 'inline :model "invalid" :effort 'low))
-         (tool (niwa-tool-ensure "Skill"))
+         (tool (niwa-tool-ensure "skill"))
          pipeline-result)
     (setf (niwa-session-skills session) (list skill))
     (with-temp-buffer
@@ -2142,7 +2142,7 @@ description: Yell
                                             :data data :position (point-marker)))))
       (setq-local niwa--current-request (niwa-request--create :session niwa--session :fsm fsm)
                   gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
-                                      '("Read" "Skill")))
+                                      '("Read" "skill")))
       (setf (niwa-session-skills niwa--session)
             (cl-loop for (name description) in '(("brief" "Inspect") ("empty" nil)
                                                  ("n" "xxxxxxxxxxxxxxxxxxxxxxxxxxxx"))

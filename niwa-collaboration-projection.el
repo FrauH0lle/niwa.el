@@ -443,7 +443,7 @@ Keep the raw parsed model value and transcript metadata unchanged."
                   (mapcar
                    (lambda (child)
                      (let* ((prior (plist-get child :render-data))
-                            (nested (and (member (plist-get child :tool) '("Eval" "ToolCall"))
+                            (nested (and (member (plist-get child :tool) '("eval" "Eval" "ToolCall"))
                                          (reconcile prior (1+ depth))))
                             (terminal
                              (and (equal (plist-get child :tool) "Bash")
@@ -478,7 +478,7 @@ Keep the raw parsed model value and transcript metadata unchanged."
                  (plist-put (copy-sequence data) :calls children)
                data)))))
     (let* ((data (plist-get parsed :render-data))
-           (updated (and (member (plist-get parsed :name) '("Eval" "ToolCall"))
+           (updated (and (member (plist-get parsed :name) '("eval" "Eval" "ToolCall"))
                          (reconcile data 0))))
       (if (and updated (not (eq data updated)))
           (plist-put (copy-sequence parsed) :render-data updated)
@@ -1672,7 +1672,7 @@ reply streams reprojects only the segments that changed."
                  (when children
                    (setq facts
                          (append facts
-                                 (list :kind (if (equal (plist-get node :name) "Eval") 'eval 'ptc)
+                                 (list :kind (if (member (plist-get node :name) '("eval" "Eval")) 'eval 'ptc)
                                        :calls children
                                        :live-p (eq (plist-get node :status) 'running)
                                        :outcome (pcase (plist-get node :status)

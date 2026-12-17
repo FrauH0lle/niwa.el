@@ -318,7 +318,7 @@ modify prepared bodies or invocation records."
 
 (defun niwa-skills-format-attachment (attachment)
   "Return the model instruction body for prepared skill ATTACHMENT."
-  (format "The host already attached the skill `$%s` for this request. You must follow it without calling `Skill`.\n\n%s"
+  (format "The host already attached the skill `$%s` for this request. You must follow it without calling `skill`.\n\n%s"
           (plist-get attachment :name)
           (niwa-skills-format-body
            (or (plist-get attachment :skill)
@@ -1424,7 +1424,7 @@ the reader as prose."
            (ignored-names (mapconcat #'symbol-name ignored-fields ", "))
            (ignored-description (mapconcat #'symbol-name ignored-fields " and ")))
       (list :header (format "%s: %s (%d %s%s%s)"
-                            (or name "Skill")
+                            (or name "skill")
                             skill-name
                             lines
                             (if (= lines 1) "line" "lines")
@@ -1453,7 +1453,7 @@ the reader as prose."
             :initially-collapsed-p t))))
 
 (defun niwa-skills--invoke-handler (callback args)
-  "Pipeline handler for the `Skill' tool.
+  "Pipeline handler for the `skill' tool.
 
 CALLBACK is the async tool callback.  ARGS is a plist with :name
 and optional :arguments.

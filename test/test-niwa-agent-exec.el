@@ -454,8 +454,8 @@ fire-count and payload."
     (should (equal '(frozen-backend . frozen-model) seen)))
 
   :doc "keeps Eval in the retained-agent request snapshot"
-  (let* ((ptc (gptel-make-tool :name "Eval" :function #'ignore
-                                :description "Eval" :args nil))
+  (let* ((ptc (gptel-make-tool :name "eval" :function #'ignore
+                                :description "eval" :args nil))
          (read (gptel-make-tool :name "Read" :function #'ignore
                                  :description "Read" :args nil))
          (gptel-tools (list ptc read))
@@ -568,7 +568,7 @@ fire-count and payload."
           (niwa-agent--create
            :name "freeze_dynamic"
            :description "Freeze dynamic request config"
-           :tools '((:tool "Eval"))
+           :tools '((:tool "eval"))
            :system-prompt
            (lambda ()
              (format "%d/%s/%s/%s"
@@ -591,7 +591,7 @@ fire-count and payload."
             (niwa-agent-configuration-request-locals configuration))))
       (should (= 1 prompt-calls))
       (should (string-prefix-p "1/frozen-backend/frozen-model/" prompt))
-      (should (string-match-p "Eval" prompt))
+      (should (string-match-p "eval" prompt))
       (should-not (string-match-p "Read" prompt))
       (should (equal prompt (niwa-agent-system-prompt frozen-agent)))))
 

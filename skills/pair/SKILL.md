@@ -4,7 +4,7 @@ description: "Pair with a partner agent on a model you choose to carry out the g
 argument-hint: "[instructions]"
 disable-model-invocation: true
 allowed-tools:
-  - Eval
+  - eval
 ---
 
 # Pair

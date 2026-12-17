@@ -33,7 +33,7 @@
          (niwa-instruction-store--dirty nil)
          (niwa-instruction-store--failed nil)
          (niwa-journal-enabled nil)
-         (niwa-permission-rules '(("Eval" :action allow)))
+         (niwa-permission-rules '(("eval" :action allow)))
          (gptel--known-tools (copy-tree gptel--known-tools))
          (gptel--known-presets (copy-tree gptel--known-presets))
          (gptel-prompt-transform-functions (copy-tree gptel-prompt-transform-functions))
@@ -105,7 +105,7 @@
               (plist-put info :status "HTTP/1.1 200 OK")
               (gptel--fsm-transition fsm)
               (plist-put info :tool-use
-                         (list (list :id "step-notes" :name "Eval"
+                         (list (list :id "step-notes" :name "eval"
                                      :args
                                      (list :expression
                                            (format

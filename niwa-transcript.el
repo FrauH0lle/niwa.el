@@ -2465,12 +2465,12 @@ assistant turn."
             (form (and pos (ignore-errors (car (read-from-string text pos)))))
             (name (plist-get form :name)))
        (or (niwa-transcript--private-call-p name (plist-get form :args))
-           (and (member name '("Eval" "ToolCall"))
+           (and (member name '("eval" "Eval" "ToolCall"))
                 (niwa-transcript--private-child-call-p start end)))))))
 
 (defun niwa-transcript--instruction-tool-p (form)
   "Return non-nil if transcript call FORM delivers Skill instructions."
-  (or (equal (plist-get form :name) "Skill")
+  (or (member (plist-get form :name) '("skill" "Skill"))
       (when-let* (((equal (plist-get form :name) "ToolCall"))
                   (source (plist-get (plist-get form :args) :expression))
                   ((and (stringp source) (<= (length source) 65536))))

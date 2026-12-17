@@ -3,7 +3,7 @@
 Skills are reusable prompt packages loaded from `SKILL.md` files.
 `niwa-skills-core.el` owns the skill model, discovery, persisted enablement,
 session installation, path-scoped activation state, and hot reload.
-`niwa-tool-skills.el` registers the model-visible Skill tool schemas.
+`niwa-tool-skills.el` registers the model-visible `skill` tool.
 `niwa-skills-preparation.el` owns argument substitution and body injection
 execution. `niwa-skills-syntax.el` owns shared authored Markdown and
 required-skill syntax. `niwa-skills-invoke.el` owns request-scoped context, preparation
@@ -33,7 +33,7 @@ by skill discovery and cockpit refresh.
 Reading `SKILL.md` through `Read` returns source text. It does not perform
 argument substitution, dependency preparation, configured fork dispatch or
 invocation policy handling. A user can ask the model to consult textual guidance
-without invoking a workflow; that is distinct from prepared Skill execution.
+without invoking a workflow; that is distinct from prepared skill execution.
 A retained instruction or marker in the transcript proves neither invocation
 nor current hook trust.
 
@@ -49,7 +49,7 @@ flowchart TD
     H --> I{Leading fork command?}
     I -- No --> J[Dispatch one model request]
     I -- Yes --> K[Dispatch one sub-agent]
-    D -- Model Skill tool --> L[Prepare one command]
+    D -- Model skill tool --> L[Prepare one command]
     L --> M{Context}
     M -- Inline --> N[Return expanded body]
     M -- Fork --> O[Dispatch one sub-agent]
@@ -69,7 +69,7 @@ Skills are scanned from configured user/project/managed/plugin dirs plus
 bundled skills under `skills/` when `niwa-skills-include-bundled` is
 non-nil. The bundled `frontend` skill preserves product UI guidance outside
 the shared baseline. Its description is discoverable with the other skills;
-the body loads through `Skill(name="frontend")` or an explicit `$frontend`
+the body loads through `skill(name="frontend")` or an explicit `$frontend`
 invocation, without automatically activating for every source-file read.
 The default search order is `.niwa/skills/`,
 `.agents/skills/`, `skills/` under `niwa-user-dir` (default
@@ -97,8 +97,8 @@ manifests. A manifest `skills` path is resolved relative to the plugin
 root and scanned with source `plugin`. User-facing plugin skill names
 are prefixed with the plugin name from the manifest, so
 `skills/brainstorming/SKILL.md` in the `superpowers` plugin appears as
-`superpowers:brainstorming` in `$` completion, the Skill tool listing,
-and direct `Skill(name=...)` calls. The on-disk SKILL.md name remains
+`superpowers:brainstorming` in `$` completion, the skill tool listing,
+and direct `skill(name=...)` calls. The on-disk SKILL.md name remains
 unchanged. New installs live under `~/.agents/plugins/`, including
 GitHub installs below `github.com/OWNER/REPO`. Plugin roots are
 discovered from workspace `.niwa/plugins/`, workspace
@@ -289,19 +289,19 @@ Read `skill://` for one row per enabled file-backed source. Glob matches
 canonical names, including disambiguating prefixes. Grep searches descriptions
 without searching package bodies. Read a returned address to inspect source;
 Glob and Grep there search the selected package. Origin labels are not aliases.
-The native `Skill` call with `name` set to its canonical name still prepares and invokes it.
+The native `skill` call with `name` set to its canonical name still prepares and invokes it.
 Disabled or stale resources retain the provider's normal validation. To edit
 skill sources, use ordinary filesystem paths rather than `skill://` addresses.
 
 Prepared deliveries also disclose that exact address as `Skill source:` before
-each file-backed skill body. This covers model-side inline `Skill` results,
+each file-backed skill body. This covers model-side inline `skill` results,
 required and user-inline attachments, every stacked user command, and fork
 prompts. Dependencies still precede their parent, and each contribution names
 its own source rather than borrowing the root's origin. The address identifies
 source for inspection with `Read`; it does not identify a prepared-body snapshot
 or grant invocation authority. Synthetic skills without a source file receive
 no invented address. Preparation, expansion hooks, and invocation records keep
-the raw prepared body; the collapsed Skill row and user command Prompt drawer
+the raw prepared body; the collapsed skill row and user command Prompt drawer
 also use that raw body, so delivery headers do not inflate their line counts.
 
 Remote skill directories use TRAMP file notifications when the execution
@@ -446,7 +446,7 @@ today; niwa does not start plugin apps or bundled MCP servers yet.
 
 Disabled skills stay on the session for inspection, but they are omitted
 from `$` completion, rejected by explicit `$skill` invocation and
-`Skill(name=...)`, and omitted from model-facing skill discovery and
+`skill(name=...)`, and omitted from model-facing skill discovery and
 `skill://` resources. The denylist is stored as
 `(:disabled-keys (...))` in `<workspace>/.niwa/skills-state.eld`; a missing
 file leaves every skill enabled. Project-contained skill sources use portable
@@ -554,7 +554,7 @@ and explicitly invoked skills retain their separate delivery boundaries.
 
 Invocation role and origin are independent. Roles are `command` and
 `instruction`; origins are `user`, `model`, and `internal`. A leading user
-mention and a model-side `Skill` call are commands. A user mention embedded in
+mention and a model-side `skill` call are commands. A user mention embedded in
 ordinary prose is an instruction, regardless of the skill's `context` field.
 
 The view composer builds one invocation plan from the original, atomically
@@ -573,7 +573,7 @@ become inert model-visible placeholders such as
 `[skill:to-prd -- attached]`, and each unique instruction body is supplied once
 as hidden turn context. The attachment reminder tells the model that the host
 already attached the skill and that it must follow the skill without calling
-`Skill`. A redundant model-side call for the same canonical skill in that
+`skill`. A redundant model-side call for the same canonical skill in that
 request succeeds with `already attached` and does not inject the body again.
 After a request ends, a model re-read of a user-only skill can reuse its latest
 user-prepared body from the same conversation. This uses the durable resolved
@@ -728,13 +728,13 @@ input while asynchronous injections run, and an awaited fork keeps its owning
 workflow open until its child settles. Cancellation or buffer death invalidates
 the preparation token so late callbacks cannot dispatch.
 
-The model-side `Skill` tool and internal callers use the same normalized
+The model-side `skill` tool and internal callers use the same normalized
 preparation outcomes. Model failures remain ordinary tool errors, and fork
 dispatch uses the shared agent runtime rather than a skill-specific recursion
 or scheduling limit. Model-side inline Skill invocation does not change the
 root request model policy; forked skills and retained agents resolve their own
 workloads. For a user-only catalog entry, point the user to `$NAME`;
-`Skill` rejects model invocation.
+`skill` rejects model invocation.
 
 ## Review and Verify Commands
 
@@ -787,10 +787,10 @@ uses one fixed Git runner that disables pagers, replacement objects,
 filesystem monitors, external diffs, and text conversion. Tool selection comes
 from the agent's tool list, not request-scoped Bash rules.
 
-## Eval bridge tools
+## eval bridge tools
 
-`bridge-tools` narrows live Eval calls and deferred grants, including those
-promoted when Eval is unavailable. Omission leaves the roster unchanged;
+`bridge-tools` narrows live eval calls and deferred grants, including those
+promoted when eval is unavailable. Omission leaves the roster unchanged;
 `[]` excludes bridge calls and deferred grants, not independent native grants.
 Stacked skills intersect their lists with the request roster.
 
@@ -803,7 +803,7 @@ are `inspect:agents`, `inspect:goal`, `inspect:inbox`, `inspect:info`,
 
 This field alone does not trigger a project trust review.
 The field neither adds tools nor restricts arbitrary Lisp. A retained agent
-uses its own tool roster. The native Skill tool delivers instructions directly.
+uses its own tool roster. The native skill tool delivers instructions directly.
 
 ## Hooks
 
@@ -866,7 +866,7 @@ Policy is applied only at a request-owner boundary:
 | Two or more leading inline commands | Ignored; the request retains session policy |
 | Instruction mention in user prose | Ignored; the request retains session policy |
 | Plan implementation skill or instruction mention | Ignored; the accepted session snapshot applies |
-| Model-side inline `Skill` call | Ignored; the parent request is already realized |
+| Model-side inline `skill` call | Ignored; the parent request is already realized |
 
 Niwa resolves and validates provider-dependent policy only for the first two
 owner cases. Effort is checked against the selected model's
@@ -879,9 +879,9 @@ call fail.
 A model-side inline call still returns the prepared skill body unchanged to
 the model, with the required-attachment `<system-reminder>` blocks leading it
 so dependencies are read first. The same render-data side channel carries the
-bare body and the attachment names, so the Skill tool row shows the skill's own
+bare body and the attachment names, so the skill tool row shows the skill's own
 body and names its dependencies in the header
-(`Skill: artifact-doc (75 lines; attached artifact, artifact-design)`) instead
+(`skill: artifact-doc (75 lines; attached artifact, artifact-design)`) instead
 of rendering the reminder markup as prose. When frontmatter or the
 `$skill-name` workload declared a model and/or effort field, that row receives
 warning status and names only the ignored fields; its expanded detail
@@ -934,7 +934,7 @@ Shell injections substitute trimmed stdout. Elisp injections substitute
 the printed return value, with captured stdout appended in a compact
 `STDOUT:` section when present.
 
-Bash and Eval body injections use the normal tool pipeline, including hooks.
+Bash and eval body injections use the normal tool pipeline, including hooks.
 `allowed-tools` frontmatter neither grants nor restricts execution. Applicable
 skill hooks follow each injection, not other calls in a running turn. Between
 turns, preparation uses a temporary request that carries the caller's Plan
@@ -961,14 +961,14 @@ scope, replacement, and explicit user deactivation govern its lifetime.
 The record list is not serialized in the session sidecar; cold resume relies
 on the restored transcript and retained summary. See [compaction](compaction.md)
 for evidence selection and input-size limits.
-Restored `Skill` results retain their complete instruction text in summary
+Restored `skill` results retain their complete instruction text in summary
 evidence; the ordinary tool-output cap does not discard trailing obligations.
 
 Path discovery runs at the shared post-tool pipeline hook, so native and
-Eval child operations use the same recipient and delivery acknowledgement.
+eval child operations use the same recipient and delivery acknowledgement.
 Hook metadata retains the tool category; equal names on different servers do
 not select another tool's path extractor. Failed path attempts can also suggest
-optional guidance. A notice requires an available native `Skill` tool.
+optional guidance. A notice requires an available native `skill` tool.
 
 ## Catalog delivery
 

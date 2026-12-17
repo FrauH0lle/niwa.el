@@ -65,7 +65,7 @@
 
 (niwa-deftest niwa-collaboration--activity-records ()
   (let* ((records
-          (cl-loop for name in '("Read" "Grep" "Read" "Eval") for n from 1
+          (cl-loop for name in '("Read" "Grep" "Read" "eval") for n from 1
                    collect (list :id (format "tool-%s" n) :kind "tool"
                                  :status (if (= n 2) "failed" "completed")
                                  :presentation (list :name name :groupable t))))

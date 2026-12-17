@@ -69,7 +69,7 @@
   ,test
   (test)
   :doc "Eval distinguishes editor Lisp, the tool bridge and batch Lisp"
-  (let* ((tool (niwa-tool-get "Eval"))
+  (let* ((tool (niwa-tool-get "eval"))
          (native (aref (gptel--parse-tools
                         nil (list (niwa-tool-gptel-tool tool))) 0))
          (description (plist-get (plist-get native :function) :description)))
@@ -77,7 +77,7 @@
                             (niwa-tool-description tool)))
     (dolist (text '("runs inside the editor"
                     "separate unconfined `emacs -Q --batch` process"
-                    "Call Skill directly"
+                    "Call skill directly"
                     "Arbitrary Lisp is not mediated by tool hooks"))
       (should (string-match-p (regexp-quote text) description)))))
 

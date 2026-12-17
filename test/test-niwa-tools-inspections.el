@@ -23,7 +23,7 @@
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-implement)
     (let* ((calls (cl-loop for name in niwa-roster-test--inspections
-                           append `((,name) ("Eval" :expression ,(format "(niwa-call-tool %S)" name))
+                           append `((,name) ("eval" :expression ,(format "(niwa-call-tool %S)" name))
                                     ("Read" :file_path ,(concat "tools://" name)))))
            (replies (nth 4 (niwa-roster-test--turn "Check unavailable tools." calls))))
       (should (= (length calls) (length replies)))
@@ -31,7 +31,7 @@
         (ert-info (name)
           (should (string-search (if (eq engine 'acp) "lacks its admitted tool"
                                    (concat "Unknown tool " name)) (pop replies)))
-          (should (string-search (concat name " is not available in this Eval") (pop replies)))
+          (should (string-search (concat name " is not available in this eval") (pop replies)))
           (should (string-search "Tool unavailable to this caller" (pop replies))))))))
 
 (niwa-deftest niwa-tools-inspection-tasks (:quiet t)
@@ -108,7 +108,7 @@
                   "Check assigned tasks and running commands."
                   '(("Read" :file_path "sessions://current/agents/")
                     ("Read" :file_path "sessions://current/executions/")
-                    ("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"sessions://current/tasks/\")"))
+                    ("eval" :expression "(niwa-call-tool \"Read\" :file_path \"sessions://current/tasks/\")"))
                   nil (niwa-agent-default))))
       (should (member "Read" names))
       (should (string-search "Live agents observed" (nth 0 results)))
@@ -121,13 +121,13 @@
     (pcase-let ((`(,names ,_ ,_ ,schemas ,results)
                  (niwa-roster-test--turn
                   "Check assigned tasks and running commands."
-                  '(("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"sessions://current/executions/\")")
-                    ("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"sessions://current/executions/output/\")")
-                    ("Eval" :expression "(niwa-call-tool \"Read\" :file_path \"sessions://current/tasks/\")"))
+                  '(("eval" :expression "(niwa-call-tool \"Read\" :file_path \"sessions://current/executions/\")")
+                    ("eval" :expression "(niwa-call-tool \"Read\" :file_path \"sessions://current/executions/output/\")")
+                    ("eval" :expression "(niwa-call-tool \"Read\" :file_path \"sessions://current/tasks/\")"))
                   nil (niwa-inspections-test--role
-                       '((:tool "Eval") (:discoverable (:inspect executions))
+                       '((:tool "eval") (:discoverable (:inspect executions))
                          (:discoverable (:inspect tasks)))))))
-      (should (equal names '("Eval")))
+      (should (equal names '("eval")))
       (should (string-search "sessions://current/executions/" (plist-get (elt schemas 0) :description)))
       (should (string-search "Live here" (nth 0 results)))
       (should (string-search "Outside this inspection" (nth 1 results)))
@@ -166,7 +166,7 @@
                                              (cl-find "check" (niwa-session-skills session)
                                                       :key #'niwa-skill-name :test #'equal)))))))
           (should (member "Read" names))
-          (should-not (member "Eval" names))
+          (should-not (member "eval" names))
           (should (string-search "Goal proof" (nth 0 results)))
           (should (string-search "Quota proof" (nth 1 results)))
           (should (string-search "Stored proof" (nth 2 results)))
@@ -205,7 +205,7 @@
                         ("Read" :file_path "check.el") ("Read" :file_path "sessions://current/tasks/")))))
           (should (member "Read" names))
           (should (member "imenu" names))
-          (should-not (member "Eval" names))
+          (should-not (member "eval" names))
           (should (= calls 1))
           (should (string-search "defun local-check" (nth 0 results)))
           (should (string-search "check.el:1: local-check" (nth 1 results)))
