@@ -6,7 +6,7 @@ Evaluate one Emacs Lisp form. Use `progn` for multiple forms.
   are offered; call skill directly to load instructions.
 - `batch` starts a separate unconfined `emacs -Q --batch` process for each
   invocation, with the current load path. It has no running editor state or
-  tool bridge. Use WriteStdin or StopExecution for a yielded
+  tool bridge. Use execution-io or execution-stop for a yielded
   execution. Remote targets do not support batch eval.
 
 ```elisp

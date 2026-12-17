@@ -358,7 +358,7 @@
       (should (equal [] (plist-get (car sent) :rows))))))
 
 (niwa-deftest niwa-collaboration-background-live-output
-  (:doc "Full output reads real running root/child Bash and Monitor with source-backed authority")
+  (:doc "Full output reads real running root/child bash and monitor with source-backed authority")
   (dolist (case '(("/root" bash "tool-root")
                   ("/root/child" bash "tool-child/0")
                   ("/root" monitor "tool-monitor")))

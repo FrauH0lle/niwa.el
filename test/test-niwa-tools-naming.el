@@ -146,11 +146,11 @@
   (let ((niwa-tool--registry (make-hash-table :test #'equal))
         (niwa-tool--resolve-cache (make-hash-table :test #'equal))
         (gptel--known-tools nil)
-        (builtins '("Agent" "ApplyPatch" "Ask" "Bash" "CreateGoal" "Delegate"
-                    "Glob" "Grep" "Inbox" "InterruptAgent" "Monitor" "NoteWrite" "Notify" "Outbox"
-                    "Read" "Schedule" "SendMessage" "SharedCreate" "SharedEdit" "SharedSaveImage"
-                    "StopExecution" "TaskWrite" "UpdateGoal" "WaitAgent" "WriteStdin" "emacs-describe"
-                    "emacs-find" "eval" "imenu" "skill" "tree-sitter" "web-fetch" "web-search"
+        (builtins '("Agent" "ApplyPatch" "Ask" "CreateGoal" "Delegate" "Glob"
+                    "Grep" "Inbox" "InterruptAgent" "NoteWrite" "Notify" "Outbox" "Read" "Schedule"
+                    "SendMessage" "SharedCreate" "SharedEdit" "SharedSaveImage" "TaskWrite" "UpdateGoal"
+                    "WaitAgent" "bash" "emacs-describe" "emacs-find" "eval" "execution-io"
+                    "execution-stop" "imenu" "monitor" "skill" "tree-sitter" "web-fetch" "web-search"
                     "xref-definitions" "xref-references")))
     (dolist (name (remove "Outbox" builtins))
       (niwa-tool-clear-registry)
@@ -170,25 +170,25 @@
     (should (equal (niwa-roster-test--offer ',call) ',expected)))
   (preset plan call expected)
   niwa-lean nil Read
-  (("ApplyPatch" "Bash" "Read" "eval") ("StopExecution" "WriteStdin") nil (executions) nil)
+  (("ApplyPatch" "Read" "bash" "eval") ("execution-io" "execution-stop") nil (executions) nil)
   niwa-bash nil Eval
-  (("Bash" "eval") ("Read" "StopExecution" "WriteStdin") nil (executions) nil)
-  niwa-lean t Read (("ApplyPatch" "Bash" "Read") nil nil nil nil)
-  niwa-bash t Bash (("Bash") nil nil nil nil)
+  (("bash" "eval") ("Read" "execution-io" "execution-stop") nil (executions) nil)
+  niwa-lean t Read (("ApplyPatch" "Read" "bash") nil nil nil nil)
+  niwa-bash t bash (("bash") nil nil nil nil)
   niwa-implement nil Read
-  (("ApplyPatch" "Bash" "Glob" "Grep" "Monitor" "Notify" "Read" "Schedule" "WriteStdin" "eval" "skill")
+  (("ApplyPatch" "Glob" "Grep" "Notify" "Read" "Schedule" "bash" "eval" "execution-io" "monitor" "skill")
    ("Agent" "Ask" "CreateGoal" "InterruptAgent" "NoteWrite" "SendMessage" "SharedCreate" "SharedEdit"
-    "SharedSaveImage" "StopExecution" "TaskWrite" "WaitAgent" "emacs-describe" "emacs-find"
+    "SharedSaveImage" "TaskWrite" "WaitAgent" "emacs-describe" "emacs-find" "execution-stop"
     "imenu" "tree-sitter" "web-fetch" "web-search" "xref-definitions" "xref-references")
    (tools) (agents executions goal inbox info quotas skills tasks) nil)
   niwa-implement t Read
-  (("Agent" "ApplyPatch" "Ask" "Bash" "Glob" "Grep" "InterruptAgent" "Monitor" "NoteWrite"
-    "Notify" "Read" "Schedule" "SendMessage" "StopExecution" "TaskWrite" "WaitAgent"
-    "WriteStdin" "emacs-describe" "emacs-find" "imenu" "skill" "tree-sitter" "web-fetch" "web-search"
+  (("Agent" "ApplyPatch" "Ask" "Glob" "Grep" "InterruptAgent" "NoteWrite" "Notify" "Read"
+    "Schedule" "SendMessage" "TaskWrite" "WaitAgent" "bash" "emacs-describe" "emacs-find"
+    "execution-io" "execution-stop" "imenu" "monitor" "skill" "tree-sitter" "web-fetch" "web-search"
     "xref-definitions" "xref-references")
    nil (agents executions goal inbox info quotas skills tasks tools) nil
-   ("Agent" "Ask" "InterruptAgent" "NoteWrite" "SendMessage" "StopExecution" "TaskWrite" "WaitAgent"
-    "emacs-describe" "emacs-find" "imenu" "tree-sitter" "web-fetch" "web-search"
+   ("Agent" "Ask" "InterruptAgent" "NoteWrite" "SendMessage" "TaskWrite" "WaitAgent" "emacs-describe"
+    "emacs-find" "execution-stop" "imenu" "tree-sitter" "web-fetch" "web-search"
     "xref-definitions" "xref-references")))
 
 (niwa-deftest niwa-tools-naming-retained (:quiet t)
@@ -211,8 +211,8 @@
     (niwa-preset-add-session-tool 'code)
     (niwa-preset-add-session-tool '(:tool ("niwa" "Outbox")))
     (should (equal (niwa-roster-test--offer 'Read)
-                   '(("ApplyPatch" "Bash" "Outbox" "Read" "eval" "imenu" "tree-sitter"
-                      "xref-definitions" "xref-references") ("StopExecution" "WriteStdin") nil (executions) nil)))))
+                   '(("ApplyPatch" "Outbox" "Read" "bash" "eval" "imenu" "tree-sitter"
+                      "xref-definitions" "xref-references") ("execution-io" "execution-stop") nil (executions) nil)))))
 
 (provide 'test-niwa-tools-naming)
 ;;; test-niwa-tools-naming.el ends here

@@ -77,7 +77,7 @@
                               "sh" nil t nil "-c"
                               "printf 'tool=new\\nshell=new\\n' > mixed.txt; printf 'untracked after\\n' > untracked.txt; printf 'ignored after\\n' > ignored.txt"))))
             (write-region "large after\n" nil "large.txt" t 'silent)
-            (niwa-request-note-untracked-effect request "Bash" "Outside exact tool records")
+            (niwa-request-note-untracked-effect request "bash" "Outside exact tool records")
             (niwa-test-rewind-chat--human-save human "human=dirty" "human=saved")
             (insert "Rewind this turn\n" (propertize "Done.\n" 'gptel 'response))
             (niwa--turn-commit fsm)
@@ -93,7 +93,7 @@
               (setq review (niwa-session-rewind-review-create session (list :file-plan rows :surviving-turns 0 :discarded-turns 1)))
               (if timeout
                   (progn (should-not candidates)
-                         (should (string-search "Bash and Eval edits are uncovered" (with-current-buffer review (buffer-string)))))
+                         (should (string-search "bash and Eval edits are uncovered" (with-current-buffer review (buffer-string)))))
                 (should (equal (mapcar (lambda (row) (plist-get row :path)) candidates) (list human mixed shell)))
                 (should (equal (mapcar (lambda (row) (plist-get row :after-text)) candidates)
                                '("human=dirty\n" "tool=new\nshell=old\n" "untracked before\n")))
@@ -124,7 +124,7 @@
   ()
   ,test
   (test)
-  :doc "finds Bash-style and human saves in a dirty Git workspace via gptel"
+  :doc "finds bash-style and human saves in a dirty Git workspace via gptel"
   (niwa-test-rewind-chat--workspace 'gptel)
   :doc "finds the same unselected differences via ACP"
   (niwa-test-rewind-chat--workspace 'acp)

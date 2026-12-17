@@ -547,7 +547,7 @@
             (should-not (bound-and-true-p gptel-mode))
             (insert "Prompt\n")
             (insert (propertize
-                     (concat "#+begin_tool\n(:name \"Bash\" :args (:command \"true\"))\n\noutput\n"
+                     (concat "#+begin_tool\n(:name \"bash\" :args (:command \"true\"))\n\noutput\n"
                              (niwa-tool-render-data-format
                               '(:kind bash :state running :execution-id "bounds-exec"
                                       :live-execution-p t :execution-output "output")
@@ -556,7 +556,7 @@
                      'gptel '(tool . "bounds-bash")))
             (insert (niwa--format-hook-audit-record
                      '(:type tool-result-rewrite :event "PostToolUse"
-                             :tool-name "Bash" :reason "retained audit evidence")))
+                             :tool-name "bash" :reason "retained audit evidence")))
             (insert (propertize
                      "#+begin_tool\n(:name \"ToolSearch\" :args (:query \"agents\"))\n\nfound\n#+end_tool\n"
                      'gptel '(tool . "bounds-search")))

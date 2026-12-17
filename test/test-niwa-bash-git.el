@@ -57,7 +57,7 @@ metadata snapshots around an inspection."
          (env (file-name-concat root "env"))
          (marker (file-name-concat root "executed"))
          ;; Preparation cannot know these entries: they arrive at the target
-         ;; afterward, including a name Bash cannot import as a variable.
+         ;; afterward, including a name bash cannot import as a variable.
          (prepared (niwa-bash-git-prepare '("git" "rev-parse" "--show-toplevel")))
          (process-environment
           (append (list "GIT_TEST_TARGET_ONLY=value\nwith=delimiters"

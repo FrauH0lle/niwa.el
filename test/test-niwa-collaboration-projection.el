@@ -440,7 +440,7 @@ Small value ranges repeat texts, so occurrence-numbered ids are exercised."
                "#+end_tool\n\n"))
     ;; No tool-use id: identity falls back to text and occurrence.
     (3 (concat "#+begin_tool\n"
-               (propertize "(:name \"Bash\" :args (:command \"true\"))\ndone\n"
+               (propertize "(:name \"bash\" :args (:command \"true\"))\ndone\n"
                            'gptel '(tool))
                "#+end_tool\n\n"))
     (4 (niwa--format-hook-audit-record
@@ -626,11 +626,11 @@ Small value ranges repeat texts, so occurrence-numbered ids are exercised."
                   (niwa-collaboration--projection-cache-transcript cache)))))))
 
 (niwa-deftest niwa-collaboration--canonical-records/live-inputs
-  (:doc "a retained Bash record follows its execution without a text change")
+  (:doc "a retained bash record follows its execution without a text change")
   (with-temp-buffer
     (niwa--transcript-org-mode)
     (insert "#+begin_tool\n"
-            (propertize "(:name \"Bash\" :args (:command \"make\"))\nstarted\n"
+            (propertize "(:name \"bash\" :args (:command \"make\"))\nstarted\n"
                         'gptel '(tool . "bash-1"))
             "#+end_tool\n")
     (let ((cache (niwa-collaboration--projection-cache-create))

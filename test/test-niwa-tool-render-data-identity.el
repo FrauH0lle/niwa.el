@@ -168,7 +168,7 @@
       (niwa--transcript-org-mode)
       (setq-local niwa--session (niwa-session--create)
                   gptel-mode t)
-      (let* ((tool (gptel-make-tool :name "Bash" :function #'ignore
+      (let* ((tool (gptel-make-tool :name "bash" :function #'ignore
                                     :description "Fixture." :args nil))
              (calls
               (cl-loop for n below 80 for id = (format "terminal-%s" n)
@@ -179,7 +179,7 @@
                                 :tool-use-id id
                                 :facts '(:state completed :outcome success :exit-code 0)
                                 :whole-output "terminal output"))
-                         (list :name "Bash" :id id :args nil
+                         (list :name "bash" :id id :args nil
                                :result (concat "initial output"
                                                (niwa-tool-render-data-format
                                                 '(:kind bash :state running)

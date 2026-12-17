@@ -1,8 +1,8 @@
-;;; niwa-execution-scheduler.el -- Fair Bash admission -*- lexical-binding: t -*-
+;;; niwa-execution-scheduler.el -- Fair bash admission -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
-;; Session-scoped readers/writer admission for managed Bash.  Recognized
+;; Session-scoped readers/writer admission for managed bash.  Recognized
 ;; read-only calls may overlap; every other call uses the exclusive lane.
 
 ;;; Code:

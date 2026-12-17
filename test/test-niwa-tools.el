@@ -79,7 +79,7 @@
   :doc "registers actions and editor queries without standalone inspection tools"
   (let ((gptel--known-tools nil))
     (niwa-tools-register)
-    (dolist (name '("Read" "Bash" "skill" "Inbox" "Outbox" "emacs-describe" "emacs-find"
+    (dolist (name '("Read" "bash" "skill" "Inbox" "Outbox" "emacs-describe" "emacs-find"
                     "imenu" "tree-sitter" "xref-definitions" "xref-references"))
       (should (eq (niwa-tool-gptel-tool (niwa-tool-get name "niwa"))
                   (gptel-get-tool (list "niwa" name)))))
@@ -1051,10 +1051,10 @@ function returning the states entered by test handlers."
   :doc "matches names and summaries case-insensitively with OR terms"
   (let ((catalog '((("niwa" "xref-references") . "Find references to a symbol")
                    (("niwa" "Edit") . "Replace text in a file")
-                   (("niwa" "Bash") . "Run a shell command"))))
+                   (("niwa" "bash") . "Run a shell command"))))
     (dolist (case '(("xref" "xref-references")
                     ("replace" "Edit")
-                    ("xref shell" "xref-references" "Bash")
+                    ("xref shell" "xref-references" "bash")
                     ("nothing")))
       (should (equal (cdr case)
                      (mapcar #'cadar (niwa-tools--search-catalog catalog (car case)))))))
@@ -1122,13 +1122,13 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
          (tools (mapcar (lambda (name)
                           (niwa-tool-gptel-tool
                            (niwa-tool-get name "niwa")))
-                        '("Read" "ApplyPatch" "eval" "Bash"))))
+                        '("Read" "ApplyPatch" "eval" "bash"))))
     (unwind-protect
         (progn
           (setf (niwa-session-plan-mode session) t)
           (plist-put (gptel-fsm-info fsm) :tools tools)
           (niwa-tools--handle-plan-tool-filter fsm)
-          (should (equal '("Read" "ApplyPatch" "Bash")
+          (should (equal '("Read" "ApplyPatch" "bash")
                          (mapcar #'gptel-tool-name
                                  (plist-get (gptel-fsm-info fsm) :tools))))
           (let* ((payload (append
@@ -1189,14 +1189,14 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
   (dolist (grant '(nil (:inspect tools)))
     (let* ((session (niwa-tools-test--make-session))
            (specs (append '((:tool "Read") (:tool "ApplyPatch") (:tool "eval")
-                            (:tool "Bash") (:discoverable notes))
+                            (:tool "bash") (:discoverable notes))
                           (when grant (list grant))))
            (agent (niwa-agent--create :name "worker" :frozen-p t :tools specs))
            (invocation (niwa-agent-invocation-create agent))
            (buf+fsm (niwa-tools-test--make-fsm-with-ctx invocation))
            (fsm (cdr buf+fsm))
            (info (gptel-fsm-info fsm))
-           (expected (append '("Read" "ApplyPatch" "Bash") (when grant '("NoteWrite")))))
+           (expected (append '("Read" "ApplyPatch" "bash") (when grant '("NoteWrite")))))
       (unwind-protect
           (progn
             (setf (niwa-session-plan-mode session) t
@@ -1216,7 +1216,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
          (tools (mapcar (lambda (name)
                           (niwa-tool-gptel-tool
                            (niwa-tool-get name "niwa")))
-                        '("Read" "ApplyPatch" "eval" "Bash"))))
+                        '("Read" "ApplyPatch" "eval" "bash"))))
     (unwind-protect
         (progn
           (with-current-buffer buf
@@ -1224,7 +1224,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
                         (niwa-request--create :plan-read-only t)))
           (plist-put (gptel-fsm-info fsm) :tools tools)
           (niwa-tools--handle-plan-tool-filter fsm)
-          (should (equal '("Read" "ApplyPatch" "Bash")
+          (should (equal '("Read" "ApplyPatch" "bash")
                          (mapcar #'gptel-tool-name
                                  (plist-get (gptel-fsm-info fsm) :tools)))))
       (kill-buffer buf))))
@@ -1253,20 +1253,20 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
     (unwind-protect
         (let ((visible (niwa-tools-visibility (cdr owner))))
           (should (funcall visible "eval"))
-          (should (funcall visible "Monitor"))
+          (should (funcall visible "monitor"))
           (should (funcall visible "CreateGoal"))
           (should-not (funcall visible "UpdateGoal"))
           (setf (niwa-session-plan-mode session) t)
           (setq visible (niwa-tools-visibility (cdr owner)))
           (should (funcall visible "Read"))
-          (should (funcall visible "Monitor"))
+          (should (funcall visible "monitor"))
           (should (funcall visible "ApplyPatch"))
           (should-not (funcall visible "eval"))
           (should-not (funcall visible "CreateGoal"))
           (should-not (funcall visible "UpdateGoal")))
       (kill-buffer (car owner))))
 
-  :doc "hides inherited Monitor tools from native and external agent owners"
+  :doc "hides inherited monitor tools from native and external agent owners"
   (let* ((session (niwa-tools-test--make-session))
          (owner (niwa-tools-test--native-owner session))
          (invocation (niwa-agent-invocation--create :parent-session session))
@@ -1276,8 +1276,8 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
           (setf (niwa-request-context (cdr owner)) info)
           (dolist (turn-owner (list (cdr owner) (gptel-make-fsm :info info)))
             (let ((visible (niwa-tools-visibility turn-owner)))
-              (should-not (funcall visible "Monitor"))
-              (should (funcall visible "Bash")))))
+              (should-not (funcall visible "monitor"))
+              (should (funcall visible "bash")))))
       (kill-buffer (car owner))))
 
   :doc "hides Ask from an unattended root and its agents until the owner takes over"
@@ -1299,7 +1299,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
           ;; A mail-, Router- or schedule-started turn has no one to answer.
           (let ((visible (niwa-tools-visibility (gptel-make-fsm :info wake))))
             (should-not (funcall visible "Ask"))
-            (should (funcall visible "Bash")))
+            (should (funcall visible "bash")))
           (with-current-buffer buffer (niwa--turn-publish-outcome wake 'success nil))
           (should-not (funcall (funcall child) "Ask"))
           ;; The owner's own turn takes the task over, also for later wakes.
@@ -1325,7 +1325,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
           ;; A Router turn answers no one, and still has Delegate and Notify.
           (let ((visible (niwa-tools-visibility (gptel-make-fsm :info routed))))
             (should-not (funcall visible "Ask"))
-            (should (funcall visible "Bash"))))
+            (should (funcall visible "bash"))))
       (kill-buffer buffer))))
 (niwa-deftest niwa-tools-native-roster
   (:before-each (progn (niwa-tool-clear-registry)
@@ -1441,7 +1441,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
           '(:type MONITOR_TERMINAL :sender "/root" :recipient "/root"
             :execution-id "e1" :description "w"
             :meta (:event-count 4 :termination "stopped")
-            :payload "Monitor w: stopped (4 events)."))))
+            :payload "monitor w: stopped (4 events)."))))
     (should (string-prefix-p
              "<agent-message type=\"EXECUTION\" sender=\"/root\" recipient=\"/root\" execution_id=\"e1\" description=\"build\" termination=\"exited\" outcome=\"failure\" exit_code=\"2\">"
              execution))

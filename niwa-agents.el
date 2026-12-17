@@ -624,14 +624,14 @@ Returns a cons (NAME . PLIST) suitable for the request-local role roster."
 delegation authority."
   :tools ((:tool "Read") (:tool "Glob") (:tool "Grep")
           (:discoverable read)
-          (:tool "ApplyPatch") (:discoverable edit) (:tool "Bash")
+          (:tool "ApplyPatch") (:discoverable edit) (:tool "bash")
           (:tool ("niwa" "eval"))
-          (:tool "WriteStdin")
+          (:tool "execution-io")
           (:discoverable code)
           (:discoverable web)
           (:discoverable elisp)
           (:discoverable (:inspect executions))
-          (:discoverable (:tool "StopExecution"))
+          (:discoverable (:tool "execution-stop"))
           (:discoverable (:tool "Ask"))
           (:discoverable (:tool ("niwa" "skill")))
           (:discoverable (:inspect skills))
@@ -686,7 +686,7 @@ modifies files."
 tries to break implementations through edge cases, tests, and code \
 review.  Cannot edit, write, or create files."
   :tools ((:tool "Read") (:tool "Glob") (:tool "Grep")
-          (:discoverable read) (:tool "Bash") (:tool ("niwa" "eval")) (:tool "WriteStdin")
+          (:discoverable read) (:tool "bash") (:tool ("niwa" "eval")) (:tool "execution-io")
           (:discoverable code)
           (:discoverable elisp)
           (:discoverable (:tool "Ask")))
@@ -704,7 +704,7 @@ review.  Cannot edit, write, or create files."
   :description "Dedicated code review agent.  Read-only -- inspects diffs and \
 returns prioritized structured findings as JSON."
   :tools ((:tool "Read") (:tool "Glob") (:tool "Grep")
-          (:discoverable read) (:tool "Bash") (:tool "WriteStdin")
+          (:discoverable read) (:tool "bash") (:tool "execution-io")
           (:discoverable code))
   :system-components
   '((role :file "agents/reviewer.md")

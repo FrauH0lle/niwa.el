@@ -1,7 +1,7 @@
 ;;; test-niwa-agent-control-mail-batch.el --- Coalesced durable mail -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; Production Monitor delivery, real sidecars, and cold consumer snapshots.
+;; Production monitor delivery, real sidecars, and cold consumer snapshots.
 
 ;;; Code:
 
@@ -70,7 +70,7 @@
     (niwa-agent-control-context-mailbox (plist-get restored :session))))
 
 (defun test-niwa-mail-batch--send (session id ack)
-  "Deliver one Monitor batch for ID through SESSION's production sink with ACK."
+  "Deliver one monitor batch for ID through SESSION's production sink with ACK."
   (test-niwa-execution--deliver-synthetic-event
    (list :type 'monitor-batch :session session :owner "/root"
          :facts (list :kind 'monitor :execution-id id :event-count 1
@@ -176,7 +176,7 @@
 (niwa-deftest niwa-agent-control-mail-batch/producer (:quiet t)
   ,test
   (test)
-  :doc "real Monitor producers retain lines until the shared commit and retry failed output"
+  :doc "real monitor producers retain lines until the shared commit and retry failed output"
   (test-niwa-mail-batch--fixture
    (lambda (session)
      (let* ((root (niwa-session-save-path session))
@@ -208,7 +208,7 @@
                       (process (niwa-execution-process--child-process
                                 (niwa-execution--record-child record)))
                       released)
-                 ;; Force real Monitor output while TRAMP is waiting on a
+                 ;; Force real monitor output while TRAMP is waiting on a
                  ;; different command. A remote live spool would reenter it.
                  (cl-letf (((symbol-function 'tramp-wait-for-output)
                             (lambda (&rest args)

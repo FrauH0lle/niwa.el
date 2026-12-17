@@ -95,9 +95,9 @@
             (should (equal "extra file\n"
                            (test-niwa-plan-draft--read (file-name-concat draft "untracked.txt"))))
             (let ((result (test-niwa-plan-draft--tool
-                           "Bash" :command "cat fixture.cfg >> input.txt && make check && pwd"
+                           "bash" :command "cat fixture.cfg >> input.txt && make check && pwd"
                            :description "Build with saved fixture")))
-              (ert-info ((format "Bash result: %S" result))
+              (ert-info ((format "bash result: %S" result))
                 (should (eq (plist-get result :status) 'success))
                 (should (string-search (directory-file-name draft) (plist-get result :result)))))
             (let ((result (test-niwa-plan-draft--tool
@@ -232,7 +232,7 @@
                       (lambda (_system _mcp _model _effort &optional id _hook)
                         (if id '(:meta ((responseMessageId . "implementation-answer")
                                         (responseText . "Implemented in the original checkout")
-                                        (toolBatches . [[((name . "Bash") (id . "implementation-check")
+                                        (toolBatches . [[((name . "bash") (id . "implementation-check")
                                                           (args . ((command . "grep -Fxq original input.txt && pwd > implementation.cwd")
                                                                    (description . "Check implementation checkout"))))]])))
                           `(:meta ((responseMessageId . "planning-answer")

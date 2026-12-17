@@ -115,7 +115,7 @@ With ALL, return all matching params, newest first."
                                              (if native (alist-get 'prompt (alist-get 'systemPrompt options))
                                                (format "%S" (plist-get data :messages)))))
                       (should (member "Read" tools))
-                      (should-not (member "Bash" tools)))
+                      (should-not (member "bash" tools)))
                     (when native
                       (niwa-test--await 5 "ACP prompt did not finish" finish-prompt)
                       (funcall finish-prompt)

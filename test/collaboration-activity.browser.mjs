@@ -389,7 +389,7 @@ test('source navigation loads exactly the host-located archive', async () => {
     assert.equal(await page.evaluate(() => window.sourceSent[0].segment), 2);
     await page.evaluate(() => window.sourceHistory.handle({t: 'history', reqId: window.sourceSent[0].reqId,
       segment: 2, final: true, records: [{id: 'tool-two', kind: 'tool', toolUseId: 'source-two',
-        presentation: {name: 'Bash', body: 'located output', collapsed: true}},
+        presentation: {name: 'bash', body: 'located output', collapsed: true}},
       {id: 'summary-two', kind: 'request-summary', text: '── Worked for 12s '}]}));
     assert.equal(await page.evaluate(() => window.sourceReveal), true);
     assert.equal(await page.locator('.history-segment[open]').count(), 1);
@@ -424,7 +424,7 @@ test('revealed sources use the unobscured transcript viewport', async () => {
           const container = document.getElementById(id);
           if (id === 'agent-transcript') container.innerHTML = '<div class="spacer"></div>';
           container.append(window.niwaTranscriptRenderer.renderRecord({id, kind: 'tool', toolUseId: `source-${id}`,
-            presentation: {name: 'Bash', body: id === 'history-body'
+            presentation: {name: 'bash', body: id === 'history-body'
               ? Array.from({length: 60}, (_, n) => `Oversized source line ${n}`).join('\n')
               : 'first output line\nsecond output line', collapsed: true}}));
           if (id === 'agent-transcript') container.insertAdjacentHTML('beforeend', '<div class="spacer"></div>');

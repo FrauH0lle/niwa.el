@@ -110,12 +110,12 @@ context.  The truncation marker names the artifact to Read for the rest."
   :group 'niwa)
 
 (defcustom niwa-execution-progress-delay 2
-  "Seconds before a managed Bash execution publishes live progress."
+  "Seconds before a managed bash execution publishes live progress."
   :type 'number
   :group 'niwa)
 
 (defcustom niwa-execution-progress-interval 0.25
-  "Seconds between managed Bash progress events while output arrives.
+  "Seconds between managed bash progress events while output arrives.
 Values below 0.25 are clamped so the UI receives at most four per second.
 A command printing nothing publishes only its elapsed time, once each
 `niwa-execution--quiet-progress-interval', or once each interval when
@@ -130,7 +130,7 @@ whole frame; a silent `sleep' used to publish four unchanged events and four
 row redraws a second.")
 
 (defconst niwa-execution-live-limit 64
-  "Maximum number of live managed Bash processes in one session.")
+  "Maximum number of live managed bash processes in one session.")
 
 (defconst niwa-execution--terminal-retention-seconds 60
   "Seconds a completed yielded execution remains pollable.")
@@ -276,7 +276,7 @@ context is never published to them.")
 ;;; State and environment
 
 (defun niwa-execution--managed-live-p (record)
-  "Return non-nil when RECORD is a user-visible live Bash execution."
+  "Return non-nil when RECORD is a user-visible live bash execution."
   (and (niwa-execution--record-execution-id record)
        (not (niwa-execution--record-finished-p record))))
 
@@ -699,7 +699,7 @@ SCOPE overrides SESSION's diagnostic ownership for sessionless helpers."
 
 
 ;;
-;;; Managed Bash interface
+;;; Managed bash interface
 
 (defun niwa-execution--spool-path (record)
   "Return RECORD's process-owned raw spool path."
@@ -1718,7 +1718,7 @@ process-filter appends use the published path."
        (niwa-execution--event record 'yield))
       (funcall (niwa-execution--record-callback record)
                (if (eq (niwa-execution--record-kind record) 'monitor)
-                   ;; Monitor stdout belongs to its mailbox batches, including
+                   ;; monitor stdout belongs to its mailbox batches, including
                    ;; output that arrived during a synchronous remote startup.
                    (niwa-execution--range-observation record '(:output ""))
                  (niwa-execution--observation record))))))
@@ -1905,15 +1905,15 @@ and uses DESCRIPTION and TIMEOUT-MS for its root-owned event lifetime.
 KIND `eval' uses the exclusive lane, without pipeline framing or input."
   (unless session
     (signal 'niwa-execution-error
-            (list "Managed Bash requires an active session")))
+            (list "Managed bash requires an active session")))
   (when (eq kind 'monitor)
     (unless (equal (or owner "/root") "/root")
-      (error "Monitor is available only to /root"))
-    (when tty (error "Monitor does not support TTY execution"))
+      (error "Tool monitor is available only to /root"))
+    (when tty (error "Tool monitor does not support TTY execution"))
     (unless (and (stringp description) (not (string-empty-p (string-trim description))))
-      (error "Monitor requires a non-empty description"))
+      (error "Tool monitor requires a non-empty description"))
     (unless (and (integerp timeout-ms) (<= 1000 timeout-ms 3600000))
-      (error "Monitor timeout_ms must be between 1000 and 3600000")))
+      (error "Tool monitor timeout_ms must be between 1000 and 3600000")))
   (when (eq kind 'eval)
     (when tty (error "Fresh Eval does not support TTY execution"))
     (setq read-only-p nil pipeline-marker nil pipeline-facts-function nil))
@@ -1932,7 +1932,7 @@ KIND `eval' uses the exclusive lane, without pipeline framing or input."
     (when (>= (niwa-execution--managed-count state)
               niwa-execution-live-limit)
       (signal 'niwa-execution-limit
-              (list "A session may have at most 64 live Bash processes")))
+              (list "A session may have at most 64 live bash processes")))
     (let* ((raw-command (plist-get tool-args :command))
            (command-text (and (stringp raw-command) raw-command))
            (command-properties
@@ -2086,7 +2086,7 @@ after WAIT-MS while the process remains live."
               (list "Execution input must be a string")))
     (when (and input-p (eq (niwa-execution--record-kind record) 'eval))
       (signal 'niwa-execution-input-error
-              (list "Eval accepts only empty polling input; use StopExecution to stop it")))
+              (list "Eval accepts only empty polling input; use execution-stop to stop it")))
     (when (and input-p (niwa-execution--record-observer record))
       (niwa-execution--flush-observer record))
     (when (niwa-execution--record-observer record)
@@ -2107,7 +2107,7 @@ after WAIT-MS while the process remains live."
            (niwa-execution--record-child record))))
        ((not (niwa-execution--record-tty-p record))
         (signal 'niwa-execution-input-error
-                (list "Pipe-mode Bash stdin is closed")))
+                (list "Pipe-mode bash stdin is closed")))
        ((or (niwa-execution--record-finished-p record)
             (niwa-execution--record-stop-p record)
             (not (niwa-execution-process-live-p
@@ -2220,7 +2220,7 @@ after WAIT-MS while the process remains live."
   (let ((record (niwa-execution--user-live-record session execution-id)))
     (unless (niwa-execution--record-tty-p record)
       (signal 'niwa-execution-input-error
-              (list "Pipe-mode Bash stdin is closed")))
+              (list "Pipe-mode bash stdin is closed")))
     (unless (niwa-execution-process-live-p
              (niwa-execution--record-child record))
       (signal 'niwa-execution-input-error
@@ -2284,21 +2284,21 @@ not active work and cannot keep session transfer or history changes blocked."
                (and session (niwa-session-execution-state session)))))
 
 (defun niwa-execution--live-monitor-p (record)
-  "Return non-nil when RECORD is a Monitor the owner can stop."
+  "Return non-nil when RECORD is a monitor the owner can stop."
   (and (eq (niwa-execution--record-kind record) 'monitor)
        (niwa-execution--managed-live-p record)))
 
 (defun niwa-execution-session-only-monitors (session)
-  "Return Monitor IDs if they are the only live executions in SESSION."
+  "Return monitor IDs if they are the only live executions in SESSION."
   (let ((records (niwa-execution--live-records session)))
     (when (seq-every-p #'niwa-execution--live-monitor-p records)
       (mapcar #'niwa-execution--record-execution-id records))))
 
 (defun niwa-execution-session-live-description (session)
-  "Describe live work in SESSION, preferring a Monitor the owner can stop."
+  "Describe live work in SESSION, preferring a monitor the owner can stop."
   (when-let* ((records (niwa-execution--live-records session)))
     (if-let* ((monitor (seq-find #'niwa-execution--live-monitor-p records)))
-        (format "Monitor %s (press k on its /ps row to stop it)"
+        (format "monitor %s (press k on its /ps row to stop it)"
                 (niwa-execution--record-execution-id monitor))
       "a live execution")))
 
@@ -2327,7 +2327,7 @@ A monitor waiting for events is live but not working."
     nil))
 
 (defun niwa-execution-monitoring-p ()
-  "Return non-nil while any session has a live Monitor.
+  "Return non-nil while any session has a live monitor.
 Monitors are not working (see `niwa-execution-working-p') but can wake a
 session at any moment, so they hold the sleep inhibitor."
   (catch 'monitoring

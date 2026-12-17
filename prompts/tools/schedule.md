@@ -10,8 +10,8 @@ Create, change or cancel session wake-ups and workspace jobs.
 
 ### When NOT to use `Schedule`
 
-- Waiting for agents or running commands: WaitAgent, Monitor and background
-  Bash completions already wake you.
+- Waiting for agents or running commands: WaitAgent, monitor and background
+  bash completions already wake you.
 
 ### How to use `Schedule`
 

@@ -477,7 +477,7 @@
         prompts)
     (make-directory (file-name-concat root "hooks") t)
     (with-temp-file (file-name-concat root "hooks" "hooks.json")
-      (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\","
+      (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\","
               "\"hooks\":[{\"type\":\"command\","
               "\"command\":\"echo hi\"}]}]}}"))
     (niwa-plugins-test--write-manifest
@@ -493,7 +493,7 @@
       (should (string-match-p "Version: 1.2.3" prompt))
       (should (string-match-p "Events: PreToolUse" prompt))
       (should (string-match-p
-               "Handlers: PreToolUse \\[Bash\\]: command echo hi"
+               "Handlers: PreToolUse \\[bash\\]: command echo hi"
                prompt))
       (should (string-match-p
                (regexp-quote (niwa-plugins-plugin-data-dir
@@ -532,7 +532,7 @@
                "{\"hooks\":{\"PreToolUse\":["
                "{\"matcher\":\"Read\",\"hooks\":[{\"type\":\"command\","
                "\"command\":\"echo read\"}]},"
-               "{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\","
+               "{\"matcher\":\"bash\",\"hooks\":[{\"type\":\"command\","
                "\"command\":\"echo bash\"}]}]}}")))
     (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_prompt) t)))
       (should (niwa-plugins-enable "demo" workspace)))
@@ -542,7 +542,7 @@
       (with-temp-file hooks-file
         (insert (concat
                  "{\"hooks\":{\"PreToolUse\":["
-                 "{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\","
+                 "{\"matcher\":\"bash\",\"hooks\":[{\"type\":\"command\","
                  "\"command\":\"echo bash\"}]},"
                  "{\"matcher\":\"Read\",\"hooks\":[{\"type\":\"command\","
                  "\"command\":\"echo read\"}]}]}}")))
@@ -572,7 +572,7 @@
                       (file-name-concat plugin-root "hooks" "hooks.json")))
                 (make-directory (file-name-directory hooks-file) t)
                 (with-temp-file hooks-file
-                  (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\","
+                  (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\","
                           "\"hooks\":[{\"type\":\"command\","
                           "\"command\":\"echo alias\"}]}]}}"))
                 (niwa-plugins-test--write-manifest

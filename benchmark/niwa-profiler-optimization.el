@@ -249,8 +249,8 @@ returns additional counters from one unprofiled workload run."
          (dotimes (index block-count)
            (let ((start (point)))
              (insert
-              (format "#+begin_tool (Bash :command \"echo %d\")\n" index)
-              (format "(:name \"Bash\" :args (:command \"echo %d\"))\n\n"
+              (format "#+begin_tool (bash :command \"echo %d\")\n" index)
+              (format "(:name \"bash\" :args (:command \"echo %d\"))\n\n"
                       index)
               (make-string body-bytes (+ ?a index))
               "\n#+end_tool\n")
@@ -308,7 +308,7 @@ returns additional counters from one unprofiled workload run."
                              :substring-bytes substring-bytes))))))
              (unless (and (save-excursion
                             (goto-char (point-min))
-                            (search-forward "Bash" nil t))
+                            (search-forward "bash" nil t))
                           (niwa-benchmark--draft-intact-p dock))
                (error "Tool benchmark lost its row or composer"))
              metrics)))))))

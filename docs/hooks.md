@@ -55,7 +55,7 @@ Lisp shape:
 
 ```elisp
 ((PreToolUse
-  ((:matcher "Bash"
+  ((:matcher "bash"
     :hooks ((:type command
              :command ".niwa/hooks/block-rm.sh"
              :timeout 10
@@ -114,7 +114,7 @@ JSON shape:
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "bash",
         "hooks": [
           {
             "type": "command",
@@ -132,7 +132,7 @@ JSON shape:
 ## Matching
 
 `matcher` is event-specific.  For tool events it matches the niwa tool
-name (`Bash`, `Read`, `ApplyPatch`, `Agent`, MCP names when wrapped).
+name (`bash`, `Read`, `ApplyPatch`, `Agent`, MCP names when wrapped).
 For agent events it matches agent role.  For compaction it matches
 `manual` or `auto`.
 
@@ -309,7 +309,7 @@ Top-level terminal events add:
 Command handlers receive the same data encoded as JSON with snake_case
 keys.  Their `cwd`, `workspace_root`, and `transcript_path` values are
 target-native paths.  Remote file names nested in `tool_input` are target-native
-too, while ordinary strings such as Bash command text are unchanged.
+too, while ordinary strings such as bash command text are unchanged.
 `execution_target` contains the session's structured target identity.  This
 lets a local user or plugin hook reason about a remote event without receiving
 a client-specific TRAMP prefix or pretending to have a remote process cwd.
@@ -373,8 +373,8 @@ validate
 ```
 
 `PreToolUse` sees validated arguments and may block the call, add advice,
-or rewrite arguments. Rewritten arguments are validated again. Bash command
-review is opt-in: configure a `PreToolUse` hook for Bash. It can block the call
+or rewrite arguments. Rewritten arguments are validated again. bash command
+review is opt-in: configure a `PreToolUse` hook for bash. It can block the call
 or advise the model; it does not mediate arbitrary live Lisp.
 
 `PostToolUse` runs after the handler and render transform, before provider

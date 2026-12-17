@@ -20,14 +20,14 @@ information; neither an example nor a good/bad pair is required for every tool.
 Avoid repeating a workflow policy across tools; suitability should explain this
 tool's actual behavior.
 
-Bash requires both `command` and a short human-readable `description`. The same
+bash requires both `command` and a short human-readable `description`. The same
 required-field schema feeds native provider tools and eval bridge validation;
 an omitted label is refused before execution rather than left to prompt advice.
 
 Tools with meaningful advanced behavior point to packaged Markdown and name
 the cases that need it. Read, Glob, and Grep share
 [`tools/files.md`](tools/files.md); ApplyPatch uses
-[`tools/applypatch.md`](tools/applypatch.md); Bash uses
+[`tools/applypatch.md`](tools/applypatch.md); bash uses
 [`tools/execution.md`](tools/execution.md); the eval specialist call shape is in
 [`tools/eval.md`](tools/eval.md) and the address families in
 [`tools/resources.md`](tools/resources.md). Models retrieve these through Read at stable
@@ -143,11 +143,11 @@ Provider projection adds hook context and repair feedback, persists oversized
 output when declared, queues any Goal-budget warning, then attaches render data
 and media. It does not feed that presentation back into the eval bridge.
 
-Bash checks session mutation authority at managed execution admission, using
-the analyzed command after hook rewrites. The pipeline does not apply Bash's
+bash checks session mutation authority at managed execution admission, using
+the analyzed command after hook rewrites. The pipeline does not apply bash's
 static mutating-tool flag to initialize session storage before native checks:
 read-only inspections and rejected Plan calls must not initialize project storage.
-Read-only Bash reuses already initialized artifact storage without updating Git
+Read-only bash reuses already initialized artifact storage without updating Git
 exclusions; an unsaved session uses the execution owner's temporary spool.
 Oversized provider projections likewise use only existing storage or truncate
 the presentation; they do not initialize an unsaved session. Complete execution
@@ -379,7 +379,7 @@ as the same authorized attempt Read receives. The key is not part of the
 provider schema. `SharedEdit`'s `source` is the one such argument.
 
 After native checks, the `capture-coverage` step records a turn’s mutating `eval`
-tools (Bash, eval), `edit` tools without `:snapshot-p`, and Agent and
+tools (bash, eval), `edit` tools without `:snapshot-p`, and Agent and
 SendMessage as untracked effects. The session keeps them per turn in the
 optional `:untracked-effects` field (absent means none); Rewind lists them as
 known coverage gaps. It has no reader for former directive attempts.
@@ -418,7 +418,7 @@ numbers or booleans: the JSON parser must consume the exact input and the
 result must validate, tolerating only range issues the clamp rule fixes in a
 later step of the same pass. Clamping is not invention: the bound is declared
 schema data, the repair is deterministic, and it is always reported in the
-corrective note and telemetry. WriteStdin advertises the union of its input and poll ranges;
+corrective note and telemetry. execution-io advertises the union of its input and poll ranges;
 its `chars`-dependent bounds remain handler policy and requested-versus-
 effective telemetry.
 Required `null` and required empty-object placeholders
@@ -667,12 +667,12 @@ adds that group to its catalog. Before extras and request restrictions:
 
 | Preset | Native tools | Deferred tools via live eval |
 | --- | --- | --- |
-| `niwa-implement` | Read, Bash, WriteStdin, Monitor, Glob, Grep, ApplyPatch, eval, skill, Notify, Schedule, Delegate, Inbox | Permitted specialists, including StopExecution and Agent |
-| `niwa-lean` | Read, Bash, ApplyPatch, eval | WriteStdin and StopExecution |
-| `niwa-bash` | Bash, eval | Read, WriteStdin and StopExecution |
+| `niwa-implement` | Read, bash, execution-io, monitor, Glob, Grep, ApplyPatch, eval, skill, Notify, Schedule, Delegate, Inbox | Permitted specialists, including execution-stop and Agent |
+| `niwa-lean` | Read, bash, ApplyPatch, eval | execution-io and execution-stop |
+| `niwa-bash` | bash, eval | Read, execution-io and execution-stop |
 
-Both lean presets include deferred execution inspection. Named roles with Bash
-also get native WriteStdin. Every named role gets native SendMessage, and a
+Both lean presets include deferred execution inspection. Named roles with bash
+also get native execution-io. Every named role gets native SendMessage, and a
 default agent gets it natively when its inherited catalog permits it, so
 reporting to a parent needs no lookup. Other capabilities, including configured
 wrapped tools, remain discoverable.
@@ -686,8 +686,8 @@ short descriptions that point to the `niwa://docs/tools/` manuals.
 Conversations offering native eval with specialist context enabled receive a
 retained **specialist tool listing**; the lean presets (`niwa-lean`,
 `niwa-bash`) omit the listing and keep manual access through Read.
-Bash-only callers can use live eval with
-`(niwa-call-tool "Read" :file_path "tools://")` when permitted; Bash itself
+bash-only callers can use live eval with
+`(niwa-call-tool "Read" :file_path "tools://")` when permitted; bash itself
 does not interpret addresses. Neither lean preset adds skill. An explicit
 `$skill` in the composer uses user preparation independently of model tools;
 reading `skill://` never invokes it. The listing names catalog tools the
@@ -875,7 +875,7 @@ The view binds `niwa-tool-render-summary-only` while requesting an initially
 collapsed row. Renderers may then omit body and child-row construction, while
 retaining the same header, status, visibility, grouping and disclosure decisions.
 An initially expanded rendering must still supply its body. Expansion and browser
-projection request the full rendering. Bash uses this context to defer output
+projection request the full rendering. bash uses this context to defer output
 cleanup and command-prefix construction; eval defers returned-value formatting,
 line counting and child-row construction. Metadata decoding and status
 classification still happen before the collapsed row is shown.
@@ -891,7 +891,7 @@ the visible result: `error` when `niwa-view--tool-result-error-p` matches,
 otherwise `success`. Lookup tries the exact status first, then `default`, then
 the generic renderer. Built-in count and success-summary renderers register
 only for `success`, so a failed search, fetch, or mutation uses the generic
-error summary and retains its diagnostic body. Bash and eval retain
+error summary and retains its diagnostic body. bash and eval retain
 their structured failure details. This dispatch also applies to nested calls
 and wrapped tools; unregistered tools use the generic renderer.
 
@@ -1048,10 +1048,10 @@ truncated but not persisted according to
 the canonical status produced at the handler boundary. Every
 oversized preview keeps equal head and tail budgets, prefers nearby newline
 boundaries, and reports the exact omitted character count. The persisted file
-remains complete. Bash and eval do not apply an earlier prefix-only cap. Ephemeral requests and calls without durable session storage cannot persist
+remains complete. bash and eval do not apply an earlier prefix-only cap. Ephemeral requests and calls without durable session storage cannot persist
 output.
 
-Per-tool character limits are: Grep 20k, Bash/eval 30k,
+Per-tool character limits are: Grep 20k, bash/eval 30k,
 Glob 30k, Ask 30k, `xref-definitions`, `xref-references` and `imenu` 20k, `tree-sitter` 30k,
 web-fetch 50k. Read/ApplyPatch: nil (self-bounded or short). Agent
 `RESULT` mailbox records inline at most a 32,768-character preview of the final response;
@@ -1062,7 +1062,7 @@ terminal outcome.
 
 Native tool implementations launch short-lived external helpers through the
 `niwa-execution.el` facade, backed by the same opaque process owner used by
-Bash and batch eval.
+bash and batch eval.
 The external-helper execution boundary returns an idempotent cancellation
 function. Sessionless request owners can stop their own helper children while
 preserving normal terminal delivery and cleanup. Glob/Grep return this handle
@@ -1134,19 +1134,19 @@ output-limit text labeled partial and passed through the existing result
 bounds. Result ordering is unspecified. Incomplete and failed searches tell
 the model which path or expression fields to narrow before retrying.
 
-## Managed Bash execution
+## Managed bash execution
 
-`niwa-tool-exec.el` owns Bash execution and rendering. Bash runs directly on
+`niwa-tool-exec.el` owns bash execution and rendering. bash runs directly on
 the session's execution target. Read-only classification selects the overlapping
 reader lane; it does not grant or deny execution.
 
-Bash source normally runs through `bash -lc`, so login-shell initialization
+bash source normally runs through `bash -lc`, so login-shell initialization
 contributes to the requested command's output. Analyzer-proven read-only calls
 instead use `bash --noprofile --norc -p -c` to avoid startup-file and environment
 side effects. Both forms begin the script by unsetting `CDPATH`, after any
 login initialization, so `cd NAME` starts in the current directory. If a login
 profile made `CDPATH` readonly, the script prints why and exits with status 126 without running the
-command. Managed Bash has no automatic timeout; use
+command. Managed bash has no automatic timeout; use
 the native `timeout` command when the command itself needs a deadline. On Unix,
 Emacs places each child in a dedicated process group, and niwa sends TERM
 followed by KILL to the whole group. Local descendants that moved into a group
@@ -1173,7 +1173,7 @@ An unclaimed result after a failed mailbox delivery remains pollable by its
 original owner, but does not block those operations once delivery has ended;
 neither do retained results already delivered.
 
-Bash waits up to `yield_time_ms` (10 seconds by default; the declared
+bash waits up to `yield_time_ms` (10 seconds by default; the declared
 250-30000ms schema range is enforced by the input-repair clamp with a
 corrective note, and a non-numeric value is rejected by validation). A command
 that finishes first returns normally and discards its temporary spool when all
@@ -1194,17 +1194,17 @@ PTY and Interrupt requests there; Stop remains available for the direct child.
 If the managed spool cannot be written, niwa records the file error,
 settles with `output-write-failed`, and starts the same bounded TERM/KILL path;
 unwritten chunks never advance output counters or previews.
-WriteStdin advertises a static 250-300000ms union range. Empty polls default
+execution-io advertises a static 250-300000ms union range. Empty polls default
 to 5000ms and use 5000-300000ms; input writes default to 250ms and use
 250-30000ms. These mode-dependent bounds remain handler policy because they
-depend on `chars`. `WriteStdin` sends ordinary input only to
+depend on `chars`. `execution-io` sends ordinary input only to
 PTYs. Ctrl-C is written through a PTY or signals the pipe-mode process group.
 Every observation returns only the newly unread output. `sessions://current/executions/`
-exposes only the caller's yielded handles, and `StopExecution` terminates only
+exposes only the caller's yielded handles, and `execution-stop` terminates only
 a handle owned by that caller. Input and stop inherit that execution authority
-from the same owner. Successful empty-input `WriteStdin` polls remain model-visible but do
+from the same owner. Successful empty-input `execution-io` polls remain model-visible but do
 not create separate view rows, whether they return no output, new output, or
-terminal facts: the initiating Bash row owns that output and status. Actual input,
+terminal facts: the initiating bash row owns that output and status. Actual input,
 Ctrl-C, and stop actions remain compact linked interactions with their
 submitted input available on disclosure; failed control operations, including
 denials and invalid handles, remain visible. A successfully collected nonzero
@@ -1212,7 +1212,7 @@ command exit is not a failed polling operation. The model still receives each
 observation, and retained polling and delivery records remain inspectable in
 execution history. Direct and eval child execution tools follow the same
 presentation rules.
-Each `WriteStdin` attempt records
+Each `execution-io` attempt records
 its requested `yield_time_ms` and the
 effective wait, making omitted or stale tool arguments visible without storing
 stdin or process output. Terminal facts record PTY mode and preserve the raw
@@ -1223,7 +1223,7 @@ observation advances one private unread cursor and returns canonical execution
 facts separately from the raw output. Unread ranges beyond 2000 characters use
 the shared newline-aware,
 equal head-and-tail preview while the retained artifact remains complete.
-The initiating Bash row shows the first command line (truncated to 60 columns),
+The initiating bash row shows the first command line (truncated to 60 columns),
 explicit running, failure, interruption or lost state, and elapsed time. Its
 output disclosure starts collapsed while live and stays collapsed on settlement
 unless the reader explicitly opened it; expansion shows the exact full command
@@ -1234,7 +1234,7 @@ resemble a model-facing `<bash-execution .../>` envelope. Only a rendered tool
 result whose hidden data marks an appended model-facing envelope has that
 envelope removed from its expanded body.
 
-Ordinary Bash executions publish transient progress after two seconds: at most four
+Ordinary bash executions publish transient progress after two seconds: at most four
 times per second while output arrives, and once a second while the command is
 silent, which keeps its whole-second elapsed time current. Quiet updates share
 whole-second clock ticks with housekeeping and elapsed metadata. The transition
@@ -1244,14 +1244,14 @@ the four-updates-per-second bound. A longer
 least that long apart, still on whole-second ticks. Output read while a remote operation binds the editor's timer
 list away moves the pending event on the top-level list rather than arming a
 second chain of events. Each event refreshes the row; callbacks due
-together share a host wakeup. The existing Bash row receives the
+together share a host wakeup. The existing bash row receives the
 bounded live output tail and updates its status and elapsed time without
 creating another output owner. A missed exit sentinel is noticed within a
 second.
 These progress updates live only in bounded view state and never create
 transcript turns. Events carry the originating data buffer and durable tool-use
 ID, so the matching main or agent view is selected directly. A progress or
-terminal event replaces only that source-backed Bash row. A missing view row
+terminal event replaces only that source-backed bash row. A missing view row
 schedules an incremental recovery only when the transcript already contains
 its source (or a compound call's source-owning parent). A call that has not yet
 entered the transcript keeps its bounded progress cache; normal stream and
@@ -1268,7 +1268,7 @@ Agent data buffers run the final-boundary retry even when no transcript view is
 open.
 
 Terminal delivery has one publisher. The yield boundary first reconciles an
-already-exited child, so its initiating Bash call receives completion instead
+already-exited child, so its initiating bash call receives completion instead
 of a stale live handle. A yielded terminal result remains owner-pollable for 60
 seconds; repeated polls return the same observation without publishing another
 terminal event or mailbox message. If a yielded process exits independently,
@@ -1282,7 +1282,7 @@ the turn's heading and begins with the background notice lines. The result
 itself still arrives through the ordinary mailbox delivery (the native
 inbox or the Claude Code turn-start batch). A stop by the user or the model
 does not wake. A result the model already read, at its next step, through
-`WriteStdin`, or through `StopExecution`, does not wake again, and several
+`execution-io`, or through `execution-stop`, does not wake again, and several
 completions while idle start one turn. The wake starts a new request and keeps
 sticky Plan. It waits like a queued follow-up (see [view](view.md) for the idle-work order and
 holds); a failed save means no wake, and a wake that cannot start leaves the
@@ -1299,7 +1299,7 @@ live execution listings.
 Only commands that actually yielded produce a completion breadcrumb, which sits
 at the original command row. The one line names the command and terminal
 outcome (completed, failed, stopped, or timed out) and links to the original
-Bash result; it has no expandable output copy or second metadata summary.
+bash result; it has no expandable output copy or second metadata summary.
 Foreground completions produce none. The durable
 presentation identity is the session, owning agent, and execution ID, not
 command text, so repeated polls, event retries, and later mailbox delivery do
@@ -1320,7 +1320,7 @@ explicitly identifies missing evidence. A parent receiving a child's forwarded
 answer.
 
 The view's **background work** panel lists active agents, yielded commands and
-Monitors, with an execution's owner when it is not `/root`. A Bash row shows
+Monitors, with an execution's owner when it is not `/root`. A bash row shows
 the call's `description` when the model gave one, else the command. Click or
 RET expands one item locally, without navigating away from the composer; an
 execution shows its bounded output preview. Explicit actions open full output
@@ -1340,13 +1340,13 @@ mode and output bytes. Details include the bounded live tail
 and current spool path. The user may send a PTY line, signal Ctrl-C, stop the
 process group, or open the spool. `/stop EXECUTION_ID` stops directly; bare
 `/stop` stops every live execution in the session. These user controls do not
-widen model tool authority: `WriteStdin`, live status, and
-`StopExecution` remain scoped to the calling owner and yielded handles.
+widen model tool authority: `execution-io`, live status, and
+`execution-stop` remain scoped to the calling owner and yielded handles.
 Progress and completion refresh the table in place, and terminal rows
 disappear instead of becoming tombstones.
 
 Terminal facts preserve the raw exit code and derive a separate `outcome`.
-For a final outer pipeline, Bash also reports `pipeline_exit_codes` and
+For a final outer pipeline, bash also reports `pipeline_exit_codes` and
 one-based `pipeline_failed_stages`. A genuine stage failure makes `outcome`
 `failure` even when the last stage and raw `exit_code` are zero; a short line
 identifies the failed stages. Nonfinal SIGPIPE (141) is benign when a downstream
@@ -1388,8 +1388,8 @@ sequential or conditional lists, make stage identity ambiguous: captured exit
 codes remain visible, but
 `pipeline_classification="unavailable"` leaves the shell outcome unchanged.
 This is final-pipeline observation, not an audit of every earlier command.
-Both local and TRAMP execution explicitly launch Bash, independent of the
-target's default login shell; a missing Bash executable is a launch failure.
+Both local and TRAMP execution explicitly launch bash, independent of the
+target's default login shell; a missing bash executable is a launch failure.
 
 Without a classified pipeline, zero is `success`. Exit one is `no-match` for
 one proven simple `grep` or `rg` command, `different` for `diff`, and `false`
@@ -1401,7 +1401,7 @@ output is never prefixed or rewritten to encode the outcome. Model-visible XML
 and UI render data consume the same canonical fact snapshot; the XML also
 repeats the exact command so parallel same-name calls remain self-identifying.
 
-Analyzer-proven read-only Bash calls may overlap within one session. Unknown,
+Analyzer-proven read-only bash calls may overlap within one session. Unknown,
 unparsable, and mutating calls use the exclusive lane. Admission is FIFO: once
 an exclusive call is waiting, later readers wait behind it, preventing writer
 starvation. Main and sub-agent owners share their session's scheduler, while
@@ -1411,7 +1411,7 @@ running under its original owner and resource boundary without blocking later
 admission. Before starting queued work, admission rechecks that a retained agent
 owner is still active and settles rejected work without spawning a process.
 
-A remote mutating Bash command first acquires or verifies the session's portable
+A remote mutating bash command first acquires or verifies the session's portable
 mutation lease and durably arms its unsettled-mutation latch before process
 launch is attempted. Yield releases the scheduler lane, so more than one
 mutating process can remain armed; one clean settlement cannot clear the latch
@@ -1425,7 +1425,7 @@ provable writer. Lifecycle teardown gives a final KILL one bounded proof
 interval before it decides whether the latch can clear. Process records,
 timers, and spools remain transient.
 
-At most 64 managed Bash processes may be live in one session. The sixty-fifth
+At most 64 managed bash processes may be live in one session. The sixty-fifth
 is refused before spawn without evicting existing work. Foreground work remains
 owned by its initiating request; yielding detaches it from later request aborts
 without changing its session, model owner, or working directory.
@@ -1434,16 +1434,16 @@ they would bypass this lifecycle. Remaining descendants are terminated when
 the managed shell exits: the captured process group is signalled once and then
 force-killed after a single bounded cleanup interval, and the record settles
 only after that. Run a service that must outlive its command outside managed
-Bash.
+bash.
 
 Execution lifetime follows ownership rather than transcript visibility. Agent
-termination synchronously discards only that canonical agent's Bash and native
+termination synchronously discards only that canonical agent's bash and native
 helper children; data-buffer teardown, package uninstall, and Emacs exit do the
 same for every child in the session, including queued scheduler work and
 process-group descendants. Record-owned teardown also releases helper scratch
 directories when normal callbacks are suppressed. Ordinary yielded completion
 still uses the captured owner context and never launches an unsolicited model
-request. Bash, eval, and filesystem helpers all resolve that owner through the
+request. bash, eval, and filesystem helpers all resolve that owner through the
 same request-first execution-context resolver.
 
 ### Real transport acceptance
@@ -1470,7 +1470,7 @@ descendant that survived, and clean its process group.
 For a disposable local matrix, the repository provides one OCI target image
 used by Docker, Podman, and SSH.  The launcher builds it, starts one container
 per runtime, routes SSH through the Docker instance, temporarily installs the
-pinned Bash tree-sitter grammar when absent, runs the acceptance file, and
+pinned bash tree-sitter grammar when absent, runs the acceptance file, and
 removes its containers, grammar, and temporary credentials.  It deliberately
 supplies no `--privileged`, capability, or security-profile override; the same
 default-run core transport matrix is a CI gate:
@@ -1479,25 +1479,25 @@ default-run core transport matrix is a CI gate:
 test/run-remote-acceptance.sh
 ```
 
-## Monitor
+## monitor
 
-`Monitor` runs a watcher whose repeated stdout lines should reach the root model
-as events. For a single eventual result, use Bash (for example, an `until` loop)
-and let its completion wake the model instead. Monitor is native in the
+`monitor` runs a watcher whose repeated stdout lines should reach the root model
+as events. For a single eventual result, use bash (for example, an `until` loop)
+and let its completion wake the model instead. monitor is native in the
 implementation preset, hidden from retained agents, and rejected by the handler
 for any owner other than `/root`.
 
 The required arguments are `command` and a non-empty `description`, shown on
 every event. `timeout_ms` defaults to 300000 (five minutes) and must be an integer
 from 1000 to 3600000. There is no `tty` argument: stdin is closed at launch.
-Monitor launches directly, like Bash, and uses the same shell startup rules.
+monitor launches directly, like bash, and uses the same shell startup rules.
 Any stdout emitted by the selected shell's startup is event output.
 
-After scheduler admission and launch, Monitor yields immediately, releasing its
+After scheduler admission and launch, monitor yields immediately, releasing its
 scheduler slot. The initial result contains execution metadata, not a second
 copy of stdout. The process continues across model turns under its captured
-owner and execution boundary, with its timeout measured from launch. Monitor's
-deadline does not add a deadline to ordinary Bash.
+owner and execution boundary, with its timeout measured from launch. monitor's
+deadline does not add a deadline to ordinary bash.
 
 Only stdout becomes events. Native separated stderr joins the retained output
 file but never triggers a line event. Local and direct-async launches separate
@@ -1524,7 +1524,7 @@ the execution ID and description, with a runtime-only wake mark; omitted lines
 are summarized on the last record (`omitted` attribute plus the model-visible
 note). Events carry the framed lines (`:monitor-lines`, `:monitor-omitted`) so
 consumers never split a payload. It follows the same idle-wake holds
-and delivery path as background Bash completion above. Event text is tool
+and delivery path as background bash completion above. Event text is tool
 output, never a user instruction. More than 100 lines in a rolling 60-second
 window, or more than 64 KiB of that monitor's unread mailbox events, stops the
 process with termination `flood`.
@@ -1535,14 +1535,14 @@ carries `event_count`, `termination`, `outcome` and `exit_code` and whose body
 is the terminal notice. Natural exit
 reports the exit code; expiry says to re-arm explicitly; flooding says to
 restart with a tighter filter. These notices wake the idle model. A deliberate
-stop through `StopExecution` or the user controls folds pending lines into a
+stop through `execution-stop` or the user controls folds pending lines into a
 non-waking terminal notice. Teardown discards pending publication instead of
 reviving a closed owner.
 
-`sessions://current/executions/` includes live root-owned yielded monitors. `WriteStdin` with
+`sessions://current/executions/` includes live root-owned yielded monitors. `execution-io` with
 empty `chars` polls their combined stdout/stderr spool, not just event lines;
 ordinary input is rejected. Ctrl-C can signal the process, but does not promise
-termination or a non-waking completion. Use `StopExecution` to stop the watcher
+termination or a non-waking completion. Use `execution-stop` to stop the watcher
 with the non-waking stop semantics. Observing a terminal result clears its
 pending wake.
 
@@ -1696,7 +1696,7 @@ the old run failed. When a run starts, the session is
 created without a window, its preset, model and effort set to the schedule's
 choices, saved, and the prompt submitted as a quiet
 `workspace-schedule` turn (annotated when it starts at least a minute late).
-Every later turn in the session, such as a wake-up, Monitor or Goal turn,
+Every later turn in the session, such as a wake-up, monitor or Goal turn,
 therefore uses those choices too, until someone changes the
 selection in that session; global defaults and other sessions are untouched.
 The record then holds `launched` and the session id, or `setup-error` with the
@@ -1911,5 +1911,5 @@ does not publish replies.
 ## eval execution scope
 
 Use live eval for editor state or to compose Niwa tools. Use batch eval for
-separate Lisp computation and Bash for shell commands. Neither eval mode is
+separate Lisp computation and bash for shell commands. Neither eval mode is
 sandboxed. See [eval process and state](tools/execution.md#eval-process-and-state).

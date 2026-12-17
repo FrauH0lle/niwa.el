@@ -556,7 +556,7 @@ target, so it stays off the startup path."
   ;; Define custom tools
   (niwa-tools-register)
 
-  ;; Reflect managed Bash progress in the view and secure independent
+  ;; Reflect managed bash progress in the view and secure independent
   ;; completions in the original owner's mailbox.
   (add-hook 'niwa-execution-event-functions
             #'niwa-view-stream-handle-execution-event)

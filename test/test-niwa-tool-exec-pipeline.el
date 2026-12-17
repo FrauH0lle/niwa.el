@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Exercise final pipeline reporting through the registered Bash tool.
+;; Exercise final pipeline reporting through the registered bash tool.
 
 ;;; Code:
 
@@ -36,7 +36,7 @@
   (:quiet t)
   ,test
   (test)
-  :doc "registered Bash preserves raw exit and control flow while exposing pipeline failure"
+  :doc "registered bash preserves raw exit and control flow while exposing pipeline failure"
   (let* ((root (make-temp-file "niwa-bash-pipeline-" t))
          (session (niwa-skills-test--make-session "pipelines" root)))
     (unwind-protect
@@ -83,7 +83,7 @@
                    (cons "x=a[${ trap \"exit 42\" EXIT; printf 0; }]"
                          process-environment))
                   ;; Same-shell command substitution is not available in every
-                  ;; Bash.  Preserve the shell's actual status for this input.
+                  ;; bash.  Preserve the shell's actual status for this input.
                   (expected-exit
                    (if (eq (nth 1 case) 'native)
                        (with-temp-buffer
@@ -91,11 +91,11 @@
                      (nth 1 case)))
                   result)
               (niwa-pipeline-run-tool-outcome
-               (niwa-tool-ensure "Bash")
+               (niwa-tool-ensure "bash")
                (lambda (value) (setq result value))
                (append (list :command (car case) :description "Test pipeline status")
                        (when (nth 4 case) '(:tty t))))
-              (with-timeout (10 (ert-fail "Bash pipeline did not settle"))
+              (with-timeout (10 (ert-fail "bash pipeline did not settle"))
                 (while (null result) (accept-process-output nil 0.02)))
               (let ((facts (plist-get result :render-data))
                     (text (plist-get result :result)))
@@ -123,7 +123,7 @@
                                  (file-attributes (file-name-concat root "redirected")))))))))
           (let (started settled)
             (niwa-pipeline-run-tool-outcome
-             (niwa-tool-ensure "Bash")
+             (niwa-tool-ensure "bash")
              (lambda (value) (setq started value))
              '(:command "bash -c 'until test -e pipeline-ready; do sleep 0.02; done'; false | cat"
                         :yield_time_ms 250
@@ -134,7 +134,7 @@
               (should (stringp id))
               (write-region "" nil (file-name-concat root "pipeline-ready") nil 'silent)
               (niwa-pipeline-run-tool-outcome
-               (niwa-tool-ensure "WriteStdin")
+               (niwa-tool-ensure "execution-io")
                (lambda (value) (setq settled value))
                (list :execution_id id :yield_time_ms 5000))
               (with-timeout (10 (ert-fail "Yielded pipeline did not settle"))
@@ -148,7 +148,7 @@
             (cl-letf (((symbol-function 'niwa-tool-exec--pipeline-source)
                        (lambda (source _marker &optional _original-source) source)))
               (niwa-pipeline-run-tool-outcome
-               (niwa-tool-ensure "Bash")
+               (niwa-tool-ensure "bash")
                (lambda (value) (setq result value))
                '(:command "for f in *.el; do printf '%s\\n' \"$f\"; false; done | tail -1"
                           :description "Negative pipeline control"))

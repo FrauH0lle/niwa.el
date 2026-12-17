@@ -584,7 +584,7 @@ next turn started in the same buffer; that turn's state is left alone."
   invocation)
 
 (defun niwa-agent-runtime--handle-provider-result (invocation response)
-  "Settle INVOCATION from provider RESPONSE, or hold for yielded Bash.
+  "Settle INVOCATION from provider RESPONSE, or hold for yielded bash.
 A settlement that fails before commit is retried once after this callback
 unwinds, so a transient write failure does not hold the turn's slot."
   (if (and (stringp response)
@@ -626,7 +626,7 @@ outlasts it still holds the slot until interrupted, add backoff if seen."
 
 (defun niwa-agent-runtime-queue-execution-completion
     (context owner body &optional meta acknowledgement)
-  "Secure yielded Bash BODY for invocation CONTEXT owned by OWNER.
+  "Secure yielded bash BODY for invocation CONTEXT owned by OWNER.
 META carries structural facts for the delivered record's opening tag.
 While the agent still works, BODY goes to its own mailbox and reaches it at
 its next provider request.  Once it has answered, BODY goes to its caller with

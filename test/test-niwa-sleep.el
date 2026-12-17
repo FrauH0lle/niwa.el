@@ -307,7 +307,7 @@ Registry corrupt"
 (niwa-deftest niwa-sleep-monitor-reason ()
   ,test
   (test)
-  :doc "a live Monitor alone holds the inhibitor and ending it releases"
+  :doc "a live monitor alone holds the inhibitor and ending it releases"
   (let* ((root (make-temp-file "niwa-sleep-monitor-" t))
          (session (test-niwa-execution--session root)))
     (unwind-protect

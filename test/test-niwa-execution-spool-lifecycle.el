@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Real managed Bash output stays raw while running and while WriteStdin may
+;; Real managed bash output stays raw while running and while execution-io may
 ;; still poll its terminal result.  The production retirement timer, rather
 ;; than a direct compressor call, makes retained output eligible for gzip.
 
@@ -36,7 +36,7 @@
             "print('terminal-poll-tail', flush=True)\n"))))
 
 (niwa-deftest niwa-execution-spool-lifecycle/terminal-polls
-  (:doc "WriteStdin retains raw output until the natural terminal retirement callback")
+  (:doc "execution-io retains raw output until the natural terminal retirement callback")
   (let* ((root (make-temp-file "niwa-spool-lifecycle-" t))
          (session (test-niwa-execution--session root))
          (default-directory (file-name-as-directory root))

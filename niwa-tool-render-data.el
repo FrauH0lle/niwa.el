@@ -590,7 +590,7 @@ Numbered ToolCall child ids select only their exact nested call metadata."
 (defun niwa-tool-render-data--reconcile-running
     (data successor-execution-ids &optional lost-monitor)
   "Return (REPAIRED-DATA . COUNT) for stale executions in DATA.
-ToolCall render data may contain other ToolCalls and Bash calls; repair their
+ToolCall render data may contain other ToolCalls and bash calls; repair their
 children without changing successful siblings or unrelated outer metadata.
 SUCCESSOR-EXECUTION-IDS identifies records with newer facts.  Call
 LOST-MONITOR with the repaired facts for each monitor actually lost."

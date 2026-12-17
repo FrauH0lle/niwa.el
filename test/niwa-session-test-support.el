@@ -151,8 +151,8 @@ The caller releases the lease, removes DIRECTORY and clears the workspace regist
     (tool-use-id render-data)
   "Return a tool block owned by TOOL-USE-ID with RENDER-DATA."
   (propertize
-   (concat "#+begin_tool (Bash :command \"true\")\n"
-           "(:name \"Bash\" :args (:command \"true\"))\n\n"
+   (concat "#+begin_tool (bash :command \"true\")\n"
+           "(:name \"bash\" :args (:command \"true\"))\n\n"
            (niwa-tool-render-data-format
             render-data tool-use-id)
            "#+end_tool\n")

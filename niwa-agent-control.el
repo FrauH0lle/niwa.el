@@ -1289,7 +1289,7 @@ the producer until this acknowledgement."
 
 (defun niwa-agent-control-enqueue-monitor-events
     (session execution-id description entries wake &optional acknowledge)
-  "Queue Monitor ENTRIES for SESSION's root with one durable commit.
+  "Queue monitor ENTRIES for SESSION's root with one durable commit.
 Each entry is (BODY META TERMINAL): BODY is the record text, META a plist of
 structural facts carried as opening-tag attributes, and TERMINAL makes the
 record the monitor's `MONITOR_TERMINAL' notice instead of an event.
@@ -1411,7 +1411,7 @@ this mail together with its transcript repairs, not as a separate write."
           (puthash id t seen)
           (let ((record (list :type 'MONITOR_TERMINAL :sender "/root"
                               :recipient "/root" :execution-id id
-                              :description (or (plist-get facts :description) "Monitor")
+                              :description (or (plist-get facts :description) "monitor")
                               :payload (concat "This monitor was lost when the session was restored. "
                                                "It is not running; start it again explicitly if needed.")
                               :timestamp (current-time)
@@ -1438,7 +1438,7 @@ The model already received that result through another path."
         (plist-put record :wake nil)))))
 
 (defun niwa-agent-control-monitor-unread-bytes (session execution-id)
-  "Return the payload bytes of EXECUTION-ID's unread Monitor records in SESSION."
+  "Return the payload bytes of EXECUTION-ID's unread monitor records in SESSION."
   (let ((bytes 0))
     (dolist (record (and session (niwa-session-messages session)))
       (when (and (eq (plist-get record :type) 'MONITOR)
@@ -1812,7 +1812,7 @@ longer runs INVOCATION."
              (previous-result (niwa-agent-record-settled-result record))
              (previous-outcome (niwa-agent-record-settled-outcome record))
              (previous-metadata (niwa-agent-record-model-metadata record))
-             ;; Completions of the agent's own Bash it never read go to the
+             ;; Completions of the agent's own bash it never read go to the
              ;; caller with the result.
              (own-path (niwa-agent-record-path record))
              (own-queue (niwa-agent-record-mailbox record))

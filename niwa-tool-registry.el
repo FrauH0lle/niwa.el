@@ -63,7 +63,7 @@ other consumers invoke renderers with this variable nil.")
 Parallel struct alongside `gptel-tool'.  `niwa-tool' holds behavioral
 metadata (permissions, groups, read-only status).  The `gptel-tool' is
 created as a side effect of registration and handles serialization."
-  name              ; string: "Read", "ApplyPatch", "Bash"
+  name              ; string: "Read", "ApplyPatch", "bash"
   handler           ; function: the actual tool implementation
   description       ; string: short LLM-facing schema description
   summary           ; string: searchable catalog summary
@@ -115,7 +115,7 @@ created as a side effect of registration and handles serialization."
   '(("Agent" "InterruptAgent" "SendMessage" "WaitAgent"
      niwa-tool-ui niwa-tool-ui--register)
     ("Ask" niwa-tool-ask niwa-tool-ask-register)
-    ("Bash" "eval" "Monitor" "StopExecution" "WriteStdin"
+    ("bash" "eval" "monitor" "execution-stop" "execution-io"
      niwa-tool-exec-registration niwa-tool-exec--register)
     ("emacs-describe" "emacs-find"
      niwa-tool-introspect niwa-tool-introspect--register)
@@ -853,7 +853,7 @@ Optional (both forms):
   :get-path         FN           Extract path from input for `:path' rules
   :get-paths        FN           Extract all paths from aggregate file input
   :get-pattern      FN           Extract command string from input for
-                                 `:pattern' rules (Bash and similar)
+                                 `:pattern' rules (bash and similar)
   :get-domain       FN           Extract host from input for `:domain' rules
                                  (web-fetch, web-search)
   :get-name         FN           Extract match name from input for `:name'

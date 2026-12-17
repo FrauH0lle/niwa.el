@@ -857,6 +857,26 @@ Each role supplies a name, tool specs and native provider paths."
               (alist-get 'gptel-tools (plist-get config :request-locals)) '(("niwa" "read")))
         (should (equal expected (plist-get saved :agent-registry)))))))
 
+(niwa-deftest niwa-migrate-session-execution-tools (:quiet t)
+  (niwa-migration-test--with-source "v0.10.0"
+    (let ((expected (niwa-migration-test--write-roles
+                     source head old session
+                     '(("runner" (Bash (:tool "Monitor") (:inspect executions)
+                                  (:discoverable (:tool "WriteStdin"))
+                                  (:discoverable (:tool ("niwa" "StopExecution"))))
+                        (("niwa" "Bash") ("niwa" "Monitor")))))))
+      (should (niwa-migrate-session-copy source destination))
+      (let* ((saved (niwa-session-persistence-load-sidecar
+                     (plist-get (niwa-session-publication-read destination head) :sidecar)))
+             (config (plist-get (car expected) :configuration)))
+        (setf (plist-get (plist-get config :agent) :tools)
+              '((:tool ("niwa" "bash")) (:tool ("niwa" "monitor")) (:inspect executions)
+                (:discoverable (:tool ("niwa" "execution-io")))
+                (:discoverable (:tool ("niwa" "execution-stop"))))
+              (alist-get 'gptel-tools (plist-get config :request-locals))
+              '(("niwa" "bash") ("niwa" "monitor")))
+        (should (equal expected (plist-get saved :agent-registry)))))))
+
 (niwa-deftest niwa-migrate-session-tool-identities (:quiet t)
   (niwa-migration-test--with-source "v0.10.0"
     (let ((expected

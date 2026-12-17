@@ -1,7 +1,7 @@
 ;;; test-niwa-coordination-revision.el --- Delegated revision acceptance -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; A fixture model composes Bash and Delegate through live eval on each engine.
+;; A fixture model composes bash and Delegate through live eval on each engine.
 ;; The named checkout, test output and report are effects of the worker turn.
 
 ;;; Code:
@@ -36,7 +36,7 @@
                   "printf 'Tested SHA %s: exit %s; fix check.sh; output %s; tip exit %s.\n' "
                   "\"$(git rev-parse HEAD)\" \"$tested\" \"$(cat check.out)\" \"$tip\"")))
     (prin1-to-string
-     `(let ((output (niwa-call-tool "Bash" :command ,command
+     `(let ((output (niwa-call-tool "bash" :command ,command
                                     :description "Test assigned Git revision")))
         (unless (string-match "Tested SHA [^\n]+" output)
           (error "Missing revision test output"))

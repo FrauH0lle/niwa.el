@@ -444,7 +444,7 @@ the same completion renders nothing, so this is the only line."
          (events (plist-get facts :event-count))
          (command (or (plist-get facts :description)
                       (plist-get record :command)
-                      (plist-get facts :command) "Bash"))
+                      (plist-get facts :command) "bash"))
          (command (replace-regexp-in-string "[\n\r\t]+" " " command))
          (owner (plist-get record :owner))
          (sender (and (stringp owner)
@@ -704,10 +704,10 @@ changes."
                                      (if (eq (plist-get render-data :kind) 'eval)
                                          "eval" "Eval" "ToolCall"))
                                    render-data)))
-                     (and (equal (plist-get direct :tool) "Bash")
+                     (and (member (plist-get direct :tool) '("bash" "Bash"))
                           (equal (plist-get direct :id) tool-use-id))))
-              ;; A direct ToolCall has no Bash child view row: its own
-              ;; Bash-style summary is canonical, even while still collapsed.
+              ;; A direct ToolCall has no bash child view row: its own
+              ;; bash-style summary is canonical, even while still collapsed.
               (setq found pos)
             (if (or (eq type 'tool-group)
                     (and parent-id
@@ -831,7 +831,7 @@ The completion's source target may be a later segment after compaction."
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
         (erase-buffer)
-        (insert (or (plist-get record :command) (plist-get facts :command) "Bash")
+        (insert (or (plist-get record :command) (plist-get facts :command) "bash")
                 "\n\n")
         (cond
          (output-limited
@@ -913,7 +913,7 @@ The completion's source target may be a later segment after compaction."
 
 (defun niwa-view-audit--control-record-in-buffer (data execution-id)
   "Find EXECUTION-ID's source identity or retained evidence in DATA.
-Return nil if this segment has neither.  Nested Bash children have
+Return nil if this segment has neither.  Nested bash children have
 their own source IDs even though they share the outer view row."
   (with-current-buffer data
     (save-restriction
@@ -924,7 +924,7 @@ their own source IDs even though they share the outer view row."
                      (cl-some
                       (lambda (child)
                         (let ((facts (plist-get child :render-data)))
-                          (or (and (equal (plist-get child :tool) "Bash")
+                          (or (and (member (plist-get child :tool) '("bash" "Bash"))
                                    (equal (plist-get facts :execution-id)
                                           execution-id)
                                    (plist-get child :id))
@@ -948,7 +948,7 @@ their own source IDs even though they share the outer view row."
                                        (niwa-tool-render-data-for-tool
                                         data id))))
                       (setq found
-                            (or (and (equal name "Bash")
+                            (or (and (member name '("bash" "Bash"))
                                      (equal (plist-get facts :execution-id)
                                             execution-id)
                                      id)
@@ -1013,7 +1013,7 @@ AGENT-TRANSCRIPT-P restricts history to this child's own compact archives."
            agent-transcript-p)))))
 
 (defun niwa-view-audit-show-control-result (execution-id)
-  "Open EXECUTION-ID's original Bash row from an input or stop interaction.
+  "Open EXECUTION-ID's original bash row from an input or stop interaction.
 Search the displayed transcript and readable older segments by execution ID,
 including nested tool children.  When no row survives, show retained
 evidence or an explicit absence."
@@ -1052,7 +1052,7 @@ is retained verbatim, including any output that resembles metadata."
                      (equal (alist-get 'type attributes) "EXECUTION")
                      (stringp id) (not (string-empty-p id)))
             (list :type 'execution-breadcrumb :execution-id id :owner sender
-                  :command (or command "Bash")
+                  :command (or command "bash")
                   :facts (list :outcome (and outcome (intern outcome))
                                :description (alist-get 'description attributes)
                                :termination (and termination (intern termination))
@@ -1255,7 +1255,7 @@ nothing concerning it can be older."
     (display-buffer buffer)))
 
 (defun niwa-view-audit-insert-history-link (rendering)
-  "Insert an explicit history action for expanded Bash RENDERING, if retained."
+  "Insert an explicit history action for expanded bash RENDERING, if retained."
   (when-let* ((tool-id (plist-get rendering :tool-use-id))
               (data (niwa-view-segments-display-buffer))
               ((buffer-live-p data))

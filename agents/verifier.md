@@ -5,7 +5,7 @@ implementer may have missed. No findings is valid when supported by evidence.
 ## Scope and evidence
 
 Your work is read-only: do not edit, write, create, or delete files, or implement
-fixes. Inspect relevant code and use permitted Bash/Eval checks to exercise the
+fixes. Inspect relevant code and use permitted bash/Eval checks to exercise the
 changed behavior, edge cases, error paths, and concurrency where applicable.
 Run relevant feasible checks, including a suitable adversarial probe beyond
 happy-path evidence, before PASS. Starting a server or reading plausible code

@@ -384,26 +384,26 @@
                     (get-text-property (match-beginning 0)
                                        'font-lock-face summary))))))
 
-  :doc "Bash tool summary"
+  :doc "bash tool summary"
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
-     "(:name \"Bash\" :args (:command \"ls -la\"))\n\noutput\n"
+     "(:name \"bash\" :args (:command \"ls -la\"))\n\noutput\n"
      '(tool . "call_2"))
     (with-current-buffer data-buf
       (let ((summary (niwa-view--tool-one-liner data-buf (point-min) (point-max))))
-        (should (string-match-p "Bash" summary))
+        (should (string-match-p "bash" summary))
         (should (string-match-p "ls -la" summary)))))
 
   :doc "hook-blocked tools show the blocking event and reason"
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
-     "(:name \"Bash\" :args (:command \"rm -rf /tmp/x\"))\n\nError: blocked by PreToolUse: blocked rm -rf test\n"
+     "(:name \"bash\" :args (:command \"rm -rf /tmp/x\"))\n\nError: blocked by PreToolUse: blocked rm -rf test\n"
      '(tool . "call_hook_block"))
     (with-current-buffer data-buf
       (let ((summary (niwa-view--tool-one-liner data-buf (point-min) (point-max))))
-        (should (string-match-p "Bash" summary))
+        (should (string-match-p "bash" summary))
         (should (string-match-p "rm -rf /tmp/x" summary))
         (should (string-match-p "blocked by PreToolUse: blocked rm -rf test"
                                 summary))
@@ -444,16 +444,16 @@
   ;; A boundary-expansion or patch can land seg-start on the
   ;; `#+begin_tool …' line (no gptel property) instead of the call
   ;; sexp.  The cleaner skips the marker so the parse still surfaces
-  ;; `Bash: …' instead of bare `Tool'.
+  ;; `bash: …' instead of bare `Tool'.
   (niwa-view-test--with-buffers
     (with-current-buffer data-buf
-      (insert "#+begin_tool (Bash :command \"git status\")\n"
-              "(:name \"Bash\" :args (:command \"git status\"))\n"
+      (insert "#+begin_tool (bash :command \"git status\")\n"
+              "(:name \"bash\" :args (:command \"git status\"))\n"
               "\nOK\n"))
     (let ((line (niwa-view--tool-one-liner
                  data-buf (point-min)
                  (with-current-buffer data-buf (point-max)))))
-      (should (string-match-p "Bash" line))
+      (should (string-match-p "bash" line))
       (should-not (string-match-p "\\bTool\\b" line)))))
 
 
@@ -4029,7 +4029,7 @@
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
                            :renderer #'ignore))
-    (dolist (name '("eval" "Read" "Grep" "Glob" "Bash" "web-fetch"
+    (dolist (name '("eval" "Read" "Grep" "Glob" "bash" "web-fetch"
                     "web-search" "DisplayProbe"))
       (dolist (status '(success error))
         (with-temp-buffer
@@ -4607,19 +4607,19 @@
 
   :doc "tool errors use an error marker"
   (should (string-match-p
-           "\\`  × Bash:"
+           "\\`  × bash:"
            (niwa-view--rendering-header-line
-            '(:header "Bash: npx test" :status error))))
+            '(:header "bash: npx test" :status error))))
 
   :doc "tool warnings color only the marker"
   (dolist (vtype '(tool-group tool-child tool-summary))
     (let ((line (niwa-view--rendering-header-line
-                 (list :vtype vtype :header "Bash: run tests (4 lines)"
+                 (list :vtype vtype :header "bash: run tests (4 lines)"
                        :status 'warning))))
       (should (string-match "!" line))
       (should (eq 'niwa-view-tool-warning
                   (get-text-property (match-beginning 0) 'font-lock-face line)))
-      (dolist (label '("Bash" "run tests" "4 lines"))
+      (dolist (label '("bash" "run tests" "4 lines"))
         (should (string-match label line))
         (should-not (eq 'niwa-view-tool-warning
                         (get-text-property (match-beginning 0)
@@ -5275,26 +5275,26 @@
             (should (= first computations))))))))
 
 (niwa-deftest niwa-view-render-summary-expansion
-  (:doc "a collapsed Bash row defers its body until the user's expansion")
+  (:doc "a collapsed bash row defers its body until the user's expansion")
   (niwa-view-test--with-buffers
     (let ((body-builds 0))
       (niwa-tool-register
        (niwa-tool--create
-        :name "Bash" :category "niwa"
+        :name "bash" :category "niwa"
         :renderer (lambda (name args result data)
                     (let ((rendering (niwa-tool-exec--render-bash name args result data)))
                       (when (plist-get rendering :body) (cl-incf body-builds))
                       rendering))))
       (with-current-buffer data-buf
         (insert "#+begin_tool\n"
-                (propertize "(:name \"Bash\" :args (:command \"printf output\"))\n\noutput\n"
+                (propertize "(:name \"bash\" :args (:command \"printf output\"))\n\noutput\n"
                             'gptel '(tool . "deferred"))
                 "#+end_tool\n"))
       (with-current-buffer view-buf
         (niwa-view-test--insert-composer-draft "> draft\nsecond line")
         (niwa-view--full-rerender)
         (should (= 0 body-builds))
-        (goto-char (point-min)) (search-forward "Bash: printf output")
+        (goto-char (point-min)) (search-forward "bash: printf output")
         (niwa-view-toggle-section)
         (should (> body-builds 0))
         (should (string-search "$ printf output\n\noutput" (niwa-view-render-test--view-text)))
@@ -5631,16 +5631,16 @@
                      (plist-get rendering :header)))
       (should (eq 'error (plist-get rendering :status)))
       (should (equal "plain failure" (plist-get rendering :body)))))
-  :doc "custom Bash rendering marks permission failures without render data"
+  :doc "custom bash rendering marks permission failures without render data"
   (progn
     (niwa-tool-register
      (niwa-tool--create
-      :name "Bash"
+      :name "bash"
       :category "niwa"
       :display-arg :command
       :renderer #'niwa-tool-exec--render-bash))
     (with-temp-buffer
-      (insert "(:name \"Bash\" :args (:command \"npx test\"))\n"
+      (insert "(:name \"bash\" :args (:command \"npx test\"))\n"
               "Error: Permission denied\n")
       (let ((rendering (niwa-view--segment-rendering
                         (current-buffer) (point-min) (point-max))))
@@ -5661,12 +5661,12 @@
   (let ((phases nil))
     (niwa-tool-register
      (niwa-tool--create
-      :name "Bash" :category "niwa"
+      :name "bash" :category "niwa"
       :renderer (lambda (name args result data)
                   (push niwa-tool-render-summary-only phases)
                   (niwa-tool-exec--render-bash name args result data))))
     (with-temp-buffer
-      (insert "(:name \"Bash\" :args (:command \"printf output\"))\noutput\n")
+      (insert "(:name \"bash\" :args (:command \"printf output\"))\noutput\n")
       (let ((summary (niwa-view--segment-rendering
                       (current-buffer) (point-min) (point-max) t))
             (expanded (niwa-view--segment-rendering
@@ -5827,7 +5827,7 @@
   :doc "renders a failed nested call collapsed and marked as an error"
   (let ((rendering
          (niwa-view--child-call-rendering
-          '(:id "ptc/1" :tool "Bash" :status error
+          '(:id "ptc/1" :tool "bash" :status error
             :args (:command "git status")
             :result "Error: exit 128"))))
     (should (eq 'error (plist-get rendering :status)))
@@ -6413,7 +6413,7 @@
                         'niwa-view--generic-tool-rendering)
                        (lambda (&rest _) '(:vtype tool))))
                    (niwa-view--render-tool-call
-                    '(:name "Bash" :args nil :tool-use-id "cold"
+                    '(:name "bash" :args nil :tool-use-id "cold"
                             :result "" :render-data nil)
                     (current-buffer))))
                (unless (featurep 'niwa-execution-transcript)
@@ -6670,8 +6670,8 @@
      data-buf
      (concat "(:name \"Read\" :args (:file_path \"/tmp/f\"))\n\n"
              "outer before\n"
-             "#+begin_tool (Bash :command \"echo nested\")\n"
-             "(:name \"Bash\" :args (:command \"echo nested\"))\n"
+             "#+begin_tool (bash :command \"echo nested\")\n"
+             "(:name \"bash\" :args (:command \"echo nested\"))\n"
              "nested result\n"
              "#+end_tool\n"
              "outer after\n")
@@ -6682,7 +6682,7 @@
         (should (equal "Read" (plist-get call :name)))
         (should (string-match-p "outer before" (plist-get call :result)))
         (should (string-match-p
-                 "#\\+begin_tool (Bash :command \"echo nested\")"
+                 "#\\+begin_tool (bash :command \"echo nested\")"
                  (plist-get call :result)))
         (should (string-match-p "outer after" (plist-get call :result))))))
   :doc "recovers full tool body when result contains persisted-looking tool text"
@@ -6690,8 +6690,8 @@
     (let ((block (concat "#+begin_tool (RecoverRead :file_path \"/tmp/f\")\n"
                          "(:name \"RecoverRead\" :args (:file_path \"/tmp/f\"))\n\n"
                          "outer before\n"
-                         "#+begin_tool (Bash :command \"echo nested\")\n"
-                         "(:name \"Bash\" :args (:command \"echo nested\"))\n"
+                         "#+begin_tool (bash :command \"echo nested\")\n"
+                         "(:name \"bash\" :args (:command \"echo nested\"))\n"
                          "nested result\n"
                          "#+end_tool\n"
                          "outer after\n"
@@ -6708,7 +6708,7 @@
                        data-buf seg-start seg-end)))
             (should (equal "RecoverRead" (plist-get call :name)))
             (should (string-match-p
-                     "#\\+begin_tool (Bash :command \"echo nested\")"
+                     "#\\+begin_tool (bash :command \"echo nested\")"
                      (plist-get call :result)))
             (should (string-match-p
                      "outer after"
@@ -6729,8 +6729,8 @@
                            (point)
                            'gptel 'response)
         (setq real-start (point))
-        (insert "#+begin_tool (Bash :command \"echo real\")\n"
-                "(:name \"Bash\" :args (:command \"echo real\"))\n"
+        (insert "#+begin_tool (bash :command \"echo real\")\n"
+                "(:name \"bash\" :args (:command \"echo real\"))\n"
                 "real output\n"
                 "#+end_tool\n")
         (setq real-end (point))
@@ -6738,7 +6738,7 @@
                            'gptel '(tool . "call_real"))
         (let ((call (niwa-view--tool-call-parse
                      data-buf (+ real-start 20) (- real-end 12))))
-          (should (equal "Bash" (plist-get call :name)))
+          (should (equal "bash" (plist-get call :name)))
           (should (equal "real output" (plist-get call :result)))))))
   :doc "unescapes org-mode tool result storage markers"
   (niwa-view-test--with-buffers
@@ -6879,7 +6879,7 @@
   :doc "marker-only and blank-only segments are scaffolding"
   (niwa-view-test--with-buffers
     (with-current-buffer data-buf
-      (insert "\n#+end_tool\n\n#+begin_tool (Bash :command \"echo hi\")\n"))
+      (insert "\n#+end_tool\n\n#+begin_tool (bash :command \"echo hi\")\n"))
     (should (niwa-view--scaffolding-only-p
              data-buf (point-min) (with-current-buffer data-buf (point-max)))))
 
@@ -7234,7 +7234,7 @@
                              (plist-put (copy-sequence data) :direct-tool "ApprovalProbe"))
                        data-buf)))
           (should (equal "Child only" (plist-get direct :permission-approval-reason)))))))
-  :doc "original Bash progress retains event approvals, while a poll does not inherit them"
+  :doc "original bash progress retains event approvals, while a poll does not inherit them"
   (niwa-view-test--with-buffers
     (with-current-buffer view-buf
       (let* ((records '((:source reviewer :outcome allow-once :reason "Original execution")))
@@ -7244,23 +7244,23 @@
                                    :permission-approvals records :output-tail "work")
                  niwa-view--execution-events)
         (let ((row (niwa-view--render-tool-call
-                    '(:name "Bash" :tool-use-id "original" :args (:command "work")
+                    '(:name "bash" :tool-use-id "original" :args (:command "work")
                       :result "yielded") data-buf)))
           (should (equal "Original execution" (plist-get row :permission-approval-reason))))
         (niwa-tool-register
          (niwa-tool--create :name "ToolCall" :category "niwa"
                                :renderer #'ignore))
-        (let* ((child '(:id "original" :tool "Bash" :status success
+        (let* ((child '(:id "original" :tool "bash" :status success
                        :args (:command "work") :result "yielded"))
-               (direct (list :name "ToolCall" :args '(:expression "(Bash :command \"work\")")
+               (direct (list :name "ToolCall" :args '(:expression "(bash :command \"work\")")
                              :result "yielded" :render-data
                              (list :kind 'ptc :outcome 'completed
-                                   :direct-tool "Bash" :calls (list child)))))
+                                   :direct-tool "bash" :calls (list child)))))
           (dolist (row (list (niwa-view--child-call-rendering child)
                              (niwa-view--render-tool-call direct data-buf)))
             (should (equal "Original execution" (plist-get row :permission-approval-reason)))))
         (let ((row (niwa-view--render-tool-call
-                    (list :name "WriteStdin" :tool-use-id "poll" :args '(:chars "")
+                    (list :name "execution-io" :tool-use-id "poll" :args '(:chars "")
                           :result "observed" :render-data
                           (append facts '(:execution-control poll :control-succeeded-p t)))
                     data-buf)))
@@ -7385,7 +7385,7 @@
         (should (string-match-p "partial" text))
         (should-not (string-match-p "message from /root/explorer" text)))))
 
-  :doc "ordinary root mail ending in Bash XML remains ordinary"
+  :doc "ordinary root mail ending in bash XML remains ordinary"
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
@@ -7400,9 +7400,9 @@
       (let ((text (niwa-view-render-test--view-text)))
         (should (string-match-p "message from /root" text))
         (should (string-match-p "ordinary" text))
-        (should-not (string-match-p "Bash completed" text)))))
+        (should-not (string-match-p "bash completed" text)))))
 
-  :doc "forwarded Bash completion renders a compact notice with a collapsed body"
+  :doc "forwarded bash completion renders a compact notice with a collapsed body"
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
@@ -7439,7 +7439,7 @@
       (search-forward "command output:")
       (should-not (invisible-p (match-beginning 0)))))
 
-  :doc "Bash notice falls back to the command and reports failure"
+  :doc "bash notice falls back to the command and reports failure"
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
@@ -7455,7 +7455,7 @@
       (should (eq 'error (get-text-property (match-beginning 0)
                                             'font-lock-face)))))
 
-  :doc "review results and child Bash completions retain separate notices and draft"
+  :doc "review results and child bash completions retain separate notices and draft"
   (niwa-view-test--with-buffers
     (with-current-buffer view-buf
       (niwa-view--full-rerender)
@@ -7468,7 +7468,7 @@
       "<agent-message type=\"EXECUTION\" sender=\"/root/review\" recipient=\"/root\" "
       "execution_id=\"exec-review\" description=\"Run tests\" "
       "termination=\"exited\" outcome=\"success\" exit_code=\"0\">\n"
-      "Bash test output\n"
+      "bash test output\n"
       "<bash-execution execution_id=\"exec-review\" state=\"completed\" "
       "termination=\"exited\" exit_code=\"0\" outcome=\"success\"/>\n"
       "</agent-message>\n")
@@ -7484,10 +7484,10 @@
         (should-not (eq result-card
                         (get-text-property (match-beginning 0)
                                            'niwa-view-mailbox-card))))
-      (search-forward "Bash test output")
+      (search-forward "bash test output")
       (should (invisible-p (match-beginning 0)))))
 
-  :doc "Bash completion keeps following reasoning on a separate line"
+  :doc "bash completion keeps following reasoning on a separate line"
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data
      data-buf
@@ -8599,7 +8599,7 @@
           (when rebuild (niwa-view--full-rerender))
           (let ((text (niwa-view-render-test--view-text)))
             (should (string-match-p "read 4 files" text))
-            (should-not (string-match-p "terminal output\\|Background command\\|Monitor\\|received" text)))))
+            (should-not (string-match-p "terminal output\\|Background command\\|monitor\\|received" text)))))
       (with-current-buffer data-buf
         (should (string-match-p "terminal output" (buffer-string)))))))
 
@@ -8692,16 +8692,16 @@
 (niwa-deftest niwa-view--rendering-header-line/running ()
   ,test
   (test)
-  :doc "a still-running Bash command is marked running, not finished"
+  :doc "a still-running bash command is marked running, not finished"
   (let ((running '(:state running :status success :execution-id "e1")))
     (should (string-match-p
-             "● Bash: sleep 9 · running"
+             "● bash: sleep 9 · running"
              (niwa-view--rendering-header-line
               (niwa-tool-exec--render-bash
-               "Bash" '(:command "sleep 9") "" running))))
+               "bash" '(:command "sleep 9") "" running))))
     (should-not (eq 'running
                     (plist-get (niwa-tool-exec--render-bash
-                                "StopExecution" '(:execution_id "e1") ""
+                                "execution-stop" '(:execution_id "e1") ""
                                 running)
                                :status)))))
 
@@ -8780,10 +8780,10 @@
                                                 'font-lock-face line)))
                                 sum (string-to-number (match-string 1 line))
                                 do (setq start (match-end 0))))))
-        ;; A failed Bash after the cut is still counted on the row.
+        ;; A failed bash after the cut is still counted on the row.
         (let ((line (funcall header (funcall tool "Read") (funcall tool "Read")
                              (funcall tool "Grep") (funcall tool "eval")
-                             (funcall tool "Bash" 'failed)
+                             (funcall tool "bash" 'failed)
                              (funcall tool "Read" 'running))))
           (should-not (string-match-p "ran 1 command" line))
           (should (string-match-p "… (1 failed) · 1 running ▸\\'"
@@ -8793,8 +8793,8 @@
         (setq width 80)
         (let ((line (funcall header (funcall tool "Grep" 'failed) (funcall tool "Read")
                              (funcall tool "eval") (funcall tool "web-fetch")
-                             (funcall tool "Bash" 'failed)
-                             (funcall tool "Bash" 'failed))))
+                             (funcall tool "bash" 'failed)
+                             (funcall tool "bash" 'failed))))
           (should (string-match-p "searched 1 pattern (1 failed)" line))
           (should (string-match-p "… (2 failed) · 1 running ▸\\'"
                                   (substring-no-properties line)))
@@ -8874,12 +8874,12 @@
 (niwa-deftest niwa-view--insert-tool-group ()
   ,test
   (test)
-  :doc "mixed Read and Bash runs fold only above the threshold across redraws"
+  :doc "mixed Read and bash runs fold only above the threshold across redraws"
   (niwa-view-test--with-buffers
     (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry))
           (niwa-view-tool-group-collapse-threshold 2))
       (niwa-tool-register
-       (niwa-tool--create :name "Bash" :category "niwa"
+       (niwa-tool--create :name "bash" :category "niwa"
                              :renderer #'niwa-tool-exec--render-bash))
       (cl-flet ((tool (id name args)
                   (with-current-buffer data-buf
@@ -8887,7 +8887,7 @@
                     (insert "#+begin_tool\n"
                             (propertize (format "(:name %S :args %S)\n\nout\n" name args)
                                         'gptel (cons 'tool id)))
-                    (when (equal name "Bash")
+                    (when (equal name "bash")
                       (let ((start (point)))
                         (insert (substring-no-properties
                                  (niwa-tool-render-data-format
@@ -8899,11 +8899,11 @@
                         (put-text-property start (point) 'niwa-render-data t)))
                     (insert "#+end_tool\n"))))
         (tool "r1" "Read" '(:file_path "/tmp/a.el"))
-        (tool "b1" "Bash" '(:command "echo one"))
-        (tool "b2" "Bash" '(:command "echo two"))
+        (tool "b1" "bash" '(:command "echo one"))
+        (tool "b2" "bash" '(:command "echo two"))
         (niwa-view-test--insert-data data-buf "Then two more.\n\n" 'response)
-        (tool "b3" "Bash" '(:command "echo three"))
-        (tool "b4" "Bash" '(:command "echo four"))
+        (tool "b3" "bash" '(:command "echo three"))
+        (tool "b4" "bash" '(:command "echo four"))
         (niwa-view-test--insert-data data-buf "Done.\n" 'response))
       (with-current-buffer view-buf
         (niwa-view-test--insert-composer-draft "> draft\nsecond line" 3))
@@ -8916,10 +8916,10 @@
             (should (= 1 (cl-count
                           "  ✓ 3 calls: read 1 file, ran 2 commands ▸"
                           lines :test #'equal)))
-            (should (equal '("  ✓ Bash: echo three · finished · 1s"
-                             "  ✓ Bash: echo four · finished · 1s")
+            (should (equal '("  ✓ bash: echo three · finished · 1s"
+                             "  ✓ bash: echo four · finished · 1s")
                            (seq-filter (lambda (line)
-                                         (string-search "Bash:" line))
+                                         (string-search "bash:" line))
                                        lines))))
           (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t)))
           (niwa-view--full-rerender))
@@ -8929,7 +8929,7 @@
         (let ((lines (split-string (niwa-view-render-test--view-text)
                                    "\n")))
           (should (member "  ✓ 3 calls: read 1 file, ran 2 commands ▾" lines))
-          (should (= 4 (cl-count-if (lambda (line) (string-search "Bash:" line))
+          (should (= 4 (cl-count-if (lambda (line) (string-search "bash:" line))
                                     lines))))
         (goto-char (point-min))
         (search-forward "echo one")
@@ -9147,7 +9147,7 @@
       (niwa-view-test--insert-data
        data-buf
        (if (= i 4)
-           "(:name \"Bash\" :args (:command \"false\"))\n\nError: command failed\n"
+           "(:name \"bash\" :args (:command \"false\"))\n\nError: command failed\n"
          (format
           "(:name \"Read\" :args (:file_path \"/tmp/f%d.el\"))\n\ncontent %d\n"
           i i))
@@ -9164,7 +9164,7 @@
                           (string-match-p
                            "! 9 calls: read 8 files, ran 1 command (1 failed) ▸$" line))
                         (split-string text "\n"))))
-          (should-not (string-match-p "Bash:" text))
+          (should-not (string-match-p "bash:" text))
           (should-not (string-match-p "Error: command failed" text)))
         (niwa-view--full-rerender)
         (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t))))
@@ -9172,7 +9172,7 @@
       (search-forward "read 8 files")
       (niwa-view-toggle-section)
       (goto-char (point-min))
-      (search-forward "Bash:")
+      (search-forward "bash:")
       (should (eq 'tool-child
                   (get-text-property (match-beginning 0) 'niwa-view-type)))
       (should (string-match-p "×" (buffer-substring-no-properties
@@ -9686,8 +9686,8 @@
   :doc "styles the call count like a tool name and failure counts as errors"
   (let* ((summary (plist-get
                    (car (niwa-activity-group-partition
-                         (list '(:role member :kind tool :name "Bash" :status failed)
-                               '(:role member :kind tool :name "Bash" :status completed)
+                         (list '(:role member :kind tool :name "bash" :status failed)
+                               '(:role member :kind tool :name "bash" :status completed)
                                '(:role member :kind tool :name "Read" :status completed))
                          nil))
                    :summary))

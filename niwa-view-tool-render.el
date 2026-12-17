@@ -333,7 +333,7 @@ insert a non-string or `funcall' a non-symbol."
 (defun niwa-view--presentation-render-data (render-data)
   "Return RENDER-DATA with a successful observation's visual status.
 The handler's error status is still sent to the model, including nested
-ToolCall error values.  A collected process failure belongs to Bash, not
+ToolCall error values.  A collected process failure belongs to bash, not
 to the input or poll that successfully observed it."
   (if (and (memq (plist-get render-data :execution-control) '(input poll))
            (eq (plist-get render-data :control-succeeded-p) t))
@@ -429,7 +429,7 @@ nested-row machinery."
                              (or (eq status 'denied)
                                  (and (eq status 'error)
                                       (not (and (equal (plist-get call :tool)
-                                                       "WriteStdin")
+                                                       "execution-io")
                                                 (memq (plist-get facts :execution-control)
                                                       '(input poll))
                                                 (plist-get facts :control-succeeded-p)))))))
@@ -506,7 +506,7 @@ callers treat a nil return as \"use the generic tool renderer\".
 
 The renderer receives RENDER-DATA as-is (possibly nil): data-driven
 renderers like the ApplyPatch summary can check for their kind
-and opt out; output-driven renderers (Grep, Bash, Read, ...) work
+and opt out; output-driven renderers (Grep, bash, Read, ...) work
 straight off ARGS and RESULT without needing render-data.
 NAME is needed when no registered tool exists for a historical row."
   (setq name (or name (and tool (niwa-tool-name tool))))
@@ -1020,10 +1020,10 @@ the text it returned."
          (data (niwa-view-segments-display-buffer))
          (direct (niwa-tool-render-data-direct-call
                   name (plist-get child :render-data)))
-         (child-id (or (and (member name '("Bash" "Monitor"))
+         (child-id (or (and (member name '("bash" "monitor"))
                             (stringp (plist-get child :id))
                             (plist-get child :id))
-                       (and (member (plist-get direct :tool) '("Bash" "Monitor"))
+                       (and (member (plist-get direct :tool) '("bash" "monitor"))
                             (stringp (plist-get direct :id))
                             (plist-get direct :id))))
          (terminal (and child-id
@@ -1052,7 +1052,7 @@ the text it returned."
                                  :execution-output)
                    (or (plist-get (plist-get direct :render-data)
                                   :execution-output) ""))
-                  ((and (member name '("Bash" "Monitor"))
+                  ((and (member name '("bash" "monitor"))
                         (plist-member (plist-get child :render-data)
                                       :execution-output))
                    (or (plist-get (plist-get child :render-data)
@@ -1497,7 +1497,7 @@ finish before this function invokes registered renderers or reads live events."
                  (gethash tool-use-id niwa-view--execution-events)))
            (call-render-data (plist-get call :render-data))
            (terminal-render-data
-            (and (member name '("Bash" "Monitor"))
+            (and (member name '("bash" "monitor"))
                  (niwa-view--execution-terminal-render-data
                   data-buf tool-use-id
                   (plist-get call-render-data :execution-id))))
@@ -1505,7 +1505,7 @@ finish before this function invokes registered renderers or reads live events."
            (direct-child (niwa-tool-render-data-direct-call
                           name call-render-data))
            (direct-terminal
-            (and (member (plist-get direct-child :tool) '("Bash" "Monitor"))
+            (and (member (plist-get direct-child :tool) '("bash" "monitor"))
                  (stringp (plist-get direct-child :id))
                  (niwa-view--execution-terminal-render-data
                   data-buf (plist-get direct-child :id)
@@ -1559,7 +1559,7 @@ finish before this function invokes registered renderers or reads live events."
            (tool (niwa-tool-get name))
            custom rendering)
       ;; Direct ToolCall rows unwrap the child without creating a separate view
-      ;; row.  Reconcile its settled facts before that shortcut invokes Bash's
+      ;; row.  Reconcile its settled facts before that shortcut invokes bash's
       ;; renderer, just as a separately rendered compound child would do.
       (when direct-latest
         (setq render-data
@@ -1578,7 +1578,7 @@ finish before this function invokes registered renderers or reads live events."
       ;; A direct ToolCall renders its child as the outer row.  Its terminal
       ;; facts can arrive after the envelope, so retain the child's execution
       ;; identity on that same row without changing the source ID.
-      (when (member (plist-get direct-child :tool) '("Bash" "Monitor"))
+      (when (member (plist-get direct-child :tool) '("bash" "monitor"))
         (when-let* ((id (or (plist-get direct-latest :execution-id)
                            (plist-get (plist-get direct-child :render-data)
                                       :execution-id))))

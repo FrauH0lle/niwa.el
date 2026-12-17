@@ -132,7 +132,7 @@ The physical identities are captured with the reviewed snapshot, before the
 prompt, and the approval is recorded for exactly those. If a link changes
 what the workspace or source resolves to during review, the new target gets
 no consent, and enabling reports that the approval was not applied.
-Native file edits cannot write the store. This is not a restriction on Bash or
+Native file edits cannot write the store. This is not a restriction on bash or
 live Lisp. Niwa creates an empty store if missing; an unreadable store authorizes
 no hook, and niwa says so once and leaves its bytes for repair.
 Consent fields in any workspace file, including those older versions wrote
@@ -355,7 +355,7 @@ Worktree isolation has split surfaces:
 - `git-worktree` is model-visible but not user-invocable. It embeds
   best-effort read-only Git detection and tells the model how to mirror
   `/worktree` defaults when the user explicitly requested isolation.
-- Model-driven worktree creation uses ordinary Bash.
+- Model-driven worktree creation uses ordinary bash.
 
 Plugin management:
 
@@ -636,7 +636,7 @@ still returns the eventual fork result.
 
 Graph validation and request or child dispatch are atomic: a failed dependency
 does not send a partial model request or child. Preparation itself can have
-irreversible effects, however; completed Bash or live Elisp injections cannot
+irreversible effects, however; completed bash or live Elisp injections cannot
 be rolled back if a later dependency fails.
 
 Accepted Plan implementation uses this same planner. The approval's `s`
@@ -785,7 +785,7 @@ a collision-free package under
 read that file before rerunning broad repository inspection. Package collection
 uses one fixed Git runner that disables pagers, replacement objects,
 filesystem monitors, external diffs, and text conversion. Tool selection comes
-from the agent's tool list, not request-scoped Bash rules.
+from the agent's tool list, not request-scoped bash rules.
 
 ## eval bridge tools
 
@@ -912,9 +912,9 @@ but no argument placeholder is present.
 
 In a remote session, project skills and same-target remote project-plugin
 skills substitute both skill-directory aliases with the target-native path.
-Their shell body injections use the ordinary session Bash pipeline.  Shell
+Their shell body injections use the ordinary session bash pipeline.  Shell
 body injections from user, bundled, managed, or client-local plugin skills are
-refused before Bash dispatch so one session never executes them on a different
+refused before bash dispatch so one session never executes them on a different
 target.  Elisp body injections continue to run in the local Emacs.  A skill
 directory naming another remote target is refused rather than dispatched.
 
@@ -934,7 +934,7 @@ Shell injections substitute trimmed stdout. Elisp injections substitute
 the printed return value, with captured stdout appended in a compact
 `STDOUT:` section when present.
 
-Bash and eval body injections use the normal tool pipeline, including hooks.
+bash and eval body injections use the normal tool pipeline, including hooks.
 `allowed-tools` frontmatter neither grants nor restricts execution. Applicable
 skill hooks follow each injection, not other calls in a running turn. Between
 turns, preparation uses a temporary request that carries the caller's Plan

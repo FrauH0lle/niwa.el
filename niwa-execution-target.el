@@ -504,11 +504,11 @@ full readiness probe re-derives environment and capabilities
 that are fixed for the life of the connection, at a cost of roughly fifteen
 synchronous round trips; this observation costs one.  TARGET must already
 carry a readiness result, because the fingerprint command runs through the
-Bash capability that probe established."
+bash capability that probe established."
   (if (niwa-execution-target-remote-p target)
       (let ((bash (niwa-execution-target-capability target 'bash)))
         (unless bash
-          (error "Target readiness has not established a Bash capability"))
+          (error "Target readiness has not established a bash capability"))
         (niwa-execution-target--record-incarnation
          target
          (niwa-transport-call-with-deadline

@@ -27,7 +27,7 @@ include unsaved edits, Niwa stores, or source Git metadata. Unsupported files
 such as symlinks stop copying instead of silently pointing into your checkout.
 Inspect the omitted inputs before relying on a build in the copy.
 
-Use Bash and ApplyPatch to run experiments there and return a plan. Ordinary
+Use bash and ApplyPatch to run experiments there and return a plan. Ordinary
 ApplyPatch paths must resolve inside the draft. Keep a proposal to draft files
 or to session-owned `sessions://current/work/` and `sessions://current/plans/` files, not both. The draft is **not a
 sandbox**: commands capable of naming outside paths or services can still have
@@ -81,9 +81,9 @@ workers, which retain their own policy.
 
 ## Tool boundary
 
-Outside a private draft, Plan refuses Bash commands its classifier marks as
+Outside a private draft, Plan refuses bash commands its classifier marks as
 writing. This best-effort check is not isolation. In a verified private draft,
-Bash runs directly with the draft as its working directory and retains the
+bash runs directly with the draft as its working directory and retains the
 deployment's access. See [Private Plan experiments](#private-plan-experiments)
 and [Tool execution and access](permissions.md).
 
@@ -154,7 +154,7 @@ ordinary discussion; the diagnostic does not try to infer plan intent from prose
 Recover the complete Plan contract here when its earlier reminder is unavailable:
 
 - Inspect and discuss, not implement. Outside a private draft, use observational
-  Bash commands and patch only session-owned `sessions://current/work/` and `sessions://current/plans/` descendants. eval is
+  bash commands and patch only session-owned `sessions://current/work/` and `sessions://current/plans/` descendants. eval is
   unavailable. Children inherit these limits;
   delegate independent investigation or
   critique of a draft supplied in the task when useful.

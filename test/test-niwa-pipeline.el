@@ -1119,7 +1119,7 @@ cover, so the permission step's warning about it is captured here."
 		   (should (equal (plist-get seen-payload :tool-response) "ok"))
 		   (should (equal result "ok")))
 		 :doc "uses explicit error status for the failure hook and payload"
-		 (let* ((tool (niwa-tool--create :name "Bash"))
+		 (let* ((tool (niwa-tool--create :name "bash"))
 			(context (list :tool tool
 				       :args nil
 				       :tool-use-id "toolu_1"
@@ -1152,7 +1152,7 @@ cover, so the permission step's warning about it is captured here."
 		     (niwa-pipeline--step-post-tool-hooks context #'ignore #'ignore))
 		   (should (eq 'PostToolUse seen-event)))
 		 :doc "updated hook results retain explicit status for rendering"
-		 (let* ((tool (niwa-tool--create :name "Bash"))
+		 (let* ((tool (niwa-tool--create :name "bash"))
 			(context (list :tool tool
 				       :args nil
 				       :tool-use-id "toolu_1"

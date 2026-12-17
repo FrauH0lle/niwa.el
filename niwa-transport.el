@@ -51,7 +51,7 @@ notices, so it trades a little latency against idle polling."
 
 (defcustom niwa-transport-remote-direct-async t
   "When non-nil, eligible remote spawns use a private TRAMP channel.
-This covers remote Bash children and oversized control programs."
+This covers remote bash children and oversized control programs."
   :type 'boolean
   :group 'niwa)
 
@@ -251,7 +251,7 @@ command senders.  The connection lock sees those, but only during the instants
 TRAMP holds it.
 
 Neither sees a classic remote process created by `make-process' on the
-shared connection, nor operations on another thread.  Direct-async Bash
+shared connection, nor operations on another thread.  Direct-async bash
 executions run on their own connection and no longer occupy this one, so
 the blind spot covers only classic spawns -- TTY executions, oversized
 commands, and targets without direct-async.  A caller that must not

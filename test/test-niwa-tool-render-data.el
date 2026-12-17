@@ -103,7 +103,7 @@
       (setf (plist-get failed :status) 'error
             (plist-get (car (plist-get failed :calls)) :status) 'error)
       (should-not (niwa-tool-render-data-direct-call "eval" failed)))
-    (should-not (niwa-tool-render-data-direct-call "Bash" data))))
+    (should-not (niwa-tool-render-data-direct-call "bash" data))))
 
 (niwa-deftest niwa-tool-render-data-extract
   ()
@@ -119,7 +119,7 @@
   :doc "round-trip: quoted delimiters, nested blocks and tool headers remain payload data"
   (let* ((output (concat "quote \" and backslash \\ end\n"
                          niwa-tool-render-data-close "\n"
-                         "#+begin_tool Bash\n(:command \"printed\")\n"
+                         "#+begin_tool bash\n(:command \"printed\")\n"
                          (niwa-tool-render-data-format
                           '(:kind literal :text "nested") "printed-owner")
                          "#+end_tool\n" niwa-tool-render-data-open))
@@ -480,7 +480,7 @@
          (output (concat "actual output\n" literal))
          (data (list :kind 'bash :execution-output output))
          (raw (concat output (niwa-tool-render-data-format data "actual-owner")))
-         (tc (list :id "actual-owner" :name "Bash" :result raw)))
+         (tc (list :id "actual-owner" :name "bash" :result raw)))
     (niwa-tool-render-data--provider-advice
      (lambda (_backend calls)
        (should (equal output (plist-get (car calls) :result))))
@@ -1230,7 +1230,7 @@
                    '(:status success :state running) tool-id)))
       (insert
        (propertize
-        (concat "(:name \"Bash\" :args (:command \"printf x\"))\n"
+        (concat "(:name \"bash\" :args (:command \"printf x\"))\n"
                 "initial" block)
         'gptel property))
       (should
@@ -1253,7 +1253,7 @@
 
   :doc "appends a hidden block when the matching segment has none"
   (with-temp-buffer
-    (insert (propertize "(:name \"Bash\" :args nil)\nresult"
+    (insert (propertize "(:name \"bash\" :args nil)\nresult"
                         'gptel '(tool . "tool-empty")))
     (should
      (niwa-tool-render-data-update
@@ -1271,7 +1271,7 @@
 
   :doc "finds a normalized adjacent side channel before the next tool"
   (with-temp-buffer
-    (insert (propertize "(:name \"Bash\" :args nil)\ninitial"
+    (insert (propertize "(:name \"bash\" :args nil)\ninitial"
                         'gptel '(tool . "tool-normalized")))
     (insert
      (propertize
@@ -1400,7 +1400,7 @@
         (should (eq 'lost (plist-get repaired :state)))
         (should (equal output (plist-get repaired :execution-output)))
         (should (equal "real" (plist-get repaired :execution-id))))))
-  :doc "repairs only stale running Bash render records"
+  :doc "repairs only stale running bash render records"
   (with-temp-buffer
     (insert "before")
     (insert
@@ -1513,7 +1513,7 @@
 (niwa-deftest niwa-tool-render-data-reconcile-nested-lost-executions ()
   ,test
   (test)
-  :doc "resume repairs deep ToolCall Bash children without changing siblings"
+  :doc "resume repairs deep ToolCall bash children without changing siblings"
   (with-temp-buffer
     (insert (propertize "outer result" 'gptel '(tool . "outer")))
     (insert
@@ -1523,10 +1523,10 @@
          :calls ((:id "outer/1" :tool "ToolCall" :status success
                   :render-data
                   (:kind ptc
-                   :calls ((:id "outer/1/1" :tool "Bash" :status success
+                   :calls ((:id "outer/1/1" :tool "bash" :status success
                             :render-data (:execution-id "exec-lost"
                                           :state running :live-execution-p t))
-                           (:id "outer/1/2" :tool "Bash" :status success
+                           (:id "outer/1/2" :tool "bash" :status success
                             :render-data (:execution-id "exec-successor"
                                           :state running :live-execution-p t)))))
                  (:id "outer/2" :tool "Read" :status success
@@ -1547,7 +1547,7 @@
       (should (string-match-p
                "lost execution"
                (plist-get (niwa-tool-exec--render-bash
-                           "Bash" '(:command "sleep 60") "initial" lost)
+                           "bash" '(:command "sleep 60") "initial" lost)
                           :header)))
       (should (eq 'archived (plist-get successor :state)))
       (should (eq 'compacted (plist-get successor :termination)))
@@ -1555,14 +1555,14 @@
       (should (equal '(:state running)
                      (plist-get (cadr (plist-get outer :calls))
                                 :render-data)))))
-  :doc "resume repairs nested Bash retained in a transcript archive audit"
+  :doc "resume repairs nested bash retained in a transcript archive audit"
   (with-temp-buffer
     (insert
      (niwa--format-hook-audit-record
       '(:type execution-archive :tool-use-id "outer"
               :render-data
               (:kind ptc
-               :calls ((:id "outer/1" :tool "Bash" :status success
+               :calls ((:id "outer/1" :tool "bash" :status success
                         :render-data (:execution-id "archived-child"
                                       :state running :live-execution-p t)))))))
     (should (= 1 (niwa-tool-render-data-reconcile-lost-executions

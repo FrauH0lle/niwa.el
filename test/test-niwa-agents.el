@@ -410,7 +410,7 @@
 
   :doc "worker has independent broad implementation capabilities"
   (let ((tools (test-niwa-agents--resolved-tool-names "worker")))
-    (dolist (tool '("Read" "ApplyPatch" "Bash" "eval"
+    (dolist (tool '("Read" "ApplyPatch" "bash" "eval"
                     "xref-definitions" "skill" "TaskWrite"))
       (should (member tool tools))))
 
@@ -428,10 +428,10 @@
           (should (member "eval" active))
         (should-not (member "eval" active)))
       (should-not (member "eval" catalog))
-      (if (member "Bash" active)
-          (should (member "WriteStdin" active))
-        (should-not (member "WriteStdin" active)))
-      (should-not (member "WriteStdin" catalog))))
+      (if (member "bash" active)
+          (should (member "execution-io" active))
+        (should-not (member "execution-io" active)))
+      (should-not (member "execution-io" catalog))))
 
   :doc "shared editing stays discoverable to the worker; every role reads through Read"
   (dolist (name '("worker" "explorer" "reviewer" "verifier"))
@@ -561,7 +561,7 @@
           (niwa-define-agent command-hook-source-agent
             :description "command hook source test"
             :hooks ((PreToolUse
-                     ((:matcher "Bash"
+                     ((:matcher "bash"
                        :hooks ((:type command :command "true")))))))
           (let* ((rules
                   (niwa-agent-hook-rules

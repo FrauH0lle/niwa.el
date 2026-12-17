@@ -277,7 +277,7 @@ before returning."
 
 (defun test-niwa-execution-remote--exercise-tools-and-resources
     (session root buffer)
-  "Exercise Bash, live eval, Read, and a target skill."
+  "Exercise bash, live eval, Read, and a target skill."
   (let* ((resource (file-name-concat root "explicit-resource.txt"))
          (skill-dir (file-name-concat root ".niwa" "skills"
                                       "remote-acceptance"))
@@ -304,7 +304,7 @@ before returning."
     ;; so the file itself is the evidence that the command ran.
     (let ((bash-result
            (test-niwa-execution-remote--run-tool
-            session "Bash"
+            session "bash"
             (list :description "Verify remote target file"
                   :command
                   (format "printf 'bash target\\n' > %s; cat %s"
@@ -317,7 +317,7 @@ before returning."
                    (with-temp-buffer
                      (insert-file-contents bash-file)
                      (buffer-string))))
-    ;; The target login shell is irrelevant: Bash always launches explicit
+    ;; The target login shell is irrelevant: bash always launches explicit
     ;; `bash' argv, including the final status snapshot, on every transport.
     (dolist (case '(("false | cat" "0" "failure" "1 0")
                     ("set -- sample; (printf '%s\\n' \"$@\"; exit 7) | tail -1"
@@ -335,7 +335,7 @@ before returning."
                      "41" "failure" nil)))
       (let ((result
              (test-niwa-execution-remote--run-tool
-              session "Bash" (list :command (car case)
+              session "bash" (list :command (car case)
                                    :description "Check remote pipeline status"))))
         (should (string-search (format "exit_code=\"%s\"" (nth 1 case)) result))
         (should (string-search (format "outcome=\"%s\"" (nth 2 case)) result))
@@ -369,7 +369,7 @@ before returning."
     (session root buffer)
   "Spawn a registered Agent in SESSION at a distinct directory under ROOT.
 Only the provider start is substituted; tool admission, retained conversation,
-target filesystem, Bash and Eval use their production paths in BUFFER."
+target filesystem, bash and Eval use their production paths in BUFFER."
   (let* ((child (file-name-as-directory (file-name-concat root "agent-cwd")))
          (file (file-name-concat child "cwd-marker.txt"))
          invocation)
@@ -418,7 +418,7 @@ target filesystem, Bash and Eval use their production paths in BUFFER."
                '(:patch "*** Begin Patch\n*** Add File: cwd-patch.txt\n+child patch\n*** End Patch")
                agent-buffer)
               (should (file-exists-p (file-name-concat child "cwd-patch.txt")))
-              (dolist (spec '(("Bash" (:command "cat ./cwd-marker.txt"
+              (dolist (spec '(("bash" (:command "cat ./cwd-marker.txt"
                                       :description "Read child cwd marker"))
                               ("eval" (:expression
                                        "(with-temp-buffer (insert-file-contents \"cwd-marker.txt\") (buffer-string))"
@@ -433,7 +433,7 @@ target filesystem, Bash and Eval use their production paths in BUFFER."
                       (should
                        (string-prefix-p
                         (concat "Error: Batch eval is unavailable for remote sessions; "
-                                "use Live Eval or Bash on the execution target")
+                                "use Live Eval or bash on the execution target")
                         result))
                     (should (string-search "child-marker" result))
                     (should-not (string-search "root-marker" result)))))
@@ -534,7 +534,7 @@ connection charges for, so the program path is proved here too."
              `(niwa-define-agent ,agent-name
                                     :description "remote acceptance hook provenance"
                                     :hooks ((PreToolUse
-                                             ((:matcher "Bash"
+                                             ((:matcher "bash"
                                                         :hooks ((:type command :command ,script)))))))))
           (setq agent (niwa-agent-get agent-name)
                 invocation (niwa-agent-invocation-create agent))
@@ -547,7 +547,7 @@ connection charges for, so the program path is proved here too."
           (let* ((payload
                   (niwa-hooks-event-plist
                    'PreToolUse session workspace
-                   :tool-name "Bash"
+                   :tool-name "bash"
                    :tool-input '(:command "printf hook")))
                  (handler
                   (car
@@ -816,7 +816,7 @@ connection charges for, so the program path is proved here too."
   (:quiet t :after-each ((tramp-cleanup-all-connections)))
   ,test
   (test)
-  :doc "a Monitor through TRAMP's shell adapter keeps stderr out of events"
+  :doc "a monitor through TRAMP's shell adapter keeps stderr out of events"
   (let* ((root (make-temp-file "niwa-remote-monitor-" t))
          (remote-root
           (format "/niwamock:%s:%s/" (system-name) root))
@@ -2612,7 +2612,7 @@ work in flight genuinely unprovable rather than merely finished."
 	    (let ((file
 		   (test-niwa-execution-remote--exercise-file-tools
 		    session target root)))
-	      (message "niwa: real remote %s Bash/Eval/resources/skills" method)
+	      (message "niwa: real remote %s bash/Eval/resources/skills" method)
 	      (test-niwa-execution-remote--exercise-tools-and-resources
 	       session root root-buffer)
 	      (test-niwa-execution-remote--exercise-agent-directory

@@ -699,9 +699,9 @@
 
   :doc "restores tool property only on parseable org tool sexp and result"
   (with-temp-buffer
-    (insert "#+begin_tool (Bash :command \"date\")\n")
+    (insert "#+begin_tool (bash :command \"date\")\n")
     (let ((tool-start (point)))
-      (insert "(:name \"Bash\" :args (:command \"date\"))\n\nresult\n")
+      (insert "(:name \"bash\" :args (:command \"date\"))\n\nresult\n")
       (let ((tool-end (point)))
         (insert "#+end_tool\n")
         (put-text-property tool-start tool-end 'gptel '(tool . "call-date"))))
@@ -724,12 +724,12 @@
           (should-not (eq (car-safe (get-text-property suffix-start 'gptel))
                           'tool))
           (goto-char sexp-start)
-          (should (equal "Bash" (plist-get (read (current-buffer)) :name)))))))
+          (should (equal "bash" (plist-get (read (current-buffer)) :name)))))))
 
   :doc "does not restore tool property over unparseable org tool scaffolding"
   (with-temp-buffer
     (let ((tool-start (point)))
-      (insert "#+begin_tool (Bash :command \"date\")\nnot a sexp\n#+end_tool\n")
+      (insert "#+begin_tool (bash :command \"date\")\nnot a sexp\n#+end_tool\n")
       (put-text-property tool-start (point) 'gptel '(tool . "call-bad")))
     (let ((text (niwa-compact-evidence-region-with-tool-output-cap
                  (point-min) (point-max) 1000 nil)))
@@ -745,7 +745,7 @@
   :doc "does not restore tool property over unparseable Lisp-looking spans"
   (with-temp-buffer
     (let ((tool-start (point)))
-      (insert "(:name \"Bash\" :args")
+      (insert "(:name \"bash\" :args")
       (put-text-property tool-start (point) 'gptel '(tool . "call-bad")))
     (let ((text (niwa-compact-evidence-region-with-tool-output-cap
                  (point-min) (point-max) 1000 nil)))
@@ -757,7 +757,7 @@
   :doc "ignores stray readable sexps inside malformed org tool result text"
   (with-temp-buffer
     (let ((tool-start (point)))
-      (insert "#+begin_tool (Bash :command \"date\")\n"
+      (insert "#+begin_tool (bash :command \"date\")\n"
               "result mentions (:name \"Fake\")\n"
               "#+end_tool\n")
       (put-text-property tool-start (point) 'gptel '(tool . "call-bad")))
@@ -834,8 +834,8 @@
     (let ((tool-start (point)))
       (insert "(:name \"Read\" :args (:file_path \"outer.txt\"))\n\n")
       (insert "outer before\n")
-      (insert "#+begin_tool (Bash :command \"echo nested\")\n")
-      (insert "(:name \"Bash\" :args (:command \"echo nested\"))\n")
+      (insert "#+begin_tool (bash :command \"echo nested\")\n")
+      (insert "(:name \"bash\" :args (:command \"echo nested\"))\n")
       (insert "nested result\n#+end_tool\nouter after\n#+end_tool\n")
       (put-text-property tool-start (point) 'gptel '(tool . "call-read")))
     (let* ((text (niwa-compact-evidence-region-with-tool-output-cap
@@ -858,7 +858,7 @@
     (insert "#+begin_tool (Read :file_path \"outer.txt\")\n")
     (let ((tool-start (point)))
       (insert "(:name \"Read\" :args (:file_path \"outer.txt\"))\n\n")
-      (insert "short before\n#+begin_tool (Bash :command \"nested\")\nshort after\n")
+      (insert "short before\n#+begin_tool (bash :command \"nested\")\nshort after\n")
       (insert "#+end_tool\n")
       (put-text-property tool-start (point) 'gptel '(tool . "call-read")))
     (let* ((text (niwa-compact-evidence-region-with-tool-output-cap

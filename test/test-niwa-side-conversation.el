@@ -874,8 +874,8 @@
                  (equal
                   '("Read" "Glob" "Grep" "xref-references"
                     "xref-definitions" "imenu" "tree-sitter" "web-search"
-                    "web-fetch" "ApplyPatch" "Bash"
-                    "WriteStdin" "StopExecution")
+                    "web-fetch" "ApplyPatch" "bash"
+                    "execution-io" "execution-stop")
                   (mapcar #'gptel-tool-name gptel-tools)))
                 (let ((fsm (gptel-make-fsm
                             :state 'WAIT
@@ -995,7 +995,7 @@
             (should-not niwa-side-conversation--side-buffer)))
       (when (file-directory-p root)
         (delete-directory root t))))
-  :doc "closing a side stops its still-running Bash process group"
+  :doc "closing a side stops its still-running bash process group"
   (let* ((root (make-temp-file "niwa-btw-close-bash-" t))
          (pid-file (file-name-concat root "child.pid"))
          (workspace
@@ -1045,7 +1045,7 @@
               (should (string-search side-id status))
               (should-not (string-search parent-id status)))
             (niwa-pipeline-run-tool
-             (niwa-tool-ensure "Bash")
+             (niwa-tool-ensure "bash")
              (lambda (value) (setq result value))
              (list
               :description "Probe side conversation cancellation"

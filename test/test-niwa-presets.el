@@ -351,7 +351,7 @@
   ,test
   (test)
 
-  :doc "keeps Eval beside Bash in the implementation preset's native roster"
+  :doc "keeps Eval beside bash in the implementation preset's native roster"
   (let ((niwa-preset--registry nil)
         (gptel--known-presets nil))
     (niwa-tools-register)
@@ -362,8 +362,8 @@
               (niwa-tool-resolve (plist-get metadata :tool-specs)))
              (active
               (mapcar #'niwa-tool-name (plist-get resolved :active))))
-        (should (equal '("ApplyPatch" "Bash" "Delegate" "Glob" "Grep" "Inbox" "Monitor" "Notify" "Read"
-                         "Schedule" "WriteStdin" "eval" "skill")
+        (should (equal '("ApplyPatch" "Delegate" "Glob" "Grep" "Inbox" "Notify" "Read"
+                         "Schedule" "bash" "eval" "execution-io" "monitor" "skill")
                        (sort active #'string<))))))
 
   :doc "offers Schedule in the implementation preset's native roster"
@@ -393,7 +393,7 @@
         (should (member name deferred))
         (should-not (member name active)))
       ;; Eval and execution follow-up tools do not need specialist discovery.
-      (dolist (name '("eval" "WriteStdin" "Monitor"))
+      (dolist (name '("eval" "execution-io" "monitor"))
         (should (member name active))
         (should-not (member name deferred)))))
 
@@ -465,8 +465,8 @@
         (gptel--known-presets nil))
     (niwa-tools-register)
     (niwa--define-presets)
-    (pcase-dolist (`(,preset . ,names) '((niwa-lean "Read" "Bash" "ApplyPatch" "eval")
-                                         (niwa-bash "Bash" "eval")))
+    (pcase-dolist (`(,preset . ,names) '((niwa-lean "Read" "bash" "ApplyPatch" "eval")
+                                         (niwa-bash "bash" "eval")))
       (with-temp-buffer
         (niwa-preset--refresh-tools preset)
         (should (equal names (mapcar #'gptel-tool-name gptel-tools)))
@@ -486,7 +486,7 @@
                                                      :tool-specs))
                                          :discoverable))))
         (should (equal (append (and (eq preset 'niwa-bash) '("Read"))
-                               '("WriteStdin" "StopExecution"))
+                               '("execution-io" "execution-stop"))
                        deferred))))
     ;; Negative control: the default preset offers the registered tools.
     (with-temp-buffer
@@ -510,13 +510,13 @@
   :doc "an extra naming a preset's described tool adds no duplicate"
   (let ((niwa-preset--registry nil)
         (gptel--known-presets nil)
-        (niwa-preset-extra-tool-specs '((niwa-lean (:tool "Bash") (:tool "Glob")))))
+        (niwa-preset-extra-tool-specs '((niwa-lean (:tool "bash") (:tool "Glob")))))
     (niwa-tools-register)
     (niwa--define-presets)
     (with-temp-buffer
       (niwa-preset--refresh-tools 'niwa-lean)
       (niwa-preset--setup-extras 'niwa-lean)
-      (should (equal '("Read" "Bash" "ApplyPatch" "eval" "Glob")
+      (should (equal '("Read" "bash" "ApplyPatch" "eval" "Glob")
                      (mapcar #'gptel-tool-name gptel-tools)))
       ;; The preset's short description wins over the extra's registered one.
       (should (string-search "Manual: niwa://docs/tools/execution.md"

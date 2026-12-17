@@ -1736,12 +1736,12 @@ wherever the transcript placed it, so an activity group can count it."
                     (cons at at))))))))))))
 
 (defun niwa-view-stream-handle-execution-event (event)
-  "Apply Bash EVENT to its authoritative row and visible view.
+  "Apply bash EVENT to its authoritative row and visible view.
 Always return nil; only the mailbox sink may acknowledge durable delivery."
   (niwa-execution-transcript-handle-event event)
   ;; The execution owner already bounds the tail and marks its own truncation.
   ;; Do not introduce an undisclosed second, line-based output limit here.
-  ;; A Monitor batch changes nothing its row shows: the event count reaches
+  ;; A monitor batch changes nothing its row shows: the event count reaches
   ;; the status zone through the execution state hook, and the events reach
   ;; the model as mail.  Refreshing the row would redraw it unchanged.
   (unless (eq (plist-get event :type) 'monitor-batch)
@@ -1838,11 +1838,11 @@ shows the text sooner."
   nil)
 
 (defun niwa-view--routine-pending-poll-p (info)
-  "Return non-nil when tool INFO is solely an empty-input WriteStdin poll.
+  "Return non-nil when tool INFO is solely an empty-input execution-io poll.
 The settled result remains visible if the control operation fails."
   (let ((name (plist-get info :name))
         (args (plist-get info :args)))
-    (and (equal name "WriteStdin")
+    (and (equal name "execution-io")
          (listp args)
          (zerop (% (length args) 2))
          (let ((keys (cl-loop for (key _) on args by #'cddr

@@ -1,4 +1,4 @@
-;;; test-niwa-monitor.el --- Monitor runtime tests -*- lexical-binding: t -*-
+;;; test-niwa-monitor.el --- monitor runtime tests -*- lexical-binding: t -*-
 
 ;;; Commentary:
 ;; Bounded framing, mailbox batching, lifetime, and tool admission.
@@ -116,7 +116,7 @@
 (niwa-deftest niwa-monitor-admission ()
   ,test
   (test)
-  :doc "rejects agents and tty before sharing Bash preparation"
+  :doc "rejects agents and tty before sharing bash preparation"
   (cl-letf (((symbol-function 'niwa-current-origin) (lambda () "/root"))
             ((symbol-function 'niwa-tool-exec--bash)
              (lambda (_ args kind) (list kind args))))
@@ -130,15 +130,15 @@
   (let* ((root (make-temp-file "niwa-monitor-admission-" t))
          (session (test-niwa-execution--session root)))
     (unwind-protect
-        (dolist (case '(((:description nil) "Monitor requires a non-empty description")
-                        ((:description "") "Monitor requires a non-empty description")
-                        ((:description " \t") "Monitor requires a non-empty description")
+        (dolist (case '(((:description nil) "Tool monitor requires a non-empty description")
+                        ((:description "") "Tool monitor requires a non-empty description")
+                        ((:description " \t") "Tool monitor requires a non-empty description")
                         ((:description "ok" :timeout-ms 999)
-                         "Monitor timeout_ms must be between 1000 and 3600000")
+                         "Tool monitor timeout_ms must be between 1000 and 3600000")
                         ((:description "ok" :timeout-ms 3600001)
-                         "Monitor timeout_ms must be between 1000 and 3600000")
+                         "Tool monitor timeout_ms must be between 1000 and 3600000")
                         ((:description "ok" :timeout-ms 1000.0)
-                         "Monitor timeout_ms must be between 1000 and 3600000")))
+                         "Tool monitor timeout_ms must be between 1000 and 3600000")))
           (should
            (equal (list 'error (cadr case))
                   (should-error
@@ -185,7 +185,7 @@
             (should (= 2 (length ordered)))
             (should (equal "one\n" (plist-get (car ordered) :body)))
             (should (equal '("partial") (plist-get terminal :monitor-lines)))
-            (should (string-prefix-p "Monitor changes: exited with code 0" body))
+            (should (string-prefix-p "monitor changes: exited with code 0" body))
             (should (= 2 (plist-get facts :event-count)))
             (should (eq 'monitor (plist-get facts :kind)))
             (should-not (string-match-p "warning" body))
@@ -223,7 +223,7 @@
           (should (= 1 (length events)))
           (should (eq 'terminal (plist-get (car events) :type)))
           (should (equal '("done") (plist-get (car events) :monitor-lines)))
-          (should (string-prefix-p "Monitor quick: exited with code 0"
+          (should (string-prefix-p "monitor quick: exited with code 0"
                                    (niwa-tool-exec--monitor-terminal-body (car events)))))
       (niwa-execution-teardown-session session)
       (delete-directory root t))))
@@ -260,7 +260,7 @@
 (niwa-deftest niwa-monitor-scheduler-release (:quiet t)
   ,test
   (test)
-  :doc "admits an exclusive command after Monitor yields while its watcher stays live"
+  :doc "admits an exclusive command after monitor yields while its watcher stays live"
   (let* ((root (make-temp-file "niwa-monitor-scheduler-" t))
          (session (test-niwa-execution--session root))
          (started (file-name-concat root "monitor-started"))
@@ -304,7 +304,7 @@
             (should (eq 'completed
                         (plist-get (plist-get exclusive-result :facts) :state)))
             ;; The dependent command completed before the still-running watcher
-            ;; was stopped; releasing only at Monitor termination cannot pass.
+            ;; was stopped; releasing only at monitor termination cannot pass.
             (should (niwa-execution-process-live-p
                      (niwa-execution--record-child record)))
             (with-temp-file stop)
@@ -342,7 +342,7 @@
                                        (niwa-session-execution-state session)))))
               (pcase mode
                 ('stop
-                 (should (equal (format "Monitor %s (press k on its /ps row to stop it)" id)
+                 (should (equal (format "monitor %s (press k on its /ps row to stop it)" id)
                                 (niwa-session-control-transfer-drain-blocker session)))
                  (niwa-execution-stop session "/root" id
                    (lambda (value) (setq stopped value))))

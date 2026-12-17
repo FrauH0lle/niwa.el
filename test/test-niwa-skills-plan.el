@@ -171,7 +171,7 @@ persisted enablement when supplied."
                   :outcome
                   '(:body "instruction" :hook-context "instruction-context"
                     :hook-audits (instruction-audit)
-                    :request-context (:bridge-tools ("Bash") :invoked-skills
+                    :request-context (:bridge-tools ("bash") :invoked-skills
                                       (instruction-record))))))))
     (should (= 1 (plist-get aggregate :command-count)))
     (should (equal '("command") (plist-get aggregate :command-bodies)))
@@ -195,7 +195,7 @@ persisted enablement when supplied."
                        (:bridge-tools ("Read" "Grep"))))
                (list :entry second :outcome
                      '(:body "b" :request-context
-                       (:bridge-tools ("Grep" "Bash"))))))
+                       (:bridge-tools ("Grep" "bash"))))))
              :bridge-tools)))))
 
 (niwa-deftest niwa-skills-plan--prepared-outcome ()

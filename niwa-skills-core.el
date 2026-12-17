@@ -576,7 +576,7 @@ The sentinel `:unrestricted' is the identity; nil is an explicit empty set."
 
 (defun niwa-skills--warn-shell (val source-file &optional workspace)
   "Warn about a frontmatter shell VAL, which skills do not support.
-Body shell expansion always runs through the session Bash pipeline, so
+Body shell expansion always runs through the session bash pipeline, so
 accepting a declared shell silently would run the skill under different
 semantics than its author wrote.  SOURCE-FILE identifies the skill;
 WORKSPACE owns the local diagnostic."

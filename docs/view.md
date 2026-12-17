@@ -250,7 +250,7 @@ tool rows.
 The view is reconstructable from the data buffer. Avoid storing durable
 conversation state only in view overlays or text properties.
 
-Agent terminal results and Bash completions remain distinct. Expanding an agent
+Agent terminal results and bash completions remain distinct. Expanding an agent
 notice reveals its final answer, and the agent path opens its transcript.
 A yielded execution keeps its compact completion breadcrumb at the original
 command row, identifying the command and terminal outcome and linking to its
@@ -561,7 +561,7 @@ after a request starts, and then every four seconds, a cosine band at least
 six columns wide (a tenth of the label each side, minimum three) fades toward the background as it sweeps the label in one
 second. Text outside the band and between sweeps keeps its normal foreground;
 between sweeps the view schedules no frames. Tool rows
-shimmer their tool name ("Bash", not its arguments), and a running group its
+shimmer their tool name ("bash", not its arguments), and a running group its
 `N running` count, in the same frames as the label, so they add no wakeups of
 their own. The sweep fades the span's own face (the tool-name or metadata
 face, recorded as `niwa-view-tool-animation-face`), so a name keeps the
@@ -794,7 +794,7 @@ Agent paths in launch handles use link highlighting. Delivery headers use
 Background deliveries show subject-first one-line notices: **● Agent /root/name
 finished**, **● Background command "Run tests" completed (exit code 0)**,
 **● Monitor event: tick 1 · test ticker**, or **● Monitor "test ticker" stopped ·
-2 events**. Each Monitor event is a separate record and row in source order.
+2 events**. Each monitor event is a separate record and row in source order.
 RET expands the full record; collapsed notices have no line-count hint.
 Execution labels prefer the model-written description, falling back to the
 truncated command. A command's own completion appears once, as its breadcrumb
@@ -910,7 +910,7 @@ Ordinary agent messages inside an activity run join the same group as
 independently expandable cards; `received N messages` counts them separately
 from tools. Background notices, including agent results, remain separate rows
 and split surrounding activity groups; the transcript's own completion delivery
-renders nothing and splits nothing. The original yielded Bash row retains
+renders nothing and splits nothing. The original yielded bash row retains
 its linked completion breadcrumb. Breadcrumbs can fold into activity groups as counted completions,
 such as `3 commands completed, 1 failed`, and show linked rows when expanded.
 A newly formed group stays open when one
@@ -997,16 +997,16 @@ Only the marker uses warning or error highlighting; the tool name, argument,
 and metadata keep their normal faces. An error takes precedence over a
 warning. Explicit expansion survives redraws. The same rules apply to native,
 wrapped/MCP, and generic tools. A valid empty search is successful; a search
-that failed to run shows an error instead of a zero-match count. Bash rows
+that failed to run shows an error instead of a zero-match count. bash rows
 show command, status and elapsed time; execution IDs, output counts, working
 directory and routine exit facts belong in expanded details. Their output
 disclosure starts closed for running and completed commands. A still-running
 command carries the running marker `●` rather than `✓`. The original row owns
 all progress and output, including output returned by a hidden, successful
-empty-input WriteStdin poll.
+empty-input execution-io poll.
 Input and stop interactions remain visible and link to the original execution;
 their result links resolve the execution ID across the current transcript and
-readable older segments, including nested Bash calls. Failed control
+readable older segments, including nested bash calls. Failed control
 operations do not disappear. A command's failed exit is attributed
 to the command instead of to its successful input or poll. A terminal event
 of an idle transcript projects its durable breadcrumb into an open current view
@@ -1019,7 +1019,7 @@ survive progress and completion. Folding a turn retains its projected
 breadcrumb for retry deduplication. Deduplication against older segments reads
 each archive once per view and rereads it only when its published hash, staged
 write, or file size and modification time change. Show result first unfolds the turn holding
-the source-backed Bash row. A separate execution-history disclosure
+the source-backed bash row. A separate execution-history disclosure
 preserves inspectable polling and delivery records.
 The same rules apply to execution tools called from live eval. Completion
 lookup follows the receiving transcript's own history:
@@ -1031,13 +1031,13 @@ no-output result; only absent evidence reports an unavailable result.
 The read-only fallback marks incomplete preview output when the complete
 output artifact is unavailable. A readable artifact capped by the execution
 output limit remains marked as truncated. A process
-signal is labeled as signaled rather than as a requested stop in the Bash row
+signal is labeled as signaled rather than as a requested stop in the bash row
 and completion breadcrumb; the guest projection reports it as a failure without
 calling its signal number an exit code.
 An agent result link opens a surviving source row in its own read-only
 compaction-archive view, with Latest returning to the current agent transcript;
 agent archive navigation does not enter the parent session's segments.
-On reload, nested Bash calls whose process is gone show a lost state and error
+On reload, nested bash calls whose process is gone show a lost state and error
 marker independent of the enclosing tool's earlier success.
 
 Expanding a group rebuilds its rows from the folded run alone:
@@ -1082,7 +1082,7 @@ Terminology:
 
 - **History region**: rendered transcript above `niwa-view--status-marker`.
   Running tool calls such as `● Read: path` are part of the in-flight turn's
-  history, not status-zone content. Empty-input `WriteStdin` polls with
+  history, not status-zone content. Empty-input `execution-io` polls with
   a nonempty execution ID do not add running rows or a separate pre-tool
   spinner. Invalid poll arguments keep their running row.
   The request progress row remains visible, and a failed poll control appears
@@ -1699,7 +1699,7 @@ parent prompt and is available only from the live root chat or Plan composer;
 historical, agent, and side scopes cannot create one.
 
 The status zone shows one **background work** panel for everything that runs
-beside the conversation: active agents, yielded Bash/eval calls, and Monitors.
+beside the conversation: active agents, yielded bash/eval calls, and Monitors.
 Other items that leave the panel stay in place for ten seconds
 (`niwa-view-execution-grace-seconds`) as inert rows. Without an observed
 terminal state or settled agent outcome, the row reads `· Ended`. Known
@@ -1774,7 +1774,7 @@ and its descendants form one unit ordered by the top-level agent, children
 indented under their parent in path order. Equal unit start times put agent
 trees before executions, then sort lexicographically by agent root path or by
 execution owner path and ID, ascending. These identity tiebreaks do not change
-when a row finishes or is retained. A Bash row shows the
+when a row finishes or is retained. A bash row shows the
 model-written `description` when present, else the command; a row owned by an
 agent names that owner. The footer progress line shows only the root turn's
 own activity and elapsed time; it never repeats these counts.
@@ -1810,7 +1810,7 @@ turn and keeps it retained. When an expanded agent finishes, its row becomes a
 finished line and its details stay as inert dimmed lines of the same height,
 with `Agent finished.` in place of the actions, until the row's grace period
 ends. Before this, the panel lost four rows under a pointer aimed at
-`[Interrupt]`. An expanded command or Monitor row shows a bounded output
+`[Interrupt]`. An expanded command or monitor row shows a bounded output
 preview.
 The preview is not another transcript or process owner: it projects execution
 snapshots and passive progress/terminal events without consuming model output.
@@ -1841,7 +1841,7 @@ normal row limit even while point or the mouse remains on the panel; selected
 inspectors and retained finished rows keep their existing exceptions. The
 request survives deferred status redraws. Later passive updates protect the
 reduced set of rows normally, without restarting finished-row grace periods.
-Blank space does nothing. Monitor expiry is a fixed
+Blank space does nothing. monitor expiry is a fixed
 timestamp, not a new countdown timer. Existing execution events and agent
 state changes refresh the panel through managed-zone reconciliation,
 preserving composer text, point, selection, and windows. Quiet progress that
@@ -1939,7 +1939,7 @@ the store:
 
 ApplyPatch matches hunks against current content, so a write planned on an
 older copy fails and the model rereads; that is the store's concurrency
-check, without a lease. Bash can write an artifact's files too, but records no
+check, without a lease. bash can write an artifact's files too, but records no
 version until a supported save does. Only the primary file, the
 first written into the id directory, is versioned; other files there (assets)
 change without versions.
@@ -2349,7 +2349,7 @@ retained-agent metadata replacements refresh their source-backed handles and
 status rows. Tool-use IDs and enclosing tool blocks recover current source
 bounds when replacement moved an endpoint into deleted metadata or restored
 properties split the metadata from its call. Missing or stale handles fall back to full
-projection. Managed Bash progress and terminal events
+projection. Managed bash progress and terminal events
 identify their row by durable tool-use ID and replace only that row. If the row
 is not visible yet, the stream scheduler coalesces one incremental recovery
 render.
@@ -2598,9 +2598,9 @@ Cache keys must include session-side state that changes visible
 headers/status — such as pending Plan approval — and collapsed-header cache
 entries should omit large bodies
 so expansion can recompute body content when needed. The collapsed projection
-also requests summary-only renderer work: Bash skips output cleanup and prefix
+also requests summary-only renderer work: bash skips output cleanup and prefix
 construction, and eval skips returned-value formatting and nested-row
-construction. Status and warning classification still run. Live expanded Bash
+construction. Status and warning classification still run. Live expanded bash
 output, explicitly expanded disclosures, and browser projection retain their
 complete bodies. This defers body formatting, not transcript or metadata decoding.
 Agent registry
@@ -3095,7 +3095,7 @@ follow-up dispatch; closing the last one, including a child agent's card
 answered while the root session is idle, offers queued follow-ups again.
 
 Background work also produces idle work. When a yielded root command ends on
-its own, a [Monitor](tools.md#monitor) reports, or a
+its own, a [monitor](tools.md#monitor) reports, or a
 [wake-up](tools.md#schedule) comes due, its mailbox record wakes the idle model
 (see terminal delivery in [tools](tools.md)). Idle work runs in a fixed order:
 queued follow-ups, then one background-event turn, then Goal continuation,

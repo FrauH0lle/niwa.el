@@ -255,7 +255,7 @@ The fixtures write segments directly instead of publishing generations."
       (niwa-transport-cancel-pending))))
 
 (niwa-deftest niwa-collaboration--history-records-bash-completion
-  (:doc "later hidden terminal evidence updates the original archived Bash row")
+  (:doc "later hidden terminal evidence updates the original archived bash row")
   (niwa-test--raw-segments
     (let* ((directory (make-temp-file "niwa-history-bash-" t))
          (session (niwa-session--create :name "history-bash" :save-path directory
@@ -266,14 +266,14 @@ The fixtures write segments directly instead of publishing generations."
     (unwind-protect
         (progn
           (niwa-tool-register
-           (niwa-tool--create :name "Bash" :category "niwa"
+           (niwa-tool--create :name "bash" :category "niwa"
                                  :renderer #'niwa-tool-exec--render-bash))
           (with-temp-buffer
             (delay-mode-hooks (org-mode))
             (niwa-transcript-enable-gptel-mode)
             (insert ":PROPERTIES:\n:GPTEL_BOUNDS: nil\n:END:\n\n")
             (let ((start (point)))
-              (insert "(:name \"Bash\" :args (:command \"exit 1\"))\n\ninitial")
+              (insert "(:name \"bash\" :args (:command \"exit 1\"))\n\ninitial")
               (put-text-property start (point) 'gptel '(tool . "bash-hist"))
               (insert (niwa-tool-render-data-format
                        '(:execution-id "exec-hist" :command "exit 1"
@@ -314,11 +314,11 @@ The fixtures write segments directly instead of publishing generations."
             (niwa-transcript-enable-gptel-mode)
             (insert ":PROPERTIES:\n:GPTEL_BOUNDS: nil\n:END:\n\n")
             (let ((start (point)))
-              (insert "(:name \"ToolCall\" :args (:expression \"Bash\"))\nraw model result")
+              (insert "(:name \"ToolCall\" :args (:expression \"bash\"))\nraw model result")
               (put-text-property start (point) 'gptel '(tool . "outer"))
               (insert (niwa-tool-render-data-format
                        '(:kind ptc :outcome completed
-                         :calls ((:id "outer/1" :tool "Bash" :status success
+                         :calls ((:id "outer/1" :tool "bash" :status success
                                   :args (:command "exit 1") :result "initial"
                                   :render-data (:execution-id "exec-child"
                                                 :state running))))
@@ -367,7 +367,7 @@ The fixtures write segments directly instead of publishing generations."
       (delete-directory directory t)))))
 
 (niwa-deftest niwa-collaboration--history-records-second-compaction
-  (:doc "second compaction keeps the original Bash result without duplicate cards")
+  (:doc "second compaction keeps the original bash result without duplicate cards")
   (niwa-test--raw-segments
     (let* ((directory (make-temp-file "niwa-history-twice-" t))
          (session (niwa-session--create :name "history-twice"
@@ -381,14 +381,14 @@ The fixtures write segments directly instead of publishing generations."
     (unwind-protect
         (progn
           (niwa-tool-register
-           (niwa-tool--create :name "Bash" :category "niwa"
+           (niwa-tool--create :name "bash" :category "niwa"
                                  :renderer #'niwa-tool-exec--render-bash))
           (with-temp-buffer
             (delay-mode-hooks (org-mode))
             (niwa-transcript-enable-gptel-mode)
             (insert ":PROPERTIES:\n:GPTEL_BOUNDS: nil\n:END:\n\n")
             (let ((start (point)))
-              (insert "(:name \"Bash\" :args (:command \"exit 1\"))\n\ninitial")
+              (insert "(:name \"bash\" :args (:command \"exit 1\"))\n\ninitial")
               (put-text-property start (point) 'gptel '(tool . "bash-twice"))
               (insert (niwa-tool-render-data-format
                        '(:execution-id "exec-twice" :command "exit 1"

@@ -4,7 +4,7 @@
 
 ;; The status zone's background-work panel: one rule with counts and a
 ;; collapse toggle, then one row per active agent and per live yielded
-;; execution (Bash or Monitor), newest unit first.  Rows expand in place
+;; execution (bash or monitor), newest unit first.  Rows expand in place
 ;; to show the item's actions; a last row offers overflow and the
 ;; background-work cockpit.  Finished items leave the panel; their transcript
 ;; notices take over.
@@ -735,7 +735,7 @@ the metadata is cut."
                           (plist-get snapshot :wall-time-seconds))
            :label (or (plist-get snapshot :description)
                       (plist-get snapshot :command)
-                      (if (eq kind 'eval) "Eval" "Bash"))
+                      (if (eq kind 'eval) "Eval" "bash"))
            :facts (append
                    (delq nil
                          (list (when monitor
@@ -1267,7 +1267,7 @@ It offers `[Show all N]' or `[Show fewer]' when rows overflow, and
         view))))
 
 (defun niwa-view-execution--state-changed (session data-buffer)
-  "Refresh SESSION's live rows and Monitor counts from DATA-BUFFER."
+  "Refresh SESSION's live rows and monitor counts from DATA-BUFFER."
   (when-let* ((view (niwa-view-execution--view session data-buffer)))
     (with-current-buffer view (niwa-view--render-status))))
 

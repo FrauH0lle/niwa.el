@@ -2242,7 +2242,7 @@ ENTRIES is an alist of logical names and their content strings."
                (org-entry-put (point-min) "GPTEL_MODEL" "gpt-5.6-sol")
                (org-entry-put (point-min) "GPTEL_REASONING_EFFORT" "max")
                (org-entry-put (point-min) "GPTEL_PRESET" "niwa-implement")
-               (org-entry-put (point-min) "GPTEL_TOOLS" "Read Bash")
+               (org-entry-put (point-min) "GPTEL_TOOLS" "Read bash")
                (org-entry-put (point-min) "GPTEL_BOUNDS"
                               "((response (1 2)))"))))
           (let ((text (buffer-substring-no-properties (point-min) (point-max))))
@@ -2290,7 +2290,7 @@ ENTRIES is an alist of logical names and their content strings."
             ":GPTEL_TEMPERATURE: 0.7\n"
             ":GPTEL_MAX_TOKENS: 4096\n"
             ":GPTEL_NUM_MESSAGES_TO_SEND: 4\n"
-            ":GPTEL_TOOLS: Read Bash\n"
+            ":GPTEL_TOOLS: Read bash\n"
             ":GPTEL_FUTURE2: x\n"
             ":GPTEL_FUTURE-V3: y\n"
             ":GPTEL_FUTURE+V4: z\n"

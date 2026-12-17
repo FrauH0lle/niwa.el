@@ -1090,7 +1090,7 @@
           (org-mode)
           (insert "Original transcript\n")
           (let ((begin (point)))
-            (insert "Running Bash\n")
+            (insert "Running bash\n")
             (insert
              (propertize
               (niwa-tool-render-data-format

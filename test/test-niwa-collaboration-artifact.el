@@ -699,7 +699,7 @@ as (PEER . FRAME), guest 1 reads and guest 2 writes in both rooms."
                            (list :id "tool-2" :kind "tool" :name "ApplyPatch"
                                  :artifact "escape"
                                  :artifact-path "/etc/passwd")
-                           (list :id "tool-3" :kind "tool" :name "Bash"))))
+                           (list :id "tool-3" :kind "tool" :name "bash"))))
          (now 1000.0)
          sent)
     ;; A read-only guest may fetch: the card is read state.

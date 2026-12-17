@@ -819,7 +819,7 @@ fire-count and payload."
 			(agent (niwa-agent--create
 				:name "reviewer"
 				:system-prompt "agent system"
-				:tools '((:tool "Bash"))))
+				:tools '((:tool "bash"))))
 			(inv (niwa-agent-invocation--create :agent agent))
 			captured-system
 			captured-use-tools
@@ -864,7 +864,7 @@ fire-count and payload."
 				#'ignore "reviewer" "review changes" inv agent-buf))))
 			 (should (equal captured-system "agent system"))
 			 (should captured-use-tools)
-			 (should (member "Bash" (mapcar #'gptel-tool-name
+			 (should (member "bash" (mapcar #'gptel-tool-name
 							 captured-tools))))
 		     (when (buffer-live-p parent-buf) (kill-buffer parent-buf))
 		     (when (buffer-live-p agent-buf) (kill-buffer agent-buf))))

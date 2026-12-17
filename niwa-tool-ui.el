@@ -4,7 +4,7 @@
 
 ;; Assembles the user-interaction tool surface and owns the small adapters for
 ;; Agent, InterruptAgent, SendMessage, and WaitAgent.
-;; Ask lives in a focused tool module; generic, Bash, and Eval prompts live in
+;; Ask lives in a focused tool module; generic, bash, and Eval prompts live in
 ;; the permission-prompt module.
 
 ;;; Code:

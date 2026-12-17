@@ -1,8 +1,8 @@
-;;; test-niwa-bash-policy.el -- Tests for Bash authorization and permission policy -*- lexical-binding: t -*-
+;;; test-niwa-bash-policy.el -- Tests for bash authorization and permission policy -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
-;; Tests for Bash authorization and permission policy.
+;; Tests for bash authorization and permission policy.
 
 ;;; Code:
 

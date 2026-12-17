@@ -50,6 +50,27 @@
       (should (eq success (eq 'success (plist-get outcome :status))))
       (plist-get outcome :result))))
 
+(niwa-deftest niwa-resource-executions-receipt
+  (:quiet t :doc "Only the receipt handle controls a job; reading its status preserves output")
+  (niwa-coordination-test--with-workspace
+    (with-current-buffer (niwa--chat-buffer "Owner" t workspace)
+      (let* ((receipt (test-niwa-output--call
+                       t "bash" :description "Wait for gate" :yield_time_ms 250
+                       :command (format "while ! test -e %s; do sleep .05; done; printf finished"
+                                        (shell-quote-argument (file-name-concat root "gate")))))
+             (id (progn (should (string-match "execution_id=\"\\([^\"]+\\)\"" receipt))
+                        (match-string 1 receipt)))
+             (link (concat "sessions://current/executions/" id)))
+        (unwind-protect
+            (progn
+              (should (string-search id (test-niwa-output--call t "Read" :file_path link)))
+              (test-niwa-output--call nil "execution-stop" :execution_id link)
+              (with-temp-file (file-name-concat root "gate"))
+              (let ((result (test-niwa-output--call t "execution-io" :execution_id id :chars "")))
+                (should (string-prefix-p "finished" result))
+                (should (string-search "exit_code=\"0\"" result))))
+          (test-niwa-execution--stop-all niwa--session "/root" (list id)))))))
+
 (niwa-deftest niwa-resource-executions-live
   (:quiet t :doc "Own live inspection identifies the job and leaves unread bytes for polling")
   (niwa-coordination-test--with-workspace
@@ -79,8 +100,8 @@
                   (should-not (string-match-p "private command\\|pending\\|output[/_]" status))
                   (should-not (string-search id (test-niwa-output--call
                                                  t "Read" :file_path "sessions://current/executions/")))
-                  (test-niwa-output--call nil "WriteStdin" :execution_id id :chars "" :yield_time_ms 1)
-                  (test-niwa-output--call nil "StopExecution" :execution_id id)
+                  (test-niwa-output--call nil "execution-io" :execution_id id :chars "" :yield_time_ms 1)
+                  (test-niwa-output--call nil "execution-stop" :execution_id id)
                   (niwa-pipeline-run-tool-outcome
                    (niwa-tool-ensure "Grep") (lambda (value) (setq result value))
                    (list :pattern "running" :path base :output_mode "content"))
@@ -630,8 +651,8 @@
           (should (niwa-session-artifacts-publish-text owner file "failed\n" 'utf-8-unix))
           (with-current-buffer buffer
             (insert "Check.\n\n" (propertize "Checking." 'gptel 'response)
-                    "\n\n#+begin_tool (Bash)\n"
-                    (propertize (concat "(:name \"Bash\" :args nil)\n\ninitial"
+                    "\n\n#+begin_tool (bash)\n"
+                    (propertize (concat "(:name \"bash\" :args nil)\n\ninitial"
                                         (niwa-tool-render-data-format facts "call"))
                                 'gptel '(tool . "call"))
                     "\n#+end_tool\n\n"

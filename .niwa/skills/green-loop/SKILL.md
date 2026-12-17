@@ -4,11 +4,11 @@ description: "Run a bounded validation loop for current changes: tests, compile/
 argument-hint: "What change should be validated?"
 context: inline
 allowed-tools:
-  - "Bash(python3 test/run_tests.py*)"
-  - "Bash(npx @emacs-eask/cli compile)"
-  - "Bash(npx @emacs-eask/cli clean elc)"
-  - "Bash(git diff*)"
-  - "Bash(git status*)"
+  - "bash(python3 test/run_tests.py*)"
+  - "bash(npx @emacs-eask/cli compile)"
+  - "bash(npx @emacs-eask/cli clean elc)"
+  - "bash(git diff*)"
+  - "bash(git status*)"
   - Agent
 ---
 

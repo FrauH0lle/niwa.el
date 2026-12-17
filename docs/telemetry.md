@@ -175,7 +175,7 @@ cancellation releases the fence and leaves the machine retryable.
   settlement, cancellation, and teardown;
 - every tool pipeline step during profiler/debug runs, plus interaction lifetime,
   scheduler dwell, child start/first output/end,
-  `WriteStdin` requested/effective wait, and result return;
+  `execution-io` requested/effective wait, and result return;
 - aggregate hook events with matching handlers, plus every hook handler and
   empty aggregate event during profiler/debug runs, including handler identity,
   process outcome, contributed-context size, and acquisition/release of
@@ -537,7 +537,7 @@ While profiling is active, the first full Eask ERT suite is transparently run
 under `/usr/bin/time -v` when GNU time is installed. Focused test files and
 subsequent full-suite attempts are not wrapped. The corresponding execution
 events identify the report and include scheduler dwell, overlap count, cache
-identity, timeout state, and report size. Classification uses the original Bash
+identity, timeout state, and report size. Classification uses the original bash
 text. `niwa-execution-telemetry.el` owns that recognition and prepends GNU
 time directly to the already-tokenized argv; it does not add another shell
 layer or inspect the live process record.
@@ -567,7 +567,7 @@ which locates the client-side profiler output.
 The maintained
 [controlled session performance workload](https://github.com/FrauH0lle/niwa.el/blob/master/benchmark/session-performance-workload.md)
 exercises the native ApplyPatch tool, retained
-agent coordination, focused Bash tests, and an ignored-file-safe Elisp Xref
+agent coordination, focused bash tests, and an ignored-file-safe Elisp Xref
 search.  It defines normal, profiler-only, and full-debug runs from equivalent
 repository state.  Use profiler-only results for performance comparisons;
 full-debug capture deliberately pays the cost of gptel request logging and the

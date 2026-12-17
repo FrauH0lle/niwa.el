@@ -566,7 +566,7 @@ the saved exchange. Inspection never resumes a session.
 Only the owning session sees recorded Read, Glob and Grep calls and replies
 for `sessions://SID/executions/output/` or any `artifact://` address, including
 structured calls inside eval or ToolCall. History does not resolve these
-addresses or infer their era. Authored text, ordinary Bash evidence and
+addresses or infer their era. Authored text, ordinary bash evidence and
 execution status remain visible under the usual history rules.
 
 At execution, preparation runs in cooperative steps: discovery, pinned
@@ -625,7 +625,7 @@ review, and saves through the memory cockpit are refused from an
 Inbox-triggered task. Separate workspace consolidation can
 still extract reusable findings.
 
-This is a Niwa memory-surface restriction, not a filesystem sandbox. Bash and
+This is a Niwa memory-surface restriction, not a filesystem sandbox. bash and
 live eval can still read files available to their execution environment. Use
 deployment isolation to keep personal or global data out of reach. Read-only
 project memory can still inform a task's external replies.

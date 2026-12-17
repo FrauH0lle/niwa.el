@@ -379,7 +379,7 @@
           (insert "before\n" opener "\nterminal output\n</agent-message>\nafter\n")
           (niwa-view--decorate-agent-message-blocks (point-min) (point-max))
           (should (equal "before\nafter\n" (buffer-string)))))))
-  :doc "Monitor events and agent results from the owner remain visible"
+  :doc "monitor events and agent results from the owner remain visible"
   (dolist (owner '(nil "/root/worker"))
     (dolist (case '(("agent-message" "MONITOR" "Monitor event: tick")
                     ("agent-result" "EXECUTION" "Agent %s finished")))
@@ -410,10 +410,10 @@
 (niwa-deftest niwa-view--render-tool-call/preview-truncation ()
   ,test
   (test)
-  :doc "the collapsed original Bash row warns when whole output exceeds its preview"
+  :doc "the collapsed original bash row warns when whole output exceeds its preview"
   (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
     (niwa-tool-register
-     (niwa-tool--create :name "Bash" :category "niwa"
+     (niwa-tool--create :name "bash" :category "niwa"
                            :renderer #'niwa-tool-exec--render-bash))
     (with-temp-buffer
       (let* ((data (niwa-execution-transcript-terminal-render-data
@@ -422,7 +422,7 @@
                       :whole-output "head\n[niwa: tool output truncated; omitted 1000 chars]\ntail"
                       :whole-output-truncated-p t)))
              (row (niwa-view--render-tool-call
-                   (list :name "Bash" :args '(:command "produce-output")
+                   (list :name "bash" :args '(:command "produce-output")
                          :result "" :render-data data)
                    (current-buffer))))
         (should (plist-get row :initially-collapsed-p))
@@ -433,10 +433,10 @@
 (niwa-deftest niwa-view--render-tool-call/direct-terminal ()
   ,test
   (test)
-  :doc "a running Bash row shows its progress tail without a truncation notice"
+  :doc "a running bash row shows its progress tail without a truncation notice"
   (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
     (niwa-tool-register
-     (niwa-tool--create :name "Bash" :category "niwa"
+     (niwa-tool--create :name "bash" :category "niwa"
                            :renderer #'niwa-tool-exec--render-bash))
     (with-temp-buffer
       (setq-local niwa-view--execution-events (make-hash-table :test 'equal))
@@ -445,17 +445,17 @@
                  :output-tail "1\n2\n3\n4\n5\n6\n7")
                niwa-view--execution-events)
       (let ((row (niwa-view--render-tool-call
-                  '(:name "Bash" :tool-use-id "direct-progress"
+                  '(:name "bash" :tool-use-id "direct-progress"
                     :args (:command "seq 7; sleep 30") :result "initial"
                     :render-data (:status success :state running))
                   (current-buffer))))
         (should (string-match-p "1\n2\n3\n4\n5\n6\n7"
                                 (plist-get row :body)))
         (should-not (string-match-p "output truncated" (plist-get row :header))))))
-  :doc "direct ToolCall Bash reconciles retained failure and output with its child ID"
+  :doc "direct ToolCall bash reconciles retained failure and output with its child ID"
   (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
     (niwa-tool-register
-     (niwa-tool--create :name "Bash" :category "niwa"
+     (niwa-tool--create :name "bash" :category "niwa"
                            :renderer #'niwa-tool-exec--render-bash))
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
@@ -465,8 +465,8 @@
              (call '(:name "ToolCall" :tool-use-id "outer"
                      :result "INITIAL OUTPUT"
                      :render-data
-                     (:kind ptc :direct-tool "Bash" :outcome completed
-                      :calls ((:id "outer/1" :tool "Bash" :status success
+                     (:kind ptc :direct-tool "bash" :outcome completed
+                      :calls ((:id "outer/1" :tool "bash" :status success
                                :args (:command "make test")
                                :render-data (:execution-id "exec-1"
                                              :state running))))))
@@ -492,10 +492,10 @@
                                                       :render-data)
                                            :calls)) :render-data)
                           :execution-id)))))))
-  :doc "a terminal launch failure stays visible in direct and nested Bash rows"
+  :doc "a terminal launch failure stays visible in direct and nested bash rows"
   (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
     (niwa-tool-register
-     (niwa-tool--create :name "Bash" :category "niwa"
+     (niwa-tool--create :name "bash" :category "niwa"
                            :renderer #'niwa-tool-exec--render-bash))
     (with-temp-buffer
       (let* ((data (current-buffer))
@@ -513,13 +513,13 @@
                  :facts facts)))
         (let* ((direct
                 (niwa-view--render-tool-call
-                 (list :name "Bash" :tool-use-id "direct-fail"
+                 (list :name "bash" :tool-use-id "direct-fail"
                        :args '(:command "printf hello")
                        :result (plist-get envelope :result)
                        :render-data (plist-get envelope :render-data)) data))
                (nested
                 (niwa-view--child-call-rendering
-                 (list :id "outer/1" :tool "Bash" :status 'error
+                 (list :id "outer/1" :tool "bash" :status 'error
                        :args '(:command "printf hello")
                        :result (plist-get envelope :result)
                        :render-data (plist-get envelope :render-data)))))
@@ -527,10 +527,10 @@
             (should (string-match-p "Failed to start process: spawning child process"
                                     (plist-get row :body)))
             (should-not (string-match-p "execution_id=" (plist-get row :body))))))))
-  :doc "a live direct Bash child uses the cached progress tail and elapsed time"
+  :doc "a live direct bash child uses the cached progress tail and elapsed time"
   (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
     (niwa-tool-register
-     (niwa-tool--create :name "Bash" :category "niwa"
+     (niwa-tool--create :name "bash" :category "niwa"
                            :renderer #'niwa-tool-exec--render-bash))
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
@@ -547,8 +547,8 @@
           (let ((row (niwa-view--render-tool-call
                       '(:name "ToolCall" :tool-use-id "outer"
                         :result "OLD OUTPUT" :render-data
-                        (:kind ptc :direct-tool "Bash" :outcome completed
-                         :calls ((:id "outer/1" :tool "Bash" :status success
+                        (:kind ptc :direct-tool "bash" :outcome completed
+                         :calls ((:id "outer/1" :tool "bash" :status success
                                   :args (:command "make test")
                                   :render-data (:state running
                                                 :wall-time-seconds 0.25)))))
@@ -586,7 +586,7 @@
 (niwa-deftest niwa-view-child-call-retained-completion ()
   ,test
   (test)
-  :doc "nested ToolCall Bash uses the child completion after reload"
+  :doc "nested ToolCall bash uses the child completion after reload"
   (with-temp-buffer
     (insert (propertize "(:name \"ToolCall\")" 'gptel '(tool . "outer")))
     (let ((data (current-buffer)) received)
@@ -603,16 +603,16 @@
                    (list :header (format "%s: %s" (plist-get facts :status)
                                          result)))))
         (let ((rendering (niwa-view--child-call-rendering
-                          '(:id "outer/1" :tool "Bash" :status running
+                          '(:id "outer/1" :tool "bash" :status running
                             :result "stale output"))))
           (should (equal "outer/1" received))
           (should (equal "outer/1" (plist-get rendering :tool-use-id)))
           (should (equal "exec-1" (plist-get rendering :execution-id)))
           (should (equal "error: final output" (plist-get rendering :header)))))))
-  :doc "direct Bash nested in a ToolCall child reconciles the deepest result"
+  :doc "direct bash nested in a ToolCall child reconciles the deepest result"
   (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
     (niwa-tool-register
-     (niwa-tool--create :name "Bash" :category "niwa"
+     (niwa-tool--create :name "bash" :category "niwa"
                            :renderer #'niwa-tool-exec--render-bash))
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
@@ -630,18 +630,18 @@
                       '(:id "outer/1" :tool "ToolCall" :status success
                         :result "OLD OUTPUT"
                         :render-data
-                        (:kind ptc :outcome completed :direct-tool "Bash"
-                         :calls ((:id "outer/1/1" :tool "Bash" :status success
+                        (:kind ptc :outcome completed :direct-tool "bash"
+                         :calls ((:id "outer/1/1" :tool "bash" :status success
                                   :args (:command "make test")
                                   :render-data (:state running))))))))
             (should (string-match-p "failed" (plist-get row :header)))
             (should (string-match-p "DEEP FAILURE" (plist-get row :body)))
             (should-not (string-match-p "OLD OUTPUT" (plist-get row :body)))
             (should (equal "outer/1/1" (plist-get row :tool-use-id))))))))
-  :doc "running Bash inside ToolCall uses cached output instead of its initial result"
+  :doc "running bash inside ToolCall uses cached output instead of its initial result"
   (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
     (niwa-tool-register
-     (niwa-tool--create :name "Bash" :category "niwa"
+     (niwa-tool--create :name "bash" :category "niwa"
                            :renderer #'niwa-tool-exec--render-bash))
     (with-temp-buffer
       (let ((data (current-buffer)))
@@ -655,7 +655,7 @@
           (cl-letf (((symbol-function 'niwa-view-segments-display-buffer)
                      (lambda () data)))
             (let ((row (niwa-view--child-call-rendering
-                        '(:id "outer/1" :tool "Bash" :status success
+                        '(:id "outer/1" :tool "bash" :status success
                           :args (:command "make test") :result "OLD OUTPUT"
                           :render-data (:execution-id "exec-1" :state running
                                         :wall-time-seconds 0.25)))))
@@ -666,10 +666,10 @@
 (niwa-deftest niwa-view-child-call-rendering-retained-output ()
   ,test
   (test)
-  :doc "a reloaded nested Bash row uses its retained output, not a stale result"
+  :doc "a reloaded nested bash row uses its retained output, not a stale result"
   (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
     (niwa-tool-register
-     (niwa-tool--create :name "Bash" :category "niwa"
+     (niwa-tool--create :name "bash" :category "niwa"
                            :renderer #'niwa-tool-exec--render-bash))
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
@@ -682,8 +682,8 @@
                       '(:id "outer/1" :tool "ToolCall" :status success
                         :result "STALE MODEL RESULT"
                         :render-data
-                        (:kind ptc :outcome completed :direct-tool "Bash"
-                         :calls ((:id "outer/1/1" :tool "Bash" :status success
+                        (:kind ptc :outcome completed :direct-tool "bash"
+                         :calls ((:id "outer/1/1" :tool "bash" :status success
                                   :args (:command "make test")
                                   :render-data
                                   (:execution-id "exec-deep"
@@ -696,8 +696,8 @@
 (niwa-deftest niwa-view-direct-toolcall-bash-history ()
   ,test
   (test)
-  :doc "expanded direct Bash keeps history access through its child execution ID"
-  (let ((data (generate-new-buffer " *direct Bash source*"))
+  :doc "expanded direct bash keeps history access through its child execution ID"
+  (let ((data (generate-new-buffer " *direct bash source*"))
         opened)
     (unwind-protect
         (progn
@@ -705,16 +705,16 @@
             (insert (propertize "(:name \"ToolCall\")\nINITIAL OUTPUT"
                                 'gptel '(tool . "outer")))
             (insert (niwa-tool-render-data-format
-                     '(:kind ptc :direct-tool "Bash" :outcome completed
-                       :calls ((:id "outer/1" :tool "Bash" :status success
+                     '(:kind ptc :direct-tool "bash" :outcome completed
+                       :calls ((:id "outer/1" :tool "bash" :status success
                                 :args (:command "make test")
                                 :render-data (:execution-id "exec-1"
                                               :state running))))
                      "outer")))
           (let ((call '(:name "ToolCall" :tool-use-id "outer"
                         :result "INITIAL OUTPUT" :render-data
-                        (:kind ptc :direct-tool "Bash" :outcome completed
-                         :calls ((:id "outer/1" :tool "Bash" :status success
+                        (:kind ptc :direct-tool "bash" :outcome completed
+                         :calls ((:id "outer/1" :tool "bash" :status success
                                   :args (:command "make test")
                                   :render-data (:execution-id "exec-1"
                                                 :state running)))))))
@@ -748,7 +748,7 @@
 (niwa-deftest niwa-view-child-call-history ()
   ,test
   (test)
-  :doc "an expanded nested Bash row links its real execution's retained history"
+  :doc "an expanded nested bash row links its real execution's retained history"
   (let ((data (generate-new-buffer " *nested history source*"))
         opened)
     (unwind-protect
@@ -764,7 +764,7 @@
                        (lambda (id) (setq opened id))))
               (niwa-view--render-expanded-body
                '(:vtype tool-child :tool-use-id "outer/1"
-                 :execution-id "exec-child" :header "Bash: printf child"
+                 :execution-id "exec-child" :header "bash: printf child"
                  :body "$ printf child\n\nchild")
                (cons 1 (with-current-buffer data (point-max))))
               (goto-char (point-min))
@@ -777,9 +777,9 @@
       (kill-buffer data))))
 
 (defun test-niwa-view-audit--insert-history-fixture (id execution-id)
-  "Insert Bash call ID that started EXECUTION-ID at point."
+  "Insert bash call ID that started EXECUTION-ID at point."
   (insert (propertize
-           (format "(:name \"Bash\" :args (:command \"make %s\"))\n\nOUT\n" id)
+           (format "(:name \"bash\" :args (:command \"make %s\"))\n\nOUT\n" id)
            'gptel (cons 'tool id))
           (niwa-tool-render-data-format
            (list :execution-id execution-id :state 'completed) id)))
@@ -803,7 +803,7 @@
             (test-niwa-view-audit--insert-history-fixture "t1" "exec-1")
             (insert (propertize "I will poll exec-1 next.\n" 'gptel 'response))
             (insert (propertize
-                     "(:name \"WriteStdin\" :args (:execution_id \"exec-1\"))\n\nok\n"
+                     "(:name \"execution-io\" :args (:execution_id \"exec-1\"))\n\nok\n"
                      'gptel '(tool . "t2")))
             (test-niwa-view-audit--insert-history-fixture "t3" "exec-2")
             (test-niwa-view-audit--insert-history-delivery "exec-1"))
@@ -811,7 +811,7 @@
             (setq-local niwa--data-buffer nil)
             (cl-letf (((symbol-function 'niwa-view-segments-display-buffer)
                        (lambda () data)))
-              (should (equal '("Bash" "WriteStdin" "Execution delivery")
+              (should (equal '("bash" "execution-io" "Execution delivery")
                              (mapcar (lambda (call) (plist-get call :name))
                                      (niwa-view-audit--history-records
                                       "exec-1")))))))
@@ -847,7 +847,7 @@
                              (test-niwa-view-audit--insert-history-fixture
                               "t1" "exec-1"))
                            (current-buffer)))))
-              (should (equal '("Bash" "Execution delivery")
+              (should (equal '("bash" "Execution delivery")
                              (mapcar (lambda (call) (plist-get call :name))
                                      (niwa-view-audit--history-records
                                       "exec-1"))))
@@ -860,7 +860,7 @@
   :doc "arguments and execution facts render as readable lines"
   (cl-letf (((symbol-function 'niwa-view-audit--history-records)
              (lambda (_)
-               (list (list :name "Bash" :args '(:command "make test")
+               (list (list :name "bash" :args '(:command "make test")
                            :result (concat "OUT\n<bash-execution execution_id="
                                            "\"exec-1\" exit_code=\"1\"/>")))))
             ((symbol-function 'display-buffer) #'ignore))
@@ -868,7 +868,7 @@
         (progn
           (niwa-view-audit-show-history "exec-1")
           (with-current-buffer "*niwa execution history*"
-            (should (string-match-p "^Bash\n  command: make test\n\nOUT\n\n"
+            (should (string-match-p "^bash\n  command: make test\n\nOUT\n\n"
                                     (buffer-string)))
             (should (string-match-p "^  exit_code: 1$" (buffer-string)))
             (should-not (string-match-p "<bash-execution\\|(:command"
@@ -879,14 +879,14 @@
 (niwa-deftest niwa-view-audit-show-control-result ()
   ,test
   (test)
-  :doc "input and stop headers link to the original deepest Bash result"
+  :doc "input and stop headers link to the original deepest bash result"
   (let ((data (generate-new-buffer " *control result source*"))
         opened)
     (unwind-protect
         (progn
           (with-current-buffer data
             (insert (propertize
-                     "(:name \"WriteStdin\")\ncollected"
+                     "(:name \"execution-io\")\ncollected"
                      'gptel '(tool . "poll")))
             (insert (niwa-tool-render-data-format
                      '(:execution-id "exec-deep" :state complete) "poll"))
@@ -897,8 +897,8 @@
                      '(:kind ptc :calls
                        ((:id "outer/1" :tool "ToolCall" :status success
                          :render-data
-                         (:kind ptc :direct-tool "Bash"
-                          :calls ((:id "outer/1/1" :tool "Bash"
+                         (:kind ptc :direct-tool "bash"
+                          :calls ((:id "outer/1/1" :tool "bash"
                                    :status success :args (:command "cat")
                                    :render-data (:execution-id "exec-deep"
                                                  :state running)))))))
@@ -910,9 +910,9 @@
                        (lambda () data))
                       ((symbol-function 'niwa-view-audit-show-result)
                        (lambda (record) (setq opened record))))
-              (dolist (control '(("WriteStdin" (:execution_id "exec-deep"
+              (dolist (control '(("execution-io" (:execution_id "exec-deep"
                                                  :chars "secret\n") input)
-                                 ("StopExecution" (:execution_id "exec-deep")
+                                 ("execution-stop" (:execution_id "exec-deep")
                                   stop)))
                 (erase-buffer)
                 (let* ((name (nth 0 control))
@@ -983,7 +983,7 @@
 (niwa-deftest niwa-view-audit-show-control-result-running-archive ()
   ,test
   (test)
-  :doc "archived running Bash retains source identity and output for control links"
+  :doc "archived running bash retains source identity and output for control links"
   (let ((data (generate-new-buffer " *running archived control source*")))
     (unwind-protect
         (progn
@@ -1041,9 +1041,9 @@
             (cl-letf (((symbol-function 'niwa-view-segments-display-buffer)
                        (lambda () live))
                       ((symbol-function 'display-buffer) #'identity))
-              (dolist (control '(("WriteStdin" (:execution_id "exec-older"
+              (dolist (control '(("execution-io" (:execution_id "exec-older"
                                                  :chars "input\n") input)
-                                 ("StopExecution" (:execution_id "exec-older")
+                                 ("execution-stop" (:execution_id "exec-older")
                                   stop)))
                 (let ((inhibit-read-only t)) (erase-buffer))
                 (insert (niwa-view--rendering-header-line
@@ -1075,7 +1075,7 @@
 (niwa-deftest niwa-view-audit-show-control-result-older-source ()
   ,test
   (test)
-  :doc "a control link identifies a nested Bash source row in an older segment"
+  :doc "a control link identifies a nested bash source row in an older segment"
   (let* ((root (make-temp-file "niwa-control-source-" t))
          (archive (niwa-session-artifacts-segment-path root 1))
          (live (generate-new-buffer " *control source latest*"))
@@ -1095,7 +1095,7 @@
                                 'gptel '(tool . "outer")))
             (insert (niwa-tool-render-data-format
                      '(:kind ptc :calls
-                       ((:id "outer/1" :tool "Bash" :status success
+                       ((:id "outer/1" :tool "bash" :status success
                          :render-data (:execution-id "exec-older"
                                        :execution-output "ORIGINAL OUTPUT"))))
                      "outer"))
@@ -1119,7 +1119,7 @@
 (niwa-deftest niwa-view-audit-show-control-result-agent-archive ()
   ,test
   (test)
-  :doc "an agent's compacted source still opens its retained Bash output"
+  :doc "an agent's compacted source still opens its retained bash output"
   (let* ((root (make-temp-file "niwa-control-agent-" t))
          (agent-dir (file-name-concat root "agents"))
          (archive (file-name-concat agent-dir
@@ -1147,9 +1147,9 @@
             (insert (propertize
                      (concat "(:name \"ToolCall\")\nMODEL-ENVELOPE"
                              (niwa-tool-render-data-format
-                     '(:kind ptc :direct-tool "Bash" :outcome completed
+                     '(:kind ptc :direct-tool "bash" :outcome completed
                        :calls
-                       ((:id "outer/1" :tool "Bash" :status success
+                       ((:id "outer/1" :tool "bash" :status success
                          :args (:command "run agent job")
                          :render-data (:execution-id "exec-agent-old"
                                        :state completed :outcome success
@@ -1167,10 +1167,10 @@
                                 ((:id "nested/1" :tool "ToolCall" :status success
                                   :result "INNER-MODEL-ENVELOPE"
                                   :render-data
-                                  (:kind ptc :direct-tool "Bash"
+                                  (:kind ptc :direct-tool "bash"
                                    :outcome completed
                                    :calls
-                                   ((:id "nested/1/1" :tool "Bash"
+                                   ((:id "nested/1/1" :tool "bash"
                                      :status success
                                      :args (:command "run deep job")
                                      :render-data
@@ -1192,7 +1192,7 @@
           (niwa-view--setup view live
                                '(:agent-transcript-p t :agent-path "/root/worker"))
           (niwa-tool-register
-           (niwa-tool--create :name "Bash" :category "niwa"
+           (niwa-tool--create :name "bash" :category "niwa"
                                  :renderer #'niwa-tool-exec--render-bash))
           (niwa-tool-register
            (niwa-tool--create :name "ToolCall" :category "niwa"
@@ -1226,7 +1226,7 @@
               (let* ((control
                       (niwa-view--rendering-header-line
                        (niwa-tool-exec--render-bash
-                        "WriteStdin"
+                        "execution-io"
                         '(:execution_id "exec-agent-old" :chars "input\n")
                         "ok"
                         '(:execution-id "exec-agent-old" :status success
@@ -1237,7 +1237,7 @@
                           link 'niwa-view-zone-activate control)))
               (should (= 1 (niwa-view-segments-current-number)))
               (should buffer-read-only)
-              (should (string-search "Bash: run agent job" (buffer-string)))
+              (should (string-search "bash: run agent job" (buffer-string)))
               (should (string-match-p "AGENT-OUTPUT" (buffer-string)))
               (should-not (string-match-p "MODEL-ENVELOPE" (buffer-string)))
               (should-not (get-buffer "*niwa execution result*"))
@@ -1245,7 +1245,7 @@
               (let* ((control
                       (niwa-view--rendering-header-line
                        (niwa-tool-exec--render-bash
-                        "WriteStdin"
+                        "execution-io"
                         '(:execution_id "exec-agent-deep" :chars "input\n")
                         "ok"
                         '(:execution-id "exec-agent-deep" :status success
@@ -1255,7 +1255,7 @@
                 (funcall (get-text-property
                           link 'niwa-view-zone-activate control)))
               (should (= 1 (niwa-view-segments-current-number)))
-              (should (string-search "Bash: run deep job" (buffer-string)))
+              (should (string-search "bash: run deep job" (buffer-string)))
               (should (string-search "DEEP-CANONICAL-OUTPUT" (buffer-string)))
               (should-not (string-search "INNER-MODEL-ENVELOPE" (buffer-string)))
               (should-not (get-buffer "*niwa execution result*"))
@@ -1318,9 +1318,9 @@
               (insert (propertize
                        (concat "(:name \"ToolCall\")\nMODEL-ENVELOPE"
                                (niwa-tool-render-data-format
-                       '(:kind ptc :direct-tool "Bash" :outcome completed
+                       '(:kind ptc :direct-tool "bash" :outcome completed
                          :calls
-                         ((:id "forwarded/1" :tool "Bash" :status success
+                         ((:id "forwarded/1" :tool "bash" :status success
                            :args (:command "run forwarded job")
                            :render-data
                            (:execution-id "exec-forwarded" :state completed
@@ -1334,7 +1334,7 @@
               (insert ":PROPERTIES:\n:GPTEL_BOUNDS: nil\n:END:\n\n"))
             (niwa-view-audit-test--publish session archive live-path)
             (niwa-tool-register
-             (niwa-tool--create :name "Bash" :category "niwa"
+             (niwa-tool--create :name "bash" :category "niwa"
                                    :renderer #'niwa-tool-exec--render-bash))
             (niwa-tool-register
              (niwa-tool--create :name "ToolCall" :category "niwa"
@@ -1368,7 +1368,7 @@
                   (should buffer-read-only)
                   (should-not (get-text-property (point)
                                                  'niwa-view-collapsed))
-                  (should (string-search "Bash: run forwarded job"
+                  (should (string-search "bash: run forwarded job"
                                          (buffer-string)))
                   (should (string-search "FORWARDED-OUTPUT" (buffer-string)))
                   (should-not (string-search "MODEL-ENVELOPE" (buffer-string)))
@@ -1400,7 +1400,7 @@
           (with-temp-buffer
             (setq-local niwa--data-buffer live)
             (let ((rendering (niwa-view--render-tool-call
-                              '(:name "Bash" :tool-use-id "original"
+                              '(:name "bash" :tool-use-id "original"
                                 :args (:command "sleep 10")
                                 :result "OLD OUTPUT"
                                 :render-data (:execution-id "exec-1"
@@ -1434,7 +1434,7 @@
                   (niwa-session-artifacts-segment-path root 3))
             (setq-local niwa--session session))
           (with-current-buffer archive
-            (insert "# original running Bash segment\n")
+            (insert "# original running bash segment\n")
             (write-region (point-min) (point-max) first-path nil 'silent))
           (with-temp-buffer
             (org-mode)
@@ -1469,7 +1469,7 @@
                   (kill-buffer restored))))
             (let ((before (buffer-list)))
               (let ((rendering (niwa-view--render-tool-call
-                                '(:name "Bash" :tool-use-id "original"
+                                '(:name "bash" :tool-use-id "original"
                                   :args (:command "sleep 10")
                                   :result "OLD OUTPUT"
                                   :render-data (:execution-id "exec-1"
@@ -1493,7 +1493,7 @@
   :doc "missing original row uses terminal evidence from an older segment"
   (let* ((root (make-temp-file "niwa-terminal-evidence-" t))
          (middle-path (niwa-session-artifacts-segment-path root 2))
-         (live (generate-new-buffer " *latest without Bash*"))
+         (live (generate-new-buffer " *latest without bash*"))
          (session (test-niwa-session-persistence--leased-session root
                                            :current-segment 3)))
     (unwind-protect
@@ -1810,7 +1810,7 @@
 (niwa-deftest niwa-view-audit-show-result/folded-turn ()
   ,test
   (test)
-  :doc "a folded turn reveals its canonical Bash row instead of retained fallback"
+  :doc "a folded turn reveals its canonical bash row instead of retained fallback"
   (let ((data (generate-new-buffer " *folded result source*"))
         (view (generate-new-buffer " *folded result view*"))
         (record '(:type execution-breadcrumb :tool-use-id "original"
@@ -1819,7 +1819,7 @@
     (unwind-protect
         (progn
           (with-current-buffer data
-            (insert (propertize "(:name \"Bash\" :args (:command \"printf result\"))\n\nRESULT"
+            (insert (propertize "(:name \"bash\" :args (:command \"printf result\"))\n\nRESULT"
                                 'gptel '(tool . "original"))))
           (with-current-buffer view
             (setq-local niwa--data-buffer data)
@@ -1827,7 +1827,7 @@
               (insert "Assistant\n")
               (niwa-view--insert-rendered-tool
                (niwa-tool-exec--render-bash
-                "Bash" '(:command "printf result") "RESULT"
+                "bash" '(:command "printf result") "RESULT"
                 '(:execution-id "exec-1" :state completed :outcome success))
                source)
               (niwa-view--insert-hook-audit-block record)
@@ -1868,7 +1868,7 @@
     (unwind-protect
         (progn
           (with-current-buffer data
-            (insert (propertize "(:name \"Bash\" :args (:command \"printf result\"))\n\nRESULT"
+            (insert (propertize "(:name \"bash\" :args (:command \"printf result\"))\n\nRESULT"
                                 'gptel '(tool . "original")))
             (insert (niwa--format-hook-audit-record record)))
           (with-current-buffer view
@@ -1877,7 +1877,7 @@
               (insert "Assistant\n")
               (niwa-view--insert-rendered-tool
                (niwa-tool-exec--render-bash
-                "Bash" '(:command "printf result") "RESULT" facts)
+                "bash" '(:command "printf result") "RESULT" facts)
                source)
               (niwa-view--insert-hook-audit-block record)
               (let ((inhibit-read-only t))
@@ -1933,24 +1933,24 @@
                 (add-text-properties
                  7 (point-max)
                  '(niwa-view-type tool-child
-                   niwa-view-tool-child (:id "outer/1" :tool "Bash")))
+                   niwa-view-tool-child (:id "outer/1" :tool "bash")))
                 (should (= 7 (niwa-view-audit--result-position "outer/1")))))))
       (kill-buffer data)))
-  :doc "direct ToolCall Bash resolves to its own folded summary instead of a missing child"
-  (let ((data (generate-new-buffer " *direct Bash source*")))
+  :doc "direct ToolCall bash resolves to its own folded summary instead of a missing child"
+  (let ((data (generate-new-buffer " *direct bash source*")))
     (unwind-protect
         (progn
           (with-current-buffer data
             (insert (propertize
                      (concat "(:name \"ToolCall\")\n\noutput"
                              (niwa-tool-render-data-format
-                              '(:kind ptc :outcome completed :direct-tool "Bash"
-                                :calls ((:id "outer/1" :tool "Bash"
+                              '(:kind ptc :outcome completed :direct-tool "bash"
+                                :calls ((:id "outer/1" :tool "bash"
                                          :status success)))
                               "outer"))
                      'gptel '(tool . "outer"))))
           (with-temp-buffer
-            (insert "Bash: command\n")
+            (insert "bash: command\n")
             (add-text-properties
              (point-min) (point-max)
              `(niwa-view-type tool-summary
@@ -1962,7 +1962,7 @@
                        (lambda () data)))
               (should (= 1 (niwa-view-audit--result-position "outer/1"))))))
       (kill-buffer data)))
-  :doc "a direct Bash in a nested ToolCall uses the enclosing child row"
+  :doc "a direct bash in a nested ToolCall uses the enclosing child row"
   (let ((data (generate-new-buffer " *nested direct source*")))
     (unwind-protect
         (progn
@@ -1970,7 +1970,7 @@
             (insert (propertize "(:name \"ToolCall\")"
                                 'gptel '(tool . "outer"))))
           (with-temp-buffer
-            (insert "Bash: command\n")
+            (insert "bash: command\n")
             (add-text-properties
              (point-min) (point-max)
              `(niwa-view-type tool-child
@@ -1980,15 +1980,15 @@
                niwa-view-collapsed t
                niwa-view-tool-child
                (:id "outer/1" :tool "ToolCall"
-                :render-data (:kind ptc :outcome completed :direct-tool "Bash"
-                              :calls ((:id "outer/1/1" :tool "Bash"
+                :render-data (:kind ptc :outcome completed :direct-tool "bash"
+                              :calls ((:id "outer/1/1" :tool "bash"
                                        :status success))))))
             (cl-letf (((symbol-function 'niwa-view-segments-display-buffer)
                        (lambda () data)))
               (should (= 1 (niwa-view-audit--result-position
                             "outer/1/1"))))))
       (kill-buffer data)))
-  :doc "an expanded direct Eval Bash resolves to its own summary row"
+  :doc "an expanded direct Eval bash resolves to its own summary row"
   (let ((data (generate-new-buffer " *direct Eval source*")))
     (unwind-protect
         (progn
@@ -1996,13 +1996,13 @@
             (insert (propertize
                      (concat "(:name \"eval\")\n\nResult:\noutput"
                              (niwa-tool-render-data-format
-                              '(:kind eval :direct-tool "Bash"
-                                :calls ((:id "outer/1" :tool "Bash"
+                              '(:kind eval :direct-tool "bash"
+                                :calls ((:id "outer/1" :tool "bash"
                                          :status success)))
                               "outer"))
                      'gptel '(tool . "outer"))))
           (with-temp-buffer
-            (insert "Bash: command\n")
+            (insert "bash: command\n")
             (add-text-properties
              (point-min) (point-max)
              `(niwa-view-type tool-child
@@ -2011,8 +2011,8 @@
                       (with-current-buffer data (point-max)))
                niwa-view-tool-child
                (:id "outer" :tool "eval"
-                :render-data (:kind eval :direct-tool "Bash"
-                              :calls ((:id "outer/1" :tool "Bash"
+                :render-data (:kind eval :direct-tool "bash"
+                              :calls ((:id "outer/1" :tool "bash"
                                        :status success))))))
             (cl-letf (((symbol-function 'niwa-view-segments-display-buffer)
                        (lambda () data)))
@@ -2022,7 +2022,7 @@
 (niwa-deftest niwa-view-audit-show-result/nested-group ()
   ,test
   (test)
-  :doc "a full-ID Bash child is revealed through a folded group and ToolCall"
+  :doc "a full-ID bash child is revealed through a folded group and ToolCall"
   (let ((data (generate-new-buffer " *nested group source*"))
         (view (generate-new-buffer " *nested group view*"))
         (expanded nil))
@@ -2070,7 +2070,7 @@
                                       niwa-view-tool-child
                                       ,(if (eq kind 'tool-group)
                                            '(:id "outer/1" :tool "ToolCall")
-                                         '(:id "outer/1/1" :tool "Bash")))))))))))
+                                         '(:id "outer/1/1" :tool "bash")))))))))))
                 (niwa-view-audit-show-result
                  '(:tool-use-id "outer/1/1" :owner "/root"))
                 (should (equal '(tool-child tool-child tool-group)
@@ -2102,7 +2102,7 @@
             (setq-local niwa--session session))
           (with-temp-buffer
             (let ((niwa--data-buffer live))
-              (dolist (case '(("original" "Bash" "original")
+              (dolist (case '(("original" "bash" "original")
                               ("outer/1/1" "ToolCall" "outer")))
                 (with-temp-buffer
                   (org-mode)
@@ -2133,7 +2133,7 @@
 (niwa-deftest niwa-view-audit--history-records-nested ()
   ,test
   (test)
-  :doc "nested Bash input and stop interactions remain inspectable in history"
+  :doc "nested bash input and stop interactions remain inspectable in history"
   (let ((data (generate-new-buffer " *nested execution history*")))
     (unwind-protect
         (progn
@@ -2145,12 +2145,12 @@
                        ((:id "outer/1" :tool "ToolCall" :status success
                          :render-data
                          (:kind ptc :calls
-                          ((:id "outer/1/1" :tool "Bash" :status success
+                          ((:id "outer/1/1" :tool "bash" :status success
                             :args (:command "cat")
                             :render-data (:execution-id "exec-deep"))
-                           (:id "outer/1/2" :tool "WriteStdin" :status success
+                           (:id "outer/1/2" :tool "execution-io" :status success
                             :args (:execution_id "exec-deep" :chars "input"))
-                           (:id "outer/1/3" :tool "StopExecution" :status success
+                           (:id "outer/1/3" :tool "execution-stop" :status success
                             :args (:execution_id "exec-deep")))))))
                      "outer")))
           (with-temp-buffer
@@ -2168,7 +2168,7 @@
                     (should call)
                     (should (niwa-tool-render-data-for-tool
                              data (plist-get call :tool-use-id)))))
-                (should (equal '("Bash" "WriteStdin" "StopExecution")
+                (should (equal '("bash" "execution-io" "execution-stop")
                                (mapcar (lambda (call) (plist-get call :name))
                                        (niwa-view-audit--history-records
                                         "exec-deep"))))))))
@@ -2374,7 +2374,7 @@
 (niwa-deftest niwa-view-audit--history-records-mailbox/linear-scan ()
   ,test
   (test)
-  :doc "history scans each mailbox block once, including ignored Monitor events"
+  :doc "history scans each mailbox block once, including ignored monitor events"
   (with-temp-buffer
     (require 'niwa-tools)
     (let ((blocks 0)
@@ -2408,7 +2408,7 @@
 (niwa-deftest niwa-view-audit--history-records-across-segments ()
   ,test
   (test)
-  :doc "an archived Bash row retains later input, polls and delivery in order"
+  :doc "an archived bash row retains later input, polls and delivery in order"
   (dolist (agent-p '(nil t))
     (let* ((root (make-temp-file "niwa-execution-history-" t))
            (agents (file-name-concat root "agents"))
@@ -2435,16 +2435,16 @@
                       (niwa-session-artifacts-segment-path root 3)))
               (setq-local niwa--session session)
               (insert (propertize
-                       "(:name \"WriteStdin\" :args (:execution_id \"exec-1\" :chars \"\"))\npolled\n"
+                       "(:name \"execution-io\" :args (:execution_id \"exec-1\" :chars \"\"))\npolled\n"
                        'gptel '(tool . "poll")))
               (insert (propertize
-                       "(:name \"WriteStdin\" :args (:execution_id \"exec-1\" :chars \"hi\"))\ninput sent\n"
+                       "(:name \"execution-io\" :args (:execution_id \"exec-1\" :chars \"hi\"))\ninput sent\n"
                        'gptel '(tool . "input")))
               (insert "<agent-message type=\"EXECUTION\" sender=\"/root\" execution_id=\"exec-1\" outcome=\"success\">\n"
                       "DELIVERED\n"
                       "<bash-execution execution_id=\"exec-1\" outcome=\"success\"/>\n"
                       "</agent-message>\n")
-              (should (equal '("WriteStdin" "WriteStdin")
+              (should (equal '("execution-io" "execution-io")
                              (cl-loop for segment in (niwa-transcript-segments
                                                        (point-min) (point-max))
                                       when (eq (car segment) 'tool)
@@ -2456,7 +2456,7 @@
               (org-mode)
               (insert ":PROPERTIES:\n:GPTEL_BOUNDS: nil\n:END:\n\n")
               (insert (propertize
-                       (concat "(:name \"Bash\" :args (:command \"sleep 1\"))\n"
+                       (concat "(:name \"bash\" :args (:command \"sleep 1\"))\n"
                                "yielded"
                                (niwa-tool-render-data-format
                                 '(:execution-id "exec-1" :state running) "bash"))
@@ -2480,7 +2480,7 @@
                 (cl-letf (((symbol-function 'niwa-view-segments-display-buffer)
                            (lambda () live)))
                   (let ((records (niwa-view-audit--history-records "exec-1")))
-                    (should (equal '("Bash" "WriteStdin" "WriteStdin"
+                    (should (equal '("bash" "execution-io" "execution-io"
                                      "Execution delivery")
                                    (mapcar (lambda (record) (plist-get record :name))
                                            records)))
@@ -2568,8 +2568,8 @@
                        :original-result "raw" :updated-result "updated")))
       (with-temp-buffer
         (org-mode)
-        (insert "#+begin_tool (Bash)\n"
-                (propertize "(:name \"Bash\" :args nil)\n\nDone\n"
+        (insert "#+begin_tool (bash)\n"
+                (propertize "(:name \"bash\" :args nil)\n\nDone\n"
                             'gptel '(tool . "previous"))
                 "#+end_tool\n"
                 "<agent-message type=\"EXECUTION\" sender=\"/root\" recipient=\"/root\">\n"

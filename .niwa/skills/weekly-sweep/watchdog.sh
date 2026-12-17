@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Resource watchdog for the weekly sweep, run as a Monitor outside confinement.
+# Resource watchdog for the weekly sweep, run as a monitor outside confinement.
 # Usage: watchdog.sh EMACS_PID [INTERVAL_SECONDS] [--heartbeat MINUTES]
 # Prints a line only when the state changes (the first OK included), so a
 # healthy run stays silent and wakes nobody.  With --heartbeat it also prints
@@ -7,7 +7,7 @@
 # coordinator's one-hour prompt cache warm (see BUDGET.md).
 # Under memory pressure it kills processes started with `choom -n 1000`
 # (test workers), never Emacs.  Every line is also appended to a log for
-# post-mortems, since a stalled Emacs cannot read Monitor events.
+# post-mortems, since a stalled Emacs cannot read monitor events.
 set -u
 pid=${1:?usage: watchdog.sh EMACS_PID [INTERVAL] [--heartbeat MINUTES]}
 shift

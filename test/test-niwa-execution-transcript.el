@@ -94,9 +94,9 @@ only through a publication, never a plain file under the save path."
                    (plist-get render-data :permission-approvals)))
     (with-temp-buffer
       (org-mode)
-      (insert "#+begin_tool (Bash :command \"false\")\n")
+      (insert "#+begin_tool (bash :command \"false\")\n")
       (let ((start (point)))
-        (insert "(:name \"Bash\" :args (:command \"false\"))\n\nfailed" block)
+        (insert "(:name \"bash\" :args (:command \"false\"))\n\nfailed" block)
         (put-text-property start (point) 'gptel '(tool . "approved-call")))
       (insert "#+end_tool\n")
       (let ((persisted
@@ -148,10 +148,10 @@ only through a publication, never a plain file under the save path."
   (test)
   :doc "persists terminal output without live View streaming"
   (with-temp-buffer
-    (insert "#+begin_tool (Bash :command \"true\")\n")
+    (insert "#+begin_tool (bash :command \"true\")\n")
     (let ((start (point)))
       (insert
-       "(:name \"Bash\" :args (:command \"true\"))\n\nrunning"
+       "(:name \"bash\" :args (:command \"true\"))\n\nrunning"
        (niwa-tool-render-data-format
         '(:execution-id "exec-terminal" :state running
                         :live-execution-p t)
@@ -710,7 +710,7 @@ only through a publication, never a plain file under the save path."
 (niwa-deftest niwa-execution-transcript--persist-terminal-record ()
   ,test
   (test)
-  :doc "publishes the terminal Bash row and breadcrumb together, not an unsent draft"
+  :doc "publishes the terminal bash row and breadcrumb together, not an unsent draft"
   (let* ((path (make-temp-file "niwa-execution-row-"))
          (buffer (find-file-noselect path))
          (session (niwa-session--create :name "terminal row")))
@@ -720,9 +720,9 @@ only through a publication, never a plain file under the save path."
             (delay-mode-hooks (org-mode))
             (setq-local niwa--session session)
             (insert ":PROPERTIES:\n:GPTEL_BOUNDS: nil\n:END:\n\n"
-                    "#+begin_tool (Bash :command \"printf ok\")\n")
+                    "#+begin_tool (bash :command \"printf ok\")\n")
             (let ((start (point)))
-              (insert "(:name \"Bash\" :args (:command \"printf ok\"))\n\nrunning"
+              (insert "(:name \"bash\" :args (:command \"printf ok\"))\n\nrunning"
                       (niwa-tool-render-data-format
                        '(:execution-id "exec-row" :state running
                          :live-execution-p t) "call-row"))
@@ -1077,7 +1077,7 @@ only through a publication, never a plain file under the save path."
     (cl-letf (((symbol-function 'niwa-diagnostic-warning)
                (lambda (_scope _type message &rest _) (push message warnings)))
               ((symbol-function 'niwa-execution-start-bash)
-               (lambda (&rest _) (ert-fail "Terminal retry must not relaunch Bash")))
+               (lambda (&rest _) (ert-fail "Terminal retry must not relaunch bash")))
               ((symbol-function 'niwa-session-artifacts-publish-transcript-state)
                (lambda (&rest args)
                  (prog1 (apply publish args)

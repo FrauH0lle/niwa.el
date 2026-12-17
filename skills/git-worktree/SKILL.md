@@ -4,11 +4,11 @@ description: Check Git worktree isolation and guide safe worktree creation befor
 context: inline
 user-invocable: false
 allowed-tools:
-  - Bash(git rev-parse:*)
-  - Bash(git status:*)
-  - Bash(git check-ignore:*)
-  - Bash(git worktree list:*)
-  - Bash(printf:*)
+  - bash(git rev-parse:*)
+  - bash(git status:*)
+  - bash(git check-ignore:*)
+  - bash(git worktree list:*)
+  - bash(printf:*)
 ---
 
 # Git Worktree Guidance
@@ -44,11 +44,11 @@ Prefer the human `/worktree` command for deterministic user-driven creation:
 You cannot invoke slash commands yourself.
 
 If the user explicitly requested worktree isolation and there is no
-model-visible Worktree tool, use normal permission-gated Bash as a fallback.
+model-visible Worktree tool, use normal permission-gated bash as a fallback.
 Ask for consent before creating a worktree unless the user already clearly
 requested it.
 
-Mirror `/worktree` defaults when creating through Bash:
+Mirror `/worktree` defaults when creating through bash:
 
 - Create under `.worktrees/` in the current workspace.
 - Add `/.worktrees/` to `.git/info/exclude`; do not edit `.gitignore`.
@@ -57,7 +57,7 @@ Mirror `/worktree` defaults when creating through Bash:
 - Run a project setup command in the new worktree only when the user has
   explicitly authorized it. `/worktree` uses the separate
   `niwa-worktree-setup-enabled` and `niwa-worktree-setup-command` options
-  (including approved source-checkout directory locals). Bash fallback must
+  (including approved source-checkout directory locals). bash fallback must
   honor the same authorization; a script's presence is not permission to run it.
   If enabled setup fails, stop before implementation and report its output and
   the retained worktree path. Do not silently install or upgrade dependencies.

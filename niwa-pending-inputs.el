@@ -11,7 +11,7 @@
 ;; for the draft, which never enters its turn.  When something else that held an idle
 ;; session clears, such as its last interaction, the held work is offered
 ;; again: queued follow-ups first, then a turn for background work that
-;; reported (an agent report, finished command or Monitor event), otherwise an
+;; reported (an agent report, finished command or monitor event), otherwise an
 ;; active Goal's continuation.
 ;;
 ;; Reserve an event wake before gptel transforms and recheck it at

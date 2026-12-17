@@ -253,8 +253,8 @@
                       :prompt "pending" :media "/secret.png")
                 (list :id "assistant" :kind "assistant" :revision 1
                       :text "answer" :render-data "hidden")
-                (list :id "tool" :kind "tool" :revision 0 :name "Bash"
-                      :status "completed" :summary "Bash" :result "done"
+                (list :id "tool" :kind "tool" :revision 0 :name "bash"
+                      :status "completed" :summary "bash" :result "done"
                       :permission "secret" :execution-target "/target")
                 (list :id "artifact" :kind "tool" :revision 0
                       :name "ApplyPatch"
@@ -332,8 +332,8 @@
       (insert "Answer from the shared session\n")
       (put-text-property response-start (point) 'gptel 'response))
     (let ((tool-start (point)))
-      (insert "#+begin_tool (Bash :command \"true\")\n"
-              "(:name \"Bash\" :args (:command \"true\"))\n\n"
+      (insert "#+begin_tool (bash :command \"true\")\n"
+              "(:name \"bash\" :args (:command \"true\"))\n\n"
               "done\n#+end_tool\n")
       (put-text-property tool-start (point) 'gptel '(tool . "parity-tool")))
     ;; Both rooms project the same data buffer, so equality between them
@@ -354,7 +354,7 @@
   (with-temp-buffer
     (insert "tool")
     (let ((record (niwa-collaboration--tool-record
-                   '(:name "Bash" :result "") "tool")))
+                   '(:name "bash" :result "") "tool")))
       (should (equal "completed" (plist-get record :status)))
       (should (equal "" (plist-get record :result))))
     ;; Leading spaces on the first result line are significant alignment
@@ -414,7 +414,7 @@
                        :records nil :pending-tools nil
                        :tool-call-occurrences (make-hash-table :test #'equal)
                        :guests (make-hash-table :test #'eql)))
-           (info '(:name "Bash" :args (:command "true")))
+           (info '(:name "bash" :args (:command "true")))
          (niwa-collaboration--rooms (niwa-test-room-registry room))
            canonical invalidated)
       (cl-letf (((symbol-function 'niwa-collaboration--canonical-records)
@@ -433,10 +433,10 @@
           (should (= 1 (length (plist-get room :pending-tools))))
           (setq canonical
                 (list (list :id "canonical" :kind "tool" :revision 0
-                            :name "Bash" :status "completed"
-                            :summary "Bash" :result "" :truncated nil)))
+                            :name "bash" :status "completed"
+                            :summary "bash" :result "" :truncated nil)))
           (should-not (niwa-collaboration--post-tool
-                       '(:name "Bash" :args (:command "true") :result "")))
+                       '(:name "bash" :args (:command "true") :result "")))
           (setq entry (car (plist-get room :records)))
           (should (equal id (plist-get entry :id)))
           (should (equal "completed" (plist-get entry :status)))
@@ -446,8 +446,8 @@
           ;; adopted pending id after its pending entry has been removed.
           (setq canonical
                 (list (list :id "canonical" :kind "tool" :revision 0
-                            :name "Bash" :status "completed"
-                            :summary "Bash" :result "" :truncated nil)))
+                            :name "bash" :status "completed"
+                            :summary "bash" :result "" :truncated nil)))
           (niwa-collaboration--publish room)
           (should (equal id (plist-get (car (plist-get room :records)) :id)))
           (should-not invalidated)
@@ -471,10 +471,10 @@
                    (when (equal "record" (plist-get frame :t))
                      (push (plist-get frame :record) sent)))))
         (niwa-collaboration--pre-tool
-         '(:name "Bash" :args (:command "true")))
+         '(:name "bash" :args (:command "true")))
         (should (equal "running" (cdr (assoc "status" (car sent)))))
         (niwa-collaboration--post-tool
-         '(:name "Bash" :args (:command "true") :result "done"))
+         '(:name "bash" :args (:command "true") :result "done"))
         (should (= 2 (length sent)))
         (should (equal "completed" (cdr (assoc "status" (car sent)))))
         (should (equal "done" (cdr (assoc "result" (car sent)))))
@@ -492,12 +492,12 @@
       (cl-letf (((symbol-function 'niwa-collaboration--publish)
                  (lambda (_) (cl-incf publishes))))
         (should-not (niwa-collaboration--pre-tool
-                     '(:name "WriteStdin" :args (:execution_id "exec-1" :chars ""))))
+                     '(:name "execution-io" :args (:execution_id "exec-1" :chars ""))))
         (should (= 0 publishes))
         (should-not (plist-get room :pending-tools))
         (should-not (plist-get room :records))
         (should-not (niwa-collaboration--post-tool
-                     '(:name "WriteStdin" :args (:execution_id "exec-1" :chars "")
+                     '(:name "execution-io" :args (:execution_id "exec-1" :chars "")
                        :result "new output")))
         (should (= 1 publishes))))))
 
@@ -505,12 +505,12 @@
   (:doc "merges a pending tool with its landed canonical record even when the settlement info missed it")
   (let* ((canonical
           (list (list :id "canonical-1" :kind "tool" :revision 0
-                      :name "Bash" :status "completed"
-                      :summary "Bash" :result "transcript-formatted output"
+                      :name "bash" :status "completed"
+                      :summary "bash" :result "transcript-formatted output"
                       :truncated nil)))
          ;; Still "running": the post-tool settlement never matched it.
          (stuck (list :id "pending-1" :kind "tool" :revision 0
-                      :name "Bash" :status "running" :summary "Bash"
+                      :name "bash" :status "running" :summary "bash"
                       :result "" :truncated nil :pending t
                       :identity-fixed t :call-key "k1"
                       :baseline-tool-count 0 :baseline-record-count 0))

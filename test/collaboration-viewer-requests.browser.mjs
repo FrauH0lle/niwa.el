@@ -546,7 +546,7 @@ test('a phone decision shows the allow and deny answers by role and folds the re
       await requestRenderer(page);
       // Roles, not positions: the refusal comes first and the allow third.
       await page.evaluate(() => requestView.render({reqId: 1, allowFeedback: true,
-        body: 'Permission Request\nRequested by /root/worker\n\nTool: Bash\nCommand: git push\n'
+        body: 'Permission Request\nRequested by /root/worker\n\nTool: bash\nCommand: git push\n'
           + 'Justification: publish\n\nApproval required: network authority is missing.\nmore prose',
         options: [{id: 0, label: 'Deny', role: 'deny'},
           {id: 1, label: 'Allow for this session', role: 'allow-wider'},

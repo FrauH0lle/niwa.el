@@ -398,7 +398,7 @@
   :doc "raw tool replacement alone suspends session grants until teardown"
   (dolist (spec '((:tools ("eval")) (:tools (:eval nil)) (:tools (:function identity))
                   (:tools (:function ignore))
-                  (:system "Temporary") (:tools (:append ("Bash")))))
+                  (:system "Temporary") (:tools (:append ("bash")))))
     (niwa-engine-test--with-claude-session
       (niwa-tools-register)
       (niwa--define-presets)
@@ -1026,7 +1026,7 @@
           (crash t) (receipt t) (call-id "mutate-once")
           restored restored-session)
       (setq-local gptel-system-prompt "Recovery fixture"
-                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Bash"))))
+                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "bash"))))
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
@@ -1034,7 +1034,7 @@
                         (list :meta `((crashAfterTool . ,(if crash t :false))
                                       (promptAcknowledgement . ,(if receipt t :false))
                                       (responseText . "Done")
-                                      (toolBatches . [[((name . "Bash") (id . ,call-id)
+                                      (toolBatches . [[((name . "bash") (id . ,call-id)
                                                         (args . ((description . "Append recovery test effect")
                                                                  (command . ,(concat "printf 'effect\n' >> "
                                                                                      (shell-quote-argument file))))))]])))))))
@@ -1056,7 +1056,7 @@
               (niwa-agent-control-send-message restored-session "/root" "RECOVERY-MAIL-7851")
               ;; This fixture installs its minimal tool roster directly rather
               ;; than through a persisted named preset.
-              (setq-local gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Bash"))))
+              (setq-local gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "bash"))))
               (dolist (ack '(nil t))
                 (setq receipt ack call-id (if ack "after-reconciliation" "unacknowledged-call"))
                 (goto-char (point-max))

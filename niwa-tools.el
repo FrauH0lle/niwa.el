@@ -189,7 +189,7 @@ Independent native grants are not subject to bridge restrictions."
 OWNER is a native gptel FSM or an external turn owner.  Plan sessions and
 requests carrying inherited Plan limits hide editing tools except ApplyPatch;
 Goal tools follow availability.
-Monitor, Notify, Schedule, Delegate and Inbox are root-only, never for an agent
+monitor, Notify, Schedule, Delegate and Inbox are root-only, never for an agent
 invocation.
 Ask is hidden from an unattended root and its agents: one whose turn was not
 started by the user and whose owner has never taken it over with a turn.
@@ -231,7 +231,7 @@ Without OWNER, use the current conversation, including before admission."
     (lambda (name)
       (and (or (niwa-tools-promotion-valid-p owner name)
                (and (equal name "Read") (plist-get (niwa-tools-limited-read owner) :native)))
-           (not (and invocation (member name '("Monitor" "Notify" "Schedule" "Delegate" "Inbox"))))
+           (not (and invocation (member name '("monitor" "Notify" "Schedule" "Delegate" "Inbox"))))
            (not (and unattended-p (equal name "Ask")))
            (or (not (equal name "Delegate"))
                (and session (not (niwa-coordination-delegate-denial session))))

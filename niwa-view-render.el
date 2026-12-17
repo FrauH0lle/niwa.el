@@ -1311,7 +1311,7 @@ Skips a leading `#+begin_tool …' / `#+end_reasoning' / blank-line
 preamble before parsing so a segment whose start drifted into the
 org-block scaffolding (incremental render boundary expansion or a
 patched render-data block can shift the gptel-property run) still
-produces a `Bash: …' / `Read: …' header instead of bare `Tool'."
+produces a `bash: …' / `Read: …' header instead of bare `Tool'."
   (with-current-buffer data-buf
     (let* ((raw (niwa-view--tool-segment-text seg-start seg-end))
            (wrapped-p (niwa-view--tool-wrapped-text-p raw))

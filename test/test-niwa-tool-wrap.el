@@ -420,7 +420,7 @@ FUNCTION, ARGS, ASYNC, DESCRIPTION, and INCLUDE configure the tool."
   :doc "effective specs append extras from defcustom"
   (let* ((agent (niwa-agent--create
                  :name "e-agent"
-                 :tools '(read (:tool "Bash"))))
+                 :tools '(read (:tool "bash"))))
          (niwa-agent-extra-tool-specs
           '((e-agent . ((:discoverable xtra))))))
     (let ((specs (niwa-agent--effective-specs agent)))

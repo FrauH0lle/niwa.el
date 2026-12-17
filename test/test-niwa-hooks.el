@@ -623,14 +623,14 @@
      (equal
       (niwa-hooks-normalize-rules
        '((PreToolUse
-          ((:matcher "Bash"
+          ((:matcher "bash"
             :hooks ((:type command :command "echo ok")
                     (:type nope :command "ignored")
                     (:type elisp :function niwa-hooks-test--deny-fn)))))
          (NoSuchEvent
           ((:matcher "*" :hooks ((:type command :command "ignored")))))))
       '((PreToolUse
-         (:matcher "Bash"
+         (:matcher "bash"
           :hooks ((:type command :command "echo ok")
                   (:type elisp :function niwa-hooks-test--deny-fn)))))))
     (should
@@ -699,7 +699,7 @@
 			   (insert "{\n"
 				   "  \"hooks\": {\n"
 				   "    \"PreToolUse\": [{\n"
-				   "      \"matcher\": \"Bash\",\n"
+				   "      \"matcher\": \"bash\",\n"
 				   "      \"hooks\": [{\n"
 				   "        \"type\": \"command\",\n"
 				   "        \"command\": \"echo ok\",\n"
@@ -712,7 +712,7 @@
 			  (equal
 			   (niwa-hooks-read-config-file file)
 			   '((PreToolUse
-			      (:matcher "Bash"
+			      (:matcher "bash"
 					:hooks ((:type command
 						       :command "echo ok"
 						       :fail-closed t))))))))
@@ -752,12 +752,12 @@
 			 (with-temp-file (file-name-concat user-dir "hooks.el")
 			   (prin1
 			    '((PreToolUse
-			       ((:matcher "Bash"
+			       ((:matcher "bash"
 					  :hooks ((:type elisp
 							 :function niwa-hooks-test--deny-fn))))))
 			    (current-buffer)))
 			 (with-temp-file (file-name-concat user-dir "hooks.json")
-			   (insert "{\"hooks\":{\"PostToolUse\":[{\"matcher\":\"Bash\","
+			   (insert "{\"hooks\":{\"PostToolUse\":[{\"matcher\":\"bash\","
 				   "\"hooks\":[{\"type\":\"command\",\"command\":\"echo ok\"}]}]}}"))
 			 (with-temp-file (file-name-concat root ".niwa" "hooks.el")
 			   (prin1
@@ -786,10 +786,10 @@
 				       'PreToolUse '(:tool-name "Read") rules)))
 				(user-handler
 				 (car (niwa-hooks--matching-handlers
-				       'PostToolUse '(:tool-name "Bash") rules)))
+				       'PostToolUse '(:tool-name "bash") rules)))
 				(project-handler
 				 (car (niwa-hooks--matching-handlers
-				       'PermissionDenied '(:tool-name "Bash") rules))))
+				       'PermissionDenied '(:tool-name "bash") rules))))
 			   (should (assq 'PreToolUse rules))
 			   (should (assq 'PostToolUse rules))
 			   (should (assq 'PostToolUseFailure rules))
@@ -854,7 +854,7 @@
 description: Demo
 hooks:
   PreToolUse:
-    - matcher: Bash
+    - matcher: bash
       hooks:
         - type: command
           command: echo demo
@@ -1080,7 +1080,7 @@ Body"))
     (set-file-modes file #o755)))
 
 (defun niwa-hooks-test--run-logged (root session workspace)
-  "Run PreToolUse Bash hooks for SESSION in WORKSPACE at ROOT.
+  "Run PreToolUse bash hooks for SESSION in WORKSPACE at ROOT.
 Return the words the hook scripts logged to ROOT's log file."
   (let ((log (file-name-concat root "log")))
     (when (file-exists-p log) (delete-file log))
@@ -1088,7 +1088,7 @@ Return the words the hook scripts logged to ROOT's log file."
      (lambda (cb)
        (niwa-hooks-run-event
         'PreToolUse
-        `(:tool-name "Bash" :cwd ,root :workspace-root ,root)
+        `(:tool-name "bash" :cwd ,root :workspace-root ,root)
         cb session workspace)))
     (when (file-exists-p log)
       (with-temp-buffer
@@ -1096,13 +1096,13 @@ Return the words the hook scripts logged to ROOT's log file."
         (split-string (buffer-string))))))
 
 (defun niwa-hooks-test--write-command-config (root &rest commands)
-  "Write ROOT's project PreToolUse Bash hook config running COMMANDS."
+  "Write ROOT's project PreToolUse bash hook config running COMMANDS."
   (make-directory (file-name-concat root ".niwa") t)
   (with-temp-file (file-name-concat root ".niwa" "hooks.json")
     (insert (json-encode
              `((hooks
                 (PreToolUse
-                 . [((matcher . "Bash")
+                 . [((matcher . "bash")
                      (hooks
                       . ,(vconcat
                           (mapcar (lambda (command)
@@ -1309,7 +1309,7 @@ Return the words the hook scripts logged to ROOT's log file."
             (lambda (cb)
               (niwa-hooks-run-event
                'PreToolUse
-               `(:tool-name "Bash" :cwd ,root :workspace-root ,root)
+               `(:tool-name "bash" :cwd ,root :workspace-root ,root)
                cb session workspace)))
            (if (file-exists-p log)
                (with-temp-buffer
@@ -1323,7 +1323,7 @@ Return the words the hook scripts logged to ROOT's log file."
             (niwa-hooks-test--write-script root "a.sh" "1")
             (niwa-hooks-test--write-script root "b.sh" "1")
             (with-temp-file (file-name-concat root ".niwa" "hooks.json")
-              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\","
+              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\","
                       "\"hooks\":["
                       "{\"type\":\"command\",\"command\":\"sh .niwa/hooks/a.sh\"},"
                       "{\"type\":\"command\",\"command\":\"'.niwa/hooks/b.sh'\"},"
@@ -1436,7 +1436,7 @@ Return the words the hook scripts logged to ROOT's log file."
           (with-temp-file skill-file
             (insert "---\nname: hooked\ndescription: Hooked\n"
                     "hooks:\n  PreToolUse:\n"
-                    "    - matcher: Bash\n      hooks:\n"
+                    "    - matcher: bash\n      hooks:\n"
                     "        - type: command\n"
                     "          command: sh .niwa/hooks/s.sh\n"
                     "---\nBody"))
@@ -1480,7 +1480,7 @@ Return the words the hook scripts logged to ROOT's log file."
           (with-temp-file (file-name-concat root ".niwa" "hooks.el")
             (prin1
              '((PreToolUse
-                ((:matcher "Bash"
+                ((:matcher "bash"
                   :hooks ((:type command :command "echo project"))))))
              (current-buffer)))
           (niwa-test--with-captured-messages nil
@@ -1491,7 +1491,7 @@ Return the words the hook scripts logged to ROOT's log file."
                        (cl-incf reads)
                        (funcall project-snapshots-function ws))))
             (should (= 1 (length (niwa-hooks--matching-handlers
-                                  'PreToolUse '(:tool-name "Bash")
+                                  'PreToolUse '(:tool-name "bash")
                                   (niwa-hooks-effective-rules
                                    nil workspace)))))
             (niwa-hooks-effective-rules nil workspace)
@@ -1528,7 +1528,7 @@ Return the words the hook scripts logged to ROOT's log file."
             (insert ";;; -*- coding: utf-8 -*-\n")
             (prin1
              '((PreToolUse
-                ((:matcher "Bash"
+                ((:matcher "bash"
                   :hooks ((:type command :command "echo tr\u00fcsted"))))))
              (current-buffer)))
           (niwa-test--with-captured-messages nil
@@ -1541,7 +1541,7 @@ Return the words the hook scripts logged to ROOT's log file."
                          (with-temp-file replacement
                            (prin1
                             '((PreToolUse
-                               ((:matcher "Bash"
+                               ((:matcher "bash"
                                  :hooks
                                  ((:type command
                                    :command "echo replacement"))))))
@@ -1554,7 +1554,7 @@ Return the words the hook scripts logged to ROOT's log file."
               (mapcar
                (lambda (handler) (plist-get handler :command))
                (niwa-hooks--matching-handlers
-                'PreToolUse '(:tool-name "Bash")
+                'PreToolUse '(:tool-name "bash")
                 (niwa-hooks-effective-rules nil workspace)))))))
       (clrhash niwa-hooks--config-rules-cache)
       (delete-directory root t)
@@ -1581,14 +1581,14 @@ Return the words the hook scripts logged to ROOT's log file."
               (with-temp-file (file-name-concat dir "hooks.el")
                 (prin1
                  `((PreToolUse
-                    ((:matcher "Bash"
+                    ((:matcher "bash"
                       :hooks ((:type command :command ,command))))))
                  (current-buffer))))
              (write-json
               (dir command)
               (make-directory dir t)
               (with-temp-file (file-name-concat dir "hooks.json")
-                (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\","
+                (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\","
                         "\"hooks\":[{\"type\":\"command\",\"command\":\""
                         command
                         "\"}]}]}}")))
@@ -1601,7 +1601,7 @@ Return the words the hook scripts logged to ROOT's log file."
                           (plist-get handler :command))
                         (niwa-hooks--matching-handlers
                          'PreToolUse
-                         '(:tool-name "Bash")
+                         '(:tool-name "bash")
                          (niwa-hooks-effective-rules
                           session workspace))))))
           (setenv "HOME" home)
@@ -1618,7 +1618,7 @@ Return the words the hook scripts logged to ROOT's log file."
             (write-json global-niwa "echo global-niwa-json")
             (make-directory (file-name-concat plugin-root "hooks") t)
             (with-temp-file (file-name-concat plugin-root "hooks" "hooks.json")
-              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\","
+              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\","
                       "\"hooks\":[{\"type\":\"command\","
                       "\"command\":\"echo plugin\"}]}]}}"))
             (niwa-hooks-test--write-plugin-manifest
@@ -1721,10 +1721,10 @@ Return the words the hook scripts logged to ROOT's log file."
           (make-directory (file-name-concat plugin-root "hooks") t)
           (make-directory (file-name-concat root ".niwa") t)
           (with-temp-file (file-name-concat user-dir "hooks.json")
-            (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\","
+            (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\","
                     "\"hooks\":[{\"type\":\"command\",\"command\":\"echo user\"}]}]}}"))
           (with-temp-file (file-name-concat plugin-root "hooks" "hooks.json")
-            (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\","
+            (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\","
                     "\"hooks\":[{\"type\":\"command\",\"command\":\"echo plugin\","
                     "\"timeout\":7,\"statusMessage\":\"plugin status\"}]}]}}"))
           (niwa-hooks-test--write-plugin-manifest
@@ -1733,14 +1733,14 @@ Return the words the hook scripts logged to ROOT's log file."
           (with-temp-file (file-name-concat root ".niwa" "hooks.el")
             (prin1
              '((PreToolUse
-                ((:matcher "Bash"
+                ((:matcher "bash"
                   :hooks ((:type command :command "echo project"))))))
              (current-buffer)))
           (niwa-test--with-captured-messages nil
             (niwa-hooks-trust-project workspace))
           (let ((handlers (niwa-hooks--matching-handlers
                            'PreToolUse
-                           '(:tool-name "Bash")
+                           '(:tool-name "bash")
                            (niwa-hooks-effective-rules
                             session workspace))))
             (should (equal '(user-file project-file)
@@ -1752,7 +1752,7 @@ Return the words the hook scripts logged to ROOT's log file."
             (niwa-plugins-enable "demo" workspace))
           (let* ((handlers (niwa-hooks--matching-handlers
                             'PreToolUse
-                            '(:tool-name "Bash")
+                            '(:tool-name "bash")
                             (niwa-hooks-effective-rules
                              session workspace)))
                  (plugin-handler (cadr handlers)))
@@ -1778,7 +1778,7 @@ Return the words the hook scripts logged to ROOT's log file."
           (niwa-plugins-disable-hooks "demo" workspace)
           (let ((handlers (niwa-hooks--matching-handlers
                            'PreToolUse
-                           '(:tool-name "Bash")
+                           '(:tool-name "bash")
                            (niwa-hooks-effective-rules
                             session workspace))))
             (should (equal '(user-file project-file)
@@ -1803,7 +1803,7 @@ Return the words the hook scripts logged to ROOT's log file."
           (file-name-concat user-dir ".agents" "plugins")))
     (cl-labels ((write-hooks (command)
                   (with-temp-file hooks-file
-                    (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\","
+                    (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\","
                             "\"hooks\":[{\"type\":\"command\",\"command\":\""
                             command "\"}]}]}}")))
                 (plugin-commands ()
@@ -1812,7 +1812,7 @@ Return the words the hook scripts logged to ROOT's log file."
                                   (and (eq 'plugin (plist-get handler :source))
                                        (plist-get handler :command)))
                                 (niwa-hooks--matching-handlers
-                                 'PreToolUse '(:tool-name "Bash")
+                                 'PreToolUse '(:tool-name "bash")
                                  (niwa-hooks-effective-rules
                                   session workspace)))))
                 (pull (command)
@@ -1880,7 +1880,7 @@ Return the words the hook scripts logged to ROOT's log file."
                                   (and (eq 'plugin (plist-get handler :source))
                                        (plist-get handler :command)))
                                 (niwa-hooks--matching-handlers
-                                 'PreToolUse '(:tool-name "Bash")
+                                 'PreToolUse '(:tool-name "bash")
                                  (niwa-hooks-effective-rules session workspace)))))
                 (enable ()
                   (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_prompt) t)))
@@ -1891,7 +1891,7 @@ Return the words the hook scripts logged to ROOT's log file."
           (progn
             (make-directory (file-name-directory hooks-file) t)
             (with-temp-file hooks-file
-              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\","
+              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\","
                       "\"hooks\":[{\"type\":\"command\",\"command\":\"echo v1\"}]}]}}"))
             (niwa-hooks-test--write-plugin-manifest
              plugin-root "{\"name\":\"demo\",\"hooks\":\"hooks/hooks.json\"}")
@@ -2003,7 +2003,7 @@ Return the words the hook scripts logged to ROOT's log file."
             (make-directory (file-name-directory script) t)
             (write-script "1")
             (with-temp-file (file-name-concat plugin-root "hooks" "hooks.json")
-              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":"
+              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\",\"hooks\":"
                       "[{\"type\":\"command\",\"command\":\"sh ${CLAUDE_PLUGIN_ROOT}/hooks/a.sh\"}]}]}}"))
             (niwa-hooks-test--write-plugin-manifest
              plugin-root "{\"name\":\"demo\",\"hooks\":\"hooks/hooks.json\"}")
@@ -2062,7 +2062,7 @@ Return the words the hook scripts logged to ROOT's log file."
             (with-temp-file script (insert "#!/bin/sh\ncat >/dev/null\necho a1 >> log\n"))
             (set-file-modes script #o755)
             (with-temp-file (file-name-concat plugin-root "hooks" "hooks.json")
-              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":"
+              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\",\"hooks\":"
                       "[{\"type\":\"command\",\"command\":\"sh ${CLAUDE_PLUGIN_ROOT}/hooks/a.sh\"}]}]}}"))
             (niwa-hooks-test--write-plugin-manifest
              plugin-root "{\"name\":\"demo\",\"hooks\":\"hooks/hooks.json\"}")
@@ -2138,7 +2138,7 @@ Return the words the hook scripts logged to ROOT's log file."
             (let ((plugin-root (file-name-concat root set "repo/")))
               (make-directory (file-name-concat plugin-root "hooks") t)
               (with-temp-file (file-name-concat plugin-root "hooks" "hooks.json")
-                (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":"
+                (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\",\"hooks\":"
                         "[{\"type\":\"command\",\"command\":\"echo v1\"}]}]}}"))
               (niwa-hooks-test--write-plugin-manifest
                plugin-root "{\"name\":\"demo\",\"hooks\":\"hooks/hooks.json\"}")))
@@ -2189,7 +2189,7 @@ Return the words the hook scripts logged to ROOT's log file."
             (with-temp-file script (insert "#!/bin/sh\ncat >/dev/null\necho a1 >> log\n"))
             (set-file-modes script #o755)
             (with-temp-file (file-name-concat plugin-root "hooks" "hooks.json")
-              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":"
+              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\",\"hooks\":"
                       "[{\"type\":\"command\",\"command\":\"sh ${CLAUDE_PLUGIN_ROOT}/hooks/a.sh\"}]}]}}"))
             (niwa-hooks-test--write-plugin-manifest
              plugin-root "{\"name\":\"demo\",\"hooks\":\"hooks/hooks.json\"}")
@@ -2233,7 +2233,7 @@ Return the words the hook scripts logged to ROOT's log file."
           (progn
             (make-directory (file-name-concat plugin-a "hooks") t)
             (with-temp-file (file-name-concat plugin-a "hooks" "hooks.json")
-              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":"
+              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\",\"hooks\":"
                       "[{\"type\":\"command\",\"command\":\"echo a1 >> log\"}]}]}}"))
             (niwa-hooks-test--write-plugin-manifest
              plugin-a "{\"name\":\"demo\",\"hooks\":\"hooks/hooks.json\"}")
@@ -2285,7 +2285,7 @@ Return the words the hook scripts logged to ROOT's log file."
             (set-file-modes (file-name-concat hooks "real.sh") #o755)
             (make-symbolic-link "real.sh" (file-name-concat hooks "a.sh"))
             (with-temp-file (file-name-concat hooks "hooks.json")
-              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":"
+              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\",\"hooks\":"
                       "[{\"type\":\"command\",\"command\":\"sh ${CLAUDE_PLUGIN_ROOT}/hooks/a.sh\"}]}]}}"))
             (niwa-hooks-test--write-plugin-manifest
              (file-name-directory (directory-file-name hooks))
@@ -2347,7 +2347,7 @@ Return the words the hook scripts logged to ROOT's log file."
                (json-encode
                 `((hooks
                    (PreToolUse
-                    . [((matcher . "Bash")
+                    . [((matcher . "bash")
                         (hooks
                          . [((type . "command")
                              (command . "sh ${CLAUDE_PLUGIN_ROOT}/hooks/a.sh"))
@@ -2425,7 +2425,7 @@ Return the words the hook scripts logged to ROOT's log file."
               (insert (if (equal base root) "echo decoy >> log" "echo reviewed >> log"))))
           (niwa-hooks-test--write-plugin-manifest plugin "{\"name\":\"demo\"}")
           (with-temp-file (file-name-concat plugin "hooks/hooks.json")
-            (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":["
+            (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\",\"hooks\":["
                     "{\"type\":\"command\",\"command\":\"sh 'hooks/run me.sh'\"}]}]}}"))
           (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t)))
             (should (niwa-plugins-enable "demo" workspace)))
@@ -2476,7 +2476,7 @@ Return the words the hook scripts logged to ROOT's log file."
                                 niwa-plugin-install-directory "default"))))
             (make-directory (file-name-concat default-root "hooks") t)
             (with-temp-file (file-name-concat default-root "hooks" "hooks.json")
-              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\","
+              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\","
                       "\"hooks\":[{\"type\":\"command\","
                       "\"command\":\"echo default\"}]}]}}"))
             (niwa-hooks-test--write-plugin-manifest
@@ -2489,7 +2489,7 @@ Return the words the hook scripts logged to ROOT's log file."
                              niwa-plugin-install-directory "path"))))
             (make-directory (file-name-concat path-root "hooks") t)
             (with-temp-file (file-name-concat path-root "hooks" "a.json")
-              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\","
+              (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\","
                       "\"hooks\":[{\"type\":\"command\","
                       "\"command\":\"echo path-a\"}]}]}}"))
             (niwa-hooks-test--write-plugin-manifest
@@ -2500,7 +2500,7 @@ Return the words the hook scripts logged to ROOT's log file."
               (niwa-plugins-enable "path" workspace)))
           (let* ((handlers (niwa-hooks--matching-handlers
                             'PreToolUse
-                            '(:tool-name "Bash")
+                            '(:tool-name "bash")
                             (niwa-hooks-effective-rules
                              session workspace)))
                  (commands (sort (mapcar (lambda (handler)
@@ -2564,16 +2564,16 @@ Return the words the hook scripts logged to ROOT's log file."
 
 (ert-deftest niwa-hooks-matcher-matches-p ()
   "Match wildcard, exact alternatives, regex, and symbols."
-  (dolist (case '((nil "Bash" t)
-                  ("*" "Bash" t)
-                  ("Bash|Read" "Read" t)
-                  ("Bash|Read" "Edit" nil)
-                  ("B.*" "Bash" t)
-                  (Bash "Bash" t)
+  (dolist (case '((nil "bash" t)
+                  ("*" "bash" t)
+                  ("bash|Read" "Read" t)
+                  ("bash|Read" "Edit" nil)
+                  ("B.*" "bash" t)
+                  (bash "bash" t)
                   ;; An unusable regexp matches nothing rather than
                   ;; signalling out of the event that consulted it.
-                  ("[" "Bash" nil)
-                  ("Bash\\(" "Bash" nil)))
+                  ("[" "bash" nil)
+                  ("bash\\(" "bash" nil)))
     (pcase-let ((`(,matcher ,target ,expected) case))
       (should (eq (not (null (niwa-hooks-matcher-matches-p
                               matcher target)))
@@ -2604,13 +2604,13 @@ Return the words the hook scripts logged to ROOT's log file."
          '(niwa-hooks-test--native-rewrite-fn))
         (rules
          '((PreToolUse
-            (:matcher "Bash"
+            (:matcher "bash"
              :hooks ((:type elisp
                       :function niwa-hooks-test--declarative-capture-fn)))))))
     (should
      (equal
       (niwa-hooks--handlers-for-event
-       'PreToolUse '(:tool-name "Bash") rules)
+       'PreToolUse '(:tool-name "bash") rules)
       '((:type elisp
          :function niwa-hooks-test--native-rewrite-fn
          :source native)
@@ -2627,7 +2627,7 @@ Return the words the hook scripts logged to ROOT's log file."
        (equal
         (mapcar (lambda (handler) (plist-get handler :function))
                 (niwa-hooks--handlers-for-event
-                 'PreToolUse '(:tool-name "Bash") nil))
+                 'PreToolUse '(:tool-name "bash") nil))
         '(niwa-hooks-test--declarative-capture-fn
           niwa-hooks-test--native-rewrite-fn))))))
 
@@ -2883,7 +2883,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			(session (niwa-hooks-test--session root))
 			(niwa-hook-rules
 			 '((PreToolUse
-			    ((:matcher "Bash"
+			    ((:matcher "bash"
 				       :hooks ((:type elisp
 						      :function niwa-hooks-test--rewrite-fn)))
 			     (:matcher "Read"
@@ -2895,7 +2895,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			       (lambda (cb)
 				 (niwa-hooks-run-event
 				  'PreToolUse
-				  '(:tool-name "Bash" :tool-input (:command "echo old"))
+				  '(:tool-name "bash" :tool-input (:command "echo old"))
 				  cb session)))))
 			 (should (equal decision
 					'(:updated-input (:command "echo rewritten"))))
@@ -2986,7 +2986,7 @@ Return the words the hook scripts logged to ROOT's log file."
                        (make-thread
                         (lambda ()
                           (niwa-hooks-run-event
-                           'PreToolUse '(:tool-name "Bash") callback session)
+                           'PreToolUse '(:tool-name "bash") callback session)
                           ;; Stay alive without dispatching, as a live eval
                           ;; bridge wait does: only the main thread can reap.
                           (with-mutex mutex
@@ -3120,7 +3120,7 @@ Return the words the hook scripts logged to ROOT's log file."
              ((:matcher "["
                :hooks ((:type elisp
                         :function niwa-hooks-test--deny-fn)))
-              (:matcher "Bash"
+              (:matcher "bash"
                :hooks ((:type elisp
                         :function niwa-hooks-test--rewrite-fn)))))))
          (niwa--warn-once-table (make-hash-table :test #'equal))
@@ -3136,7 +3136,7 @@ Return the words the hook scripts logged to ROOT's log file."
                       (lambda (cb)
                         (niwa-hooks-run-event
                          'PreToolUse
-                         '(:tool-name "Bash"
+                         '(:tool-name "bash"
                            :tool-input (:command "echo old"))
                          cb session)))))
                 ;; The usable group still decides; the broken one is
@@ -3167,7 +3167,7 @@ Return the words the hook scripts logged to ROOT's log file."
          (niwa-hooks-slow-threshold 60)
          (niwa-hook-rules
           `((PreToolUse
-             ((:matcher "Bash"
+             ((:matcher "bash"
                :hooks
                ((:type command
                  :command
@@ -3189,7 +3189,7 @@ Return the words the hook scripts logged to ROOT's log file."
                               (setq slow-timer timer))
                             timer))))
               (niwa-hooks-run-event
-               'PreToolUse '(:tool-name "Bash")
+               'PreToolUse '(:tool-name "bash")
                (lambda (_) (setq callback-called t))
                session nil request))
             (niwa-test--await 5 "hook child writes ready pid"
@@ -3234,7 +3234,7 @@ Return the words the hook scripts logged to ROOT's log file."
            (request (niwa-request--create :session session))
            (niwa-hooks-slow-threshold nil)
            (niwa-hook-rules
-            '((PreToolUse ((:matcher "Bash"
+            '((PreToolUse ((:matcher "bash"
                            :hooks ((:type command :command "sleep 5" :timeout 1)))))))
            children pipes timers prepared callback-called)
       (unwind-protect
@@ -3272,7 +3272,7 @@ Return the words the hook scripts logged to ROOT's log file."
                             (push value timers)
                             value))))
               (niwa-hooks-run-event
-               'PreToolUse '(:tool-name "Bash")
+               'PreToolUse '(:tool-name "bash")
                (lambda (_) (setq callback-called t)) session nil request))
             (should-not callback-called)
             (when (eq stage 'before) (should-not prepared))
@@ -3302,7 +3302,7 @@ Return the words the hook scripts logged to ROOT's log file."
          (niwa-hooks-slow-threshold nil)
          (niwa-hook-rules
           '((PreToolUse
-             ((:matcher "Bash"
+             ((:matcher "bash"
                :hooks ((:type command :command "sleep 5" :timeout 30))))))))
     (unwind-protect
         (progn
@@ -3336,7 +3336,7 @@ Return the words the hook scripts logged to ROOT's log file."
                               t
                             (funcall real-kill-buffer buffer-or-name))))))
             (niwa-hooks-run-event
-             'PreToolUse '(:tool-name "Bash")
+             'PreToolUse '(:tool-name "bash")
              (lambda (_) (cl-incf decisions)) session))
           (should children)
           (should-not (cl-find-if #'process-live-p children))
@@ -3358,7 +3358,7 @@ Return the words the hook scripts logged to ROOT's log file."
          (session (niwa-hooks-test--session root))
          (niwa-hook-rules
           '((PreToolUse
-             ((:matcher "Bash"
+             ((:matcher "bash"
                :hooks ((:type command :command "exit 1" :fail-closed t))))))))
     (unwind-protect
         (cl-letf* ((make (symbol-function 'make-process))
@@ -3382,7 +3382,7 @@ Return the words the hook scripts logged to ROOT's log file."
            (equal (niwa-hooks-test--await
                    (lambda (callback)
                      (niwa-hooks-run-event
-                      'PreToolUse '(:tool-name "Bash") callback session)))
+                      'PreToolUse '(:tool-name "bash") callback session)))
                   '(:continue nil :stop-reason "Hook exited with status 1"))))
       (delete-directory root t)))
 
@@ -3395,7 +3395,7 @@ Return the words the hook scripts logged to ROOT's log file."
          (niwa-hooks-slow-threshold nil)
          (niwa-hook-rules
           '((PreToolUse
-             ((:matcher "Bash"
+             ((:matcher "bash"
                :hooks ((:type command :command "sleep 5" :timeout 1
                         :fail-closed t))))))))
     (unwind-protect
@@ -3406,7 +3406,7 @@ Return the words the hook scripts logged to ROOT's log file."
                       (lambda (&rest args)
                         (car (push (apply real-make-process args) children)))))
             (niwa-hooks-run-event
-             'PreToolUse '(:tool-name "Bash")
+             'PreToolUse '(:tool-name "bash")
              (lambda (value) (setq decision (or value 'settled))) session)
             (let ((deadline (+ (float-time) 5)))
               (while (and (null decision) (< (float-time) deadline))
@@ -3429,12 +3429,12 @@ Return the words the hook scripts logged to ROOT's log file."
            (session (niwa-hooks-test--session root))
            (niwa-hooks-slow-threshold nil)
            (niwa-hook-rules
-            `((PreToolUse ((:matcher "Bash" :hooks ((,@hook :fail-closed t))))))))
+            `((PreToolUse ((:matcher "bash" :hooks ((,@hook :fail-closed t))))))))
       (unwind-protect
           (let ((decision (niwa-hooks-test--await
                            (lambda (callback)
                              (niwa-hooks-run-event
-                              'PreToolUse '(:tool-name "Bash") callback session)))))
+                              'PreToolUse '(:tool-name "bash") callback session)))))
             (should (equal decision (list :continue nil :stop-reason reason)))
             (should (string-search "PRIVATE_MARKER"
                                    (plist-get (car (niwa-session-hook-log session)) :error))))
@@ -3450,7 +3450,7 @@ Return the words the hook scripts logged to ROOT's log file."
            (niwa-hooks-slow-threshold nil)
            (niwa-hook-rules
             `((PreToolUse
-               ((:matcher "Bash"
+               ((:matcher "bash"
                  :hooks ((:type command :command "cat >/dev/null" :timeout 5)
                          (:type command :command
                           ,(format "cat >/dev/null; printf next > %s"
@@ -3460,7 +3460,7 @@ Return the words the hook scripts logged to ROOT's log file."
           (progn
             (let ((niwa-transport--depth 1))
               (niwa-hooks-run-event
-               'PreToolUse '(:tool-name "Bash")
+               'PreToolUse '(:tool-name "bash")
                (lambda (_) (setq callback-called t)) session nil request)
               (let ((deadline (+ (float-time) 2)))
                 (while (and (not (cl-find 'hook-completion
@@ -3496,7 +3496,7 @@ Return the words the hook scripts logged to ROOT's log file."
          (niwa-hooks-slow-threshold nil)
          (niwa-hook-rules
           '((PreToolUse
-             ((:matcher "Bash"
+             ((:matcher "bash"
                :hooks ((:type command :command "sleep 5" :timeout 30)))))))
          (children nil)
          (decisions 0))
@@ -3520,7 +3520,7 @@ Return the words the hook scripts logged to ROOT's log file."
                       (lambda (&rest _) (error "Sentinel exploded"))))
             (niwa-test--with-captured-diagnostics nil
               (niwa-hooks-run-event
-               'PreToolUse '(:tool-name "Bash")
+               'PreToolUse '(:tool-name "bash")
                (lambda (_) (cl-incf decisions)) session))
             (should (= 1 decisions))
             ;; Restore before the teardown below needs it.
@@ -3630,7 +3630,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			(niwa-hooks-test--seen-event nil)
 			(niwa-hook-rules
 			 '((PreToolUse
-			    ((:matcher "Bash"
+			    ((:matcher "bash"
 				       :hooks ((:type elisp
 						      :function niwa-hooks-test--rewrite-fn)
 					       (:type elisp
@@ -3641,7 +3641,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			  (lambda (cb)
 			    (niwa-hooks-run-event
 			     'PreToolUse
-			     '(:tool-name "Bash" :tool-input (:command "echo old"))
+			     '(:tool-name "bash" :tool-input (:command "echo old"))
 			     cb session)))
 			 (should (equal (plist-get niwa-hooks-test--seen-event
 						   :tool-input)
@@ -3659,7 +3659,7 @@ Return the words the hook scripts logged to ROOT's log file."
           '(niwa-hooks-test--native-rewrite-fn))
          (niwa-hook-rules
           '((PreToolUse
-             ((:matcher "Bash"
+             ((:matcher "bash"
                :hooks ((:type elisp
                         :function
                         niwa-hooks-test--declarative-capture-fn))))))))
@@ -3669,7 +3669,7 @@ Return the words the hook scripts logged to ROOT's log file."
            (lambda (cb)
              (niwa-hooks-run-event
               'PreToolUse
-              '(:tool-name "Bash" :tool-input (:command "original"))
+              '(:tool-name "bash" :tool-input (:command "original"))
               cb session)))
           (should (equal '(native declarative)
                          niwa-hooks-test--execution-order))
@@ -3691,7 +3691,7 @@ Return the words the hook scripts logged to ROOT's log file."
           '(niwa-hooks-test--suppress-output-fn))
          (niwa-hook-rules
           '((PreToolUse
-             ((:matcher "Bash"
+             ((:matcher "bash"
                :hooks ((:type elisp
                         :function niwa-hooks-test--suppress-output-fn)
                        (:type elisp
@@ -3701,7 +3701,7 @@ Return the words the hook scripts logged to ROOT's log file."
                (niwa-hooks-test--await
                 (lambda (cb)
                   (niwa-hooks-run-event
-                   'PreToolUse '(:tool-name "Bash") cb session)))))
+                   'PreToolUse '(:tool-name "bash") cb session)))))
           (should (equal '("later")
                          (plist-get decision :additional-context)))
           (should (equal '(error error ok)
@@ -3717,7 +3717,7 @@ Return the words the hook scripts logged to ROOT's log file."
           '(niwa-hooks-test--stop-fn))
          (niwa-hook-rules
           '((PreToolUse
-             ((:matcher "Bash"
+             ((:matcher "bash"
                :hooks ((:type elisp
                         :function niwa-hooks-test--context-fn))))))))
     (unwind-protect
@@ -3725,7 +3725,7 @@ Return the words the hook scripts logged to ROOT's log file."
                (niwa-hooks-test--await
                 (lambda (cb)
                   (niwa-hooks-run-event
-                   'PreToolUse '(:tool-name "Bash") cb session)))))
+                   'PreToolUse '(:tool-name "bash") cb session)))))
           (should-not (plist-get decision :continue))
           (should-not (plist-get decision :additional-context))
           (should (= 1 (length (niwa-session-hook-log session)))))
@@ -3830,7 +3830,7 @@ Return the words the hook scripts logged to ROOT's log file."
              (lambda (cb)
                (niwa-hooks-run-event
                 'PreToolUse
-                '(:tool-name "Bash" :tool-input (:command "echo hi"))
+                '(:tool-name "bash" :tool-input (:command "echo hi"))
                 cb session)))
             (let ((body
                    (plist-get
@@ -3865,7 +3865,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			(session (niwa-hooks-test--session root))
 			(niwa-hook-rules
 			 `((PreToolUse
-			    ((:matcher "Bash"
+			    ((:matcher "bash"
 				       :hooks ((:type command
 						      :command
 						      ,(niwa-hooks-test--emacs-command
@@ -3877,7 +3877,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			       (lambda (cb)
 				 (niwa-hooks-run-event
 				  'PreToolUse
-				  '(:tool-name "Bash" :tool-input (:command "echo hi"))
+				  '(:tool-name "bash" :tool-input (:command "echo hi"))
 				  cb session)))))
 			 (should (equal decision
 					'(:permission-reason "review"
@@ -3896,7 +3896,7 @@ Return the words the hook scripts logged to ROOT's log file."
                                 (niwa-hooks-command-output-max-chars 16)
                                 (niwa-hook-rules
                                  `((PreToolUse
-                                    ((:matcher "Bash"
+                                    ((:matcher "bash"
                                                :hooks ((:type command
                                                               :command
                                                               ,(niwa-hooks-test--emacs-command
@@ -3908,7 +3908,7 @@ Return the words the hook scripts logged to ROOT's log file."
                                        (lambda (cb)
                                          (niwa-hooks-run-event
                                           'PreToolUse
-                                          '(:tool-name "Bash" :tool-input (:command "echo hi"))
+                                          '(:tool-name "bash" :tool-input (:command "echo hi"))
                                           cb session)))))
                                  (should (equal 'deny
                                                 (plist-get decision :permission-decision)))
@@ -3984,7 +3984,7 @@ Return the words the hook scripts logged to ROOT's log file."
                                (niwa-hooks-test--await
                                 (lambda (cb)
                                   (niwa-hooks-run-event
-                                   'PreToolUse '(:tool-name "Bash") cb session)))))
+                                   'PreToolUse '(:tool-name "bash") cb session)))))
                    (entry (car (last (niwa-session-hook-log session)))))
               (push (list decision entry) outcomes)))
           (pcase-let ((`((,blocked ,_) (,open ,open-log) (,closed ,closed-log))
@@ -4062,7 +4062,7 @@ Return the words the hook scripts logged to ROOT's log file."
          (niwa-hook-rules nil))
     (setf (niwa-session-hook-rules session)
           `((PreToolUse
-             ((:matcher "Bash"
+             ((:matcher "bash"
                :hooks ((:type command
                         :command ,(format "touch %s"
                                           (shell-quote-argument marker)))))))))
@@ -4072,7 +4072,7 @@ Return the words the hook scripts logged to ROOT's log file."
                 (lambda (cb)
                   (niwa-hooks-run-event
                    'PreToolUse
-                   '(:tool-name "Bash" :tool-input (:command "echo hi"))
+                   '(:tool-name "bash" :tool-input (:command "echo hi"))
                    cb session)))))
           (should (eq 'deny (plist-get decision :permission-decision)))
           (should (equal "Hook command could not be matched to this execution host"
@@ -4102,7 +4102,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			 (setf
 			  (niwa-session-hook-rules session)
 			  `((PreToolUse
-			     ((:matcher "Bash"
+			     ((:matcher "bash"
 				:hooks ((:type command
 					 :command
 					 ,(niwa-hooks-test--emacs-command
@@ -4117,7 +4117,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			     (niwa-hooks-event-plist
 			      'PreToolUse session (niwa-session-workspace session)
 			      :cwd subdir
-			      :tool-name "Bash"
+			      :tool-name "bash"
 			      :tool-input '(:command "echo hi"))
 			     cb session)))
 			 (should
@@ -4217,20 +4217,20 @@ Return the words the hook scripts logged to ROOT's log file."
           (with-temp-file (file-name-concat user-dir "hooks.json")
             (insert
              (format
-              "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":%s}]}]}}"
+              "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\",\"hooks\":[{\"type\":\"command\",\"command\":%s}]}]}}"
               (json-encode-string
                "pwd > user-pwd; cat > user-input.json"))))
           (with-temp-file (file-name-concat root ".niwa" "hooks.json")
             (insert
              (format
-              "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":%s},{\"type\":\"elisp\",\"function\":\"niwa-hooks-test--capture-elisp-origin\"}]}]}}"
+              "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\",\"hooks\":[{\"type\":\"command\",\"command\":%s},{\"type\":\"elisp\",\"function\":\"niwa-hooks-test--capture-elisp-origin\"}]}]}}"
               (json-encode-string
                (concat "pwd > project-pwd; cat > project-input.json; "
                        "printf remote-stderr-with-extra-output >&2")))))
           (with-temp-file (file-name-concat plugin-root "hooks" "hooks.json")
             (insert
              (format
-              "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":%s}]}]}}"
+              "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\",\"hooks\":[{\"type\":\"command\",\"command\":%s}]}]}}"
               (json-encode-string
                (concat
                 "pwd > plugin-pwd; "
@@ -4241,7 +4241,7 @@ Return the words the hook scripts logged to ROOT's log file."
               (file-name-concat project-plugin-local-root "hooks" "hooks.json")
             (insert
              (format
-              "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":%s}]}]}}"
+              "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\",\"hooks\":[{\"type\":\"command\",\"command\":%s}]}]}}"
               (json-encode-string
                (concat
                 "pwd > project-plugin-pwd; "
@@ -4289,7 +4289,7 @@ Return the words the hook scripts logged to ROOT's log file."
                 'PreToolUse
                 (niwa-hooks-event-plist
                  'PreToolUse session workspace
-                 :tool-name "Bash"
+                 :tool-name "bash"
                  :tool-input '(:command "echo hi"))
                 cb session workspace))))
           (cl-labels
@@ -4383,7 +4383,7 @@ Return the words the hook scripts logged to ROOT's log file."
           (setf
            (niwa-session-hook-rules session)
            `((PreToolUse
-              ((:matcher "Bash"
+              ((:matcher "bash"
                 :hooks ((:type command
                          :source plugin
                          :plugin-root ,foreign-root
@@ -4397,7 +4397,7 @@ Return the words the hook scripts logged to ROOT's log file."
                      'PreToolUse
                      (niwa-hooks-event-plist
                       'PreToolUse session nil
-                      :tool-name "Bash" :tool-input '(:command "echo hi"))
+                      :tool-name "bash" :tool-input '(:command "echo hi"))
                      cb session)))))
             (should (eq 'deny (plist-get decision :permission-decision)))
             (should (equal "Hook command could not be matched to this execution host"
@@ -4433,7 +4433,7 @@ Return the words the hook scripts logged to ROOT's log file."
           (niwa-hooks-test--clear-plugin-env)
           (make-directory (file-name-concat plugin-root "hooks") t)
           (with-temp-file (file-name-concat plugin-root "hooks" "hooks.json")
-            (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\","
+            (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\","
                     "\"hooks\":[{\"type\":\"command\",\"command\":"
                     (json-encode-string env-command)
                     "}]}]}}"))
@@ -4448,7 +4448,7 @@ Return the words the hook scripts logged to ROOT's log file."
                   (lambda (cb)
                     (niwa-hooks-run-event
                      'PreToolUse
-                     '(:tool-name "Bash" :tool-input (:command "echo hi"))
+                     '(:tool-name "bash" :tool-input (:command "echo hi"))
                      cb session)))))
             ;; A failed or unparsed run carries its reason in the decision.
             (ert-info ((format "Decision: %S" decision))
@@ -4469,7 +4469,7 @@ Return the words the hook scripts logged to ROOT's log file."
                    "(princ (if (or (getenv \"PLUGIN_ROOT\") (getenv \"CLAUDE_PLUGIN_ROOT\") (getenv \"PLUGIN_DATA\") (getenv \"CLAUDE_PLUGIN_DATA\") (getenv \"NIWA_PLUGIN_ROOT\") (getenv \"NIWA_PLUGIN_DATA\")) \"{\\\"systemMessage\\\":\\\"leaked\\\"}\" \"{\\\"systemMessage\\\":\\\"clean\\\"}\"))"))
                  (niwa-hook-rules
                   `((PreToolUse
-                     ((:matcher "Bash"
+                     ((:matcher "bash"
                        :hooks ((:type command
                                 :command ,clean-command))))))))
             (let ((decision
@@ -4477,7 +4477,7 @@ Return the words the hook scripts logged to ROOT's log file."
                     (lambda (cb)
                       (niwa-hooks-run-event
                        'PreToolUse
-                       '(:tool-name "Bash" :tool-input (:command "echo hi"))
+                       '(:tool-name "bash" :tool-input (:command "echo hi"))
                        cb session)))))
               (should (equal "clean"
                              (plist-get decision :system-message))))))
@@ -4533,7 +4533,7 @@ Return the words the hook scripts logged to ROOT's log file."
            (equal (niwa-hooks-test--await
                    (lambda (callback)
                      (niwa-hooks-run-event
-                      'PreToolUse '(:tool-name "Bash") callback session)))
+                      'PreToolUse '(:tool-name "bash") callback session)))
                   '(:continue nil :stop-reason "Hook exited with status 1"))))
       (delete-directory root t))))
 
@@ -4545,24 +4545,24 @@ Return the words the hook scripts logged to ROOT's log file."
 		       (let* ((open-decision
 			       (let ((niwa-hook-rules
 				      '((PreToolUse
-					 ((:matcher "Bash"
+					 ((:matcher "bash"
 						    :hooks ((:type command
 								   :command "exit 1"))))))))
 				 (niwa-hooks-test--await
 				  (lambda (cb)
 				    (niwa-hooks-run-event
-				     'PreToolUse '(:tool-name "Bash") cb session)))))
+				     'PreToolUse '(:tool-name "bash") cb session)))))
 			      (closed-decision
 			       (let ((niwa-hook-rules
 				      '((PreToolUse
-					 ((:matcher "Bash"
+					 ((:matcher "bash"
 						    :hooks ((:type command
 								   :command "exit 1"
 								   :fail-closed t))))))))
 				 (niwa-hooks-test--await
 				  (lambda (cb)
 				    (niwa-hooks-run-event
-				     'PreToolUse '(:tool-name "Bash") cb session))))))
+				     'PreToolUse '(:tool-name "bash") cb session))))))
 			 (should-not open-decision)
 			 (should (equal closed-decision
 					'(:continue nil
@@ -4575,7 +4575,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			(session (niwa-hooks-test--session root))
 			(niwa-hook-rules
 			 '((PreToolUse
-			    ((:matcher "Bash"
+			    ((:matcher "bash"
 				       :hooks ((:type command :command "exit 99")
 					       (:type elisp
 						      :function niwa-hooks-test--deny-fn)))
@@ -4585,10 +4585,10 @@ Return the words the hook scripts logged to ROOT's log file."
 		       (let ((result
 			      (niwa-hooks-run-dry
 			       'PreToolUse
-			       '(:tool-name "Bash")
+			       '(:tool-name "bash")
 			       session)))
 			 (should (eq (plist-get result :event) 'PreToolUse))
-			 (should (equal (plist-get result :matcher-target) "Bash"))
+			 (should (equal (plist-get result :matcher-target) "bash"))
 			 (should (= (plist-get result :handler-count) 2))
 			 (should-not (niwa-session-hook-log session)))
 		     (delete-directory root t))))
@@ -4600,7 +4600,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			(session (niwa-hooks-test--session root))
 			(niwa-hook-rules
 			 '((PreToolUse
-			    ((:matcher "Bash"
+			    ((:matcher "bash"
 				       :hooks ((:type elisp
 						      :function niwa-hooks-test--rewrite-fn))))))))
 		   (unwind-protect
@@ -4609,7 +4609,7 @@ Return the words the hook scripts logged to ROOT's log file."
 			 (niwa-hooks-test--await
 			  (lambda (cb)
 			    (niwa-hooks-run-event
-			     'PreToolUse '(:tool-name "Bash") cb session)))
+			     'PreToolUse '(:tool-name "bash") cb session)))
 			 (let ((file (niwa-hooks-log-path session)))
 			   (should (file-readable-p file))
 			   (with-temp-buffer

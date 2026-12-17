@@ -640,7 +640,7 @@ Git metadata.  ACCEPTED holds `(BEFORE . AFTER)' snapshots for Note Apply."
 
 (defun niwa-note-draft-start-run (session command directory kind)
   "Prepare to capture SESSION's inputs before COMMAND runs in DIRECTORY.
-KIND identifies Bash versus an Emacs compilation command."
+KIND identifies bash versus an Emacs compilation command."
   (when-let* ((binding (niwa-session-draft session))
               (root (niwa-note-draft-session-root session))
               ((string-prefix-p root (file-name-as-directory directory))))

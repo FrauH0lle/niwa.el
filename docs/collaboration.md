@@ -824,7 +824,7 @@ only from host commands.
 `niwa-restart-unsafe-p` tells whether restarting this Emacs would interrupt
 niwa work: a turn running or settling in any buffer (`niwa-busy-p`,
 including retained agents awaiting admission or terminal publication), a
-session's live command or Monitor, or an active Goal waiting between turns. A
+session's live command or monitor, or an active Goal waiting between turns. A
 host can wait for it to return nil before restarting a daemon whose rooms are
 idle. `niwa-busy-p` alone ignores those idle waits; the sleep inhibitor
 uses it so that waiting does not keep a machine awake.
@@ -1813,7 +1813,7 @@ sent: the relay refuses an oversized frame by closing the connection, and
 for the host connection it collects the room with it.
 
 Every link tier receives the unified **Background work** panel: active agents,
-yielded Bash commands, and Monitors. The host's `background-work` frame uses
+yielded bash commands, and Monitors. The host's `background-work` frame uses
 the native panel's collector, canonical agent activity and stable ordering;
 the browser does not reconstruct process state or sort by mutable status.
 Rows carry stable keys, owner and execution ID or agent path, native start
@@ -2121,14 +2121,14 @@ remain open; an explicit group fold wins thereafter. Scope changes, compound
 tools, artifact cards and background result notices split runs. Ordinary
 agent messages and a command's own completion can join them. Main, earlier
 conversation and agent transcripts share this grouping renderer.
-Routine empty-input `WriteStdin` observations stay out of the guest transcript;
-their output and terminal status belong to the original Bash row. After
-the running owner's bounded tail replaces earlier output, the Bash row discloses
+Routine empty-input `execution-io` observations stay out of the guest transcript;
+their output and terminal status belong to the original bash row. After
+the running owner's bounded tail replaces earlier output, the bash row discloses
 that its preview is truncated even when the latest poll omitted no bytes. On
 completion, retained output remains available through the result link. After
 compaction, that row appears only in **Earlier conversation**, where projection
 uses later completion evidence from the session's segments to show the final result
-without a duplicate current-segment output card. This also applies to Bash
+without a duplicate current-segment output card. This also applies to bash
 children of eval. If an intervening archive is unreadable and the command
 is no longer running, its original row keeps the available output but warns
 that completion evidence is unavailable instead of guessing an outcome.
@@ -2140,7 +2140,7 @@ failed bullet uses the error color. Missing outcome evidence says `ended`, not
 `completed`. The host decides the word once, with the same classifier as the
 Emacs notice, and projects it as the record's `verb` beside its `status`; the
 browser shows `verb` as text and carries no rule of its own, and the group
-summary counts the same word. Monitor completions say `● Monitor "Watch build" stopped · 2 events`
+summary counts the same word. monitor completions say `● Monitor "Watch build" stopped · 2 events`
 instead of showing an exit code. The owner suffix appears only for another
 agent's execution, not the transcript's own path.
 

@@ -255,7 +255,7 @@
             ":GPTEL_BOUNDS: ((response (2 999)))\n"
             ":END:\n"
             "#+begin_tool\n"
-            "(:name \"Bash\" :args (:command \"true\"))\n"
+            "(:name \"bash\" :args (:command \"true\"))\n"
             "ok\n"
             "#+end_tool\n"
             "Focused tests passed\n")

@@ -186,7 +186,7 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
              (command (format "make --no-print-directory && printf effect > %s"
                               (shell-quote-argument effect)))
              (tools `((:name "ApplyPatch" :args (:patch ,patch) :id "patch")
-                      (:name "Bash" :args (:command ,command :description "Build note fixture") :id "build")))
+                      (:name "bash" :args (:command ,command :description "Build note fixture") :id "build")))
              (acp--shutdown-grace-period 0)
              (niwa-claude-code-directory (file-name-concat fixture "claude"))
              view data session draft id uuid)
@@ -206,10 +206,10 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
                       `(:meta ((responseText . "Built the draft")
                                (toolBatches . [[((name . "ApplyPatch") (id . "patch")
                                                  (args . ((patch . ,patch))))]
-                                               [((name . "Bash") (id . "build")
+                                               [((name . "bash") (id . "build")
                                                  (args . ((command . ,command)
                                                           (description . "Build note fixture"))))]
-                                               [((name . "Bash") (id . "read-check")
+                                               [((name . "bash") (id . "read-check")
                                                  (args . ((command . "grep -Fxq 'absent line' source.el")
                                                           (description . "Check proposed bytes"))))]])))))))
           (when (eq engine 'acp)

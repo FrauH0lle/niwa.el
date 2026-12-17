@@ -3,7 +3,7 @@
 ;;; Commentary:
 
 ;; Tabulated user controls for one session's background work: every live
-;; managed execution (Bash, including foreground work, and Monitor) and every
+;; managed execution (bash, including foreground work, and monitor) and every
 ;; active agent, then the session's pending and expired wake-ups.  The
 ;; execution, agent-control and schedule modules own process, turn, authority
 ;; and wake-up state; this module owns only the cockpit projection and its

@@ -644,7 +644,7 @@ context. Because the snapshot never reads finalized segments, summarized raw
 turns cannot reappear in a child conversation.
 
 Compaction does not stop or replace managed executions. Completion updates the
-original Bash row when that row survives in the preserved tail. If rotation
+original bash row when that row survives in the preserved tail. If rotation
 explicitly archives a completed row, the new segment receives a hidden durable
 `execution-completion` audit record. A running row is replaced before segment
 publication by a durable `execution-archive` record containing its structured

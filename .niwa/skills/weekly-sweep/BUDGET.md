@@ -60,7 +60,7 @@ Write the schedule into the ledger before the first dispatch:
 
 ## During the run
 
-- Start a Monitor that prints a reminder every 10 minutes.
+- Start a monitor that prints a reminder every 10 minutes.
 - Near 90% of a window, interrupt Claude workers cleanly between edits (a turn
   that hits the limit dies mid-edit) and dispatch partner-model work meanwhile. Resume
   the Claude workers when the window resets; an idle Claude slot during a live

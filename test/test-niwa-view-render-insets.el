@@ -186,7 +186,7 @@
   (test)
   :doc "collapsed cards retain a visible terminator before any following tool"
   (dolist (tag '("agent-message" "agent-result"))
-    (dolist (name '("Read" "Ask" "SendMessage" "Grep" "Bash"))
+    (dolist (name '("Read" "Ask" "SendMessage" "Grep" "bash"))
       (dolist (following-indent '("" "  " "┌ "))
         (niwa-view-test--with-buffers
           (niwa-tool-ui--register)

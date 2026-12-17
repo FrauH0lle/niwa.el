@@ -966,7 +966,7 @@ WINDOW defaults to the selected window, but need not be selected."
 	  (if (memq ,chunk '(tool rewrite))
 	      (progn
 		(niwa-view-test--insert-data
-		 data-buf "(:name \"Bash\" :args (:command \"echo done\"))\n\ndone\n"
+		 data-buf "(:name \"bash\" :args (:command \"echo done\"))\n\ndone\n"
 		 '(tool . "live-reader-tool"))
 		(niwa-view-user-state-test--add-chunk data-buf "After the tool."))
 	    (unless (memq ,chunk '(settle shrink))

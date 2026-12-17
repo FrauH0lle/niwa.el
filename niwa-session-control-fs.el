@@ -952,7 +952,7 @@ chatty target could otherwise fill until it blocks.")
 A direct-async process is a plain ssh channel beside the connection's shell,
 so a request reaches the target without being copied through that shell as
 a temporary file first -- about twenty TRAMP commands.  Targets qualify as
-for direct-async Bash.  A local program has no connection to bypass, so the
+for direct-async bash.  A local program has no connection to bypass, so the
 synchronous carrier never pipes it; the asynchronous one decides itself."
   (and remote
        niwa-transport-remote-direct-async
@@ -1403,7 +1403,7 @@ Call ON-TIMEOUT on expiry, defaulting to a lock acquisition error."
                     :coding 'no-conversion :connection-type 'pipe :noquery t :sentinel #'ignore
                     :command (list bash "-p" "-c"
                                    ;; Classic TRAMP supplies a tty even for a pipe process.
-                                   ;; Bash's fixed-length reads need a real pipe, not tty mode changes.
+                                   ;; bash's fixed-length reads need a real pipe, not tty mode changes.
                                    (concat "exec 2>/dev/null; if test -t 0; then stty raw -echo || exit 71; "
                                            "exec 0< <(cat); fi; printf 'input\\0'; "
                                            "LC_ALL=C IFS= read -r -N \"$1\" s && "

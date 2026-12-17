@@ -202,6 +202,10 @@ Return POLICY itself when no conversion is needed."
     (("niwa" "XrefDefinitions") . ("niwa" "xref-definitions"))
     (("niwa" "XrefReferences") . ("niwa" "xref-references"))
     (("niwa" "Eval") . ("niwa" "eval"))
+    (("niwa" "Bash") . ("niwa" "bash"))
+    (("niwa" "Monitor") . ("niwa" "monitor"))
+    (("niwa" "WriteStdin") . ("niwa" "execution-io"))
+    (("niwa" "StopExecution") . ("niwa" "execution-stop"))
     (("niwa" "Skill") . ("niwa" "skill")))
   "Exact ((OLD-CATEGORY OLD-NAME) . (NEW-CATEGORY NEW-NAME)) mappings.
 Only structured grants migrate, never historical calls or free text.")

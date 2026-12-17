@@ -1,8 +1,8 @@
-;;; test-niwa-execution-scheduler.el --- Tests for Bash scheduling -*- lexical-binding: t -*-
+;;; test-niwa-execution-scheduler.el --- Tests for bash scheduling -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
-;; Tests the fair session-scoped readers/writer scheduler used by Bash.
+;; Tests the fair session-scoped readers/writer scheduler used by bash.
 
 ;;; Code:
 

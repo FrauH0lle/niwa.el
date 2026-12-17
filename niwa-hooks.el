@@ -126,7 +126,7 @@
 Rules use the same shape as `hooks.el' files:
 
   ((PreToolUse
-    ((:matcher \"Bash\"
+    ((:matcher \"bash\"
       :hooks ((:type command :command \"./hook.sh\"))))))
 
 This defcustom is trusted user configuration and is always loaded."

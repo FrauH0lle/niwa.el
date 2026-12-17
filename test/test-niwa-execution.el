@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Tests the bounded one-shot process boundary used by Bash, fresh eval, and
+;; Tests the bounded one-shot process boundary used by bash, fresh eval, and
 ;; native external helpers.
 
 ;;; Code:
@@ -256,7 +256,7 @@
 (niwa-deftest niwa-execution--user-snapshot ()
   ,test
   (test)
-  :doc "Bash descriptions reach facts and consumer snapshots"
+  :doc "bash descriptions reach facts and consumer snapshots"
   (let* ((spool (make-temp-file "niwa-description-"))
          (record (niwa-execution--record-create
                  :execution-id "exec-description" :kind 'bash
@@ -534,7 +534,7 @@
 
 
 ;;
-;;; Managed Bash execution
+;;; Managed bash execution
 
 (niwa-deftest niwa-execution--retain-output ()
   ,test

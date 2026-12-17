@@ -507,7 +507,7 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
   :doc "retains child execution deliveries to root and nested spawn parents"
   (dolist (parent '("/root" "/root/parent"))
     (let ((raw (list (list :id "child-execution" :type 'EXECUTION :sender (concat parent "/child")
-                           :recipient parent :payload "Bash output"
+                           :recipient parent :payload "bash output"
                            :timestamp '(1 0 0 0)))))
       (should (equal raw (niwa-agent-persistence-sanitize-mailbox
                          raw parent)))))

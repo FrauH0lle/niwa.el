@@ -96,7 +96,7 @@
   :doc "drain commits non-policy context and clears the buffer-local stash"
   (let* ((session (niwa-skills-test--make-session nil "/tmp/d"))
          (request (niwa-request--create :session session))
-         (rules '(("Bash" :pattern "echo *" :action allow)))
+         (rules '(("bash" :pattern "echo *" :action allow)))
          (records (list (niwa-skill-invocation-record--create
                          :name "demo" :args "x"
                          :role 'command :origin 'user
@@ -307,10 +307,10 @@ allowed-tools:
            root "setup"
            "name: setup
 allowed-tools:
-  - Bash
+  - bash
 hooks:
   PreToolUse:
-    - matcher: Bash
+    - matcher: bash
       hooks:
         - type: elisp
           function: niwa-skills-test--scope-hook
@@ -324,7 +324,7 @@ hooks:
                           (niwa-hooks-run-event
                            'PreToolUse
                            (niwa-hooks-event-plist
-                            'PreToolUse session ws :tool-name "Bash"
+                            'PreToolUse session ws :tool-name "bash"
                             :tool-input '(:command "rm -rf build"))
                            (lambda (d) (setq decision (or d 'none)))
                            session ws turn nil)
@@ -475,7 +475,7 @@ hooks:
   ;; meanwhile ended nothing and was put back afterwards, running forever,
   ;; and an ACP turn took the stand-in for a replacement and stopped.
   (let* ((session (niwa-skills-test--make-session))
-         (earlier '("Bash" :action allow))
+         (earlier '("bash" :action allow))
          (turn (niwa-request--create :session session))
          outcomes)
     (with-temp-buffer
@@ -591,7 +591,7 @@ hooks:
   (test)
   :doc "instruction preparation isolates command metadata and forces empty args"
   (let* ((session (niwa-skills-test--make-session))
-         (rules '(("Bash" :pattern "echo *" :action allow)))
+         (rules '(("bash" :pattern "echo *" :action allow)))
          (hooks '((PreToolUse ((:hooks nil)))))
          (skill (niwa-skill--create
                  :name "alpha"
@@ -709,7 +709,7 @@ hooks:
 description: Hooked
 hooks:
   PreToolUse:
-    - matcher: Bash
+    - matcher: bash
       hooks:
         - type: elisp
           function: niwa-skills-test--hook-fn
@@ -731,7 +731,7 @@ hooks:
       (delete-directory root t)
       (delete-directory user-dir t)))
 
-  :doc "remote project and same-target plugin shell bodies use Bash with native skill paths"
+  :doc "remote project and same-target plugin shell bodies use bash with native skill paths"
   (let* ((root (file-name-as-directory
                 (make-temp-file "niwa-skill-remote" t)))
          (remote-root (format "/niwamock:%s:%s"
@@ -778,7 +778,7 @@ hooks:
                                                               (plist-get outcome :body)))
 )))))
       (delete-directory root t))
-    (should (equal '(("Bash" "pwd") ("Bash" "pwd")) calls)))
+    (should (equal '(("bash" "pwd") ("bash" "pwd")) calls)))
 
   :doc "discovers target project shell skills without dispatching local resources remotely"
   (let* ((target-root (file-name-as-directory
@@ -842,7 +842,7 @@ hooks:
                                                       (niwa-skills-prepare
                                                        user "" (lambda (value) (setq user-outcome value))
                                                        :role 'command :origin 'model)))))
-          (should (equal '(("Bash" "printf project")) calls))
+          (should (equal '(("bash" "printf project")) calls))
           (should (eq 'ok (plist-get project-outcome :status)))
           (should (equal "project=expanded"
                          (plist-get project-outcome :body)))
@@ -855,7 +855,7 @@ hooks:
       (delete-directory target-root t)
       (delete-directory client-root t)))
 
-  :doc "remote sessions refuse client-local and foreign shell bodies before Bash"
+  :doc "remote sessions refuse client-local and foreign shell bodies before bash"
   (let* ((root (file-name-as-directory
                 (make-temp-file "niwa-skill-origin" t)))
          (remote-root (format "/niwamock:%s:%s"
@@ -941,7 +941,7 @@ hooks:
                                                              (funcall callback '(:status ok :output "3"))))
                                                           ((symbol-function 'niwa-pipeline-run-tool)
                                                            (lambda (&rest _)
-                                                             (ert-fail "Elisp injection reached Bash"))))
+                                                             (ert-fail "Elisp injection reached bash"))))
                                                   (niwa-skills-prepare
                                                    skill "" (lambda (value) (setq outcome value))
                                                    :role 'command :origin 'model))))

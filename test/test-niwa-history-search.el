@@ -145,7 +145,7 @@ SEEN-SCRATCHES extended with this query's root."
 (niwa-deftest niwa-history-search-start/tool-round-trip (:quiet t)
   ,test
   (test)
-  :doc "round-trips saved Bash and quoted ToolCall metadata through history Read"
+  :doc "round-trips saved bash and quoted ToolCall metadata through history Read"
   ;; The published 2026-10-19T16-39-e2fc4dd69926 segment contains these
   ;; shapes: response, blank separator, Org header, Lisp call, result.  Its
   ;; canonical tool spans include the separator before the header.  Keep
@@ -162,9 +162,9 @@ SEEN-SCRATCHES extended with this query's root."
            (concat
             "Inspect the workspace.\n\n"
             (propertize "Inspecting the workspace." 'gptel 'response)
-            "\n\n#+begin_tool (Bash :command \"printf ... )\n"
+            "\n\n#+begin_tool (bash :command \"printf ... )\n"
             (propertize
-             (concat "(:name \"Bash\" :args (:command \"printf \\\"ok\\\"\""
+             (concat "(:name \"bash\" :args (:command \"printf \\\"ok\\\"\""
                      " :description \"Inspect workspace\"))\n\n"
                      "workspace-result\n")
              'gptel '(tool . "toolu-bash"))
@@ -195,7 +195,7 @@ SEEN-SCRATCHES extended with this query's root."
             (should-not (string-search "#+begin_tool" text))
             (should-not (string-search "#+end_tool" text))
             (should (string-search
-                     "(:name \"Bash\" :args (:command \"printf \\\"ok\\\"\"" text))
+                     "(:name \"bash\" :args (:command \"printf \\\"ok\\\"\"" text))
             (should (string-search "workspace-result" text))
             (should (string-search
                      "(:name \"ToolCall\" :args (:expression \"(Skill :name \\\"careful-edit\\\")\"))"

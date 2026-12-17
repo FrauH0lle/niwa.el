@@ -319,7 +319,7 @@
           (niwa-execution-mailbox-delivery-function #'niwa-tool-exec-handle-execution-event)
           (unlock (file-name-concat root "unlock")))
       (setq-local gptel-system-prompt "Running command fixture"
-                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "Bash"))))
+                  gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "bash"))))
       (unwind-protect
           (cl-letf (((symbol-function 'niwa-claude-code-launch)
                      (niwa-engine-test--claude-launch
@@ -328,9 +328,9 @@
                                       (compactionEvents .
                                                         [((sessionUpdate . "compaction_update") (compactionId . "running")
                                                           (status . "completed")
-                                                          (summary . [((type . "text") (text . "Bash is still running."))]))])
+                                                          (summary . [((type . "text") (text . "bash is still running."))]))])
                                       (toolBatches .
-                                                   [[((name . "Bash") (id . "running-bash")
+                                                   [[((name . "bash") (id . "running-bash")
                                                       (args . ((command . ,(format "while test ! -e %s; do sleep .01; done; printf 'COMPLETED ONCE'"
                                                                                    (shell-quote-argument unlock)))
                                                                (description . "Wait across native compaction")

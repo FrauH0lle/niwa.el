@@ -1364,7 +1364,7 @@ mouse events in them, which later interactive calls would read."
 (niwa-deftest niwa-view-execution--line-presentation ()
   ,test
   (test)
-  :doc "state carries its outcome face and a single Monitor event is singular"
+  :doc "state carries its outcome face and a single monitor event is singular"
   (niwa-view-execution-test--with-view
     (let ((line (niwa-view-execution--line
                  '(:owner "/root" :execution-id "m1" :kind monitor :state running
@@ -1374,7 +1374,7 @@ mouse events in them, which later interactive calls would read."
                   (get-text-property (string-search "Watching" line) 'font-lock-face line)))
       (should (eq 'niwa-view-tool-metadata
                   (get-text-property (string-search "▸" line) 'font-lock-face line)))))
-  :doc "a Bash description replaces the command; the command is the fallback"
+  :doc "a bash description replaces the command; the command is the fallback"
   (niwa-view-execution-test--with-view
     (should (equal "  ▸ Running   bash     Run tests\n"
                    (substring-no-properties
@@ -1664,7 +1664,7 @@ mouse events in them, which later interactive calls would read."
 (niwa-deftest niwa-view-execution-tick ()
   ,test
   (test)
-  :doc "idle-root Bash, Monitor and agent rows share one metadata timer and preserve the draft"
+  :doc "idle-root bash, monitor and agent rows share one metadata timer and preserve the draft"
   (niwa-view-execution-test--with-view
     (save-window-excursion
       (switch-to-buffer view-buf)
@@ -1764,7 +1764,7 @@ mouse events in them, which later interactive calls would read."
         (cl-letf (((symbol-function 'niwa-view--start-spinner-timer)
                    (lambda (&rest _) (ert-fail "idle status replanned timer"))))
           (niwa-view--render-status)))))
-  :doc "root response settlement keeps quiet Monitor-only and agent-only elapsed updates alive"
+  :doc "root response settlement keeps quiet monitor-only and agent-only elapsed updates alive"
   (dolist (kind '(bash monitor agent))
     (niwa-view-execution-test--with-view
       (save-window-excursion
@@ -1979,7 +1979,7 @@ mouse events in them, which later interactive calls would read."
 (niwa-deftest niwa-view-execution--state-changed ()
   ,test
   (test)
-  :doc "Monitor batches and selected refresh preserve draft, mark, point and windows"
+  :doc "monitor batches and selected refresh preserve draft, mark, point and windows"
   (niwa-view-execution-test--with-view
     (save-window-excursion
       (switch-to-buffer view-buf)
@@ -2064,7 +2064,7 @@ mouse events in them, which later interactive calls would read."
                 (setq-local niwa--session session
                             niwa--view-buffer view-buf)
                 (insert (propertize
-                         "(:name \"Bash\" :args (:command \"printf result\"))\n\nRESULT\n"
+                         "(:name \"bash\" :args (:command \"printf result\"))\n\nRESULT\n"
                          'gptel '(tool . "tool1"))))
               (switch-to-buffer view-buf)
               (niwa-view-test--insert-composer-draft

@@ -591,7 +591,7 @@ or `artifact://ID/view.png` address and its `file_path` a new file, which keeps 
 image's own format and gets its folders created. It refuses an existing file
 instead of overwriting it, which keeps Rewind exact. As a native write tool it
 cannot edit protected Niwa state and is unavailable in Plan. Copying ordinary
-files is Bash's job.
+files is bash's job.
 
 An edit result names the item, its revision, address and contribution, the
 deleted ids, and the stored lines of the elements it changed, including

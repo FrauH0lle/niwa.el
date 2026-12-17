@@ -1219,7 +1219,7 @@ freezing and buffer configuration are the real ones."
   ()
   ,test
   (test)
-  :doc "keeps the terminal answer separate from Bash output in either arrival order"
+  :doc "keeps the terminal answer separate from bash output in either arrival order"
   (dolist (response-first-p '(nil t))
     (let* ((session (niwa-session--create))
            (invocation (niwa-agent-runtime-test--invocation))
@@ -1246,7 +1246,7 @@ freezing and buffer configuration are the real ones."
           invocation "/root/other" "wrong owner"))
         (should
          (niwa-agent-runtime-queue-execution-completion
-          invocation "/root/explore" "First Bash exited with code 0"))
+          invocation "/root/explore" "First bash exited with code 0"))
         (should-not (niwa-session-messages session))
         ;; A still-working agent reads its own completion first.
         (should (equal (if response-first-p nil '(EXECUTION))
@@ -1256,15 +1256,15 @@ freezing and buffer configuration are the real ones."
         (setq live-p nil)
         (should
          (niwa-agent-runtime-queue-execution-completion
-          invocation "/root/explore" "Second Bash exited with code 1"))
+          invocation "/root/explore" "Second bash exited with code 1"))
         (unless response-first-p
           (should-not (niwa-session-messages session))
           (niwa-agent-runtime--handle-provider-result invocation "Agent answer"))
         (let ((messages (niwa-agent-control-context-mailbox session)))
           (should (equal '(RESULT EXECUTION EXECUTION)
                          (mapcar (lambda (msg) (plist-get msg :type)) messages)))
-          (should (equal '("Agent answer" "First Bash exited with code 0"
-                           "Second Bash exited with code 1")
+          (should (equal '("Agent answer" "First bash exited with code 0"
+                           "Second bash exited with code 1")
                          (mapcar (lambda (msg) (plist-get msg :payload)) messages))))
         (should (equal "Agent answer" (niwa-agent-record-settled-result record)))
         (should-not (niwa-agent-record-mailbox record))
@@ -2523,7 +2523,7 @@ Return non-nil when the retry warned."
            (niwa-agent-invocation-terminal-reason invocation)))
       (kill-buffer buffer)))
 
-  :doc "stops real yielded Bash on interrupt but leaves uninterrupted work running"
+  :doc "stops real yielded bash on interrupt but leaves uninterrupted work running"
   (dolist (interrupt-p '(nil t))
     (let* ((root (make-temp-file "niwa-agent-interrupt-yielded-" t))
            (buffer (generate-new-buffer " *agent-interrupt-yielded*"))
@@ -2567,7 +2567,7 @@ Return non-nil when the retry warned."
                             #'ignore)
                            ((symbol-function 'niwa-agent-runtime--run-stop-hook)
                             #'ignore))
-                    (niwa-agent-runtime-interrupt invocation "stop yielded Bash"))
+                    (niwa-agent-runtime-interrupt invocation "stop yielded bash"))
                   (with-timeout (5 nil)
                     (while (not (test-niwa-execution--process-gone-p pid))
                       (accept-process-output nil 0.02)))
@@ -2587,7 +2587,7 @@ Return non-nil when the retry warned."
         (when (buffer-live-p buffer) (kill-buffer buffer))
         (delete-directory root t))))
 
-  :doc "settles active and queued parallel Bash exactly once on interruption"
+  :doc "settles active and queued parallel bash exactly once on interruption"
   (let* ((root (make-temp-file "niwa-agent-interrupt-bash-" t))
          (child (generate-new-buffer " *agent-interrupt-bash*"))
          (parent (generate-new-buffer " *agent-interrupt-parent*"))
@@ -2632,7 +2632,7 @@ Return non-nil when the retry warned."
                    :request request :command command :workdir root
                    :artifact-directory artifact-directory
                    :yield-time-ms nil)))))
-          (with-timeout (5 (error "Timed out waiting for active Bash"))
+          (with-timeout (5 (error "Timed out waiting for active bash"))
             (while (not (file-exists-p active-path))
               (accept-process-output nil 0.01)))
           (cl-letf (((symbol-function 'niwa-agent-control--stage-invocation)

@@ -1,7 +1,7 @@
 # Tool execution and access
 
 Niwa runs tools directly, without per-tool approval or OS confinement for
-Bash and Monitor. The deployment is the security boundary. For hosted work,
+bash and monitor. The deployment is the security boundary. For hosted work,
 use a dedicated operating-system account, container, or VM with only the
 files, credentials, and network access that admitted work needs.
 
@@ -29,6 +29,6 @@ protected Niwa state paths to avoid bypassing their normal state handlers;
 that check is not an OS boundary.
 
 Optional command review can use a [`PreToolUse` hook](https://github.com/FrauH0lle/niwa.el/blob/master/README.md#hooks)
-matched to Bash. No review hook is enabled by default. A hook can block a
+matched to bash. No review hook is enabled by default. A hook can block a
 call or add advice; it does not grant authority or approve a post. The `Ask`
 tool still lets an assistant ask the user a question.

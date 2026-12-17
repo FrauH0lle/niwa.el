@@ -54,8 +54,8 @@
               ;; One call is still running below the settled group.
               (setq niwa-view--pending-tool-calls
                     (list (list (niwa-view--pending-tool-claim-key
-                                 '(:name "Bash" :args (:command "sleep 9")))
-                                "Bash" "sleep 9")))
+                                 '(:name "bash" :args (:command "sleep 9")))
+                                "bash" "sleep 9")))
               (niwa-view-render-live-update data-buf)
               (goto-char (point-min))
               (search-forward "read 4 files")
@@ -103,8 +103,8 @@
             (progn
               (setq niwa-view--pending-tool-calls
                     (list (list (niwa-view--pending-tool-claim-key
-                                 '(:name "Bash" :args (:command "sleep 9")))
-                                "Bash" "sleep 9")))
+                                 '(:name "bash" :args (:command "sleep 9")))
+                                "bash" "sleep 9")))
               (niwa-view-render-live-update data-buf)
               (goto-char (point-min))
               (search-forward "1 running")

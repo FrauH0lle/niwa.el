@@ -298,7 +298,7 @@
       (niwa-resource-tools-test--call nil "Read" :file_path "tools://emacs-find"))))
 
 (niwa-deftest niwa-resource-tools-lean
-  (:doc "The Bash preset can discover its own Read route through live eval without ToolSearch")
+  (:doc "The bash preset can discover its own Read route through live eval without ToolSearch")
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
     (niwa-tools-register)
     (niwa--define-presets)
@@ -309,7 +309,7 @@
     (let ((index (niwa-resource-tools-test--call
                   t "eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")")))
       (should (string-search "tools://Read Read [live eval" index))
-      (should (string-search "tools://Bash Bash [Native" index))
+      (should (string-search "tools://bash bash [Native" index))
       (should-not (string-search "tools://ToolSearch" index)))))
 
 (niwa-deftest niwa-resource-tools-served-routes
@@ -370,7 +370,7 @@
            (listing (niwa-tools-listing-section)))
       (dolist (name '("TaskWrite" "imenu" "emacs-describe" "Agent" "SendMessage" "tools://"))
         (should (string-search name listing)))
-      (dolist (name '("eval," "WriteStdin" "Monitor" "Bash"))
+      (dolist (name '("eval," "execution-io" "monitor" "bash"))
         (should-not (string-search name listing)))
       (cl-labels ((search-tools (query)
                     (niwa-resource-tools-test--call t "Grep" :path "tools://" :pattern query)))
@@ -444,7 +444,7 @@
 (niwa-deftest niwa-resource-tools-restricted
   (:doc "An agent cannot guess root, missing, hidden or skill-excluded tools")
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
-    (niwa-resource-tools-test--admit "Read" "eval" "Monitor" "Glob" "Grep")
+    (niwa-resource-tools-test--admit "Read" "eval" "monitor" "Glob" "Grep")
     (setf (niwa-session-tool-catalog niwa--session) '((("niwa" "TaskWrite") . "Root only")))
     (setq-local niwa--agent-invocation
                 (niwa-agent-invocation--create
@@ -457,11 +457,11 @@
                   (niwa-resource-tools-test--call ok "Read" :file_path (concat "tools://" name))))
       (let ((index (read-tools t "")))
         (should (string-search "tools://emacs-find" index))
-        (dolist (name '("TaskWrite" "Monitor" "emacs-describe" "Ghost"))
+        (dolist (name '("TaskWrite" "monitor" "emacs-describe" "Ghost"))
           (should-not (string-search (concat "tools://" name) index))
           (should (string-search "unavailable" (read-tools nil name)))))
       (should (string-search "No matches" (niwa-resource-tools-test--call
-                                           t "Grep" :path "tools://" :pattern "Root only|Ghost|^Monitor ")))
+                                           t "Grep" :path "tools://" :pattern "Root only|Ghost|^monitor ")))
       (should-not (string-search "TaskWrite" (niwa-resource-tools-test--call
                                              t "Glob" :path "tools://" :pattern "Task*")))
       (setf (niwa-agent-invocation-plan-read-only niwa--agent-invocation) t)

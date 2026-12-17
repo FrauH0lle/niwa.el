@@ -1,22 +1,22 @@
-# Bash, Monitor, and eval execution
+# bash, monitor, and eval execution
 
-Bash and Monitor start directly on the session's execution target. Use an OS
+bash and monitor start directly on the session's execution target. Use an OS
 account, container, or VM to constrain files, credentials, or network access.
 See [tool execution and access](../permissions.md).
 
 ## Yielding, polling, and input
 
-Bash and batch eval wait for `yield_time_ms` (default 10000, range 250–30000),
+bash and batch eval wait for `yield_time_ms` (default 10000, range 250–30000),
 then return an `execution_id` if still running. Live eval ignores this argument.
 Completion of a yielded root-owned command automatically wakes an idle root;
 polling just to keep the task moving is unnecessary. Continue other work or end
-the turn and handle the delivered result. Use WriteStdin with empty `chars`
+the turn and handle the delivered result. Use execution-io with empty `chars`
 when intermediate unread output is needed; a quiet interval does not establish
-completion. Bash and batch eval have no automatic execution timeout; a native
-`timeout` command can enforce a Bash deadline. Shell backgrounding (`&`) bypasses this managed lifetime and should
+completion. bash and batch eval have no automatic execution timeout; a native
+`timeout` command can enforce a bash deadline. Shell backgrounding (`&`) bypasses this managed lifetime and should
 be replaced with a small yield interval.
 
-WriteStdin and StopExecution support Monitor IDs as well as yielded Bash and
+execution-io and execution-stop support monitor IDs as well as yielded bash and
 batch eval IDs. They are scoped to the calling agent in the current session;
 monitors belong to root. Read `sessions://current/executions/` for live
 caller-owned executions, not completed ones or other agents' commands. A known settled ID
@@ -25,29 +25,29 @@ Only completions matching the producing job and its owner enter the mailbox.
 A rejected delivery does not wake a session or appear in its next prompt;
 the producing execution retains its output for inspection.
 
-WriteStdin polls the combined unread stdout/stderr spool, including for Monitor.
-That cursor is separate from Monitor's stdout event delivery: polling a running
+execution-io polls the combined unread stdout/stderr spool, including for monitor.
+That cursor is separate from monitor's stdout event delivery: polling a running
 execution leaves its event notifications untouched. A poll that observes the
 completed execution stops that execution's unread notifications from waking
 the model; they are still delivered at the next turn. Pipe-mode stdin is closed.
-Bash's `tty=true` provides a PTY whose stdin stays writable for prompts, REPLs,
-and tools requiring a terminal. Monitor has no PTY and rejects ordinary input.
+bash's `tty=true` provides a PTY whose stdin stays writable for prompts, REPLs,
+and tools requiring a terminal. monitor has no PTY and rejects ordinary input.
 Batch eval has no PTY and rejects all non-empty input, including Ctrl-C;
-use StopExecution to kill its child. Its final observation includes the value,
+use execution-stop to kill its child. Its final observation includes the value,
 STDOUT, MESSAGES and any BACKTRACE, in the same format as inline completion.
 A single Ctrl-C character requests a process-group interrupt in either PTY or
 pipe mode (unavailable on Windows). The command may ignore it; it neither
-guarantees a stop nor suppresses a terminal wake. Use StopExecution to stop the
+guarantees a stop nor suppresses a terminal wake. Use execution-stop to stop the
 execution for certain: its result holds the final state, and the short stop
 notice that follows is delivered with the next request but never wakes an idle
 session. A stop does not retract events
 already delivered or undo completed side effects. Do not send ordinary input
 to a finished execution or start a replacement merely because no new output arrived.
 
-## Monitor events and lifetime
+## monitor events and lifetime
 
-Use Monitor for repeated events, not a single awaited result. A Bash command
-with an `until` loop is sufficient for one eventual result. Monitor requires a
+Use monitor for repeated events, not a single awaited result. A bash command
+with an `until` loop is sufficient for one eventual result. monitor requires a
 non-empty `description` and is available only to root. It returns an execution
 ID immediately and keeps watching after the turn ends. Monitors exist only in
 the current Emacs run and are not restarted
@@ -73,20 +73,20 @@ filter rather than blindly re-arming a flooding command.
 queued. Expiry stops the command and reports the event count; re-arm explicitly
 if more watching is needed. Natural exit reports the exit code. Pending event
 lines accompany the terminal notice. Event batches and non-stopped terminal
-notices wake an idle root; StopExecution's terminal notice does not.
+notices wake an idle root; execution-stop's terminal notice does not.
 
-A quiet Monitor has no elapsed ticker or periodic progress redraw. The status
+A quiet monitor has no elapsed ticker or periodic progress redraw. The status
 zone and `/ps` show `Watching: DESCRIPTION`, a fixed expiry once available, and
 the event count. The tool header stays concise, with expiry and count in its
-details. A live Monitor holds the system sleep inhibitor ("monitor watching"); it
+details. A live monitor holds the system sleep inhibitor ("monitor watching"); it
 lasts at most an hour and is re-armed explicitly, so it cannot hold sleep
 indefinitely. A request awakened by an event is ordinary active work and also
 holds it.
 
 ## Transcript presentation
 
-The initiating Bash, Monitor, or batch eval row owns the current state and output.
-Bash's compact header shows the command, status, and elapsed time; Monitor uses
+The initiating bash, monitor, or batch eval row owns the current state and output.
+bash's compact header shows the command, status, and elapsed time; monitor uses
 the Watching presentation above. Expanded details contain the
 execution ID, working directory, output counts, routine exit facts, the full
 command, and bounded output. Output is collapsed by default, including while
@@ -121,7 +121,7 @@ beyond the limit.
 
 After the terminal polling retention window (60 seconds), retained local
 spools from 64 KiB through 64 MiB are compressed losslessly by a separate
-`python3` process when gzip is smaller. Live output and finished WriteStdin
+`python3` process when gzip is smaller. Live output and finished execution-io
 polling stay raw throughout that window. Compression failure keeps the raw
 evidence; active resource readers retain it until their operation finishes.
 Output beyond the 64 MiB inflation bound stays raw if a larger execution cap
@@ -137,7 +137,7 @@ rather than assuming `/tmp`. Neither compressed size nor suffix changes
 pagination, Glob matching, or the retained-output completeness warning. Compression does not
 recover bytes beyond an output-limit stop.
 
-Successful empty-input WriteStdin observations are still returned to the model,
+Successful empty-input execution-io observations are still returned to the model,
 but do not create separate transcript rows, even when they collect new output
 or the terminal result. That output belongs to the initiating execution row. Actual
 input and stop actions remain compact linked interactions; submitted input is
@@ -166,7 +166,7 @@ browser record and its group summary); the first matching rule wins:
 a stop termination (stopped, interrupted, cancelled, owner-stopped) says
 `stopped`; a timeout termination (timeout, timed-out, expired) says `timed
 out`; termination or outcome `lost` says `lost`; a failure outcome (failure,
-errored) says `failed`; a Bash outcome that is not a failure (success, no-match, different,
+errored) says `failed`; a bash outcome that is not a failure (success, no-match, different,
 false) says `completed`. Anything else, such as a monitor that exited without an
 outcome or an unrecognized outcome value, says `ended`, which claims neither
 success nor failure. `lost` and `ended` use the muted notice color, not the
@@ -232,7 +232,7 @@ Batch eval starts a separate, unconfined `emacs -Q --batch` process for each
 call, with the session working directory and the editor's current load path.
 It does not share editor buffers, definitions, or the live tool bridge. It
 uses the managed `yield_time_ms` and execution controls above, but has no TTY.
-Batch eval is unavailable on remote targets; use Bash for remote processes.
+Batch eval is unavailable on remote targets; use bash for remote processes.
 
 ## Shell composition and outcomes
 

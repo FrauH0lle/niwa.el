@@ -1,4 +1,4 @@
-;;; test-niwa-view-render-monitor.el --- Monitor rendering tests -*- lexical-binding: t -*-
+;;; test-niwa-view-render-monitor.el --- monitor rendering tests -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
@@ -18,11 +18,11 @@
 (niwa-deftest niwa-view--render-tool-call/monitor ()
   ,test
   (test)
-  :doc "Monitor rows reconcile initial, progress and terminal facts at every nesting depth"
+  :doc "monitor rows reconcile initial, progress and terminal facts at every nesting depth"
   (niwa-view-test--with-buffers
     (niwa-tool-register
      (niwa-tool--create
-      :name "Monitor" :category "niwa"
+      :name "monitor" :category "niwa"
       :renderer (lambda (_name _args result data)
                   (list :header (format "Watching: %s · %s events"
                                         (plist-get data :description)
@@ -35,17 +35,17 @@
     (let* ((facts '(:kind monitor :execution-id "watch-1" :state running
                    :description "Build failures" :expires-at 1700000000.0
                    :event-count 1 :live-execution-p t :execution-output "initial"))
-           (child (list :tool "Monitor" :id "watch-tool" :status 'success
+           (child (list :tool "monitor" :id "watch-tool" :status 'success
                         :args '(:command "tail -F build.log" :description "Build failures")
                         :result "envelope" :render-data facts))
            (direct-data (list :kind 'ptc :status 'success :outcome 'completed
-                              :direct-tool "Monitor" :calls (list child)))
-           (call (list :name "Monitor" :tool-use-id "watch-tool"
+                              :direct-tool "monitor" :calls (list child)))
+           (call (list :name "monitor" :tool-use-id "watch-tool"
                        :args (plist-get child :args) :result "envelope" :render-data facts))
            (direct (list :name "ToolCall" :tool-use-id "outer" :result "envelope"
-                         :args '(:expression "(Monitor)") :render-data direct-data))
+                         :args '(:expression "(monitor)") :render-data direct-data))
            (nested-direct (list :tool "ToolCall" :id "outer" :status 'success
-                                :args '(:expression "(Monitor)") :result "envelope"
+                                :args '(:expression "(monitor)") :result "envelope"
                                 :render-data direct-data)))
       (with-current-buffer view-buf
         (setq-local niwa-view--execution-events (make-hash-table :test #'equal))

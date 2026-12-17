@@ -475,7 +475,7 @@ An archive visits its logical file but does not own the session."
       facts)))
 
 (defun niwa-collaboration--execution-row-facts (buffer tool-id id agent-transcript-p)
-  "Find TOOL-ID's terminal Bash render data for ID in BUFFER's segments.
+  "Find TOOL-ID's terminal bash render data for ID in BUFFER's segments.
 AGENT-TRANSCRIPT-P selects child history."
   (when (and (stringp tool-id) (buffer-live-p buffer))
     (niwa-session-artifacts-find-in-transcript
@@ -494,7 +494,7 @@ AGENT-TRANSCRIPT-P selects child history."
   "Find trusted terminal audit facts for ID in BUFFER's source segments.
 AGENT-TRANSCRIPT-P selects child history.
 When TOOL-ID is supplied by an authorized local breadcrumb, require its
-matching tool-use id.  Nested Bash children have no separate source row."
+matching tool-use id.  Nested bash children have no separate source row."
   (when (buffer-live-p buffer)
     (niwa-session-artifacts-find-in-transcript
      (buffer-local-value 'niwa--session buffer) buffer

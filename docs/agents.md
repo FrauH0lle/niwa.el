@@ -46,7 +46,7 @@ Without `working_directory`, conversations inherit their parent's directory;
 when no ancestor selected an override, they use the root session's working
 directory, including fresh agents in a Worktree Fork. The workspace's original
 checkout root does not override that session directory. A shell-local `cd` in
-one Bash call changes only that process; it does not retarget later tool calls
+one bash call changes only that process; it does not retarget later tool calls
 or children. A task message naming another checkout also does not change
 execution state.
 
@@ -72,7 +72,7 @@ children inherit it unless they select another directory. Conversation Fork and
 Worktree Fork still start with no retained agents under
 [ADR 0062](adr/0062-do-not-clone-live-agents-into-session-forks.md). Fresh agents
 there inherit the forked session's directory. The directory applies consistently
-to Bash and eval, ordinary relative Read/Glob/Grep/ApplyPatch paths, and
+to bash and eval, ordinary relative Read/Glob/Grep/ApplyPatch paths, and
 environment observations. Workspace instruction discovery
 in an external linked checkout uses that checkout's root. Logical resource
 addresses such as `sessions://current/work/` retain their own roots.
@@ -498,7 +498,7 @@ request or requestless wait is aborted, its transcript is finalized as
 with outcome `interrupted` goes to the stable spawn parent. The payload includes
 the interruption reason, bounded useful partial work when available, and the
 saved transcript path when available. Request teardown cancels the active tool
-pipeline, stops all executions owned by the turn (including yielded Bash), as
+pipeline, stops all executions owned by the turn (including yielded bash), as
 any ended turn does, and prevents its queued
 execution work from being admitted after the turn becomes terminal.
 Native ACP interruption waits for its bounded terminal acknowledgement before
@@ -566,7 +566,7 @@ the sender's Plan stamp.
 
 Agent-originated `MAIL` and ordinary terminal `RESULT` records addressed to
 `/root` use the same idle Background event scheduler as
-[Monitor](tools.md#monitor), root-owned Bash completions and due
+[monitor](tools.md#monitor), root-owned bash completions and due
 [wake-ups](tools.md#schedule). This is a background
 notification, not a user instruction or a new grant of authority. Queued user
 follow-ups run first, background events next, and Goal continuation last. The
@@ -605,23 +605,23 @@ tool is pending. Settled waits render `WaitAgent: agents (OUTCOME)`;
 consecutive calls coalesce into the final row with a count while every
 canonical call remains in the transcript.
 
-Independently completed yielded Bash executions use the session or invocation
-object captured for their fixed owner when Bash starts. A retained invocation
+Independently completed yielded bash executions use the session or invocation
+object captured for their fixed owner when bash starts. A retained invocation
 holds its terminal response while an owned execution is live. A completion that
 arrives while the agent still works goes to the agent's own mailbox, read at its
 next provider request as for the root. Settlement publishes the unchanged final
 answer as `RESULT`, and each completion the agent could not read (arrived after
 its answer or still unread) as a separate `EXECUTION` record to the spawn parent,
 attributed to the agent. These records commit together; workflow result
-handlers consume only the `RESULT`. A child's Bash completion does not wake
+handlers consume only the `RESULT`. A child's bash completion does not wake
 `WaitAgent` before settlement or itself start a model request; the ordinary
 terminal `RESULT` to a root spawn parent can wake the root.
 
 The root's own completions differ: a root `EXECUTION` record from a command
 that ended on its own, and a root `MONITOR` event batch or terminal notice
-from the [Monitor](tools.md#monitor) tool, also start an idle root turn, as
+from the [monitor](tools.md#monitor) tool, also start an idle root turn, as
 described under terminal delivery in [tools](tools.md). A stopped execution's
-record, and records whose result `WriteStdin` or `StopExecution` already
+record, and records whose result `execution-io` or `execution-stop` already
 returned, are delivered without waking. Like any root mail they release an
 active root `WaitAgent`. A `MONITOR` record carries its `execution_id` and
 the monitor's `description`; the model receives it as
@@ -631,7 +631,7 @@ terminal notice uses `MONITOR_TERMINAL` with `event_count`, `termination`,
 `outcome`, `exit_code`; an `EXECUTION` record's opening tag carries
 `execution_id`, `description`, `command`, `termination`, `outcome`,
 `exit_code`, so views read opener attributes, never the payload), and
-the view shows it as a `Monitor: DESCRIPTION` card. The transcript parser
+the view shows it as a `monitor: DESCRIPTION` card. The transcript parser
 treats it like other agent mail, never as user input. Records are saved with
 the session; their wake mark is runtime state and is dropped, so after a
 restart unread records reach the model at its next turn without waking it.
@@ -846,7 +846,7 @@ for notes, findings and handoffs across sessions. In Plan outside a verified
 draft, ApplyPatch stays available to retained agents only for session-owned
 `sessions://current/work/` and `sessions://current/plans/` descendants. It rejects ordinary, shared, memory, or bare endpoints,
 including mixed proposals, before materialization. A verified draft supplies
-a working directory for Bash and ApplyPatch, not OS confinement.
+a working directory for bash and ApplyPatch, not OS confinement.
 
 Every agent turn started under Plan carries immutable Plan read-only
 authority: a spawn or follow-up made while sticky Plan is active stamps the

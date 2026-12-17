@@ -327,7 +327,7 @@ target's distribution.  Niwa never pushes binaries to a target.
 
 A remote project mounted into the local filesystem -- SSHFS, `rclone mount`,
 NFS, SMB -- is deliberately ordinary local operation, not a remote target.
-Niwa sees a local path, so files, search, Bash, and sessions use the
+Niwa sees a local path, so files, search, bash, and sessions use the
 ordinary local execution path and its local dependencies.  The trade is
 that the mount's host runtime is unused: commands run against the local
 toolchain, compilers, and container environment rather than the storage host's.
@@ -338,11 +338,11 @@ its files do.
 observations, delivery, and the public execution facade. Its opaque child
 values belong to `niwa-execution-process.el`, which owns process creation,
 stable child environments, process-group signaling, timeout cleanup, and
-bounded disk spooling. `niwa-execution-scheduler.el` admits managed Bash through a
-fair session-scoped readers/writer lane. `niwa-bash-policy.el` owns Bash
+bounded disk spooling. `niwa-execution-scheduler.el` admits managed bash through a
+fair session-scoped readers/writer lane. `niwa-bash-policy.el` owns bash
 classification for scheduling; `niwa-tool-exec.el` retains their tool lifecycle, rendering, and
 registration. Native filesystem tools use the execution facade's
-one-shot helper without entering the Bash scheduler. The Bash adapter also
+one-shot helper without entering the bash scheduler. The bash adapter also
 captures its analyzed exit-outcome resolver at spawn, so
 later observations derive the same canonical facts without moving command
 semantics into the process owner.
@@ -434,7 +434,7 @@ The runtime has no PID-lock reader or writer. Legacy and mixed-control stores
 are refused at entry; the standalone migration script cannot convert them. The persistence facade and its codec,
 artifact, Rewind, and Fork owners form the workflow layer above that boundary.
 
-Before a mutating managed Bash child can start on a portable project target, the execution module
+Before a mutating managed bash child can start on a portable project target, the execution module
 asserts the durable parent's current lease and commits its unsettled-mutation
 latch. Proven terminal settlement clears the latch only after all armed records
 sharing that authority have settled. Process records remain transient; restore
@@ -448,7 +448,7 @@ until either the model or a mailbox consumer claims it.
 
 The execution module also publishes isolated yield, progress, and terminal
 event snapshots. The pipeline supplies the durable gptel tool-use ID and
-originating data buffer when Bash starts. Live progress remains a bounded,
+originating data buffer when bash starts. Live progress remains a bounded,
 disposable view projection; terminal output and structured facts replace the
 original row's hidden render-data side channel in the authoritative transcript.
 If a parallel tool result has not inserted that row yet, the data buffer keeps
@@ -623,14 +623,14 @@ Agent policy or request-owning skill policy. Skill preset entries use
 `$skill-name` workload symbols and are consumed before request realization.
 
 The [preset rosters](tools.md#discovery-and-stable-native-tools) include two
-lean choices. `niwa-lean` offers Read, Bash, ApplyPatch and eval with a short
-role prompt (`prompts/system/lean.md`). `niwa-bash` offers Bash and eval with
+lean choices. `niwa-lean` offers Read, bash, ApplyPatch and eval with a short
+role prompt (`prompts/system/lean.md`). `niwa-bash` offers bash and eval with
 a short autonomous-task prompt (`prompts/system/bash.md`). To use it for
 Delegate, include it in `niwa-launch-menu` and set
 `niwa-launch-default-preset` accordingly. New workspace jobs independently
 default to `niwa-bash` through `niwa-unattended-default-preset`. Both lean
-presets point to the `niwa://docs/tools/` manuals and defer WriteStdin,
-StopExecution and live execution inspection. `niwa-bash` also defers Read.
+presets point to the `niwa://docs/tools/` manuals and defer execution-io,
+execution-stop and live execution inspection. `niwa-bash` also defers Read.
 They name no agent roles and receive only workspace configuration and environment
 observations: no memory, journal, skills, tool listing, resources or Goal.
 Their prompts do not describe composing tools in eval; eval's description

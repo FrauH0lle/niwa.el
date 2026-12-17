@@ -537,7 +537,7 @@
         (should (string-match-p "missing required target programs: rg" message))
         (should (string-match-p "incompatible target programs: setsid" message)))))
 
-  :doc "does not blame dependent programs when Bash is missing"
+  :doc "does not blame dependent programs when bash is missing"
   (let ((target (niwa-execution-target-create
                  "/docker:dev:/workspace/")))
     (cl-letf (((symbol-function 'executable-find)
@@ -846,7 +846,7 @@
                      (niwa-execution-target-observed-incarnation
                       target)))))
 
-  :doc "refuses a remote observation before readiness establishes Bash"
+  :doc "refuses a remote observation before readiness establishes bash"
   (let ((target (niwa-execution-target-create
                  "/ssh:user@host:/srv/project/")))
     (should-error (niwa-execution-target-observe-incarnation target)))

@@ -16,7 +16,7 @@
 (require 'niwa-tools)
 
 (niwa-deftest niwa-view-render/archived-completion-late-bound
-  (:doc "An unchanged archived Bash row reflects later current completion.")
+  (:doc "An unchanged archived bash row reflects later current completion.")
   (let ((batch ,mode))
     (niwa-view-test--with-buffers
       (niwa-tools-register)
@@ -31,7 +31,7 @@
                 (setq-local niwa--view-buffer view-buf niwa--session session)
                 (insert "#+begin_tool\n")
                 (let ((start (point)))
-                  (insert "(:name \"Bash\" :args (:command \"sleep 10\"))\nOLD OUTPUT\n"
+                  (insert "(:name \"bash\" :args (:command \"sleep 10\"))\nOLD OUTPUT\n"
                           (niwa-tool-render-data-format
                            '(:execution-id "archived-test-exec" :state completed :status success
                              :execution-output "OLD OUTPUT") "original"))

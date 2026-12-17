@@ -1,18 +1,18 @@
-Stop one yielded Bash, eval (batch), or Monitor execution owned by this agent.
+Stop one yielded bash, eval (batch), or monitor execution owned by this agent.
 
-### When to use `StopExecution`
+### When to use `execution-stop`
 
 - A running command is obsolete or no longer needed.
 
-### When NOT to use `StopExecution`
+### When NOT to use `execution-stop`
 
-- Inferring a hang from quiet output alone; WriteStdin can wait for new evidence.
-- Requesting only an interrupt for Bash or Monitor; WriteStdin accepts Ctrl-C,
+- Inferring a hang from quiet output alone; execution-io can wait for new evidence.
+- Requesting only an interrupt for bash or monitor; execution-io accepts Ctrl-C,
   but that is not a guaranteed stop, and its terminal notice can wake you.
 
-### How to use `StopExecution`
+### How to use `execution-stop`
 
-- Use the opaque `execution_id` from Bash, batch eval, or Monitor. Read
+- Use the opaque `execution_id` from bash, batch eval, or monitor. Read
   `sessions://current/executions/` to recover your live IDs. Only the caller's
   yielded executions are addressable; monitors belong to root.
 - Returns the execution's final observation. Stopping ends that execution; it
@@ -25,13 +25,13 @@ Stop one yielded Bash, eval (batch), or Monitor execution owned by this agent.
 ### Examples of good usage
 
 <example>
-StopExecution(execution_id="exec-42") after the temporary server is no longer needed
+execution-stop(execution_id="exec-42") after the temporary server is no longer needed
 </example>
 
 ### Examples of bad usage
 
 <example>
-StopExecution(execution_id="make test")
+execution-stop(execution_id="make test")
 <reasoning>
 The argument is an execution ID, not command text.
 </reasoning>

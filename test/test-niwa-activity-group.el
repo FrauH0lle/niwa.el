@@ -117,7 +117,7 @@
                                     nil))
                               :summary))))
     (should (equal "5 calls: searched 2 patterns, read 1 file, ran 2 commands"
-                   (funcall summary "Grep" "Grep" "Read" "Bash" "Bash")))
+                   (funcall summary "Grep" "Grep" "Read" "bash" "bash")))
     (should (equal "3 calls: mcp_linear ×2, read 1 file"
                    (funcall summary "mcp_linear" "mcp_linear" "Read")))
     (should (equal "3 calls: read 2 files, LspRename"
@@ -153,7 +153,7 @@
   (let ((group (car (niwa-activity-group-partition
                      (list (niwa-activity-group-test--tool "Read" 'warning)
                            (niwa-activity-group-test--tool "Grep" 'failed)
-                           (niwa-activity-group-test--tool "Bash" 'running)
+                           (niwa-activity-group-test--tool "bash" 'running)
                            (niwa-activity-group-test--tool "Grep" 'failed)
                            (niwa-activity-group-test--tool "Read" 'running))
                      2))))
@@ -185,8 +185,8 @@
   :doc "failures count beside each tool phrase, marked for styling"
   (let ((summary (plist-get
                   (car (niwa-activity-group-partition
-                        (list (niwa-activity-group-test--tool "Bash" 'failed)
-                              (niwa-activity-group-test--tool "Bash")
+                        (list (niwa-activity-group-test--tool "bash" 'failed)
+                              (niwa-activity-group-test--tool "bash")
                               (niwa-activity-group-test--tool "ApplyPatch" 'failed)
                               (niwa-activity-group-test--tool "ApplyPatch")
                               (niwa-activity-group-test--tool "Grep" 'failed)
@@ -234,7 +234,7 @@ A tool part runs tool NAME and settles with STATUS."
     ('poll
      (concat "#+begin_tool\n"
              (propertize
-              (concat "(:name \"WriteStdin\" :args (:execution_id \"exec\" :chars \"\"))\nstill running\n"
+              (concat "(:name \"execution-io\" :args (:execution_id \"exec\" :chars \"\"))\nstill running\n"
                       (niwa-tool-render-data-format
                        '(:kind bash :execution-control poll :control-succeeded-p t :status success)
                        label))
@@ -409,9 +409,9 @@ calls that follow PARTS in a turn without a final response."
     (reasoning (t1 tool) (t2 tool) (t3 tool) (r1 reasoning) (t4 tool) (t5 tool) (t6 tool))
     (assistant-text (t1 tool) (t2 tool) (x1 text) (t3 tool) (t4 tool) (t5 tool))
     (prompt (t1 tool) (t2 tool) (t3 tool) (p1 prompt) (t4 tool) (t5 tool) (t6 tool))
-    (mixed-status (t1 tool "Bash" running) (t2 tool "Grep" failed) (t3 tool "Read" warning))
+    (mixed-status (t1 tool "bash" running) (t2 tool "Grep" failed) (t3 tool "Read" warning))
     (warning (t1 tool) (t2 tool "Grep" warning) (t3 tool))
-    (denied (t1 tool) (t2 tool "Bash" denied) (t3 tool))
+    (denied (t1 tool) (t2 tool "bash" denied) (t3 tool))
     (request-summary (t1 tool) (t2 tool) (s1 summary) (t3 tool) (t4 tool))
     (failed-request-summary (t1 tool) (t2 tool) (s1 summary error) (t3 tool) (t4 tool))
     (summary-audit (t1 tool) (t2 tool) (t3 tool) (s1 summary) (a1 audit))

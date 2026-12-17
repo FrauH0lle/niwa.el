@@ -64,8 +64,8 @@
   :doc "failed execution headers stay compact while details retain the exit code"
   (let* ((data '(:status error :state completed :outcome failure
                          :termination exited :exit-code 1 :wall-time-seconds 311.7))
-         (rendering (niwa-tool-exec--render-bash "Bash" '(:command "test runner") "failed" data)))
-    (should (equal "Bash: test runner · failed · 5m 11s"
+         (rendering (niwa-tool-exec--render-bash "bash" '(:command "test runner") "failed" data)))
+    (should (equal "bash: test runner · failed · 5m 11s"
                    (plist-get rendering :header)))
     (should (string-search "failure · exit 1 · 5m 11s"
                            (plist-get rendering :body))))
@@ -73,8 +73,8 @@
   (let ((data '(:status success :state completed :outcome no-match
                         :termination exited :exit-code 1)))
     (let ((rendering (niwa-tool-exec--render-bash
-                      "Bash" '(:command "grep needle file") "" data)))
-      (should (equal "Bash: grep needle file · finished"
+                      "bash" '(:command "grep needle file") "" data)))
+      (should (equal "bash: grep needle file · finished"
                      (plist-get rendering :header)))
       (should (string-search "Details: no-match · exit 1"
                              (plist-get rendering :body)))))
@@ -86,7 +86,7 @@
                             :termination stopped :exit-code 15)
                     :whole-output "stopped")))
            (rendering (niwa-view--invoke-renderer
-                       (niwa-tool-get "Monitor") data
+                       (niwa-tool-get "monitor") data
                        '(:command "sleep 30" :description "test ticker")
                        "stopped"))
            (line (niwa-view--rendering-header-line rendering)))
@@ -96,7 +96,7 @@
                   (get-text-property (match-beginning 0) 'font-lock-face line)))
       (should-not (string-match-p "[×✓]" line))
       (should (string-match-p "stopped" line))))
-  :doc "accepted input is successful even when the Bash process fails"
+  :doc "accepted input is successful even when the bash process fails"
   (progn
     (niwa-tools-register)
     (let* ((data '(:status error :execution-control input
@@ -104,12 +104,12 @@
                            :state completed :outcome failure
                            :termination exited :exit-code 2))
            (rendering (niwa-view--invoke-renderer
-                       (niwa-tool-get "WriteStdin") data
+                       (niwa-tool-get "execution-io") data
                        '(:execution_id "exec-1" :chars "answer\n")
                        "failed command"))
            (line (niwa-view--rendering-header-line rendering)))
       (should (eq 'success (niwa-view--rendering-status rendering data)))
-      (should (string-match-p "✓ WriteStdin: sent input" line))))
+      (should (string-match-p "✓ execution-io: sent input" line))))
   :doc "abnormal termination remains visible without an exit code"
   (should (equal "failure · timeout"
                  (niwa-tool-exec-format-execution-metadata
@@ -151,19 +151,19 @@
   ()
   ,test
   (test)
-  :doc "stale success metadata cannot mark a recovered lost Bash as successful"
+  :doc "stale success metadata cannot mark a recovered lost bash as successful"
   (progn
     (niwa-tools-register)
     (let* ((repaired (car (niwa-tool-render-data--reconcile-running
                          '(:kind ptc :status success :outcome completed
-                                 :direct-tool "Bash"
-                                 :calls ((:id "outer/1" :tool "Bash" :status success
+                                 :direct-tool "bash"
+                                 :calls ((:id "outer/1" :tool "bash" :status success
                                           :args (:command "sleep 60") :result "initial"
                                           :render-data (:execution-id "exec-lost"
                                                         :state running)))) nil)))
          (recovered (car (plist-get repaired :calls)))
          (direct (niwa-view--render-tool-call
-                  (list :name "ToolCall" :args '(:expression "Bash")
+                  (list :name "ToolCall" :args '(:expression "bash")
                         :result "initial" :render-data repaired) nil))
          (child (niwa-view--child-call-rendering recovered)))
     (should (equal "outer/1" (plist-get recovered :id)))

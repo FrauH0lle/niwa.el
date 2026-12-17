@@ -35,10 +35,10 @@
 (niwa-deftest niwa-request-note-untracked-effect
   (:doc "deduplicates capture gaps by their mutation source")
   (let ((request (niwa-request--create)))
-    (niwa-request-note-untracked-effect request "Bash" "first")
-    (niwa-request-note-untracked-effect request "Bash" "second")
+    (niwa-request-note-untracked-effect request "bash" "first")
+    (niwa-request-note-untracked-effect request "bash" "second")
     (niwa-request-note-untracked-effect request "eval" "third")
-    (should (equal '(("eval" . "third") ("Bash" . "first"))
+    (should (equal '(("eval" . "third") ("bash" . "first"))
                    (niwa-request-untracked-effects request)))))
 
 
@@ -156,7 +156,7 @@
         (setf (niwa-goal-status goal) status)
         (should-not (niwa-restart-unsafe-p)))))
 
-  :doc "an idle session with a live execution, including a Monitor, makes a restart unsafe"
+  :doc "an idle session with a live execution, including a monitor, makes a restart unsafe"
   (with-temp-buffer
     (let* ((session (niwa-session--create))
            live)

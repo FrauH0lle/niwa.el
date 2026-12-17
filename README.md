@@ -1021,10 +1021,10 @@ Use `Delegate` for assignments, follow-ups and reports; inspect shared requests
 at `workspace://requests/`. Find stored threads at `workspace://inbox/`,
 use `Inbox` for routing and subscriptions, and stage replies with `Outbox`.
 
-**Execution:** `Bash` for shell commands, `Monitor` for stdout events, and
+**Execution:** `bash` for shell commands, `monitor` for stdout events, and
 `eval` for Lisp in the running editor or a new batch process. Live eval can
 call Niwa tools through `niwa-call-tool`. Read `sessions://current/executions/`
-for live status; use `WriteStdin` to poll and `StopExecution` to stop.
+for live status; use `execution-io` to poll and `execution-stop` to stop.
 
 **Web:** `web-search`, `web-fetch` (native EWW/SHR retrieval, including
 YouTube descriptions and transcripts)
@@ -1160,7 +1160,7 @@ approval applies only to the exact content reviewed. See
 `eval` runs Lisp in the editor (`live`) or a new Emacs process (`batch`). Live
 Lisp can call Niwa tools through `niwa-call-tool`. [Rewind](docs/sessions.md#rewind)
 can prepare recorded file reversals and offer saved workspace differences for
-review, including Bash and eval edits. It does not write working files for you.
+review, including bash and eval edits. It does not write working files for you.
 
 ### Hooks
 
@@ -1224,7 +1224,7 @@ Example project `.niwa/hooks.el`:
 
 ```emacs-lisp
 ((PreToolUse
-  ((:matcher "Bash"
+  ((:matcher "bash"
     :hooks ((:type command
              :command ".niwa/hooks/block-rm.sh"
              :timeout 5
@@ -1328,7 +1328,7 @@ Useful commands:
 | Custom Variable                            | Variable Description                                                     |
 |--------------------------------------------|--------------------------------------------------------------------------|
 | `niwa-protected-paths`                  | Protected path globs mapped to `read-only` or `inaccessible`.             |
-| `niwa-bash-dangerous-commands`          | Command names classified as dangerous by Bash analysis.                  |
+| `niwa-bash-dangerous-commands`          | Command names classified as dangerous by bash analysis.                  |
 | `niwa-eval-expression-display-limit`    | Lines of an `eval` expression to show in the confirmation prompt.        |
 | `niwa-model-tiers`                      | Default named provider/effort tier map inherited by session presets.     |
 | `niwa-model-workloads`                  | Default tier/provider/effort policy per model workload.                  |

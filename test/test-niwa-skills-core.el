@@ -90,7 +90,7 @@
                   '(:bridge-tools ("Read" "Grep" "Read")) "SKILL.md")))
 
   :doc "rejects scalar, blank, and non-string entries"
-  (dolist (value '("Read" ("Read" "") ("Read" Bash)))
+  (dolist (value '("Read" ("Read" "") ("Read" bash)))
     (should-error
      (niwa-skills--parse-bridge-tools
       (list :bridge-tools value) "SKILL.md")
@@ -111,7 +111,7 @@
   :doc "preserves the left restriction's order"
   (should (equal '("Grep" "Read")
                  (niwa-skills-intersect-bridge-tools
-                  '("Grep" "Read" "Bash") '("Read" "Grep")))))
+                  '("Grep" "Read" "bash") '("Read" "Grep")))))
 
 
 ;;
@@ -938,7 +938,7 @@ effort: -1
       (delete-directory dir t)))
 
   :doc "warns about any declared shell, which skills do not support"
-  ;; Body shell expansion always runs through the session Bash pipeline;
+  ;; Body shell expansion always runs through the session bash pipeline;
   ;; accepting `powershell' silently ran the author's script under
   ;; different semantics than they wrote.
   (let* ((niwa-skills-include-bundled nil)
@@ -1021,7 +1021,7 @@ description: present
 description: ok
 hooks:
   PreToolUse:
-    - matcher: Bash
+    - matcher: bash
       hooks:
         - type: elisp
           function: niwa-skills-test--hook-fn
@@ -1043,7 +1043,7 @@ hooks:
                               (insert "---\nname: hooked\n"
                                       "description: replacement\n"
                                       "hooks:\n  PreToolUse:\n"
-                                      "    - matcher: Bash\n      hooks:\n"
+                                      "    - matcher: bash\n      hooks:\n"
                                       "        - type: elisp\n"
                                       "          function: ignore\n"
                                       "---\nReplacement"))
@@ -1059,7 +1059,7 @@ hooks:
             (should (eq 'PreToolUse (caar hooks)))
             (let ((handler
                    (car (niwa-hooks--matching-handlers
-                         'PreToolUse '(:tool-name "Bash") hooks))))
+                         'PreToolUse '(:tool-name "bash") hooks))))
               (should (eq 'project-file (plist-get handler :source)))
               (should (eq 'niwa-skills-test--hook-fn
                           (plist-get handler :function)))
@@ -1070,7 +1070,7 @@ hooks:
              'PreToolUse
              (niwa-hooks-event-plist
               'PreToolUse session workspace
-              :tool-name "Bash")
+              :tool-name "bash")
              (lambda (d) (setq decision d))
              session workspace request nil)
             (while (null decision)

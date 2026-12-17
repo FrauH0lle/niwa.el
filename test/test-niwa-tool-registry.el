@@ -88,20 +88,20 @@
                      (plist-get (niwa-tool-resolve '((:tool "Ask") (:tool ("custom" "Ask")))) :active)))))
 
   :doc "returns an existing built-in without reloading its owner"
-  (let ((tool (niwa-tool--create :name "Bash" :category "niwa"))
+  (let ((tool (niwa-tool--create :name "bash" :category "niwa"))
         (require-called nil))
     (niwa-tool-register tool)
     (cl-letf (((symbol-function 'require)
                (lambda (&rest _args)
                  (setq require-called t))))
-      (should (eq tool (niwa-tool-ensure "Bash")))
+      (should (eq tool (niwa-tool-ensure "bash")))
       (should-not require-called)))
 
-  :doc "loads only Bash's owner and returns the requested tool"
-  (let ((tool (niwa-tool-ensure "Bash")))
-    (should (equal "Bash" (niwa-tool-name tool)))
-    (should (equal '("Bash" "Monitor"
-                     "StopExecution" "WriteStdin" "eval")
+  :doc "loads only bash's owner and returns the requested tool"
+  (let ((tool (niwa-tool-ensure "bash")))
+    (should (equal "bash" (niwa-tool-name tool)))
+    (should (equal '("bash" "eval" "execution-io"
+                     "execution-stop" "monitor")
                    (sort (mapcar #'niwa-tool-name
                                  (niwa-tool-all))
                          #'string<))))
@@ -205,7 +205,7 @@
                                                   :groups '(read)))
      (niwa-tool-register (niwa-tool--create :name "Edit" :category "niwa"
                                                   :groups '(edit)))
-     (niwa-tool-register (niwa-tool--create :name "Bash" :category "niwa"
+     (niwa-tool-register (niwa-tool--create :name "bash" :category "niwa"
                                                   :groups '(eval))))
    :after-each (niwa-tool-clear-registry))
   ,test
@@ -216,9 +216,9 @@
     (should (null (plist-get result :discoverable))))
 
   :doc "bare symbol falls back to tool name"
-  (let ((result (niwa-tool-resolve '(Bash))))
+  (let ((result (niwa-tool-resolve '(bash))))
     (should (= 1 (length (plist-get result :active))))
-    (should (equal "Bash" (niwa-tool-name (car (plist-get result :active))))))
+    (should (equal "bash" (niwa-tool-name (car (plist-get result :active))))))
 
   :doc "(:group X) explicit group expansion"
   (let ((result (niwa-tool-resolve '((:group read)))))
@@ -241,7 +241,7 @@
     (should (equal "Edit" (niwa-tool-name (car (plist-get result :discoverable))))))
 
   :doc "mixed list resolves correctly"
-  (let ((result (niwa-tool-resolve '(read (:tool "Bash") (:discoverable edit)))))
+  (let ((result (niwa-tool-resolve '(read (:tool "bash") (:discoverable edit)))))
     (should (= 3 (length (plist-get result :active))))
     (should (= 1 (length (plist-get result :discoverable)))))
 

@@ -1,8 +1,8 @@
-;;; test-niwa-bash-plan.el --- Direct Bash execution tests -*- lexical-binding: t -*-
+;;; test-niwa-bash-plan.el --- Direct bash execution tests -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
-;; Exercise Plan Bash through the provider-facing pipeline with disposable local workspaces.
+;; Exercise Plan bash through the provider-facing pipeline with disposable local workspaces.
 
 ;;; Code:
 
@@ -33,7 +33,7 @@
       (ert-skip "Git executable unavailable"))
     (when (and (eq parser 'treesit)
                (not (treesit-language-available-p 'bash)))
-      (ert-skip "Real Bash Tree-sitter grammar unavailable"))
+      (ert-skip "Real bash Tree-sitter grammar unavailable"))
     (let* ((root (file-name-as-directory (make-temp-file "niwa-plan-git-" t)))
            (git-dir (file-name-concat root ".git"))
            (tracked (file-name-concat root "tracked.txt"))
@@ -70,7 +70,7 @@
                  (let (result)
                    (with-current-buffer data-buf
                      (niwa-pipeline-run-tool
-                      (niwa-tool-get "Bash")
+                      (niwa-tool-get "bash")
                       (lambda (value) (setq result value))
                       (list :command command :description "Inspect Git in Plan" :yield_time_ms 10000)))
                    (let ((deadline (+ (float-time) 15)))
@@ -214,7 +214,7 @@
   'treesit 'retained)
 
 (niwa-deftest niwa-pipeline-run-tool/bash-mutation-owner-gate
-  (:quiet t :doc "Direct mutating Bash keeps execution-owned admission")
+  (:quiet t :doc "Direct mutating bash keeps execution-owned admission")
   (let* ((root (file-name-as-directory (make-temp-file "niwa-bash-owner-gate-" t)))
          (data-buf (generate-new-buffer " *test-bash-owner-gate*"))
          (workspace (niwa-workspace-get-or-create 'project root root "workspace"))
@@ -246,7 +246,7 @@
                     (cl-incf gate-count)
                     (funcall gate owner))))
               (niwa-pipeline-run-tool
-               (niwa-tool-get "Bash")
+               (niwa-tool-get "bash")
                (lambda (value) (setq result value))
                '(:command "touch mutation" :description "Probe mutation owner gate" :yield_time_ms 10000))
               (let ((deadline (+ (float-time) 15)))

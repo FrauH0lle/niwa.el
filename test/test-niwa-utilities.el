@@ -1472,7 +1472,7 @@ every byte and error.  Other files are read normally."
   :doc "clears copied view/tool properties from user transcript text"
   (with-temp-buffer
     (let ((start (point)))
-      (insert (propertize "Bash: git diff\n"
+      (insert (propertize "bash: git diff\n"
                           'gptel '(tool . "call_1")
                           'read-only t
                           'keymap (make-sparse-keymap)

@@ -408,7 +408,7 @@ Deliver the outcome to CALLBACK."
                           (plist-get parsed :components))))
     (unless (pcase components
               ((or `(,_ "images" ,_) `(,_ "view.png")) t))
-      (error "SharedSaveImage reads artifact://ID/images/KEY or artifact://ID/view.png; copy ordinary files with Bash"))
+      (error "SharedSaveImage reads artifact://ID/images/KEY or artifact://ID/view.png; copy ordinary files with bash"))
     (when (file-exists-p file)
       (error "%s already exists; choose another name or remove it first"
              (niwa-tool-fs-model-path file)))
@@ -464,7 +464,7 @@ Deliver the outcome to CALLBACK."
   (niwa-define-tool
    :name "SharedSaveImage" :handler #'niwa-tool-editing--save-image
    :summary "Save an image from a shared whiteboard or document to a new file."
-   :description "Write an image from a shared item to a new file. source is artifact://ID/images/KEY for an embedded image (a board file by its fileId, a document image by the key its src shows) or artifact://ID/view.png for the board as drawn. The file keeps the image's own format, so name it accordingly (.png, .jpg or .webp). Refuses an existing file; choose a new name or remove the old file first. Copy ordinary files with Bash."
+   :description "Write an image from a shared item to a new file. source is artifact://ID/images/KEY for an embedded image (a board file by its fileId, a document image by the key its src shows) or artifact://ID/view.png for the board as drawn. The file keeps the image's own format, so name it accordingly (.png, .jpg or .webp). Refuses an existing file; choose a new name or remove the old file first. Copy ordinary files with bash."
    :args ((source string :required "artifact://ID/images/KEY or artifact://ID/view.png.")
           (file_path path :required "New file to write, with its extension."))
    :async-p t :snapshot-p t :groups (edit)

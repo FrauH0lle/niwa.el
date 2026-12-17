@@ -284,7 +284,7 @@ ARGUMENTS: hello"
 
 
 (defmacro niwa-skills-test--with-bash-allowed (&rest body)
-  "Run BODY with the Bash permission check forced to allow.
+  "Run BODY with the bash permission check forced to allow.
 Tests need a deterministic permit so they can assert on the
 substituted output without depending on the user's defcustom
 configuration."

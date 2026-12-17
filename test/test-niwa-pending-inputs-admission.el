@@ -291,7 +291,7 @@
               (niwa-schedule-run-due)
               (niwa-test--await 5 "Wake not delivered" (niwa-agent-control-wake-pending-p session))
               (niwa-agent-control-enqueue-monitor-events
-               session "mon" "CI" '(("Monitor check finished")) t)
+               session "mon" "CI" '(("monitor check finished")) t)
               (niwa-session-set-pending-input-paused session nil)
               (pcase ,engine
                 ('async-preflight
@@ -368,7 +368,7 @@
                 (niwa--submit-generated-turn "Continue after the failed start")
                 (niwa-test--await 5 "Next request did not start" machine)
                 (let ((payload (prin1-to-string (plist-get (gptel-fsm-info machine) :data))))
-                  (dolist (text '("Check CI" "Monitor check finished"))
+                  (dolist (text '("Check CI" "monitor check finished"))
                     (let ((start (string-search text payload)))
                       (should start)
                       (should-not (string-search text payload (+ start (length text)))))))

@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Owns durable Bash execution render data, compaction archive records, and
+;; Owns durable bash execution render data, compaction archive records, and
 ;; terminal reconciliation.  Live progress presentation remains in
 ;; niwa-view-stream.el; segment publication remains in
 ;; niwa-session-artifacts.el.
@@ -179,7 +179,7 @@ the new segment of the same transcript."
   "Persist RECORD beside the current transcript without saving unsent edits.
 The visited buffer remains authoritative in memory.  Update only its last
 published file with the hidden record and, when TERMINAL-DATA is provided,
-the matching original Bash row; do not publish an unsent in-memory draft.
+the matching original bash row; do not publish an unsent in-memory draft.
 TOKEN authorizes only the current publication preparation."
   (when-let* ((path buffer-file-name))
     (let* ((session (or niwa--session
@@ -520,7 +520,7 @@ Inspect archived records once per call, only when a live row is missing."
 
 (defun niwa-execution-transcript--completion-index ()
   "Return the current buffer's newest completion render data by tool-use id.
-A view asks once per Bash row on every streamed update; parsing the whole
+A view asks once per bash row on every streamed update; parsing the whole
 transcript for each question made long turns quadratic.  Rebuild only
 after the text changes."
   (let ((tick (buffer-chars-modified-tick)))
@@ -665,7 +665,7 @@ Update live rows immediately; defer only work that can publish committed bytes."
           (set-buffer-modified-p t))))))
 
 (defun niwa-execution-transcript-handle-event (event)
-  "Persist terminal Bash EVENT in its authoritative transcript row.
+  "Persist terminal bash EVENT in its authoritative transcript row.
 Always return nil; only the mailbox sink may acknowledge durable delivery."
   (let ((type (plist-get event :type))
         (tool-use-id (plist-get event :tool-use-id))

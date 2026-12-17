@@ -42,8 +42,8 @@
                (require 'niwa-structs)
                (require 'niwa-tool-registry)
                (require 'niwa-tool-exec)
-               (unless (niwa-tool-ensure "Bash")
-                 (error "Execution tool facade did not register Bash"))
+               (unless (niwa-tool-ensure "bash")
+                 (error "Execution tool facade did not register bash"))
                (let* ((root (make-temp-file "niwa-cold-exec-" t))
                       (workspace (niwa-workspace--create
                                   :type 'test :id root :root root

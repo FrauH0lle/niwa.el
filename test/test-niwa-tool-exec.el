@@ -1,8 +1,8 @@
-;;; test-niwa-tool-exec.el -- Tests for Bash and Eval execution tools -*- lexical-binding: t -*-
+;;; test-niwa-tool-exec.el -- Tests for bash and Eval execution tools -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
-;; Tests for Bash and Eval execution tools.
+;; Tests for bash and Eval execution tools.
 
 ;;; Code:
 
@@ -78,7 +78,7 @@ A synchronous result must come with exactly one matching acknowledgement."
     (list result error (reverse niwa-tool-exec-test--acks))))
 
 (defun niwa-tool-exec-test--call-bash (callback args)
-  "Call the Bash handler with CALLBACK and ARGS in a test session."
+  "Call the bash handler with CALLBACK and ARGS in a test session."
   (let ((niwa--session
          (or niwa--session
              (niwa-skills-test--make-session "bash"))))
@@ -145,7 +145,7 @@ A synchronous result must come with exactly one matching acknowledgement."
                  (ert-fail "Remote spool consulted the target store"))))
       (should-not
        (niwa-tool-exec--execution-artifact-directory session nil))))
-  :doc "ephemeral Bash requests do not materialize retained artifacts"
+  :doc "ephemeral bash requests do not materialize retained artifacts"
   (let* ((root (make-temp-file "niwa-ephemeral-bash-" t))
          (workspace (niwa-workspace--create
                      :type 'project :id "bash" :root root :name "bash"))
@@ -333,7 +333,7 @@ A synchronous result must come with exactly one matching acknowledgement."
                   (exited failure failed "failed")
                   (exited errored failed "failed")
                   (signaled failure failed "failed")
-                  ;; 5. non-failure Bash outcomes
+                  ;; 5. non-failure bash outcomes
                   (exited success completed "completed")
                   (exited no-match completed "completed")
                   (exited different completed "completed")
@@ -441,7 +441,7 @@ A synchronous result must come with exactly one matching acknowledgement."
     (should (plist-get (plist-get result :render-data)
                        :control-succeeded-p))
     (should (plist-get (niwa-tool-exec--render-bash
-                        "WriteStdin" '(:chars "")
+                        "execution-io" '(:chars "")
                         (plist-get result :result)
                         (plist-get result :render-data))
                        :hidden-p)))
@@ -469,10 +469,10 @@ A synchronous result must come with exactly one matching acknowledgement."
     (let* ((data (plist-put (copy-sequence (plist-get result :render-data))
                             :status (plist-get result :status)))
            (row (niwa-tool-exec--render-bash
-                 "WriteStdin" '(:chars "answer\n")
+                 "execution-io" '(:chars "answer\n")
                  (plist-get result :result) data)))
       (should (eq 'success (plist-get row :status)))
-      (should (equal "WriteStdin: sent input" (plist-get row :header)))))
+      (should (equal "execution-io: sent input" (plist-get row :header)))))
   :doc "side execution observations use the durable audit target"
   (let* ((parent (niwa-session--create :name "parent"))
          (session (niwa-session--create
@@ -695,7 +695,7 @@ A synchronous result must come with exactly one matching acknowledgement."
       (should (equal '(:event-count 3 :termination "stopped" :outcome "failure"
                        :exit-code 15)
                      (plist-get (cadr messages) :meta)))
-      (should (equal "Monitor w: stopped (3 events)."
+      (should (equal "monitor w: stopped (3 events)."
                      (plist-get (cadr messages) :payload)))))
   :doc "a monitor flush is one durable commit for all its line records"
   (let ((session (niwa-session--create :name "test"))
@@ -844,7 +844,7 @@ A synchronous result must come with exactly one matching acknowledgement."
       (niwa-tool-exec-test--call-bash
        #'ignore '(:command "printf done" :wait-for-completion-p t)))
     (should-not (plist-get (cdr captured) :yield-time-ms)))
-  :doc "forwards the Bash description to the execution"
+  :doc "forwards the bash description to the execution"
   (let (captured)
     (cl-letf (((symbol-function 'niwa-execution-start-bash)
                (lambda (&rest args) (setq captured (cdr args)))))
@@ -1026,7 +1026,7 @@ A synchronous result must come with exactly one matching acknowledgement."
           (should (string-prefix-p "inspected\n" result))
           (should-not (file-exists-p marker)))
       (delete-directory home t)))
-  :doc "loads Bash login initialization from an isolated home"
+  :doc "loads bash login initialization from an isolated home"
   (let* ((home (make-temp-file "niwa-bash-login-" t))
          (profile (file-name-concat home ".bash_profile"))
          (process-environment (copy-sequence process-environment))
@@ -1081,8 +1081,8 @@ A synchronous result must come with exactly one matching acknowledgement."
   (:before-each (niwa-tool-exec--register))
   ,test
   (test)
-  :doc "registers managed Bash lifecycle tools and yield schema"
-  (let* ((bash (niwa-tool-get "Bash"))
+  :doc "registers managed bash lifecycle tools and yield schema"
+  (let* ((bash (niwa-tool-get "bash"))
          (args (gptel-tool-args (niwa-tool-gptel-tool bash)))
          (yield (seq-find (lambda (arg)
                             (equal "yield_time_ms" (plist-get arg :name)))
@@ -1099,10 +1099,10 @@ A synchronous result must come with exactly one matching acknowledgement."
     (should (equal "boolean" (plist-get tty :type)))
     (should (plist-get tty :optional))
     (should-not (niwa-tool-get "ListExecutions"))
-    (dolist (name '("WriteStdin" "Monitor" "StopExecution"))
+    (dolist (name '("execution-io" "monitor" "execution-stop"))
       (should (niwa-tool-get name))))
-  :doc "registered WriteStdin dispatch preserves the underscored schema key"
-  (let* ((tool (niwa-tool-get "WriteStdin" "niwa"))
+  :doc "registered execution-io dispatch preserves the underscored schema key"
+  (let* ((tool (niwa-tool-get "execution-io" "niwa"))
          (fn (gptel-tool-function (niwa-tool-gptel-tool tool)))
          captured)
     (should (eq 'yield_time_ms
@@ -1809,7 +1809,7 @@ A synchronous result must come with exactly one matching acknowledgement."
                          "\n<bash-execution state=\"completed\"/>"))
          (args '(:command "printf output"))
          (data '(:status error :state completed :outcome failure :exit-code 1))
-         (full (niwa-tool-exec--render-bash "Bash" args output data))
+         (full (niwa-tool-exec--render-bash "bash" args output data))
          (replace (symbol-function 'replace-regexp-in-string))
          summary)
     (let ((niwa-tool-render-summary-only t))
@@ -1817,22 +1817,22 @@ A synchronous result must come with exactly one matching acknowledgement."
                  (lambda (regexp replacement string &rest rest)
                    (should-not (eq string output))
                    (apply replace regexp replacement string rest))))
-        (setq summary (niwa-tool-exec--render-bash "Bash" args output data))))
+        (setq summary (niwa-tool-exec--render-bash "bash" args output data))))
     (should-not (plist-get summary :body))
     (should (equal (plist-put (copy-sequence full) :body nil) summary))
     (let* ((niwa-tool-render-summary-only t)
            (live (niwa-tool-exec--render-bash
-                  "Bash" args output (append '(:live-execution-p t) data))))
+                  "bash" args output (append '(:live-execution-p t) data))))
       (should-not (plist-get live :body))
       (should-not (plist-get live :force-expanded-p))
       (should (plist-get live :initially-collapsed-p))))
   :doc "returns nil for non-string result"
   (should (null (niwa-tool-exec--render-bash
-                 "Bash" '(:command "ls") nil nil)))
+                 "bash" '(:command "ls") nil nil)))
 
   :doc "discloses a truncated cumulative preview even when polls omitted nothing"
   (let ((row (niwa-tool-exec--render-bash
-              "Bash" '(:command "produce-output") "bounded preview"
+              "bash" '(:command "produce-output") "bounded preview"
               '(:status success :state completed :outcome success
                         :omitted-output-bytes 0
                         :output-preview-truncated-p t))))
@@ -1841,7 +1841,7 @@ A synchronous result must come with exactly one matching acknowledgement."
 
   :doc "preserves launch failure diagnostics without substituting an envelope for stdout"
   (let ((row (niwa-tool-exec--render-bash
-              "Bash" '(:command "printf hello") "actual output"
+              "bash" '(:command "printf hello") "actual output"
               '(:status error :state completed :outcome failure
                         :termination spawn-failed
                         :execution-error "spawning child process: no such file: bash"))))
@@ -1850,7 +1850,7 @@ A synchronous result must come with exactly one matching acknowledgement."
     (should (string-match-p "actual output" (plist-get row :body))))
   :doc "a post-launch failure does not claim the process failed to start"
   (let ((row (niwa-tool-exec--render-bash
-              "Bash" '(:command "remote-write") ""
+              "bash" '(:command "remote-write") ""
               '(:status error :state lost :termination unknown
                         :execution-error "remote process-group identity lost"))))
     (should (string-match-p "Execution error: remote process-group identity lost"
@@ -1861,8 +1861,8 @@ A synchronous result must come with exactly one matching acknowledgement."
   :doc "header shows first command line and expanded body keeps the full command"
   (let* ((body "file1\nfile2\n")
          (plist (niwa-tool-exec--render-bash
-                 "Bash" '(:command "ls -la\n# more") body nil)))
-    (should (equal "Bash: ls -la" (plist-get plist :header)))
+                 "bash" '(:command "ls -la\n# more") body nil)))
+    (should (equal "bash: ls -la" (plist-get plist :header)))
     (should (equal (concat "$ ls -la\n# more\n\n" body)
                    (plist-get plist :body)))
     (should (eq 'sh-mode (plist-get plist :body-mode))))
@@ -1870,11 +1870,11 @@ A synchronous result must come with exactly one matching acknowledgement."
   :doc "truncates long headers without truncating the expanded command"
   (let* ((command (concat "git add -- " (make-string 90 ?x)))
          (plist (niwa-tool-exec--render-bash
-                 "Bash" (list :command command) "done\n" nil)))
-    (should (string-prefix-p "Bash: git add -- " (plist-get plist :header)))
+                 "bash" (list :command command) "done\n" nil)))
+    (should (string-prefix-p "bash: git add -- " (plist-get plist :header)))
     (should (string-suffix-p "..." (plist-get plist :header)))
     (should (<= (string-width (string-remove-prefix
-                               "Bash: " (plist-get plist :header)))
+                               "bash: " (plist-get plist :header)))
                 60))
     (should (equal (concat "$ " command "\n\ndone\n")
                    (plist-get plist :body))))
@@ -1882,7 +1882,7 @@ A synchronous result must come with exactly one matching acknowledgement."
   :doc "hides the model-only execution envelope from expanded bodies"
   (let ((plist
          (niwa-tool-exec--render-bash
-          "WriteStdin" nil
+          "execution-io" nil
           (concat "Hello, Ada\n\n"
                   "<bash-execution execution_id=\"exec-1\" state=\"completed\"/>")
           '(:status success :state completed :model-result-envelope-p t))))
@@ -1890,7 +1890,7 @@ A synchronous result must come with exactly one matching acknowledgement."
                    (plist-get plist :body))))
   (let ((plist
          (niwa-tool-exec--render-bash
-          "Bash" '(:command "printf marker")
+          "bash" '(:command "printf marker")
           (concat "<bash-execution marker=\"USER_OUTPUT\"/>\n\n"
                   "<bash-execution execution_id=\"exec-1\" state=\"completed\"/>")
           '(:status success :state completed :model-result-envelope-p t))))
@@ -1902,12 +1902,12 @@ A synchronous result must come with exactly one matching acknowledgement."
   :doc "keeps marker-shaped stdout from canonical terminal and progress evidence"
   (let* ((output "<bash-execution marker=\"USER_OUTPUT\"/>\n")
          (terminal (niwa-tool-exec--render-bash
-                    "Bash" '(:command "printf marker") output
+                    "bash" '(:command "printf marker") output
                     (list :status 'success :state 'completed
                           :outcome 'success :exit-code 0
                           :execution-output output)))
          (progress (niwa-tool-exec--render-bash
-                    "Bash" '(:command "printf marker") output
+                    "bash" '(:command "printf marker") output
                     '(:status success :state running :live-execution-p t))))
     (should (string-match-p (regexp-quote output)
                             (plist-get terminal :body)))
@@ -1917,27 +1917,27 @@ A synchronous result must come with exactly one matching acknowledgement."
              (regexp-quote output)
              (plist-get
               (niwa-tool-exec--render-bash
-               "Bash" '(:command "printf marker") output
+               "bash" '(:command "printf marker") output
                '(:status success :state completed :outcome success :exit-code 0))
               :body))))
 
   :doc "labels polls and input as background-process interactions"
   (let ((poll
          (niwa-tool-exec--render-bash
-          "WriteStdin" '(:execution_id "exec-1")
+          "execution-io" '(:execution_id "exec-1")
           "<bash-execution execution_id=\"exec-1\" state=\"completed\"/>"
           '(:status success :state completed :execution-id "exec-1"
                     :execution-control poll :observation-output-p nil)))
         (input
          (niwa-tool-exec--render-bash
-          "WriteStdin" '(:execution_id "exec-1" :chars "yes\n")
+          "execution-io" '(:execution_id "exec-1" :chars "yes\n")
           "<bash-execution execution_id=\"exec-1\" state=\"running\"/>"
           '(:status success :state running :execution-id "exec-1"
                     :execution-control input :observation-output-p nil))))
-    (should (equal "WriteStdin: observation finished"
+    (should (equal "execution-io: observation finished"
                    (plist-get poll :header)))
     (should (plist-get poll :hidden-p))
-    (should (equal "WriteStdin: sent input" (plist-get input :header)))
+    (should (equal "execution-io: sent input" (plist-get input :header)))
     (should (string-match-p "yes" (plist-get input :body)))
     (should-not (plist-get input :coalesce-key)))
 
@@ -1950,7 +1950,7 @@ A synchronous result must come with exactly one matching acknowledgement."
              (:status success :state completed :execution-id "exec-1"
                       :execution-control input :observation-output-p nil)))
     (let ((row (niwa-tool-exec--render-bash
-                "WriteStdin" '(:execution_id "exec-1") "result" render-data)))
+                "execution-io" '(:execution_id "exec-1") "result" render-data)))
       (should (eq (and (plist-get row :hidden-p) t)
                   (and (eq (plist-get render-data :status) 'success)
                        (eq (plist-get render-data :execution-control) 'poll))))))
@@ -1958,19 +1958,19 @@ A synchronous result must come with exactly one matching acknowledgement."
   :doc "hides only successful empty polls while execution remains running"
   (let ((hidden
          (niwa-tool-exec--render-bash
-          "WriteStdin" nil
+          "execution-io" nil
           "<bash-execution execution_id=\"exec-1\" state=\"running\"/>"
           '(:status success :state running
                     :execution-control poll :observation-output-p nil)))
         (terminal
          (niwa-tool-exec--render-bash
-          "WriteStdin" nil
+          "execution-io" nil
           "<bash-execution execution_id=\"exec-1\" state=\"completed\"/>"
           '(:status success :state completed
                     :execution-control poll :observation-output-p nil)))
         (input
          (niwa-tool-exec--render-bash
-          "WriteStdin" nil
+          "execution-io" nil
           "<bash-execution execution_id=\"exec-1\" state=\"running\"/>"
           '(:status success :state running
                     :execution-control input :observation-output-p nil))))
@@ -1980,24 +1980,24 @@ A synchronous result must come with exactly one matching acknowledgement."
   :doc "distinguishes interrupted input and failed control labels"
   (let ((interrupt
          (niwa-tool-exec--render-bash
-          "WriteStdin" '(:chars "\C-c") "" '(:status success)))
+          "execution-io" '(:chars "\C-c") "" '(:status success)))
         (failed
          (niwa-tool-exec--render-bash
-          "WriteStdin" '(:chars "") "invalid handle" '(:status error))))
+          "execution-io" '(:chars "") "invalid handle" '(:status error))))
     (should (string-match-p "interrupted process"
                             (plist-get interrupt :header)))
-    (should (equal "WriteStdin: observation failed"
+    (should (equal "execution-io: observation failed"
                    (plist-get failed :header)))
     (should-not (plist-get failed :hidden-p)))
   :doc "a collected command failure does not display as failed input"
   (let ((row (niwa-tool-exec--render-bash
-              "WriteStdin" '(:chars "yes\n") "failed command"
+              "execution-io" '(:chars "yes\n") "failed command"
               '(:status error :outcome failure :state completed
                         :execution-control input :control-succeeded-p t))))
-    (should (equal "WriteStdin: sent input" (plist-get row :header))))
+    (should (equal "execution-io: sent input" (plist-get row :header))))
   :doc "marks stopped and lost executions explicitly"
   (let ((row (niwa-tool-exec--render-bash
-              "Bash" '(:command "sleep 10") ""
+              "bash" '(:command "sleep 10") ""
               '(:state completed :termination stopped :outcome failure
                 :status error))))
     (should (string-match-p " · stopped" (plist-get row :header)))
@@ -2006,14 +2006,14 @@ A synchronous result must come with exactly one matching acknowledgement."
            "timed out"
            (plist-get
             (niwa-tool-exec--render-bash
-             "Bash" '(:command "tail -f x") ""
+             "bash" '(:command "tail -f x") ""
              '(:state completed :termination timed-out :outcome failure
                :status error))
             :header)))
   (should (eq 'error
               (plist-get
                (niwa-tool-exec--render-bash
-                "Bash" '(:command "false") ""
+                "bash" '(:command "false") ""
                 '(:state completed :termination exited :exit-code 1
                   :outcome failure :status error))
                :status)))
@@ -2029,7 +2029,7 @@ A synchronous result must come with exactly one matching acknowledgement."
            "signaled"
            (plist-get
             (niwa-tool-exec--render-bash
-             "Bash" '(:command "sleep 10") ""
+             "bash" '(:command "sleep 10") ""
              '(:state completed :termination signaled :exit-code 13
                       :outcome failure))
             :header)))
@@ -2052,7 +2052,7 @@ A synchronous result must come with exactly one matching acknowledgement."
            "lost execution"
            (plist-get
             (niwa-tool-exec--render-bash
-             "Bash" '(:command "sleep 10") "" '(:state lost :status error))
+             "bash" '(:command "sleep 10") "" '(:state lost :status error))
             :header))))
 
 (provide 'test-niwa-tool-exec)

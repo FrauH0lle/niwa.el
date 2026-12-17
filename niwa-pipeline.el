@@ -1551,7 +1551,7 @@ possibly-updated context."
                    (niwa-pipeline--truncate-result result tool t)
                  (niwa-pipeline--persist-result
                   result tool session buffer
-                  (and (equal (niwa-tool-name tool) "Bash")
+                  (and (equal (niwa-tool-name tool) "bash")
                        (eq 'read-only
                            (plist-get
                             (niwa-bash-analysis-analyze
@@ -1867,12 +1867,12 @@ dispatch defers and retries once the transport is idle instead of
 failing the call.  Any error the assertion still signals must settle
 the tool call as a canonical error result rather than escape."
   (let* ((session (plist-get context :session))
-         ;; Bash owns mutation admission after hooks and argument analysis in
+         ;; bash owns mutation admission after hooks and argument analysis in
          ;; `niwa-execution-start-bash'.  Its static mutating-tool flag must
          ;; not materialize session state for readers or denied Plan calls.
          (mutating-p (and session
                           (not (niwa-tool-read-only-p tool))
-                          (not (equal (niwa-tool-name tool) "Bash"))))
+                          (not (equal (niwa-tool-name tool) "bash"))))
          (workdir (plist-get context :default-directory))
          (cancel-cell (plist-get context :cancel-cell))
          (key (list 'tool-dispatch

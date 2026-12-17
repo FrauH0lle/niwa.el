@@ -288,9 +288,9 @@
     (setq-local gptel-mode t
                 niwa--session (niwa-session--create))
     (insert "Task.\n"
-            "#+begin_tool Bash\n"
+            "#+begin_tool bash\n"
             (propertize
-             (concat "(:name \"Bash\" :args (:command \"true\"))\n\n"
+             (concat "(:name \"bash\" :args (:command \"true\"))\n\n"
                      "Completed.\n"
                      (niwa--format-hook-audit-record
                       '(:type tool-input-repair :state committed))

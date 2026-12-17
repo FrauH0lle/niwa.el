@@ -365,7 +365,7 @@
     (setf (gptel-fsm-handlers request) (copy-alist (gptel-fsm-handlers request)))
     (setf (alist-get 'TRET (gptel-fsm-handlers request)) (list #'ignore))
     (setf (plist-get (gptel-fsm-info request) :tool-use)
-          (list (list :name "Bash" :args '(:command "true"))))
+          (list (list :name "bash" :args '(:command "true"))))
     (niwa-test--with-captured-diagnostics diagnostics
       (gptel--fsm-transition request 'TOOL))
     (should (eq 'error (plist-get result :outcome)))

@@ -523,12 +523,12 @@
                          (plist-get (niwa-collaboration--child-execution-facts
                                      room "/root/child" "exec-1")
                                     :execution-output)))
-          ;; A normally settled Bash updates its row and leaves only a
+          ;; A normally settled bash updates its row and leaves only a
           ;; breadcrumb audit: it need not emit execution-completion.
           (with-current-buffer child
             (erase-buffer)
             (let ((start (point)))
-              (insert "(:name \"Bash\" :args (:command \"exit 2\"))\ninitial")
+              (insert "(:name \"bash\" :args (:command \"exit 2\"))\ninitial")
               (insert (niwa-tool-render-data-format
                        '(:execution-id "exec-1" :command "exit 2"
                          :state completed :outcome failure :status error
@@ -655,7 +655,7 @@
                      (delay-mode-hooks (org-mode))
                      (setq-local niwa--session own-session)
                      (let ((start (point)))
-                       (insert "(:name \"Bash\" :args (:command \"echo done\"))\ninitial")
+                       (insert "(:name \"bash\" :args (:command \"echo done\"))\ninitial")
                        (insert (niwa-tool-render-data-format
                                 (list :execution-id id :command "echo done"
                                       :state 'completed :outcome 'success
@@ -727,7 +727,7 @@
       (when (buffer-live-p parent) (kill-buffer parent))
       (when (buffer-live-p child) (kill-buffer child))
       (delete-directory directory t)))
-  :doc "local nested Bash audit supplies retained output without a child row or artifact"
+  :doc "local nested bash audit supplies retained output without a child row or artifact"
   (let* ((directory (make-temp-file "niwa-nested-guest-result-" t))
          (session (niwa-session--create :name "root" :save-path directory))
          (child-session (niwa-session--create

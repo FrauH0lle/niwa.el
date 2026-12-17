@@ -74,7 +74,7 @@ test('long agent attribution and task owners fit phone and desktop', async () =>
         window.agentView.open({path: '/root/archived', segment: 2, revealTool: 'archive-tool'});
         window.agentView.handle({reqId: window.agentSent.at(-1).reqId, final: true, segment: 2,
           records: [{id: 'archive-row', kind: 'tool', toolUseId: 'archive-tool',
-            presentation: {name: 'Bash', body: 'Archived child output', collapsed: true}}]});
+            presentation: {name: 'bash', body: 'Archived child output', collapsed: true}}]});
       });
       assert.equal(await page.evaluate(() => window.agentSent.at(-1).segment), 2);
       assert.equal(await page.locator('[data-record-id="archive-row"] details').evaluate(node => node.open), true);

@@ -1903,7 +1903,7 @@ Runs from a buffer-local hook, so the current buffer names the room."
         ;; Empty-input observations have no pending row, but their owner may
         ;; now have a new live output tail or terminal facts to publish.
         (when (or entry
-                  (and (equal (plist-get info :name) "WriteStdin")
+                  (and (equal (plist-get info :name) "execution-io")
                        (equal (or (plist-get (plist-get info :args) :chars) "") "")))
           (niwa-collaboration--publish room)))))
   nil)

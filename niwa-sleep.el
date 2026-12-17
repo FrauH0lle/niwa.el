@@ -4,7 +4,7 @@
 
 ;; Holds one operating-system sleep inhibitor while this Emacs has work that
 ;; system sleep would interrupt: a running or settling turn, a live managed
-;; command, a live Monitor, a session wake-up due within
+;; command, a live monitor, a session wake-up due within
 ;; `niwa-sleep-wake-up-horizon', or an open collaboration share within its idle
 ;; allowance.  Workspace schedules never hold sleep.  Only sleep is blocked; screen blanking and locking are unaffected.
 ;;
@@ -59,7 +59,7 @@
 (defcustom niwa-sleep-inhibit nil
   "Non-nil means block system sleep while niwa has work in progress.
 The work that counts is a running or settling turn, a live managed command,
-a live Monitor, a session wake-up due within `niwa-sleep-wake-up-horizon',
+a live monitor, a session wake-up due within `niwa-sleep-wake-up-horizon',
 and an open collaboration share within its idle allowance.  Only sleep is
 blocked, not screen blanking or locking.  The block is held by
 `niwa-sleep-inhibit-command'.  Setting this through Customize applies at

@@ -98,13 +98,13 @@ The architecture track runs this skill unattended, with the overrides in
   One full affected run on the final tree is enough; the integrator's merge
   check repeats it. Never `pkill -f` a pattern shared with other agents' runs; a
   worker that kills a test run kills its whole process group.
-- During a planned pause (spent window), stop the reminder Monitor, restart
+- During a planned pause (spent window), stop the reminder monitor, restart
   the watchdog with `--heartbeat 50` (pauses over an hour; see
   [BUDGET.md](BUDGET.md)), and arm one wake timer for the window reset. The
   watchdog prints only state changes, so a healthy run wakes nobody.
-- A Monitor lives at most one hour: start the watchdog and the reminder with
+- A monitor lives at most one hour: start the watchdog and the reminder with
   `timeout_ms` 3600000, record their expiry in the ledger, and re-arm each
-  before it expires. The wake timer is a yielded Bash `sleep` whose
+  before it expires. The wake timer is a yielded bash `sleep` whose
   completion wakes the coordinator.
 - Agents that serve repeated requests (reviewer, proxy user, second opinion)
   end their turn between requests: an agent waiting in `WaitAgent` holds an
@@ -140,9 +140,9 @@ The architecture track runs this skill unattended, with the overrides in
    Done when the ledger holds the intake answers.
 2. **Budget.** Follow [BUDGET.md](BUDGET.md): read the quota, write the window
    schedule, cutoffs and reserve into the ledger, and start the reminder
-   Monitor.
+   monitor.
    Done when the ledger holds the schedule.
-3. **Watchdog.** Get Emacs's PID with `(emacs-pid)`, then start a Monitor
+3. **Watchdog.** Get Emacs's PID with `(emacs-pid)`, then start a monitor
    (unconfined, it must see Emacs) running
    `.niwa/skills/weekly-sweep/watchdog.sh PID`. On `PRESSURE` or `STALL`,
    pause dispatch and reduce active workers.

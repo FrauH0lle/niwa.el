@@ -21,7 +21,7 @@ on the workspace note; after send they update its live session. A durable note
 layer reapplies isolation, input recording and conversation keys after preset
 changes and resume, without replacing the base preset's `:system` or tools.
 It filters only the `journal`, `active-goal` and `goal-policy` prompt components.
-The session uses ordinary editing tools, with Bash targeted at the Note draft
+The session uses ordinary editing tools, with bash targeted at the Note draft
 and source patches prepared for Note Apply. Its automatic observations
 include project instructions, environment, tools, the skill catalog pointer, resource
 descriptions and memory. It excludes journal digests, another chat's history,
@@ -1527,10 +1527,10 @@ settles before stopping any remaining Monitors and publishing the final
 state. The requester sees that it is waiting for the owner, not a count of
 processes it cannot inspect.
 
-A live Monitor holds the handoff open even when it has no events. To hand
+A live monitor holds the handoff open even when it has no events. To hand
 over before it exits or its timeout expires (up to one hour), open `/ps` on
-the owning machine and press `k` on the Monitor row named in the banner.
-The Monitor does not restart on the new owner.
+the owning machine and press `k` on the monitor row named in the banner.
+The monitor does not restart on the new owner.
 
 `niwa-take-control`, also bound to the read-only interaction's `r` key,
 routes
@@ -2083,7 +2083,7 @@ removes only its own record identities from the live queue, preserves
 unrelated arrivals, discards its staged batch, and acknowledges the failure.
 The producer keeps its unread output and may deliver again. An execution's
 terminal result retries with a stable record identity, a hash of its owner and
-execution id. Monitor batches stay pending, with their lines retained, until
+execution id. monitor batches stay pending, with their lines retained, until
 acknowledged, and are retried only after a definitive rollback; a retry builds
 new records, so a monitor batch's mail identities are not guaranteed to repeat.
 An uncertain outcome retains the job instead of retrying (below).
@@ -2736,7 +2736,7 @@ before rendering the view. The scan proceeds newest to oldest: a later
 `execution-archive` or `execution-completion` record marks an older copy as
 archived/superseded. Structured execution rows in later segments provide the
 same successor evidence, including rows retained in a compacted tail; a row
-with no successor becomes `lost`. For each lost Monitor, resume publishes a
+with no successor becomes `lost`. For each lost monitor, resume publishes a
 non-waking root mailbox notice with the same repair, for the next model turn.
 Reconciliation can change transcript length;
 both fork staging and restored-buffer hydration reserialize `GPTEL_BOUNDS`
@@ -3116,7 +3116,7 @@ version. Legacy snapshots, mixed or ambiguous paths, dirty buffers, links,
 remote files, and creations, deletions and binary changes are not selected.
 Separate, best-effort Git snapshots bookend supported local workspace turns,
 not TRAMP or Plan/Note draft work. The unselected candidate section lists
-saved differences they observed, including Bash, eval and human saves, without
+saved differences they observed, including bash, eval and human saves, without
 attributing the changes to any one actor. A candidate for the same
 file leaves the checked tool edit in place or reports that it cannot separate
 the changes. A candidate whose saved postimage no longer matches is held;
@@ -3133,7 +3133,7 @@ children and worktrees are kept; forks after the boundary become detached from
 the Source's visible history.
 
 Every settled model turn, including the first, owns a durable pre-turn
-checkpoint. The review groups untracked Bash, eval, Agent and SendMessage effects
+checkpoint. The review groups untracked bash, eval, Agent and SendMessage effects
 by tool and shows capture gaps separately. Gaps don't block conversation
 Rewind. The superseded head stays published for conversation-only Redo.
 
@@ -3609,9 +3609,9 @@ Emacs has work that sleep would interrupt. The work that counts is:
 
 - a root or agent turn that is running or settling (`niwa-busy-p`),
   including one waiting on a question or Plan approval;
-- a live managed command other than Monitor, including a yielded Bash command
+- a live managed command other than monitor, including a yielded bash command
   that outlives its turn (`niwa-execution-working-p`);
-- a live Monitor (`niwa-execution-monitoring-p`, reason `monitor watching`).
+- a live monitor (`niwa-execution-monitoring-p`, reason `monitor watching`).
   Monitors last at most an hour and are re-armed explicitly, so this cannot
   leak; they stay excluded from `niwa-execution-working-p`;
 - a pending session wake-up due within `niwa-sleep-wake-up-horizon` (default

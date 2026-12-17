@@ -431,7 +431,7 @@ is conservatively treated as still draining."
     "the view")))
 
 (defun niwa-session-control-transfer--only-monitors (session)
-  "Return Monitor IDs when nothing else blocks SESSION's handover."
+  "Return monitor IDs when nothing else blocks SESSION's handover."
   (when-let* ((ids (niwa-execution-session-only-monitors session))
               ((not (niwa-session-control-transfer--blocker session t))))
     ids))

@@ -169,7 +169,7 @@ Return the path for a follow-up through the decoded configuration."
                                           '(("niwa" "ListExecutions")))))
            (niwa-execution-mailbox-delivery-function #'niwa-tool-exec-handle-execution-event)
            (run (symbol-function 'niwa-agent-exec-run))
-           (stop (list "StopExecution" :execution_id nil))
+           (stop (list "execution-stop" :execution_id nil))
            id)
       (unwind-protect
           ;; Attach the real job only once the invocation and owner buffer exist.
@@ -198,7 +198,7 @@ Return the path for a follow-up through the decoded configuration."
               (should-not (string-match-p "private-marker\\|ordinary-file-marker\\|output_path=" result))
               (dolist (denial (list output tools file))
                 (should (string-search "Outside this inspection" denial)))
-              (should (string-search (if (eq engine 'gptel) "Unknown tool StopExecution"
+              (should (string-search (if (eq engine 'gptel) "Unknown tool execution-stop"
                                        "lacks its admitted tool") action))))
         (when id (test-niwa-execution--stop-all session owner (list id)))))))
 

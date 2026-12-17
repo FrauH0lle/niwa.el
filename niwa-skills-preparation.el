@@ -451,13 +451,13 @@ prompt, which only a tool result has stripped for it."
 
 (defun niwa-skills-preparation--run-shell-command-async
     (command marker callback &optional hooks)
-  "Run COMMAND through the Bash tool pipeline, then call CALLBACK.
+  "Run COMMAND through the bash tool pipeline, then call CALLBACK.
 
 CALLBACK receives either \\=(:status ok :output STRING) or
 \\=(:status error :reason SYMBOL :message STRING).  MARKER is the
 original shell-injection marker used in diagnostics.  HOOKS are the
 skill's hooks for this call only."
-  (let ((tool (niwa-tool-ensure "Bash")))
+  (let ((tool (niwa-tool-ensure "bash")))
     (when tool
       (setq tool (copy-niwa-tool tool))
       (setf (niwa-tool-args tool)
@@ -472,7 +472,7 @@ skill's hooks for this call only."
      ((null tool)
       (funcall callback
                `(:status error :reason shell-failure
-                         :message "Bash tool is not registered.")))
+                         :message "bash tool is not registered.")))
      (t
       (condition-case err
           (progn

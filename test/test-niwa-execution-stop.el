@@ -149,7 +149,7 @@
 (niwa-deftest niwa-execution-count-user ()
   ,test
   (test)
-  :doc "counts only live managed Bash executions"
+  :doc "counts only live managed bash executions"
   (let* ((root (make-temp-file "niwa-managed-user-count-" t))
          (session (test-niwa-execution--session root))
          done)

@@ -1,8 +1,8 @@
-;;; niwa-tool-exec.el --- Bash and eval tool adapters -*- lexical-binding: t -*-
+;;; niwa-tool-exec.el --- bash and eval tool adapters -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
-;; Bash and eval lifecycle adapters, result formatting, and rendering.
+;; bash and eval lifecycle adapters, result formatting, and rendering.
 ;; Registration lives in `niwa-tool-exec-registration'.
 ;; `niwa-execution' owns their operating-system children;
 
@@ -68,10 +68,10 @@
 
 ;;
 
-;;; Bash
+;;; bash
 
 (defun niwa-tool-exec--bash-yield-time-ms (input)
-  "Return the Bash yield time in milliseconds from INPUT.
+  "Return the bash yield time in milliseconds from INPUT.
 The declared schema range is enforced by the input-repair pipeline
 before the handler runs, so only the omitted-argument default remains
 handler policy."
@@ -90,7 +90,7 @@ writes use 250-30000ms and pure polls use 5000-300000ms."
 
 (defun niwa-tool-exec--execution-artifact-directory (session read-only-p)
   "Return SESSION's retained execution artifact directory, if available.
-Return nil for remote targets so live Bash and Monitor output stays in a
+Return nil for remote targets so live bash and monitor output stays in a
 client-local spool.  A process filter must not write into a busy TRAMP
 connection.  Recoverable output is published to the session separately.
 For READ-ONLY-P commands, do not initialize storage or Git exclusions;
@@ -229,7 +229,7 @@ matching rule wins:
   2. a timeout termination (timeout, timed-out, expired)
   3. termination or outcome lost: the end was never observed, so it is `lost'
   4. a failure outcome (failure, errored)
-  5. a Bash outcome that is not a failure (success, no-match, different, false)
+  5. a bash outcome that is not a failure (success, no-match, different, false)
   6. anything else, such as a monitor that exited without an outcome or an
      unknown outcome value: `ended', which claims neither success nor failure."
   (let ((termination (and termination (format "%s" termination)))
@@ -263,7 +263,7 @@ when non-nil, supplies the authored source before trusted Git hardening."
 
 (defun niwa-tool-exec--pipeline-facts (source codes)
   "Return final pipeline facts for SOURCE and observed CODES.
-Expected grep/diff/test statuses retain their ordinary Bash outcomes.
+Expected grep/diff/test statuses retain their ordinary bash outcomes.
 Upstream SIGPIPE is benign when a downstream stage succeeded."
   (let* ((stages (niwa-bash-analysis-final-pipeline source (length codes)))
          (index 0)
@@ -483,20 +483,20 @@ wakes an idle model once secured; a stopped one does not."
             ('stopped "stopped")
             ('exited (format "exited with code %s" (plist-get facts :exit-code)))
             (_ (format "ended (%s)" termination)))))
-    (format "Monitor %s: %s (%d events)."
+    (format "monitor %s: %s (%d events)."
             (or (plist-get facts :description) "") notice
             (or (plist-get facts :event-count) 0))))
 
 (defun niwa-tool-exec--monitor (callback args)
   "Start a root-owned stdout event monitor from ARGS; return via CALLBACK."
   (unless (equal (niwa-current-origin) "/root")
-    (error "Monitor is available only to /root"))
+    (error "Tool monitor is available only to /root"))
   (when (plist-member args :tty)
-    (error "Monitor does not support tty"))
+    (error "Tool monitor does not support tty"))
   (niwa-tool-exec--bash callback args 'monitor))
 
 (defun niwa-tool-exec--bash (callback args &optional kind)
-  "Execute a Bash command and return its output.
+  "Execute a bash command and return its output.
 CALLBACK receives the envelope.  ARGS has :command; KIND may be `monitor'."
   (let ((command (plist-get args :command))
         (tty (plist-get args :tty)))
@@ -539,7 +539,7 @@ CALLBACK receives the envelope.  ARGS has :command; KIND may be `monitor'."
             (unless (plist-get args :wait-for-completion-p)
               (niwa-tool-exec--bash-yield-time-ms args))))
       (unless session
-        (error "Bash requires an active session"))
+        (error "Tool bash requires an active session"))
       (niwa-execution-start-bash
        (lambda (observation)
          (funcall
@@ -580,7 +580,7 @@ CALLBACK receives the envelope.  ARGS has :command; KIND may be `monitor'."
     (unless (stringp chars)
       (error "Parameter chars must be a string"))
     (unless session
-      (error "WriteStdin requires an active session"))
+      (error "Tool execution-io requires an active session"))
     (niwa-telemetry-record-audit
      session 'execution-observe-requested
      :execution-id execution-id
@@ -625,7 +625,7 @@ CALLBACK receives the envelope.  ARGS has :command; KIND may be `monitor'."
     (unless (and (stringp execution-id) (not (string-empty-p execution-id)))
       (error "Parameter execution_id is required"))
     (unless session
-      (error "StopExecution requires an active session"))
+      (error "Tool execution-stop requires an active session"))
     (niwa-execution-stop
      session owner execution-id
      (lambda (observation)
@@ -821,7 +821,7 @@ ARGS carries the original tool arguments, including the yield interval."
           (when-let* ((session (niwa-queue--current-session))
                       (target (niwa-session-execution-target session))
                       ((niwa-execution-target-remote-p target)))
-            (error "Batch eval is unavailable for remote sessions; use live eval or Bash on the execution target"))
+            (error "Batch eval is unavailable for remote sessions; use live eval or bash on the execution target"))
           (niwa-tool-exec--eval-batch callback expression result-format args))
       (let ((default-directory (niwa-conversation-working-directory)))
         (niwa-eval-bridge-run
@@ -835,13 +835,13 @@ ARGS carries the original tool arguments, including the yield interval."
 ;;; Renderers
 
 (defun niwa-tool-exec--render-bash (name args result render-data)
-  "Rendering plist for the Bash tool.
-NAME is \"Bash\".  ARGS carries `:command'.  RESULT is stdout/stderr.
+  "Rendering plist for the bash tool.
+NAME is \"bash\".  ARGS carries `:command'.  RESULT is stdout/stderr.
 Header shows the command and minimal state; the expanded body retains
 the full command, bounded output and execution details."
   (when (stringp result)
-    (let* ((write-stdin-p (equal name "WriteStdin"))
-           (stop-p (equal name "StopExecution"))
+    (let* ((write-stdin-p (equal name "execution-io"))
+           (stop-p (equal name "execution-stop"))
            (cmd (or (plist-get args :command) ""))
            (first-line (car (split-string cmd "\n")))
            (control
@@ -913,25 +913,25 @@ the full command, bounded output and execution details."
       (list :header
             (cond
              ((eq control 'poll)
-              (format "WriteStdin: observation %s"
+              (format "execution-io: observation %s"
                       (if (and (eq status 'error)
                                (not (plist-get render-data :control-succeeded-p)))
                           "failed" (or label "finished"))))
              ((eq control 'input)
-              (format "WriteStdin: %s%s"
+              (format "execution-io: %s%s"
                       (if (equal (plist-get args :chars) "\C-c")
                           "interrupted process" "sent input")
                       (if (and (eq status 'error)
                                (not (plist-get render-data :control-succeeded-p)))
                           " · failed" "")))
-             (stop-p (format "StopExecution: %s"
+             (stop-p (format "execution-stop: %s"
                              (if (eq status 'error) "failed"
                                (or label "stopped"))))
              (t (concat
                  (if (eq (plist-get render-data :kind) 'monitor)
                      (format "Watching: %s" (or (plist-get render-data :description)
                                                (plist-get args :description) ""))
-                   (format "%s: %s" (or name "Bash")
+                   (format "%s: %s" (or name "bash")
                            (niwa--truncate-display first-line 60 "...")))
                  (and label (format " · %s" label))
                  (when (and (not (eq (plist-get render-data :kind) 'monitor))

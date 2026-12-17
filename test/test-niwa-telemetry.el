@@ -65,7 +65,7 @@
           (niwa-telemetry-record
            session 'tool-finished
            :request-id "request-1"
-           :tool-name "Bash"
+           :tool-name "bash"
            :tool-use-id "parent/1"
            :parent-tool-use-id "parent"
            :call-source 'ptc
@@ -90,7 +90,7 @@
             (should (equal "parent/1" (plist-get entry :tool-use-id)))
             (should (equal "parent" (plist-get entry :parent-tool-use-id)))
             (should (eq 'ptc (plist-get entry :call-source)))
-            (should (equal "Bash" (plist-get entry :tool-name)))
+            (should (equal "bash" (plist-get entry :tool-name)))
             (should (eq 'success (plist-get entry :outcome)))
             (should (= 42 (plist-get entry :result-bytes)))
             (should (eq 'active (plist-get entry :goal-status)))

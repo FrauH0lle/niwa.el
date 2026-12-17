@@ -21,8 +21,8 @@
   (concat "historical output: \"quoted\" \\ path\n"
           "<!-- niwa-render-data -->\n(:status error)\n"
           "<!-- /niwa-render-data -->\n"
-          "#+end_tool\n#+begin_tool (Bash :command \"old test\")\n"
-          "(:name \"Bash\" :args (:command \"old test\"))\n\n"
+          "#+end_tool\n#+begin_tool (bash :command \"old test\")\n"
+          "(:name \"bash\" :args (:command \"old test\"))\n\n"
           "old failure, not a new execution\n#+end_tool\n"
           "complete output tail\n"
           "#+begin_reasoning\nquoted unclosed reasoning\n")
@@ -36,8 +36,8 @@
     (with-temp-buffer
       (org-mode)
       (let ((begin (point)))
-        (insert "#+begin_tool (Bash :command \"cat transcript\")\n"
-                "(:name \"Bash\" :args (:command \"cat transcript\"))\n\n"
+        (insert "#+begin_tool (bash :command \"cat transcript\")\n"
+                "(:name \"bash\" :args (:command \"cat transcript\"))\n\n"
                 "printed transcript\n")
         (let ((metadata-start (point)))
           (insert (niwa-tool-render-data-format
@@ -90,12 +90,12 @@
        context (lambda (updated) (setq attached (plist-get updated :result))) nil)
       (with-current-buffer data-buf
         (goto-char (point-max))
-        (let* ((tool (gptel-make-tool :name "Bash" :function #'ignore
+        (let* ((tool (gptel-make-tool :name "bash" :function #'ignore
                                       :args '((:name "command" :type string))))
                (gptel-include-tool-results t)
                (info (list :buffer data-buf :position (point-marker)
                            :callback #'gptel--insert-response :tools (list tool)
-                           :tool-use (list (list :id "real-call" :name "Bash"
+                           :tool-use (list (list :id "real-call" :name "bash"
                                                  :args '(:command "cat transcript")
                                                  :result attached)))))
           (gptel--display-tool-results
@@ -130,12 +130,12 @@
              (should-not niwa-view-render--batch)))
           (should (equal "> draft\nsecond line" (niwa-view-composer-draft-text nil t)))
           (goto-char (point-min))
-          (search-forward "Bash: cat transcript")
+          (search-forward "bash: cat transcript")
           (let ((row (match-beginning 0)))
             (should (eq 'tool-summary (get-text-property row 'niwa-view-type)))
-            (should (string-search "✓ Bash: cat transcript" (buffer-string)))
+            (should (string-search "✓ bash: cat transcript" (buffer-string)))
             (should (string-search "Read: neighbor.el" (buffer-string)))
-            (should-not (string-search "? Bash" (buffer-string)))
+            (should-not (string-search "? bash" (buffer-string)))
             (if expanded
                 (should-not (get-text-property row 'niwa-view-collapsed))
               (goto-char row)
@@ -150,7 +150,7 @@
   :doc "reads large metadata once while resumable indexing skips its quoted controls"
   (with-temp-buffer
     (org-mode)
-    (insert "#+begin_tool\n(:name \"Bash\" :args (:command \"cat transcript\"))\n\nprinted transcript\n")
+    (insert "#+begin_tool\n(:name \"bash\" :args (:command \"cat transcript\"))\n\nprinted transcript\n")
     (let* ((payload (mapconcat (lambda (_)
                                 (concat (make-string 1024 ?x) "\n"
                                         niwa-view-metadata-test--output))

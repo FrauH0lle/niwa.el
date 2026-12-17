@@ -294,7 +294,7 @@ remain held until the Goal resumes. Once a Goal is complete, the next queued
 follow-up is an ordinary non-Goal message. There is no maximum-turn or no-tool
 heuristic.
 
-A due [wake-up](tools.md#schedule), like agent mail, a Monitor event or a
+A due [wake-up](tools.md#schedule), like agent mail, a monitor event or a
 background command's completion, starts a background-event turn with fixed
 trigger text, never the continuation text. It does not resume a paused,
 blocked, or budget-limited Goal, which stays as it was, and its settlement

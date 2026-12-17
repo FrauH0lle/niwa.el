@@ -28,7 +28,7 @@
                         'gptel '(tool . "outer")))
     (insert (niwa-tool-render-data-format
              '(:kind ptc :calls
-               ((:id "outer/1" :tool "Bash" :status success
+               ((:id "outer/1" :tool "bash" :status success
                  :render-data (:execution-id "exec-old" :state completed
                                :execution-output "retained output"))))
              "outer"))

@@ -249,7 +249,7 @@
       (unwind-protect
           (delete-directory root t)
         (tramp-cleanup-all-connections))))
-  :doc "ordinary Bash output remains merged when separation is not requested"
+  :doc "ordinary bash output remains merged when separation is not requested"
   (let (result stdout stderr child)
     (unwind-protect
         (progn

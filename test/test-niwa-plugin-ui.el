@@ -97,7 +97,7 @@
     (niwa-plugins-enable "demo" workspace)
     (make-directory (file-name-concat winning-root "hooks") t)
     (with-temp-file (file-name-concat winning-root "hooks" "hooks.json")
-      (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\","
+      (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\","
               "\"hooks\":[{\"type\":\"command\","
               "\"command\":\"echo row\"}]}]}}"))
     (niwa-plugins-test--write-manifest
@@ -125,7 +125,7 @@
 		       (should (string-match-p "Shadowed sources" details))
         (should (string-match-p "shadowed active:" details))
         (should (string-match-p
-                 "Handlers: PreToolUse \\[Bash\\]: command echo row"
+                 "Handlers: PreToolUse \\[bash\\]: command echo row"
                  details))
         (should (string-match-p
                  (regexp-quote (niwa-plugins-plugin-data-dir
@@ -179,7 +179,7 @@
   (let ((root (niwa-plugins-test--plugin-root user-dir "repo")))
     (make-directory (file-name-concat root "hooks") t)
     (with-temp-file (file-name-concat root "hooks" "hooks.json")
-      (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\","
+      (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\","
               "\"hooks\":[{\"type\":\"command\","
               "\"command\":\"echo action\"}]}]}}"))
     (niwa-plugins-test--write-manifest
@@ -236,7 +236,7 @@
                 (make-directory (file-name-concat root "hooks") t)
                 (with-temp-file (file-name-concat root "hooks" "hooks.json")
                   (insert (concat "{\"hooks\":{\"PreToolUse\":[{"
-                                  "\"matcher\":\"Bash\",\"hooks\":[{"
+                                  "\"matcher\":\"bash\",\"hooks\":[{"
                                   "\"type\":\"command\","
                                   "\"command\":\"echo action\"}]}]}}"))))
               (niwa-plugins-test--write-manifest
@@ -642,7 +642,7 @@
          calls)
     (make-directory (file-name-concat root "hooks") t)
     (with-temp-file (file-name-concat root "hooks" "hooks.json")
-      (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\","
+      (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\","
               "\"hooks\":[{\"type\":\"command\","
               "\"command\":\"echo demo\"}]}]}}"))
     (niwa-plugins-test--write-manifest
@@ -684,7 +684,7 @@
                (lambda (_directory _args)
                  (with-temp-file (file-name-concat
                                   root "hooks" "hooks.json")
-                   (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"Bash\","
+                   (insert "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"bash\","
                            "\"hooks\":[{\"type\":\"command\","
                            "\"command\":\"echo changed\"}]}]}}"))
                  (list 0 ""))))

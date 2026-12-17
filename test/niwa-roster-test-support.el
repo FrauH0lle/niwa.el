@@ -168,7 +168,7 @@ deferred tool), individual reply and rendered view buffer."
           reply (niwa-view--ensure (current-buffer)))))
 
 (defun niwa-roster-test--offer (call &optional origin)
-  "Sample ORIGIN's offer during CALL, using Bash for a turn without Read.
+  "Sample ORIGIN's offer during CALL, using bash for a turn without Read.
 Return native and deferred names, native and bridge inspections, and
 the promoted subset of the native offer."
   (let* (observed inspections bridge promotions native deferred
@@ -191,10 +191,10 @@ the promoted subset of the native offer."
                 (pcase call
                   ('Read '(("Read" :file_path "tools://")))
                   ('Eval '(("eval" :expression "(niwa-call-tool \"Read\" :file_path \"tools://\")")))
-                  ('Bash '(("Bash" :command "true" :description "Check shell")))) nil origin))
+                  ('bash '(("bash" :command "true" :description "Check shell")))) nil origin))
          (wire (car turn)) (reply (car (nth 4 turn))) (start 0) (case-fold-search nil))
     (should observed)
-    (if (eq call 'Bash) (setq native wire)
+    (if (eq call 'bash) (setq native wire)
       ;; The Eval receipt can repeat the child's entire result.
       (setq reply (substring reply 0 (string-search niwa-tool-render-data-open reply)))
       (while (string-match "tools://[^ ]+ \\([^ ]+\\) \\[\\(Native\\|live eval\\);" reply start)

@@ -568,7 +568,7 @@
             (setq id (niwa-request-exchange-id (niwa-request-begin session)))
             (insert "Discuss Delegate and workspace://requests/example.\n\n")
             (insert "Discuss artifact://example and sessions://current/executions/output/.\n\n")
-            (test-niwa-history-session--tool "Bash" '(:command "echo artifact://example") "Bash evidence")
+            (test-niwa-history-session--tool "bash" '(:command "echo artifact://example") "bash evidence")
             (test-niwa-history-session--tool "Read" '(:file_path "sessions://current/executions/") "Execution status")
             (dolist (path (list (format "sessions://%s/executions/output/secret.log" sid)
                                 "sessions://current/executions/%6futput/" "artifact://secret.log" "artifact://"))
@@ -624,7 +624,7 @@
                                   (niwa-history-search-read-evidence caller sid id)))
                 (should (string-search "Discuss Delegate and workspace://requests/example." text))
                 (should (string-search "Discuss artifact://example and sessions://current/executions/output/." text))
-                (should (string-search "Bash evidence" text))
+                (should (string-search "bash evidence" text))
                 (should (string-search "Execution status" text))
                 (should (= (if (eq session caller) 14 0) (test-niwa-history-session--count "Output " text)))
                 (should (eq (eq session caller) (and (string-search "secret.log" text) t)))
@@ -1209,7 +1209,7 @@
          (gptel-make-fsm :info (list :buffer task :backend nil :data (list :messages []))))
         (goto-char (point-max))
         (test-niwa-history-session--tool "Delegate" '(:action "report") "Private report.")
-        (test-niwa-history-session--tool "Bash" '(:command "check") "Public result."
+        (test-niwa-history-session--tool "bash" '(:command "check") "Public result."
                                          (list :execution-id "check" :output-path output :detail "Hidden facts"))
         (insert (propertize "Public answer.\n" 'gptel 'response))
         (test-niwa-history-session--finish-unreported workspace request)

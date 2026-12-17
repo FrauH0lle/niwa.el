@@ -52,7 +52,7 @@ The current buffer is the owning view."
         (niwa-view-test--insert-data data-buf "Prompt\n" nil)
         (niwa-view-test--insert-data
          data-buf
-         (concat "#+begin_tool\n(:name \"Bash\" :args (:command \"sleep 10\"))\n\noriginal output"
+         (concat "#+begin_tool\n(:name \"bash\" :args (:command \"sleep 10\"))\n\noriginal output"
                  (niwa-tool-render-data-format
                   '(:status success :state running :live-execution-p t) "background")
                  "\n#+end_tool\n")
@@ -63,7 +63,7 @@ The current buffer is the owning view."
         (dolist (id '("other" "last"))
           (niwa-view-test--insert-data
            data-buf
-           (concat "#+begin_tool\n(:name \"Bash\" :args (:command \"sleep 10\"))\n\n"
+           (concat "#+begin_tool\n(:name \"bash\" :args (:command \"sleep 10\"))\n\n"
                    (if (equal id "other") "KEEP TOOL BODY" "last output")
                    (niwa-tool-render-data-format
                     '(:status success :state running :live-execution-p t) id)
@@ -135,11 +135,11 @@ The current buffer is the owning view."
      (niwa-tool--create :name "ToolCall" :category "niwa"
                            :renderer #'ignore))
     (niwa-tool-register
-     (niwa-tool--create :name "Bash" :category "niwa"
+     (niwa-tool--create :name "bash" :category "niwa"
                            :renderer #'niwa-tool-exec--render-bash))
     (niwa-view-test--insert-data
      data-buf
-     (concat "#+begin_tool\n(:name \"Bash\" :args (:command \"true\"))\n\noriginal output"
+     (concat "#+begin_tool\n(:name \"bash\" :args (:command \"true\"))\n\noriginal output"
              (niwa-tool-render-data-format
               '(:status success :state running :live-execution-p t) "earlier")
              "\n#+end_tool\n")
@@ -148,10 +148,10 @@ The current buffer is the owning view."
     (niwa-view-test--insert-data
      data-buf
      (concat
-      "#+begin_tool\n(:name \"ToolCall\" :args (:expression \"(list (Bash :command \\\"sleep 10\\\"))\"))\n\nreturned"
+      "#+begin_tool\n(:name \"ToolCall\" :args (:expression \"(list (bash :command \\\"sleep 10\\\"))\"))\n\nreturned"
       (niwa-tool-render-data-format
        '(:kind ptc :outcome completed
-         :calls ((:id "outer/1" :tool "Bash" :status success
+         :calls ((:id "outer/1" :tool "bash" :status success
                   :args (:command "sleep 10") :result "KEEP NESTED BODY"
                   :render-data (:execution-id "exec-nested" :state running))))
        "outer")
@@ -189,8 +189,8 @@ The current buffer is the owning view."
       (with-current-buffer view-buf
         (should (plist-get (niwa-tool-render-data-for-tool data-buf "outer") :calls))
         (should (string-search (if (eq type 'terminal)
-                                   "Bash: sleep 10 · finished · 7s"
-                                 "Bash: sleep 10 · running · 7s")
+                                   "bash: sleep 10 · finished · 7s"
+                                 "bash: sleep 10 · running · 7s")
                                (buffer-string)))
         (let ((child-position
                (text-property-any (point-min) (niwa-view-transcript-tail)
@@ -210,7 +210,7 @@ The current buffer is the owning view."
     (niwa-view-test--with-buffers
       (niwa-view-test--insert-data
        data-buf
-       "#+begin_tool\n(:name \"Bash\" :args (:command \"true\"))\n\noutput\n#+end_tool\n"
+       "#+begin_tool\n(:name \"bash\" :args (:command \"true\"))\n\noutput\n#+end_tool\n"
        '(tool . "ownership"))
       (with-current-buffer view-buf
         (niwa-view--full-rerender)

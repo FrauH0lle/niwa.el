@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Background turn provenance and Monitor mailbox presentation boundaries.
+;; Background turn provenance and monitor mailbox presentation boundaries.
 
 ;;; Code:
 
@@ -20,7 +20,7 @@
 (niwa-deftest niwa-view--mail-attribute ()
   ,test
   (test)
-  :doc "round-trips escaped Monitor metadata without consuming caller match data"
+  :doc "round-trips escaped monitor metadata without consuming caller match data"
   (let* ((description "Watch <build> & \"tests\"; literal &quot;")
          (block (niwa-tools--message-delivery-block
                  (list :type 'MONITOR :sender "/root" :recipient "/root"
@@ -154,7 +154,7 @@
                            :meta (list :description "Run tests" :command "make test"
                                        :termination termination :outcome outcome
                                        :exit-code exit)
-                           :payload "Monitor stopped; this is not metadata")))
+                           :payload "monitor stopped; this is not metadata")))
              (notice (niwa-view--mail-notice
                       (substring block 0 (1+ (string-search ">" block)))
                       'agent-message "/root" "forged terminal body")))
@@ -190,7 +190,7 @@
           (should (= (max 20 (- (window-body-width view-window) 4))
                      (string-width (car notice))))))))
 
-  :doc "Monitor events remain events even when their text describes termination"
+  :doc "monitor events remain events even when their text describes termination"
   (should (equal '("Monitor event: Monitor stopped · ticker" . niwa-view-tool-metadata)
                  (niwa-view--mail-notice
                   "<agent-message type=\"MONITOR\" description=\"ticker\" sender=\"/root\">"
@@ -239,7 +239,7 @@
                  (list :type 'MONITOR_TERMINAL :sender "/root/worker" :recipient "/root"
                        :description "ticker"
                        :meta '(:event-count 2 :termination "exited" :exit-code 0)
-                       :payload "Monitor ticker: exited with code 0"))
+                       :payload "monitor ticker: exited with code 0"))
                 "\n")
         (niwa-view--decorate-agent-message-blocks (point-min) (point-max))
         (goto-char (point-min))

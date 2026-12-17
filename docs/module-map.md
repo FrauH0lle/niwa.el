@@ -54,7 +54,7 @@ Data model
   niwa-hooks.el            project/user/skill/agent hook loading + runner
   niwa-prompt-submission.el accepted prompt + lifecycle-context transaction
   niwa-bash-analysis.el    conservative shell parsing and normalized command facts
-  niwa-bash-policy.el      Bash classification and reusable rules
+  niwa-bash-policy.el      bash classification and reusable rules
   niwa-bash-git.el         argument-aware Git inspection and hardened launch argv
   niwa-transport.el        remote reentrancy detection and idle-transport deferral
   niwa-sleep.el            OS sleep inhibitor while turns, commands or shares are active
@@ -63,7 +63,7 @@ Data model
   niwa-execution-process.el opaque child, process-group, and spool lifecycle
   niwa-execution-spool.el  asynchronous retired-output compression and disposable logical resource views
   niwa-execution-transcript.el durable execution render data and archive reconciliation
-  niwa-execution-scheduler.el fair session-scoped Bash admission
+  niwa-execution-scheduler.el fair session-scoped bash admission
   niwa-execution-telemetry.el safe execution facts and profiler adaptation
   niwa-eval-capture.el     shared eval value, output, message and backtrace capture
   niwa-pin.el              symlink-refusing opens and writes of authorized tool paths
@@ -308,9 +308,9 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-patch.el       ApplyPatch parsing, matching, proposal baselines and rendering
   niwa-tool-note.el        NoteWrite catalog and handler autoloads
   niwa-tool-code.el        xref-references, xref-definitions, imenu, tree-sitter
-  niwa-tool-exec-registration.el Bash/eval/execution-control catalog and callback autoloads
+  niwa-tool-exec-registration.el bash/eval/execution-control catalog and callback autoloads
   niwa-eval-bridge.el     live Emacs Lisp to ordinary Niwa tool dispatch
-  niwa-tool-exec.el        Bash/eval lifecycle and rendering
+  niwa-tool-exec.el        bash/eval lifecycle and rendering
   niwa-tool-web-registration.el web-search/web-fetch catalog and callback autoloads
   niwa-tool-web.el         web-search/web-fetch execution and rendering
   niwa-interaction-prompt.el  shared interaction overlay lifecycle

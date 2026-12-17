@@ -162,7 +162,7 @@ The current buffer is the owning view."
          (should (looking-at-p "full content here"))))))
 
   :doc "ordinary tool toggles and refreshes preserve following independent deliveries"
-  (dolist (name '("Read" "Bash"))
+  (dolist (name '("Read" "bash"))
     (let ((niwa-view-tool-group-collapse-threshold 0))
       (niwa-view-test--with-buffers
         (niwa-view-test--insert-data

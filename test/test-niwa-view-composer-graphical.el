@@ -430,12 +430,12 @@ end stays visible after the turn starts and after each part."
        data-buf (mapconcat (lambda (n) (format "Earlier line %d.\n" n))
                            (number-sequence 1 180) "") 'response)
       (niwa-view-test--insert-data
-       data-buf "(:name \"Bash\" :args (:command \"make\"))\n\nStarting build\n"
+       data-buf "(:name \"bash\" :args (:command \"make\"))\n\nStarting build\n"
        '(tool . "build"))
       (with-current-buffer view-buf
         (niwa-view--full-rerender)
         (goto-char (point-min))
-        (search-forward "Bash: make")
+        (search-forward "bash: make")
         (niwa-view-toggle-section)
         (should (search-forward "Starting build" nil t)))
       (insert draft)

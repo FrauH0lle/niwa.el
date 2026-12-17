@@ -49,7 +49,7 @@
             (setq-local gptel-system-prompt "Use the session execution target"
                         gptel-tools (mapcar
                                      (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
-                                     '("Read" "ApplyPatch" "Bash")))
+                                     '("Read" "ApplyPatch" "bash")))
             (cl-letf (((symbol-function 'gptel-request)
                        (lambda (&rest _) (ert-fail "Native remote send reached the API")))
                       ((symbol-function 'niwa-claude-code-launch)
@@ -61,11 +61,11 @@
                                                      (args . ((file_path . "input.txt"))))]
                                                    [((name . "ApplyPatch") (id . "remote-patch")
                                                      (args . ((patch . "*** Begin Patch\n*** Update File: input.txt\n@@\n-target evidence\n+reviewed target evidence\n*** End Patch"))))]
-                                                   [((name . "Bash") (id . "remote-bash")
+                                                   [((name . "bash") (id . "remote-bash")
                                                      (args . ((command . "cat input.txt > output.txt; cat output.txt")
                                                               (description . "Verify native target changes")
                                                               (yield_time_ms . 1000))))]])))))))
-              (niwa--insert-user-turn "Read and update the target file, then verify it with Bash")
+              (niwa--insert-user-turn "Read and update the target file, then verify it with bash")
               (niwa--send-request)
               (with-timeout (60 (niwa-abort buffer) (ert-fail "Native remote turn did not settle"))
                 (while (niwa-turn-busy-p buffer) (accept-process-output nil 0.05))))

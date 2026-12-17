@@ -407,7 +407,7 @@ render would see once gptel has written the batch."
 (niwa-deftest niwa-view-stream-handle-execution-event ()
   ,test
   (test)
-  :doc "a Monitor batch neither refreshes its row nor schedules a render"
+  :doc "a monitor batch neither refreshes its row nor schedules a render"
   (niwa-view-stream-test--with-buffers
     (let (touched)
       (cl-letf (((symbol-function 'niwa-view--refresh-tool-row)
@@ -439,7 +439,7 @@ render would see once gptel has written the batch."
            (draft "> quoted\nsecond line")
            (bash-tool
             (niwa-tool--create
-             :name "Bash" :renderer #'niwa-tool-exec--render-bash)))
+             :name "bash" :renderer #'niwa-tool-exec--render-bash)))
       (with-current-buffer data-buf
         (setq-local niwa--session session))
       (with-current-buffer view-buf
@@ -453,13 +453,13 @@ render would see once gptel has written the batch."
              (with-current-buffer view-buf
                (niwa-view-stream-test--draft-offset))))
         (cl-letf (((symbol-function 'niwa-tool-get)
-                   (lambda (name) (and (equal name "Bash") bash-tool)))
+                   (lambda (name) (and (equal name "bash") bash-tool)))
                   ((symbol-function 'niwa-view-render-live-update)
                    #'ignore))
           (with-current-buffer data-buf
             ;; Exactly the plist gptel passes: name and arguments, no id.
             (niwa-view-stream-pre-tool
-             (list :name "Bash" :args '(:command "printf run")
+             (list :name "bash" :args '(:command "printf run")
                    :buffer (buffer-name data-buf)))
             (should-not
              (niwa-view-stream-handle-execution-event
@@ -474,7 +474,7 @@ render would see once gptel has written the batch."
           (with-current-buffer view-buf
             (should (equal 1 (length niwa-view--pending-tool-calls)))
             (let ((label (format "%S" (cdar niwa-view--pending-tool-calls))))
-              (should (equal '("Bash" nil) (cdar niwa-view--pending-tool-calls)))
+              (should (equal '("bash" nil) (cdar niwa-view--pending-tool-calls)))
               (should-not (string-match-p "exec-000001" label))
               (should-not (string-match-p "line 7" label)))
             ;; The tail did reach the execution cache the row renders from.
@@ -496,26 +496,26 @@ render would see once gptel has written the batch."
            (draft "> quoted\nsecond line")
            (bash-tool
            (niwa-tool--create
-             :name "Bash" :renderer #'niwa-tool-exec--render-bash))
+             :name "bash" :renderer #'niwa-tool-exec--render-bash))
            (niwa-view-render-cache-max-entries 1)
            (rerenders 0)
            data-before)
       (with-current-buffer data-buf
         (setq-local niwa--session session)
-        (insert "#+begin_tool (Bash :command \"printf run\")\n")
+        (insert "#+begin_tool (bash :command \"printf run\")\n")
         (let ((start (point))
               (block
                (niwa-tool-render-data-format
                 '(:status success :state running :live-execution-p t)
                 "call-live")))
           (insert
-           (concat "(:name \"Bash\" :args (:command \"printf run\"))\n\ninitial"
+           (concat "(:name \"bash\" :args (:command \"printf run\"))\n\ninitial"
                    block))
           (put-text-property start (point) 'gptel '(tool . "call-live")))
         (insert "#+end_tool\n"
-                "#+begin_tool (Bash :command \"printf new\")\n")
+                "#+begin_tool (bash :command \"printf new\")\n")
         (let ((start (point)))
-          (insert "(:name \"Bash\" :args (:command \"printf new\"))\n\nnew\n")
+          (insert "(:name \"bash\" :args (:command \"printf new\"))\n\nnew\n")
           (put-text-property start (point) 'gptel '(tool . "call-new")))
         (insert "#+end_tool\n")
         (setq data-before (buffer-string)))
@@ -526,7 +526,7 @@ render would see once gptel has written the batch."
         (let ((point-offset (niwa-view-stream-test--draft-offset)))
           (cl-letf (((symbol-function 'niwa-tool-get)
                      (lambda (name)
-                       (and (equal name "Bash") bash-tool)))
+                       (and (equal name "bash") bash-tool)))
                     ((symbol-function 'niwa-view-rerender)
                      (lambda (&optional _buffer)
                        (cl-incf rerenders)
@@ -577,7 +577,7 @@ render would see once gptel has written the batch."
                          (buffer-substring-no-properties
                           (point-min) (niwa-view-transcript-tail))))
             (should (string-match-p
-                     "Bash: printf run · running · 2s"
+                     "bash: printf run · running · 2s"
                      (buffer-substring-no-properties
                       (point-min) (niwa-view-transcript-tail))))
             (should-not
@@ -606,11 +606,11 @@ render would see once gptel has written the batch."
                             (point-min) (niwa-view-transcript-tail))))
               (should-not (string-match-p "whole head" visible))
               (should-not (string-match-p "whole tail" visible))
-              (should (string-match-p "Bash: printf run · finished · 3s"
+              (should (string-match-p "bash: printf run · finished · 3s"
                                       visible)))
             (save-excursion
               (goto-char (point-min))
-              (search-forward "Bash: printf run")
+              (search-forward "bash: printf run")
               (goto-char (match-beginning 0))
               (should (get-text-property (point) 'niwa-view-collapsed))
               (niwa-view-toggle-section)
@@ -635,7 +635,7 @@ render would see once gptel has written the batch."
                             (point-min) (niwa-view-transcript-tail))))
               (should (string-match-p "whole head" visible))
               (should (string-match-p "whole tail" visible))
-              (should (string-match-p "Bash: printf new · running · 2s"
+              (should (string-match-p "bash: printf new · running · 2s"
                                       visible))
               (should-not (string-match-p "new live tail" visible)))
             (should (equal draft (niwa-view-composer-draft-text)))
@@ -671,9 +671,9 @@ render would see once gptel has written the batch."
     (with-current-buffer data-buf
       (should (gethash "call-late"
                        niwa-execution-transcript--pending-terminals))
-      (insert "#+begin_tool (Bash :command \"printf late\")\n")
+      (insert "#+begin_tool (bash :command \"printf late\")\n")
       (let ((start (point)))
-        (insert "(:name \"Bash\" :args (:command \"printf late\"))\n\nyielded\n")
+        (insert "(:name \"bash\" :args (:command \"printf late\"))\n\nyielded\n")
         (put-text-property start (point) 'gptel '(tool . "call-late")))
       (insert "#+end_tool\n")
       (niwa-execution-transcript-retry-pending-terminals data-buf)
@@ -705,9 +705,9 @@ render would see once gptel has written the batch."
             (should (gethash
                      "call-headless"
                      niwa-execution-transcript--pending-terminals))
-            (insert "#+begin_tool (Bash :command \"printf headless\")\n")
+            (insert "#+begin_tool (bash :command \"printf headless\")\n")
             (let ((start (point)))
-              (insert "(:name \"Bash\" :args (:command \"printf headless\"))\n\nyielded\n")
+              (insert "(:name \"bash\" :args (:command \"printf headless\"))\n\nyielded\n")
               (put-text-property start (point) 'gptel
                                  '(tool . "call-headless")))
             (insert "#+end_tool\n")
@@ -782,9 +782,9 @@ turn's later text, live and after reconstruction."
        data-buf "Starting both checks.\n" 'response)
       (with-current-buffer data-buf
         (dolist (call '(("call-slow" . "make slow") ("call-fast" . "make fast")))
-          (insert (format "#+begin_tool (Bash :command %S)\n" (cdr call)))
+          (insert (format "#+begin_tool (bash :command %S)\n" (cdr call)))
           (let ((start (point)))
-            (insert (format "(:name \"Bash\" :args (:command %S))\n\nyielded\n"
+            (insert (format "(:name \"bash\" :args (:command %S))\n\nyielded\n"
                             (cdr call)))
             (put-text-property start (point) 'gptel (cons 'tool (car call))))
           (insert "#+end_tool\n"))
@@ -903,9 +903,9 @@ turn's later text, live and after reconstruction."
                                 :exit-code 0 :outcome success))))
       (with-current-buffer data-buf
         (setq-local niwa--session session)
-        (insert "#+begin_tool (Bash :command \"printf run\")\n")
+        (insert "#+begin_tool (bash :command \"printf run\")\n")
         (let ((start (point)))
-          (insert "(:name \"Bash\" :args (:command \"printf run\"))\n\nyielded\n")
+          (insert "(:name \"bash\" :args (:command \"printf run\"))\n\nyielded\n")
           (put-text-property start (point) 'gptel '(tool . "call-live")))
         (insert "#+end_tool\n"))
       (with-current-buffer view-buf
@@ -984,9 +984,9 @@ turn's later text, live and after reconstruction."
                                  :outcome success))))
       (with-current-buffer data-buf
         (setq-local niwa--session session)
-        (insert "#+begin_tool (Bash :command \"printf late\")\n")
+        (insert "#+begin_tool (bash :command \"printf late\")\n")
         (let ((start (point)))
-          (insert "(:name \"Bash\" :args (:command \"printf late\"))\n\nyielded\n")
+          (insert "(:name \"bash\" :args (:command \"printf late\"))\n\nyielded\n")
           (put-text-property start (point) 'gptel '(tool . "call-late")))
         (insert "#+end_tool\n"))
       (with-current-buffer view-buf
@@ -1149,7 +1149,7 @@ turn's later text, live and after reconstruction."
 
 (niwa-deftest niwa-view-stream-nested-bash-progress ()
   ,test (test)
-  :doc "a nested Bash event refreshes its source-owning row and preserves an open draft"
+  :doc "a nested bash event refreshes its source-owning row and preserves an open draft"
   (niwa-view-stream-test--with-buffers
     (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry))
           (draft "> quoted\nsecond line"))
@@ -1157,15 +1157,15 @@ turn's later text, live and after reconstruction."
        (niwa-tool--create :name "ToolCall" :category "niwa"
                              :renderer #'ignore))
       (niwa-tool-register
-       (niwa-tool--create :name "Bash" :category "niwa"
+       (niwa-tool--create :name "bash" :category "niwa"
                              :renderer #'niwa-tool-exec--render-bash))
       (niwa-view-stream-test--insert-data
        data-buf
        (concat
-        "(:name \"ToolCall\" :args (:expression \"(Bash :command \\\"sleep 10\\\")\"))\n\nOLD OUTPUT"
+        "(:name \"ToolCall\" :args (:expression \"(bash :command \\\"sleep 10\\\")\"))\n\nOLD OUTPUT"
         (niwa-tool-render-data-format
-         '(:kind ptc :outcome completed :direct-tool "Bash"
-           :calls ((:id "outer/1" :tool "Bash" :status success
+         '(:kind ptc :outcome completed :direct-tool "bash"
+           :calls ((:id "outer/1" :tool "bash" :status success
                     :args (:command "sleep 10") :result "OLD OUTPUT"
                     :render-data (:execution-id "exec-1" :state running))))
          "outer") "\n")
@@ -1180,7 +1180,7 @@ turn's later text, live and after reconstruction."
              data-buf (car source) (cdr source)) data-buf)
            source))
         (goto-char (point-min))
-        (should (search-forward "Bash: sleep 10" nil t))
+        (should (search-forward "bash: sleep 10" nil t))
         (niwa-view-toggle-section)
         (should (string-match-p "OLD OUTPUT" (buffer-string)))
         (niwa-view-test--insert-composer-draft draft 3))
@@ -1190,16 +1190,16 @@ turn's later text, live and after reconstruction."
                       :state running :wall-time-seconds 7)
              :output-tail "NEW OUTPUT"))
       (with-current-buffer view-buf
-        (should (string-match-p "Bash: sleep 10 · running · 7s"
+        (should (string-match-p "bash: sleep 10 · running · 7s"
                                 (buffer-string)))
         (should (string-match-p "NEW OUTPUT" (buffer-string)))
         (should-not (string-match-p "OLD OUTPUT" (buffer-string)))
         (should (equal draft (niwa-view-composer-draft-text)))
         (should (= 3 (niwa-view-stream-test--draft-offset)))
         (cl-letf (((symbol-function 'niwa-view-audit--evidence)
-                   (lambda (&rest _) (ert-fail "Source-backed Bash row missing"))))
+                   (lambda (&rest _) (ert-fail "Source-backed bash row missing"))))
           (niwa-view-audit-show-control-result "exec-1")
-          (should (looking-at-p ".*Bash: sleep 10"))
+          (should (looking-at-p ".*bash: sleep 10"))
           (should (equal draft (niwa-view-composer-draft-text))))))
   :doc "compound ToolCall refresh replaces its expanded child instead of duplicating it"
   (niwa-view-stream-test--with-buffers
@@ -1209,15 +1209,15 @@ turn's later text, live and after reconstruction."
        (niwa-tool--create :name "ToolCall" :category "niwa"
                              :renderer #'ignore))
       (niwa-tool-register
-       (niwa-tool--create :name "Bash" :category "niwa"
+       (niwa-tool--create :name "bash" :category "niwa"
                              :renderer #'niwa-tool-exec--render-bash))
       (niwa-view-stream-test--insert-data
        data-buf
        (concat
-        "(:name \"ToolCall\" :args (:expression \"(list (Bash :command \\\"sleep 10\\\"))\"))\n\nreturned"
+        "(:name \"ToolCall\" :args (:expression \"(list (bash :command \\\"sleep 10\\\"))\"))\n\nreturned"
         (niwa-tool-render-data-format
          '(:kind ptc :outcome completed
-           :calls ((:id "outer/1" :tool "Bash" :status success
+           :calls ((:id "outer/1" :tool "bash" :status success
                     :args (:command "sleep 10") :result "OLD OUTPUT"
                     :render-data (:execution-id "exec-1" :state running))))
          "outer") "\n")
@@ -1236,7 +1236,7 @@ turn's later text, live and after reconstruction."
         (goto-char (text-property-any (point-min) (point-max)
                                       'niwa-view-type 'tool-child))
         (niwa-view-render-toggle-child-call)
-        (should (= 1 (how-many "Bash: sleep 10" (point-min) (point-max))))
+        (should (= 1 (how-many "bash: sleep 10" (point-min) (point-max))))
         (niwa-view-test--insert-composer-draft draft 3))
       (dolist (output '("NEW OUTPUT" "LATEST OUTPUT"))
         (niwa-view-stream-handle-tool-progress
@@ -1245,7 +1245,7 @@ turn's later text, live and after reconstruction."
                         :wall-time-seconds 7)
                :output-tail output)))
       (with-current-buffer view-buf
-        (should (= 1 (how-many "Bash: sleep 10" (point-min) (point-max))))
+        (should (= 1 (how-many "bash: sleep 10" (point-min) (point-max))))
         (should (= 1 (how-many "LATEST OUTPUT" (point-min) (point-max))))
         (should-not (string-match-p "OLD OUTPUT\\|NEW OUTPUT" (buffer-string)))
         (should (equal draft (niwa-view-composer-draft-text)))
@@ -1466,11 +1466,11 @@ turn's later text, live and after reconstruction."
 (niwa-deftest niwa-view--routine-pending-poll-p ()
   ,test
   (test)
-  :doc "only empty-input WriteStdin observations are routine pending polls"
+  :doc "only empty-input execution-io observations are routine pending polls"
   (should (niwa-view--routine-pending-poll-p
-           '(:name "WriteStdin" :args (:execution_id "exec-1" :chars ""))))
+           '(:name "execution-io" :args (:execution_id "exec-1" :chars ""))))
   (should (niwa-view--routine-pending-poll-p
-           '(:name "WriteStdin" :args (:execution_id "exec-1"))))
+           '(:name "execution-io" :args (:execution_id "exec-1"))))
   (dolist (args '((:execution_id "" :chars "")
                   (:chars "")
                   (:execution_id 13 :chars "")
@@ -1481,31 +1481,31 @@ turn's later text, live and after reconstruction."
                   (:execution_id "exec-1" :chars "" :bogus 1)
                   (:execution_id "exec-1" :chars "" :chars "yes")))
     (should-not (niwa-view--routine-pending-poll-p
-                 (list :name "WriteStdin" :args args))))
+                 (list :name "execution-io" :args args))))
   (should-not (niwa-view--routine-pending-poll-p
            '(:name "eval"
-             :args (:expression "(WriteStdin :execution_id \"exec-1\" :chars \"\" :yield_time_ms 5000)"))))
+             :args (:expression "(execution-io :execution_id \"exec-1\" :chars \"\" :yield_time_ms 5000)"))))
   (should-not (niwa-view--routine-pending-poll-p
            '(:name "eval"
-             :args (:expression "(WriteStdin :execution_id \"exec-1\")"))))
+             :args (:expression "(execution-io :execution_id \"exec-1\")"))))
   (should-not (niwa-view--routine-pending-poll-p
                '(:name "ToolCall"
-                 :args (:expression "(WriteStdin :execution_id \"exec-1\" :chars \"\")"
+                 :args (:expression "(execution-io :execution_id \"exec-1\" :chars \"\")"
                         :bogus 1))))
   (should-not (niwa-view--routine-pending-poll-p
-               '(:name "WriteStdin"
+               '(:name "execution-io"
                  :args (:execution_id "exec-1" :chars "\C-c"))))
-  (dolist (script '("(WriteStdin :execution_id \"exec-1\" :chars \"yes\\n\")"
-                    "(WriteStdin :execution_id \"exec-1\" :chars nil)"
-                    "(WriteStdin :execution_id \"exec-1\" :chars \"\") (Read :file_path \"a\")"
-                    "(WriteStdin :execution_id \"exec-1\" :chars \"\" :chars \"\")"
-                    "(WriteStdin :execution_id \"exec-1\" :chars \"\" :yield_time_ms (identity 5000))"
-                    "(WriteStdin :execution_id \"exec-1\" :chars \"\" :yield_time_ms 0)"
-                    "(WriteStdin :execution_id \"exec-1\" :chars \"\""))
+  (dolist (script '("(execution-io :execution_id \"exec-1\" :chars \"yes\\n\")"
+                    "(execution-io :execution_id \"exec-1\" :chars nil)"
+                    "(execution-io :execution_id \"exec-1\" :chars \"\") (Read :file_path \"a\")"
+                    "(execution-io :execution_id \"exec-1\" :chars \"\" :chars \"\")"
+                    "(execution-io :execution_id \"exec-1\" :chars \"\" :yield_time_ms (identity 5000))"
+                    "(execution-io :execution_id \"exec-1\" :chars \"\" :yield_time_ms 0)"
+                    "(execution-io :execution_id \"exec-1\" :chars \"\""))
     (should-not (niwa-view--routine-pending-poll-p
                  (list :name "ToolCall" :args (list :expression script)))))
   (should-not (niwa-view--routine-pending-poll-p
-               '(:name "StopExecution" :args (:execution_id "exec-1")))))
+               '(:name "execution-stop" :args (:execution_id "exec-1")))))
 
 (niwa-deftest niwa-view-stream-spinner-hook ()
   ,test
@@ -1514,19 +1514,19 @@ turn's later text, live and after reconstruction."
   (niwa-view-stream-test--with-buffers
     (with-current-buffer data-buf
       (niwa-view-stream-spinner-hook
-       '(:name "WriteStdin" :args (:execution_id "exec-1" :chars "")))
+       '(:name "execution-io" :args (:execution_id "exec-1" :chars "")))
       (niwa-view-stream-spinner-hook
        '(:name "eval"
-         :args (:expression "(WriteStdin :execution_id \"exec-1\" :chars \"\")"))))
+         :args (:expression "(execution-io :execution_id \"exec-1\" :chars \"\")"))))
     (with-current-buffer view-buf
-      (should-not (string-search "Calling WriteStdin" (niwa-view-test--rail-text)))
+      (should-not (string-search "Calling execution-io" (niwa-view-test--rail-text)))
       (should (string-search "Calling eval" (niwa-view-test--rail-text))))
     (with-current-buffer data-buf
       (niwa-view-stream-spinner-hook
-       '(:name "WriteStdin"
+       '(:name "execution-io"
          :args (:execution_id "exec-1" :chars "yes\n"))))
     (with-current-buffer view-buf
-      (should (string-search "Calling WriteStdin" (niwa-view-test--rail-text))))))
+      (should (string-search "Calling execution-io" (niwa-view-test--rail-text))))))
 
 
 (niwa-deftest niwa-view--pending-tool-calls
@@ -1545,14 +1545,14 @@ turn's later text, live and after reconstruction."
         (niwa-view-test--insert-composer-draft "> keep\nthis" 3))
       (with-current-buffer data-buf
         (niwa-view-stream-pre-tool
-         '(:name "Bash" :args (:command "cd backend && cargo add polars"
+         '(:name "bash" :args (:command "cd backend && cargo add polars"
                                :description "Add polars"))))
       (with-current-buffer view-buf
         (let* ((text (buffer-string))
-               (row (string-match "● Bash: " text))
+               (row (string-match "● bash: " text))
                (row-start (and row (+ (point-min) row
                                       (- (length (match-string 0 text))
-                                         (length "● Bash: ")))))
+                                         (length "● bash: ")))))
                (row-end (and row-start
                              (save-excursion
                                (goto-char row-start)
@@ -1581,29 +1581,29 @@ turn's later text, live and after reconstruction."
               (with-current-buffer data-buf (copy-marker (point-min)))))
       (progn
         (with-current-buffer data-buf
-          (dolist (poll '((:name "WriteStdin"
+          (dolist (poll '((:name "execution-io"
                           :args (:execution_id "exec-1" :chars ""))
-                         (:name "WriteStdin"
+                         (:name "execution-io"
                           :args (:execution_id "exec-2"))
-                         (:name "WriteStdin" :args (:execution_id "exec-3" :chars ""))))
+                         (:name "execution-io" :args (:execution_id "exec-3" :chars ""))))
             (niwa-view-stream-spinner-hook poll)
             (niwa-view-stream-pre-tool poll))
           (with-current-buffer view-buf
             (should-not niwa-view--pending-tool-calls)
-            (should-not (string-match-p "● WriteStdin" (buffer-string)))
+            (should-not (string-match-p "● execution-io" (buffer-string)))
             (should-not (string-match-p "● ToolCall" (buffer-string)))
             (should (niwa-view-stream-test--rail-activity 'niwa-view-spinner-frame)))
           (niwa-view-stream-pre-tool
-           '(:name "WriteStdin" :args (:execution_id "exec-1"
+           '(:name "execution-io" :args (:execution_id "exec-1"
                                          :chars "yes\n")))
           (niwa-view-stream-pre-tool
-           '(:name "StopExecution" :args (:execution_id "exec-2")))
+           '(:name "execution-stop" :args (:execution_id "exec-2")))
           (with-current-buffer view-buf
             (should (= 2 (length niwa-view--pending-tool-calls)))
-            (should (string-match-p "● WriteStdin" (buffer-string)))
-            (should (string-match-p "● StopExecution" (buffer-string))))
+            (should (string-match-p "● execution-io" (buffer-string)))
+            (should (string-match-p "● execution-stop" (buffer-string))))
           (niwa-view-stream-post-tool
-           '(:name "WriteStdin" :args (:execution_id "exec-1" :chars "")))
+           '(:name "execution-io" :args (:execution_id "exec-1" :chars "")))
           (with-current-buffer view-buf
             (should (= 2 (length niwa-view--pending-tool-calls))))))))
 
@@ -1617,22 +1617,22 @@ turn's later text, live and after reconstruction."
     (let ((niwa-view-tool-boundary-render-delay 0))
      (with-current-buffer data-buf
       (niwa-view-stream-pre-tool
-       '(:name "WriteStdin" :args (:execution_id "" :chars "")))
+       '(:name "execution-io" :args (:execution_id "" :chars "")))
       (niwa-view-stream-pre-tool
-       '(:name "WriteStdin"
+       '(:name "execution-io"
          :args (:execution_id "exec-1" :chars ""
                 :yield_time_ms "not-a-duration")))
       (niwa-view-stream-pre-tool
-       '(:name "WriteStdin"
+       '(:name "execution-io"
          :args (:execution_id "exec-1" :chars "" :bogus 1)))
       (niwa-view-stream-pre-tool
        '(:name "ToolCall"
-         :args (:expression "(WriteStdin :execution_id \"exec-1\" :chars \"\")"
+         :args (:expression "(execution-io :execution_id \"exec-1\" :chars \"\")"
                 :bogus 1)))))
     (with-current-buffer view-buf
       (should (= 4 (length niwa-view--pending-tool-calls)))
       ;; Four running calls exceed the grouping threshold: one row.
-      (should (string-match-p "WriteStdin ×3, ToolCall · 4 running"
+      (should (string-match-p "execution-io ×3, ToolCall · 4 running"
                               (buffer-string)))))
 
   :doc "pre/post hooks add and remove entries for the arguments gptel sends"
@@ -4307,9 +4307,9 @@ turn's later text, live and after reconstruction."
           (should (eq 'request niwa-view--spinner-owner)))
         (let ((snapshot (niwa-view--spinner-status-snapshot)))
           (niwa-view--claim-spinner-status snapshot "Running hook..." owner)
-          (niwa-view--update-spinner "Calling Bash..." 'request)
+          (niwa-view--update-spinner "Calling bash..." 'request)
           (should-not (niwa-view--restore-spinner-status owner snapshot))
-          (should (equal "Calling Bash..." niwa-view--spinner-status))
+          (should (equal "Calling bash..." niwa-view--spinner-status))
           (should (eq 'request niwa-view--spinner-owner)))))))
 
 (niwa-deftest niwa-view-stream-render-response ()
@@ -4768,25 +4768,25 @@ turn's later text, live and after reconstruction."
         (should (string-match-p "Read.*test\\.el" text))
         (should (string-match-p "Here is the file" text)))))
 
-  :doc "permission retry keeps consecutive Bash handles distinct"
+  :doc "permission retry keeps consecutive bash handles distinct"
   (niwa-view-stream-test--with-buffers
     (niwa-view-stream-test--insert-data
      data-buf
-     "#+begin_tool (Bash :command \"rg TODO ..\")\n"
+     "#+begin_tool (bash :command \"rg TODO ..\")\n"
      nil)
     (niwa-view-stream-test--insert-data
      data-buf
-     (concat "(:name \"Bash\" :args (:command \"rg TODO ..\"))\n\n"
+     (concat "(:name \"bash\" :args (:command \"rg TODO ..\"))\n\n"
              "Error: Filesystem authority required\n")
      '(tool . "call-1"))
     (niwa-view-stream-test--insert-data data-buf "#+end_tool\n" nil)
     (niwa-view-stream-test--insert-data
      data-buf
-     "#+begin_tool (Bash :command \"pwd\")\n"
+     "#+begin_tool (bash :command \"pwd\")\n"
      nil)
     (niwa-view-stream-test--insert-data
      data-buf
-     "(:name \"Bash\" :args (:command \"pwd\"))\n\nsuccess output\n"
+     "(:name \"bash\" :args (:command \"pwd\"))\n\nsuccess output\n"
      '(tool . "call-2"))
     (niwa-view-stream-test--insert-data data-buf "#+end_tool\n" nil)
     (niwa-view-stream-test--insert-data data-buf "Done.\n" 'response)
@@ -4796,9 +4796,9 @@ turn's later text, live and after reconstruction."
       (let ((text (buffer-substring-no-properties
                    (point-min) (niwa-view-transcript-tail))))
         (should (= 2 (niwa-view-stream-test--count-substring
-                      "Bash:" text))))
+                      "bash:" text))))
       (goto-char (point-min))
-      (search-forward "Bash: pwd")
+      (search-forward "bash: pwd")
       (goto-char (match-beginning 0))
       (niwa-view-toggle-section)
       (let ((text (buffer-substring-no-properties
@@ -4808,7 +4808,7 @@ turn's later text, live and after reconstruction."
         (should-not (string-match-p "#\\+begin_tool\\|#\\+end_tool"
                                     text)))))
 
-  :doc "complete same-id Bash blocks render as separate handles"
+  :doc "complete same-id bash blocks render as separate handles"
   (niwa-view-stream-test--with-buffers
     ;; Each block is its own row; three of them stay below the fold.
     (let ((niwa-view-tool-group-collapse-threshold 3))
@@ -4817,11 +4817,11 @@ turn's later text, live and after reconstruction."
                       ("diff /dev/null niwa.el" . "Error: Filesystem authority required")))
         (niwa-view-stream-test--insert-data
          data-buf
-         (format "#+begin_tool (Bash :command %S)\n" (car call))
+         (format "#+begin_tool (bash :command %S)\n" (car call))
          nil)
         (niwa-view-stream-test--insert-data
          data-buf
-         (format "(:name \"Bash\" :args (:command %S))\n\n%s\n"
+         (format "(:name \"bash\" :args (:command %S))\n\n%s\n"
                  (car call) (cdr call))
          '(tool . "duplicate-call-id"))
         (niwa-view-stream-test--insert-data data-buf "#+end_tool\n" nil))
@@ -4831,7 +4831,7 @@ turn's later text, live and after reconstruction."
         (let ((text (buffer-substring-no-properties
                      (point-min) (niwa-view-transcript-tail))))
           (should (= 3 (niwa-view-stream-test--count-substring
-                        "Bash:" text)))
+                        "bash:" text)))
           (dolist (command '("test 1 = 2"
                              "rg missing niwa.el"
                              "diff /dev/null niwa.el"))
@@ -4957,7 +4957,7 @@ turn's later text, live and after reconstruction."
         (setq data-turn-start (copy-marker (point) nil)))
       (niwa-view-stream-test--insert-data
        data-buf
-       "(:name \"Bash\" :args (:command \"true\"))\n\nok\n"
+       "(:name \"bash\" :args (:command \"true\"))\n\nok\n"
        '(tool . "call_1"))
       (niwa-view-stream-test--insert-data
        data-buf
@@ -4979,7 +4979,7 @@ turn's later text, live and after reconstruction."
       (with-current-buffer view-buf
         (let ((text (buffer-substring-no-properties
                      (point-min) (niwa-view-transcript-tail))))
-          (should (string-match-p "Bash" text))
+          (should (string-match-p "bash" text))
           (should (string-match-p "Thinking" text))
           (should (string-match-p "Final answer" text))
           (should (string-match-p "root cause thought" text)))
@@ -5149,7 +5149,7 @@ turn's later text, live and after reconstruction."
     (let (reasoning-start)
       (niwa-view-stream-test--insert-data
        data-buf
-       "(:name \"Bash\" :args (:command \"true\"))\n\nok\n"
+       "(:name \"bash\" :args (:command \"true\"))\n\nok\n"
        '(tool . "call_1"))
       (niwa-view-stream-test--insert-data
        data-buf
@@ -7185,7 +7185,7 @@ turn's later text, live and after reconstruction."
             (niwa-view-tool-group-collapse-threshold 3))
         (niwa-view-test--insert-composer-draft "> draft\nsecond line")
         (setq niwa-view--pending-tool-calls
-              '(("1" "Read" "a") ("2" "Bash" "sleep") ("3" "Grep" "x")
+              '(("1" "Read" "a") ("2" "bash" "sleep") ("3" "Grep" "x")
                 ("4" "Read" "b")))
         (niwa-view-stream-test--draw-running-rows)
         (should (= 1 (length niwa-view--spinner-tool-targets)))
@@ -7300,7 +7300,7 @@ turn's later text, live and after reconstruction."
                     ((symbol-function 'niwa-view--animation-span-in-window-p)
                      (lambda (&rest _) t)))
             (setq niwa-view--pending-tool-calls
-                  '(("1" "Read" "a") ("2" "Bash" "sleep")))
+                  '(("1" "Read" "a") ("2" "bash" "sleep")))
             (niwa-view-stream-test--draw-running-rows)
             (cl-letf (((symbol-function 'niwa-view--animation-target-frame)
                        (lambda (target &optional _all)
@@ -7903,7 +7903,7 @@ at point after TAB and the composer draft."
     (pcase-dolist (`(,text . ,property) data)
       (niwa-view-stream-test--insert-data data-buf text property))
     (with-current-buffer data-buf
-      (niwa-view-stream-pre-tool '(:name "Bash" :args (:command "sleep 9"))))
+      (niwa-view-stream-pre-tool '(:name "bash" :args (:command "sleep 9"))))
     (with-current-buffer view-buf
       (niwa-view-render-live-update data-buf)
       (let ((before (niwa-view-stream-test--fold-state view-buf target shown))
@@ -7991,7 +7991,7 @@ at point after TAB and the composer draft."
 ;; Running-only activity group folds
 
 (defconst niwa-view-stream-test--running-calls
-  (mapcar (lambda (i) (list :name "Bash" :args (list :command (format "job %d" i))))
+  (mapcar (lambda (i) (list :name "bash" :args (list :command (format "job %d" i))))
           '(1 2 3))
   "Three parallel calls that form a running-only group.")
 
@@ -8021,7 +8021,7 @@ at point after TAB and the composer draft."
 
 (defun niwa-view-stream-test--group-open-p (view-buf)
   "Return non-nil when VIEW-BUF shows the group's member rows."
-  (string-search "Bash: job 2" (niwa-view-stream-test--history view-buf)))
+  (string-search "bash: job 2" (niwa-view-stream-test--history view-buf)))
 
 (niwa-deftest niwa-view--insert-pending-run/running-fold ()
   ,test

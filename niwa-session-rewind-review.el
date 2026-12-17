@@ -148,9 +148,9 @@
     (when (or (and unavailable (niwa-workspace-snapshot-available-p session first-discarded))
               (cl-some (lambda (turn)
                          (and (>= (car turn) first-discarded) (not (memq (car turn) covered))
-                              (or (assoc "Bash" (cdr turn)) (assoc "eval" (cdr turn)) (assoc "Eval" (cdr turn)))))
+                              (or (assoc "bash" (cdr turn)) (assoc "eval" (cdr turn)) (assoc "Eval" (cdr turn)))))
                        (niwa-session-untracked-effects session)))
-      (push (list :snapshot-gap "Workspace snapshot unavailable for some turns; Bash and Eval edits are uncovered there.") rows))
+      (push (list :snapshot-gap "Workspace snapshot unavailable for some turns; bash and Eval edits are uncovered there.") rows))
     rows))
 
 (defun niwa-session-rewind-review--compare (button)
@@ -206,7 +206,7 @@
           (niwa-session-rewind-review--insert-row entry)))
       (when candidates
         (insert "\nOther workspace differences — unselected\n"
-                "These may come from Bash, Eval, or your own edits.\n")
+                "These may come from bash, Eval, or your own edits.\n")
         (mapc #'niwa-session-rewind-review--insert-row candidates))
       (dolist (entry rows)
         (when-let* ((gap (plist-get entry :snapshot-gap))) (insert gap "\n"))))

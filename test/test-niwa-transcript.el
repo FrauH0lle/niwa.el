@@ -370,7 +370,7 @@
     (dolist (framing '(0 1))
       (with-temp-buffer
         (org-mode)
-        (insert (propertize "#+begin_tool\n(:name \"Bash\" :args nil)\noutput\n#+end_tool\n"
+        (insert (propertize "#+begin_tool\n(:name \"bash\" :args nil)\noutput\n#+end_tool\n"
                             'gptel '(tool . "real-call")))
         (let ((start (point)))
           (insert (substring-no-properties
@@ -430,7 +430,7 @@
       (dotimes (i 32)
         (insert (propertize "Answer\n" 'gptel 'response))
         (let ((start (point)))
-          (insert (propertize "#+begin_tool\n(:name \"Bash\")\nok\n#+end_tool\n"
+          (insert (propertize "#+begin_tool\n(:name \"bash\")\nok\n#+end_tool\n"
                               'gptel (cons 'tool (number-to-string i))))
           (push (cons start (point)) expected)))
       (let ((check (symbol-function
@@ -698,8 +698,8 @@
         (insert "#+begin_tool (RecoverRead :file_path \"/tmp/f\")\n"
                 "(:name \"RecoverRead\" :args (:file_path \"/tmp/f\"))\n\n"
                 "outer before\n"
-                "#+begin_tool (Bash :command \"echo nested\")\n"
-                "(:name \"Bash\" :args (:command \"echo nested\"))\n"
+                "#+begin_tool (bash :command \"echo nested\")\n"
+                "(:name \"bash\" :args (:command \"echo nested\"))\n"
                 "nested result\n"
                 "#+end_tool\n"
                 "outer after\n"
@@ -756,8 +756,8 @@
                 "(:name \"RecoverRead\" :args (:file_path \"/tmp/f\"))\n\n"
                 "outer before\n")
         (setq nested-start (point))
-        (insert "#+begin_tool (Bash :command \"echo nested\")\n"
-                "(:name \"Bash\" :args (:command \"echo nested\"))\n"
+        (insert "#+begin_tool (bash :command \"echo nested\")\n"
+                "(:name \"bash\" :args (:command \"echo nested\"))\n"
                 "nested result\n"
                 "#+end_tool\n"
                 "outer after\n"
@@ -780,8 +780,8 @@
                 "#+end_tool\n"
                 "still outer output\n")
         (setq nested-start (point))
-        (insert "#+begin_tool (Bash :command \"echo nested\")\n"
-                "(:name \"Bash\" :args (:command \"echo nested\"))\n"
+        (insert "#+begin_tool (bash :command \"echo nested\")\n"
+                "(:name \"bash\" :args (:command \"echo nested\"))\n"
                 "nested result\n"
                 "#+end_tool\n"
                 "outer after\n"
@@ -804,8 +804,8 @@
                 "outer before\n"
                 "#+end_tool\n"
                 "still outer output\n"
-                "#+begin_tool (Bash :command \"echo nested\")\n"
-                "(:name \"Bash\" :args (:command \"echo nested\"))\n"
+                "#+begin_tool (bash :command \"echo nested\")\n"
+                "(:name \"bash\" :args (:command \"echo nested\"))\n"
                 "nested result\n"
                 "#+end_tool\n"
                 "outer after\n"
@@ -892,8 +892,8 @@
                 "#+end_tool\n\n"
                 "still outer output\n")
         (setq nested-start (point))
-        (insert "#+begin_tool (Bash :command \"echo nested\")\n"
-                "(:name \"Bash\" :args (:command \"echo nested\"))\n"
+        (insert "#+begin_tool (bash :command \"echo nested\")\n"
+                "(:name \"bash\" :args (:command \"echo nested\"))\n"
                 "nested result\n"
                 "#+end_tool\n"
                 "outer after\n"
@@ -914,8 +914,8 @@
         (insert "#+begin_tool (RecoverRead :file_path \"/tmp/f\")\n"
                 "(:name \"RecoverRead\" :args (:file_path \"/tmp/f\"))\n\n"
                 "outer before\n"
-                "#+begin_tool (Bash :command \"echo nested\")\n"
-                "(:name \"Bash\" :args (:command \"echo nested\"))\n"
+                "#+begin_tool (bash :command \"echo nested\")\n"
+                "(:name \"bash\" :args (:command \"echo nested\"))\n"
                 "nested result\n"
                 "#+end_tool\n")
         (setq stale-start (point))
@@ -937,8 +937,8 @@
                 "quoted body\n"
                 "#+end_tool\n")
         (setq real-start (point))
-        (insert "#+begin_tool (Bash :command \"echo real\")\n"
-                "(:name \"Bash\" :args (:command \"echo real\"))\n"
+        (insert "#+begin_tool (bash :command \"echo real\")\n"
+                "(:name \"bash\" :args (:command \"echo real\"))\n"
                 "real output\n"
                 "#+end_tool\n")
         (setq real-end (point))
@@ -958,8 +958,8 @@
                 "#+end_tool\n"
                 "Normal assistant text before real tool.\n")
         (setq real-start (point))
-        (insert "#+begin_tool (Bash :command \"echo real\")\n"
-                "(:name \"Bash\" :args (:command \"echo real\"))\n"
+        (insert "#+begin_tool (bash :command \"echo real\")\n"
+                "(:name \"bash\" :args (:command \"echo real\"))\n"
                 "real output\n"
                 "#+end_tool\n")
         (setq real-end (point))
@@ -981,8 +981,8 @@
         (insert "Normal assistant text before real tool.\n")
         (put-text-property response-start (point) 'gptel 'response)
         (setq real-start (point))
-        (insert "#+begin_tool (Bash :command \"echo real\")\n"
-                "(:name \"Bash\" :args (:command \"echo real\"))\n"
+        (insert "#+begin_tool (bash :command \"echo real\")\n"
+                "(:name \"bash\" :args (:command \"echo real\"))\n"
                 "real output\n"
                 "#+end_tool\n")
         (setq real-end (point))
@@ -1712,8 +1712,8 @@ TOOL-PROP."
           waiting-start waiting-end mailbox-start mailbox-end after-start
           after-end reasoning-start reasoning-end)
       (setq tool-start (point))
-      (insert "#+begin_tool (Bash :command \"git diff --stat\")\n"
-              "(:name \"Bash\" :args (:command \"git diff --stat\"))\n\n"
+      (insert "#+begin_tool (bash :command \"git diff --stat\")\n"
+              "(:name \"bash\" :args (:command \"git diff --stat\"))\n\n"
               " file.el | 1 +\n"
               "#+end_tool\n")
       (setq tool-end (point))
@@ -1784,8 +1784,8 @@ TOOL-PROP."
       (insert "I will inspect the diff and report findings.\n")
       (setq response-end (point))
       (setq tool-start (point))
-      (insert "#+begin_tool (Bash :command \"git diff\")\n"
-              "(:name \"Bash\" :args (:command \"git diff\"))\n\n"
+      (insert "#+begin_tool (bash :command \"git diff\")\n"
+              "(:name \"bash\" :args (:command \"git diff\"))\n\n"
               "diff output\n"
               "#+end_tool\n")
       (setq tool-end (point))
@@ -1810,8 +1810,8 @@ TOOL-PROP."
     (let (user-start user-end)
       (setq user-start (point))
       (insert "Please inspect this transcript:\n\n"
-              "#+begin_tool (Bash :command \"git diff\")\n"
-              "(:name \"Bash\" :args (:command \"git diff\"))\n\n"
+              "#+begin_tool (bash :command \"git diff\")\n"
+              "(:name \"bash\" :args (:command \"git diff\"))\n\n"
               "diff output copied from another editor\n"
               "#+end_tool\n\n"
               "What happened here?\n")
@@ -1852,8 +1852,8 @@ TOOL-PROP."
       (setq reasoning-start (point))
       (insert "#+begin_reasoning\nUser pasted transcript starts here.\n")
       (setq tool-start (point))
-      (insert "#+begin_tool (Bash :command \"git diff\")\n"
-              "(:name \"Bash\" :args (:command \"git diff\"))\n\n"
+      (insert "#+begin_tool (bash :command \"git diff\")\n"
+              "(:name \"bash\" :args (:command \"git diff\"))\n\n"
               "diff output copied by user\n"
               "#+end_tool\n")
       (setq tool-end (point))
@@ -2041,8 +2041,8 @@ TOOL-PROP."
     (org-mode)
     (let (tool-start tool-end separator-start separator-end response-start)
       (setq tool-start (point))
-      (insert "#+begin_tool (Bash :command \"date\")\n"
-              "(:name \"Bash\" :args (:command \"date\"))\n\n"
+      (insert "#+begin_tool (bash :command \"date\")\n"
+              "(:name \"bash\" :args (:command \"date\"))\n\n"
               "Execution completed.\n")
       (insert
        (niwa-tool-render-data-format
@@ -2062,8 +2062,8 @@ TOOL-PROP."
                separator-start separator-end 'niwa-render-data))))
   :doc "returns and leaves unclosed structural openers unclassified"
   (dolist (snippet `("#+begin_reasoning\npartial thought"
-                     ,(concat "#+begin_tool (Bash :command \"date\")\n"
-                              "(:name \"Bash\" :args (:command \"date\"))\n\n"
+                     ,(concat "#+begin_tool (bash :command \"date\")\n"
+                              "(:name \"bash\" :args (:command \"date\"))\n\n"
                               "partial output")
                      "<system-reminder>\npartial reminder"
                      "<hook-context>\npartial hook"
@@ -2086,7 +2086,7 @@ TOOL-PROP."
     (org-mode)
     (insert ":PROPERTIES:\n:END:\nUser prompt\n\n")
     (let ((start (point)))
-      (insert "#+begin_tool (Bash :command \"date\")\nnot a sexp\n#+end_tool\n")
+      (insert "#+begin_tool (bash :command \"date\")\nnot a sexp\n#+end_tool\n")
       (put-text-property start (point) 'gptel '(tool . "call-bad"))
       (niwa-transcript-normalize-properties)
       (should (niwa-transcript-test--no-tool-prop-p
@@ -2163,12 +2163,12 @@ TOOL-PROP."
             "#+begin_tool\n(:name \"Read\")\n#+end_tool\n")))
 
   :doc "accepts separator whitespace before the Org tool header"
-  (let* ((text (concat "\n\n#+begin_tool (Bash :command \"printf ... )\n"
-                       "(:name \"Bash\" :args (:command \"printf ok\"))\n\nok\n"
+  (let* ((text (concat "\n\n#+begin_tool (bash :command \"printf ... )\n"
+                       "(:name \"bash\" :args (:command \"printf ok\"))\n\nok\n"
                        "#+end_tool\n"))
          (start (niwa-transcript--summary-tool-sexp-start text)))
     (should (integerp start))
-    (should (equal "Bash" (plist-get (car (read-from-string text start)) :name))))
+    (should (equal "bash" (plist-get (car (read-from-string text start)) :name))))
 
   :doc "does not search arbitrary result text for a tool header or plist"
   (dolist (text '("Result\n#+begin_tool\n(:name \"Read\")\n"

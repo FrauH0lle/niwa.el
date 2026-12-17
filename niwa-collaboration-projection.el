@@ -344,10 +344,10 @@ carry the same operand summary and, for ApplyPatch, the authored patch."
                   patch niwa-collaboration--max-tool-result-bytes)))))
 
 (defun niwa-collaboration--routine-poll-p (name args data status)
-  "Return non-nil for a successful, empty-input WriteStdin observation.
+  "Return non-nil for a successful, empty-input execution-io observation.
 Do not discard failed control operations, even when the requested input was
 empty.  A process exiting unsuccessfully is not a failed control operation."
-  (and (equal name "WriteStdin")
+  (and (equal name "execution-io")
        (equal (or (plist-get args :chars) "") "")
        (or (eq (plist-get data :control-succeeded-p) t)
            (and (not (plist-member data :control-succeeded-p))
@@ -371,7 +371,7 @@ An empty string is meaningful: a completed command may produce no output."
                 :test #'equal)))
 
 (defun niwa-collaboration--live-bash-data (parsed)
-  "Return PARSED with the owner's live Bash tail when its process is running.
+  "Return PARSED with the owner's live bash tail when its process is running.
 The snapshot includes cumulative preview truncation, distinct from per-poll
 omissions.  Terminal render data replaces it once the command settles.  No
 polling row becomes a second output owner."
@@ -416,11 +416,11 @@ terminal outcome while the execution owner still reports a running process."
 (defun niwa-collaboration--direct-facts (data direct)
   "Return DIRECT's authoritative child facts rather than a stale wrapper status.
 The direct-call helper copies the child's result status into render data; a
-terminal Bash event or failed control operation may have newer facts."
+terminal bash event or failed control operation may have newer facts."
   (let ((child-facts (plist-get (car (plist-get data :calls)) :render-data)))
     (if (or (memq (plist-get child-facts :status)
                   '(error denied cancelled blocked failed))
-            (and (equal (plist-get direct :tool) "Bash")
+            (and (equal (plist-get direct :tool) "bash")
                  (memq (plist-get child-facts :state)
                        '(completed interrupted lost unknown))))
         child-facts
@@ -428,7 +428,7 @@ terminal Bash event or failed control operation may have newer facts."
 
 (defun niwa-collaboration--reconcile-ptc-children
     (data-buffer parsed &optional completion-buffer completions)
-  "Return PARSED with pending terminal facts for its nested Bash children.
+  "Return PARSED with pending terminal facts for its nested bash children.
 PTC children use their own tool-use ids, but have no separate gptel segment;
 their completion may therefore be retained in the execution transcript's
 pending table rather than patched into the outer call render data.
@@ -446,7 +446,7 @@ Keep the raw parsed model value and transcript metadata unchanged."
                             (nested (and (member (plist-get child :tool) '("eval" "Eval" "ToolCall"))
                                          (reconcile prior (1+ depth))))
                             (terminal
-                             (and (equal (plist-get child :tool) "Bash")
+                             (and (equal (plist-get child :tool) "bash")
                                   (stringp (plist-get child :id))
                                   (or (and (hash-table-p completions)
                                            (gethash (plist-get child :id) completions))
@@ -457,7 +457,7 @@ Keep the raw parsed model value and transcript metadata unchanged."
                                       (niwa-collaboration--observe
                                        #'niwa-execution-transcript-pending-render-data
                                        data-buffer (plist-get child :id)))))
-                            (missing (and (equal (plist-get child :tool) "Bash")
+                            (missing (and (equal (plist-get child :tool) "bash")
                                           (not terminal)
                                           (niwa-collaboration--missing-bash-data
                                            prior completions))))
@@ -520,15 +520,15 @@ are exported, with one shared text/structure budget across the entire tree."
                     (data (if direct
                               (niwa-collaboration--direct-facts data direct)
                             data))
-                    (data (if (equal name "Bash")
+                    (data (if (equal name "bash")
                               (plist-get
                                (niwa-collaboration--live-bash-data
                                 (list :render-data data))
                                :render-data)
                             data))
-                    (result (or (and (equal name "Bash")
+                    (result (or (and (equal name "bash")
                                      (niwa-collaboration--execution-output data))
-                                (and direct (equal name "Bash")
+                                (and direct (equal name "bash")
                                      (eq (plist-get data :state) 'unknown)
                                      (plist-get direct :result))
                                 result))
@@ -586,7 +586,7 @@ are exported, with one shared text/structure budget across the entire tree."
                                     (plist-get child :result)
                                     (let ((facts (copy-sequence
                                                   (plist-get child :render-data))))
-                                      (if (and (equal (plist-get child :tool) "Bash")
+                                      (if (and (equal (plist-get child :tool) "bash")
                                                (memq (plist-get facts :state)
                                                '(completed interrupted lost unknown)))
                                           facts
@@ -640,7 +640,7 @@ are exported, with one shared text/structure budget across the entire tree."
                        (if (string-match-p niwa-collaboration--tool-error-regexp result)
                            "failed" "completed")))
            (result (niwa-collaboration--truncate-bytes
-                    (or (and (equal name "Bash")
+                    (or (and (equal name "bash")
                              (niwa-collaboration--execution-output
                               (plist-get parsed :render-data)))
                         result)
@@ -666,14 +666,14 @@ are exported, with one shared text/structure budget across the entire tree."
 A settled ApplyPatch may produce several artifact cards.  A patch touching
 only artifact destinations reuses its ordinary tool record as the first card;
 a mixed patch retains the ordinary row and adds child cards.
-COMPLETION-BUFFER may contain later completion evidence for archived Bash.
+COMPLETION-BUFFER may contain later completion evidence for archived bash.
 RENDER-END includes a following, separately classified hidden metadata block."
   (with-current-buffer data-buffer
     (let* ((start (cadr segment))
            (end (caddr segment))
            (parsed (niwa-view--tool-call-parse
                     data-buffer start (or render-end end)))
-           (terminal (and (equal (plist-get parsed :name) "Bash")
+           (terminal (and (equal (plist-get parsed :name) "bash")
                           (plist-get parsed :tool-use-id)
                           (or (and (hash-table-p completions)
                                    (gethash (plist-get parsed :tool-use-id)
@@ -687,7 +687,7 @@ RENDER-END includes a following, separately classified hidden metadata block."
                                data-buffer (plist-get parsed :tool-use-id)))))
            (parsed (if terminal
                        (plist-put (copy-sequence parsed) :render-data terminal)
-                     (if (equal (plist-get parsed :name) "Bash")
+                     (if (equal (plist-get parsed :name) "bash")
                          (let ((live (niwa-collaboration--live-bash-data parsed)))
                            (plist-put (copy-sequence live) :render-data
                                       (niwa-collaboration--missing-bash-data
@@ -1058,7 +1058,7 @@ mailboxes are not guest completion records."
                    (_ "failed")))
          (command (niwa-collaboration--truncate-bytes
                    (car (split-string (or (plist-get completion :command)
-                                          (plist-get facts :command) "Bash") "\n")) 200)))
+                                          (plist-get facts :command) "bash") "\n")) 200)))
     (niwa-collaboration--record
      (concat "forwarded-execution-"
              (substring (secure-hash 'sha256 (concat owner "\0" id)) 0 24))

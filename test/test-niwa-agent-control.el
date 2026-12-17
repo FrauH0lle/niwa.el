@@ -976,7 +976,7 @@
                   (plist-get (car (niwa-session-messages session)) :outcome)))
       (should (eq 'idle (niwa-agent-record-activity record)))))
 
-  :doc "publishes Bash completions separately from the exact terminal result"
+  :doc "publishes bash completions separately from the exact terminal result"
   (dolist (parent-path '("/root" "/root/parent"))
     (dolist (workflow-p '(nil t))
       (let* ((session (niwa-agent-control-test--session))
@@ -984,7 +984,7 @@
              (invocation (niwa-agent-invocation--create
                           :path path :parent-session session
                           :runtime-execution-results
-                          '(("second Bash" :execution-id "e2") ("first Bash"))))
+                          '(("second bash" :execution-id "e2") ("first bash"))))
              (parent (niwa-agent-record--create :path parent-path))
              (answer "{\"findings\": []}")
              delivered
@@ -1004,7 +1004,7 @@
           (should (eq 'RESULT (plist-get delivered :type)))
           (should (equal answer (plist-get delivered :payload)))
           (should (equal answer (niwa-agent-record-settled-result record)))
-          (should (equal '("first Bash" "second Bash")
+          (should (equal '("first bash" "second bash")
                          (mapcar (lambda (msg) (plist-get msg :payload)) messages)))
           (should (equal '(:execution-id "e2")
                          (plist-get (cadr messages) :meta)))
@@ -1302,7 +1302,7 @@
            :callback (lambda (reason) (push reason reasons)))
           (niwa-agent-invocation-transcript-status invocation) 'completed)
     (setf (niwa-agent-invocation-runtime-execution-results invocation)
-          '(("Bash output")))
+          '(("bash output")))
     (dolist (failure '(nil error))
       (cl-letf (((symbol-function
                   'niwa-session-persistence-save-agent-state)
@@ -3652,7 +3652,7 @@
       (should-not
        (niwa-agent-control-steer-user session "too late"))))
 
-  :doc "yielded Bash completion wakes a root wait through mailbox notification"
+  :doc "yielded bash completion wakes a root wait through mailbox notification"
   (let ((session (niwa-agent-control-test--session))
         reason)
     (cl-letf (((symbol-function 'run-at-time)
@@ -3917,7 +3917,7 @@ order until BODY calls `niwa-agent-control--flush-notifications'."
       (should (niwa-agent-record-interrupt-requested helper))))
 
   :doc "a workflow-consumed RESULT ends descendants despite unread EXECUTION records"
-  (dolist (executions '(nil (("Bash done"))))
+  (dolist (executions '(nil (("bash done"))))
     (let* ((session (niwa-agent-control-test--session))
            (buffer (generate-new-buffer " *workflow-root*"))
            (invocation (niwa-agent-invocation--create

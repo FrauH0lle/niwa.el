@@ -372,7 +372,7 @@ TOKEN is the room's write token; return the guest it admits."
            (overlay (with-current-buffer chat
                       (let ((o (make-overlay (point-min) (point-min))))
                         (overlay-put o 'niwa--remote
-                                     (list :body "Allow Bash?"
+                                     (list :body "Allow bash?"
                                            :options (list (cons (lambda () (setq settled 'approved))
                                                                 "Allow"))))
                         o))))

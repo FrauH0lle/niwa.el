@@ -296,7 +296,7 @@ The sleep inhibitor asks this; a host deciding when to restart asks
 (defun niwa-restart-unsafe-p ()
   "Return non-nil while restarting this Emacs would interrupt niwa work.
 Beyond `niwa-busy-p', an idle session counts while it owns a live
-command or Monitor, or an active Goal waiting between turns.  For callers
+command or monitor, or an active Goal waiting between turns.  For callers
 outside niwa, such as a host deciding when to restart."
   (and (or (niwa-busy-p)
            (cl-some
@@ -916,7 +916,7 @@ Warm local saves use the publication queue when a continuation is available."
               (setf (niwa-request-context request) (plist-put context :workspace-after after))
               (unless after
                 (niwa-request-note-untracked-effect request "Workspace snapshot"
-                                                    "Bash and Eval edits are uncovered"))))
+                                                    "bash and Eval edits are uncovered"))))
           (let* ((session niwa--session)
                  (resume (and niwa--turn-resume
                               (or (niwa-session-allocation-in-progress session)

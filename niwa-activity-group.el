@@ -43,7 +43,7 @@
   '(("Grep" "searched %d pattern" "searched %d patterns")
     ("Glob" "matched %d glob" "matched %d globs")
     ("Read" "read %d file" "read %d files")
-    ("Bash" "ran %d command" "ran %d commands")
+    ("bash" "ran %d command" "ran %d commands")
     ("eval" "evaluated %d form" "evaluated %d forms")
     ("Eval" "evaluated %d form" "evaluated %d forms")
     ("web-fetch" "fetched %d page" "fetched %d pages")

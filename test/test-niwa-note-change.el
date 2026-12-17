@@ -1920,7 +1920,7 @@ runpy.run_path(%s, run_name='__main__')
   (:quiet t)
   ,test
   (test)
-  :doc "Bash coverage survives reload; Note Rewind leaves checkout alone and Chat forks keep the gap"
+  :doc "bash coverage survives reload; Note Rewind leaves checkout alone and Chat forks keep the gap"
   (dolist (niwa-note-change-test--bind-draft '(t nil))
     (niwa-note-change-test--with-note
       (let* ((bound niwa-note-change-test--bind-draft)
@@ -1936,9 +1936,9 @@ runpy.run_path(%s, run_name='__main__')
           (niwa-request-begin session)
           (let (result)
             (niwa-pipeline-run-tool-outcome
-             (niwa-tool-ensure "Bash") (lambda (value) (setq result value))
+             (niwa-tool-ensure "bash") (lambda (value) (setq result value))
              (list :command "sed -i s/old/shell/ source.txt" :description "Edit source"))
-            (with-timeout (60 (ert-fail "Bash did not settle"))
+            (with-timeout (60 (ert-fail "bash did not settle"))
               (while (null result) (accept-process-output nil 0.02))))
           (should (equal "before\nshell\nafter\n" (niwa-test--read-file edited-file)))
           (should (equal checkout-text (niwa-test--read-file file)))
@@ -1949,14 +1949,14 @@ runpy.run_path(%s, run_name='__main__')
           (setq target (copy-sequence (cdar (last (niwa-session-rewind--prompt-candidates session)))))
           (niwa-session-rewind-rewind data-buf target 'before 'conversation
                                       (lambda (impact) (setq coverage (plist-get impact :checkpoint-gaps)) nil)))
-        (let ((gap (cl-find "Bash" coverage :key (lambda (item) (plist-get item :path)) :test #'equal)))
+        (let ((gap (cl-find "bash" coverage :key (lambda (item) (plist-get item :path)) :test #'equal)))
           (should (string-match-p "outside exact path snapshots" (plist-get gap :reason))))
         (should (equal "before\nshell\nafter\n" (niwa-test--read-file edited-file)))
         (should (equal checkout-text (niwa-test--read-file file)))
         (let* ((saved (niwa-session-codec-read
                        (niwa-session-artifacts-sidecar-path (niwa-session-save-path session))))
                (restored (plist-get (niwa-session-codec-deserialize saved workspace) :session)))
-          (should (assoc "Bash" (cdr (assq 1 (niwa-session-untracked-effects restored)))))
+          (should (assoc "bash" (cdr (assq 1 (niwa-session-untracked-effects restored)))))
           (if bound
               (progn
                 (let ((child (niwa-session-fork-clone-session
@@ -1970,7 +1970,7 @@ runpy.run_path(%s, run_name='__main__')
                 (should (equal checkout-text (niwa-test--read-file file))))
             (let ((child (niwa-session-fork-clone-session
                           restored 'fork :current-segment 1 :forked-from-turn 1)))
-              (should (assoc "Bash" (cdr (assq 1 (niwa-session-untracked-effects child))))))))))))
+              (should (assoc "bash" (cdr (assq 1 (niwa-session-untracked-effects child))))))))))))
 
 (niwa-deftest niwa-note-change/flush-points (:quiet t)
   ,test

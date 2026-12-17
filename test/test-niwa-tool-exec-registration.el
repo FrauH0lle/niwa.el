@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Monitor's discovery contract does not start a process.
+;; monitor's discovery contract does not start a process.
 
 ;;; Code:
 
@@ -17,9 +17,9 @@
   (:before-each (niwa-tool-exec--register))
   ,test
   (test)
-  :doc "Monitor shares Bash rendering and requires a description with bounded lifetime"
-  (let* ((tool (niwa-tool-get "Monitor"))
-         (bash (niwa-tool-get "Bash"))
+  :doc "monitor shares bash rendering and requires a description with bounded lifetime"
+  (let* ((tool (niwa-tool-get "monitor"))
+         (bash (niwa-tool-get "bash"))
          (args (gptel-tool-args (niwa-tool-gptel-tool tool)))
          (bash-args (gptel-tool-args (niwa-tool-gptel-tool bash)))
          (timeout (seq-find (lambda (arg) (equal "timeout_ms" (plist-get arg :name))) args)))
@@ -40,18 +40,18 @@
                      (seq-find (lambda (arg) (equal name (plist-get arg :name))) bash-args))))))
 
 (niwa-deftest niwa-tool-ensure/monitor
-  (:doc "Monitor discovery restores a missing built-in registration")
+  (:doc "monitor discovery restores a missing built-in registration")
   (progn
     (niwa-tool-clear-registry)
-    (should-not (niwa-tool-get "Monitor"))
-    (should (equal "Monitor" (niwa-tool-name (niwa-tool-ensure "Monitor"))))))
+    (should-not (niwa-tool-get "monitor"))
+    (should (equal "monitor" (niwa-tool-name (niwa-tool-ensure "monitor"))))))
 
 (niwa-deftest niwa-tool-exec--register/bash-description
   (:before-each (niwa-tool-exec--register))
   ,test
   (test)
-  :doc "Bash requires a human-readable description in native and common schemas"
-  (let* ((tool (niwa-tool-get "Bash"))
+  :doc "bash requires a human-readable description in native and common schemas"
+  (let* ((tool (niwa-tool-get "bash"))
          (args (gptel-tool-args (niwa-tool-gptel-tool tool)))
          (description (seq-find (lambda (arg)
                                   (equal "description" (plist-get arg :name)))

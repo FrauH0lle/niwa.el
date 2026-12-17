@@ -755,7 +755,7 @@ too, after the response it finished with."
                                                          (plist-get context :workspace-after) id
                                                          (niwa-request-file-operations request))
                   (niwa-request-note-untracked-effect request "Workspace snapshot"
-                                                      "Bash and Eval edits are uncovered"))))
+                                                      "bash and Eval edits are uncovered"))))
             t))))))
 
 (defun niwa-session-artifacts--newer-prompt-p (candidate incumbent)

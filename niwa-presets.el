@@ -510,9 +510,9 @@ offset until complete. Manual: niwa://docs/tools/files.md."
 and stderr. A command still running after `yield_time_ms` (default 10 s, at \
 most 30 s) keeps running and returns an `execution_id`; its completion is \
 delivered to you automatically, so do not poll. Use the native `timeout` \
-command for a deadline. Through eval, WriteStdin reads unread output or sends \
-input and StopExecution stops a command. Manual: niwa://docs/tools/execution.md."
-  "Short Bash description for the lean presets.")
+command for a deadline. Through eval, execution-io reads unread output or sends \
+input and execution-stop stops a command. Manual: niwa://docs/tools/execution.md."
+  "Short bash description for the lean presets.")
 
 (defconst niwa-preset--lean-applypatch
   "Create, edit, delete or move text files with one patch:
@@ -549,9 +549,9 @@ niwa://docs/tools/execution.md."
   "Short eval description for the lean presets.")
 
 (defconst niwa-preset--lean-execution-tools
-  '((:discoverable (:tool "WriteStdin"))
+  '((:discoverable (:tool "execution-io"))
     (:discoverable (:inspect executions))
-    (:discoverable (:tool "StopExecution")))
+    (:discoverable (:tool "execution-stop")))
   "Execution controls the lean presets reach through eval.")
 
 ;;;###autoload
@@ -565,14 +565,14 @@ niwa://docs/tools/execution.md."
     :context-components t
     :tools ((:tool "Read") (:tool "Glob") (:tool "Grep")
             (:discoverable read)
-            (:tool "ApplyPatch") (:discoverable edit) (:tool "Bash")
+            (:tool "ApplyPatch") (:discoverable edit) (:tool "bash")
             (:tool ("niwa" "eval"))
-            (:tool "WriteStdin") (:tool "Monitor") (:tool "Notify")
+            (:tool "execution-io") (:tool "monitor") (:tool "Notify")
             (:tool "Schedule") (:tool "Delegate") (:tool "Inbox")
             (:inspect tools)
             (:discoverable util)
             (:discoverable (:inspect executions))
-            (:discoverable (:tool "StopExecution"))
+            (:discoverable (:tool "execution-stop"))
             (:discoverable code) (:discoverable web) (:discoverable elisp)
             (:discoverable tasks) (:discoverable agents) (:discoverable notes))
     :agents (worker explorer reviewer verifier)
@@ -586,10 +586,10 @@ niwa://docs/tools/execution.md."
   ;; tools with short descriptions, and only workspace and environment
   ;; observations.  They change no default until measurements show a gain.
   (niwa-define-preset niwa-lean
-    :description "Lean: Read, Bash, ApplyPatch and eval with a short prompt"
+    :description "Lean: Read, bash, ApplyPatch and eval with a short prompt"
     :context-components '(workspace-config environment)
     :tools `((:tool "Read" :description ,niwa-preset--lean-read)
-             (:tool "Bash" :description ,niwa-preset--lean-bash)
+             (:tool "bash" :description ,niwa-preset--lean-bash)
              (:tool "ApplyPatch" :description ,niwa-preset--lean-applypatch)
              (:tool ("niwa" "eval") :description ,niwa-preset--lean-eval)
              ,@niwa-preset--lean-execution-tools)
@@ -599,9 +599,9 @@ niwa://docs/tools/execution.md."
                'lean :retained t :session niwa--session
                :refresh-buffer (current-buffer))))
   (niwa-define-preset niwa-bash
-    :description "Lean: Bash and eval with a short autonomous-task prompt"
+    :description "Lean: bash and eval with a short autonomous-task prompt"
     :context-components '(workspace-config environment)
-    :tools `((:tool "Bash" :description ,niwa-preset--lean-bash)
+    :tools `((:tool "bash" :description ,niwa-preset--lean-bash)
              (:tool ("niwa" "eval") :description ,niwa-preset--lean-eval)
              ;; Reads the niwa:// manuals the descriptions point to.
              (:discoverable (:tool "Read"))

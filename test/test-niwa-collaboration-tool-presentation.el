@@ -199,35 +199,35 @@
   () ,test (test)
   :doc "hide routine polls, including ones delivering output and terminal failure"
   (should (niwa-collaboration--routine-poll-p
-           "WriteStdin" '(:execution_id "exec-1" :chars "")
+           "execution-io" '(:execution_id "exec-1" :chars "")
            '(:state completed :outcome failure :status success) 'success))
   (should (niwa-collaboration--routine-poll-p
-           "WriteStdin" '(:execution_id "exec-1" :chars "")
+           "execution-io" '(:execution_id "exec-1" :chars "")
            '(:state completed :outcome failure :status error
              :control-succeeded-p t) 'error))
   (should (niwa-collaboration--routine-poll-p
-           "WriteStdin" '(:execution_id "exec-1")
+           "execution-io" '(:execution_id "exec-1")
            '(:state running :observation-output-p t) nil))
   :doc "do not hide input, denied operations, or a failed control operation"
   (should-not (niwa-collaboration--routine-poll-p
-               "WriteStdin" '(:chars "hello") nil nil))
+               "execution-io" '(:chars "hello") nil nil))
   (should-not (niwa-collaboration--routine-poll-p
-               "WriteStdin" '(:chars "") '(:status denied) nil))
+               "execution-io" '(:chars "") '(:status denied) nil))
   (should-not (niwa-collaboration--routine-poll-p
-               "WriteStdin" '(:chars "")
+               "execution-io" '(:chars "")
                '(:status success :control-succeeded-p nil) 'success))
   (should-not (niwa-collaboration--routine-poll-p
-               "WriteStdin" '(:chars "") nil 'error)))
+               "execution-io" '(:chars "") nil 'error)))
 
 (niwa-deftest niwa-collaboration--tool-record-execution
   () ,test (test)
-  :doc "Bash whole output and terminal status replace stale initial result"
+  :doc "bash whole output and terminal status replace stale initial result"
   (let* ((niwa-tool--registry (copy-hash-table niwa-tool--registry))
          (_ (niwa-tool-register
-             (niwa-tool--create :name "Bash" :category "niwa"
+             (niwa-tool--create :name "bash" :category "niwa"
                                   :renderer #'niwa-tool-exec--render-bash)))
          (record (niwa-collaboration--tool-record
-                  '(:name "Bash" :args (:command "echo hello")
+                  '(:name "bash" :args (:command "echo hello")
                     :result "initial output"
                     :render-data (:kind execution :state completed
                                   :outcome failure :status error
@@ -239,25 +239,25 @@
                    (plist-get (plist-get record :presentation) :body))))
   :doc "routine poll disappears; errors and real input remain inspectable"
   (should-not (niwa-collaboration--tool-record
-               '(:name "WriteStdin" :args (:execution_id "exec-1")
+               '(:name "execution-io" :args (:execution_id "exec-1")
                  :result "new output"
                  :render-data (:execution-control poll :status error
                                :control-succeeded-p t
                                :state completed :outcome failure)) "poll"))
   (should (equal "failed"
                  (plist-get (niwa-collaboration--tool-record
-                             '(:name "WriteStdin" :args (:chars "")
+                             '(:name "execution-io" :args (:chars "")
                                :result "Error: invalid handle"
                                :render-data (:status error)) "control")
                             :status)))
-  :doc "accepted input retains a completed guest status despite failed Bash exit"
+  :doc "accepted input retains a completed guest status despite failed bash exit"
   (let* ((niwa-tool--registry (copy-hash-table niwa-tool--registry))
          (_ (niwa-tool-register
-             (niwa-tool--create :name "WriteStdin" :category "niwa"
+             (niwa-tool--create :name "execution-io" :category "niwa"
                                   :renderer #'niwa-tool-exec--render-bash)))
          (record
           (niwa-collaboration--tool-record
-           '(:name "WriteStdin" :args (:execution_id "exec-1" :chars "answer\n")
+           '(:name "execution-io" :args (:execution_id "exec-1" :chars "answer\n")
              :result "failed command"
              :render-data (:execution-control input :control-succeeded-p t
                            :status error :state completed :termination exited
@@ -266,23 +266,23 @@
     (should (equal "completed" (plist-get record :status)))
     (should (equal "completed"
                    (plist-get (plist-get record :presentation) :status)))
-    (should (equal "WriteStdin: sent input"
+    (should (equal "execution-io: sent input"
                    (plist-get (plist-get record :presentation) :header))))
   (should (niwa-collaboration--tool-record
-           '(:name "WriteStdin" :args (:chars "hi") :result "sent") "input")))
+           '(:name "execution-io" :args (:chars "hi") :result "sent") "input")))
 
 (niwa-deftest niwa-collaboration-tool-presentation-bash-results
   () ,test (test)
-  :doc "projects Bash output without leaking private data or changing ToolCall results"
+  :doc "projects bash output without leaking private data or changing ToolCall results"
   (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
     (niwa-tool-register
-     (niwa-tool--create :name "Bash" :category "niwa"
+     (niwa-tool--create :name "bash" :category "niwa"
                           :renderer #'niwa-tool-exec--render-bash))
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
                           :renderer #'ignore))
     (let* ((direct (niwa-collaboration--tool-record
-                    (list :name "Bash" :args '(:command "echo hello")
+                    (list :name "bash" :args '(:command "echo hello")
                           :result "initial output"
                           :render-data
                           (list :state 'completed :status 'success :outcome 'success
@@ -298,8 +298,8 @@
             (niwa-collaboration--tool-record
              (list :name "ToolCall" :result "model-facing value"
                    :render-data
-                   (list :kind 'ptc :direct-tool "Bash" :outcome 'completed
-                         :calls (list (list :id "outer/1" :tool "Bash" :status 'success
+                   (list :kind 'ptc :direct-tool "bash" :outcome 'completed
+                         :calls (list (list :id "outer/1" :tool "bash" :status 'success
                                             :args '(:command "echo child")
                                             :render-data
                                             (list :state 'completed :status 'success
@@ -307,14 +307,14 @@
                                                   :execution-output "child\n")))))
              "direct-call"))
            (header (plist-get (plist-get direct-call :presentation) :header)))
-      (should (equal "Bash" (plist-get (plist-get direct-call :presentation) :name)))
-      (should (equal "Bash: echo child · finished" header))
+      (should (equal "bash" (plist-get (plist-get direct-call :presentation) :name)))
+      (should (equal "bash: echo child · finished" header))
       (should (equal "model-facing value" (plist-get direct-call :result))))
     (let* ((nested (niwa-collaboration--tool-record
                     (list :name "ToolCall" :result "script value"
                           :render-data
                           (list :kind 'ptc :outcome 'completed
-                                :calls (list (list :id "outer/1" :tool "Bash"
+                                :calls (list (list :id "outer/1" :tool "bash"
                                                    :args '(:command "echo child")
                                                    :status 'success :result "child\n"
                                                    :render-data
@@ -323,7 +323,7 @@
                                                          :execution-output "child\n")))))
                     "nested"))
            (child (aref (plist-get (plist-get nested :presentation) :children) 0)))
-      (should (equal "Bash: echo child · finished" (plist-get child :header)))
+      (should (equal "bash: echo child · finished" (plist-get child :header)))
       (should (equal "script value" (plist-get nested :result))))))
 
 (niwa-deftest niwa-collaboration--tool-segment-records-pending-terminal
@@ -332,7 +332,7 @@
     (insert "tool")
     (cl-letf (((symbol-function 'niwa-view--tool-call-parse)
                (lambda (&rest _)
-                 '(:name "Bash" :tool-use-id "bash-1"
+                 '(:name "bash" :tool-use-id "bash-1"
                    :args (:command "exit 1") :result "yielded"
                    :render-data (:state running :status success))))
               ((symbol-function 'niwa-execution-transcript-pending-render-data)
@@ -354,22 +354,22 @@
              (niwa-tool--create :name "ToolCall" :category "niwa"
                                   :renderer #'ignore)))
          (_bash (niwa-tool-register
-                 (niwa-tool--create :name "Bash" :category "niwa"
+                 (niwa-tool--create :name "bash" :category "niwa"
                                       :renderer #'niwa-tool-exec--render-bash)))
          (parsed '(:name "ToolCall" :result "raw model value"
                    :render-data
                    (:kind ptc :outcome completed
-                    :calls ((:id "c/1" :tool "Bash" :args (:command "echo hi")
+                    :calls ((:id "c/1" :tool "bash" :args (:command "echo hi")
                              :status success :result "first"
                              :render-data (:execution-id "exec-1" :state completed
                                            :outcome failure :status error
                                            :execution-output "first\nlast"))
-                            (:id "c/2" :tool "WriteStdin"
+                            (:id "c/2" :tool "execution-io"
                              :args (:execution_id "exec-1" :chars "")
                              :status error :result "last"
                              :render-data (:execution-control poll :status error
                                            :control-succeeded-p t))
-                            (:id "c/3" :tool "WriteStdin"
+                            (:id "c/3" :tool "execution-io"
                              :args (:execution_id "missing" :chars "")
                              :status error :result "Error: invalid handle")))))
          (record (niwa-collaboration--tool-record parsed "raw"))
@@ -392,8 +392,8 @@
                     :calls ((:id "outer/1" :tool "ToolCall" :status success
                              :result "polled output"
                              :render-data
-                             (:kind ptc :outcome completed :direct-tool "WriteStdin"
-                              :calls ((:id "outer/1/1" :tool "WriteStdin"
+                             (:kind ptc :outcome completed :direct-tool "execution-io"
+                              :calls ((:id "outer/1/1" :tool "execution-io"
                                        :args (:execution_id "exec-1" :chars "")
                                        :status success :result "polled output"
                                        :render-data (:control-succeeded-p t
@@ -402,8 +402,8 @@
                             (:id "outer/2" :tool "ToolCall" :status error
                              :result "Error: invalid handle"
                              :render-data
-                             (:kind ptc :outcome tool-error :direct-tool "WriteStdin"
-                              :calls ((:id "outer/2/1" :tool "WriteStdin"
+                             (:kind ptc :outcome tool-error :direct-tool "execution-io"
+                              :calls ((:id "outer/2/1" :tool "execution-io"
                                        :args (:execution_id "missing" :chars "")
                                        :status error :result "Error: invalid handle"
                                        :render-data (:status error)))))))))
@@ -421,8 +421,8 @@
   :doc "single direct ToolCall poll disappears from guest projection without mutating model result"
   (let* ((parsed '(:name "ToolCall" :result "raw model value"
                    :render-data
-                   (:kind ptc :direct-tool "WriteStdin" :outcome completed
-                    :calls ((:id "c/1" :tool "WriteStdin" :status success
+                   (:kind ptc :direct-tool "execution-io" :outcome completed
+                    :calls ((:id "c/1" :tool "execution-io" :status success
                              :args (:execution_id "exec-1" :chars "")
                              :result "polled output")))))
          (original (copy-tree parsed)))
@@ -431,33 +431,33 @@
   :doc "direct failed control operation remains visible with its error facts"
   (let ((parsed '(:name "ToolCall" :result "Error: invalid handle"
                   :render-data
-                  (:kind ptc :direct-tool "WriteStdin" :outcome tool-error
-                   :calls ((:tool "WriteStdin" :status success
+                  (:kind ptc :direct-tool "execution-io" :outcome tool-error
+                   :calls ((:tool "execution-io" :status success
                             :args (:execution_id "missing" :chars "")
                             :render-data (:status error)
                             :result "Error: invalid handle"))))))
     (should (niwa-collaboration--tool-record parsed "control"))))
 
 (niwa-deftest niwa-collaboration--direct-facts
-  (:doc "terminal Bash facts override the copied child success of a direct ToolCall")
+  (:doc "terminal bash facts override the copied child success of a direct ToolCall")
   (let* ((facts '(:state completed :status error :outcome failure
                   :execution-output "final output"))
-         (data (list :calls (list (list :tool "Bash" :status 'success
+         (data (list :calls (list (list :tool "bash" :status 'success
                                   :render-data facts))))
-         (direct '(:tool "Bash" :status success
+         (direct '(:tool "bash" :status success
                    :render-data (:state completed :status success))))
     (should (equal facts
                    (niwa-collaboration--direct-facts data direct)))))
 
 (niwa-deftest niwa-collaboration--live-bash-data
   () ,test (test)
-  :doc "running execution tail belongs to original Bash projection, not poll row"
+  :doc "running execution tail belongs to original bash projection, not poll row"
   (let* ((niwa--session 'fixture)
          (niwa-tool--registry (copy-hash-table niwa-tool--registry))
          (_ (niwa-tool-register
-             (niwa-tool--create :name "Bash" :category "niwa"
+             (niwa-tool--create :name "bash" :category "niwa"
                                   :renderer #'niwa-tool-exec--render-bash)))
-         (parsed '(:name "Bash" :result "yielded"
+         (parsed '(:name "bash" :result "yielded"
                    :args (:command "sleep 10")
                    :render-data (:execution-id "exec-1" :state running
                                  :status success :execution-output "stale output")))
@@ -482,19 +482,19 @@
   (let* ((niwa--session 'fixture)
          (niwa-tool--registry (copy-hash-table niwa-tool--registry))
          (_bash (niwa-tool-register
-                 (niwa-tool--create :name "Bash" :category "niwa"
+                 (niwa-tool--create :name "bash" :category "niwa"
                                       :renderer #'niwa-tool-exec--render-bash)))
          (_tool-call (niwa-tool-register
                       (niwa-tool--create :name "ToolCall" :category "niwa"
                                            :renderer #'ignore)))
-         (direct '(:name "Bash" :result "old output"
+         (direct '(:name "bash" :result "old output"
                    :args (:command "produce-output")
                    :render-data (:execution-id "exec-1" :state running
                                  :omitted-output-bytes 0)))
          (nested '(:name "ToolCall" :result "model reply"
                    :render-data
                    (:kind ptc :outcome completed
-                    :calls ((:id "outer/1" :tool "Bash" :status success
+                    :calls ((:id "outer/1" :tool "bash" :status success
                              :args (:command "produce-output") :result "old output"
                              :render-data (:execution-id "exec-1" :state running
                                            :omitted-output-bytes 0)))))))
@@ -508,7 +508,7 @@
                          (niwa-collaboration-tool-presentation
                           (plist-put (copy-sequence nested) :render-data
                                      (plist-put (copy-sequence (plist-get nested :render-data))
-                                                :direct-tool "Bash")))
+                                                :direct-tool "bash")))
                          (aref (plist-get
                                 (niwa-collaboration-tool-presentation nested)
                                 :children) 0)))
@@ -522,7 +522,7 @@
          (niwa-execution-inline-output-limit 2000)
          (niwa-tool--registry (copy-hash-table niwa-tool--registry))
          (_ (niwa-tool-register
-             (niwa-tool--create :name "Bash" :category "niwa"
+             (niwa-tool--create :name "bash" :category "niwa"
                                   :renderer #'niwa-tool-exec--render-bash)))
          (record (niwa-execution--record-create
                   :execution-id "exec-1"
@@ -534,7 +534,7 @@
                (lambda (_) (list (niwa-execution--user-snapshot record)))))
       (let* ((parsed
               (niwa-collaboration--live-bash-data
-               '(:name "Bash" :result "yielded" :args (:command "produce-output")
+               '(:name "bash" :result "yielded" :args (:command "produce-output")
                  :render-data (:execution-id "exec-1" :state running))))
              (projected (niwa-collaboration--tool-record parsed "tool"))
              (presentation (plist-get projected :presentation)))
@@ -548,11 +548,11 @@
   (with-temp-buffer
     (insert (make-string 40 ?x))
     (let* ((buffer (current-buffer))
-           (parsed '(:name "ToolCall" :args (:expression "(WriteStdin :execution_id \"e\")")
+           (parsed '(:name "ToolCall" :args (:expression "(execution-io :execution_id \"e\")")
                      :result "raw"
                      :render-data
-                     (:kind ptc :direct-tool "WriteStdin" :outcome completed
-                      :calls ((:tool "WriteStdin" :status success
+                     (:kind ptc :direct-tool "execution-io" :outcome completed
+                      :calls ((:tool "execution-io" :status success
                                :args (:execution_id "e" :chars "")
                                :result "observed")))))
            (key (niwa-collaboration--tool-call-key parsed)))
@@ -569,7 +569,7 @@
 
 (niwa-deftest niwa-collaboration--reconcile-ptc-children
   () ,test (test)
-  :doc "nested Bash terminal facts after a poll replace stale child display, not outer model result"
+  :doc "nested bash terminal facts after a poll replace stale child display, not outer model result"
   (with-temp-buffer
     (insert "tool")
     (let* ((niwa-tool--registry (copy-hash-table niwa-tool--registry))
@@ -577,17 +577,17 @@
                (niwa-tool--create :name "ToolCall" :category "niwa"
                                     :renderer #'ignore)))
            (_bash (niwa-tool-register
-                   (niwa-tool--create :name "Bash" :category "niwa"
+                   (niwa-tool--create :name "bash" :category "niwa"
                                         :renderer #'niwa-tool-exec--render-bash)))
            (parsed '(:name "ToolCall" :tool-use-id "outer"
-                     :args (:expression "(progn (Bash ...) (WriteStdin ...))")
+                     :args (:expression "(progn (bash ...) (execution-io ...))")
                      :result "raw model value"
                      :render-data
                      (:kind ptc :outcome completed
-                      :calls ((:id "outer/1" :tool "Bash" :status success
+                      :calls ((:id "outer/1" :tool "bash" :status success
                                :args (:command "exit 1") :result "initial"
                                :render-data (:execution-id "exec-1" :state running))
-                              (:id "outer/2" :tool "WriteStdin" :status error
+                              (:id "outer/2" :tool "execution-io" :status error
                                :args (:execution_id "exec-1" :chars "")
                                :render-data (:control-succeeded-p t :status error)
                                :result "poll output")))))
@@ -604,12 +604,12 @@
                (children (plist-get (plist-get record :presentation) :children)))
           (should (equal "raw model value" (plist-get record :result)))
           (should (= 1 (length children)))
-          (should (equal "Bash" (plist-get (aref children 0) :name)))
+          (should (equal "bash" (plist-get (aref children 0) :name)))
           (should (equal "failed" (plist-get (aref children 0) :status)))
           (should (equal "$ exit 1\n\ninitial\nfinal\n\nDetails: failure · exec-1"
                          (plist-get (aref children 0) :body)))
           (should (equal original parsed))))))
-  :doc "direct Bash also projects pending terminal output and status without rewriting returned value"
+  :doc "direct bash also projects pending terminal output and status without rewriting returned value"
   (with-temp-buffer
     (insert "tool")
     (let* ((niwa-tool--registry (copy-hash-table niwa-tool--registry))
@@ -617,14 +617,14 @@
                (niwa-tool--create :name "ToolCall" :category "niwa"
                                     :renderer #'ignore)))
            (_bash (niwa-tool-register
-                   (niwa-tool--create :name "Bash" :category "niwa"
+                   (niwa-tool--create :name "bash" :category "niwa"
                                         :renderer #'niwa-tool-exec--render-bash)))
            (parsed '(:name "ToolCall" :tool-use-id "outer"
-                     :args (:expression "(Bash :command \"exit 1\")")
+                     :args (:expression "(bash :command \"exit 1\")")
                      :result "raw returned value"
                      :render-data
-                     (:kind ptc :direct-tool "Bash" :outcome completed
-                      :calls ((:id "outer/1" :tool "Bash" :status success
+                     (:kind ptc :direct-tool "bash" :outcome completed
+                      :calls ((:id "outer/1" :tool "bash" :status success
                                :args (:command "exit 1") :result "initial"
                                :render-data (:execution-id "exec-1" :state running))))))
            (original (copy-tree parsed)))
@@ -639,12 +639,12 @@
                              (current-buffer) '(tool 1 5))))
                (presentation (plist-get record :presentation)))
           (should (equal "raw returned value" (plist-get record :result)))
-          (should (equal "Bash" (plist-get presentation :name)))
+          (should (equal "bash" (plist-get presentation :name)))
           (should (equal "failed" (plist-get presentation :status)))
           (should (equal "$ exit 1\n\ninitial\nfinal\n\nDetails: failure · exec-1"
                          (plist-get presentation :body)))
           (should (equal original parsed))))))
-  :doc "Bash terminal evidence survives another ToolCall layer"
+  :doc "bash terminal evidence survives another ToolCall layer"
   (with-temp-buffer
     (let* ((data (current-buffer))
            (niwa-tool--registry (copy-hash-table niwa-tool--registry))
@@ -655,8 +655,8 @@
                       :calls ((:id "outer/1" :tool "ToolCall" :status success
                                :result "old output"
                                :render-data
-                               (:kind ptc :outcome completed :direct-tool "Bash"
-                                :calls ((:id "outer/1/1" :tool "Bash"
+                               (:kind ptc :outcome completed :direct-tool "bash"
+                                :calls ((:id "outer/1/1" :tool "bash"
                                          :status success :args (:command "exit 2")
                                          :result "old output"
                                          :render-data (:state running)))))))))
@@ -665,7 +665,7 @@
        (niwa-tool--create :name "ToolCall" :category "niwa"
                              :renderer #'ignore))
       (niwa-tool-register
-       (niwa-tool--create :name "Bash" :category "niwa"
+       (niwa-tool--create :name "bash" :category "niwa"
                              :renderer #'niwa-tool-exec--render-bash))
       (niwa-execution-transcript-handle-event
        (list :type 'terminal :data-buffer data :tool-use-id "outer/1/1"
@@ -676,14 +676,14 @@
                           (niwa-collaboration--reconcile-ptc-children
                            data parsed)))
              (child (aref (plist-get projection :children) 0)))
-        (should (equal "Bash" (plist-get child :name)))
+        (should (equal "bash" (plist-get child :name)))
         (should (equal "failed" (plist-get child :status)))
         (should (string-match-p "FINAL FAILURE" (plist-get child :body)))
         (should-not (string-match-p "old output" (plist-get child :body)))
         (should (equal original parsed)))))
   :doc "unmatched terminal identities do not rewrite other nested executions"
   (let* ((parsed '(:name "ToolCall" :render-data
-                   (:kind ptc :calls ((:id "outer/1" :tool "Bash" :status success
+                   (:kind ptc :calls ((:id "outer/1" :tool "bash" :status success
                                       :render-data (:execution-id "exec-1"))))))
          (original (copy-tree parsed)))
     (cl-letf (((symbol-function 'niwa-execution-transcript-pending-render-data)
@@ -703,7 +703,7 @@
            (niwa-tool--create :name "ToolCall" :category "niwa"
                                 :renderer #'ignore))
           (niwa-tool-register
-           (niwa-tool--create :name "Bash" :category "niwa"
+           (niwa-tool--create :name "bash" :category "niwa"
                                 :renderer #'niwa-tool-exec--render-bash))
           (with-current-buffer buffer
             (delay-mode-hooks (org-mode))
@@ -711,11 +711,11 @@
             (setq-local niwa--session session)
             (insert ":PROPERTIES:\n:GPTEL_BOUNDS: nil\n:END:\n\n")
             (let ((start (point)))
-              (insert "(:name \"ToolCall\" :args (:expression \"(Bash :command \\\"exit 1\\\")\"))\nraw model value")
+              (insert "(:name \"ToolCall\" :args (:expression \"(bash :command \\\"exit 1\\\")\"))\nraw model value")
               (put-text-property start (point) 'gptel '(tool . "outer")))
             (insert (niwa-tool-render-data-format
                      '(:kind ptc :outcome completed
-                       :calls ((:id "outer/1" :tool "Bash" :status success
+                       :calls ((:id "outer/1" :tool "bash" :status success
                                 :args (:command "exit 1") :result "initial"
                                 :render-data (:execution-id "exec-1" :state running))))
                      "outer"))
@@ -769,10 +769,10 @@
     (delay-mode-hooks (org-mode))
     (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
       (niwa-tool-register
-       (niwa-tool--create :name "Bash" :category "niwa"
+       (niwa-tool--create :name "bash" :category "niwa"
                             :renderer #'niwa-tool-exec--render-bash))
       (let ((start (point)))
-        (insert "(:name \"Bash\" :args (:command \"exit 1\"))\n\ninitial output")
+        (insert "(:name \"bash\" :args (:command \"exit 1\"))\n\ninitial output")
         (insert (niwa-tool-render-data-format
                  '(:execution-id "exec-archived" :command "exit 1"
                    :state running :status success :live-execution-p t)
@@ -792,7 +792,7 @@
                       :state completed :outcome failure :exit-code 1)))
       (let ((start (point-max)))
         (goto-char start)
-        (insert "\n(:name \"WriteStdin\" :args (:execution_id \"exec-archived\" :chars \"\"))\n\nfinal output")
+        (insert "\n(:name \"execution-io\" :args (:execution_id \"exec-archived\" :chars \"\"))\n\nfinal output")
         (put-text-property (1+ start) (point) 'gptel '(tool . "poll-1")))
       (should (= 1 (length (niwa-transcript-audit-records
                             (buffer-string) 'execution-completion))))
@@ -805,11 +805,11 @@
         (should-not (string-match-p "initial output\\|final output" wire))))))
 
 (niwa-deftest niwa-collaboration--canonical-records-present-bash
-  (:doc "existing Bash row and nested child completions do not become duplicate cards")
+  (:doc "existing bash row and nested child completions do not become duplicate cards")
   (with-temp-buffer
     (delay-mode-hooks (org-mode))
     (let ((start (point)))
-      (insert "(:name \"Bash\" :args (:command \"true\"))\n\noriginal result")
+      (insert "(:name \"bash\" :args (:command \"true\"))\n\noriginal result")
       (insert (niwa-tool-render-data-format
                '(:execution-id "exec-present" :state running) "bash-present"))
       (put-text-property start (point) 'gptel '(tool . "bash-present")))
@@ -866,14 +866,14 @@
                            :state)))))
 
 (niwa-deftest niwa-collaboration--reconcile-ptc-children-missing
-  (:doc "nested and direct Bash show warning without changing the raw result")
+  (:doc "nested and direct bash show warning without changing the raw result")
   (with-temp-buffer
     (let* ((niwa-tool--registry (copy-hash-table niwa-tool--registry))
            (completions (make-hash-table :test #'equal))
            (parsed '(:name "ToolCall" :result "raw model value"
                      :render-data
                      (:kind ptc :outcome completed
-                      :calls ((:id "outer/1" :tool "Bash" :status success
+                      :calls ((:id "outer/1" :tool "bash" :status success
                                :args (:command "echo hi") :result "initial"
                                :render-data (:execution-id "exec-1" :state running
                                              :status success)))))))
@@ -882,9 +882,9 @@
        (niwa-tool--create :name "ToolCall" :category "niwa"
                              :renderer #'ignore))
       (niwa-tool-register
-       (niwa-tool--create :name "Bash" :category "niwa"
+       (niwa-tool--create :name "bash" :category "niwa"
                              :renderer #'niwa-tool-exec--render-bash))
-      (dolist (direct '(nil "Bash"))
+      (dolist (direct '(nil "bash"))
         (let* ((raw (copy-tree parsed))
                (_ (when direct
                     (setf (plist-get (plist-get raw :render-data) :direct-tool)

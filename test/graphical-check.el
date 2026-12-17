@@ -379,7 +379,7 @@ Resolve a relative Wayland socket before replacing XDG_RUNTIME_DIR."
 
 (defun niwa-graphical-check--capture-tool-groups (output)
   "Render activity groups and save collapsed and expanded exports under OUTPUT.
-One run mixes successful Read and Bash calls; another holds failures."
+One run mixes successful Read and bash calls; another holds failures."
   (require 'niwa-tool-exec-registration)
   (require 'niwa-view-disclosure)
   (niwa-view-test--with-buffers
@@ -394,7 +394,7 @@ One run mixes successful Read and Bash calls; another holds failures."
                                (format "(:name %S :args %S)\n\n%s\n" name args
                                        (if failed "Error: failed" "done"))
                                'gptel (cons 'tool tool-id)))
-                      (when (equal name "Bash")
+                      (when (equal name "bash")
                         (let ((start (point)))
                           (insert (substring-no-properties
                                    (niwa-tool-render-data-format
@@ -410,12 +410,12 @@ One run mixes successful Read and Bash calls; another holds failures."
         (niwa-view-test--insert-data data-buf "Check the build.\n\n" nil)
         (niwa-view-test--insert-data data-buf "Reading the build files.\n\n" 'response)
         (tool "Read" '(:file_path "Eask"))
-        (tool "Bash" '(:command "make check"))
-        (tool "Bash" '(:command "git status --short"))
+        (tool "bash" '(:command "make check"))
+        (tool "bash" '(:command "git status --short"))
         (niwa-view-test--insert-data data-buf "Now the failing cases.\n\n" 'response)
-        (tool "Bash" '(:command "make test") t)
-        (tool "Bash" '(:command "make lint") t)
-        (tool "Bash" '(:command "ls test"))
+        (tool "bash" '(:command "make test") t)
+        (tool "bash" '(:command "make lint") t)
+        (tool "bash" '(:command "ls test"))
         (tool "Read" '(:file_path "test/helpers.el"))
         (tool "Grep" '(:pattern "defun niwa-view--group") t)
         (niwa-view-test--insert-data data-buf "Done.\n" 'response))

@@ -25,7 +25,7 @@
 (niwa-deftest niwa-execution-event-lifecycle ()
   ,test
   (test)
-  :doc "requires a session owner before spawning managed Bash"
+  :doc "requires a session owner before spawning managed bash"
   (progn
     (should-error
      (niwa-execution-start-bash
@@ -150,7 +150,7 @@
             (should (equal "done" (plist-get unchanged :output)))))
         (niwa-execution-teardown-session session)
         (delete-directory root t))))
-  :doc "exposes the exact Bash command in every observation"
+  :doc "exposes the exact bash command in every observation"
   (let* ((root (make-temp-file "niwa-managed-command-" t))
          (session (test-niwa-execution--session root))
          observation)
@@ -702,7 +702,7 @@
                           (plist-get (plist-get final :facts) :termination))))
           (niwa-execution-teardown-session session)
           (delete-directory root t)))))
-  :doc "independent completion waits for a model observer instead of recalling Bash"
+  :doc "independent completion waits for a model observer instead of recalling bash"
   (let* ((root (make-temp-file "niwa-managed-independent-" t))
          (session (test-niwa-execution--session root))
          (niwa-execution-process--child-kill-delay 0.05)

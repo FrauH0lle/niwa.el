@@ -533,7 +533,7 @@
   :doc "parses a numeric string and then clamps it in the same pass"
   (let* ((tool
           (niwa-tool--create
-           :name "Bash"
+           :name "bash"
            :args '((yield_time_ms integer :optional "Yield"
                                   :minimum 250 :maximum 30000))))
          (outcome
