@@ -1,5 +1,5 @@
 /* The model's view of shared items: text addressed as artifact://ITEM, one
-   line per element or top-level block with the hash SharedEdit names it by.
+   line per element or top-level block with the hash artifact-edit names it by.
    Long values point to their own address instead of filling the line, and
    embedded image data stays out of text, so a read costs what it shows. */
 import { check } from './model.mjs';
@@ -13,7 +13,7 @@ export function canonical(value) {
       .map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(',')}}`;
   return JSON.stringify(value);
 }
-/* A short content hash: SharedEdit's precondition for one element or block. */
+/* A short content hash: artifact-edit's precondition for one element or block. */
 export function contentHash(value) {
   const text = canonical(value);
   let hash = 0xcbf29ce484222325n;
@@ -118,7 +118,7 @@ export function readable(value) {
     return `{\n${fields.map(([key, v]) => `${indent(depth + 1)}${string(key, depth + 1)}: ${format(v, depth + 1)}`).join(',\n')}\n${indent(depth)}}`;
   }
   const text = format(value, 0);
-  return (chunked ? 'Output notation: string-chunks(...) is one string. Decode each ordered JSON string line and join without separators before SharedEdit.\n' : '') + text;
+  return (chunked ? 'Output notation: string-chunks(...) is one string. Decode each ordered JSON string line and join without separators before editing.\n' : '') + text;
 }
 
 /* Short values stay on one line; longer ones advertise their lossless view. */

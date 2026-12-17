@@ -172,7 +172,7 @@ async function libraryView(libraries, part, at, ref) {
     const component = value => value.isWellFormed() && !['', '.', '..'].includes(value) && !/[\x00-\x1f\x7f/]/.test(value);
     const encode = value => encodeURIComponent(value).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
     const keys = [];
-    const lines = items.length ? [`${items.length} library item${items.length === 1 ? '' : 's'}; insert one with SharedEdit insert and its ref.`,
+    const lines = items.length ? [`${items.length} library item${items.length === 1 ? '' : 's'}; refs are LIBRARY/ITEM-ID.`,
       `Sheet: ${at}/sheet.png (items 1-${Math.min(SHEET_ITEMS, items.length)})`] : ['No library items.'];
     if (at === root) for (const {name} of libraries) {
       if (!component(name)) continue;

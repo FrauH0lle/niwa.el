@@ -1563,7 +1563,7 @@ from a private copy the Read releases."
                 (error "Cannot read %s: %s" address (plist-get view :error)))
                ((plist-get view :text)
                 (funcall k (niwa-tool-fs-read--virtual-text
-                            (plist-get view :text) args address)))
+                            (plist-get view :text) args address (plist-get view :read-hint))))
                (t
                 (let ((file (make-temp-file
                              "niwa-shared-" nil

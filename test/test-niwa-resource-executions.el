@@ -420,9 +420,9 @@
     (unwind-protect
         (progn
           (with-current-buffer buffer
-            (let* ((created (test-niwa-output--call t "SharedCreate" :kind "document" :title "Draft"))
+            (let* ((created (test-niwa-output--call t "artifact-create" :kind "document" :title "Draft"))
                    (id (plist-get (niwa-shared-editing--parse created) :id)))
-              (test-niwa-output--call t "SharedEdit" :id id :action "patch"
+              (test-niwa-output--call t "artifact-edit" :artifact (concat "artifact://" id) :action "patch"
                                       :changes [(:id "retained-block" :after (:type "paragraph"))])
               (setq path (concat "artifact://" id "/history")
                     legacy (concat "shared://" id "/history")

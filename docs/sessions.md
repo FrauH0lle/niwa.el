@@ -2802,7 +2802,9 @@ The `v0.11.0` step maps renamed built-ins in frozen role grants and inherited
 native tool paths by category and name. Short selectors use the original
 native binding or, if absent, a unique old built-in match. Renamed grants
 become exact paths, not groups. Foreign bindings, empty restrictions, prose
-and historical calls keep their original values.
+and historical calls keep their original values. For example, a frozen
+`SharedEdit` grant becomes `("niwa" "artifact-edit")`; a recorded edit
+still shows its original name and item ID.
 
 For notes, `("niwa" "NoteWrite")` becomes `("niwa" "note-write")`.
 Update exact tool selectors, hook matchers and skill bridge lists separately.

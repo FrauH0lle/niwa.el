@@ -66,7 +66,7 @@ RESULT.  Observers cannot change whether the preceding commit succeeded.")
     ("image" :data :x :y :width :alt :afterId)
     ("insert" :item :x :y)
     ("revert" :transaction))
-  "`SharedEdit' actions an artifact link carries, with the keys each passes on.
+  "`artifact-edit' actions an artifact link carries, with the keys each passes on.
 The origin's artifact room accepts these and the remote adapter sends
 them; anything else a request carries is dropped.  An image travels as
 `:data', its base64 content, since the origin cannot read the consumer's

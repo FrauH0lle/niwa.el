@@ -362,8 +362,8 @@ test(
       const shape = { id: 'agent_box', type: 'rectangle', x: 600, y: 80, width: 140, height: 70 };
       const label = { id: 'agent_label', type: 'text', x: 600, y: 80, width: 0, height: 0,
         text: 'Agent contribution', containerId: 'agent_box' };
-      const applied = await agent('SharedEdit', {
-        id: boardId,
+      const applied = await agent('artifact-edit', {
+        artifact: `artifact://${boardId}`,
         action: 'patch',
         changes: [{ id: shape.id, after: shape }, { id: label.id, after: label }],
       });
@@ -563,8 +563,8 @@ test(
       formattedAfter.content[0].text += ' Agent review.';
       assert.equal(
         (
-          await agent('SharedEdit', {
-            id: documentId,
+          await agent('artifact-edit', {
+            artifact: `artifact://${documentId}`,
             action: 'patch',
             changes: [
               {
@@ -585,8 +585,8 @@ test(
       };
       assert.equal(
         (
-          await agent('SharedEdit', {
-            id: documentId,
+          await agent('artifact-edit', {
+            artifact: `artifact://${documentId}`,
             action: 'patch',
             changes: [{ id: 'agent_paragraph', after: paragraph }],
           })
@@ -611,8 +611,8 @@ test(
       await until(
         async () => (await frame(pages[0]).locator('html[data-save-state=saved]').count()) === 1,
       );
-      const stale = await agent('SharedEdit', {
-        id: documentId,
+      const stale = await agent('artifact-edit', {
+        artifact: `artifact://${documentId}`,
         action: 'patch',
         changes: [
           {
@@ -1026,8 +1026,8 @@ test(
         text: 'Created with all browsers closed', containerId: 'headless' };
       assert.equal(
         (
-          await agent('SharedEdit', {
-            id: boardId,
+          await agent('artifact-edit', {
+            artifact: `artifact://${boardId}`,
             action: 'patch',
             changes: [{ id: headless.id, after: headless },
               { id: headlessLabel.id, after: headlessLabel }],
@@ -1066,8 +1066,8 @@ test(
       const duringLoad = { id: 'during_load', type: 'rectangle', x: 350, y: 300, width: 120, height: 60 };
       assert.equal(
         (
-          await agent('SharedEdit', {
-            id: boardId,
+          await agent('artifact-edit', {
+            artifact: `artifact://${boardId}`,
             action: 'patch',
             changes: [{ id: duringLoad.id, after: duringLoad }],
           })
@@ -1361,8 +1361,8 @@ test(
         beforeEnd.content.length + 1,
       );
       await agent('FenceHost');
-      const fenced = await agent('SharedEdit', {
-        id: transferred.id,
+      const fenced = await agent('artifact-edit', {
+        artifact: `artifact://${transferred.id}`,
         action: 'rename',
         title: 'Stale owner',
       });

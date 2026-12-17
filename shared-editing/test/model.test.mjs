@@ -261,7 +261,7 @@ test('a document patch can anchor insertions to blocks it inserts', async () => 
   doc.destroy();
 });
 
-test('every block SharedEdit describes is accepted and rejections say what is allowed', async () => {
+test('every block artifact-edit describes is accepted and rejections say what is allowed', async () => {
   const { initializeDocument, documentJSON, patchDocument } = await import('../document.mjs');
   const doc = new Y.Doc();
   initializeDocument(doc);

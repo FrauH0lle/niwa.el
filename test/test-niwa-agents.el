@@ -192,12 +192,12 @@
   (with-temp-buffer
     (let ((session (niwa-session--create
                     :plan-mode t
-                    :tool-catalog '((("niwa" "SharedEdit") . "edit")
+                    :tool-catalog '((("niwa" "artifact-edit") . "edit")
                                     (("niwa" "imenu") . "outline")))))
       (setq-local niwa--session session
                   niwa--current-request
                   (niwa-request--create :plan-read-only t
-                                           :bridge-tools '("SharedEdit")))
+                                           :bridge-tools '("artifact-edit")))
       (let ((frozen (niwa-agent-freeze (niwa-agent-default))))
         (dolist (plan '(t nil))
           (setf (niwa-session-plan-mode session) plan)
@@ -206,10 +206,10 @@
           (setq-local niwa--agent-invocation (niwa-agent-invocation-create frozen))
           (setf (niwa-agent-invocation-parent-session niwa--agent-invocation) session
                 (niwa-agent-invocation-plan-read-only niwa--agent-invocation) plan)
-          (should (equal '("SharedEdit")
+          (should (equal '("artifact-edit")
                          (mapcar (lambda (entry) (cadr (car entry)))
                                  (niwa-agent-invocation-tool-catalog niwa--agent-invocation))))
-          (should (equal (unless plan '("SharedEdit"))
+          (should (equal (unless plan '("artifact-edit"))
                          (niwa-tools--eval-roster niwa--agent-invocation))))))))
 
 (niwa-deftest niwa-agent--specs-contain-tool-p/test
@@ -440,9 +440,9 @@
            (active (mapcar #'niwa-tool-name (plist-get resolved :active)))
            (catalog (mapcar #'niwa-tool-name (plist-get resolved :discoverable))))
       (should (member "Read" active))
-      (dolist (tool '("SharedCreate" "SharedEdit"))
+      (dolist (tool '("artifact-create" "artifact-edit"))
         (should-not (member tool active)))
-      (dolist (tool '("SharedCreate" "SharedEdit"))
+      (dolist (tool '("artifact-create" "artifact-edit"))
         (if (equal name "worker")
             (should (member tool catalog))
           (should-not (member tool catalog))))))

@@ -1925,7 +1925,7 @@ that cannot be deleted yet, because another client holds it or journal
 capture is pending, stays as an ordinary session and expires like one.
 
 The model uses ApplyPatch to write file-based artifacts. For whiteboards
-and documents in the same store, it uses SharedCreate and SharedEdit.
+and documents in the same store, it uses artifact-create and artifact-edit.
 After a settled ApplyPatch, `niwa-tool-patch-apply` reports its writes to
 the store:
 

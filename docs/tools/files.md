@@ -48,7 +48,7 @@ are not filesystem paths.
 | `workspace://notes/[UUID]` | Yes | Yes | Yes | Read-only marked-code notes in the session's workspace |
 | `artifact://` | Yes | IDs, file names | Text views | Workspace HTML, whiteboards and documents |
 | `artifact://ID/elements/` and `…/elements/ID` | Yes | IDs | Yes | Ordered hashes and full board elements or document blocks |
-| `artifact://ID/images/` and `…/images/KEY` | Yes | Keys | No | Embedded images usable directly as `SharedEdit` image sources |
+| `artifact://ID/images/` and `…/images/KEY` | Yes | Keys | No | Embedded images usable directly as `artifact-edit` image sources |
 | `artifact://ID/versions/` and `…/versions/N` | Yes | Numbers at root | Listing or saved text | Local saved primary file or structured state, not every asset |
 | `artifact://ID/discussions/` and `…/discussions/DISCUSSION-ID` | Yes | IDs at root | Threads | Local summaries, then authors, messages and current quote when available |
 | `artifact://ID/history` | Yes | No | Yes | Whiteboard or document contributions at the origin, newest first |

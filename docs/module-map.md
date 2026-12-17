@@ -323,7 +323,7 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-delegate.el    Delegate tool: root-only start and report over workspace coordination
   niwa-tool-inbox.el       Inbox tool: thread binding, hand-back and subscriptions
   niwa-tool-outbox.el      Outbox replies and draft pull requests for responsible sessions
-  niwa-tool-editing.el     SharedCreate/Edit/SaveImage tools, artifact:// views
+  niwa-tool-editing.el     artifact-create, artifact-edit, artifact-save-image, artifact:// views
   niwa-tool-skills.el      Skill preparation tool
   niwa-tool-introspect.el  emacs-describe/emacs-find introspection
   niwa-tool-usage.el       Explicit quota Read: access and parallel retrieval

@@ -79,7 +79,7 @@ control while the creation is queued creates nothing. Once created, an item is
 kept: a failure to attach or open it is reported with its `artifact://ID`
 address. Creating records no version.
 
-Every creator -- the browser, the model's `SharedCreate` and Emacs -- applies
+Every creator -- the browser, the model's `artifact-create` and Emacs -- applies
 the same rules: the kind is a whiteboard or a document, and the title,
 trimmed, has 1 to 200 characters.
 
@@ -108,7 +108,7 @@ returns to the document or board.
 
 A whiteboard's **Canvas background** in that menu offers the theme's board
 colour, Excalidraw's white, grey, blue, yellow and rose canvases, and a custom
-opaque colour; the model sets it with `SharedEdit`'s `background` action. The
+opaque colour; the model sets it with `artifact-edit`'s `background` action. The
 colour belongs to the board: every participant sees it,
 it is an attributed, revertible contribution and follows local Undo/Redo, and
 PNG, SVG and `.excalidraw` exports and the model's board images carry it as
@@ -460,7 +460,7 @@ context.
 ## Working with the assistant
 
 The model reads shared items with Read and Grep at `artifact://` addresses and
-changes them with `SharedCreate` and `SharedEdit`. In the implementation and
+changes them with `artifact-create` and `artifact-edit`. In the implementation and
 worker roles, Grep `tools://` for whiteboards or documents and follow the
 returned links for live eval contracts. The Resources reminder lists `artifact://`
 for a session workspace even before its first item.
@@ -512,7 +512,7 @@ summaries pointing there. An abbreviated entry is not replacement JSON.
 The full-element view formats nested structure and stroke points across lines.
 Long string values or keys use the output-only `string-chunks(...)` notation:
 decode its ordered JSON string lines and join them without separators before
-passing the value to SharedEdit. Its header explains this notation; it never
+passing the value to artifact-edit. Its header explains this notation; it never
 changes stored content, image addresses or the hash. Long discussion and
 contribution lines use the same lossless chunks. Document images appear as
 `artifact://ID/images/KEY`, never as image data. Text pages through Read's ordinary `offset` and `limit` and its
@@ -533,8 +533,14 @@ Creating or editing an item attaches it to the model's session. When a turn
 that created or changed items settles, each of them gets a version in the
 store; an edit that changed nothing does not count.
 
-`SharedCreate` creates a named item and returns its address. `SharedEdit`
-applies patches, inserts library items, adds images, renames, sets a board's
+`artifact-create` returns the new item's `artifact://ID` address. Pass it as
+`artifact` to `artifact-edit`, using the local alias for an attached origin.
+Only a current board or document is a target, not a bare ID, version, element,
+image, HTML artifact or sharing link. A complete local overview can suggest an
+edit when the host holds the lease and the caller can use the tool. A read is
+not a prerequisite or a grant: use current hashes for existing targets.
+
+`artifact-edit` applies patches, inserts library items, adds images, renames, sets a board's
 background, or reverts a contribution from `artifact://ID/history`. A patch change is
 `{id, hash, set, unset, after, afterId}`:
 
@@ -586,7 +592,7 @@ retained with it, and Revert removes the image and a Revert of that Revert
 restores it. The result lists the new element or block line and, for a board,
 the resulting PNG.
 
-`SharedSaveImage` goes the other way: its `source` is a `artifact://ID/images/KEY`
+`artifact-save-image` goes the other way: its `source` is an `artifact://ID/images/KEY`
 or `artifact://ID/view.png` address and its `file_path` a new file, which keeps the
 image's own format and gets its folders created. It refuses an existing file
 instead of overwriting it, which keeps Rewind exact. As a native write tool it

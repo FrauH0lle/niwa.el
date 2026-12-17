@@ -938,6 +938,23 @@ Each role supplies a name, tool specs, native provider paths and optional settle
                     (plist-get (niwa-session-publication-read source head) :sidecar))))
         (should (equal expected (plist-get saved :agent-registry)))))))
 
+(niwa-deftest niwa-migrate-session-artifact-tools (:quiet t)
+  (niwa-migration-test--with-source "v0.10.0"
+    (niwa-migration-test--write-roles
+     source head old session
+     '(("artist" (edit (:tool "SharedCreate") (:discoverable (:tool ("niwa" "SharedEdit")))
+                      (:tool ("extra" "SharedEdit")))
+        (("niwa" "SharedCreate") ("niwa" "SharedSaveImage") ("extra" "SharedEdit")))))
+    (should (niwa-migrate-session-copy source destination))
+    (let* ((saved (niwa-session-persistence-load-sidecar
+                   (plist-get (niwa-session-publication-read destination head) :sidecar)))
+           (config (plist-get (car (plist-get saved :agent-registry)) :configuration)))
+      (should (equal '(edit (:tool ("niwa" "artifact-create"))
+                           (:discoverable (:tool ("niwa" "artifact-edit"))) (:tool ("extra" "SharedEdit")))
+                     (plist-get (plist-get config :agent) :tools)))
+      (should (equal '(("niwa" "artifact-create") ("niwa" "artifact-save-image") ("extra" "SharedEdit"))
+                     (alist-get 'gptel-tools (plist-get config :request-locals)))))))
+
 (niwa-deftest niwa-migrate-session-editor-tools (:quiet t)
   (niwa-migration-test--with-source "v0.10.0"
     (niwa-migration-test--write-roles

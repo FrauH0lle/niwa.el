@@ -198,7 +198,7 @@
         (niwa-tool--resolve-cache (make-hash-table :test #'equal))
         (gptel--known-tools nil)
         (builtins '("Agent" "ApplyPatch" "Delegate" "Glob" "Grep" "Inbox" "InterruptAgent" "Outbox" "Read"
-                    "SendMessage" "SharedCreate" "SharedEdit" "SharedSaveImage" "WaitAgent" "ask" "bash"
+                    "SendMessage" "WaitAgent" "artifact-create" "artifact-edit" "artifact-save-image" "ask" "bash"
                     "emacs-describe" "emacs-find" "eval" "execution-io" "execution-stop" "goal-create"
                     "goal-update" "imenu" "monitor" "note-write" "notify" "schedule" "skill" "task-write"
                     "tree-sitter" "web-fetch" "web-search" "xref-definitions" "xref-references")))
@@ -209,7 +209,7 @@
     (niwa-tool-clear-registry)
     (niwa-tools-register)
     (should (equal builtins (sort (mapcar #'niwa-tool-call-name (niwa-tool-all)) #'string<)))
-    (dolist (old-name '("Eval" "Skill"))
+    (dolist (old-name '("Eval" "Skill" "SharedCreate" "SharedEdit" "SharedSaveImage"))
       (should-not (niwa-tool-for-call old-name)))
     (should-not (niwa-tool-groups (niwa-tool-for-call "Outbox")))))
 
@@ -227,7 +227,7 @@
   niwa-bash t bash (("bash") nil nil nil nil)
   niwa-implement nil Read
   (("ApplyPatch" "Glob" "Grep" "Read" "bash" "eval" "execution-io" "monitor" "notify" "schedule" "skill")
-   ("Agent" "InterruptAgent" "SendMessage" "SharedCreate" "SharedEdit" "SharedSaveImage" "WaitAgent" "ask"
+   ("Agent" "InterruptAgent" "SendMessage" "WaitAgent" "artifact-create" "artifact-edit" "artifact-save-image" "ask"
     "emacs-describe" "emacs-find" "execution-stop" "goal-create" "imenu" "note-write" "task-write"
     "tree-sitter" "web-fetch" "web-search" "xref-definitions" "xref-references")
    (tools) (agents executions goal inbox info quotas skills tasks) nil)

@@ -90,6 +90,7 @@ test('readable structures preserve escaped long strings, keys and nested arrays'
   const source = {['key'.repeat(1000)]: {nested: ['"\\\n😀'.repeat(1000), null, 7]}};
   const text = readable(source);
   assert.match(text, /^Output notation: string-chunks/);
+  assert.match(text, /join without separators before editing\./);
   assert.ok(text.split('\n').every(line => line.length <= 2000));
   const json = text.replace(/^Output notation:.*\n/, '').replace(
     /string-chunks\(\n([\s\S]*?)\n *\)/g,

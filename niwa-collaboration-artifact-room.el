@@ -22,7 +22,7 @@
 ;; `niwa-collaboration-artifact-room--actions', the allowlist of what
 ;; an artifact link may do, each pinned to the room's own artifact: read
 ;; and view it and its recent contributions, and with an edit link change
-;; it with `SharedEdit''s actions, revert included, attributed to the
+;; it with `artifact-edit''s actions, revert included, attributed to the
 ;; consumer as a remote agent.  Committed changes of the artifact, and of
 ;; no other, reach its room as change events.
 ;;
@@ -506,11 +506,11 @@ refusal of the first file that changed since it was read."
                                requested (plist-get outcome :files))))))))))
 
 (defconst niwa-collaboration-artifact-room--image-max-bytes 4700000
-  "Largest image an artifact link may upload, as SharedEdit's limit.")
+  "Largest image an artifact link may upload, as artifact-edit's limit.")
 
 (defun niwa-collaboration-artifact-room--edit-reply (value)
   "Return the consumer's reply to the editing helper's VALUE.
-It is what SharedEdit tells the model: the stored lines of what changed
+It is what artifact-edit tells the model: the stored lines of what changed
 as JSON `:text', and for a whiteboard the picture as base64 `:png'.  A
 stale edit returns the stale targets with their current lines."
   (if-let* ((failure (plist-get value :error)))
@@ -539,7 +539,7 @@ origin user's, resolved here since the consumer cannot read it."
       (list :library (plist-get library :text) :item (substring item (1+ slash))))))
 
 (defun niwa-collaboration-artifact-room--edit (room guest args authorize reply)
-  "Run GUEST's SharedEdit action ARGS on ROOM's artifact.
+  "Run GUEST's artifact-edit action ARGS on ROOM's artifact.
 Only the keys `niwa-artifact-backend-edit-keys' names
 for the action pass, with the room's artifact id and the actor
 \"Agent: NAME (remote)\", NAME being the one GUEST declared in its

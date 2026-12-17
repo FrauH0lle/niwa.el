@@ -2543,7 +2543,7 @@ artifact's file stays current while the artifact remains attached."
   "Return ATTEMPT's prepared backing path for filesystem write policy.
 Session-owned scratch keeps its address-based permission treatment.  A
 remote artifact's file has no backing path: it is content at its origin,
-authorized as an edit like SharedEdit's, not as a local file."
+authorized as an edit like artifact-edit's, not as a local file."
   (let ((data (gethash attempt niwa-resource--attempt-table)))
     (when (and (eq (plist-get data :operation) 'apply-patch)
                (not (and (eq (plist-get data :scheme) 'artifact) (plist-get data :logical-p)))

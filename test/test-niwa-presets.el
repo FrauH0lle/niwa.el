@@ -389,7 +389,7 @@
             (mapcar #'niwa-tool-name (plist-get resolved :discoverable))))
       (dolist (name '("task-write" "Agent"
                       "InterruptAgent" "SendMessage" "WaitAgent"
-                      "SharedCreate" "SharedEdit"))
+                      "artifact-create" "artifact-edit"))
         (should (member name deferred))
         (should-not (member name active)))
       ;; Eval and execution follow-up tools do not need specialist discovery.

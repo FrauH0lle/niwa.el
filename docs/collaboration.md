@@ -1208,7 +1208,7 @@ welcome, or a lobby listing, has a session or lobby link and disconnects.
 
 After the welcome, the room accepts only chunked `editing` requests in the
 editor's transfer format, checked against an allowlist of actions. The origin
-executes them itself with the editing helper, as `SharedEdit` and
+executes them itself with the editing helper, as `artifact-edit` and
 `artifact://` do; consumers send no CRDT updates. Any link tier may:
 
 - `read`: `{result: {text}}`, the hash-prefixed lines `artifact://ID` shows.
@@ -1225,12 +1225,12 @@ executes them itself with the editing helper, as `SharedEdit` and
 - `view`: `{result: {png, mime}}`, the board as drawn (`artifact://ID/view.png`),
   or with `image: KEY` that embedded image (`artifact://ID/images/KEY`).
 
-An edit link may also run `SharedEdit`'s `patch` (`changes`), `rename`
+An edit link may also run `artifact-edit`'s `patch` (`changes`), `rename`
 (`title`), `background` (`background`), `image` (`data`, the file's base64
 content of at most 4.7 MB, with `x`, `y`, `width`, `alt`, `afterId`) and
 `revert` (`transaction`, a contribution id from the history; refused when its
 targets changed since, as locally). Other keys are dropped. An edit answers
-what `SharedEdit` tells the model:
+what `artifact-edit` tells the model:
 `{result: {text, png?}}`, the JSON of the stored lines it changed and, for a
 whiteboard, the picture. A stale hash rejects the whole edit with
 `{error, code: "stale", targets, revision}`, each target carrying its current
@@ -1245,7 +1245,7 @@ or, for one library, item IDs. `sheet` answers `{result: {png, mime}}`, the
 library's (or every library's) picture; `item` with `item` as `LIBRARY/ITEM-ID`
 answers `{result: {png, mime}}`, that one item's picture. An edit link's
 `insert` (`item` as
-`LIBRARY/ITEM-ID`, `x`, `y`) places that item as `SharedEdit` does; the origin
+`LIBRARY/ITEM-ID`, `x`, `y`) places that item as `artifact-edit` does; the origin
 resolves the reference to its own library text, so the consumer never sends
 library content. Library management (`library-add`, `-remove`, `-install`,
 `-uninstall`, `-catalog`, `-fetch`) is not in the allowlist. **Sharing a
@@ -1351,7 +1351,7 @@ machine awake under the lobby's rule (`shared artifact active`).
 Another niwa consumes an artifact link as a **remote artifact**: the
 whiteboard, document or HTML artifact is listed with the workspace's own
 artifacts and agents use it through the same `artifact://` addresses,
-`SharedEdit` and `ApplyPatch`, while every read and edit goes live to the
+`artifact-edit` and `ApplyPatch`, while every read and edit goes live to the
 origin. Nothing about it is written into the local artifact store and nothing
 is cached.
 
@@ -1382,7 +1382,7 @@ The remote adapter behind the
 [artifact-backend interface](shared-editing.md#durability-and-recovery) maps the local editing
 vocabulary onto the room's allowlist: `artifact://ID`, `/history`,
 `/elements/`, `/elements/ID` and `/images/` become
-`read`, `view.png` and `images/KEY` become `view`, and `SharedEdit`'s
+`read`, `view.png` and `images/KEY` become `view`, and `artifact-edit`'s
 `patch`, `rename`, `background`, `image`, `insert` (the origin resolves
 `LIBRARY/ITEM-ID` in its own libraries) and `revert` pass their arguments
 through. A remote whiteboard's origin libraries are read at

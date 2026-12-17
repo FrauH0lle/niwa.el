@@ -730,7 +730,7 @@ authored text; neither catalog nor item Grep follows an HTML files link.
 Read `artifact://ID` for HTML metadata and a files link, or a whiteboard or
 document overview with hashed lines. Read `elements/` for ordered hashes and
 full record links, or Grep it for text even in abbreviated entries. Read
-`images/` for embedded image addresses usable directly as `SharedEdit` image
+`images/` for embedded image addresses usable directly as `artifact-edit` image
 sources. Glob matches element IDs or image keys in the respective index.
 Other structured parts include `view.png` and `history`. A board's
 `artifact://ID/library/` selects libraries at its origin, not a global ID.
@@ -764,7 +764,8 @@ messages and contribution lines use self-described ordered JSON string chunks
 that reconstruct losslessly without changing hashes or stored content.
 Images are written to a
 private temporary copy and delivered through ordinary Read media handling.
-Grep accepts text views only. Structured changes go through `SharedEdit`.
+Grep accepts text views only. Structured changes go through `artifact-edit`
+with `artifact` set to the current item's `artifact://ID`, not a subview.
 
 Read `artifact://ID/files` for authored HTML files and `artifact://ID/files/PATH`
 for one file. Glob matches relative names; Grep returns Read line numbers.

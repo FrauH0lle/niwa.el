@@ -121,7 +121,7 @@ function withLocalBrowser(exercise) {
     }
 
     async function create(kind) {
-      await origin('SharedCreate', { kind, title: `Local ${kind}` });
+      await origin('artifact-create', { kind, title: `Local ${kind}` });
       return JSON.parse((await origin('ReadShared')).result).find(item => item.kind === kind).id;
     }
 

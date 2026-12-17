@@ -848,7 +848,7 @@ PART defaults to \"overview\", the lines of `artifact://ID'."
   ()
   ,test
   (test)
-  :doc "reverts a listed contribution through an edit link, as SharedEdit does"
+  :doc "reverts a listed contribution through an edit link, as artifact-edit does"
   (niwa-artifact-room-test--with-origin (root workspace state port)
     (let* ((id (niwa-artifact-room-test--board workspace "Pipeline"))
            (links (niwa-collaboration-artifact-room-share root id))
@@ -942,7 +942,7 @@ PART defaults to \"overview\", the lines of `artifact://ID'."
   ()
   ,test
   (test)
-  :doc "renames and recolours the artifact with SharedEdit's arguments"
+  :doc "renames and recolours the artifact with artifact-edit's arguments"
   (niwa-artifact-room-test--with-origin (root workspace state port)
     (let* ((id (niwa-artifact-room-test--board workspace "Pipeline"))
            (links (niwa-collaboration-artifact-room-share root id))
@@ -988,7 +988,7 @@ PART defaults to \"overview\", the lines of `artifact://ID'."
         (niwa-artifact-room-test--close consumer)
         (niwa-artifact-room-test--close viewer))))
 
-  :doc "refuses an image above SharedEdit's 4.7 MB limit"
+  :doc "refuses an image above artifact-edit's 4.7 MB limit"
   (niwa-artifact-room-test--with-origin (root workspace state port)
     ;; Bound down to 100 kB so the refusal needs a small payload; the real
     ;; limit is checked as the constant.

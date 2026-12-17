@@ -389,7 +389,7 @@ ToolCall coordinate lists were encoded as objects, and vector literals were
 rejected despite being documented. The interpreter now accepts bounded vector
 data, and the editing adapter preserves nested arrays and explicit nulls.
 
-SharedEdit returns the canonical post-edit board PNG through the existing tool
+`artifact-edit` returns the canonical post-edit board PNG through the existing tool
 media channel. Board reads and browser questions already used this renderer;
 reusing it gives the model immediate visual evidence from the committed revision,
 even with all browsers closed. Rendering happens before publication so a render
@@ -420,7 +420,7 @@ The model reads shared items with Read and Grep at `artifact://` addresses. An
 item's overview is one `HASH JSON` line per element or block; oversized entries
 explicitly summarize and point to their full-element address. Discussions,
 history, renderings, embedded images and element libraries have
-addresses of their own. SharedEdit names each target by the hash it read and
+addresses of their own. `artifact-edit` names each target by the hash it read and
 can merge fields with `set` and `unset`. Its result reports the revision and
 the stored lines of what changed, not the item.
 

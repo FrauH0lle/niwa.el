@@ -47,7 +47,7 @@ board was not a pain point; only the data layer and its drawing changed.
   element changes without image bytes, which removes the history growth that
   saturated ADR 0120's boards. The host prunes files that no element and no
   retained contribution references, so Revert can still restore a deleted image.
-  The model adds an image through `SharedEdit`'s `image` action, which sends the
+  The model adds an image through `artifact-edit`'s `image` action, which sends the
   bytes to the host outside the contribution and stores them under the same
   content-addressed id; the contribution still records only the element.
 - **Crops are Excalidraw fields.** Boards store `crop`, `scale` (flips) and
@@ -76,7 +76,7 @@ board was not a pain point; only the data layer and its drawing changed.
   `artifact://ID/library/` lists items as `LIBRARY/ITEM-ID`, its `sheet.png` shows
   them numbered, and each preview link names the viewing board alias. The
   board selects the origin's libraries, never a caller fallback: the same
-  reference can name different artwork on two hosts. `SharedEdit` `insert`
+  reference can name different artwork on two hosts. `artifact-edit` `insert`
   places one with fresh identities in the helper. Copying an item's elements
   into a patch would make the model handle ids, groups and bindings that the
   editor's insertion already remaps.

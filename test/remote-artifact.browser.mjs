@@ -156,7 +156,7 @@ test(
         return reply;
       }
       const origin = request.bind(null, directory), client = request.bind(null, callerDir);
-      const created = await origin('SharedCreate', { kind: 'whiteboard', title: 'Acceptance board' });
+      const created = await origin('artifact-create', { kind: 'whiteboard', title: 'Acceptance board' });
       assert.equal(created.status, 'success', JSON.stringify(created));
       const boardId = JSON.parse((await origin('ReadShared')).result)
         .find((i) => i.kind === 'whiteboard').id;
@@ -229,7 +229,7 @@ test(
         return reply.result;
       }
       const open = file_path => tool('Read', { file_path });
-      await tool('SharedCreate', {kind: 'document', title: 'Snapshots'});
+      await tool('artifact-create', {kind: 'document', title: 'Snapshots'});
       const doc = JSON.parse((await origin('ReadShared')).result).find(i => i.kind === 'document').id;
       for (const id of [boardId, 'guest']) {
         const root = `artifact://${id}`;
@@ -252,7 +252,7 @@ test(
         for (const [label, part] of Object.entries({Elements: 'elements/', Images: 'images/',
           Rendering: 'view.png', Library: 'library/', History: 'history'})) {
           assert.equal(link(label), `${root}/${part}`);
-          if (label === 'Rendering') await tool('SharedEdit', {id: doc, action: 'image', source: link(label)});
+          if (label === 'Rendering') await tool('artifact-edit', {artifact: `artifact://${doc}`, action: 'image', source: link(label)});
           else await open(link(label));
         }
         const [first, second] = (await open(index)).match(/artifact:\/\/[^\s]+/g);
@@ -261,20 +261,20 @@ test(
         const hash = (await open(first)).match(/hash ([a-f0-9]{12})/)[1];
         assert.ok((await tool('Grep', {path: index, pattern: 'rectangle'})).includes(first));
         if (id === 'guest') {
-          const edit = {id, action: 'patch', changes: [{id: box.id, hash, set: {width: 99}}]};
-          await tool('SharedEdit', edit);
-          assert.match((await origin('SharedEdit', edit)).result, /stale/);
+          const edit = {artifact: root, action: 'patch', changes: [{id: box.id, hash, set: {width: 99}}]};
+          await tool('artifact-edit', edit);
+          assert.match((await origin('artifact-edit', edit)).result, /stale/);
           const saved = await elements();
           assert.equal(saved.find(e => e.id === box.id).width, 99);
           assert.deepEqual(saved.find(e => e.id === drawn.id), drawn);
           const source = (await open(`artifact://${doc}/images/`)).match(/artifact:\/\/[^\s]+/)[0];
-          const {contribution} = JSON.parse(await tool('SharedEdit', {id, action: 'image', source}));
+          const {contribution} = JSON.parse(await tool('artifact-edit', {artifact: root, action: 'image', source}));
           const embedded = (await open(link('Images'))).match(/artifact:\/\/[^\s]+/)[0];
           assert.ok(embedded.startsWith(link('Images')));
-          await tool('SharedEdit', {id, action: 'revert', transaction: contribution});
+          await tool('artifact-edit', {artifact: root, action: 'revert', transaction: contribution});
           assert.match(await open(link('Images')), /No images/);
           const before = await open(`artifact://${doc}`);
-          const refused = await origin('SharedEdit', {id: doc, action: 'image', source: embedded});
+          const refused = await origin('artifact-edit', {artifact: `artifact://${doc}`, action: 'image', source: embedded});
           assert.equal(refused.status, 'error');
           assert.match(refused.result, /No image/);
           assert.equal(await open(`artifact://${doc}`), before);
@@ -294,13 +294,13 @@ test(
       const file = await kit(directory, 'Origin cube', '#00ff00');
       const original = await readFile(file, 'utf8');
       await kit(callerDir, 'Caller cube', '#ff0000');
-      const second = JSON.parse(await tool('SharedCreate', {kind: 'whiteboard', title: 'Second'})).id;
+      const second = JSON.parse(await tool('artifact-create', {kind: 'whiteboard', title: 'Second'})).id;
       const other = await origin('ArtifactSharing', {id: second, operation: 'share'});
       await client('AttachArtifact', {link: shared.view, alias: 'library'});
       await client('AttachArtifact', {link: other.edit, alias: 'private'});
       assert.equal((await client('HtmlFile', {id: boardId, file: 'index.html', content: 'local namesake'})).text,
         'local namesake');
-      const local = JSON.parse((await client('SharedCreate', {kind: 'whiteboard', title: 'Local'})).result).id;
+      const local = JSON.parse((await client('artifact-create', {kind: 'whiteboard', title: 'Local'})).result).id;
       const read = async file_path => {
         const reply = await client('Read', {file_path});
         assert.equal(reply.status, 'success', reply.result);
@@ -357,7 +357,7 @@ test(
         assert.equal(await frame.getByRole('button', {name: 'Insert Caller cube'}).count(), 0);
         assert.equal(await open(`artifact://${id}`), before);
       }
-      const insert = (id, item = 'My library/cube') => client('SharedEdit', {id, action: 'insert', item, x: 0, y: 0});
+      const insert = (id, item = 'My library/cube') => client('artifact-edit', {artifact: `artifact://${id}`, action: 'insert', item, x: 0, y: 0});
       const beforeInsert = await open(`artifact://${second}`);
       const absent = `gone; Read artifact://${second}/library/ for current refs`;
       const noItem = await insert('private', `My library/${absent}`);
@@ -414,8 +414,8 @@ test(
       assert.equal((await tool('Glob', {path: 'artifact://snap/images/', pattern: 'img-*'})).trim(), remoteImage);
       const source = (await open('artifact://snap/images/')).match(/artifact:\/\/[^\s]+/)[0];
       assert.equal(source, remoteImage);
-      const image = {id: 'snap', action: 'image', source, alt};
-      const added = await tool('SharedEdit', image);
+      const image = {artifact: 'artifact://snap', action: 'image', source, alt};
+      const added = await tool('artifact-edit', image);
       const line = JSON.parse(added).changed[0];
       const node = JSON.parse(line.slice(13));
       assert.equal(node.attrs.src, source);
@@ -424,11 +424,11 @@ test(
       const block = `artifact://snap/elements/${node.attrs.id}`;
       assert.ok((await open(block)).includes(`"src": "${source}"`));
       assert.ok((await tool('Grep', {path: 'artifact://snap/elements/', pattern: source})).includes(block));
-      const patchImage = {id: 'snap', action: 'patch', changes: [{id: node.attrs.id,
+      const patchImage = {artifact: 'artifact://snap', action: 'patch', changes: [{id: node.attrs.id,
         hash: line.slice(0, 12), set: {attrs: {...node.attrs, alt: 'Updated'}}}]};
-      const updated = await tool('SharedEdit', patchImage);
+      const updated = await tool('artifact-edit', patchImage);
       assert.ok(updated.includes(source));
-      const refused = await origin('SharedEdit', patchImage);
+      const refused = await origin('artifact-edit', patchImage);
       assert.equal(refused.status, 'error');
       assert.ok(refused.result.includes(source));
       assert.ok((await open(block.replace('snap', doc))).includes(`"src": "${localImage}"`));
@@ -439,7 +439,7 @@ test(
           {type: 'image', attrs: {id: `${id}pic`, src: source, alt: `chart${pad}`}},
           {type: 'paragraph', attrs: {id: `${id}tail`}, content: [{type: 'text', text: 'B'.repeat(2000)}]},
         ]}]};
-        await tool('SharedEdit', {id: 'snap', action: 'patch', changes: [{id, after}]});
+        await tool('artifact-edit', {artifact: 'artifact://snap', action: 'patch', changes: [{id, after}]});
         const row = (await open('artifact://snap')).split('\n').find(s => s.includes(`"id":"${id}"`));
         const [, hash, json] = row.match(/([a-f0-9]{12}) (\{.*\})$/);
         const {abbreviated, preview} = JSON.parse(json);
@@ -454,7 +454,7 @@ test(
       assert.match(missing.result, /Read artifact:\/\/snap /);
       const start = `See ${localImage} `;
       const prose = start + 'λ'.repeat(798 * 4 - start.length - 3) + 'TARGET';
-      await tool('SharedEdit', {id: 'snap', action: 'patch', changes: [{id: 'long', after: {
+      await tool('artifact-edit', {artifact: 'artifact://snap', action: 'patch', changes: [{id: 'long', after: {
         type: 'paragraph', content: [{type: 'text', text: prose}]}}]});
       const abbreviated = await open('artifact://snap');
       assert.ok(abbreviated.includes(start), 'the preview preserves authored addresses');
@@ -470,12 +470,12 @@ test(
       assert.equal(numbers[1], numbers[0] + 1);
       const chunk = await tool('Read', {file_path: longBlock, offset: numbers[0], limit: 2});
       assert.match(chunk, /TAR"\n.*"GET/);
-      const missingSource = await origin('SharedEdit', {...image, source: 'artifact://snap/images/missing'});
+      const missingSource = await origin('artifact-edit', {...image, source: 'artifact://snap/images/missing'});
       assert.equal(missingSource.status, 'error');
       assert.match(missingSource.result, /No image missing/);
       const before = await open(`artifact://${doc}`);
       await origin('ArtifactSharing', {id: doc, operation: 'revoke'});
-      assert.equal((await origin('SharedEdit', {...image, id: doc})).status, 'error');
+      assert.equal((await origin('artifact-edit', {...image, artifact: `artifact://${doc}`})).status, 'error');
       assert.equal(await open(`artifact://${doc}`), before);
 
       // An HTML artifact through its edit link: the primary file reads,

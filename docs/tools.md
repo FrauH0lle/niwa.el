@@ -108,11 +108,11 @@ libraries. Oversized overview entries point to their full element instead of
 truncating its text. Full elements, long discussions and contribution lists
 fit Read's physical-line bound; self-described `string-chunks(...)` values
 reconstruct by decoding and joining their JSON string lines before editing.
-`SharedCreate` and `SharedEdit` change them through the normal
-tool pipeline, naming each target by the hash the model read.
-Whiteboard targets are Excalidraw elements; `SharedEdit` also inserts library
+`artifact-create` attaches the new item to the session. Pass its address as
+`artifact` to `artifact-edit`, naming existing elements or blocks by ID and hash.
+Whiteboard targets are Excalidraw elements; `artifact-edit` also inserts library
 items, adds an image from a file or readable resource, and sets a board's
-canvas colour; `SharedSaveImage` writes a shared image to a new file. An
+canvas colour; `artifact-save-image` writes a shared image to a new file. An
 atomic commit and its result delivery defer cancellation
 settlement until the actual durable outcome is known. See
 [shared editing](shared-editing.md) for schemas, reversion, and host ownership.
@@ -382,7 +382,7 @@ names. Its plain path is canonicalized and authorized as a read, so a mutating
 tool's source file needs the same authority as Read, not write authority. A
 resource address is prepared with the `read` operation and reaches the handler
 as the same authorized attempt Read receives. The key is not part of the
-provider schema. `SharedEdit`'s `source` is the one such argument.
+provider schema. `artifact-edit`'s `source` is the one such argument.
 
 After native checks, the `capture-coverage` step records a turn’s mutating `eval`
 tools (bash, eval), `edit` tools without `:snapshot-p`, and Agent and

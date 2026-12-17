@@ -302,7 +302,7 @@
                                                 media nil "shared-edit"))
          (prepared (niwa-tool-media-prepare-tool-result
                     'unknown-backend
-                    (list :id "shared-edit" :name "SharedEdit" :result raw) nil)))
+                    (list :id "shared-edit" :name "artifact-edit" :result raw) nil)))
     (should (string-search "media omitted" (car prepared)))
     (should-not (string-search "QUJD" (car prepared)))
     (should-not (cdr prepared)))

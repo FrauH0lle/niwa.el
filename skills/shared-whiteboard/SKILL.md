@@ -1,6 +1,6 @@
 ---
 name: shared-whiteboard
-description: Create or substantially draw on a shared whiteboard with clear layout, consistent styling and readable flows. Use the Shared tools to edit native whiteboard elements; not for HTML artifacts or shared documents.
+description: Create or substantially draw on a shared whiteboard with clear layout, consistent styling and readable flows. Edit native whiteboard elements; not for HTML artifacts or shared documents.
 argument-hint: "[what the whiteboard should explain]"
 user-invocable: true
 ---
@@ -9,8 +9,9 @@ $ARGUMENTS
 
 # Shared whiteboards
 
-Work on the requested whiteboard through SharedCreate/SharedEdit, not a separate
-HTML preview. On an existing board, match its established style and ground;
+Use `artifact-create` for a new whiteboard. Pass the board's `artifact://ID`
+address as `artifact` to `artifact-edit`, not a separate HTML preview.
+On an existing board, match its established style and ground;
 do not restyle other people's work unless asked.
 
 ## Choose a treatment

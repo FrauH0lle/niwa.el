@@ -157,7 +157,7 @@
        (if (member (plist-get body :part) '("sheet" "item"))
            (list :result (list :png "iVBORw0KGgo=" :mime "image/png"))
          (list :result
-               (list :text (concat "1 library item; insert one with SharedEdit insert and its ref.\n"
+               (list :text (concat "1 library item; refs are LIBRARY/ITEM-ID.\n"
                                    "Sheet: artifact://snt-pipeline/library/sheet.png (items 1-1)\n"
                                    "Library: artifact://snt-pipeline/library/Origin%20kit\n"
                                    "1. Origin kit/cube · \"artifact://snt-pipeline/library/cube\" · 1 element · 50×40\n"
@@ -525,7 +525,7 @@ under its origin id."
                                  :type 'user-error)))))
 
 (niwa-deftest niwa-remote-artifact--call
-  (:doc "artifact:// Read and Grep and SharedEdit reach the origin under the alias, never the store"
+  (:doc "artifact:// Read and Grep and artifact-edit reach the origin under the alias, never the store"
    :quiet t)
   (niwa-remote-artifact-test--with-session
     (attach "pipeline")
@@ -539,7 +539,7 @@ under its origin id."
                              (text (run "Read" '(:file_path "artifact://pipeline/history")))))
       (should (equal '(:action "read" :history t) (body)))
       (let ((file (file-name-concat directory "board.png")))
-        (run "SharedSaveImage" (list :source "artifact://pipeline/view.png" :file_path file))
+        (run "artifact-save-image" (list :source "artifact://pipeline/view.png" :file_path file))
         (should (equal '(:action "view") (body)))
         (should (equal (base64-decode-string "iVBORw0KGgo=")
                        (with-temp-buffer
@@ -553,9 +553,9 @@ under its origin id."
         (should (string-search "d7b24fe8c3bd" found)))
       (should (string-search "artifact://pipeline"
                              (text (run "Grep" '(:pattern "rectangle" :path "artifact://")))))
-      ;; An edit sends only SharedEdit's arguments, attributed to the agent.
-      (let ((result (text (run "SharedEdit"
-                               '(:id "pipeline" :action "patch"
+      ;; An edit sends only artifact-edit's arguments, attributed to the agent.
+      (let ((result (text (run "artifact-edit"
+                               '(:artifact "artifact://pipeline" :action "patch"
                                      :changes [(:id "next" :after (:type "rectangle" :x 200))])))))
         (should (string-search "\"id\":\"pipeline\"" result))
         (should (string-search "\"address\":\"artifact://pipeline\"" result)))
@@ -563,13 +563,13 @@ under its origin id."
                      (body)))
       (should (equal "tester@host /root" (name)))
       (should (member "pipeline" (niwa-session-attached-artifacts session)))
-      (run "SharedEdit" '(:id "pipeline" :action "rename" :title "Pipeline"))
+      (run "artifact-edit" '(:artifact "artifact://pipeline" :action "rename" :title "Pipeline"))
       (should (equal '(:action "rename" :title "Pipeline") (body)))
-      (run "SharedEdit" '(:id "pipeline" :action "insert" :item "Builtin/box" :x 1 :y 2))
+      (run "artifact-edit" '(:artifact "artifact://pipeline" :action "insert" :item "Builtin/box" :x 1 :y 2))
       (should (equal '(:action "insert" :item "Builtin/box" :x 1 :y 2) (body)))
       ;; A stale hash returns the current lines, as for a local item.
       (should (string-search "\"code\":\"stale\""
-                             (text (run "SharedEdit" '(:id "pipeline" :action "patch"
+                             (text (run "artifact-edit" '(:artifact "artifact://pipeline" :action "patch"
                                                            :changes [(:id "start" :hash "stale")])
                                         'error))))
       ;; Discussions and deletion stay at the origin; versions are its own.
@@ -588,7 +588,7 @@ under its origin id."
       ;; A view-only link and an unreachable origin give their errors.
       (plist-put origin :writable nil)
       (should (string-search "view-only"
-                             (text (run "SharedEdit" '(:id "pipeline" :action "rename" :title "X")
+                             (text (run "artifact-edit" '(:artifact "artifact://pipeline" :action "rename" :title "X")
                                         'error))))
       (plist-put origin :reachable nil)
       (should (string-search "Origin unavailable (revoked, deleted, or offline)"
@@ -613,7 +613,7 @@ under its origin id."
     (dolist (case '(("Grep" (:path "artifact://guest/elements/" :pattern "text")
                      (:action "read" :part "elements" :search "elements")
                      (:text "listing" :records [(:element "one" :text "hash 0123456789ab\ntext")]))
-                    ("SharedEdit" (:action "image" :source "artifact://guest/images/key" :id "guest")
+                    ("artifact-edit" (:action "image" :source "artifact://guest/images/key" :artifact "artifact://guest")
                      (:action "view" :image "key") (:png "iVBORw0KGgo=" :mime "image/png"))))
       (let* (requests replies pending
              (niwa-remote-artifact--transport
@@ -634,9 +634,9 @@ under its origin id."
     (let* ((source "artifact://private-name/images/img-0123456789ab")
            (actual "artifact://snt-pipeline/images/img-0123456789ab")
            (attrs (list :src source :alt actual :imageEdit (list :src source)))
-           (edit (list :id "private-name" :action "patch"
+           (edit (list :artifact "artifact://private-name" :action "patch"
                        :changes (vector (list :id "block" :after (list :type "image" :attrs attrs))))))
-      (run "SharedEdit" edit)
+      (run "artifact-edit" edit)
       (let* ((body (plist-get (car (plist-get origin :requests)) :body))
              (node (plist-get (aref (plist-get body :changes) 0) :after)))
         (should (equal (plist-get node :attrs) (list :src actual :alt actual :imageEdit (list :src actual))))
@@ -645,7 +645,7 @@ under its origin id."
       ;; The same spelling as the origin is a different address in this workspace.
       (setf (plist-get attrs :src) actual)
       (let ((requests (plist-get origin :requests)))
-        (run "SharedEdit" edit 'error)
+        (run "artifact-edit" edit 'error)
         (should (eq requests (plist-get origin :requests)))))))
 
 (niwa-deftest niwa-remote-artifact--call/cancellation
@@ -949,8 +949,8 @@ under its origin id."
             (should (string-search "b926fb70efe3 {\"id\":\"box\""
                                    (text (run "Read" '(:file_path "artifact://snt-pipeline")))))
             (should (string-search "d7b24fe8c3bd"
-                                   (text (run "SharedEdit"
-                                              '(:id "snt-pipeline" :action "patch"
+                                   (text (run "artifact-edit"
+                                              '(:artifact "artifact://snt-pipeline" :action "patch"
                                                     :changes [(:id "next"
                                                                    :after (:type "rectangle" :x 200 :y 0
                                                                                  :width 120 :height 60))])))))

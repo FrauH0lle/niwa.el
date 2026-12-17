@@ -4,14 +4,14 @@
 
 ;; The model reads the workspace's shared items through `artifact://' addresses
 ;; with Read and Grep, served here from the workspace editing host, and
-;; changes them with SharedCreate and SharedEdit inside the ordinary tool
+;; changes them with artifact-create and artifact-edit inside the ordinary tool
 ;; permission pipeline.  Each change names its target by the content hash the
 ;; model read, and uses the same host commit queue as human edits, including
 ;; without a browser.  An edit attaches the item to the session, and a turn
 ;; that edited an item leaves a version of it when it settles.  The model
-;; brings an image in from any file or readable resource with SharedEdit's
+;; brings an image in from any file or readable resource with artifact-edit's
 ;; image action, and writes a shared image out to a new file with
-;; SharedSaveImage.
+;; artifact-save-image.
 
 ;;; Code:
 
@@ -20,10 +20,13 @@
 (require 'niwa-structs)
 (require 'niwa-tool-registry)
 (autoload 'niwa-artifact-backend-call "niwa-artifact-backend")
+(autoload 'niwa-artifact-backend-kind "niwa-artifact-backend")
 (autoload 'niwa-artifact-backend-registered-p "niwa-artifact-backend")
+(autoload 'niwa-artifact-lease-held "niwa-artifact-lease")
 (autoload 'niwa-shared-editing--json "niwa-shared-editing")
 (autoload 'niwa-shared-editing-create "niwa-shared-editing")
 (autoload 'niwa-shared-editing-op-id "niwa-shared-editing")
+(autoload 'niwa-shared-editing-session-writable-p "niwa-shared-editing")
 (autoload 'niwa-shared-library-libraries "niwa-shared-library")
 (autoload 'niwa-shared-library-text "niwa-shared-library")
 
@@ -37,6 +40,7 @@
 (declare-function niwa-artifact-store-attach
                   "niwa-artifact-store" (session id &optional buffer))
 (autoload 'niwa-artifact-store-attach "niwa-artifact-store")
+(autoload 'niwa-artifact-store-id-p "niwa-artifact-store")
 
 ;; `niwa-pipeline'
 (declare-function niwa-pipeline-canonical-path "niwa-pipeline" (path))
@@ -62,6 +66,11 @@
 (declare-function niwa-tool-fs-resource-attempt "niwa-tool-fs" (address))
 (autoload 'niwa-tool-fs-model-path "niwa-tool-fs")
 (autoload 'niwa-tool-fs-resource-attempt "niwa-tool-fs")
+
+;; `niwa-tools'
+(autoload 'niwa-tools-inspection-allowed-p "niwa-tools")
+(autoload 'niwa-tools-resource-route "niwa-tools")
+(defvar niwa-tools--current-engine)
 
 (defun niwa-tool-editing--restore-nulls (value)
   "Map gptel's lossless null marker in VALUE to codec JSON nulls.
@@ -179,11 +188,31 @@ versions it when the current request settles."
                                    libraries)))
          (when ref (list :item ref)))))))
 
+(defun niwa-tool-editing--read-hint (id)
+  "Return advice for a live overview of ID, checked again at delivery."
+  ;; A remote attachment's welcome cannot establish current edit access.
+  (when-let* ((workspace (niwa-tool-editing--workspace))
+              (lease (niwa-artifact-lease-held workspace id))
+              ((not (niwa-artifact-backend-registered-p workspace id))))
+    (let ((buffer (current-buffer))
+          (owner (or (bound-and-true-p niwa--agent-invocation) niwa--session))
+          (engine niwa-tools--current-engine))
+      (lambda ()
+        (let ((niwa-tools--current-engine engine))
+          (when (and (eq (current-buffer) buffer)
+                     (niwa-shared-editing-session-writable-p buffer)
+                     (eq lease (niwa-artifact-lease-held workspace id))
+                     (niwa-tools-resource-route "artifact-edit"))
+            (concat "Edit with "
+                    (when (niwa-tools-inspection-allowed-p owner engine 'tools) "tools://")
+                    "artifact-edit using artifact: artifact://" id " and current hashes.")))))))
+
 (defun niwa-tool-editing-view (components callback &optional search)
   "Fetch the current workspace's `artifact://' view named by COMPONENTS.
 COMPONENTS are the decoded address components after `artifact://'.  Call
-CALLBACK once with (:text TEXT), (:data BASE64 :mime MIME) or
-\(:error MESSAGE).  SEARCH `glob' returns names in :rows.  Other non-nil
+CALLBACK once with (:text TEXT [:read-hint FUNCTION]),
+\(:data BASE64 :mime MIME) or (:error MESSAGE).
+SEARCH `glob' returns names in :rows.  Other non-nil
 SEARCH values return mapped search documents derived
 from the same Read lines, joining output string chunks only for matching.
 A remote HTML artifact's `files' lists its files and `files/PATH' is one
@@ -192,7 +221,9 @@ file's text; searched, they are every text file at or under the path."
       (if (and search (equal (cadr components) "files"))
           (niwa-tool-editing--search-files (car components) (string-join (cddr components) "/")
                                            callback (eq search 'glob))
-        (let ((args
+        (let ((hint (and (not search) (length= components 1)
+                         (niwa-tool-editing--read-hint (car components))))
+              (args
                (pcase components
                (`(,id "library" . ,rest) (niwa-tool-editing--library-args rest id))
                (`(,id) (list :action "view" :id id :part "overview"))
@@ -230,7 +261,7 @@ file's text; searched, they are every text file at or under the path."
                                                                              ((and (equal (cadr components) "library")
                                                                                    (equal key "sheet.png")) "/"))) key)))))
                          (search (list :documents (plist-get result :documents)))
-                         ((plist-get result :text) (list :text (plist-get result :text)))
+                         ((plist-get result :text) (list :text (plist-get result :text) :read-hint hint))
                          ((equal (plist-get args :action) "files")
                           (list :text (niwa-tool-editing--files-text
                                        (plist-get args :id) result)))
@@ -307,9 +338,23 @@ CALLBACK receives (:documents DOCUMENTS) or (:error MESSAGE)."
   "Apply a targeted mutation using CALLBACK and ARGS."
   (unless (member (plist-get args :action) '("patch" "insert" "image" "rename" "background" "revert"))
     (error "Unknown editing action"))
-  (if (equal (plist-get args :action) "image")
-      (niwa-tool-editing--image callback args)
-    (niwa-tool-editing--edit-targeted callback args)))
+  (let* ((address (plist-get args :artifact))
+         (parsed (niwa-resource-parse-address address))
+         (parts (plist-get parsed :components))
+         (id (car parts)))
+    (unless (and (not (plist-member args :id))
+                 (eq (plist-get parsed :scheme) 'artifact)
+                 (equal address (plist-get parsed :canonical))
+                 (null (cdr parts)) (niwa-artifact-store-id-p id)
+                 (memq (niwa-artifact-backend-kind (niwa-tool-editing--workspace) id)
+                       '(whiteboard document)))
+      (error "Use artifact: artifact://ID of a current whiteboard or document, not an item id"))
+    (setq args (copy-sequence args))
+    (cl-remf args :artifact)
+    (setq args (plist-put args :id id))
+    (if (equal (plist-get args :action) "image")
+        (niwa-tool-editing--image callback args)
+      (niwa-tool-editing--edit-targeted callback args))))
 
 (defun niwa-tool-editing--edit-targeted (callback args)
   "Apply a mutation of the item's own content using CALLBACK and ARGS."
@@ -408,7 +453,7 @@ Deliver the outcome to CALLBACK."
                           (plist-get parsed :components))))
     (unless (pcase components
               ((or `(,_ "images" ,_) `(,_ "view.png")) t))
-      (error "SharedSaveImage reads artifact://ID/images/KEY or artifact://ID/view.png; copy ordinary files with bash"))
+      (error "The tool artifact-save-image reads artifact://ID/images/KEY or artifact://ID/view.png; copy ordinary files with bash"))
     (when (file-exists-p file)
       (error "%s already exists; choose another name or remove it first"
              (niwa-tool-fs-model-path file)))
@@ -437,17 +482,18 @@ Deliver the outcome to CALLBACK."
 (defun niwa-tool-editing--register ()
   "Register shared content tools."
   (niwa-define-tool
-   :name "SharedCreate" :handler #'niwa-tool-editing--create
-   :summary "Start a whiteboard or document that people and agents edit together."
+   :name "artifact-create" :handler #'niwa-tool-editing--create
+   :display-arg :title
+   :summary "Create a shared whiteboard or document and attach it to this session."
    :description "Open a new named collaborative whiteboard or document in the project's artifact store, readable at the artifact:// address the result names, and attach it to this session. It appears under Shared work in every room of the project. All full/owner participants and agents can edit concurrently."
    :args ((kind string :required "Editor kind." :enum ["whiteboard" "document"])
           (title string :required "Item title, 1 to 200 characters after trimming."))
    :async-p t :groups (edit))
   (niwa-define-tool
-   :name "SharedEdit" :handler #'niwa-tool-editing--edit
+   :name "artifact-edit" :handler #'niwa-tool-editing--edit
    :summary "Draw on a shared whiteboard or edit a shared document."
-   :description "Edit a shared whiteboard or document. Read artifact://ID first: each line is HASH then an element's or block's JSON. patch: changes are {id,hash,set?,unset?,after?}; set merges fields and unset removes them, after replaces the whole element or block and null deletes it; a new element has no hash. A stale hash rejects the whole patch and returns current lines; unrelated edits survive. Whiteboards hold Excalidraw elements {id,type,x,y,width,height,...} of type rectangle/diamond/ellipse/text/arrow/line/freedraw/image/stickynote/frame, with Excalidraw's field names and values. Absent fields take Excalidraw defaults (strokeColor #1e1e1e, backgroundColor transparent, fillStyle solid, strokeWidth 2, roughness 1, opacity 100); omit version, versionNonce, updated, isDeleted and boundElements, which are derived. Label a shape or arrow with a text element whose containerId is that element; the label wraps and centres inside it. Connect shapes with an arrow whose startBinding/endBinding are {elementId,fixedPoint:[0.5,0.5],mode:\"orbit\"}; bound ends follow their shapes. Line, arrow and freedraw points are relative to x,y and stored at 0.1 units. Elements draw in fractional index order; new ones without an index go on top in the order listed. Existing images are referenced by fileId. image adds a new one from source: a file path, or a sessions://current/executions/output/, workspace://work/, sessions://current/work/ or artifact:// address (artifact://ID/images/KEY or artifact://ID/view.png) the model can read. PNG, JPEG, WebP or SVG up to 4.7 MB; an SVG is rasterized. A board image goes at x,y (default below the content) and a document image after afterId (default the end); width sets its display width and alt describes a document image. insert places a library item (ref from artifact://ID/library/; a remote whiteboard uses its origin's, from artifact://ID/library) with its top-left at x,y as new elements. A document is a list of top-level ProseMirror blocks, each with a unique attrs.id (nested nodes get theirs); a new block goes after afterId, default the end. Blocks: paragraph, heading (attrs.level 1-6), blockquote, codeBlock (attrs.language), horizontalRule, image, bulletList or orderedList (attrs.start) of listItem (a paragraph, then blocks), table of tableRow of tableHeader or tableCell (each holds blocks). Inline content is {type:\"text\",text,marks} and hardBreak; marks: bold, italic, underline, strike, code, link (attrs.href http(s), mailto or #). Images keep their artifact://ID/images/KEY src. rename uses title. background sets a whiteboard's canvas colour (#rrggbb; empty for the room theme). revert uses a contribution ID from artifact://ID/history and refuses if its targets changed. All mutations are attributed and committed on the host. Results list the stored lines of changed elements; whiteboard edits also return the resulting PNG."
-   :args ((id string :required "Item ID.")
+   :description "Edit a shared whiteboard or document. Use current hashes for existing targets. The artifact://ID overview shows HASH then each element's or block's JSON. patch: changes are {id,hash,set?,unset?,after?}; set merges fields and unset removes them, after replaces the whole element or block and null deletes it; a new element has no hash. A stale hash rejects the whole patch and returns current lines; unrelated edits survive. Whiteboards hold Excalidraw elements {id,type,x,y,width,height,...} of type rectangle/diamond/ellipse/text/arrow/line/freedraw/image/stickynote/frame, with Excalidraw's field names and values. Absent fields take Excalidraw defaults (strokeColor #1e1e1e, backgroundColor transparent, fillStyle solid, strokeWidth 2, roughness 1, opacity 100); omit version, versionNonce, updated, isDeleted and boundElements, which are derived. Label a shape or arrow with a text element whose containerId is that element; the label wraps and centres inside it. Connect shapes with an arrow whose startBinding/endBinding are {elementId,fixedPoint:[0.5,0.5],mode:\"orbit\"}; bound ends follow their shapes. Line, arrow and freedraw points are relative to x,y and stored at 0.1 units. Elements draw in fractional index order; new ones without an index go on top in the order listed. Existing images are referenced by fileId. image adds a new one from source: a file path, or a sessions://current/executions/output/, workspace://work/, sessions://current/work/ or artifact:// address (artifact://ID/images/KEY or artifact://ID/view.png) the model can read. PNG, JPEG, WebP or SVG up to 4.7 MB; an SVG is rasterized. A board image goes at x,y (default below the content) and a document image after afterId (default the end); width sets its display width and alt describes a document image. insert places a library item (ref from artifact://ID/library/; a remote whiteboard uses its origin's, from artifact://ID/library) with its top-left at x,y as new elements. A document is a list of top-level ProseMirror blocks, each with a unique attrs.id (nested nodes get theirs); a new block goes after afterId, default the end. Blocks: paragraph, heading (attrs.level 1-6), blockquote, codeBlock (attrs.language), horizontalRule, image, bulletList or orderedList (attrs.start) of listItem (a paragraph, then blocks), table of tableRow of tableHeader or tableCell (each holds blocks). Inline content is {type:\"text\",text,marks} and hardBreak; marks: bold, italic, underline, strike, code, link (attrs.href http(s), mailto or #). Images keep their artifact://ID/images/KEY src. rename uses title. background sets a whiteboard's canvas colour (#rrggbb; empty for the room theme). revert uses a contribution ID from artifact://ID/history and refuses if its targets changed. All mutations are attributed and committed on the host. Results list the stored lines of changed elements; whiteboard edits also return the resulting PNG."
+   :args ((artifact string :required "Current artifact://ID of the board or document, using its alias here for a remote item.")
           (action string :required "Operation." :enum ["patch" "insert" "image" "rename" "background" "revert"])
           (changes array :optional "Targeted changes: {id,hash,set,unset,after,afterId}. Read artifact://ID/elements/ for ordered IDs, hashes and full record links." :items (:type object))
           (title string :optional "New title for rename.")
@@ -462,7 +508,8 @@ Deliver the outcome to CALLBACK."
           (afterId string :optional "Document block the added image follows; default the end."))
    :async-p t :groups (edit))
   (niwa-define-tool
-   :name "SharedSaveImage" :handler #'niwa-tool-editing--save-image
+   :name "artifact-save-image" :handler #'niwa-tool-editing--save-image
+   :display-arg :file_path
    :summary "Save an image from a shared whiteboard or document to a new file."
    :description "Write an image from a shared item to a new file. source is artifact://ID/images/KEY for an embedded image (a board file by its fileId, a document image by the key its src shows) or artifact://ID/view.png for the board as drawn. The file keeps the image's own format, so name it accordingly (.png, .jpg or .webp). Refuses an existing file; choose a new name or remove the old file first. Copy ordinary files with bash."
    :args ((source string :required "artifact://ID/images/KEY or artifact://ID/view.png.")

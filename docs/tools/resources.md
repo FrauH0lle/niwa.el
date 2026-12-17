@@ -128,10 +128,12 @@ the base prompt's tool-orchestration section.
   board's origin libraries. Glob matches library names there and item IDs
   within a named library. Read `artifact://ID/view.png` for the whole board,
   or follow a catalog's Sheet or Preview link for library images. Use the
-  `LIBRARY/ITEM-ID` ref for `SharedEdit` insert, not the image address.
+  `LIBRARY/ITEM-ID` ref for `artifact-edit` insert, not the image address.
+  Pass the board or document address `artifact://ID` as `artifact` for every
+  edit. Use current hashes for existing elements or blocks.
   Read `artifact://ID/elements/` for ordered hashes and
   full record links. Grep searches text, including abbreviated records.
-  Reuse a link from `artifact://ID/images/` as a `SharedEdit` image source.
+  Reuse a link from `artifact://ID/images/` as an `artifact-edit` image source.
   Glob matches element IDs and image keys in their respective indexes.
   Read or Grep `artifact://ID/history` for retained contributions. For local
   items, follow `artifact://ID/versions/` or `artifact://ID/discussions/` for

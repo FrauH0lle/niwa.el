@@ -122,7 +122,7 @@ created as a side effect of registration and handles serialization."
     ("Glob" "Grep" "Read"
      niwa-tool-fs niwa-tool-fs--register)
     ("ApplyPatch" niwa-tool-patch-registration niwa-tool-patch-register)
-    ("SharedCreate" "SharedEdit" "SharedSaveImage"
+    ("artifact-create" "artifact-edit" "artifact-save-image"
      niwa-tool-editing niwa-tool-editing--register)
     ("goal-create" "goal-update" niwa-tool-goal niwa-tool-goal--register)
     ("schedule" niwa-tool-schedule niwa-tool-schedule--register)

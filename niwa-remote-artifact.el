@@ -9,7 +9,7 @@
 ;; the workspace under its origin id or a chosen name (its alias).  From then on
 ;; it is served by the remote adapter behind `niwa-artifact-backend': it
 ;; is listed in Project artifacts, attaches to sessions, and agents read and
-;; edit it with unchanged `artifact://' addresses, SharedEdit and ApplyPatch.
+;; edit it with unchanged `artifact://' addresses, artifact-edit and ApplyPatch.
 ;; Every read and edit goes live to the origin, which executes it; nothing
 ;; about the artifact is written into the local store and nothing is cached.
 ;;

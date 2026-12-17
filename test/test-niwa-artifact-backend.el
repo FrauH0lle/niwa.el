@@ -95,14 +95,14 @@ BODY sees WORKSPACE, SESSION and the local functions `run', `text' and
        (delete-directory directory t))))
 
 (niwa-deftest niwa-artifact-backend-call
-  (:doc "artifact:// Read and SharedEdit reach a registered adapter; other ids stay local" :quiet t)
+  (:doc "artifact:// Read and artifact-edit reach a registered adapter; other ids stay local" :quiet t)
   (niwa-artifact-backend-test--with-session
     (let ((log (list nil)))
       (niwa-artifact-backend-register
        workspace "remote-board" (niwa-artifact-backend-test--fake log))
       (should (string-search "Remote board overview"
                              (text (run "Read" '(:file_path "artifact://remote-board")))))
-      (run "SharedEdit" '(:id "remote-board" :action "rename" :title "Renamed"))
+      (run "artifact-edit" '(:artifact "artifact://remote-board" :action "rename" :title "Renamed"))
       (should (equal '("view" "rename")
                      (mapcar (lambda (args) (plist-get args :action)) (reverse (car log)))))
       (should (equal "Agent: /root" (plist-get (caar log) :actor)))
@@ -111,7 +111,7 @@ BODY sees WORKSPACE, SESSION and the local functions `run', `text' and
       ;; Nothing about it is written into the local store.
       (should-not (niwa-artifact-store-ids workspace))
       ;; A local item is served by the local store, unseen by the fake.
-      (let ((id (plist-get (parse (run "SharedCreate" '(:kind "document" :title "Local notes")))
+      (let ((id (plist-get (parse (run "artifact-create" '(:kind "document" :title "Local notes")))
                            :id)))
         (should (string-search "Local notes"
                                (text (run "Read" (list :file_path (concat "artifact://" id))))))
@@ -140,7 +140,7 @@ BODY sees WORKSPACE, SESSION and the local functions `run', `text' and
   (:doc "Listings, Grep and the cockpit come from the catalog, local and registered" :quiet t)
   (niwa-artifact-backend-test--with-session
     (let* ((log (list nil))
-           (local (plist-get (parse (run "SharedCreate" '(:kind "document" :title "Local notes")))
+           (local (plist-get (parse (run "artifact-create" '(:kind "document" :title "Local notes")))
                              :id))
            (page (file-name-concat directory ".niwa/artifacts/page/index.html")))
       (make-directory (file-name-directory page) t)

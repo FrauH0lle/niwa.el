@@ -733,7 +733,7 @@
   (skip-unless (fboundp 'gptel-make-openai-responses))
   (let ((backend (gptel-make-openai-responses
                   "niwa-test-editing-images" :key nil :models '(gpt-test))))
-    (dolist (name '("Read" "SharedEdit" "ToolCall"))
+    (dolist (name '("Read" "artifact-edit" "ToolCall"))
       (test-niwa-tool-render-data--with-image "call_image"
         (plist-put tc :name name)
         (cl-letf (((symbol-function 'gptel--model-capable-p)
