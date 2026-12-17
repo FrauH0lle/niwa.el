@@ -32,7 +32,7 @@
         (goto-char (niwa-view-transcript-tail))
         (should (search-backward "task-write: 1 updated · #1" nil t)))))
   (plan route create)
-  nil eval ("Eval" :expression "(niwa-call-tool \"task-write\" :tasks [(:subject \"Release\")])")
+  nil eval ("eval" :expression "(niwa-call-tool \"task-write\" :tasks [(:subject \"Release\")])")
   t native ("task-write" :tasks [(:subject "Release")]))
 
 (niwa-deftest niwa-tool-task-retained (:quiet t)
@@ -80,7 +80,7 @@
       (pcase-let ((`(,_ ,_ ,_ ,_ (,receipt ,record))
                    (niwa-roster-test--turn
                     "Transfer the shared task."
-                    '(("Eval" :expression "(niwa-call-tool \"task-write\" :tasks [(:id 2 :owner \"/root/writer2\")])")
+                    '(("eval" :expression "(niwa-call-tool \"task-write\" :tasks [(:id 2 :owner \"/root/writer2\")])")
                       ("Read" :file_path "sessions://current/tasks/2")))))
         (should (string-search "owner=/root/writer2" receipt))
         (should (string-search "tools://task-write with id 2" record)))
@@ -160,7 +160,7 @@
                    (niwa-roster-test--turn
                     "Change only our task."
                     `(("Read" :file_path ,link)
-                      ("Eval" :expression "(niwa-call-tool \"task-write\" :tasks [(:id 1 :subject \"Updated\")])")
+                      ("eval" :expression "(niwa-call-tool \"task-write\" :tasks [(:id 1 :subject \"Updated\")])")
                       ("Read" :file_path ,here) ("Read" :file_path ,link)))))
         (should (string-search "saved" saved))
         (should (string-search "#1 [pending] Peer" saved))
