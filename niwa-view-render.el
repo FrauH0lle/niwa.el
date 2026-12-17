@@ -1151,6 +1151,15 @@ without NEXT returns the complete turns."
                    data-buf
                    (niwa-view--review-action-segment-p
                     data-buf seg-start seg-end)))
+             ;; Authored steering is marked explicitly; it must not depend on
+             ;; which assistant-side segment (e.g. hook context) precedes it.
+             (steering-p
+              (and (eq type 'user)
+                   data-buf
+                   (with-current-buffer data-buf
+                     (save-restriction
+                       (widen)
+                       (niwa-transcript-audit-steering-end seg-start)))))
              (agent-task-p
               (and (eq type 'user)
                    data-buf
@@ -1233,6 +1242,7 @@ without NEXT returns the complete turns."
           (setq current-segs nil current-role nil turn-start nil))
          ((and (eq type 'user)
                (or agent-task-p
+                   steering-p
                    (memq prev-type '(nil user response))
                    (and (memq prev-type '(reasoning tool))
                         data-buf

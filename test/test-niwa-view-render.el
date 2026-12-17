@@ -309,6 +309,25 @@
                    (mapcar (lambda (turn) (plist-get turn :role))
                            turns))))
 
+  :doc "verified steering after mid-turn hook context starts a user turn"
+  (with-temp-buffer
+    (let (segments)
+      (pcase-dolist (`(,type . ,text)
+                     `((response . "Answer.\n")
+                       (hook-context . "<hook-context>\nContext.\n</hook-context>\n")
+                       (ignored . ,(substring (niwa-transcript-audit-steering
+                                               "> > quoted\nsteer")
+                                              0 -16))
+                       (user . "> > quoted\nsteer")
+                       (response . "More.\n")))
+        (let ((start (point)))
+          (insert text)
+          (push (list type start (point)) segments)))
+      (should (equal '(assistant user assistant)
+                     (mapcar (lambda (turn) (plist-get turn :role))
+                             (niwa-view--group-into-turns
+                              (nreverse segments) (current-buffer)))))))
+
   :doc "retained agent task after tool activity starts a user turn"
   (niwa-view-test--with-buffers
     (niwa-view-test--insert-data data-buf "Initial prompt.\n" nil)
