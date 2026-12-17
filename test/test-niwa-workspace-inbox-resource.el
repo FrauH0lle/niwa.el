@@ -627,6 +627,7 @@
           (choices "full" "hand_back(generation, text up to 240 chars)")
           (let ((hit (niwa-inbox-resource-test--call t "grep" :path path :pattern "note%3A1" :output_mode "content")))
             (should (string-match (concat (regexp-quote path) ":\\([0-9]+\\):") hit))
+            (should (equal "3" (match-string 1 hit)))
             (should (string-search "note%3A1" (niwa-inbox-resource-test--call
                                               t "read" :file_path path :offset (string-to-number (match-string 1 hit))
                                               :limit 1))))

@@ -283,6 +283,10 @@ Freezing these explicit specs preserves membership on later invocations."
                  niwa-agent--control-tool-specs))
        :test #'equal)))))
 
+(defun niwa-agent-has-tool-p (agent name)
+  "Return non-nil if AGENT's effective grants include call NAME, even deferred."
+  (niwa-agent--specs-contain-tool-p (niwa-agent--effective-specs agent) name))
+
 (defun niwa-agent-get (name)
   "Get the `niwa-agent' struct for NAME (symbol or string)."
   (alist-get (if (symbolp name) (symbol-name name) name)

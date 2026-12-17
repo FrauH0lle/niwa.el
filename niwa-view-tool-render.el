@@ -227,19 +227,20 @@ renderer to fall back to the bare `Tool' one-liner."
                               seg-end)))
               found)))
       (condition-case nil
-          (let* ((parsed (read-from-string raw read-start))
+          ;; gptel Org-escapes the call and result together, including
+          ;; heading-like lines inside literal patch arguments.
+          (let* ((raw (if (and (derived-mode-p 'org-mode)
+                               (fboundp 'org-unescape-code-in-string))
+                          (niwa-view-render--parse-step
+                            (org-unescape-code-in-string raw))
+                        raw))
+                 (parsed (read-from-string raw read-start))
                  (sexp (car parsed))
                  (name (plist-get sexp :name))
                  (args (plist-get sexp :args)))
             (when (stringp name)
               (let* ((full-result (niwa-view-render--parse-step
                                    (niwa--trim-tool-result (substring raw (cdr parsed)))))
-                     (full-result
-                      (if (and (derived-mode-p 'org-mode)
-                               (fboundp 'org-unescape-code-in-string))
-                          (niwa-view-render--parse-step
-                            (org-unescape-code-in-string full-result))
-                        full-result))
                      (hook-audits
                       (pcase-let* ((bounds
                                     (niwa-view--tool-block-bounds

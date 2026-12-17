@@ -9,7 +9,8 @@
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-roster-test-support"))
 
-(niwa-deftest niwa-tools-naming-routes (:quiet t)
+(niwa-deftest niwa-tools-naming-routes
+  (:quiet t :doc "Preserve exact native, deferred and wrapped identities through dispatch")
   (niwa-roster-test--with-engines
     (let* ((name ,name) (route ',route) (path (list ,category name))
            (spec (list :tool path)) (native (eq route 'native))
@@ -54,7 +55,8 @@
   "proof-check" "niwa-extra" native
   "proof-check" "niwa-extra" eval)
 
-(niwa-deftest niwa-tools-naming-patch (:quiet t)
+(niwa-deftest niwa-tools-naming-patch
+  (:quiet t :doc "Exercise patch hooks and Plan enforcement on both engines")
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-implement)
     (let ((niwa-hooks-require-project-trust nil)
@@ -116,7 +118,8 @@
             (niwa-view-toggle-section)
             (should (search-forward "generated .elc files must not be edited" (niwa-view-transcript-tail) t))))))))
 
-(niwa-deftest niwa-tools-naming-refusals (:quiet t)
+(niwa-deftest niwa-tools-naming-refusals
+  (:quiet t :doc "Reject unauthorized calls without executing the handler")
   (niwa-roster-test--with-engines
     (let ((niwa-hooks-require-project-trust nil) events effects)
       (niwa-define-tool
@@ -160,7 +163,8 @@
           (dolist (reply (list wrong absent)) (should (string-search "is not available" reply)))
           (should (string-search "unavailable" link)))))))
 
-(niwa-deftest niwa-tools-naming-questionnaire (:quiet t)
+(niwa-deftest niwa-tools-naming-questionnaire
+  (:quiet t :doc "Render questionnaire answers and cancellations consistently")
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-implement)
     (when ,cancel (niwa-preset-add-session-tool '(:tool "ask")))
@@ -191,7 +195,8 @@
   eval nil "Indigo"
   native t "questionnaire was cancelled")
 
-(niwa-deftest niwa-tools-naming-notice (:quiet t)
+(niwa-deftest niwa-tools-naming-notice
+  (:quiet t :doc "Report notifications and suppress repeated delivery")
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-implement)
     (let* (notices
@@ -211,7 +216,8 @@
             (niwa-view-toggle-section)
             (should (search-forward "Duplicate notice suppressed" (niwa-view-transcript-tail) t))))))))
 
-(niwa-deftest niwa-tools-naming-editor (:quiet t)
+(niwa-deftest niwa-tools-naming-editor
+  (:quiet t :doc "Resolve editor inspection calls without exposing ungranted namesakes")
   (niwa-roster-test--with-engines
     (let* ((name ,name) (route ',route) (spec (list :tool (list "niwa" name))))
       (with-temp-file (expand-file-name "outline.el" root)
@@ -239,7 +245,8 @@
   "imenu" native (:file_path "outline.el") "outline.el" "example-leaf"
   "imenu" eval (:file_path "outline.el") "outline.el" "example-leaf")
 
-(niwa-deftest niwa-tools-naming-syntax (:quiet t)
+(niwa-deftest niwa-tools-naming-syntax
+  (:quiet t :doc "Present syntax ranges from the JSON grammar")
   (niwa-roster-test--with-engines
     (skip-unless (and (fboundp 'json-ts-mode) (treesit-ready-p 'json t)))
     (let ((auto-mode-alist (cons '("sample[.]json$" . json-ts-mode) auto-mode-alist)))
@@ -255,7 +262,8 @@
           (goto-char (niwa-view-transcript-tail))
           (search-backward "tree-sitter: sample.json (line 1)"))))))
 
-(niwa-deftest niwa-tools-naming-inventory ()
+(niwa-deftest niwa-tools-naming-inventory
+  (:doc "Resolve every short built-in grant before a registered foreign namesake")
   (let ((niwa-tool--registry (make-hash-table :test #'equal))
         (niwa-tool--resolve-cache (make-hash-table :test #'equal))
         (gptel--known-tools nil)
@@ -265,10 +273,13 @@
                     "imenu" "inbox" "interrupt-turn" "monitor" "note-write" "notify" "outbox" "read" "schedule"
                     "send-message" "skill" "task-write" "tree-sitter" "wait-for-mail" "web-fetch"
                     "web-search" "xref-definitions" "xref-references")))
-    (dolist (name (remove "outbox" builtins))
+    (dolist (name builtins)
       (niwa-tool-clear-registry)
       (let ((gptel--known-tools nil))
-        (should (equal name (niwa-tool-call-name (niwa-tool-ensure (car (last (split-string name "/")))))))))
+        (niwa-tool-register (niwa-tool--create :name name :category "extra"))
+        (niwa-tool-ensure name)
+        (let ((resolved (niwa-tool-resolve `((:tool ,name)))))
+          (should (equal (list name) (mapcar #'niwa-tool-call-name (plist-get resolved :active)))))))
     (niwa-tool-clear-registry)
     (niwa-tools-register)
     (should (equal builtins (sort (mapcar #'niwa-tool-call-name (niwa-tool-all)) #'string<)))
@@ -277,7 +288,8 @@
       (should-not (niwa-tool-for-call old-name)))
     (should-not (niwa-tool-groups (niwa-tool-for-call "outbox")))))
 
-(niwa-deftest niwa-tools-naming-offers (:quiet t)
+(niwa-deftest niwa-tools-naming-offers
+  (:quiet t :doc "Check exact tool offers across presets and restrictions")
   (niwa-roster-test--with-engines
     (niwa-preset-apply ',preset)
     (when ,plan (niwa-plan-mode-enter session))
@@ -307,7 +319,8 @@
     "note-write" "send-message" "task-write" "tree-sitter" "wait-for-mail" "web-fetch" "web-search"
     "xref-definitions" "xref-references")))
 
-(niwa-deftest niwa-tools-naming-agent-mail (:quiet t)
+(niwa-deftest niwa-tools-naming-agent-mail
+  (:quiet t :doc "Queue agent mail and show its destination")
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-implement)
     (when (eq ',route 'native) (niwa-preset-add-session-tool '(:tool ("niwa" "send-message"))))
@@ -319,7 +332,8 @@
         (should (string-search "send-message: /root (message queued)" (buffer-string))))))
   (route) native eval)
 
-(niwa-deftest niwa-tools-naming-read-selector (:quiet t)
+(niwa-deftest niwa-tools-naming-read-selector
+  (:quiet t :doc "Distinguish the read group from a single read grant")
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-implement)
     (let ((role (niwa-agent--create :name "auditor" :description "Check offers" :frozen-p t
@@ -330,7 +344,8 @@
   (:group read) ("glob" "grep" "read")
   (:tool ("niwa" "read")) ("read"))
 
-(niwa-deftest niwa-tools-naming-file-routes (:quiet t)
+(niwa-deftest niwa-tools-naming-file-routes
+  (:quiet t :doc "Read, glob and grep the same fixture on both engines")
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-lean)
     (with-temp-file (file-name-concat root "sample.txt") (insert "needle\n"))
@@ -345,7 +360,8 @@
   "grep" (:pattern "needle") native "sample.txt"
   "grep" (:pattern "needle") eval "sample.txt")
 
-(niwa-deftest niwa-tools-naming-retained (:quiet t)
+(niwa-deftest niwa-tools-naming-retained
+  (:quiet t :doc "Keep retained tool selection distinct from a same-named group")
   (niwa-roster-test--with-engines
     (niwa-define-tool :name "code" :description "Check a token." :read-only-p t
                       :args ((token string :required "Test token")) :handler #'ignore)
@@ -359,11 +375,12 @@
         (should (equal (niwa-roster-test--offer 'read origin)
                        '(("code" "read") nil (tasks tools) nil ("code"))))))))
 
-(niwa-deftest niwa-tools-naming-session-extras (:quiet t)
+(niwa-deftest niwa-tools-naming-session-extras
+  (:quiet t :doc "Resolve session code and outbox grants without broadening the preset")
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-lean)
     (niwa-preset-add-session-tool 'code)
-    (niwa-preset-add-session-tool '(:tool ("niwa" "outbox")))
+    (niwa-preset-add-session-tool '(:tool "outbox"))
     (should (equal (niwa-roster-test--offer 'read)
                    '(("apply-patch" "bash" "eval" "imenu" "outbox" "read" "tree-sitter"
                       "xref-definitions" "xref-references") ("execution-io" "execution-stop") nil (executions) nil)))))

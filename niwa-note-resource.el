@@ -22,7 +22,7 @@
   (or (niwa-plan-read-only-p session)
       (when-let* ((invocation niwa--agent-invocation)
                   (agent (niwa-agent-invocation-agent invocation)))
-        (not (niwa-agent--specs-contain-tool-p (niwa-agent--effective-specs agent) "apply-patch")))))
+        (not (niwa-agent-has-tool-p agent "apply-patch")))))
 
 (defvar niwa-note-resource--source-buffers nil
   "Operation-owned temporary source buffers, keyed by file name.")

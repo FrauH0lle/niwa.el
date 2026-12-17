@@ -49,7 +49,7 @@
                           (unless event (list :title (plist-get latest :title) :url (plist-get latest :url)))
                           (unless id (list :event_ref (plist-get event :event-id))))
                   :null-object nil)
-                 (when id (niwa-resource-inbox-address connection "threads" id))
+                 (when (and event id) (niwa-resource-inbox-address connection "threads" id))
                  (when events
                    (mapconcat (lambda (item)
                                 (concat (niwa-resource-inbox-address

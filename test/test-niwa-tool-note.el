@@ -333,7 +333,8 @@
       (should (string-search (concat "Incomplete:\nprepared change not attached to " label) report))
       (should-not (overlay-get note 'niwa-note-prepared-change)))))
 
-(niwa-deftest niwa-tool-note-write/patch-authority (:quiet t)
+(niwa-deftest niwa-tool-note-write/patch-authority
+  (:quiet t :doc "Only the built-in patch grant authorizes editing existing notes")
   (niwa-tool-note-test--workspace
     (let ((niwa-tool--registry (make-hash-table :test #'equal))
           (niwa-tool--resolve-cache (make-hash-table :test #'equal))
