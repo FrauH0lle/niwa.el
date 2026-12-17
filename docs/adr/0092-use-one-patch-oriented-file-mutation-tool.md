@@ -53,7 +53,8 @@ private absolute host paths. The browser diff continues to use authored operands
 ADR 0092 replaced the separate Edit, Write and MkDir model tools with ApplyPatch.
 The tool became `apply-patch` across native calls, the `eval` bridge and hooks.
 Keeping an alias would let a call bypass an exact hook matcher. Historical
-calls retain their recorded names; only structured grants migrate.
+calls retain their recorded names; structured grants and exact frozen tool
+matchers migrate together.
 
 The original rollback restored snapshots unconditionally. Tests reproduced a
 buffer synchronization hook writing an intervening edit and then failing;

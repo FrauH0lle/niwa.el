@@ -140,7 +140,9 @@ When upgrading, replace `ApplyPatch` with `apply-patch` in your own hook
 matchers (including alternatives and regexps) and command checks of the tool
 name. Check user, project and plugin hooks before allowing edits: a stale
 matcher skips the command even when `failClosed` is set. Session migration
-does not rewrite hook files, Lisp configuration or custom role specs.
+does not rewrite hook files, Lisp configuration or custom role definitions.
+It does update exact tool matchers in saved agents. See the
+[complete name mapping and refusal rules](sessions.md#explicit-session-migration).
 
 Matcher rules:
 

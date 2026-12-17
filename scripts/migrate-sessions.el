@@ -229,34 +229,73 @@ Return POLICY itself when no conversion is needed."
     (("niwa" "Schedule") . ("niwa" "schedule"))
     (("niwa" "NoteWrite") . ("niwa" "note-write")))
   "Exact ((OLD-CATEGORY OLD-NAME) . (NEW-CATEGORY NEW-NAME)) mappings.
-Only structured grants migrate, never historical calls or free text.")
+Only structured references migrate, never historical calls or free text.")
+
+(defun niwa-migrate-session--v0.10.0-path (name native &optional selector)
+  "Resolve NAME against frozen NATIVE paths, protecting SELECTOR bindings."
+  (let* ((table niwa-migrate-session--v0.10.0-tool-identities)
+         (short (if (symbolp name) (symbol-name name) name)))
+    (if (not (stringp short)) (cdr (assoc name table))
+      ;; Deferred tools can lack a native path.  A saved binding wins.
+      (let* ((paths (delete-dups (cl-loop for path in native when (equal short (cadr path)) collect path)))
+             (old (cl-find short table :key #'cadar :test #'equal))
+             ;; New built-ins take precedence over a foreign short name.
+             (collision (and selector (cl-find short table :key #'caddr :test #'equal))))
+        (when (or (and collision (not (length= paths 1)))
+                  (and (cdr paths) (member (car old) paths)))
+          (error "Ambiguous frozen tool name %s; qualify the selector before migration" short))
+        (cond (collision (car paths))
+              ((or (null paths) (equal (car old) (car paths))) (cdr old)))))))
 
 (defun niwa-migrate-session--v0.10.0-spec (spec native)
   "Qualify a renamed frozen SPEC against its original NATIVE paths."
   (pcase spec
     (`(:discoverable ,inner)
      (list :discoverable (niwa-migrate-session--v0.10.0-spec inner native)))
+    ((or 'read 'eval) spec)
     (_
-     (let* ((table niwa-migrate-session--v0.10.0-tool-identities)
-            (name (pcase spec
+     (let* ((name (pcase spec
                     (`(:tool ,tool . ,_) tool)
                     ((pred symbolp) spec)))
-            (short (cond ((stringp name) name) ((and name (symbolp name)) (symbol-name name))))
-            ;; Deferred tools may have no native path.  Never override a
-            ;; frozen foreign binding or guess between matching categories.
-            (paths (when short
-                     (or (cl-remove-if-not (lambda (path) (equal short (cadr path))) native)
-                         (cl-loop for (path . _) in table when (equal short (cadr path)) collect path))))
-            (path (if short (and (length= paths 1) (car paths)) name))
-            (new (cdr (assoc path table))))
+            (new (and name (niwa-migrate-session--v0.10.0-path name native t))))
        (if new (append (list :tool new) (and (consp spec) (cddr spec))) spec)))))
+
+(defun niwa-migrate-session--v0.10.0-matcher (matcher bindings)
+  "Update frozen tool MATCHER using BINDINGS, refusing lost guards."
+  (cl-flet ((rename (name) (or (cadr (niwa-migrate-session--v0.10.0-path name bindings)) name)))
+    (cond
+     ((and matcher (symbolp matcher)) (intern (rename (symbol-name matcher))))
+     ((and (stringp matcher) (string-match-p "\\`[[:alnum:]_-]+\\(?:|[[:alnum:]_-]+\\)*\\'" matcher))
+      (mapconcat #'rename (split-string matcher "|") "|"))
+     ((and (stringp matcher) (not (equal matcher "*")))
+      ;; Old regexp matching inherited case folding.  Do not guess edits
+      ;; to user patterns, or let a previously guarded call bypass them.
+      (dolist (path (append bindings (mapcar #'car niwa-migrate-session--v0.10.0-tool-identities)))
+        (let ((old (cadr path)) (new (cadr (or (niwa-migrate-session--v0.10.0-path path nil) path))))
+          (when (and (let ((case-fold-search t)) (string-match-p matcher old))
+                     (not (let ((case-fold-search nil)) (string-match-p matcher new))))
+            (error "Review frozen tool regexp %S before migration: would stop protecting %s" matcher old))))
+      matcher)
+     (t matcher))))
 
 (defun niwa-migrate-session--v0.10.0-sidecar (data)
   "Rename structured role grants and inherited native tools in DATA."
   (dolist (entry (plist-get data :agent-registry))
     (let* ((config (plist-get entry :configuration))
            (agent (plist-get config :agent))
-           (native (assq 'gptel-tools (plist-get config :request-locals))))
+           (native (assq 'gptel-tools (plist-get config :request-locals)))
+           (bindings (cdr native)))
+      ;; Tool hooks also guard deferred children absent from the native offer.
+      (dolist (spec (plist-get agent :tools))
+        (pcase (if (eq (car-safe spec) :discoverable) (cadr spec) spec)
+          (`(:tool (,(and category (pred stringp)) ,name) . ,_)
+           (push (list category name) bindings))))
+      (dolist (rule (plist-get agent :hook-rules))
+        (when (memq (car rule) '(PreToolUse PermissionDenied PostToolUse PostToolUseFailure))
+          (dolist (group (cdr rule))
+            (when-let* ((matcher (plist-get group :matcher)))
+              (setf (plist-get group :matcher)
+                    (niwa-migrate-session--v0.10.0-matcher matcher bindings))))))
       (when (plist-get agent :tools)
         (setf (plist-get agent :tools)
               (cl-loop for spec in (plist-get agent :tools)

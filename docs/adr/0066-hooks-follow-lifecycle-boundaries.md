@@ -75,6 +75,13 @@ changes auditable without injecting arbitrary stdout or stderr into model contex
 
 ## Decision history
 
+Tool regexps used to inherit the current buffer's case folding. A matcher
+could then select different calls in different conversations. Match names
+case-sensitively, including after the lowercase cutover. Frozen agent hooks
+are still executable policy: leaving an old exact name skipped even a
+fail-closed guard. Migrate literal names with the role and refuse a regexp
+that could lose coverage rather than rewriting the user's pattern.
+
 Plugin hooks originally launched from their installation root, keeping relative
 bundled paths usable but making Ponytail map the plugin instead of the
 conversation workspace. Working-directory selection now prefers captured event

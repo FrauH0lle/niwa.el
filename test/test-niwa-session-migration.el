@@ -9,11 +9,17 @@
 (require 'niwa-plugin-registry)
 (require 'niwa-coordination)
 (require 'niwa-memory-notes)
+(require 'niwa-goal)
 (require 'niwa-memory-store)
 (require 'niwa-mentions)
 (require 'niwa-pipeline)
+(require 'niwa-roster-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-roster-test-support"))
+(require 'niwa-session-rewind)
 (require 'niwa-view-history)
 (require 'niwa-view-markdown)
+(require 'niwa-workspace-inbox)
 (require 'niwa-history-test-helpers
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-history-test-helpers"))
@@ -700,6 +706,11 @@ Return (EXIT-STATUS . OUTPUT)."
                   (org-entry-delete (point-min) "NIWA_INHERITED")
                   (goto-char (point-max))
                   (insert (propertize "Failed." 'gptel 'response))
+                  (niwa-migration-test--set-roles
+                   session '(("checker" (Read (:discoverable WebFetch)) (("niwa" "Read")) "Old WebFetch receipt")))
+                  (niwa-session-publication-publish
+                   session (list (list :path (file-name-concat dir "agents/checker.chat.org")
+                                       :content "* Agent Task: checker\nOld WebFetch receipt\n")))
                   (niwa-session-artifacts-save session buffer))
               (test-niwa-session-persistence--release-and-kill buffer session)))
           (let* ((publication (niwa-session-publication-read dir))
@@ -725,6 +736,17 @@ Return (EXIT-STATUS . OUTPUT)."
                       (progn
                         (should (equal sid (niwa-session-session-id owner)))
                         (should (equal prefix (or (file-remote-p (niwa-session-save-path owner)) "")))
+                        (let* ((record (cdr (assoc "/root/checker" (niwa-session-agent-registry owner))))
+                               (config (niwa-agent-record-configuration record))
+                               (rewound (niwa-session-rewind--rewind-candidate owner '(:segment 1 :cum-turn 1))))
+                          (should (eq 'idle (niwa-agent-record-activity record)))
+                          (should (equal "Old WebFetch receipt" (niwa-agent-record-settled-result record)))
+                          (should (equal '((:tool ("niwa" "read")) (:discoverable (:tool ("niwa" "web-fetch"))))
+                                         (niwa-agent-tools (niwa-agent-configuration-agent config))))
+                          (should (equal '("read") (mapcar #'gptel-tool-name
+                                                          (alist-get 'gptel-tools (niwa-agent-configuration-request-locals config)))))
+                          (should-not (niwa-session-agent-registry rewound))
+                          (should-not (niwa-session-messages rewound)))
                         (let ((artifact (list :path (niwa-goal-plan-reference (niwa-session-goal owner))
                                               :hash (plist-get (niwa-session-plan-metadata owner) :accepted-hash))))
                           (should (equal accepted artifact))
@@ -804,17 +826,18 @@ Return (EXIT-STATUS . OUTPUT)."
                          (niwa-goal-implementation-policy restored))))
         (should (eq 'current (plist-get (cdar (niwa-migrate-sessions destination)) :status)))))))
 
-(defun niwa-migration-test--write-roles (source head old session roles)
-  "Publish frozen ROLES in SESSION under OLD's format at SOURCE's HEAD.
-Each role supplies a name, tool specs, native provider paths and optional settled evidence."
+(defun niwa-migration-test--set-roles (session roles)
+  "Set frozen ROLES in SESSION.
+Each role supplies name, specs, native paths, optional evidence and hooks."
   (niwa-tools-register)
   (setf (niwa-session-agent-registry session)
-        (cl-loop for (name specs paths evidence) in roles
+        (cl-loop for (name specs paths evidence hooks) in roles
                  for path = (concat "/root/" name)
                  for config = (test-niwa-session-persistence--agent-configuration)
                  for agent = (niwa-agent-configuration-agent config)
                  do (setf (niwa-agent-name agent) name
                           (niwa-agent-tools agent) specs
+                          (niwa-agent-hook-rules agent) hooks
                           (niwa-agent-description agent) "ListExecutions and ToolSearch"
                           (niwa-agent-system-prompt agent) "Use ToolSearch or read niwa://tools/execution.md"
                           (alist-get 'gptel-tools (niwa-agent-configuration-request-locals config))
@@ -825,7 +848,11 @@ Each role supplies a name, tool specs, native provider paths and optional settle
                                      :configuration config :activity 'idle
                                      :settled-outcome 'completed
                                      :settled-result (or evidence "(:tool \"ListExecutions\")")
-                                     :conversation-location (concat "agents/" name ".chat.org")))))
+                                     :conversation-location (concat "agents/" name ".chat.org"))))))
+
+(defun niwa-migration-test--write-roles (source head old session roles)
+  "Publish frozen ROLES in SESSION under OLD's format at SOURCE's HEAD."
+  (niwa-migration-test--set-roles session roles)
   (let* ((file (file-name-concat source head))
          (manifest (niwa-migrate-session--read file))
          (entry (cdr (assoc "session.meta.eld" (plist-get manifest :artifacts))))
@@ -836,6 +863,176 @@ Each role supplies a name, tool specs, native provider paths and optional settle
     (setf (plist-get entry :sha256) (niwa-migrate-session--hash meta))
     (niwa-migrate-session--write file manifest)
     (plist-get data :agent-registry)))
+
+(niwa-deftest niwa-migrate-session-frozen-hooks
+  (:quiet t :doc "Guard renamed tools without rewriting roles, commands or evidence")
+  (niwa-migration-test--with-source "v0.10.0"
+    (niwa-migration-test--write-roles
+     source head old session
+     '(("checker" (ApplyPatch (:discoverable WebFetch) (:discoverable (:tool ("extra" "Bash"))))
+        (("niwa" "ApplyPatch") ("custom" "Read")) "tools://ApplyPatch"
+        ((PreToolUse (:matcher "ApplyPatch|WebFetch|Read|Bash" :hooks ((:type command :command "guard ApplyPatch"))))
+         (PostToolUse (:matcher ApplyPatch)) (SubagentStart (:matcher "Read"))))))
+    (should (eq 'migrated (plist-get (cdar (niwa-migrate-sessions source)) :status)))
+    (let* ((data (niwa-session-persistence-load-sidecar
+                  (plist-get (niwa-session-publication-read source head) :sidecar)))
+           (entry (car (plist-get data :agent-registry)))
+           (agent (plist-get (plist-get entry :configuration) :agent)))
+      (should (equal "tools://ApplyPatch" (plist-get entry :settled-result)))
+      (should (equal (plist-get agent :hook-rules)
+                     '((PreToolUse (:matcher "apply-patch|web-fetch|Read|Bash"
+                                    :hooks ((:type command :command "guard ApplyPatch"))))
+                       (PostToolUse (:matcher apply-patch)) (SubagentStart (:matcher "Read"))))))))
+
+(niwa-deftest niwa-migrate-session-foreign-target (:quiet t)
+  (niwa-migration-test--with-source "v0.10.0"
+    (niwa-migration-test--write-roles
+     source head old session
+     '(("checker" (read eval (:tool "read") (:discoverable bash)) (("extra" "read") ("extra" "bash")))))
+    (should (niwa-migrate-session-copy source destination))
+    (let* ((data (niwa-session-persistence-load-sidecar
+                  (plist-get (niwa-session-publication-read destination head) :sidecar)))
+           (config (plist-get (car (plist-get data :agent-registry)) :configuration)))
+      (should (equal '(read eval (:tool ("extra" "read")) (:discoverable (:tool ("extra" "bash"))))
+                     (plist-get (plist-get config :agent) :tools))))))
+
+(niwa-deftest niwa-migrate-session-ambiguous-grant (:quiet t)
+  (niwa-migration-test--with-source "v0.10.0"
+    (niwa-migration-test--write-roles source head old session (list ,role))
+    (let ((before (niwa-migrate-session--snapshot source)))
+      (pcase-let ((`(,status . ,output) (niwa-migration-test--cli source)))
+        (should-not (zerop status))
+        (should (string-search "Ambiguous frozen tool name" output)))
+      (should (equal before (niwa-migrate-session--snapshot source)))))
+  (role)
+  '("checker" (Read) (("niwa" "Read") ("custom" "Read")))
+  '("checker" ((:discoverable (:tool "read"))) nil))
+
+(niwa-deftest niwa-migrate-session-hook-conflict (:quiet t)
+  (niwa-migration-test--with-source "v0.10.0"
+    (niwa-migration-test--write-roles
+     source head old session (list ,role))
+    (let ((before (niwa-migrate-session--snapshot source)))
+      (pcase-let ((`(,status . ,output) (niwa-migration-test--cli source)))
+        (should-not (zerop status))
+        (should (string-search "frozen tool regexp" output)))
+      (should (equal before (niwa-migrate-session--snapshot source)))))
+  (role)
+  '("checker" (ApplyPatch) (("niwa" "ApplyPatch")) nil
+    ((PreToolUse (:matcher "^Apply.*" :hooks ((:type command :command "guard"))))))
+  '("checker" ((:discoverable (:tool ("extra" "Bash")))) nil nil
+    ((PreToolUse (:matcher "^bash$" :hooks ((:type command :command "guard")))))))
+
+(defun niwa-migration-test--unknown-tools (text)
+  "Return stale manual links, contracts and literal bridge targets in active TEXT."
+  (let ((case-fold-search nil) (start 0)
+        (known (mapcar #'caddr niwa-migrate-session--v0.10.0-tool-identities)))
+    (cl-loop while (string-match (rx (or (seq (or "tools://" (seq "(niwa-call-tool" (+ space) (* "\\") "\""))
+                                              (group (+ (any alnum "_%/-"))))
+                                         (seq "niwa://docs/tools/" (group (+ (any alnum "_-")) ".md")))) text start)
+             for name = (match-string 1 text)
+             for manual = (match-string 2 text)
+             do (setq start (match-end 0))
+             unless (if manual
+                        (file-regular-p (file-name-concat (file-name-directory (locate-library "niwa")) "docs/tools" manual))
+                      (or (member name known) (member name '("NAME" "ENCODED-NAME"))))
+             collect (or name manual))))
+
+(niwa-deftest niwa-migrate-session-guidance (:quiet t)
+  (let ((root (file-name-directory (locate-library "niwa"))))
+    (should (equal '("missing.md") (niwa-migration-test--unknown-tools
+                                    "Read `niwa://docs/tools/missing.md`.")))
+    (should (equal '("WebFetch") (niwa-migration-test--unknown-tools
+                                  (prin1-to-string "(niwa-call-tool \"WebFetch\" :url link)"))))
+    (should (equal '("ApplyPatch" "web-fetc")
+                   (niwa-migration-test--unknown-tools
+                    "(niwa-call-tool \"ApplyPatch\" :patch text) or read `tools://web-fetc`.")))
+    ;; Only shipped instructions, not historical ADRs, benchmarks or other protocols.
+    (dolist (file (cons (file-name-concat root "docs/tools.md")
+                        (cl-loop for directory in '("docs/tools" "prompts" "skills" ".niwa/skills")
+                                 append (directory-files-recursively
+                                         (file-name-concat root directory) "\\.md\\'"))))
+      (ert-info (file)
+        (should-not (niwa-migration-test--unknown-tools (niwa-test--read-file file)))))))
+
+(niwa-deftest niwa-migrate-session-contracts (:quiet t)
+  (niwa-roster-test--with-engines
+    (let* ((table niwa-migrate-session--v0.10.0-tool-identities)
+           (names (mapcar #'caddr table))
+           (native (if ,deferred '("eval" "skill") names))
+           (specs (cl-loop for (_ . path) in table for spec = (list :tool path)
+                           collect (if (member (cadr path) native) spec (list :discoverable spec)))))
+      (should (= 35 (length (delete-dups (copy-sequence names)))))
+      (niwa-coordination--with-store
+       workspace (lambda (store) (niwa-coordination--write
+                                  workspace (plist-put store :chat-id (niwa-session-session-id session)))))
+      (niwa-workspace-inbox--tx workspace "route" "issue:2" nil
+                                (lambda (thread) (plist-put thread :events '((:event-id "note:1" :epoch 1 :phase claimed)))))
+      (niwa-define-preset audit :description "Audit contracts" :tools `((:discoverable (:inspect tools)) ,@specs)
+                          :agents nil :system "Inspect the offered contracts.")
+      (niwa-preset-apply 'audit)
+      (dolist (entry table) (should-not (niwa-tool-ensure (cadar entry))))
+      (cl-labels ((inspect (name)
+                    (let ((address (concat "tools://" name)))
+                      (if ,deferred
+                          (list "eval" :expression (prin1-to-string `(niwa-call-tool "read" :file_path ,address)))
+                        (list "read" :file_path address)))))
+        (pcase-let* ((`(,offered ,input ,_ ,schemas (,listing . ,contracts))
+                      (niwa-roster-test--turn "Check each contract."
+                                              (mapcar #'inspect (cons "" (remove "goal-update" names))))))
+          (should-not (niwa-migration-test--unknown-tools input))
+          (should-not (niwa-migration-test--unknown-tools listing))
+          (should (equal (sort offered #'string<)
+                         (sort (if (eq engine 'acp) (copy-sequence native) (remove "goal-update" native)) #'string<)))
+          (seq-doseq (schema schemas)
+            (should-not (niwa-migration-test--unknown-tools (plist-get schema :description)))
+            (should (equal "object" (plist-get (or (plist-get schema :parameters)
+                                                   (plist-get schema :inputSchema)) :type))))
+          (should (= (length contracts) (1- (length names))))
+          (cl-loop for name in (remove "goal-update" names) for contract in contracts do
+                   (ert-info (name)
+                     (should (string-search (format "tools://%s %s [" name name) listing))
+                     (should (string-search (if (member name native) (format "Native: call %s directly." name)
+                                              (format "(niwa-call-tool %S" name)) contract))
+                     (should-not (niwa-migration-test--unknown-tools contract)))))
+        ;; The two Goal actions are never simultaneously eligible.
+        (cl-letf (((symbol-function 'niwa-goal-schedule-continuation) #'ignore))
+          (niwa-goal-start "Check the active Goal contract")
+          (pcase-let ((`(,active ,prompt ,_ ,_ (,listing ,contract))
+                       (niwa-roster-test--turn nil (mapcar #'inspect '("" "goal-update")) nil 'goal)))
+            (should (eq (not ,deferred) (not (null (member "goal-update" active)))))
+            (should-not (niwa-migration-test--unknown-tools prompt))
+            (should-not (niwa-migration-test--unknown-tools listing))
+            (should (string-search "tools://goal-update goal-update [" listing))
+            (should (string-search (if ,deferred "(niwa-call-tool \"goal-update\""
+                                     "Native: call goal-update directly.") contract))
+            (should-not (niwa-migration-test--unknown-tools contract)))))))
+  (deferred) nil t)
+
+(niwa-deftest niwa-migrate-session-role-offer
+  (:quiet t :doc "Reopened exact tools stay narrow at dispatch and after compaction")
+  (niwa-migration-test--with-source "v0.10.0"
+    (niwa-migration-test--write-roles
+     source head old session
+     '(("checker" (Read Eval (:inspect tools) (:discoverable WebFetch)) (("niwa" "Read") ("niwa" "Eval")))))
+    (should (zerop (car (niwa-migration-test--cli source))))
+    (let* ((data (niwa-session-persistence-load-sidecar
+                  (plist-get (niwa-session-publication-read source head) :sidecar)))
+           (restored (niwa-session-codec-deserialize data (niwa-session-workspace session)))
+           (record (cdar (niwa-session-agent-registry (plist-get restored :session))))
+           (role (niwa-agent-configuration-agent (niwa-agent-record-configuration record))))
+      (niwa-roster-test--with-engines
+        (niwa-preset-apply 'niwa-implement)
+        (let ((niwa-agent-conversation-save-debounce 0))
+          (dolist (origin (list role "/root/checker"))
+            (pcase-let ((`(,names ,_ ,_ ,_ (,web ,denied))
+                         (niwa-roster-test--turn
+                          "Check the contract."
+                          '(("read" :file_path "tools://web-fetch") ("read" :file_path "tools://bash"))
+                          (stringp origin) origin)))
+              (should (equal '("eval" "read") (sort names #'string<)))
+              (should (string-search "niwa-call-tool \"web-fetch\"" web))
+              (should (string-search "Tool unavailable to this caller" denied)))))))))
 
 (niwa-deftest niwa-migrate-session-frozen-tool-paths (:quiet t)
   (niwa-migration-test--with-source "v0.10.0"

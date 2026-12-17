@@ -12,6 +12,7 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
 (require 'niwa-tools)
+(require 'niwa-tool-exec)
 (require 'niwa-view)
 (require 'niwa-view-render)
 (require 'niwa-view-segments)
@@ -211,6 +212,35 @@
           (should (string-match label line))
           (should-not (memq (get-text-property (match-beginning 0) 'font-lock-face line)
                             '(error niwa-view-tool-warning))))))))
+
+(niwa-deftest niwa-view-tool-outcomes/bridge
+  (:doc "Only a single successful literal child replaces the eval row on redraw or for guests")
+  (niwa-view-test--with-buffers
+    (niwa-tools-register)
+    (let* ((expression "(niwa-call-tool \"read\" :file_path \"target.el\")")
+           (args (list :expression (if ,compound (format "(progn %s t)" expression) expression)))
+           (data (list :kind 'eval :status ',status :direct-tool (unless ,compound "read")
+                       :calls '((:id "outer/1" :tool "read" :status success
+                                 :args (:file_path "target.el") :result "contents"))))
+           (call (list :name "eval" :args args))
+           (result (if (eq ',status 'error) "Error: failed" "Result: contents"))
+           (guest (niwa-collaboration-tool-presentation (append call (list :result result :render-data data)))))
+      (should (string-search ,header (plist-get guest :header)))
+      (should (equal ,outcome (plist-get guest :status)))
+      (niwa-view-test--insert-data
+       data-buf (format "#+begin_tool (eval)\n%S\n\n%s\n%s\n#+end_tool\n" call result
+                        (niwa-tool-render-data-format data "outer")) '(tool . "outer"))
+      (with-current-buffer data-buf (niwa-view-stream-render-response (point-min) (point-max)))
+      (with-current-buffer view-buf
+        (should (string-search ,header (buffer-string)))
+        (niwa-view--full-rerender)
+        (should (string-search ,header (buffer-string))))))
+  (status compound header outcome)
+  success nil "read: target.el" "completed"
+  success t "eval: live" "completed"
+  running nil "eval: live" "running"
+  error nil "eval: live" "failed"
+  cancelled nil "eval: live" "cancelled")
 
 (niwa-deftest niwa-view-tool-outcomes/grouping ()
   ,test

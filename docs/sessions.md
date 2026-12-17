@@ -2798,21 +2798,46 @@ accepts a session directory, a project root, or its `.niwa/sessions`
 directory, and with `--user` the user-level state. The session chain is
 `v0.6.0` → `v0.7.0` → `v0.8.0` → `v0.9.0` → `v0.10.0` → `v0.11.0`.
 
-The `v0.11.0` step maps renamed built-ins in frozen role grants and inherited
-native tool paths by category and name. Short selectors use the original
-native binding or, if absent, a unique old built-in match. Renamed grants
-become exact paths, not groups. Foreign bindings, empty restrictions, prose
-and historical calls keep their original values. For example, a frozen
-`SharedEdit` grant becomes `("niwa" "artifact-edit")`; a recorded edit
-still shows its original name and item ID.
+The `v0.11.0` step updates frozen role snapshots: exact grants (including
+deferred ones), inherited native provider paths and literal tool-event hook
+matchers. It uses the original native binding or, if absent, a unique old
+built-in match. Group and inspection grants and empty restrictions stay
+distinct. A foreign `(:tool "read")` with a saved `("extra" "read")`
+binding becomes `(:tool ("extra" "read"))`, not Niwa's new `read`.
+An ambiguous short binding, a new-name collision without a saved binding,
+or a frozen regexp that could lose a match stops migration. Review those
+roles on the old installation before retrying; use qualified selectors
+and exact hook alternatives. Changing
+a role definition alone does not update an already frozen agent.
 
-For notes, `("niwa" "NoteWrite")` becomes `("niwa" "note-write")`.
-Update exact tool selectors, hook matchers and skill bridge lists separately.
-Existing-note calls now take `note` addresses and use `close` to mark complete;
-saved receipts and close reasons do not change.
+For **external configuration**, update presets, roles, skill bridge lists,
+hook matchers (including case-sensitive regexps) and command checks yourself.
+Use the following mapping for Niwa tools only. All targets belong to `niwa`;
+the web group remains `web`. Use `(:tool ("niwa" "read"))` or
+`(:tool ("niwa" "eval"))` for a single tool, not the broader `read` or `eval`
+group. No old spelling is an execution alias.
 
-`Read`, `Glob` and `Grep` become exact `niwa` tools `read`, `glob` and `grep`;
-the `read` group remains a group.
+| Former names | Current names, in order |
+|---|---|
+| `niwa-web/WebSearch`, `niwa-web/WebFetch` | `web-search`, `web-fetch` |
+| `Read`, `Glob`, `Grep`, `ApplyPatch` | `read`, `glob`, `grep`, `apply-patch` |
+| `Eval`, `Skill`, `Bash`, `Monitor` | `eval`, `skill`, `bash`, `monitor` |
+| `WriteStdin`, `StopExecution` | `execution-io`, `execution-stop` |
+| `EmacsFind`, `EmacsDescribe`, `Imenu`, `Treesitter` | `emacs-find`, `emacs-describe`, `imenu`, `tree-sitter` |
+| `XrefDefinitions`, `XrefReferences` | `xref-definitions`, `xref-references` |
+| `Agent`, `InterruptAgent`, `SendMessage`, `WaitAgent` | `agent-start`, `interrupt-turn`, `send-message`, `wait-for-mail` |
+| `Ask`, `Notify`, `Schedule`, `TaskWrite` | `ask`, `notify`, `schedule`, `task-write` |
+| `CreateGoal`, `UpdateGoal`, `NoteWrite` | `goal-create`, `goal-update`, `note-write` |
+| `SharedCreate`, `SharedEdit`, `SharedSaveImage` | `artifact-create`, `artifact-edit`, `artifact-save-image` |
+| `Inbox`, `Delegate`, `Outbox` | `inbox`, `delegate`, `outbox` |
+
+Regenerate callable links from `tools://` for the receiving request. They are
+not persisted grants. Existing-note operations take `note` addresses and use
+`close` to mark complete. Board and document edits take `artifact`; known-thread
+actions take `thread`, not a connection/ID pair. Event-backed replies still
+need a receipt. The converter never runs or rewrites commands, expressions,
+prompts, transcripts, file snapshots or historical receipts. Unidentified
+bridge children stay private in shared history.
 
 The `v0.10.0` step uses a unique settled fork point as the exchange ID only
 when the published index and verified transcript agree on the prompt and
