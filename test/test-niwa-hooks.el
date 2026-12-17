@@ -224,7 +224,13 @@
               (should (eq event (plist-get
                                  (plist-get niwa-hooks-test--elisp-origin :event)
                                  :hook-event-name)))
-              (should finished))))
+              (should finished)
+              (when target
+                (setf (plist-get (cadar (niwa-session-hook-rules session)) :matcher)
+                      (format "^%s$" (upcase target)))
+                (dolist (case-fold-search '(t nil))
+                  (should (= (if (and case-fold-search (not (eq key :tool-name))) 1 0)
+                             (plist-get (niwa-hooks-run-dry event payload session) :handler-count))))))))
       (delete-directory root t))
     (should-not (niwa-hooks--matcher-target 'Unknown payload))))
 

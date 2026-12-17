@@ -1264,10 +1264,10 @@ lines, categories, or reordered text in a listing.  For display only."
   (when-let* ((key (niwa-hooks--target-key-for-event event)))
     (plist-get event-plist key)))
 
-(defun niwa-hooks-matcher-matches-p (matcher target)
-  "Return non-nil when MATCHER matches TARGET."
+(defun niwa-hooks-matcher-matches-p (matcher target &optional fold-case)
+  "Return non-nil when MATCHER matches TARGET, folding regexps if FOLD-CASE."
   (let ((target (or target ""))
-        (case-fold-search nil))
+        (case-fold-search fold-case))
     (cond
      ((or (null matcher)
           (and (stringp matcher) (string-empty-p matcher))
@@ -1299,7 +1299,8 @@ lines, categories, or reordered text in a listing.  For display only."
             (when (and (listp group)
                        (keywordp (car-safe group))
                        (niwa-hooks-matcher-matches-p
-                        (plist-get group :matcher) target))
+                        (plist-get group :matcher) target
+                        (and (not (memq event niwa-hooks-tool-events)) case-fold-search)))
               (when-let* ((hooks (and (listp (plist-get group :hooks))
                                       (delq nil
                                             (mapcar

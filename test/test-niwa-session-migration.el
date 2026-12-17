@@ -884,7 +884,8 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
                                     :hooks ((:type command :command "guard ApplyPatch"))))
                        (PostToolUse (:matcher apply-patch)) (SubagentStart (:matcher "Read"))))))))
 
-(niwa-deftest niwa-migrate-session-foreign-target (:quiet t)
+(niwa-deftest niwa-migrate-session-foreign-target
+  (:quiet t :doc "Qualify foreign tools that collide with new built-in names")
   (niwa-migration-test--with-source "v0.10.0"
     (niwa-migration-test--write-roles
      source head old session
@@ -896,30 +897,30 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
       (should (equal '(read eval (:tool ("extra" "read")) (:discoverable (:tool ("extra" "bash"))))
                      (plist-get (plist-get config :agent) :tools))))))
 
-(niwa-deftest niwa-migrate-session-ambiguous-grant (:quiet t)
+(niwa-deftest niwa-migrate-session-frozen-conflict
+  (:quiet t :doc "Refuse ambiguous grants and lost guards before changing the source")
   (niwa-migration-test--with-source "v0.10.0"
     (niwa-migration-test--write-roles source head old session (list ,role))
     (let ((before (niwa-migrate-session--snapshot source)))
       (pcase-let ((`(,status . ,output) (niwa-migration-test--cli source)))
         (should-not (zerop status))
-        (should (string-search "Ambiguous frozen tool name" output)))
+        (should (string-search ,diagnostic output)))
       (should (equal before (niwa-migrate-session--snapshot source)))))
-  (role)
+  (diagnostic role)
+  "Ambiguous frozen tool name"
   '("checker" (Read) (("niwa" "Read") ("custom" "Read")))
-  '("checker" ((:discoverable (:tool "read"))) nil))
-
-(niwa-deftest niwa-migrate-session-hook-conflict (:quiet t)
-  (niwa-migration-test--with-source "v0.10.0"
-    (niwa-migration-test--write-roles
-     source head old session (list ,role))
-    (let ((before (niwa-migrate-session--snapshot source)))
-      (pcase-let ((`(,status . ,output) (niwa-migration-test--cli source)))
-        (should-not (zerop status))
-        (should (string-search "frozen tool regexp" output)))
-      (should (equal before (niwa-migrate-session--snapshot source)))))
-  (role)
+  "Ambiguous frozen tool name"
+  '("checker" ((:discoverable (:tool "read"))) nil)
+  "Ambiguous frozen tool name ApplyPatch"
+  '("checker" ((:tool ("extra" "ApplyPatch")) (:discoverable edit)) (("extra" "ApplyPatch")) nil
+    ((PreToolUse (:matcher "ApplyPatch" :hooks ((:type command :command "guard"))))))
+  "Ambiguous frozen tool name Bash"
+  '("checker" ((:discoverable (:group eval))) (("extra" "Bash")) nil
+    ((PreToolUse (:matcher "Read|Bash" :hooks ((:type command :command "guard"))))))
+  "frozen tool regexp"
   '("checker" (ApplyPatch) (("niwa" "ApplyPatch")) nil
     ((PreToolUse (:matcher "^Apply.*" :hooks ((:type command :command "guard"))))))
+  "frozen tool regexp"
   '("checker" ((:discoverable (:tool ("extra" "Bash")))) nil nil
     ((PreToolUse (:matcher "^bash$" :hooks ((:type command :command "guard")))))))
 
@@ -938,7 +939,8 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
                       (or (member name known) (member name '("NAME" "ENCODED-NAME"))))
              collect (or name manual))))
 
-(niwa-deftest niwa-migrate-session-guidance (:quiet t)
+(niwa-deftest niwa-migrate-session-guidance
+  (:quiet t :doc "Resolve shipped tool references and reject obsolete names and broken manuals")
   (let ((root (file-name-directory (locate-library "niwa"))))
     (should (equal '("missing.md") (niwa-migration-test--unknown-tools
                                     "Read `niwa://docs/tools/missing.md`.")))
@@ -955,7 +957,8 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
       (ert-info (file)
         (should-not (niwa-migration-test--unknown-tools (niwa-test--read-file file)))))))
 
-(niwa-deftest niwa-migrate-session-contracts (:quiet t)
+(niwa-deftest niwa-migrate-session-contracts
+  (:quiet t :doc "Check offered tool contracts on both engines under eligible Goal states")
   (niwa-roster-test--with-engines
     (let* ((table niwa-migrate-session--v0.10.0-tool-identities)
            (names (mapcar #'caddr table))
@@ -1034,7 +1037,8 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
               (should (string-search "niwa-call-tool \"web-fetch\"" web))
               (should (string-search "Tool unavailable to this caller" denied)))))))))
 
-(niwa-deftest niwa-migrate-session-frozen-tool-paths (:quiet t)
+(niwa-deftest niwa-migrate-session-frozen-tool-paths
+  (:quiet t :doc "Rewrite only frozen paths whose original binding is a built-in")
   (niwa-migration-test--with-source "v0.10.0"
     (let ((niwa-migrate-session--v0.10.0-tool-identities
            '((("old" "Probe") . ("niwa" "read")) (("old" "Later") . ("niwa" "later"))))
@@ -1055,7 +1059,8 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
               (alist-get 'gptel-tools (plist-get config :request-locals)) '(("niwa" "read")))
         (should (equal expected (plist-get saved :agent-registry)))))))
 
-(niwa-deftest niwa-migrate-session-patch-grants (:quiet t)
+(niwa-deftest niwa-migrate-session-patch-grants
+  (:quiet t :doc "Migrate patch grants without changing foreign tools or file snapshots")
   (niwa-migration-test--with-source "v0.10.0"
     (setf (niwa-session-file-snapshots session)
           '((1 ("/project/ApplyPatch.el" :backup-name "after" :pre-backup-name "before" :version 1))))
@@ -1075,7 +1080,24 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
         (should (equal (niwa-session-file-snapshots session) (plist-get saved :file-snapshots)))
         (should (equal expected (plist-get saved :agent-registry)))))))
 
-(niwa-deftest niwa-migrate-session-execution-tools (:quiet t)
+(niwa-deftest niwa-migrate-session-rewind-effects
+  (:quiet t :doc "Rewind warns about uncovered migrated effects without rewriting reasons")
+  (niwa-migration-test--with-source "v0.10.0"
+    (setf (niwa-session-untracked-effects session) (list (list 1 (cons ,source-name "Bash ran"))))
+    (niwa-migration-test--write-roles source head old session nil)
+    (niwa-migrate-session-copy source destination)
+    (let* ((saved (niwa-session-persistence-load-sidecar
+                   (plist-get (niwa-session-publication-read destination head) :sidecar)))
+           (restored (plist-get (niwa-session-codec-deserialize saved (niwa-session-workspace session)) :session)))
+      (should (eq ,warn (and (plist-get (car (niwa-session-rewind-review-plan restored 1)) :snapshot-gap) t)))
+      (should (equal (niwa-session-untracked-effects restored) (list (list 1 (cons ,key "Bash ran")))))))
+  (source-name key warn)
+  "Bash" "bash" t
+  "Eval" "eval" t
+  "custom" "custom" nil)
+
+(niwa-deftest niwa-migrate-session-execution-tools
+  (:quiet t :doc "Rename execution grants and inherited native tools together")
   (niwa-migration-test--with-source "v0.10.0"
     (let ((expected (niwa-migration-test--write-roles
                      source head old session
@@ -1095,7 +1117,8 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
               '(("niwa" "bash") ("niwa" "monitor")))
         (should (equal expected (plist-get saved :agent-registry)))))))
 
-(niwa-deftest niwa-migrate-session-tool-identities (:quiet t)
+(niwa-deftest niwa-migrate-session-tool-identities
+  (:quiet t :doc "Preserve group selectors, custom bindings and historical role evidence")
   (niwa-migration-test--with-source "v0.10.0"
     (let ((expected
            (niwa-migration-test--write-roles
@@ -1140,7 +1163,8 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
         (should (eq 'current (plist-get (cdar (niwa-migrate-sessions source)) :status)))
         (should (equal snapshot (niwa-migrate-session--snapshot source)))))))
 
-(niwa-deftest niwa-migrate-session-web (:quiet t)
+(niwa-deftest niwa-migrate-session-web
+  (:quiet t :doc "Move built-in web grants to niwa without capturing foreign tools")
   (niwa-migration-test--with-source "v0.10.0"
     (let ((expected
            (niwa-migration-test--write-roles
@@ -1164,7 +1188,8 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
                     (plist-get (niwa-session-publication-read source head) :sidecar))))
         (should (equal expected (plist-get saved :agent-registry)))))))
 
-(niwa-deftest niwa-migrate-session-artifact-tools (:quiet t)
+(niwa-deftest niwa-migrate-session-artifact-tools
+  (:quiet t :doc "Rename artifact operations but keep third-party edit grants")
   (niwa-migration-test--with-source "v0.10.0"
     (niwa-migration-test--write-roles
      source head old session
@@ -1181,7 +1206,8 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
       (should (equal '(("niwa" "artifact-create") ("niwa" "artifact-save-image") ("extra" "SharedEdit"))
                      (alist-get 'gptel-tools (plist-get config :request-locals)))))))
 
-(niwa-deftest niwa-migrate-session-thread-tools (:quiet t)
+(niwa-deftest niwa-migrate-session-thread-tools
+  (:quiet t :doc "Migrate inbox, delegation and delivery without changing foreign outbox grants")
   (niwa-migration-test--with-source "v0.10.0"
     (niwa-migration-test--write-roles
      source head old session
@@ -1198,7 +1224,8 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
       (should (equal '(("niwa" "delegate") ("niwa" "outbox") ("extra" "Outbox"))
                      (alist-get 'gptel-tools (plist-get config :request-locals)))))))
 
-(niwa-deftest niwa-migrate-session-editor-tools (:quiet t)
+(niwa-deftest niwa-migrate-session-editor-tools
+  (:quiet t :doc "Preserve foreign editor tools while renaming built-in inspection grants")
   (niwa-migration-test--with-source "v0.10.0"
     (niwa-migration-test--write-roles
      source head old session
@@ -1217,7 +1244,8 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
                        ("niwa" "xref-definitions") ("niwa" "xref-references") ("extra" "Imenu"))
                      (alist-get 'gptel-tools (plist-get config :request-locals)))))))
 
-(niwa-deftest niwa-migrate-session-eval-history (:quiet t)
+(niwa-deftest niwa-migrate-session-eval-history
+  (:quiet t :doc "Leave recorded Eval expressions and results byte-for-byte intact")
   (niwa-migration-test--with-source "v0.10.0"
     (let* ((manifest (file-name-concat source head))
            (data (niwa-migrate-session--read manifest))
@@ -1236,7 +1264,8 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
       (should (equal (niwa-migrate-session--hash chat)
                      (niwa-migrate-session--hash (file-name-concat destination (plist-get (cdr entry) :published))))))))
 
-(niwa-deftest niwa-migrate-session-task-write (:quiet t)
+(niwa-deftest niwa-migrate-session-task-write
+  (:quiet t :doc "Migrate explicit task writers without granting observers write access")
   (niwa-migration-test--with-source "v0.10.0"
     (niwa-migration-test--write-roles
      source head old session
@@ -1260,7 +1289,8 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
           (should (equal (mapcar #'gptel-tool-name (alist-get 'gptel-tools (niwa-agent-configuration-request-locals writer)))
                          '("task-write"))))))))
 
-(niwa-deftest niwa-migrate-session-goal-controls (:quiet t)
+(niwa-deftest niwa-migrate-session-goal-controls
+  (:quiet t :doc "Keep Goal creation and update authority separate")
   (niwa-migration-test--with-source "v0.10.0"
     (niwa-migration-test--write-roles
      source head old session
@@ -1281,7 +1311,8 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
           (should (equal (alist-get 'gptel-tools (plist-get config :request-locals))
                          (when create '(("niwa" "goal-create"))))))))))
 
-(niwa-deftest niwa-migrate-session-notes (:quiet t)
+(niwa-deftest niwa-migrate-session-notes
+  (:quiet t :doc "Rename note grants without rewriting recorded operations or foreign tools")
   (niwa-migration-test--with-source "v0.10.0"
     (let ((expected (niwa-migration-test--write-roles
                      source head old session
@@ -1299,7 +1330,8 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
               (alist-get 'gptel-tools (plist-get config :request-locals)) '(("niwa" "note-write")))
         (should (equal expected (plist-get saved :agent-registry)))))))
 
-(niwa-deftest niwa-migrate-session-agent-tools (:quiet t)
+(niwa-deftest niwa-migrate-session-agent-tools
+  (:quiet t :doc "Migrate agent control and mail grants without adding authority")
   (niwa-migration-test--with-source "v0.10.0"
     (niwa-migration-test--write-roles
      source head old session

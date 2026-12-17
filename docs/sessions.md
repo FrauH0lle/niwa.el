@@ -2804,11 +2804,20 @@ matchers. It uses the original native binding or, if absent, a unique old
 built-in match. Group and inspection grants and empty restrictions stay
 distinct. A foreign `(:tool "read")` with a saved `("extra" "read")`
 binding becomes `(:tool ("extra" "read"))`, not Niwa's new `read`.
-An ambiguous short binding, a new-name collision without a saved binding,
-or a frozen regexp that could lose a match stops migration. Review those
+Tool hooks match case-sensitively. Migration checks literal tool matchers
+against native paths, qualified grants and built-in group members, including
+deferred ones. It refuses ambiguous names (for example `extra/ApplyPatch`
+alongside deferred `edit`), new-name collisions without a saved binding,
+and tool regexps that matched an old name with case folding but miss its
+replacement without folding. Non-tool regexps still inherit the buffer's
+`case-fold-search`; migration leaves them alone. Review conflicting
 roles on the old installation before retrying; use qualified selectors
 and exact hook alternatives. Changing
 a role definition alone does not update an already frozen agent.
+
+The same step updates the `Bash` and `Eval` keys in untracked effects so
+Rewind can warn about gaps in workspace snapshots. It preserves effect
+reasons, recorded calls and expressions.
 
 For **external configuration**, update presets, roles, skill bridge lists,
 hook matchers (including case-sensitive regexps) and command checks yourself.

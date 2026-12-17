@@ -149,7 +149,8 @@ Matcher rules:
 - nil, empty string, or `"*"` matches all.
 - strings containing only letters, digits, `_`, `-`, and `|` are exact
   names or pipe-separated exact alternatives.
-- any other string is an Emacs regexp matched case-sensitively.
+- any other string is an Emacs regexp. Tool events match case-sensitively;
+  other events inherit the current buffer's `case-fold-search`.
 - a regexp that does not compile is dropped with a warning naming its event,
   so a typo cannot abort the lifecycle event the group was configured under.
 
