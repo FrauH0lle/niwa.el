@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Tests the Ask tool handler, result renderer, and registration.
+;; Tests the ask tool handler, result renderer, and registration.
 
 ;;; Code:
 
@@ -59,7 +59,7 @@
   (progn
     (require 'niwa-tool-repair)
     (niwa-tool-ask-register)
-    (let ((tool (niwa-tool-get "Ask")))
+    (let ((tool (niwa-tool-get "ask")))
       ;; The live failure was the schema check itself, not the arguments.
       (should-not
        (niwa-tool-repair-validate
@@ -116,7 +116,7 @@
                   (nil "0 questions")))
     (dolist (result '("answers" "Error: unavailable"))
       (should
-       (equal (list :header (concat "Ask: " (cadr case))
+       (equal (list :header (concat "ask: " (cadr case))
                     :body result :body-mode nil
                     :status (if (equal result "answers") nil 'error)
                     :initially-collapsed-p t)
@@ -130,15 +130,15 @@
                                "Questionnaire" '(:questions [a b]) "answers" nil)
                               :header)))
     (should-not (niwa-tool-ask--render
-                 "Ask" nil '(:result "done") nil))))
+                 "ask" nil '(:result "done") nil))))
 
 (niwa-deftest niwa-tool-ask-register ()
   ,test
   (test)
-  :doc "registers the Ask handler and renderer"
+  :doc "registers the ask handler and renderer"
   (progn
     (niwa-tool-ask-register)
-    (let ((tool (niwa-tool-get "Ask")))
+    (let ((tool (niwa-tool-get "ask")))
       (should tool)
       (should (equal '(:type boolean :description "Allow multiple answers; defaults to false.")
                      (plist-get (plist-get (plist-get

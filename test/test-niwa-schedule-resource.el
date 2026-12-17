@@ -1,4 +1,4 @@
-;;; test-niwa-schedule-resource.el --- Schedule inspection -*- lexical-binding: t -*-
+;;; test-niwa-schedule-resource.el --- schedule inspection -*- lexical-binding: t -*-
 
 ;;; Commentary:
 ;; Exercise the registered tools on inert schedules in a disposable workspace.
@@ -23,7 +23,7 @@
   (let (outcome)
     (niwa-pipeline-run-tool-outcome
      (niwa-tool-ensure name) (lambda (value) (setq outcome value)) args)
-    (niwa-test--await 10 "Schedule inspection did not settle" outcome)
+    (niwa-test--await 10 "schedule inspection did not settle" outcome)
     (ert-info ((format "%s %S: %S" name args outcome))
       (should (eq success (eq 'success (plist-get outcome :status))))
       (plist-get outcome :result))))
@@ -33,7 +33,7 @@
   (apply #'niwa-schedule-resource-test--call t "Read" :file_path address args))
 
 (niwa-deftest niwa-schedule-resource-wakes
-  (:doc "The caller's background link lists only its wakes with Schedule timing" :quiet t)
+  (:doc "The caller's background link lists only its wakes with schedule timing" :quiet t)
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa--chat-buffer "Owner" t workspace)
       (niwa--ensure-chat-preset (current-buffer))
@@ -186,31 +186,31 @@
           (setf (niwa-session-schedules niwa--session) nil))))))
 
 (defun niwa-schedule-resource-test--defer ()
-  "Offer search and ordinary Read, with Schedule only through live eval."
+  "Offer search and ordinary Read, with schedule only through live eval."
   (setq-local niwa-preset-extra-tool-specs
-              '((niwa-lean (:inspect tools) (:discoverable (:tool "Schedule")) (:tool "Glob") (:tool "Grep"))))
+              '((niwa-lean (:inspect tools) (:discoverable (:tool "schedule")) (:tool "Glob") (:tool "Grep"))))
   (niwa-preset-apply 'niwa-lean)
-  (should-not (member "Schedule" (mapcar #'gptel-tool-name gptel-tools))))
+  (should-not (member "schedule" (mapcar #'gptel-tool-name gptel-tools))))
 
 (niwa-deftest niwa-schedule-resource-deferred
-  (:doc "A root with ordinary Read and deferred Schedule can inspect jobs on both engines" :quiet t)
+  (:doc "A root with ordinary Read and deferred schedule can inspect jobs on both engines" :quiet t)
   (niwa-roster-test--with-engines
     (niwa-schedule-resource-test--defer)
     (niwa-schedule-resource-test--job workspace)
     (pcase-let ((`(,names ,_ ,_ ,_ (,contract ,root ,listing ,job ,glob ,grep ,reply))
                  (niwa-roster-test--turn
                   "Inspect jobs."
-                  '(("Read" :file_path "tools://Schedule") ("Read" :file_path "workspace://")
+                  '(("Read" :file_path "tools://schedule") ("Read" :file_path "workspace://")
                     ("Read" :file_path "workspace://schedules/")
                     ("Read" :file_path "workspace://schedules/s-b12345")
                     ("Glob" :pattern "*" :path "workspace://schedules/")
                     ("Grep" :pattern "Sweep" :path "workspace://schedules/" :output_mode "content")
-                    ("eval" :expression "(niwa-call-tool \"Schedule\" :action \"cancel\" :id \"s-b12345\")")))))
+                    ("eval" :expression "(niwa-call-tool \"schedule\" :action \"cancel\" :id \"s-b12345\")")))))
       (should (member "Read" names))
       (should (member "eval" names))
-      (should-not (member "Schedule" names))
+      (should-not (member "schedule" names))
       (should (string-search "niwa-call-tool" contract))
-      (should (string-search "Schedule" contract))
+      (should (string-search "schedule" contract))
       (should (string-search "workspace://" root))
       (should (string-search "workspace://schedules/" root))
       (dolist (result (list listing job glob grep))
@@ -220,7 +220,7 @@
       (should (string-search "cancelled" reply)))))
 
 (niwa-deftest niwa-schedule-resource-promotion
-  (:doc "Plan promotes Schedule without Eval only while its bridge grant survives" :quiet t)
+  (:doc "Plan promotes schedule without Eval only while its bridge grant survives" :quiet t)
   (niwa-roster-test--with-engines
     (niwa-schedule-resource-test--defer)
     (niwa-skills-test--write-skill
@@ -233,15 +233,15 @@
         (when plan (niwa-plan-mode-enter session))
         (pcase-let ((`(,names ,input ,_ ,_ (,denied)) (niwa-roster-test--turn "$closed jobs" calls)))
           (should (string-search "Inspect jobs here" input))
-          (should-not (member "Schedule" names))
+          (should-not (member "schedule" names))
           (should (string-search "Only the owning root" denied))))
       (pcase-let ((`(,names ,_ ,_ ,_ (,job)) (niwa-roster-test--turn "Inspect jobs." calls)))
         (should-not (member "eval" names))
-        (should (member "Schedule" names))
+        (should (member "schedule" names))
         (should (string-search "Sweep" job))))))
 
 (niwa-deftest niwa-schedule-resource-native
-  (:doc "An empty skill bridge leaves an independently native Schedule intact" :quiet t)
+  (:doc "An empty skill bridge leaves an independently native schedule intact" :quiet t)
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-implement)
     (niwa-skills-test--write-skill
@@ -252,14 +252,14 @@
     (pcase-let ((`(,names ,input ,_ ,_ (,contract ,job))
                  (niwa-roster-test--turn
                   "$closed jobs"
-                  '(("Read" :file_path "tools://Schedule") ("Read" :file_path "workspace://schedules/s-b12345")))))
+                  '(("Read" :file_path "tools://schedule") ("Read" :file_path "workspace://schedules/s-b12345")))))
       (should (string-search "Inspect jobs here" input))
-      (should (member "Schedule" names))
-      (should (string-search "Native: call Schedule" contract))
+      (should (member "schedule" names))
+      (should (string-search "Native: call schedule" contract))
       (should (string-search "Sweep" job)))))
 
 (niwa-deftest niwa-schedule-resource-authority
-  (:doc "Roster membership, child origins and Read-only skill grants do not confer Schedule" :quiet t)
+  (:doc "Roster membership, child origins and Read-only skill grants do not confer schedule" :quiet t)
   (niwa-coordination-test--with-workspace
     (let* ((caller (niwa--chat-buffer "Owner" t workspace))
            (peer (niwa--chat-buffer "Peer" t workspace))

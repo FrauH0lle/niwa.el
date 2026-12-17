@@ -179,7 +179,7 @@ what to inspect, never where to write. Only `task-write`, `goal-create` and
 
 ### Schedules
 
-A root that can call [Schedule](tools.md#schedule) directly or through live
+A root that can call [schedule](tools.md#schedule) directly or through live
 eval can inspect pending and expired wake-ups at `sessions://current/schedules/`.
 Skill bridge restrictions can remove the eval route or prevent promotion,
 but don't revoke an independent native offer. Inspection still requires an
@@ -906,7 +906,7 @@ Read the relevant **callable** contract to see what the action would use:
 | --- | --- | --- |
 | `tools://Agent` | Caller policy | Role workload, explicit tier and effort. Retained agents keep their setup. |
 | `tools://Delegate` | Destination preset and task or worker baseline | Destination workload and menu. An explicit model skips the baseline; explicit effort wins. Follow-ups keep the task's setup. |
-| `tools://Schedule` | New workspace jobs store the caller selection and default to the unattended preset | Explicit choices at creation, stored settings on change. Bound targets keep their setup. Session wakes follow the conversation unless eligible wakes agree on an override. |
+| `tools://schedule` | New workspace jobs store the caller selection and default to the unattended preset | Explicit choices at creation, stored settings on change. Bound targets keep their setup. Session wakes follow the conversation unless eligible wakes agree on an override. |
 
 ## Mentions and addresses
 

@@ -95,8 +95,8 @@
                                     (format "%s (%s effort)" (niwa-model--provider-label policy)
                                             (or (plist-get policy :effort) "default"))
                                   "unavailable"))))))
-    ("Schedule"
-     (if (plist-get context :invocation) "Schedule restricted to roots."
+    ("schedule"
+     (if (plist-get context :invocation) "schedule restricted to roots."
        (format (concat "Fresh workspace: %s (unattended default); stores %s unless overridden."
                        " Bound: same for a new first run; an existing target keeps its own setup."
                        " Session: follows the conversation at wake unless eligible wake-ups agree on an override.")
@@ -146,11 +146,11 @@
             (niwa-preset-resource--list
              (cl-loop for (action . target) in niwa-action-preset-alist when (eq target preset) collect action))
             (if scope (niwa-preset-resource--list
-                       (cl-loop for action in '("Agent" "Delegate" "Schedule")
+                       (cl-loop for action in '("Agent" "Delegate" "schedule")
                                 when (and (member action tools)
                                           (pcase action
                                             ("Delegate" (niwa-preset-resource--delegate-p caller))
-                                            ("Schedule" (not (plist-get caller :invocation)))
+                                            ("schedule" (not (plist-get caller :invocation)))
                                             (_ t)))
                                 collect (concat "tools://" action)))
               "unknown"))))

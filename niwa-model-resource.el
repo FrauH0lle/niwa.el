@@ -54,7 +54,7 @@
     (pcase-let ((`(,tools ,menu) restrictions))
       (string-join
        (list (if (member "Agent" tools) "Agent listed" "Agent restricted")
-             (if (member "Schedule" tools) "Schedule listed" "Schedule restricted")
+             (if (member "schedule" tools) "schedule listed" "schedule restricted")
              (cond ((null menu) "Delegate restricted")
                    ((cl-some (lambda (entry) (member selector (cdr entry))) menu)
                     "Delegate menu: listed (destination preset must match)")

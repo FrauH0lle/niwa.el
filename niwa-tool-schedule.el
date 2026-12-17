@@ -1,4 +1,4 @@
-;;; niwa-tool-schedule.el --- Schedule tool -*- lexical-binding: t -*-
+;;; niwa-tool-schedule.el --- schedule tool -*- lexical-binding: t -*-
 
 ;;; Commentary:
 
@@ -119,9 +119,9 @@ PREVIOUS is the existing schedule when changing one."
 (defun niwa-tool-schedule--handle (callback args)
   "Create, change or cancel schedules as ARGS request; answer CALLBACK."
   (unless (equal (niwa-current-origin) "/root")
-    (error "Schedule is available only to /root; ask the root to schedule"))
+    (error "Tool schedule is available only to /root; ask the root to schedule"))
   (let* ((session (or (bound-and-true-p niwa--session)
-                      (error "Schedule needs a niwa session")))
+                      (error "Tool schedule needs a niwa session")))
          (buffer (if (buffer-live-p (niwa-session-root-buffer session))
                      (niwa-session-root-buffer session)
                    (current-buffer)))
@@ -142,7 +142,7 @@ PREVIOUS is the existing schedule when changing one."
        (funcall callback (niwa-tool-schedule--store session args (funcall stored))))
       ("change"
        (unless id
-         (user-error "Schedule change requires an id"))
+         (user-error "Action schedule change requires an id"))
        (funcall callback
                 (niwa-tool-schedule--result
                  :changed
@@ -160,7 +160,7 @@ PREVIOUS is the existing schedule when changing one."
                                            (plist-get args :model) (plist-get args :effort))))))
       ("cancel"
        (unless id
-         (user-error "Schedule cancel requires an id"))
+         (user-error "Action schedule cancel requires an id"))
        (funcall callback
                 (niwa-tool-schedule--result
                  :cancelled
@@ -170,16 +170,21 @@ PREVIOUS is the existing schedule when changing one."
                        (niwa-tool-schedule--workspace-json entry))
                    (niwa-tool-schedule--entry-json
                     (niwa-schedule-cancel session buffer id))))))
-      (action (user-error "Unknown Schedule action: %S" action)))
+      (action (user-error "Unknown schedule action: %S" action)))
     nil))
 
 (defun niwa-tool-schedule--register ()
-  "Register the Schedule tool."
+  "Register the schedule tool."
   (niwa-define-tool
-   :name "Schedule"
+   :name "schedule"
    :description "Create, change or cancel session wake-ups and workspace jobs."
    :prompt-file "prompts/tools/schedule.md"
    :handler #'niwa-tool-schedule--handle
+   :display-arg (lambda (args)
+                  (let* ((action (plist-get args :action))
+                         (target (if (equal action "create") (or (plist-get args :target) "session")
+                                   (plist-get args :id))))
+                    (if (and (stringp action) (stringp target)) (concat action " " target) action)))
    :async-p t
    :args ((action string :required "What to do."
                   :enum ["create" "change" "cancel"])

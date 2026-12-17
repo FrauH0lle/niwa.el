@@ -25,7 +25,7 @@ shape when writing new files.
 
 ## Phase 1: Choose Scope
 
-Use `Ask` before making edits. Ask what to set up and include compact
+Use `ask` before making edits. Ask what to set up and include compact
 previews when a choice would materially change the files.
 
 Good first questions:
@@ -66,7 +66,7 @@ CI instead of copying stale README instructions blindly.
 
 ## Phase 3: Fill Gaps
 
-Use `Ask` only when the repository cannot answer an important question:
+Use `ask` only when the repository cannot answer an important question:
 preferred package manager, expensive test commands, private workflow
 preferences, local-only secrets or paths, or whether to commit project
 hooks.
@@ -76,7 +76,7 @@ choices and explain them in the final response.
 
 ## Phase 4: Propose
 
-Before writing, summarize the intended files and use `Ask` with object
+Before writing, summarize the intended files and use `ask` with object
 options. Use `label` and `description` for each choice. When a preview helps,
 put it in `sample` for every option in that question; otherwise omit `sample`
 from every option. Mark exactly one label with ` (Recommended)`.

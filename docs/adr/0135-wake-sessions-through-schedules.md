@@ -13,7 +13,7 @@ the conversation continue itself when the time comes. A **workspace
 schedule** targets the workspace: "every weekday at 07:00, triage new issues"
 starts a fresh session for each run.
 
-- **Interface.** The `Schedule` tool takes an `action` of `create`, `change`
+- **Interface.** The `schedule` tool takes an `action` of `create`, `change`
   or `cancel`. `create` takes `when` (a duration such as `20m` or a local
   time `YYYY-MM-DD HH:MM` for one wake-up, `every 20m` or a 5-field cron
   expression in local time to repeat), a note the woken turn receives, and an
@@ -26,7 +26,7 @@ starts a fresh session for each run.
   Invalid timing, a time not in the future, an expiry not after the time and a
   51st pending wake-up are tool errors at creation, not failures at fire time.
 - **Inspection.** [Schedule addresses](../address-to-resource.md#schedules)
-  require the root's Schedule capability. Read stored jobs and runs without
+  require the root's `schedule` capability. Read stored jobs and runs without
   firing or reconciling them. A session binding changes where a job runs,
   not which collection owns it.
 - **Model and effort per wake-up.** `create` takes an optional `model` and
@@ -128,7 +128,7 @@ starts a fresh session for each run.
   the run prompt, the same timing forms, an optional expiry (no default), a
   base preset (default `niwa-implement`) and one implementation policy in
   the strict shape of accepted plans and Goals. At most 50 are active or
-  paused per workspace. Schedule follows the deployment's normal
+  paused per workspace. `schedule` follows the deployment's normal
   [tool admission](../permissions.md). Bound mode does not change it.
 - **Workspace store and runs.** The workspace state holds each schedule and
   one record per run, keyed by schedule and scheduled time. Every change runs
@@ -180,7 +180,7 @@ starts a fresh session for each run.
   and to the workspace lobby when the session is shared. Turns nobody started
   (wake-ups, workspace schedule runs, Monitor and background-command wakes,
   Goal continuations) finish without one. The agent reaches the user
-  deliberately through `Notify`: one line, recorded in the transcript and
+  deliberately through `notify`: one line, recorded in the transcript and
   delivered locally and as a content-free push. An identical line from the
   same session, or from one schedule's runs, is dropped for 24 hours, and a
   notice adds to a user turn's completion push rather than replacing it. A
@@ -273,12 +273,12 @@ session's normal engine and tool selection.
 Pushing after every finished turn reached the user too often: thirty
 overnight Goal turns meant thirty pushes, and the agent had no way to stay
 quiet when nothing happened. Only the agent knows whether a result matters,
-so automatic turns are quiet and `Notify` is how the agent speaks up. The
+so automatic turns are quiet and `notify` is how the agent speaks up. The
 rule keys on who started the turn, which the harness knows, rather than on
 judging content. A user-started turn keeps its push because the user is
-waiting for that answer, and `Notify` in it adds rather than replaces so
+waiting for that answer, and `notify` in it adds rather than replaces so
 expectations for one's own turns do not change. Failures cannot rely on the
-agent, since a failed turn may never reach `Notify`, so the harness sends
+agent, since a failed turn may never reach `notify`, so the harness sends
 them itself. The 24-hour duplicate filter stops a polling loop from
 repeating "CI still red" while letting a changed message through. Lobby
 subscriptions outlive the session rooms whose subscriptions died with them,

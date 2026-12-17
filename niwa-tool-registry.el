@@ -114,7 +114,7 @@ created as a side effect of registration and handles serialization."
 (defconst niwa-tool--builtin-registrars
   '(("Agent" "InterruptAgent" "SendMessage" "WaitAgent"
      niwa-tool-ui niwa-tool-ui--register)
-    ("Ask" niwa-tool-ask niwa-tool-ask-register)
+    ("ask" niwa-tool-ask niwa-tool-ask-register)
     ("bash" "eval" "monitor" "execution-stop" "execution-io"
      niwa-tool-exec-registration niwa-tool-exec--register)
     ("emacs-describe" "emacs-find"
@@ -125,7 +125,7 @@ created as a side effect of registration and handles serialization."
     ("SharedCreate" "SharedEdit" "SharedSaveImage"
      niwa-tool-editing niwa-tool-editing--register)
     ("goal-create" "goal-update" niwa-tool-goal niwa-tool-goal--register)
-    ("Schedule" niwa-tool-schedule niwa-tool-schedule--register)
+    ("schedule" niwa-tool-schedule niwa-tool-schedule--register)
     ("Delegate" niwa-tool-delegate niwa-tool-delegate--register)
     ("Inbox" niwa-tool-inbox niwa-tool-inbox--register)
     ("imenu" "tree-sitter" "xref-definitions" "xref-references"
@@ -133,7 +133,7 @@ created as a side effect of registration and handles serialization."
     ("skill" niwa-tool-skills niwa-tool-skills--register)
     ("task-write" niwa-tool-task niwa-tool-task--register)
     ("NoteWrite" niwa-tool-note niwa-tool-note-register)
-    ("Notify" niwa-tool-notify niwa-tool-notify-register)
+    ("notify" niwa-tool-notify niwa-tool-notify-register)
     ("web-fetch" "web-search"
      niwa-tool-web-registration niwa-tool-web--register))
   "Built-in tool names followed by their feature and registrar.")

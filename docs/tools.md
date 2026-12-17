@@ -43,9 +43,9 @@ manual read adds later result context without rewriting the tool description.
 Update manuals with the implementation, and retrieve needed detail again after
 context loss or a manual change. Read `tools://` for current contracts.
 
-## Notify
+## notify
 
-The root can send a short line to the user with `Notify`. It is recorded in
+The root can send a short line to the user with `notify`. It is recorded in
 the transcript and delivered through `niwa-notify-function`
 and a content-free [remote push](collaboration.md#notifications-and-browser-storage).
 Repeated identical text from the same session within 24 hours is dropped;
@@ -667,7 +667,7 @@ adds that group to its catalog. Before extras and request restrictions:
 
 | Preset | Native tools | Deferred tools via live eval |
 | --- | --- | --- |
-| `niwa-implement` | Read, bash, execution-io, monitor, Glob, Grep, ApplyPatch, eval, skill, Notify, Schedule, Delegate, Inbox | Permitted specialists, including execution-stop and Agent |
+| `niwa-implement` | Read, bash, execution-io, monitor, Glob, Grep, ApplyPatch, eval, skill, notify, schedule, Delegate, Inbox | Permitted specialists, including execution-stop and Agent |
 | `niwa-lean` | Read, bash, ApplyPatch, eval | execution-io and execution-stop |
 | `niwa-bash` | bash, eval | Read, execution-io and execution-stop |
 
@@ -696,7 +696,7 @@ excluding native tools, with a pointer to the
 [eval manual](tools/eval.md) and `tools://` when Read is reachable. Signatures
 and summaries are not repeated there. `skill` is
 native because it prepares prompt content for the next turn. Interactive tools
-such as `Ask` can wait inside live eval. `niwa-tools-listing-section` renders
+such as `ask` can wait inside live eval. `niwa-tools-listing-section` renders
 it from the receiving conversation's catalog, so an agent sees its own
 specialists. Retained observations use that conversation's admitted engine and
 actual native tool set, including current root Goal attribution; an unrelated
@@ -781,10 +781,10 @@ their backend-specific meaning. Discovery no longer invokes this writer.
 
 `niwa-tool-ui.el` assembles the user-interaction tool surface and owns the
 Agent, InterruptAgent, SendMessage, and
-WaitAgent adapters. Ask's questionnaire lives in `niwa-tool-ask-ui.el`; its
+WaitAgent adapters. The `ask` questionnaire lives in `niwa-tool-ask-ui.el`; its
 handler, renderer, and schema live in `niwa-tool-ask.el`.
 
-Ask displays its questions together in the interaction zone, one of them open
+`ask` displays its questions together in the interaction zone, one of them open
 with its options and every other one on a single line, answered ones ending in
 `→ answer` ([ADR 0127](adr/0127-open-one-ask-question-at-a-time.md)). Point is
 the focused entry: `n`/`p`, `C-n`/`C-p`, and the arrow keys move between entries
@@ -845,7 +845,7 @@ All direct user interactions share the settlement and cancellation primitive in
 `niwa-interaction-prompt.el`. Domain owners supply their own text, keymaps,
 outcome translation, and persistence effects; the shared primitive owns only
 overlay identity, exactly-once settlement, request-local cancellation, and the
-standard frame. Ask and other child-originated interactions are attributed by
+standard frame. `ask` and other child-originated interactions are attributed by
 canonical path and rendered only in the root session's interactive view; child
 transcript views remain inspection-only. Interrupting one agent request invokes
 that request's canceller and leaves sibling interactions queued.
@@ -1052,7 +1052,7 @@ remains complete. bash and eval do not apply an earlier prefix-only cap. Ephemer
 output.
 
 Per-tool character limits are: Grep 20k, bash/eval 30k,
-Glob 30k, Ask 30k, `xref-definitions`, `xref-references` and `imenu` 20k, `tree-sitter` 30k,
+Glob 30k, ask 30k, `xref-definitions`, `xref-references` and `imenu` 20k, `tree-sitter` 30k,
 web-fetch 50k. Read/ApplyPatch: nil (self-bounded or short). Agent
 `RESULT` mailbox records inline at most a 32,768-character preview of the final response;
 the retained agent resource keeps the complete latest settled payload and
@@ -1559,9 +1559,9 @@ notice identifying each lost monitor by execution ID and description. These
 notices and saved event mail are read on the next turn; neither starts a
 request after restart.
 
-## Schedule
+## schedule
 
-`Schedule` lets the root conversation wake itself later with a note for its
+`schedule` lets the root conversation wake itself later with a note for its
 future self, or run a prompt unattended in new sessions on a
 [workspace schedule](#workspace-schedules)
 ([ADR 0135](adr/0135-wake-sessions-through-schedules.md)). It is
@@ -1600,7 +1600,7 @@ time as `now`. Read `sessions://current/schedules/` for wake-ups and
 
 The same root can [inspect schedules](address-to-resource.md#schedules)
 with Read, Glob and Grep. Follow a workspace job's `runs/` link to see
-outcomes and available execution sessions. Changes still require `Schedule`.
+outcomes and available execution sessions. Changes still require `schedule`.
 
 Local times follow one daylight-saving rule for one-shot and cron timing: a
 time in an hour the clock skips fires at the first valid minute after the gap
@@ -1636,7 +1636,7 @@ decisions, queued or paused follow-ups and recovery blockers (not for an unsent
 composer draft), coalesces with
 other unread mail, and uses the session’s tool catalog. A
 woken turn finishes quietly like other turns the user did not start, so the
-Schedule prompt directs the model to use [Notify](#notify) when the user should
+The `schedule` prompt directs the model to use [notify](#notify) when the user should
 hear the result. A failed wake-up is not quiet: it records the failure and
 sends one `failure` notice. On the third consecutive failure, the same notice
 says that the recurring wake-up is paused. A successful run or a manual resume
@@ -1702,7 +1702,7 @@ selection in that session; global defaults and other sessions are untouched.
 The record then holds `launched` and the session id, or `setup-error` with the
 error when the session could not start. A one-shot schedule is `finished`
 after its run; one whose next run would pass its expiry is `expired`. While a
-run's first request is in flight, [Notify](#notify) receipts belong to the
+run's first request is in flight, [notify](#notify) receipts belong to the
 schedule, so identical text from consecutive runs is suppressed for 24 hours.
 
 Choose `mode` `bound` to reuse one conversation. Give the owner's saved
@@ -1729,7 +1729,7 @@ checkout over TRAMP does not create independent copies.
 Unread mail prevents cleanup even after a job is paused or cancelled. An
 unreadable or unwritable target holds the firing
 for retry; confirmed deletion pauses the job. See the reason in Standing jobs
-or Schedule results. Restore the target or `change` the `session_id`, then
+or schedule results. Restore the target or `change` the `session_id`, then
 resume a paused job from Standing jobs. Resume refuses a target that cannot
 be pinned. A hold never starts a replacement.
 A job's mode is fixed at creation.
@@ -1744,8 +1744,8 @@ also show their configured host hour, even when paused or expired.
 Dates and times use Emacs's local zone. Open a row for its history: each run
 shows when it fired, the outcome, and a link to the run session if one was
 created. `notified` means the run issued a failure notice or a non-duplicate
-`Notify`; it is not a delivery receipt from a desktop or phone. A duplicate
-`Notify` alone leaves the run `quiet`. `p` pauses, `r` resumes, and `d` asks
+`notify`; it is not a delivery receipt from a desktop or phone. A duplicate
+`notify` alone leaves the run `quiet`. `p` pauses, `r` resumes, and `d` asks
 before deleting the schedule and its history. The idle cleanup sweep after
 session activity removes settled run records older than `niwa-session-max-age-days`
 (default 30; `nil` disables expiry). It keeps unsettled runs and the records
@@ -1779,7 +1779,7 @@ change it. Resuming clears the count and the pause reason.
 is off by default. Choose its model at enable time; if available, an alternate
 provider from the launch menu is recommended, not required. Set
 `niwa-watchdog-recommend-other-provider` to nil to default to the fast tier instead.
-Run the command again, delete the job in Standing jobs, or use `Schedule(cancel)`
+Run the command again, delete the job in Standing jobs, or use `schedule(cancel)`
 to discard queued ticks and stop its active local tick. Owner-started turns and
 the saved session are left intact.
 

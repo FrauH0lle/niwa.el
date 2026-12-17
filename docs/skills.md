@@ -203,10 +203,10 @@ Bundled skills currently include:
 - `clean-work` — user-only housekeeping for confirmed obsolete shared working
   material, using ApplyPatch.
 - `schedule` — `$schedule [workspace] [timing] prompt`: instructs the model to
-  use the `Schedule` tool for a wake-up or, with `workspace`, a workspace
+  use the `schedule` tool for a wake-up or, with `workspace`, a workspace
   schedule, and to chain one-shot wake-ups when there is no fixed interval.
   It adds no command or behaviour beyond the tool;
-  see [Schedule](tools.md#schedule).
+  see [schedule](tools.md#schedule).
 - `pair` — user-only pairing workflow: prompts for a partner model and
   effort, then starts a general-purpose partner agent that works as an equal
   on the given instructions.

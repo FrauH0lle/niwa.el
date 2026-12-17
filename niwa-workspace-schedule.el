@@ -1219,7 +1219,7 @@ Emacs that the run no longer blocks the next one."
 (add-hook 'niwa-turn-settled-functions #'niwa-workspace-schedule--turn-settled)
 
 (defun niwa-workspace-schedule-notify-receipt-file (session)
-  "Return the Notify receipt file for SESSION's active run, or nil.
+  "Return the notify receipt file for SESSION's active run, or nil.
 Until its first root request settles, a run session's notices share one
 receipt file per schedule, so a repeated notice from a later run is dropped."
   (when-let* ((buffer (niwa-session-root-buffer session))
@@ -1231,7 +1231,7 @@ receipt file per schedule, so a repeated notice from a later run is dropped."
                                       "notify-receipts.json")))
 
 (defun niwa-workspace-schedule-record-notice ()
-  "Mark the current root's active run as having emitted a Notify notice."
+  "Mark the current root's active run as having emitted a notify notice."
   (when (and niwa-workspace-schedule--run-active niwa-workspace-schedule-run)
     (condition-case err
         (niwa-workspace-schedule--record

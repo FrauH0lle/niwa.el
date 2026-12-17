@@ -30,7 +30,7 @@
                                      ("Read" :file_path "proof.txt")))
                       ,@(when full '(("Glob" :pattern "*.txt") ("Grep" :pattern "written" :output_mode "content")
                                      ("monitor" :command "true" :description "Watch local completion" :timeout_ms 1000)
-                                     ("Notify" :text " ")))))
+                                     ("notify" :text " ")))))
              (result (nth 2 (niwa-roster-test--turn "Check a local change." calls))))
         (should (string-search "native-proof" result))
         (when edit (should (string-search "1\twritten" result)))
@@ -38,7 +38,7 @@
           (should (string-search "proof.txt\n1:written" result))
           (should (>= (length (split-string result "/proof.txt")) 3))
           (should (string-search "<monitor-execution" result))
-          (should (string-search "Notify needs one nonblank line" result)))))))
+          (should (string-search "notify needs one nonblank line" result)))))))
 
 (niwa-deftest niwa-presets-roster-discovery (:quiet t)
   (dolist (preset '(niwa-lean niwa-bash))
@@ -224,16 +224,16 @@ hooks:
                     ("eval" :expression "(niwa-call-tool \"TaskList\")")
                     ("Read" :file_path "sessions://current/tasks/")
                     ("Read" :file_path "sessions://current/goal")
-                    ("Schedule" :action "list")
+                    ("schedule" :action "list")
                     ("Read" :file_path "sessions://current/schedules/")))))
       (should (equal (sort names #'string<)
-                     '("ApplyPatch" "Glob" "Grep" "Notify"
-                       "Read" "Schedule" "bash" "eval" "execution-io" "monitor" "skill")))
+                     '("ApplyPatch" "Glob" "Grep" "Read" "bash" "eval" "execution-io" "monitor" "notify"
+                       "schedule" "skill")))
       (should (string-search "tools://Agent Agent [live eval" result))
       (should (string-search "TaskList is not available" result))
-      (niwa-roster-test--actions schemas "Schedule" ["create" "change" "cancel"]
+      (niwa-roster-test--actions schemas "schedule" ["create" "change" "cancel"]
                                  "sessions://current/schedules/" "workspace://schedules/")
-      (should (string-search "Schedule input is invalid" result))
+      (should (string-search "schedule input is invalid" result))
       (should (string-search "Live wake-ups observed" result))
       (dolist (name niwa-roster-test--inspections)
         (should-not (string-search (concat "tools://" name) result))
@@ -294,7 +294,7 @@ hooks:
                                             '(("Read" :file_path "tools://") ("skill" :name "pair")) nil t)))
           (should (string-search "$pair review" input))
           (should-not (string-search "Partner selection" input))
-          (should-not (string-search "tools://Ask" result))
+          (should-not (string-search "tools://ask" result))
           (should (string-search "not model-invocable" result))
           (should-not questions))))))
 

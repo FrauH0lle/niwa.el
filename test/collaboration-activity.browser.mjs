@@ -31,14 +31,14 @@ test('Schedule activity has a visible label with the room styles at desktop and 
       return route.fulfill({body, contentType: type});
     });
     await page.goto('http://viewer.test/index.html');
-    const summary = '3 calls: Schedule ×3';
+    const summary = '3 calls: schedule ×3';
     await page.evaluate(summary => {
       const target = document.getElementById('transcript');
       const renderer = window.niwaTranscriptRenderer;
       for (const [index, detail] of ['create', 'create', 'change'].entries()) {
         target.append(renderer.renderRecord({id: `schedule-${index}`, kind: 'tool',
           activity: {id: 'schedule-0', summary, running: 0, status: 'completed'},
-          presentation: {name: 'Schedule', detail, body: 'ok', collapsed: true}}));
+          presentation: {name: 'schedule', detail, body: 'ok', collapsed: true}}));
       }
       renderer.groupActivity(target);
     }, summary);

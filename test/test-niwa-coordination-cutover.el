@@ -163,18 +163,18 @@
   (niwa-roster-test--with-engines
     (niwa-preset-apply 'niwa-implement)
     (let ((read '("Read" :file_path "sessions://current/schedules/")))
-      (niwa-cutover-test--turn "Create a reminder." '("Schedule" :action "create" :when "30m" :note "original-note"))
+      (niwa-cutover-test--turn "Create a reminder." '("schedule" :action "create" :when "30m" :note "original-note"))
       (let ((listing (niwa-cutover-test--turn "Find the reminder." read)))
         (should (string-search "original-note" listing))
         (should (string-match "/schedules/\\(w-[[:xdigit:]]+\\)" listing))
         (let ((id (match-string 1 listing)))
-          (niwa-cutover-test--turn "Revise it." (list "Schedule" :action "change" :id id :note "revised-note"))
+          (niwa-cutover-test--turn "Revise it." (list "schedule" :action "change" :id id :note "revised-note"))
           (let ((updated (niwa-cutover-test--turn "Check it." read)))
             (should (string-search id updated))
             (should (string-search "revised-note" updated))
             (should-not (string-search "original-note" updated)))
           (should (string-search "cancelled" (niwa-cutover-test--turn
-                                             "Cancel it." (list "Schedule" :action "cancel" :id id))))
+                                             "Cancel it." (list "schedule" :action "cancel" :id id))))
           (should-not (niwa-session-schedules session)))))))
 
 (niwa-deftest niwa-coordination-cutover-bound
@@ -185,7 +185,7 @@
           (sid (niwa-session-session-id session)))
       (let ((created (niwa-cutover-test--turn
                       "Schedule a repeating check."
-                      (list "Schedule" :action "create" :target "workspace" :mode "bound" :session_id sid
+                      (list "schedule" :action "create" :target "workspace" :mode "bound" :session_id sid
                             :name "Check build" :when "every 20m" :note "Inspect build results"))))
         (should (string-match-p "s-[[:xdigit:]]+" created)))
       (let ((listing (niwa-cutover-test--turn "Find jobs." '("Read" :file_path "workspace://schedules/"))))
@@ -194,10 +194,19 @@
                (record (niwa-cutover-test--turn "Inspect job." (list "Read" :file_path link))))
           (dolist (field (list "Check build" "bound" (concat "sessions://" sid) (concat link "/runs/")))
             (should (string-search field record)))
+          (niwa-cutover-test--turn "Rename it." (list "schedule" :action "change" :id id :name "Check CI"))
+          (with-current-buffer (niwa-view--ensure buffer)
+            (niwa-view--full-rerender)
+            (goto-char (niwa-view-transcript-tail))
+            (let ((case-fold-search nil))
+              (search-backward (concat "schedule: change " id))
+              (niwa-view-toggle-section)
+              (should (search-forward "Check CI" (niwa-view-transcript-tail) t))))
+          (should (string-search "Check CI" (niwa-cutover-test--turn "Check job." (list "Read" :file_path link))))
           (should-not (string-search id (niwa-cutover-test--turn
                                          "Find local reminders." '("Read" :file_path "sessions://current/schedules/"))))
           (should (string-search "cancelled" (niwa-cutover-test--turn
-                                             "Cancel job." (list "Schedule" :action "cancel" :id id)))))))))
+                                             "Cancel job." (list "schedule" :action "cancel" :id id)))))))))
 
 (niwa-deftest niwa-coordination-cutover-tree
   (:doc "Filter one subtree without its prefix neighbour, then open a settled result" :quiet t)
@@ -264,14 +273,14 @@
         (pcase-let ((`(,names ,_ ,result ,_)
                      (niwa-roster-test--turn
                       "Check available coordination routes."
-                      '(("eval" :expression "(niwa-call-tool \"Schedule\" :action \"cancel\" :id \"w-missing\")")
+                      '(("eval" :expression "(niwa-call-tool \"schedule\" :action \"cancel\" :id \"w-missing\")")
                         ("eval" :expression "(niwa-call-tool \"Delegate\" :action \"report\" :summary \"none\")")))))
           (should (member "eval" names))
           (if (eq preset 'niwa-implement)
-              (dolist (name '("Schedule" "Delegate" "Read")) (should (member name names)))
+              (dolist (name '("schedule" "Delegate" "Read")) (should (member name names)))
             (should-not (member "Delegate" names))
-            (should-not (member "Schedule" names))
-            (should (string-search "Schedule is not available" result))
+            (should-not (member "schedule" names))
+            (should (string-search "schedule is not available" result))
             (should (string-search "Delegate is not available" result))))))))
 
 (provide 'test-niwa-coordination-cutover)

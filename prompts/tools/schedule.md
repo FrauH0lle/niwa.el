@@ -1,6 +1,6 @@
 Create, change or cancel session wake-ups and workspace jobs.
 
-### When to use `Schedule`
+### When to use `schedule`
 
 - The user asks you to check, do or say something later: "check CI in 20
   minutes and tell me only if it failed", "remind me tomorrow at 10:00",
@@ -8,12 +8,12 @@ Create, change or cancel session wake-ups and workspace jobs.
 - The user wants standing work that needs no open conversation, such as
   "every weekday at 07:00, triage new issues": use `target: "workspace"`.
 
-### When NOT to use `Schedule`
+### When NOT to use `schedule`
 
 - Waiting for agents or running commands: WaitAgent, monitor and background
   bash completions already wake you.
 
-### How to use `Schedule`
+### How to use `schedule`
 
 - `create` needs `when` and `note`. `when` is a duration (`20m`, `1h30m`,
   units d, h, m, s) or a local time `YYYY-MM-DD HH:MM` for one wake-up;
@@ -27,7 +27,7 @@ Create, change or cancel session wake-ups and workspace jobs.
   asleep arrive once, marked overdue.
 - When due, the note arrives as a `WAKE_UP` message with `scheduled_at`,
   `fired_at` and, when late, `overdue_by`; judge whether it still matters.
-- The woken turn finishes without notifying the user; call `Notify` in it when
+- The woken turn finishes without notifying the user; call `notify` in it when
   the user should hear the result.
 - A wake-up waits for a running turn and for the user's draft or pending
   decisions.
@@ -43,7 +43,7 @@ Create, change or cancel session wake-ups and workspace jobs.
 ### Workspace schedules
 
 - `create` with `target: "workspace"` needs `name`, `when` and `note`.
-  Optional: `preset` (Read `tools://Schedule` for the unattended default), `model` and `effort`
+  Optional: `preset` (Read `tools://schedule` for the unattended default), `model` and `effort`
   (default this session's selection for a new session), and
   `expires` (no default; `never` on `change` removes it).
 - Default `mode: "fresh"` starts each run in a new session; write `note`
@@ -56,6 +56,6 @@ Create, change or cancel session wake-ups and workspace jobs.
   a replacement.
 - `change` takes the `id` and only the fields to change, including `session_id`
   to rebind a bound job. The mode cannot change. Runs finish quietly; say
-  in the note when to call `Notify`.
+  in the note when to call `notify`.
 - Read `workspace://schedules/` for jobs and run history links.
   `cancel` deletes a workspace schedule by its `id`.

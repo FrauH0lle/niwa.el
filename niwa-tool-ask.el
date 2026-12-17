@@ -46,24 +46,24 @@ user as an empty or `nil' form."
             (options (and (listp question) (plist-get question :options)))
             labels)
         (unless (and (stringp text) (not (string-blank-p text)))
-          (error "Ask question %d needs a non-empty question string; got %S"
+          (error "Invalid ask question %d needs a non-empty question string; got %S"
                  index question))
         (unless (and (sequencep options) (not (stringp options))
                      (> (length options) 0))
-          (error "Ask question %d (%s) needs a non-empty options list" index text))
+          (error "Invalid ask question %d (%s) needs a non-empty options list" index text))
         (unless (memq (plist-get question :multiSelect) '(nil t :json-false))
-          (error "Ask question %d (%s): multiSelect must be a boolean" index text))
+          (error "Invalid ask question %d (%s): multiSelect must be a boolean" index text))
         (seq-doseq (option options)
           (unless (or (and (stringp option) (not (string-blank-p option)))
                       (and (listp option)
                            (stringp (plist-get option :label))
                            (not (string-blank-p (plist-get option :label)))))
-            (error "Ask question %d (%s): each option must be a string or an \
+            (error "Invalid ask question %d (%s): each option must be a string or an \
 object with a non-empty label; got %S" index text option))
           (let ((label (string-trim (if (stringp option) option
                                       (plist-get option :label)))))
             (when (member label labels)
-              (error "Ask question %d (%s): option labels must be unique after trimming; got %S"
+              (error "Invalid ask question %d (%s): option labels must be unique after trimming; got %S"
                      index text label))
             (push label labels)))))))
 
@@ -90,14 +90,14 @@ CALLBACK receives the formatted answers.  ARGS is a plist with :questions."
 ;;; Renderer
 
 (defun niwa-tool-ask--render (name args result _render-data)
-  "Return rendering plist for Ask NAME, ARGS, and RESULT."
+  "Return rendering plist for ask NAME, ARGS, and RESULT."
   (when (stringp result)
     (let* ((questions (plist-get args :questions))
            (count (if (or (vectorp questions) (listp questions))
                       (length questions)
                     1)))
       (list :header (format "%s: %d %s"
-                            (or name "Ask")
+                            (or name "ask")
                             count
                             (if (= count 1) "question" "questions"))
             :body result
@@ -110,10 +110,10 @@ CALLBACK receives the formatted answers.  ARGS is a plist with :questions."
 ;;; Registration
 
 (defun niwa-tool-ask-register ()
-  "Register the Ask interaction tool."
+  "Register the ask interaction tool."
   (require 'niwa-tool-registry)
   (niwa-define-tool
-    :name "Ask"
+    :name "ask"
     :description "Ask the user one or more questions and wait for their responses."
     :prompt-file "prompts/tools/ask.md"
     :handler #'niwa-tool-ask--ask

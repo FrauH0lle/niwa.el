@@ -16,7 +16,7 @@ the base prompt's tool-orchestration section.
   readiness is neither quota nor permission to launch. No provider is queried.
   Read `niwa://presets/` for new chat defaults and follow an encoded name
   for declarations. Glob matches names and Grep searches catalog rows.
-  See callable `tools://Agent`, `tools://Delegate` and `tools://Schedule`
+  See callable `tools://Agent`, `tools://Delegate` and `tools://schedule`
   contracts for launch defaults. Dynamic presets can make these unknown.
   When authorized, Read `niwa://quotas/BACKEND` for fresh account-wide quotas
   (encode the name as one component). Read `niwa://quotas/` only to query all
@@ -41,7 +41,7 @@ the base prompt's tool-orchestration section.
   Read another visible root's link for coordination metadata. Use `session:SID`
   for mail. Closed here means only saved progress is known; activity elsewhere
   is unknown. An incomplete roster can omit roots. Discovery does not wake them.
-- With `Schedule`, inspect your wake-ups at `sessions://current/schedules/`
+- With `schedule`, inspect your wake-ups at `sessions://current/schedules/`
   and workspace jobs at `workspace://schedules/`. Bound jobs stay there.
   Follow a job's `runs/` link for outcomes and visible execution sessions.
   Glob matches IDs. Grep searches rows, without file filters.

@@ -98,6 +98,57 @@
           (dolist (reply (list wrong absent)) (should (string-search "is not available" reply)))
           (should (string-search "unavailable" link)))))))
 
+(niwa-deftest niwa-tools-naming-questionnaire (:quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply 'niwa-implement)
+    (when ,cancel (niwa-preset-add-session-tool '(:tool "ask")))
+    (let* ((view (niwa-view--ensure buffer))
+           (timer (run-at-time
+                   0 0.05
+                   (lambda ()
+                     (with-current-buffer view
+                       (dolist (overlay (overlays-in (point-min) (point-max)))
+                         (let ((form (overlay-get overlay 'niwa--remote)))
+                           (when (plist-get form :questions)
+                             (if ,cancel (funcall (plist-get form :cancel))
+                               (funcall (plist-get form :answer) '("Indigo")))))))))))
+      (unwind-protect
+          (pcase-let ((`(,_ ,reply ,_)
+                       (niwa-roster-test--probe
+                        "ask" '(:questions [(:question "Which color?" :options ["Blue" "Green"])]) ',route)))
+            (should (string-search ,result reply))
+            (with-current-buffer view
+              (niwa-view--full-rerender)
+              (goto-char (niwa-view-transcript-tail))
+              (let ((case-fold-search nil))
+                (search-backward (if ,cancel "ask (error)" "ask: 1 question"))
+                (niwa-view-toggle-section)
+                (should (search-forward ,result (niwa-view-transcript-tail) t)))))
+        (cancel-timer timer))))
+  (route cancel result)
+  eval nil "Indigo"
+  native t "questionnaire was cancelled")
+
+(niwa-deftest niwa-tools-naming-notice (:quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply 'niwa-implement)
+    (let* (notices
+           (niwa-notify-function (lambda (kind details)
+                                   (when (eq kind 'notify) (push (plist-get details :text) notices))))
+           (args '(:text "Build failed")))
+      (pcase-let ((`(,_ ,reply ,view) (niwa-roster-test--probe "notify" args 'native)))
+        (should (string-search "Notified: Build failed" reply))
+        (should (string-search "Duplicate notice suppressed"
+                               (nth 2 (niwa-roster-test--turn "Repeat." (list (cons "notify" args))))))
+        (should (equal notices '("Build failed")))
+        (with-current-buffer view
+          (niwa-view--full-rerender)
+          (goto-char (niwa-view-transcript-tail))
+          (let ((case-fold-search nil))
+            (search-backward "notify: Build failed")
+            (niwa-view-toggle-section)
+            (should (search-forward "Duplicate notice suppressed" (niwa-view-transcript-tail) t))))))))
+
 (niwa-deftest niwa-tools-naming-editor (:quiet t)
   (niwa-roster-test--with-engines
     (let* ((name ,name) (route ',route) (spec (list :tool (list "niwa" name))))
@@ -146,10 +197,10 @@
   (let ((niwa-tool--registry (make-hash-table :test #'equal))
         (niwa-tool--resolve-cache (make-hash-table :test #'equal))
         (gptel--known-tools nil)
-        (builtins '("Agent" "ApplyPatch" "Ask" "Delegate" "Glob" "Grep" "Inbox" "InterruptAgent" "NoteWrite"
-                    "Notify" "Outbox" "Read" "Schedule" "SendMessage" "SharedCreate" "SharedEdit"
-                    "SharedSaveImage" "WaitAgent" "bash" "emacs-describe" "emacs-find" "eval" "execution-io"
-                    "execution-stop" "goal-create" "goal-update" "imenu" "monitor" "skill" "task-write"
+        (builtins '("Agent" "ApplyPatch" "Delegate" "Glob" "Grep" "Inbox" "InterruptAgent" "NoteWrite"
+                    "Outbox" "Read" "SendMessage" "SharedCreate" "SharedEdit" "SharedSaveImage" "WaitAgent"
+                    "ask" "bash" "emacs-describe" "emacs-find" "eval" "execution-io" "execution-stop"
+                    "goal-create" "goal-update" "imenu" "monitor" "notify" "schedule" "skill" "task-write"
                     "tree-sitter" "web-fetch" "web-search" "xref-definitions" "xref-references")))
     (dolist (name (remove "Outbox" builtins))
       (niwa-tool-clear-registry)
@@ -175,17 +226,17 @@
   niwa-lean t Read (("ApplyPatch" "Read" "bash") nil nil nil nil)
   niwa-bash t bash (("bash") nil nil nil nil)
   niwa-implement nil Read
-  (("ApplyPatch" "Glob" "Grep" "Notify" "Read" "Schedule" "bash" "eval" "execution-io" "monitor" "skill")
-   ("Agent" "Ask" "InterruptAgent" "NoteWrite" "SendMessage" "SharedCreate" "SharedEdit" "SharedSaveImage"
-    "WaitAgent" "emacs-describe" "emacs-find" "execution-stop" "goal-create" "imenu" "task-write"
+  (("ApplyPatch" "Glob" "Grep" "Read" "bash" "eval" "execution-io" "monitor" "notify" "schedule" "skill")
+   ("Agent" "InterruptAgent" "NoteWrite" "SendMessage" "SharedCreate" "SharedEdit" "SharedSaveImage"
+    "WaitAgent" "ask" "emacs-describe" "emacs-find" "execution-stop" "goal-create" "imenu" "task-write"
     "tree-sitter" "web-fetch" "web-search" "xref-definitions" "xref-references")
    (tools) (agents executions goal inbox info quotas skills tasks) nil)
   niwa-implement t Read
-  (("Agent" "ApplyPatch" "Ask" "Glob" "Grep" "InterruptAgent" "NoteWrite" "Notify" "Read" "Schedule"
-    "SendMessage" "WaitAgent" "bash" "emacs-describe" "emacs-find" "execution-io" "execution-stop" "imenu"
-    "monitor" "skill" "task-write" "tree-sitter" "web-fetch" "web-search" "xref-definitions" "xref-references")
+  (("Agent" "ApplyPatch" "Glob" "Grep" "InterruptAgent" "NoteWrite" "Read" "SendMessage" "WaitAgent" "ask"
+    "bash" "emacs-describe" "emacs-find" "execution-io" "execution-stop" "imenu" "monitor" "notify" "schedule"
+    "skill" "task-write" "tree-sitter" "web-fetch" "web-search" "xref-definitions" "xref-references")
    nil (agents executions goal inbox info quotas skills tasks tools) nil
-   ("Agent" "Ask" "InterruptAgent" "NoteWrite" "SendMessage" "WaitAgent" "emacs-describe" "emacs-find"
+   ("Agent" "InterruptAgent" "NoteWrite" "SendMessage" "WaitAgent" "ask" "emacs-describe" "emacs-find"
     "execution-stop" "imenu" "task-write" "tree-sitter" "web-fetch" "web-search" "xref-definitions"
     "xref-references")))
 

@@ -1000,7 +1000,7 @@ accept native media, and can render selected PDF pages through Poppler.
 
 **Code exploration:** `xref-references`, `xref-definitions`, `imenu`, `tree-sitter`
 
-**User interaction:** `Ask` (ask the user a question with optional file/line
+**User interaction:** `ask` (ask the user a question with optional file/line
 navigation)
 
 **Tasks:** `task-write` (create or update tasks in one batch and set owner status
@@ -1015,7 +1015,7 @@ task-focused generated background),
 `WaitAgent` (wait for mail, steering, or timeout), `InterruptAgent` (abort one current turn without removing
 the agent). Read `sessions://` for visible workspace roots and mail targets.
 
-**Coordination:** `Schedule` creates, changes or cancels wake-ups and jobs.
+**Coordination:** `schedule` creates, changes or cancels wake-ups and jobs.
 Read `sessions://current/schedules/` or `workspace://schedules/` to list them.
 Use `Delegate` for assignments, follow-ups and reports; inspect shared requests
 at `workspace://requests/`. Find stored threads at `workspace://inbox/`,

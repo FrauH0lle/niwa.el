@@ -62,13 +62,13 @@ An active workspace schedule run shares its schedule's file instead."
                  (eq owner (niwa-engine-owner niwa--current-request))
                  (eq (current-buffer) (plist-get (niwa-engine-info owner) :buffer))
                  (eq niwa--session (niwa-request-session niwa--current-request))
-                 (funcall (niwa-tools-visibility owner) "Notify"))
-      (error "Notify requires its owning root request")))
+                 (funcall (niwa-tools-visibility owner) "notify"))
+      (error "Tool notify requires its owning root request")))
   (let ((text (plist-get args :text)))
     (unless (and (stringp text) (<= (length text) 240)
                  (not (string-blank-p text))
                  (not (string-match-p "[[:cntrl:]\u2028\u2029]" text)))
-      (error "Notify needs one nonblank line of at most 240 characters"))
+      (error "Tool notify needs one nonblank line of at most 240 characters"))
     (if (not (niwa-tool-notify--claim niwa--session text))
         (list :result "Duplicate notice suppressed.")
       (niwa-notify niwa--session 'notify text)
@@ -79,8 +79,8 @@ An active workspace schedule run shares its schedule's file instead."
 (defun niwa-tool-notify-register ()
   "Register the root notification tool."
   (niwa-define-tool
-   :name "Notify"
-   :description "Send the user one short deliberate notice. Identical text is suppressed for 24 hours."
+   :name "notify"
+   :description "Send the user one short deliberate notice, not an ordinary reply. Identical text is suppressed for 24 hours."
    :args ((text string :required "A single nonblank line, at most 240 characters."))
    :handler #'niwa-tool-notify--handle
    :read-only-p t))

@@ -1,15 +1,15 @@
 Present questions in one form and wait for the user's answers.
 
-### When to use `Ask`
+### When to use `ask`
 
 - Missing information or a preference materially affects correctness, scope,
   authorization, or the result the user wants.
 
-### When NOT to use `Ask`
+### When NOT to use `ask`
 
 - A routine, reversible decision has a reasonable default within the user's scope.
 
-### How to use `Ask`
+### How to use `ask`
 
 - Group related questions. Each needs concise predefined options; custom input is
   always available, so do not add an "Other" option. Prefer 2-4 useful choices.
@@ -31,7 +31,7 @@ Present questions in one form and wait for the user's answers.
 ### Examples of good usage
 
 <example>
-Ask(questions=[{
+ask(questions=[{
   question: "Where should this guidance apply?",
   options: [
     {label: "This repository (Recommended)", description: "Shared with contributors.",
@@ -47,7 +47,7 @@ sample text. These samples illustrate the proposed placement.
 ### Examples of bad usage
 
 <example>
-Ask(questions=[{question: "Should I continue the implementation you requested?", options: ["Yes (Recommended)", "No"]}])
+ask(questions=[{question: "Should I continue the implementation you requested?", options: ["Yes (Recommended)", "No"]}])
 <reasoning>
 Continue authorized work when no material choice or blocker needs the user's input.
 </reasoning>

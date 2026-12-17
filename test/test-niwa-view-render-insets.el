@@ -32,7 +32,7 @@
   ,test
   (test)
   :doc "SendMessage and other UI tools align body text with their parent label"
-  (dolist (name '("SendMessage" "Ask"))
+  (dolist (name '("SendMessage" "ask"))
     (dolist (indent '("" "  " "    " "┌ "))
       (niwa-view-test--with-buffers
         (niwa-tool-ui--register)
@@ -186,7 +186,7 @@
   (test)
   :doc "collapsed cards retain a visible terminator before any following tool"
   (dolist (tag '("agent-message" "agent-result"))
-    (dolist (name '("Read" "Ask" "SendMessage" "Grep" "bash"))
+    (dolist (name '("Read" "ask" "SendMessage" "Grep" "bash"))
       (dolist (following-indent '("" "  " "┌ "))
         (niwa-view-test--with-buffers
           (niwa-tool-ui--register)

@@ -189,9 +189,9 @@ Independent native grants are not subject to bridge restrictions."
 OWNER is a native gptel FSM or an external turn owner.  Plan sessions and
 requests carrying inherited Plan limits hide editing tools except ApplyPatch;
 Goal tools follow availability.
-monitor, Notify, Schedule, Delegate and Inbox are root-only, never for an agent
+monitor, notify, schedule, Delegate and Inbox are root-only, never for an agent
 invocation.
-Ask is hidden from an unattended root and its agents: one whose turn was not
+ask is hidden from an unattended root and its agents: one whose turn was not
 started by the user and whose owner has never taken it over with a turn.
 Without OWNER, use the current conversation, including before admission."
   (let* ((info (and owner (niwa-engine-info owner)))
@@ -215,7 +215,7 @@ Without OWNER, use the current conversation, including before admission."
                         (niwa-request-plan-read-only request))
                    (and invocation
                         (niwa-agent-invocation-plan-read-only invocation)))))
-         ;; Nobody may answer: an Ask would block the turn with no timeout.
+         ;; Nobody may answer: an ask would block the turn with no timeout.
          (unattended-p
           (and session
                (or
@@ -231,15 +231,15 @@ Without OWNER, use the current conversation, including before admission."
     (lambda (name)
       (and (or (niwa-tools-promotion-valid-p owner name)
                (and (equal name "Read") (plist-get (niwa-tools-limited-read owner) :native)))
-           (not (and invocation (member name '("monitor" "Notify" "Schedule" "Delegate" "Inbox"))))
-           (not (and unattended-p (equal name "Ask")))
+           (not (and invocation (member name '("monitor" "notify" "schedule" "Delegate" "Inbox"))))
+           (not (and unattended-p (equal name "ask")))
            (or (not (equal name "Delegate"))
                (and session (not (niwa-coordination-delegate-denial session))))
            (or (not (equal name "Inbox"))
                (and session (featurep 'niwa-workspace-inbox)
                     (not plan-read-only-p) (not (niwa-session-audit-session session))
                     (niwa-workspace-inbox-configured-p (niwa-session-workspace session))))
-           (or (not (equal name "Notify"))
+           (or (not (equal name "notify"))
                (and session (not (niwa-goal--context-summary-request-p info))
                     (or (null request)
                         (and (equal (niwa-request-origin request) "/root")
@@ -811,7 +811,7 @@ Prefer the actual offered native schema to the live eval route."
           (cl-loop for (name . provider) in (niwa-tools--resource-routes engine)
                    when (or (null selected) (equal name selected))
                    collect (let ((entry (niwa-tools--resource-entry name provider selected)))
-                             (when (member selected '("Agent" "Delegate" "Schedule"))
+                             (when (member selected '("Agent" "Delegate" "schedule"))
                                (setcdr entry (concat (cdr entry) "\n"
                                                      (niwa-preset-resource-contract name context))))
                              entry)))))))

@@ -362,18 +362,18 @@
               (niwa-tool-resolve (plist-get metadata :tool-specs)))
              (active
               (mapcar #'niwa-tool-name (plist-get resolved :active))))
-        (should (equal '("ApplyPatch" "Delegate" "Glob" "Grep" "Inbox" "Notify" "Read"
-                         "Schedule" "bash" "eval" "execution-io" "monitor" "skill")
+        (should (equal '("ApplyPatch" "Delegate" "Glob" "Grep" "Inbox" "Read" "bash" "eval" "execution-io"
+                         "monitor" "notify" "schedule" "skill")
                        (sort active #'string<))))))
 
-  :doc "offers Schedule in the implementation preset's native roster"
+  :doc "offers schedule in the implementation preset's native roster"
   (let ((niwa-preset--registry nil)
         (gptel--known-presets nil))
     (niwa-tools-register)
     (niwa--define-presets)
     (let* ((metadata (niwa-preset--resolved-metadata 'niwa-implement))
            (resolved (niwa-tool-resolve (plist-get metadata :tool-specs))))
-      (should (member "Schedule"
+      (should (member "schedule"
                       (mapcar #'niwa-tool-name (plist-get resolved :active))))))
 
   :doc "defers task, agent, and shared editing tools in the implementation preset"

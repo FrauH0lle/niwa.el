@@ -99,11 +99,11 @@
   (:doc "Direct preset guesses show only caller-visible native tools, roles and actions")
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa-coordination-chat workspace)
-      (niwa-resource-tools-test--admit "Read" "Agent" "Delegate" "Schedule")
+      (niwa-resource-tools-test--admit "Read" "Agent" "Delegate" "schedule")
       (cl-flet ((page () (niwa-resource-tools-test--call t "Read" :file_path "niwa://presets/niwa-implement")))
         (let ((full (page)))
-          (dolist (item '("Native: Read, Schedule, Delegate" "Roles: reviewer, verifier, explorer, worker"
-                          "Context: workspace-config" "tools://Delegate" "tools://Agent" "tools://Schedule"))
+          (dolist (item '("Native: Read, schedule, Delegate" "Roles: reviewer, verifier, explorer, worker"
+                          "Context: workspace-config" "tools://Delegate" "tools://Agent" "tools://schedule"))
             (should (string-search item full)))
           (should-not (string-search "ApplyPatch" full)))
         (niwa-resource-tools-test--admit "Read")
@@ -265,15 +265,15 @@
             (should (equal "" (send)))))))))
 
 (niwa-deftest niwa-resource-tools-caller-policy
-  (:doc "Agent uses caller tiers; Schedule snapshots only fresh workspace runs")
+  (:doc "Agent uses caller tiers; schedule snapshots only fresh workspace runs")
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa-coordination-chat workspace)
-      (niwa-resource-tools-test--admit "Read" "Agent" "Schedule")
+      (niwa-resource-tools-test--admit "Read" "Agent" "schedule")
       (put 'co-other :reasoning-effort '(member high low))
       (setq-local niwa-model-tiers '((balanced :provider "co-test:co-other" :effort high)))
       (let* ((niwa-unattended-default-preset 'niwa-lean)
              (agent (niwa-resource-tools-test--call t "Read" :file_path "tools://Agent"))
-             (schedule (niwa-resource-tools-test--call t "Read" :file_path "tools://Schedule")))
+             (schedule (niwa-resource-tools-test--call t "Read" :file_path "tools://schedule")))
         (should (string-search "verifier: co-test:co-other (high effort; tier balanced)" agent))
         (should (string-search "default: co-test:co-main" agent))
         (should (eq 'high (plist-get (niwa-model-resolve-workload 'verifier) :effort)))
@@ -469,7 +469,7 @@
       (read-tools nil "emacs-find")
       (setq-local gptel--known-backends nil)
       (gptel-make-openai "Restricted" :models '(base))
-      (should (string-search "Agent restricted; Schedule restricted; Delegate restricted"
+      (should (string-search "Agent restricted; schedule restricted; Delegate restricted"
                              (niwa-resource-tools-test--call t "Read" :file_path "niwa://models/Restricted/base")))
       (setf (plist-get (niwa-request-context niwa--current-request) :tools) nil)
       (should (string-search "No callable tools" (read-tools t "")))

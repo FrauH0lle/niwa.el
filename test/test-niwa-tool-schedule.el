@@ -1,4 +1,4 @@
-;;; test-niwa-tool-schedule.el --- Schedule tool through the pipeline -*- lexical-binding: t -*-
+;;; test-niwa-tool-schedule.el --- schedule tool through the pipeline -*- lexical-binding: t -*-
 
 ;;; Commentary:
 ;; One-shot wake-ups created, changed and cancelled through the pipeline, with the
@@ -59,7 +59,7 @@
                          (niwa-request--create :session session :fsm fsm))
              (niwa-tool-schedule--register)
              (setf (niwa-session-tool-catalog session)
-                   '((("niwa" "Schedule") . "Schedule wake-ups")))
+                   '((("niwa" "schedule") . "schedule wake-ups")))
              ,@body))
        (kill-buffer buffer)
        ;; A closed session's pending wake-ups stay scheduled; forget them.
@@ -70,18 +70,18 @@
        (delete-directory root t))))
 
 (defun niwa-tool-schedule-test--call (expression)
-  "Run Schedule EXPRESSION through the pipeline and return its outcome."
+  "Run schedule EXPRESSION through the pipeline and return its outcome."
   (let (outcome)
     (niwa-pipeline-run-tool-outcome
-     (niwa-tool-get "Schedule") (lambda (value) (setq outcome value))
+     (niwa-tool-get "schedule") (lambda (value) (setq outcome value))
      (cdr (read expression)))
     ;; Nested calls run from timers after the dispatch binding unwinds.
     (let ((niwa-tools--current-engine nil))
-      (niwa-test--await 5 "Schedule did not answer" outcome))
+      (niwa-test--await 5 "schedule did not answer" outcome))
     outcome))
 
 (defun niwa-tool-schedule-test--created (expression)
-  "Return the created entry from a successful Schedule EXPRESSION."
+  "Return the created entry from a successful schedule EXPRESSION."
   (let ((outcome (niwa-tool-schedule-test--call expression)))
     (should (eq 'success (plist-get outcome :status)))
     (plist-get (json-parse-string (plist-get outcome :result) :object-type 'plist) :created)))
@@ -100,7 +100,7 @@
   :doc "creates a relative one-shot wake-up and persists it with the session"
   (niwa-tool-schedule-test--with-request
     (let* ((outcome (niwa-tool-schedule-test--call
-                     "(Schedule :action \"create\" :when \"20m\" :note \"Check CI; tell the user only if it failed\")"))
+                     "(schedule :action \"create\" :when \"20m\" :note \"Check CI; tell the user only if it failed\")"))
            (entry (car (niwa-session-schedules session))))
       (should (eq 'success (plist-get outcome :status)))
       (should (= 1 (length (niwa-session-schedules session))))
@@ -120,7 +120,7 @@
     (setq-local gptel-backend (gptel-get-backend "schedule-models")
                 gptel-model 'schedule-test-main)
     (let ((outcome (niwa-tool-schedule-test--call
-                    "(Schedule :action \"create\" :when \"20m\" :note \"poll\" :model \"schedule-models:schedule-test-cheap\" :effort \"low\")"))
+                    "(schedule :action \"create\" :when \"20m\" :note \"poll\" :model \"schedule-models:schedule-test-cheap\" :effort \"low\")"))
           (entry (car (niwa-session-schedules session))))
       (ert-info ((format "%S" outcome))
         (should (eq 'success (plist-get outcome :status))))
@@ -131,11 +131,11 @@
       (should (equal (niwa-session-schedules session)
                      (niwa-tool-schedule-test--persisted root session))))
     (let ((same (niwa-tool-schedule-test--created
-                 "(Schedule :action \"create\" :when \"1h\" :note \"same\" :model \"schedule-models:schedule-test-main\")")))
+                 "(schedule :action \"create\" :when \"1h\" :note \"same\" :model \"schedule-models:schedule-test-main\")")))
       (should-not (plist-member same :model)))
-    (dolist (case '(("(Schedule :action \"create\" :when \"5m\" :note \"x\" :model \"schedule-models:missing\")" . "not registered")
-                    ("(Schedule :action \"create\" :when \"5m\" :note \"x\" :model \"schedule-models:schedule-test-cheap\" :effort \"extreme\")" . "unsupported")
-                    ("(Schedule :action \"create\" :when \"5m\" :note \"x\" :effort \"low\")" . "does not support")))
+    (dolist (case '(("(schedule :action \"create\" :when \"5m\" :note \"x\" :model \"schedule-models:missing\")" . "not registered")
+                    ("(schedule :action \"create\" :when \"5m\" :note \"x\" :model \"schedule-models:schedule-test-cheap\" :effort \"extreme\")" . "unsupported")
+                    ("(schedule :action \"create\" :when \"5m\" :note \"x\" :effort \"low\")" . "does not support")))
       (ert-info ((car case))
         (let ((outcome (niwa-tool-schedule-test--call (car case))))
           (should-not (eq 'success (plist-get outcome :status)))
@@ -153,8 +153,8 @@
     (let ((niwa-model-tiers '((fast :provider "schedule-models:schedule-test-cheap" :effort low)
                                  (strong))))
       (let ((entries (mapcar #'niwa-tool-schedule-test--created
-                             '("(Schedule :action \"create\" :when \"20m\" :note \"cheap\" :model \"fast\")"
-                               "(Schedule :action \"create\" :when \"1h\" :note \"same\" :model \"strong\")"))))
+                             '("(schedule :action \"create\" :when \"20m\" :note \"cheap\" :model \"fast\")"
+                               "(schedule :action \"create\" :when \"1h\" :note \"same\" :model \"strong\")"))))
         (should (equal '(("schedule-models:schedule-test-cheap" "low") (nil nil))
                        (mapcar (lambda (entry) (list (plist-get entry :model) (plist-get entry :effort)))
                                entries))))))
@@ -162,7 +162,7 @@
   :doc "accepts an absolute local time and an expiry after it"
   (niwa-tool-schedule-test--with-request
     (let ((outcome (niwa-tool-schedule-test--call
-                    "(Schedule :action \"create\" :when \"2026-11-21 10:00\" :note \"Push the release branch\" :expires \"2026-11-21 12:00\")"))
+                    "(schedule :action \"create\" :when \"2026-11-21 10:00\" :note \"Push the release branch\" :expires \"2026-11-21 12:00\")"))
           (entry (car (niwa-session-schedules session))))
       (should (eq 'success (plist-get outcome :status)))
       ;; 2026-11-21T09:00:00Z and 11:00:00Z.
@@ -172,9 +172,9 @@
   :doc "a recurring wake-up persists its timing and expires after 7 days by default"
   (niwa-tool-schedule-test--with-request
     (let* ((outcome (niwa-tool-schedule-test--call
-                     "(Schedule :action \"create\" :when \"every 20m\" :note \"Babysit PR 412\")"))
+                     "(schedule :action \"create\" :when \"every 20m\" :note \"Babysit PR 412\")"))
            (cron (niwa-tool-schedule-test--call
-                  "(Schedule :action \"create\" :when \"0 9 * * 1-5\" :note \"Morning summary\" :expires \"30d\")"))
+                  "(schedule :action \"create\" :when \"0 9 * * 1-5\" :note \"Morning summary\" :expires \"30d\")"))
            (entries (niwa-session-schedules session)))
       (should (eq 'success (plist-get outcome :status)))
       (should (string-search "\"repeat\":\"every 20m 00s\"" (plist-get outcome :result)))
@@ -188,10 +188,10 @@
 
   :doc "short intervals, cron names, a recurring expiry past 30 days and a recurring expiry are tool errors"
   (niwa-tool-schedule-test--with-request
-    (dolist (case '(("(Schedule :action \"create\" :when \"every 30s\" :note \"x\")" . "at least one minute")
-                    ("(Schedule :action \"create\" :when \"0 9 * * MON\" :note \"x\")" . "names")
-                    ("(Schedule :action \"create\" :when \"every 1h\" :note \"x\" :expires \"31d\")" . "30 days")
-                    ("(Schedule :action \"create\" :when \"20m\" :note \"x\" :expires \"every 1h\")" . "expiry")))
+    (dolist (case '(("(schedule :action \"create\" :when \"every 30s\" :note \"x\")" . "at least one minute")
+                    ("(schedule :action \"create\" :when \"0 9 * * MON\" :note \"x\")" . "names")
+                    ("(schedule :action \"create\" :when \"every 1h\" :note \"x\" :expires \"31d\")" . "30 days")
+                    ("(schedule :action \"create\" :when \"20m\" :note \"x\" :expires \"every 1h\")" . "expiry")))
       (ert-info ((car case))
         (let ((outcome (niwa-tool-schedule-test--call (car case))))
           (should-not (eq 'success (plist-get outcome :status)))
@@ -200,12 +200,12 @@
 
   :doc "invalid timing, a past time, a blank note, a late expiry and a 51st wake-up are tool errors"
   (niwa-tool-schedule-test--with-request
-    (dolist (case '(("(Schedule :action \"create\" :when \"soon\" :note \"x\")" . "Unrecognized")
-                    ("(Schedule :action \"create\" :when \"0m\" :note \"x\")" . "positive")
-                    ("(Schedule :action \"create\" :when \"2026-11-20 12:59\" :note \"x\")" . "not in the future")
-                    ("(Schedule :action \"create\" :when \"20m\" :note \"  \")" . "blank")
-                    ("(Schedule :action \"create\" :when \"20m\" :note \"x\" :expires \"10m\")" . "expiry")
-                    ("(Schedule :action \"cancel\" :id \"w-missing\")" . "No schedule")))
+    (dolist (case '(("(schedule :action \"create\" :when \"soon\" :note \"x\")" . "Unrecognized")
+                    ("(schedule :action \"create\" :when \"0m\" :note \"x\")" . "positive")
+                    ("(schedule :action \"create\" :when \"2026-11-20 12:59\" :note \"x\")" . "not in the future")
+                    ("(schedule :action \"create\" :when \"20m\" :note \"  \")" . "blank")
+                    ("(schedule :action \"create\" :when \"20m\" :note \"x\" :expires \"10m\")" . "expiry")
+                    ("(schedule :action \"cancel\" :id \"w-missing\")" . "No schedule")))
       (ert-info ((car case))
         (let ((outcome (niwa-tool-schedule-test--call (car case))))
           (should-not (eq 'success (plist-get outcome :status)))
@@ -218,26 +218,26 @@
                                  :created-at now :due (+ now 600)
                                  :expires-at nil :status 'pending)))
     (let ((outcome (niwa-tool-schedule-test--call
-                    "(Schedule :action \"create\" :when \"20m\" :note \"one too many\")")))
+                    "(schedule :action \"create\" :when \"20m\" :note \"one too many\")")))
       (should (string-search "50 pending" (plist-get outcome :result)))
       (should (= 50 (length (niwa-session-schedules session))))))
 
   :doc "rejects listing and cancels only the wake-up named by its creation receipt"
   (niwa-tool-schedule-test--with-request
     (let* ((created (niwa-tool-schedule-test--call
-                     "(Schedule :action \"create\" :when \"20m\" :note \"first\")"))
+                     "(schedule :action \"create\" :when \"20m\" :note \"first\")"))
            (receipt (json-parse-string (plist-get created :result) :object-type 'plist))
            (first (plist-get receipt :created)))
       (should (equal "2026-11-20T13:00:00+01:00" (plist-get receipt :now)))
       (niwa-tool-schedule-test--call
-       "(Schedule :action \"create\" :when \"1h\" :note \"second\")")
-      (should (eq 'error (plist-get (niwa-tool-schedule-test--call "(Schedule :action \"list\")") :status)))
+       "(schedule :action \"create\" :when \"1h\" :note \"second\")")
+      (should (eq 'error (plist-get (niwa-tool-schedule-test--call "(schedule :action \"list\")") :status)))
       (should (equal '("first" "second")
                      (mapcar (lambda (entry) (plist-get entry :note))
                              (niwa-tool-schedule-test--persisted root session))))
       (should (eq 'success
                   (plist-get (niwa-tool-schedule-test--call
-                              (format "(Schedule :action \"cancel\" :id %S)"
+                              (format "(schedule :action \"cancel\" :id %S)"
                                       (plist-get first :id)))
                              :status)))
       (should (equal '("second")
@@ -255,10 +255,10 @@
     (setq-local gptel-backend (gptel-get-backend "schedule-models")
                 gptel-model 'schedule-test-main)
     (niwa-tool-schedule-test--call
-     "(Schedule :action \"create\" :when \"20m\" :note \"first\" :expires \"1h\")")
+     "(schedule :action \"create\" :when \"20m\" :note \"first\" :expires \"1h\")")
     (let* ((id (plist-get (car (niwa-session-schedules session)) :id))
            (outcome (niwa-tool-schedule-test--call
-                     (format "(Schedule :action \"change\" :id %S :when \"1h\" :note \"second\" :expires \"2h\" :model \"schedule-models:schedule-test-cheap\" :effort \"low\")" id)))
+                     (format "(schedule :action \"change\" :id %S :when \"1h\" :note \"second\" :expires \"2h\" :model \"schedule-models:schedule-test-cheap\" :effort \"low\")" id)))
            (entry (car (niwa-session-schedules session))))
       (ert-info ((format "%S" outcome))
         (should (eq 'success (plist-get outcome :status))))
@@ -270,7 +270,7 @@
       (should (equal (list entry) (niwa-tool-schedule-test--persisted root session)))
       ;; Omitted fields stay; never removes a one-shot's expiry.
       (niwa-tool-schedule-test--call
-       (format "(Schedule :action \"change\" :id %S :expires \"never\")" id))
+       (format "(schedule :action \"change\" :id %S :expires \"never\")" id))
       (let ((changed (car (niwa-session-schedules session))))
         (should (equal '("second" nil "low")
                        (list (plist-get changed :note) (plist-get changed :expires-at)
@@ -278,23 +278,23 @@
         (should (= (+ now 3600) (plist-get changed :due))))
       ;; Turning it into a repeat applies the default recurring expiry.
       (niwa-tool-schedule-test--call
-       (format "(Schedule :action \"change\" :id %S :when \"every 20m\")" id))
+       (format "(schedule :action \"change\" :id %S :when \"every 20m\")" id))
       (should (= (+ now (* 7 86400))
                  (plist-get (car (niwa-session-schedules session)) :expires-at)))))
 
   :doc "a change is validated like a creation and leaves the wake-up as it was when refused"
   (niwa-tool-schedule-test--with-request
     (niwa-tool-schedule-test--call
-     "(Schedule :action \"create\" :when \"every 20m\" :note \"poll\")")
+     "(schedule :action \"create\" :when \"every 20m\" :note \"poll\")")
     (let* ((before (niwa-session-schedules session))
            (id (plist-get (car before) :id)))
-      (dolist (case `((,(format "(Schedule :action \"change\" :id %S :when \"every 30s\")" id) . "at least one minute")
-                      (,(format "(Schedule :action \"change\" :id %S :note \" \")" id) . "blank")
-                      (,(format "(Schedule :action \"change\" :id %S :expires \"31d\")" id) . "30 days")
-                      (,(format "(Schedule :action \"change\" :id %S :expires \"never\")" id) . "30 days")
-                      (,(format "(Schedule :action \"change\" :id %S :model \"nobody:none\")" id) . "not known")
-                      ("(Schedule :action \"change\" :id \"w-missing\" :note \"x\")" . "No pending wake-up")
-                      ("(Schedule :action \"change\" :note \"x\")" . "requires an id")))
+      (dolist (case `((,(format "(schedule :action \"change\" :id %S :when \"every 30s\")" id) . "at least one minute")
+                      (,(format "(schedule :action \"change\" :id %S :note \" \")" id) . "blank")
+                      (,(format "(schedule :action \"change\" :id %S :expires \"31d\")" id) . "30 days")
+                      (,(format "(schedule :action \"change\" :id %S :expires \"never\")" id) . "30 days")
+                      (,(format "(schedule :action \"change\" :id %S :model \"nobody:none\")" id) . "not known")
+                      ("(schedule :action \"change\" :id \"w-missing\" :note \"x\")" . "No pending wake-up")
+                      ("(schedule :action \"change\" :note \"x\")" . "requires an id")))
         (ert-info ((car case))
           (let ((outcome (niwa-tool-schedule-test--call (car case))))
             (should-not (eq 'success (plist-get outcome :status)))
@@ -305,33 +305,33 @@
   :doc "the 30-day cap counts from creation, so changes cannot extend a recurring wake-up"
   (niwa-tool-schedule-test--with-request
     (niwa-tool-schedule-test--call
-     "(Schedule :action \"create\" :when \"every 5d\" :note \"poll\" :expires \"30d\")")
+     "(schedule :action \"create\" :when \"every 5d\" :note \"poll\" :expires \"30d\")")
     (let* ((before (niwa-session-schedules session))
            (id (plist-get (car before) :id)))
       (setq now (+ now 86400))
       (let ((outcome (niwa-tool-schedule-test--call
-                      (format "(Schedule :action \"change\" :id %S :expires \"30d\")" id))))
+                      (format "(schedule :action \"change\" :id %S :expires \"30d\")" id))))
         (should-not (eq 'success (plist-get outcome :status)))
         (should (string-search "30 days" (plist-get outcome :result))))
       (should (equal before (niwa-session-schedules session)))
       ;; A new timing without an expiry keeps the default within the cap.
       (niwa-tool-schedule-test--call
-       (format "(Schedule :action \"change\" :id %S :when \"every 1d\" :expires \"29d\")" id))
+       (format "(schedule :action \"change\" :id %S :when \"every 1d\" :expires \"29d\")" id))
       (should (= (+ now (* 29 86400))
                  (plist-get (car (niwa-session-schedules session)) :expires-at))))))
 
 (niwa-deftest niwa-tools-visibility/schedule ()
   ,test
   (test)
-  :doc "Schedule is offered to the root and refused to a child agent"
+  :doc "schedule is offered to the root and refused to a child agent"
   (niwa-tool-schedule-test--with-request
-    (should (funcall (niwa-tools-visibility fsm) "Schedule"))
+    (should (funcall (niwa-tools-visibility fsm) "schedule"))
     (let ((niwa--agent-invocation
            (niwa-agent-invocation--create :path "/root/worker"
                                              :parent-session session)))
       (setq-local niwa--current-request nil)
       (should-not (funcall (niwa-tools-visibility niwa--agent-invocation)
-                           "Schedule"))
+                           "schedule"))
       (should-error (niwa-tool-schedule--handle
                      #'ignore '(:action "create" :when "20m" :note "x")))
       (should-not (niwa-session-schedules session)))))
@@ -362,7 +362,7 @@ presets are registered.  `workspace' is the session's workspace."
   :doc "creating a workspace schedule stores its model policy directly"
   (niwa-tool-schedule-test--with-workspace
     (let* ((outcome (niwa-tool-schedule-test--call
-                     "(Schedule :action \"create\" :target \"workspace\" :name \"Triage\" :when \"0 7 * * 1-5\" :note \"Triage new issues.\")"))
+                     "(schedule :action \"create\" :target \"workspace\" :name \"Triage\" :when \"0 7 * * 1-5\" :note \"Triage new issues.\")"))
            (stored (car (niwa-workspace-schedule-list workspace))))
       (should (eq 'success (plist-get outcome :status)))
       (should (equal '(:model-provider "ws-models:ws-main" :reasoning-effort low)
@@ -380,7 +380,7 @@ presets are registered.  `workspace' is the session's workspace."
       (niwa-session-codec-write (file-name-concat path "session.meta.eld")
                                (niwa-session-codec-serialize target))
       (let* ((created (niwa-tool-schedule-test--created
-                       (format (concat "(Schedule :action \"create\" :target \"workspace\" :mode \"bound\" "
+                       (format (concat "(schedule :action \"create\" :target \"workspace\" :mode \"bound\" "
                                        ":name \"Follow CI\" :session_id %S :when \"every 20m\" :note \"Check CI\")") id)))
              (stored (car (niwa-workspace-schedule-list workspace))))
         (should (eq 'bound (plist-get stored :mode)))
@@ -392,14 +392,14 @@ presets are registered.  `workspace' is the session's workspace."
   (niwa-tool-schedule-test--with-workspace
     (let ((niwa-workspace-schedule-max 1))
       (niwa-tool-schedule-test--call
-       "(Schedule :action \"create\" :target \"workspace\" :name \"Once\" :when \"30m\" :note \"Once.\")")
+       "(schedule :action \"create\" :target \"workspace\" :name \"Once\" :when \"30m\" :note \"Once.\")")
       (let ((id (plist-get (car (niwa-workspace-schedule-list workspace)) :id)))
         (niwa-workspace-schedule-update
          workspace id (lambda (entry) (plist-put (plist-put entry :status 'finished) :due nil)))
         (niwa-tool-schedule-test--call
-         "(Schedule :action \"create\" :target \"workspace\" :name \"Triage\" :when \"0 7 * * 1-5\" :note \"Triage.\")")
-        (dolist (expression (list (format "(Schedule :action \"change\" :id %S :when \"1h\")" id)
-                                  "(Schedule :action \"create\" :target \"workspace\" :name \"More\" :when \"1h\" :note \"More.\")"))
+         "(schedule :action \"create\" :target \"workspace\" :name \"Triage\" :when \"0 7 * * 1-5\" :note \"Triage.\")")
+        (dolist (expression (list (format "(schedule :action \"change\" :id %S :when \"1h\")" id)
+                                  "(schedule :action \"create\" :target \"workspace\" :name \"More\" :when \"1h\" :note \"More.\")"))
           (ert-info (expression)
             (let ((outcome (niwa-tool-schedule-test--call expression)))
               (should-not (eq 'success (plist-get outcome :status)))
@@ -409,26 +409,26 @@ presets are registered.  `workspace' is the session's workspace."
   :doc "a change can remove an expiry"
   (niwa-tool-schedule-test--with-workspace
     (niwa-tool-schedule-test--call
-     "(Schedule :action \"create\" :target \"workspace\" :name \"Triage\" :when \"0 7 * * 1-5\" :note \"Triage.\" :expires \"30d\")")
+     "(schedule :action \"create\" :target \"workspace\" :name \"Triage\" :when \"0 7 * * 1-5\" :note \"Triage.\" :expires \"30d\")")
     (let ((id (plist-get (car (niwa-workspace-schedule-list workspace)) :id)))
       (should (plist-get (niwa-workspace-schedule-get workspace id) :expires-at))
       (should (eq 'success (plist-get (niwa-tool-schedule-test--call
-                                       (format "(Schedule :action \"change\" :id %S :expires \"never\")" id))
+                                       (format "(schedule :action \"change\" :id %S :expires \"never\")" id))
                                       :status)))
       (should-not (plist-get (niwa-workspace-schedule-get workspace id) :expires-at))))
 
   :doc "cancelling a workspace schedule leaves the session wake-up intact"
   (niwa-tool-schedule-test--with-workspace
     (let ((wake (niwa-tool-schedule-test--created
-                 "(Schedule :action \"create\" :when \"20m\" :note \"wake-up\")"))
+                 "(schedule :action \"create\" :when \"20m\" :note \"wake-up\")"))
           (workspace-entry (niwa-tool-schedule-test--created
-                            "(Schedule :action \"create\" :target \"workspace\" :name \"Triage\" :when \"0 7 * * 1-5\" :note \"Triage.\")")))
+                            "(schedule :action \"create\" :target \"workspace\" :name \"Triage\" :when \"0 7 * * 1-5\" :note \"Triage.\")")))
       (should (equal "session" (plist-get wake :target)))
       (should (equal "workspace" (plist-get workspace-entry :target)))
       (should (equal "Triage" (plist-get workspace-entry :name)))
       (should (eq 'success
                   (plist-get (niwa-tool-schedule-test--call
-                              (format "(Schedule :action \"cancel\" :id %S)"
+                              (format "(schedule :action \"cancel\" :id %S)"
                                       (plist-get workspace-entry :id)))
                              :status)))
       (should-not (niwa-workspace-schedule-list workspace))
@@ -437,7 +437,7 @@ presets are registered.  `workspace' is the session's workspace."
   :doc "an id that is not a canonical workspace schedule key never reaches the store"
   (niwa-tool-schedule-test--with-workspace
     (niwa-tool-schedule-test--call
-     "(Schedule :action \"create\" :target \"workspace\" :name \"Triage\" :when \"0 7 * * 1-5\" :note \"Triage.\")")
+     "(schedule :action \"create\" :target \"workspace\" :name \"Triage\" :when \"0 7 * * 1-5\" :note \"Triage.\")")
     (let* ((stored (car (niwa-workspace-schedule-list workspace)))
            (store (niwa-workspace-schedule--path workspace))
            (decoy (file-name-concat (niwa-workspace-state-dir workspace) "decoy"))
@@ -449,7 +449,7 @@ presets are registered.  `workspace' is the session's workspace."
         (ert-info (id)
           (dolist (action '("cancel" "change"))
             (let ((outcome (niwa-tool-schedule-test--call
-                            (format "(Schedule :action %S :id %S :note \"x\")" action id))))
+                            (format "(schedule :action %S :id %S :note \"x\")" action id))))
               (should-not (eq 'success (plist-get outcome :status)))))))
       (should (file-directory-p decoy))
       (should-not (niwa-workspace-schedule-get workspace "s-aaaaaa"))

@@ -228,12 +228,12 @@
   (test)
   :doc "advertises extra discoverable capabilities to retained agents"
   (let* ((niwa-agent-extra-tool-specs
-          '((explorer (:discoverable (:tool "Schedule")))))
+          '((explorer (:discoverable (:tool "schedule")))))
          (invocation
           (niwa-agent-invocation-create
            (niwa-agent-get "explorer"))))
     (should
-     (cl-find "Schedule" (niwa-agent-invocation-tool-catalog invocation)
+     (cl-find "schedule" (niwa-agent-invocation-tool-catalog invocation)
               :key (lambda (entry) (cadr (car entry))) :test #'equal))))
 
 (niwa-deftest niwa-agent-to-gptel-spec

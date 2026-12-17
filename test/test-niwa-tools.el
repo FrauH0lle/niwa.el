@@ -1280,7 +1280,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
               (should (funcall visible "bash")))))
       (kill-buffer (car owner))))
 
-  :doc "hides Ask from an unattended root and its agents until the owner takes over"
+  :doc "hides ask from an unattended root and its agents until the owner takes over"
   (let* ((session (niwa-tools-test--make-session))
          (buffer (car (niwa-tools-test--native-owner session)))
          (wake (list :buffer buffer :context (list :turn-trigger 'background-event)))
@@ -1293,22 +1293,22 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
     (unwind-protect
         (progn
           (setf (niwa-session-root-buffer session) buffer)
-          ;; An interactive turn keeps Ask.
+          ;; An interactive turn keeps ask.
           (should (funcall (niwa-tools-visibility (gptel-make-fsm :info (list :buffer buffer)))
-                           "Ask"))
+                           "ask"))
           ;; A mail-, Router- or schedule-started turn has no one to answer.
           (let ((visible (niwa-tools-visibility (gptel-make-fsm :info wake))))
-            (should-not (funcall visible "Ask"))
+            (should-not (funcall visible "ask"))
             (should (funcall visible "bash")))
           (with-current-buffer buffer (niwa--turn-publish-outcome wake 'success nil))
-          (should-not (funcall (funcall child) "Ask"))
+          (should-not (funcall (funcall child) "ask"))
           ;; The owner's own turn takes the task over, also for later wakes.
           (with-current-buffer buffer (niwa--turn-publish-outcome (list :buffer buffer) 'success nil))
-          (should (funcall (niwa-tools-visibility (gptel-make-fsm :info wake)) "Ask"))
-          (should (funcall (funcall child) "Ask")))
+          (should (funcall (niwa-tools-visibility (gptel-make-fsm :info wake)) "ask"))
+          (should (funcall (funcall child) "ask")))
       (kill-buffer buffer)))
 
-  :doc "keeps Ask hidden in a turn that took up Router mail, even after the owner took over"
+  :doc "keeps ask hidden in a turn that took up Router mail, even after the owner took over"
   (let* ((session (niwa-tools-test--make-session))
          (buffer (car (niwa-tools-test--native-owner session)))
          (routed (list :buffer buffer :context (list :turn-trigger 'background-event)
@@ -1318,13 +1318,13 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
         (progn
           (setf (niwa-session-root-buffer session) buffer)
           (with-current-buffer buffer (niwa--turn-publish-outcome (list :buffer buffer) 'success nil))
-          ;; The owner's own turn took the chat over; an ordinary wake keeps Ask.
+          ;; The owner's own turn took the chat over; an ordinary wake keeps ask.
           (should (funcall (niwa-tools-visibility
                             (gptel-make-fsm :info (list :buffer buffer :context (list :turn-trigger 'background-event))))
-                           "Ask"))
-          ;; A Router turn answers no one, and still has Delegate and Notify.
+                           "ask"))
+          ;; A Router turn answers no one, and still has Delegate and notify.
           (let ((visible (niwa-tools-visibility (gptel-make-fsm :info routed))))
-            (should-not (funcall visible "Ask"))
+            (should-not (funcall visible "ask"))
             (should (funcall visible "bash"))))
       (kill-buffer buffer))))
 (niwa-deftest niwa-tools-native-roster

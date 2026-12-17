@@ -615,7 +615,7 @@
               ('schedule
                (with-current-buffer other
                  (let (result)
-                   (funcall (niwa-tool-handler (niwa-tool-get "Schedule"))
+                   (funcall (niwa-tool-handler (niwa-tool-get "schedule"))
                             (lambda (value) (setq result value)) (list :action "cancel" :id id))
                    (should (string-search id (plist-get result :result)))))))
             (should-not (niwa-workspace-schedule-get workspace id))

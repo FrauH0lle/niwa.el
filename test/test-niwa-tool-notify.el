@@ -1,7 +1,7 @@
 ;;; test-niwa-tool-notify.el --- Deliberate root notices -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; Exercise Notify through the tool pipeline and its transcript projection.
+;; Exercise notify through the tool pipeline and its transcript projection.
 
 ;;; Code:
 
@@ -40,9 +40,9 @@
        (cl-flet ((call (text)
                    (let (answer)
                      (niwa-pipeline-run-tool-outcome
-                      (niwa-tool-for-call "Notify") (lambda (value) (setq answer value))
+                      (niwa-tool-for-call "notify") (lambda (value) (setq answer value))
                       (list :text text) (list :engine fsm :projection 'provider))
-                     (niwa-test--await 3 "Notify did not answer" answer)
+                     (niwa-test--await 3 "notify did not answer" answer)
                      answer)))
          ,@body))))
 
@@ -63,7 +63,7 @@
         (let ((answer (call "CI is red")))
           (should (equal notices '((notify "CI is red"))))
           (gptel--display-tool-results
-           (list (list (gptel-get-tool '("niwa" "Notify")) '(:text "CI is red")
+           (list (list (gptel-get-tool '("niwa" "notify")) '(:text "CI is red")
                        (plist-get answer :result))) (gptel-fsm-info fsm)))
         (should (string-match-p "^Notified: CI is red$" (buffer-string)))
         (should (equal controls '((:t "push" :guestIds ["phone"]))))
@@ -136,7 +136,7 @@
 (niwa-deftest niwa-tool-notify/authority ()
   ,test
   (test)
-  :doc "the standard root offers Notify without widening custom or child rosters"
+  :doc "the standard root offers notify without widening custom or child rosters"
   (niwa-tool-notify-test--with-request
     (let ((gptel-tools nil)
           (niwa-preset--registry nil))
@@ -145,11 +145,11 @@
       (should (equal '("Read") (mapcar #'niwa-tool-name (niwa-tools-native-roster fsm))))
       (niwa--define-presets)
       (niwa-preset--post 'niwa-implement nil)
-      (should (member "Notify" (mapcar #'niwa-tool-name (niwa-tools-native-roster fsm))))
+      (should (member "notify" (mapcar #'niwa-tool-name (niwa-tools-native-roster fsm))))
       (setq-local niwa--agent-invocation
                   (niwa-agent-invocation--create :parent-session session :path "/root/child"))
-      (should-not (member "Notify" (mapcar #'niwa-tool-name (niwa-tools-native-roster fsm))))
-      (should-not (member "Notify" (niwa-tools--eval-roster niwa--agent-invocation :engine fsm)))
+      (should-not (member "notify" (mapcar #'niwa-tool-name (niwa-tools-native-roster fsm))))
+      (should-not (member "notify" (niwa-tools--eval-roster niwa--agent-invocation :engine fsm)))
       (should (eq 'error (plist-get (call "Child bypass") :status)))
       (setq-local niwa--agent-invocation nil)
       (setf (niwa-request-origin niwa--current-request) "/root/child")

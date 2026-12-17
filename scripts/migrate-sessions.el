@@ -209,7 +209,10 @@ Return POLICY itself when no conversion is needed."
     (("niwa" "Skill") . ("niwa" "skill"))
     (("niwa" "TaskWrite") . ("niwa" "task-write"))
     (("niwa" "CreateGoal") . ("niwa" "goal-create"))
-    (("niwa" "UpdateGoal") . ("niwa" "goal-update")))
+    (("niwa" "UpdateGoal") . ("niwa" "goal-update"))
+    (("niwa" "Ask") . ("niwa" "ask"))
+    (("niwa" "Notify") . ("niwa" "notify"))
+    (("niwa" "Schedule") . ("niwa" "schedule")))
   "Exact ((OLD-CATEGORY OLD-NAME) . (NEW-CATEGORY NEW-NAME)) mappings.
 Only structured grants migrate, never historical calls or free text.")
 

@@ -333,10 +333,10 @@ During COMPLETION offer eligible live routes without projecting progress."
                                   (and (not (niwa-session-p now)) (equal (plist-get now :source) source)))))))))))))
 
 (defun niwa-workspace-resource-schedules-p (session)
-  "Return non-nil if SESSION is the calling root and can call Schedule."
+  "Return non-nil if SESSION is the calling root and can call schedule."
   (and session (eq session (niwa-tools--current-context))
        (equal (niwa-current-origin) "/root")
-       (niwa-tools-resource-route "Schedule")))
+       (niwa-tools-resource-route "schedule")))
 
 (defun niwa-workspace-resource--sessions (session id operation context)
   "Run OPERATION on SESSION's visible roots or metadata for ID in CONTEXT."

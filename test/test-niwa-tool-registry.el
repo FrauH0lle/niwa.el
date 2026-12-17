@@ -78,14 +78,14 @@
   ,test
   (test)
   :doc "a foreign namesake cannot block cold registration or replace a built-in grant"
-  (let ((foreign (niwa-tool--create :name "Ask" :category "custom"))
+  (let ((foreign (niwa-tool--create :name "ask" :category "custom"))
         (gptel--known-tools nil))
     (niwa-tool-register foreign)
-    (let ((builtin (niwa-tool-ensure "Ask")))
+    (let ((builtin (niwa-tool-ensure "ask")))
       (should (equal "niwa" (niwa-tool-category builtin)))
-      (should (eq (gptel-get-tool '("niwa" "Ask")) (niwa-tool-gptel-tool builtin)))
+      (should (eq (gptel-get-tool '("niwa" "ask")) (niwa-tool-gptel-tool builtin)))
       (should (equal (list builtin foreign)
-                     (plist-get (niwa-tool-resolve '((:tool "Ask") (:tool ("custom" "Ask")))) :active)))))
+                     (plist-get (niwa-tool-resolve '((:tool "ask") (:tool ("custom" "ask")))) :active)))))
 
   :doc "returns an existing built-in without reloading its owner"
   (let ((tool (niwa-tool--create :name "bash" :category "niwa"))
@@ -111,11 +111,11 @@
     (should (equal "skill" (niwa-tool-name (niwa-tool-ensure "skill"))))
     (should (equal '("skill") (mapcar #'niwa-tool-name (niwa-tool-all)))))
 
-  :doc "Ask lazily registers only its direct owner"
+  :doc "ask lazily registers only its direct owner"
   (progn
     (niwa-tool-clear-registry)
-    (should (equal "Ask" (niwa-tool-name (niwa-tool-ensure "Ask"))))
-    (should (equal '("Ask")
+    (should (equal "ask" (niwa-tool-name (niwa-tool-ensure "ask"))))
+    (should (equal '("ask")
                    (mapcar #'niwa-tool-name (niwa-tool-all)))))
 
   :doc "returns nil without registering anything for an unknown name"

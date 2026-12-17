@@ -171,7 +171,7 @@ sessions, as an Emacs restart would."
    (niwa-workspace-schedule-propose
     (append overrides
             (list :name "Triage" :when "0 7 * * 1-5"
-                  :prompt "Triage new GitHub issues; Notify only release blockers."
+                  :prompt "Triage new GitHub issues; notify only release blockers."
                   :preset 'niwa-implement
                   :policy niwa-workspace-schedule-test--policy)))))
 
@@ -211,7 +211,7 @@ sessions, as an Emacs restart would."
       (niwa-schedule-run-due)
       (should (= 1 (length submitted)))
       (pcase-let ((`(,prompt ,trigger ,policy ,buffer) (car submitted)))
-        (should (equal "Triage new GitHub issues; Notify only release blockers." prompt))
+        (should (equal "Triage new GitHub issues; notify only release blockers." prompt))
         (should (eq 'workspace-schedule (plist-get trigger :turn-trigger)))
         (should (eq (buffer-local-value 'niwa-workspace-schedule-run buffer)
                     (plist-get trigger :workspace-schedule-run)))
@@ -563,7 +563,7 @@ sessions, as an Emacs restart would."
 (niwa-deftest niwa-workspace-schedule--turn-settled ()
   ,test
   (test)
-  :doc "a run's first settled root request reports the run once, then Notify is the session's own"
+  :doc "a run's first settled root request reports the run once, then notify is the session's own"
   (niwa-workspace-schedule-test--with-workspace
     (let* ((schedule (niwa-workspace-schedule-test--create workspace :when "30m"))
            settled)
@@ -611,7 +611,7 @@ sessions, as an Emacs restart would."
 (niwa-deftest niwa-workspace-schedule-run-notified ()
   ,test
   (test)
-  :doc "only an emitted Notify during the scheduled turn marks the run"
+  :doc "only an emitted notify during the scheduled turn marks the run"
   (niwa-workspace-schedule-test--with-workspace
     (let* ((job (niwa-workspace-schedule-test--create workspace :when "every 20m"))
            (id (plist-get job :id)) notices
@@ -621,9 +621,9 @@ sessions, as an Emacs restart would."
                          (niwa-request--create :session niwa--session :fsm fsm :origin "/root"))
                         answer)
                     (niwa-pipeline-run-tool-outcome
-                     (niwa-tool-for-call "Notify") (lambda (value) (setq answer value))
+                     (niwa-tool-for-call "notify") (lambda (value) (setq answer value))
                      '(:text "CI red") (list :engine fsm :projection 'provider))
-                    (niwa-test--await 3 "Notify did not answer" answer)
+                    (niwa-test--await 3 "notify did not answer" answer)
                     (plist-get answer :result))))
         (dolist (expected '("Notified: CI red" "Duplicate notice suppressed."))
           (setq now (plist-get (niwa-workspace-schedule-get workspace id) :due))

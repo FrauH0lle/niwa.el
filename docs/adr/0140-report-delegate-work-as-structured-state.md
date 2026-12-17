@@ -25,10 +25,10 @@ A task answers an assignment with `Delegate report`, giving a `state`, a
   read it at `workspace://requests/ID`.
 - A task whose turn ends with a question open is not lost. Only a deleted
   task releases the request.
-- A turn that took up Router mail hides Ask, even in a chat whose owner once
+- A turn that took up Router mail hides `ask`, even in a chat whose owner once
   took it over, because nobody waits for an answer there. The alternative is
-  to route, make no call, or use Notify when a person must decide. An ordinary
-  wake in an owner-attended chat keeps Ask.
+  to route, make no call, or use `notify` when a person must decide. An ordinary
+  wake in an owner-attended chat keeps `ask`.
 
 ## Rationale
 

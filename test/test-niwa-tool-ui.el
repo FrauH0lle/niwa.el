@@ -99,7 +99,7 @@
   :doc "assembles the user-interaction tool surface"
   (progn
     (niwa-tool-ui--register)
-    (dolist (name '("Ask" "Agent" "InterruptAgent" "SendMessage" "WaitAgent"))
+    (dolist (name '("ask" "Agent" "InterruptAgent" "SendMessage" "WaitAgent"))
       (should (niwa-tool-get name)))
     (should-not (niwa-tool-get "ListAgents"))
     (should-not (niwa-tool-get "ToolSearch"))

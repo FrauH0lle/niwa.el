@@ -632,7 +632,7 @@ delegation authority."
           (:discoverable elisp)
           (:discoverable (:inspect executions))
           (:discoverable (:tool "execution-stop"))
-          (:discoverable (:tool "Ask"))
+          (:discoverable (:tool "ask"))
           (:discoverable (:tool ("niwa" "skill")))
           (:discoverable (:inspect skills))
           (:discoverable (:tool "task-write"))
@@ -663,7 +663,7 @@ modifies files."
           (:discoverable code)
           (:discoverable web)
           (:discoverable elisp)
-          (:discoverable (:tool "Ask"))
+          (:discoverable (:tool "ask"))
           (:discoverable (:tool ("niwa" "skill")))
           (:discoverable (:inspect skills))
           (:discoverable (:tool "task-write"))
@@ -689,7 +689,7 @@ review.  Cannot edit, write, or create files."
           (:discoverable read) (:tool "bash") (:tool ("niwa" "eval")) (:tool "execution-io")
           (:discoverable code)
           (:discoverable elisp)
-          (:discoverable (:tool "Ask")))
+          (:discoverable (:tool "ask")))
   :system-components
   '((role :file "agents/verifier.md")
     task-policy

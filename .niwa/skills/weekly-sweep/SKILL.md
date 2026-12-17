@@ -118,7 +118,7 @@ The architecture track runs this skill unattended, with the overrides in
 ## Steps
 
 1. **Intake**, while the user is still there. Ask at most eight questions in one
-   `Ask`:
+   `ask`:
    - the **target subscription** whose weekly quota the sweep spends:
      propose the preset's provider and show both subscriptions' weekly
      usage and reset times ([BUDGET.md](BUDGET.md)). If they pick the other

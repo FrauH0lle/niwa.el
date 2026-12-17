@@ -29,13 +29,13 @@ Assign work to a new or existing workspace task session or report back to its re
   with the revision you actually tested, the result and where any change is.
   It goes to whoever asked; it is not a push, a public reply or permission to
   act further. `progress` and `blocked` are not final: they update your record
-  for the owner and send nothing, so use them freely. When Ask is unavailable
+  for the owner and send nothing, so use them freely. When `ask` is unavailable
   and a decision blocks you, report `blocked` with your one open `question`
   and stop; don't guess. The owner answers in your session, and you finish
   with a final report. `question` replaces the open question; omit it to
   keep it, pass an empty string to clear it.
-- In a Router turn Ask is unavailable and nobody waits for an answer: route,
-  make no call, or use `Notify` when a person must decide.
+- In a Router turn `ask` is unavailable and nobody waits for an answer: route,
+  make no call, or use `notify` when a person must decide.
 
 ### When NOT to use `Delegate`
 

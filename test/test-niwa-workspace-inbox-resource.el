@@ -529,14 +529,14 @@
   (:doc "Inspection alone, Plan and limited Read never suggest actions" :quiet t)
   (niwa-roster-test--with-engines
     (setq-local niwa-preset-extra-tool-specs
-                '((niwa-lean (:inspect inbox)) (niwa-bash (:inspect inbox) (:tool "Inbox") (:tool "Schedule"))))
+                '((niwa-lean (:inspect inbox)) (niwa-bash (:inspect inbox) (:tool "Inbox") (:tool "schedule"))))
     (niwa-inbox-resource-test--observer workspace session)
     (let ((read '("Read" :file_path "workspace://inbox/full/threads/12")))
       (niwa-preset-apply 'niwa-bash)
       (pcase-let ((`(,names ,_ ,_ ,_ (,summary ,denied))
                    (niwa-roster-test--turn "Check receipt." `(,read ("Read" :file_path "workspace://schedules/")))))
         (should (member "Inbox" names))
-        (should (member "Schedule" names))
+        (should (member "schedule" names))
         (should (string-search "Alpine" summary))
         (should-not (string-match-p "Stored Inbox\\|Inbox actions:" summary))
         (should (string-search "Outside this inspection" denied)))

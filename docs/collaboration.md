@@ -2440,7 +2440,7 @@ relay links on platforms with the Push API, opt-in registers a service worker an
 room-scoped Web Push endpoint. Pending interactions wake only the subscribed
 guests they target. A user-started turn wakes all session subscribers
 when it finishes. Automatic turns, including Goal continuations and mailbox
-wakes from Monitors or background commands, finish quietly. `Notify` and
+wakes from Monitors or background commands, finish quietly. `notify` and
 terminal Goals instead wake subscribers deliberately, even if the
 user started the turn; they do not replace a user turn’s completion wake. The
 relay sends an empty push, so browser push services receive no session
@@ -2459,7 +2459,7 @@ browser permission.
 
 For workspace-wide notifications, open the lobby with a **full or owner**
 link and turn on its bell. The lobby
-wakes for `Notify` and terminal Goals from any
+wakes for `notify` and terminal Goals from any
 session in that workspace, even an unshared one. A user-started turn also
 wakes the lobby on completion only if the session is still shared through
 the relay. Opening `/browser` alone does not count.

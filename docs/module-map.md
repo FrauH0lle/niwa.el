@@ -314,12 +314,12 @@ Tools (each dispatches through niwa-pipeline)
   niwa-tool-web-registration.el web-search/web-fetch catalog and callback autoloads
   niwa-tool-web.el         web-search/web-fetch execution and rendering
   niwa-interaction-prompt.el  shared interaction overlay lifecycle
-  niwa-tool-ask.el         Ask handler, result renderer, registration
+  niwa-tool-ask.el         ask handler, result renderer, registration
   niwa-tool-ask-ui.el      Ask form state, controllers, and presentation
   niwa-tool-ui.el          Agent/InterruptAgent/SendMessage assembly
   niwa-tool-task.el        task-write + overlay
   niwa-tool-goal.el        goal-create/goal-update tools and root-request authority checks
-  niwa-tool-schedule.el    Schedule tool: root-only wake-ups and workspace schedules
+  niwa-tool-schedule.el    schedule tool: root-only wake-ups and workspace schedules
   niwa-tool-delegate.el    Delegate tool: root-only start and report over workspace coordination
   niwa-tool-inbox.el       Inbox tool: thread binding, hand-back and subscriptions
   niwa-tool-outbox.el      Outbox replies and draft pull requests for responsible sessions

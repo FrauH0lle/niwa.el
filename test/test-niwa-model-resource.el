@@ -189,7 +189,7 @@
       (setq-local gptel-tools nil niwa--session (niwa-session--create))
       (setq session niwa--session)
       (should-not (niwa-session-root-buffer session))
-      (should (string-search "Agent restricted; Schedule restricted; Delegate restricted"
+      (should (string-search "Agent restricted; schedule restricted; Delegate restricted"
                              (niwa-model-resource-test--page address session))))
     ;; The spool fixture would rebind this session as the current caller.
     (let ((attempt (niwa-resource-prepare 'read address (list :session session))))

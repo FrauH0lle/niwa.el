@@ -636,7 +636,7 @@ treats it like other agent mail, never as user input. Records are saved with
 the session; their wake mark is runtime state and is dropped, so after a
 restart unread records reach the model at its next turn without waking it.
 
-A due wake-up created through [Schedule](tools.md#schedule) is a root
+A due wake-up created through [schedule](tools.md#schedule) is a root
 `WAKE_UP` record from `/root` to `/root` whose body is the note and whose
 opening tag carries `schedule_id`, `scheduled_at`, `fired_at` and, when late,
 `overdue_by`. It wakes an idle root and releases an active root `WaitAgent`
@@ -826,19 +826,19 @@ and result notices instead of being repeated in the panel.
 
 Agents run their available tools directly, with the same
 [deployment boundary](permissions.md) and native checks on protected Niwa state
-as the root session. Interactions such as Ask are attributed with the requester's
+as the root session. Interactions such as `ask` are attributed with the requester's
 canonical path and rendered in the root view; child transcript views remain
 inspection-only. A turn blocked on an interaction remains active and consumes
 tree capacity. Interrupting the turn cancels only its own queued entries.
-Ask has no timeout, so it is not offered to an unattended root or its agents:
+`ask` has no timeout, so it is not offered to an unattended root or its agents:
 a root whose current or last turn was not started by the user (mail, Router,
 Inbox, schedule or background wake) and whose owner has never sent it a turn.
-The owner's first turn in the session takes it over and restores Ask, except
+The owner's first turn in the session takes it over and restores `ask`, except
 in a turn that took up Router mail, where nobody waits for an answer. A
-delegated task without Ask reports `blocked` with its one question instead:
+delegated task without `ask` reports `blocked` with its one question instead:
 the record stays open, shows the owner "needs you" and sends no mail
 ([ADR 0140](adr/0140-report-delegate-work-as-structured-state.md)). A Router
-turn routes, makes no call, or uses Notify.
+turn routes, makes no call, or uses `notify`.
 
 The retained-agent tree shares the root session's `sessions://current/work/` namespace,
 with session-owned `sessions://current/plans/` and workspace-owned `workspace://work/`
