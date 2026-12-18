@@ -164,6 +164,54 @@ and :reason.  Observer errors cannot affect tool execution.")
     niwa-pipeline--canonical-path-map)
   "Dynamic context `niwa-pipeline--step-handler' binds around a handler.")
 
+(defvar niwa-pipeline--in-flight (make-hash-table :test #'eq)
+  "Cancel cell of each unsettled tool call to its progress plist.
+The plist holds :tool-name, :tool-use-id, :session, :read-only, :started,
+the last :step entered and its :state (`running' or `deferred'), and
+:reported once the stall watchdog has reported it.  A call whose final
+callback never fired is otherwise indistinguishable from a slow one.")
+
+(defconst niwa-pipeline--stall-seconds 300
+  "Seconds an unsettled tool call runs before the watchdog reports it.")
+
+(defvar niwa-pipeline--stall-timer nil
+  "Timer checking `niwa-pipeline--in-flight' while calls are unsettled.")
+
+(defun niwa-pipeline--note-progress (context step state)
+  "Record that CONTEXT's tool call reached STEP in STATE."
+  (when-let* ((cell (plist-get context :cancel-cell))
+              (entry (gethash cell niwa-pipeline--in-flight)))
+    (setf (plist-get entry :step) step
+          (plist-get entry :state) state)))
+
+(defun niwa-pipeline--check-stalls ()
+  "Report each tool call unsettled past `niwa-pipeline--stall-seconds' once.
+Every call is recorded in telemetry; read-only calls, which should never
+run that long, also leave a message.  The timer stops once none remain."
+  (if (zerop (hash-table-count niwa-pipeline--in-flight))
+      (when niwa-pipeline--stall-timer
+        (cancel-timer niwa-pipeline--stall-timer)
+        (setq niwa-pipeline--stall-timer nil))
+    (maphash
+     (lambda (_cell entry)
+       (let ((age (- (float-time) (plist-get entry :started))))
+         (when (and (not (plist-get entry :reported))
+                    (>= age niwa-pipeline--stall-seconds))
+           (setf (plist-get entry :reported) t)
+           (ignore-errors
+             (niwa-telemetry-record-audit
+              (plist-get entry :session) 'tool-stalled
+              :tool-name (plist-get entry :tool-name)
+              :tool-use-id (plist-get entry :tool-use-id)
+              :step (plist-get entry :step)
+              :step-state (plist-get entry :state)
+              :duration-ms (round (* 1000 age))))
+           (when (plist-get entry :read-only)
+             (message "niwa: %s call %s unsettled for %ds at %s (%s); abort its turn to recover"
+                      (plist-get entry :tool-name) (plist-get entry :tool-use-id)
+                      (round age) (plist-get entry :step) (plist-get entry :state))))))
+     niwa-pipeline--in-flight)))
+
 (defun niwa-pipeline-handler-resumable (function)
   "Return FUNCTION wrapped to continue in the calling handler's context.
 An asynchronous handler that continues from a helper callback runs outside
@@ -667,6 +715,7 @@ ignoring duplicate outcome"
                     (setq settled 'cancel)
                     (funcall finish-telemetry 'cancelled 'request-cancelled))
                   (unless settled
+                    (niwa-pipeline--note-progress context step-name 'running)
                     (condition-case err
                         (niwa-pipeline--with-context-default-directory
                          context
@@ -723,6 +772,7 @@ ignoring duplicate outcome"
                            (let ((niwa-pipeline--slice-start (float-time))
                                  (niwa-pipeline--chain-depth 1))
                              (funcall execute))))))
+               (niwa-pipeline--note-progress context step-name 'deferred)
                (setq timer (niwa-transport-run-at-time 0.001 resume))))))))))
 
 
@@ -1822,6 +1872,12 @@ logged so a misbehaving CALLBACK cannot strand the pipeline."
               (setq called t)
               (let* ((classification (plist-get outcome :status))
                      (result (plist-get outcome :result))
+                     (progress (prog1 (gethash cancel-cell niwa-pipeline--in-flight)
+                                 (remhash cancel-cell niwa-pipeline--in-flight)
+                                 (when (and niwa-pipeline--stall-timer
+                                            (zerop (hash-table-count niwa-pipeline--in-flight)))
+                                   (cancel-timer niwa-pipeline--stall-timer)
+                                   (setq niwa-pipeline--stall-timer nil))))
                      (delivery
                       (if outcome-only-p
                           (if provider-p
@@ -1838,6 +1894,8 @@ logged so a misbehaving CALLBACK cannot strand the pipeline."
                  :call-source (plist-get metadata :source)
                  :request-id (and request (niwa-request-id request))
                  :outcome classification
+                 :step (plist-get progress :step)
+                 :step-state (plist-get progress :state)
                  :result-chars (and (stringp result) (length result))
                  :result-bytes (and (stringp result) (string-bytes result)))
                 (niwa-tool-repair-record-result
@@ -1878,6 +1936,17 @@ delivery: %S"
        :request-id (and request (niwa-request-id request))
        :origin (niwa-current-origin)
        :read-only (and (niwa-tool-read-only-p tool) t))
+      ;; shortcut: an entry whose call is never settled nor cancelled stays
+      ;; until Emacs exits; add an age cap if leaked entries show up.
+      (puthash cancel-cell
+               (list :tool-name (niwa-tool-name tool) :tool-use-id tool-use-id
+                     :session session :read-only (niwa-tool-read-only-p tool)
+                     :started (float-time) :step nil :state 'received
+                     :reported nil)
+               niwa-pipeline--in-flight)
+      (unless niwa-pipeline--stall-timer
+        (setq niwa-pipeline--stall-timer
+              (run-with-timer 60 60 #'niwa-pipeline--check-stalls)))
       (niwa-pipeline--tool-event 'started context)
       (niwa-pipeline--dispatch tool once-callback context steps)
       ;; Handler cleanup must run before this outer settlement canceller.

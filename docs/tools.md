@@ -317,6 +317,12 @@ then receives one canonical error result, `tool-finished` records one error,
 and the open step span records one cancelled terminal outcome. A late async
 continuation from the cancelled primitive is ignored.
 
+`tool-finished` also records the last pipeline `:step` the call entered and its
+`:step-state` (`running`, or `deferred` while waiting for its resume timer), so
+an aborted call shows where it stopped. A call still unsettled after five
+minutes is reported once as `tool-stalled` with the same fields and its
+`:duration-ms`; a read-only call also leaves a message suggesting to abort the turn.
+
 Interactive pipeline chains yield between steps after 20 ms of elapsed work
 or when input is pending, using an ordinary timer so Emacs can process input
 before the next step. A step never runs inside a remote command: a chain that

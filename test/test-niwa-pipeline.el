@@ -2259,6 +2259,51 @@ cover, so the permission step's warning about it is captured here."
 			tool (lambda (value) (setq result value)) nil)))
 		   (should (equal "done" result))
 		   (should-not started))
+			 :doc "a stalled call is reported once and its abort names the step"
+			 (let* ((session (niwa-session--create :name "stalled-pipeline"))
+				(tool (niwa-tool--create
+				       :name "NeverReturns"
+				       :handler (lambda (_callback _args) nil)
+				       :read-only-p t
+				       :async-p t))
+				(niwa-pipeline--in-flight (make-hash-table :test #'eq))
+				(niwa-pipeline--stall-timer nil)
+				events messages)
+			   (unwind-protect
+			       (with-temp-buffer
+				 (setq-local niwa--session session)
+				 (niwa-request-begin session)
+				 (cl-letf (((symbol-function 'niwa-telemetry-record)
+					    (lambda (_session event &rest props)
+					      (push (cons event props) events)))
+					   ((symbol-function 'message)
+					    (lambda (&rest args) (push args messages))))
+				   (niwa-pipeline-run-tool tool #'ignore nil)
+				   (should (timerp niwa-pipeline--stall-timer))
+				   (niwa-pipeline--check-stalls)
+				   (should-not (assq 'tool-stalled events))
+				   (maphash (lambda (_cell entry)
+					      (setf (plist-get entry :started) (- (float-time) 3600)))
+					    niwa-pipeline--in-flight)
+				   (niwa-pipeline--check-stalls)
+				   (niwa-pipeline--check-stalls)
+				   (should (= 1 (cl-count 'tool-stalled events :key #'car)))
+				   (should (equal "niwa-pipeline--step-handler"
+						  (plist-get (cdr (assq 'tool-stalled events)) :step)))
+				   (should (= 1 (length messages)))
+				   (niwa-request-end)
+				   (let ((finished (cdr (assq 'tool-finished events))))
+				     (should (equal "niwa-pipeline--step-handler"
+						    (plist-get finished :step)))
+				     (should (eq 'running (plist-get finished :step-state)))
+				     ;; The recorder's allowlist must keep both keys.
+				     (should (equal (list :step "s" :step-state 'running)
+						    (niwa-telemetry--safe-props
+						     (list :step "s" :step-state 'running)))))
+				   (should (zerop (hash-table-count niwa-pipeline--in-flight)))
+				   (should-not niwa-pipeline--stall-timer)))
+			     (when (timerp niwa-pipeline--stall-timer)
+			       (cancel-timer niwa-pipeline--stall-timer))))
 		 :doc "request cancellation settles an active pipeline exactly once"
 		 (let* ((session (niwa-session--create
 				  :name "cancel-pipeline"))

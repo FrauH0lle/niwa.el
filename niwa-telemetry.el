@@ -199,7 +199,7 @@ profile file larger and cost a little more per sample."
     :review-request-duration-ms :reviewed-count :roster-chars :rounds :rss-kb
     :scope :settled
     :skill-count :skill-name :skill-names :skip-gates :span-id
-    :specifier-key :stage :status :step :summary-context-source :summary-context-window
+    :specifier-key :stage :stall-seconds :status :step :step-state :summary-context-source :summary-context-window
     :summary-model :summary-reserve-tokens :summary-threshold :summary-usable-tokens
     :system-configuration :target-model :target-origin :target-pressure
     :target-reserve-tokens :target-threshold :target-truncated :target-usable-tokens
