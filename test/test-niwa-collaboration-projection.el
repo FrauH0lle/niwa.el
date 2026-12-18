@@ -21,6 +21,7 @@
 (require 'niwa-session-codec)
 (require 'niwa-session-durability)
 (require 'niwa-session-publication)
+(require 'niwa-session-artifacts)
 (require 'niwa-view-tool-render)
 
 (niwa-deftest niwa-collaboration--agent-mailbox ()
@@ -173,6 +174,7 @@
   :doc "browser tool rows bind exact IDs through out-of-order canonical settlement"
   (with-temp-buffer
     (niwa--transcript-org-mode)
+    (setq-local niwa--current-request (quote request)) ; settlement precedes turn end
     (let* ((data (current-buffer))
            (room (list :data-buffer data :guests (make-hash-table :test #'eql)
                        :tool-call-occurrences (make-hash-table :test #'equal)))
@@ -210,6 +212,7 @@
   :doc "nested pending approvals decorate only the child, and late events do not change terminal hints"
   (with-temp-buffer
     (niwa--transcript-org-mode)
+    (setq-local niwa--current-request (quote request))
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
                            :renderer #'ignore))
@@ -250,6 +253,7 @@
   :doc "nested bursts project once per publication and root settlement remains immediate"
   (with-temp-buffer
     (niwa--transcript-org-mode)
+    (setq-local niwa--current-request (quote request))
     (niwa-tool-register
      (niwa-tool--create :name "ToolCall" :category "niwa"
                           :renderer #'ignore))
@@ -316,6 +320,7 @@
   (:doc "real read hook/pipeline args bind identical siblings and settle out of order")
   (with-temp-buffer
     (niwa--transcript-org-mode)
+    (setq-local niwa--current-request (quote request))
     (let* ((data (current-buffer))
            (room (list :data-buffer data :guests (make-hash-table :test #'eql)
                        :tool-call-occurrences (make-hash-table :test #'equal)))
@@ -907,25 +912,42 @@ Emacs notice, the projected record and its group-summary entry then read it."
     (unwind-protect
         (cl-letf (((symbol-function 'niwa-session-codec-portable-authority-p)
                    (lambda (_) portable))
-                  ((symbol-function 'niwa-session-durability-lease-owned-p)
-                   (lambda (_) owned))
                   ((symbol-function 'niwa-session-publication-uncommitted-artifact)
                    (lambda (_ name) (and (equal name logical) staged))))
           ;; Without durable authority the plain descriptor path is no source.
           (should (equal (list 2 logical 'readable nil)
                          (niwa-collaboration--execution-archive-signature
-                          session descriptor)))
+                          session descriptor owned)))
           (setq portable t owned t)
           (let ((source (nth 3 (niwa-collaboration--execution-archive-signature
-                                session descriptor))))
+                                session descriptor owned))))
             (should (equal staged (car source)))
             (should (cadr source)))
           (setq owned nil)
           (should (equal (list 2 logical 'readable "published")
                          (niwa-collaboration--execution-archive-signature
-                          session descriptor))))
+                          session descriptor owned))))
       (delete-file plain)
-      (delete-file staged))))
+      (delete-file staged)))
+  :doc "prior execution scan checks lease ownership once for all archives"
+  (with-temp-buffer
+    (let ((session (niwa-session--create))
+          (checks 0))
+      (cl-letf (((symbol-function 'niwa-session-artifacts-transcript-segments)
+                 (lambda (&rest _)
+                   (list (list :number 1 :status 'missing)
+                         (list :number 2 :status 'missing)
+                         (list :number 3 :status 'missing)
+                         (list :number 4 :current-p t))))
+                ((symbol-function 'niwa-session-codec-portable-authority-p)
+                 (lambda (_) t))
+                ((symbol-function 'niwa-session-durability-lease-owned-p)
+                 (lambda (_) (cl-incf checks) nil))
+                ((symbol-function 'niwa-session-publication) #'ignore)
+                ((symbol-function 'niwa-session-publication-read) #'ignore)
+                ((symbol-function 'niwa-session-save-path) #'ignore))
+        (niwa-collaboration--prior-execution-ids session (current-buffer))
+        (should (= 1 checks))))))
 
 (provide 'test-niwa-collaboration-projection)
 ;;; test-niwa-collaboration-projection.el ends here

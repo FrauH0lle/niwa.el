@@ -461,6 +461,7 @@
 (niwa-deftest niwa-collaboration--post-tool/before-insertion
   (:doc "settlement broadcasts before gptel inserts the canonical tool result")
   (with-temp-buffer
+    (setq-local niwa--current-request (quote request)) ; settlement precedes turn end
     (let* ((room (list :data-buffer (current-buffer)
                        :tool-call-occurrences (make-hash-table :test #'equal)
                        :guests (make-hash-table :test #'eql)))
@@ -556,21 +557,46 @@
                                '(0 1 502 1003))))))))
 
 (niwa-deftest niwa-collaboration--project-records-hidden-poll
-  (:doc "a settled direct poll removes its pending card only after its hidden canonical row lands")
-  (let* ((landed nil)
-         (room (list :data-buffer (current-buffer)
-                     :pending-tools
-                     (list (list :id "poll" :kind "tool" :name "ToolCall"
-                                 :status "completed" :pending t
-                                 :baseline-tool-count 0 :baseline-record-count 0)))))
-    (cl-letf (((symbol-function 'niwa-collaboration--canonical-records)
-               (lambda (&rest _) nil))
-              ((symbol-function 'niwa-collaboration--suppressed-tool-landed-p)
-               (lambda (_data _entry) landed)))
-      (should (= 1 (length (niwa-collaboration--project-records room))))
-      (setq landed t)
-      (should-not (niwa-collaboration--project-records room))
-      (should-not (plist-get room :pending-tools)))))
+  (:doc "during a turn a settled direct poll stays pending until its hidden canonical row lands")
+  (with-temp-buffer
+    (let* ((landed nil)
+           (room (list :data-buffer (current-buffer)
+                       :pending-tools
+                       (list (list :id "poll" :kind "tool" :name "ToolCall"
+                                   :status "completed" :pending t
+                                   :baseline-tool-count 0 :baseline-record-count 0)))))
+      (setq-local niwa--current-request 'request)
+      (cl-letf (((symbol-function 'niwa-collaboration--canonical-records)
+                 (lambda (&rest _) nil))
+                ((symbol-function 'niwa-collaboration--suppressed-tool-landed-p)
+                 (lambda (_data _entry) landed)))
+        (should (= 1 (length (niwa-collaboration--project-records room))))
+        (setq landed t)
+        (should-not (niwa-collaboration--project-records room))
+        (should-not (plist-get room :pending-tools))))))
+
+(niwa-deftest niwa-collaboration--project-records/idle-retires-settled
+  (:doc "after the turn, settled unmatched rows retire without a transcript scan; running rows stay")
+  (with-temp-buffer
+    (let ((room (list :data-buffer (current-buffer)
+                      :pending-tools
+                      (list (list :id "aborted" :kind "tool" :name "read"
+                                  :status "failed" :pending t
+                                  :baseline-tool-count 0 :baseline-record-count 0)
+                            (list :id "live" :kind "tool" :name "read"
+                                  :status "running" :pending t
+                                  :baseline-tool-count 0 :baseline-record-count 0)))))
+      (setq-local niwa--current-request nil)
+      (cl-letf (((symbol-function 'niwa-collaboration--canonical-records)
+                 (lambda (&rest _) nil))
+                ((symbol-function 'niwa-collaboration--suppressed-tool-landed-p)
+                 (lambda (&rest _) (error "Idle projection must not scan"))))
+        (should (equal '("live")
+                       (mapcar (lambda (record) (plist-get record :id))
+                               (niwa-collaboration--project-records room))))
+        (should (equal '("live")
+                       (mapcar (lambda (entry) (plist-get entry :id))
+                               (plist-get room :pending-tools))))))))
 
 (niwa-deftest niwa-collaboration--clean-response
   (:doc "fails closed when canonical response projection is unavailable")

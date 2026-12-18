@@ -831,14 +831,16 @@ Both lists are in source order, so one pass pairs them."
                      t ids))))))
   ids)
 
-(defun niwa-collaboration--execution-archive-signature (session descriptor)
-  "Return source fingerprint for archived DESCRIPTOR in SESSION."
+(defun niwa-collaboration--execution-archive-signature (session descriptor owned)
+  "Return source fingerprint for archived DESCRIPTOR in SESSION.
+OWNED is whether this client holds SESSION's lease, checked once by the
+caller: each check reads the target clock with a control program."
   (let* ((number (plist-get descriptor :number))
          (logical (or (plist-get descriptor :logical)
                       (format "segment-%04d.chat.org" number)))
          (portable (niwa-session-codec-portable-authority-p session))
          (source (and portable
-                      (niwa-session-durability-lease-owned-p session)
+                      owned
                       (niwa-session-publication-uncommitted-artifact
                        session logical)))
          (publication (and portable
@@ -876,9 +878,12 @@ Unreadable archives do not suppress later source-backed breadcrumbs."
                                     (equal target-number
                                            (plist-get descriptor :number))))
                      collect descriptor)))
+         (owned (and descriptors
+                     (niwa-session-codec-portable-authority-p session)
+                     (niwa-session-durability-lease-owned-p session)))
          (signature (mapcar (lambda (descriptor)
                               (niwa-collaboration--execution-archive-signature
-                               session descriptor))
+                               session descriptor owned))
                             descriptors))
          (cache (and (not target-number) (buffer-live-p live-buffer)
                      (buffer-local-value
@@ -1757,9 +1762,15 @@ completion instead of seeing a duplicate tool card."
                                            (plist-get candidate :id))
                                 :id (plist-get entry :id))
                      :identity-fixed t)))
+          ;; Once the turn is over nothing more lands: an aborted batch's
+          ;; results never reach the transcript, and keeping its rows made
+          ;; every later publish rescan the whole transcript for them.
           (unless (and (not (equal status "running"))
-                       (niwa-collaboration--suppressed-tool-landed-p
-                        (plist-get room :data-buffer) entry))
+                       (or (not (let ((data (plist-get room :data-buffer)))
+                                  (and (buffer-live-p data)
+                                       (buffer-local-value 'niwa--current-request data))))
+                           (niwa-collaboration--suppressed-tool-landed-p
+                            (plist-get room :data-buffer) entry)))
             (push entry remaining)))))
     (setq remaining (nreverse remaining))
     ;; A room plist is never empty, so this mutates in place and the
