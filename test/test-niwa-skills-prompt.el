@@ -51,7 +51,7 @@
       (should-not (niwa-skills-prompt-section session))))
   :doc "plain guidance does not bypass explicit preparation"
   (let ((policy (niwa-system-render-prompt-file "prompts/system/skill-policy.md")))
-    (dolist (text '("$SkillName" "Quoted, escaped, or Markdown-code" "native skill"
+    (dolist (text '("$SkillName" "Quoted, escaped, or Markdown-code" "tools://skill"
                     "optional" "Search the skill catalog by purpose with grep" "Reading does not invoke"))
       (should (string-search text policy)))))
 
@@ -74,12 +74,12 @@
     (unwind-protect
         (progn
           (setf (niwa-session-skills session) (list skill))
-          (cl-letf (((symbol-function 'niwa-tool-get)
-                     (lambda (&rest _) tool)))
+          (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
+            (niwa-tool-register tool)
             (dolist (buffer buffers)
               (with-current-buffer buffer
                 (setq-local niwa--session session
-                            gptel-tools (list (gptel-make-tool :name "skill")))
+                            gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "skill"))))
                 (if (eq buffer (car buffers))
                     (setq-local niwa--current-request
                                 (niwa-request--create :id "root-1" :session session))
@@ -113,7 +113,7 @@
                 (setq gptel-tools nil)
                 (niwa-skills--post-tool-activate call)
                 (should-not (plist-get niwa-reminders--turn-events :items))
-                (setq gptel-tools (list (gptel-make-tool :name "skill")))
+                (setq gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "skill"))))
                 (niwa-skills--post-tool-activate
                  '(:tool-name "PathRead" :tool-input (:path "unrelated.txt")))
                 (should-not (plist-get niwa-reminders--turn-events :items))
@@ -122,7 +122,7 @@
       (mapc #'kill-buffer buffers)
       (delete-directory root t)))
 
-  :doc "offers path guidance only when this recipient has native skill"
+  :doc "offers path guidance for admitted Eval or independent native skill, not a closed bridge"
   (let* ((session (niwa-skills-test--make-session))
          (skill (niwa-skill--create :name "elisp" :path-patterns '("*.el")
                                     :active-p t :model-invocable-p t))
@@ -140,6 +140,11 @@
                   niwa--current-request (niwa-request--create :bridge-tools nil))
       (niwa-skills--post-tool-activate call)
       (should-not (plist-get (niwa-reminders--stage-turn-events (current-buffer)) :entries))
+      (setf (niwa-request-bridge-tools niwa--current-request) '("skill"))
+      (niwa-skills--post-tool-activate call)
+      (should (plist-get (niwa-reminders--stage-turn-events (current-buffer)) :entries))
+      (setq niwa-reminders--turn-events nil)
+      (setf (niwa-request-bridge-tools niwa--current-request) nil)
       (push (niwa-tool-gptel-tool (niwa-tool-ensure "skill")) gptel-tools)
       (niwa-skills--post-tool-activate call)
       (should (plist-get (niwa-reminders--stage-turn-events (current-buffer)) :entries))))
@@ -181,18 +186,18 @@
                        :name "docs" :path-patterns '("*.md") :active-p nil
                        :model-invocable-p t))
          (fake-tool (niwa-tool--create
-                     :name "apply-patch"
+                     :name "apply-patch" :category "niwa"
                      :handler #'ignore
                      :get-paths #'niwa-tool-patch--get-paths)))
     (unwind-protect
         (progn
           (setf (niwa-session-skills session) (list skill other-skill))
-          (cl-letf (((symbol-function 'niwa-tool-get)
-                     (lambda (_name &optional _cat) fake-tool)))
+          (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
+            (niwa-tool-register fake-tool)
             (with-temp-buffer
               (setq-local default-directory (file-name-as-directory root))
               (setq-local niwa--session session
-                          gptel-tools (list (gptel-make-tool :name "skill")))
+                          gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "skill"))))
               (setq-local niwa--current-request
                           (niwa-request--create :id "request-1"
                                                    :session session))
@@ -238,7 +243,7 @@
                     :active-p nil :model-invocable-p t
                     :workspace ws))
          (fake-tool (niwa-tool--create
-                     :name "read"
+                     :name "read" :category "niwa"
                      :handler #'ignore
                      :get-path (lambda (args) (plist-get args :path)))))
     (unwind-protect
@@ -246,11 +251,11 @@
           (setf (niwa-session-skills session)
                 (list skill user-only disabled))
           (niwa-skills-set-enabled disabled nil)
-          (cl-letf (((symbol-function 'niwa-tool-get)
-                     (lambda (_name &optional _cat) fake-tool)))
+          (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
+            (niwa-tool-register fake-tool)
             (with-temp-buffer
               (setq-local niwa--session session
-                          gptel-tools (list (gptel-make-tool :name "skill")))
+                          gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "skill"))))
               (setq-local niwa--current-request
                           (niwa-request--create :id "request-1"
                                                    :session session))

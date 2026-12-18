@@ -51,9 +51,13 @@ no per-note Discuss, Implement or Plan action: session permissions and Plan
 mode govern tools. Ask requires approval for mutations; it is not a read-only mode. Plan
 mode restricts project writes through the normal tool boundary, while allowing
 session-owned plan files and new review notes. The base preset defaults to
-`niwa-implement` and remains user-selectable, as do model, effort and permission
+`niwa-standard` and remains user-selectable, as do model, effort and permission
 mode. A settings transient uses the existing chat model selector; choices persist
-on an unsent note and update its live session after send. A separate durable note
+on an unsent note and update its live session after send. Taking settings from
+the first selected note made the model and tools depend on selection order.
+Before creating a draft, require matching presets, models and efforts across
+outer notes. Included descendants inherit omitted settings but cannot override
+them. Reopening uses the existing session's settings. A separate durable note
 layer restores isolation, input recording and keys after preset changes and
 resume. It preserves the base preset's `:system` and tools, filtering only the
 `journal`, `active-goal` and `goal-policy` prompt components. Explicit forks are
@@ -192,11 +196,14 @@ moves note links under the workspace without changing stored identity,
 attachment intent or the retention policy. A note link never sends the note.
 
 **The original note preset was fixed.** The first implementation used a dedicated
-`niwa-note` preset inheriting `niwa-implement`, and refused ordinary preset
+`niwa-note` preset inheriting the former Full preset, and refused ordinary preset
 changes to keep note isolation intact. The user required a chosen base preset,
 model, effort and permission mode before sending, with the same controls after
 send. Making note behavior a durable layer instead of a preset identity meets
 that requirement without discarding the chosen preset's system prompt or tools.
+When Full retired, notes followed the interactive default to Standard without
+changing the note layer. [Migration](../sessions.md#explicit-session-migration)
+updates saved references rather than aliasing a missing preset at resume.
 The dedicated re-ask command and duplicate close binding were also removed:
 follow-ups use the ordinary composer and `C-c C-z` is the note close key.
 

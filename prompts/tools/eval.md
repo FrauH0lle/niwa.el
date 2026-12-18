@@ -1,34 +1,27 @@
-Evaluate one Emacs Lisp form. Use `progn` for multiple forms.
+Evaluate one Emacs Lisp form (`progn` for multiple forms).
+`live` (default) runs inside the editor with its buffers and authority.
+Minibuffer questions and passphrase prompts fail rather than waiting.
+Arbitrary Lisp is not mediated by tool hooks or sandboxed.
+Do not use eval to bypass a tool denial.
 
-- `live` (default) runs inside the editor. Read live buffers and state, or call
-  a Niwa tool with `(niwa-call-tool "read" :file_path "README.md")`.
-  Read `tools://` for callable contracts. Call tools directly when their native schemas
-  are offered; call skill directly to load instructions.
-- `batch` starts a separate unconfined `emacs -Q --batch` process for each
-  invocation, with the current load path. It has no running editor state or
-  tool bridge. Use execution-io or execution-stop for a yielded
-  execution. Remote targets do not support batch eval.
+Only live eval can call Niwa tools.
+Read `tools://` for available tools and `tools://NAME` for arguments and invocation routes.
+Call skill directly when offered natively; use the same rule for other native tools.
+For tools offered through eval, use `niwa-call-tool`:
 
 ```elisp
 (let ((text (niwa-call-tool "read" :file_path "README.md")))
   (if (stringp text) (length text) text))
 ```
 
-Call arguments are keyword/value pairs. Use vectors for arrays, keyword plists
-for objects, `t`/`:json-false` for booleans. A call returns the tool's Lisp
-value. Failure signals `niwa-tool-error` and stops evaluation unless handled
-with `condition-case`. Children run the ordinary tool pipeline
-and have inspectable transcript rows. Async calls wait for a result or yield
-without keeping the command loop busy. Interrupting the turn stops evaluation
-and cancels pending work where possible. Continuing the conversation does not
-replay the expression or undo completed effects.
+Pass keyword/value pairs, vectors for arrays, keyword plists for objects and `t` or `:json-false` for booleans.
+Each call runs through the normal tool checks, appears in the transcript and waits for a result or yield.
+It returns the tool's Lisp value or signals `niwa-tool-error`, which stops evaluation unless caught with `condition-case`.
+Skill results reach the model even if Lisp discards them or a later form fails.
+Interrupting the turn cancels pending work where possible; completed effects are neither undone nor replayed.
 
-Arbitrary Lisp is not mediated by tool hooks. Native Lisp runs with the
-process's authority; it is not sandboxed. Keep editor work short. Do not use
-eval to work around a tool denial. For slow local Lisp computation use batch.
-Live eval cannot ask minibuffer questions: they and passphrase prompts signal
-an error.
-
-The result prints shared structure once: `#1=` labels an object and `#1#`
-refers to it. Printing inside the form does not; bind `print-circle` to `t`
-before printing a function, closure or struct yourself.
+`batch` starts a separate unconfined `emacs -Q --batch` process with the current load path but no editor state or tool bridge.
+It is unavailable on remote targets.
+Use `execution-io` or `execution-stop` for a yielded batch call.
+Results print shared objects once (`#1=` defines, `#1#` refers); bind `print-circle` to `t` when printing them yourself.
+See `niwa://docs/tools/eval.md` for specialist calls and `niwa://docs/tools/execution.md` for process and state details.

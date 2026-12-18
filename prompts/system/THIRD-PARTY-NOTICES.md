@@ -1,7 +1,7 @@
 # Third-party notices for prompt text
 
-`lean.md` and the short tool descriptions of the `niwa-lean` and `niwa-bash`
-presets in `niwa-presets.el` adapt wording from the Pi coding agent
+The interactive prompts and short tool descriptions for `niwa-standard`
+and `niwa-minimal` descend from wording adapted from the Pi coding agent
 (<https://github.com/badlogic/pi-mono>, `packages/coding-agent`, revision
 a49f8f3718a7c70b5ee795f30eac5214fa871804), under this licence:
 
@@ -29,7 +29,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-`bash.md` adapts wording from FreeHand
+The Minimal prompt (`bash.md`) descends from wording adapted from FreeHand
 (<https://github.com/microsoft/FreeHand>, `src/freehand/prompt.md`, revision
 67a968330f376e5b3791e2778caf27cd908c5781), under this licence:
 

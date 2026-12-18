@@ -67,7 +67,7 @@
   "niwa-collaboration")
 
 ;; `niwa-compact-run'
-(defvar niwa-compact-run-in-flight nil)
+(defvar niwa-compact-run-in-flight)
 
 ;; `niwa-goal'
 (declare-function niwa-goal-start "niwa-goal"
@@ -2225,9 +2225,6 @@ instead of the composer, preserving its draft."
     (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "A prompt hook is still running -- wait or abort first"))
   (when niwa-view--pending-skill-submission
     (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Skill preparation is still running -- wait or abort first"))
-  (when (buffer-local-value 'niwa-compact-run-in-flight niwa--data-buffer)
-    (message "niwa: compacting, please wait...")
-    (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Compaction in progress"))
   (when (buffer-local-value 'niwa-session--read-only-mode
                             niwa--data-buffer)
     (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Session is open read-only (another host holds the lock)"))
@@ -2262,19 +2259,24 @@ instead of the composer, preserving its draft."
              (submitted-draft
               (when (and active-request (not steering-input))
                 (niwa-view--visible-draft)))
-             (settling
-              (buffer-local-value 'niwa--turn-settlements-pending
-                                  niwa--data-buffer))
+             (compacting (buffer-local-value 'niwa-compact-run-in-flight
+                                             niwa--data-buffer))
+             (defer (or compacting
+                        (buffer-local-value 'niwa--turn-settlements-pending
+                                            niwa--data-buffer)))
              (occupied
               (and (not slash-parsed)
                    (niwa-view--occupied-root-workflow session))))
+        (when (and compacting (or slash-parsed steering-input fork-target))
+          (niwa-diagnostic-user-error (niwa-diagnostic-scope session)
+                                      "Wait for compaction or queue a plain follow-up"))
 	(when (and slash-parsed (niwa-view-historical-segment-p))
           (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer))
            "Slash commands are unavailable while viewing a historical segment"))
 	(when (and fork-target (not slash-parsed))
           (niwa-session-rewind-assert-stable-source
            session niwa--data-buffer "forking"))
-        (if (or active-request occupied settling)
+        (if (or active-request occupied defer)
             (let ((restore
                    (lambda ()
                      (when snapshot
@@ -2298,8 +2300,8 @@ instead of the composer, preserving its draft."
 		(funcall restore)
 		(niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer))
 		 "A request is already active -- wait or abort first"))
-               ((and settling (not steering-input))
-                ;; Publication still owns the old turn; the reply belongs next.
+               ((and defer (not steering-input))
+                ;; Neither a compacting nor a settling turn can take steering.
                 (niwa-view--queue-follow-up input))
                ((not active-request)
 		(funcall restore)
@@ -2644,7 +2646,8 @@ after the forwarded prompt, where the LLM's response will begin."
 (defun niwa-view--busy-requeued-p (submission on-busy)
   "Return non-nil when a busy session made ON-BUSY requeue SUBMISSION's input.
 Refuse a busy session when ON-BUSY is nil; return nil when it is idle."
-  (when (niwa-turn-busy-p niwa--data-buffer)
+  (when (or (niwa-turn-busy-p niwa--data-buffer)
+            (buffer-local-value 'niwa-compact-run-in-flight niwa--data-buffer))
     (unless on-busy
       (niwa-diagnostic-user-error (niwa-diagnostic-scope niwa--data-buffer)
                                   "The session became busy before dispatch"))
@@ -2665,9 +2668,6 @@ composer text this submission captured; a draft the user changed while
 asynchronous preparation ran is left alone instead of cleared.  ON-BUSY is
 called instead of refusing when another turn took the session first."
   (niwa-view--ensure-interactive-chat-view)
-  (when (buffer-local-value 'niwa-compact-run-in-flight niwa--data-buffer)
-    (message "niwa: compacting, please wait...")
-    (niwa-diagnostic-user-error (niwa-diagnostic-scope niwa--data-buffer) "Compaction in progress"))
   (niwa-session-durability-with-transaction
    (let* ((input (niwa--normalize-message-text input))
           (display-text (and display-text

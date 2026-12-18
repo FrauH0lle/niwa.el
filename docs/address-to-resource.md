@@ -196,11 +196,16 @@ Inspection does not start sessions, acknowledge notices or change timers.
 
 ## Prompt availability
 
-The Resources reminder gives one starting point per scheme, not an inventory.
-It always includes `niwa://` and `info://`. A matching request session adds
+The optional Resources reminder gives starting points, not an inventory.
+Before admission it is a general reference. Once admitted, callers without
+ordinary Read do not get the broad roster; inspection-only offers describe
+their narrower scope. The roster starts with `niwa://` and `info://`.
+A matching session adds
 `tools://` and `memory://`, plus `mcp://` when the local hub interface is
 available. A session workspace adds `workspace://`, `sessions://` and
-`artifact://`, even before the first save. The root's `sessions://` line
+`artifact://`, even before the first save. The Inbox hint requires the
+caller's Inbox grant. A direct journal hint requires known non-Inbox scope;
+otherwise `memory://` lists permitted sources. The root's `sessions://` line
 includes `sessions://current/attachments/`. When the session has an enabled
 skill with a source file, the separate Skills reminder points to `skill://`.
 
@@ -669,7 +674,7 @@ Snapshots are deleted on completion, failed admission, or helper teardown. No
 private journal directory enters the helper's read scope. An explicit workspace
 supports these operations without constructing a session.
 
-The main journal map observes published entries at most once every ten seconds;
+The optional journal map observes published entries at most once every ten seconds;
 local digest publication invalidates that observation. External additions and
 removals become visible at the next eligible observation. Completion uses only
 previously observed filenames, with no filesystem access. Both check age on

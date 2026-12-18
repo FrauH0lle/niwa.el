@@ -106,7 +106,7 @@
 
 ;; `niwa-reminders'
 (declare-function niwa-reminders--handle-inject
-                  "niwa-reminders" (fsm))
+                  "niwa-reminders" (fsm &optional validate))
 (declare-function niwa-reminders-format-block
                   "niwa-reminders" (content))
 (autoload 'niwa-reminders--handle-inject "niwa-reminders")

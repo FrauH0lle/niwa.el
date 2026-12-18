@@ -1,21 +1,7 @@
-Create a durable goal and start pursuing it in this conversation.
+Start a persistent Goal only when the user or trusted system or developer instructions explicitly request one.
+An ordinary task does not authorize automatic continuation across turns.
+Only the session root can start a Goal, outside Plan mode and with no unfinished Goal or pending accepted Plan handoff.
+Goal turns keep this session's tools; report missing capabilities instead of starting work that needs them.
 
-### When to use `goal-create`
-
-- The user or trusted system/developer instructions explicitly request creating
-  a goal, for example: "Create a goal for fixing the failing integration tests."
-
-### When NOT to use `goal-create`
-
-- An ordinary task does not implicitly request persistent Goal execution.
-- There is an unfinished goal, Plan mode is active, or an accepted Plan handoff
-  is pending. Creation cannot replace or resume unfinished work.
-- The objective needs tools this conversation lacks, such as editing in a
-  read-only discussion. Goal turns keep the current tools; say what is missing.
-
-### How to use `goal-create`
-
-- Preserve the full requested outcome in `objective`. Set `token_budget` only
-  when explicitly requested; omission uses the user's configured default.
-- Report the returned objective and budget, then continue working. No additional
-  confirmation is required. Active goals continue automatically between turns.
+Report the returned objective and budget, then continue without another confirmation.
+Goal accounting starts in this turn.

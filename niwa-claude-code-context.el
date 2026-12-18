@@ -98,6 +98,7 @@ Tool-result messages cannot acknowledge submitted input."
          (null (alist-get 'parent_tool_use_id message))
          (equal "user" (alist-get 'role (alist-get 'message message)))
          (sequencep parts) (not (stringp parts))
+         (not (seq-some (lambda (part) (equal "tool_result" (alist-get 'type part))) parts))
          parts)))
 
 (defun niwa-claude-code-context--echoed-images (parts)

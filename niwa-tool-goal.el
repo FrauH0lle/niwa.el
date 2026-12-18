@@ -313,8 +313,8 @@ own Goal turn before continuation.  The rejection that reaches
    :description "Create a persistent goal only when explicitly requested."
    :prompt-file "prompts/tools/goal-create.md"
    :handler #'niwa-tool-goal--handle-create
-   :args ((objective string :required "The full concrete objective to pursue.")
-          (token_budget integer :optional "Positive token limit, only when explicitly requested."))
+   :args ((objective string :required "Full requested outcome, nonblank.")
+          (token_budget integer :optional "Positive token limit, only when explicitly requested. Omit for the configured default."))
    :read-only-p t
    :groups (util))
   (niwa-define-tool
@@ -324,10 +324,10 @@ own Goal turn before continuation.  The rejection that reaches
    :handler #'niwa-tool-goal--handle-update
    :async-p t
    :args ((status string :required
-                  "Terminal goal status."
+                  "Request completion verification or immediately record a blocker."
                   :enum ["complete" "blocked"])
           (summary string :optional
-                   "Required for blocked: name the recurring condition and exact input or external change needed."))
+                   "Required and nonblank for blocked: name the recurring condition and exact input or external change needed. Ignored for complete."))
    :read-only-p t
    :groups (util)))
 

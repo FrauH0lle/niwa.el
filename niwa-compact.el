@@ -22,6 +22,7 @@
 (require 'niwa-compact-run)
 (require 'niwa-compact-target)
 (require 'niwa-history)
+(require 'niwa-models)
 (require 'niwa-transcript)
 
 ;; `gptel'
@@ -74,7 +75,7 @@
 
 ;; `niwa-reminders'
 (declare-function niwa-reminders--handle-inject
-                  "niwa-reminders" (fsm))
+                  "niwa-reminders" (fsm &optional validate))
 (declare-function niwa-reminders-stage-entry
                   "niwa-reminders" (fsm type body &optional commit))
 (declare-function niwa-reminders-stage-plan-mode
@@ -113,8 +114,8 @@
 (autoload 'niwa-view-stream-show-progress "niwa-view-stream")
 
 
-(defun niwa--compact-provider-wait (fsm)
-  "Inject reminders, record, and dispatch FSM's provider request."
+(defun niwa--compact-provider-send (fsm)
+  "Record and send FSM's provider request."
   (let* ((info (and fsm (gptel-fsm-info fsm)))
          (chat-buffer (and (listp info) (plist-get info :buffer))))
     (when (buffer-live-p chat-buffer)
@@ -137,6 +138,13 @@
                             gptel-reasoning-effort))
            :continuation (and (niwa--compact-continuation-wait-p fsm)
                               t)))))
+    (niwa-history-note-dispatch info)
+    (niwa-gptel-retry-dispatch fsm)))
+
+(defun niwa--compact-provider-wait (fsm)
+  "Inject reminders, record, and dispatch FSM's provider request."
+  (let* ((info (and fsm (gptel-fsm-info fsm)))
+         (chat-buffer (and (listp info) (plist-get info :buffer))))
     ;; Edited-file diffs are helper processes, prepared before staging so
     ;; this transition never waits on one.  A cancelled request stops a
     ;; pending preparation and ends the turn, since nothing else would move
@@ -155,19 +163,43 @@
            (when (funcall cancel)
              (gptel--fsm-transition fsm 'ABRT))))))))
 
+(define-error 'niwa-context-too-large "Request exceeds usable context")
+
 (defun niwa--compact-provider-dispatch (fsm)
   "Stage context and reminders into FSM's payload, then send it."
   ;; This is the final dispatch seam for both ordinary and rebuilt
   ;; continuation payloads.  Committing reminders any earlier lets
   ;; successful auto-compaction discard their injected message.
   (niwa-context-delivery-stage fsm)
-  (niwa-reminders--handle-inject fsm)
-  (niwa-history-note-dispatch (gptel-fsm-info fsm))
-  (niwa-gptel-retry-dispatch fsm))
-
+  (let* ((info (gptel-fsm-info fsm))
+         (buffer (plist-get info :buffer))
+         (validate
+          (lambda (data)
+            (with-current-buffer buffer
+              (let* ((policy (niwa-compact-estimation-target-policy info))
+                     (usable (niwa-model-usable-input-tokens policy))
+                     (estimate (niwa-compact-estimation-estimate-data-tokens data)))
+                (when (> estimate usable)
+                  (signal 'niwa-context-too-large (list estimate usable))))))))
+    (condition-case err
+        (niwa-reminders--handle-inject fsm validate)
+      (:success (niwa--compact-provider-send fsm))
+      (niwa-context-too-large
+       (with-current-buffer buffer
+         (plist-put info :niwa-context-refused t)
+         (when (bound-and-true-p niwa--session)
+           (niwa-telemetry-record niwa--session 'context-refused
+                                  :request-id (plist-get info :niwa-request-id)
+                                  :estimate (cadr err) :target-usable-tokens (caddr err)))
+         (let ((reason (format (concat "Request not sent: estimated %d tokens exceed %d usable. "
+                                       "Compact manually or use a larger context window.")
+                               (cadr err) (caddr err))))
+           (unless (plist-get info :niwa-agent-invocation)
+             (niwa-goal-pause-runtime-failure buffer reason))
+           (niwa--compact-terminate-request fsm " Context full" reason 'size)))))))
 
 (defcustom niwa-compact-auto t
-  "Whether niwa automatically compacts persisted sessions."
+  "Whether to automatically summarize persisted agents and legacy chats."
   :type 'boolean
   :group 'niwa)
 
@@ -177,7 +209,7 @@
 
 (defun niwa--compact-auto-eligible-p ()
   "Return non-nil when automatic compaction may run in this buffer."
-  (and niwa-compact-auto
+  (and (eq niwa-compaction 'legacy) niwa-compact-auto
        (not niwa--compact-auto-disabled)
        (not niwa-compact-run-in-flight)
        (not (bound-and-true-p niwa-session--read-only-mode))
@@ -186,6 +218,7 @@
 (defun niwa--compact-auto-ineligible-reason ()
   "Return a short reason automatic compaction cannot run, or nil."
   (cond
+   ((eq niwa-compaction t) "context is model-directed")
    ((not niwa-compact-auto) "auto-compaction is disabled")
    (niwa--compact-auto-disabled "auto-compaction is disabled after repeated failures")
    (niwa-compact-run-in-flight "compaction is already in progress")
@@ -198,37 +231,38 @@
 
 (defun niwa--compact-should-compact-p (&optional token-estimate)
   "Return automatic compaction admission for TOKEN-ESTIMATE, or nil."
-  (let* ((estimate (or token-estimate (niwa-compact-estimation-estimate-tokens)))
-         (target-policy (niwa-compact-estimation-target-policy))
-         (admission
-          (niwa-compact-estimation-admission estimate target-policy))
-         (eligible (and admission (niwa--compact-auto-eligible-p)))
-         (ineligible-reason (and admission
-                                 (not eligible)
-                                 (niwa--compact-auto-ineligible-reason)))
-         (decision
-          (cond
-           ((not admission) nil)
-           (eligible admission)
-           (t
-            (niwa--warn-once
-             (niwa-diagnostic-scope (current-buffer))
-             (list 'compact-auto-ineligible (buffer-name))
-             "Auto-compaction skipped: %s"
-             (or ineligible-reason "session is not eligible"))
-            nil))))
-    (when (bound-and-true-p niwa--session)
-      (apply #'niwa-telemetry-record
-             niwa--session 'compaction-threshold-evaluated
-             :estimate estimate
-             :estimate-source
-             (niwa-compact-estimation-baseline-source)
-             :admitted (and decision t)
-             :target-pressure (and admission
-                                   (plist-get admission :target-pressure))
-             :ineligible-reason ineligible-reason
-             (niwa-compact-estimation-telemetry-inputs estimate target-policy)))
-    decision))
+  (when (eq niwa-compaction 'legacy)
+    (let* ((estimate (or token-estimate (niwa-compact-estimation-estimate-tokens)))
+           (target-policy (niwa-compact-estimation-target-policy))
+           (admission
+            (niwa-compact-estimation-admission estimate target-policy))
+           (eligible (and admission (niwa--compact-auto-eligible-p)))
+           (ineligible-reason (and admission
+                                   (not eligible)
+                                   (niwa--compact-auto-ineligible-reason)))
+           (decision
+            (cond
+             ((not admission) nil)
+             (eligible admission)
+             (t
+              (niwa--warn-once
+               (niwa-diagnostic-scope (current-buffer))
+               (list 'compact-auto-ineligible (buffer-name))
+               "Auto-compaction skipped: %s"
+               (or ineligible-reason "session is not eligible"))
+              nil))))
+      (when (bound-and-true-p niwa--session)
+        (apply #'niwa-telemetry-record
+               niwa--session 'compaction-threshold-evaluated
+               :estimate estimate
+               :estimate-source
+               (niwa-compact-estimation-baseline-source)
+               :admitted (and decision t)
+               :target-pressure (and admission
+                                     (plist-get admission :target-pressure))
+               :ineligible-reason ineligible-reason
+               (niwa-compact-estimation-telemetry-inputs estimate target-policy)))
+      decision)))
 
 ;;;###autoload
 (defun niwa-compact (&optional aggressive instructions)
@@ -253,8 +287,8 @@ With prefix argument AGGRESSIVE, compact without preserving a recent
          :aggressive aggressive
          :instructions instructions)))))
 
-(defun niwa--compact-terminate-request (fsm status err &optional aborted)
-  "Move FSM to its error state after compaction failure ERR, or ABRT if ABORTED.
+(defun niwa--compact-terminate-request (fsm status err &optional kind)
+  "End FSM after ERR.  KIND is `size', `abort' or nil for compaction failure.
 
 STATUS is the gptel status shown before the terminal transition.  gptel
 settles a turn from its terminal states, so a compaction that refuses to
@@ -271,12 +305,15 @@ a request that will never reach them."
         (kill-buffer data))
       (plist-put info :data nil))
     (gptel--update-status status 'error)
-    (unless aborted
-      (plist-put info :status (format "Compaction failed: %s" err))
-      (plist-put info :error
-                 (list :type "compaction_error" :message (format "%s" err))))
+    (unless (eq kind 'abort)
+      (let ((size (eq kind 'size)))
+        (plist-put info :tokens nil)
+        (plist-put info :status (if size err (format "Compaction failed: %s" err)))
+        (plist-put info :error
+                   (list :type (if size "context_length_exceeded" "compaction_error")
+                         :message (format "%s" err)))))
     (setf (gptel-fsm-info fsm) info)
-    (gptel--fsm-transition fsm (if aborted 'ABRT 'ERRS))))
+    (gptel--fsm-transition fsm (if (eq kind 'abort) 'ABRT 'ERRS))))
 
 (defun niwa--compact-auto-failure (fsm chat-buffer err)
   "Surface automatic compaction failure ERR for CHAT-BUFFER and end FSM."
@@ -323,6 +360,8 @@ set already stored on FSM's info plist."
             (progn
               (with-current-buffer chat-buffer
                 (save-excursion
+                  ;; Pending tool rows have not necessarily passed through autosave.
+                  (niwa-transcript-normalize-properties)
                   (goto-char (point-max))
                   (let ((mark-active nil))
                     (setq prompt-buffer
@@ -453,14 +492,13 @@ PENDING-START, when non-nil, begins the continuation batch that must survive."
         (niwa--compact-provider-wait fsm)
       (with-current-buffer agent-buffer
         (let* ((target (niwa-compact-target-agent-target invocation))
-               (target-policy
-                (or (plist-get info :niwa-compaction-target-policy)
-                    (niwa-compact-estimation-target-policy)))
+               (target-policy (niwa-compact-estimation-target-policy info))
                (estimate
                 (niwa-compact-estimation-estimate-data-tokens
                  (plist-get info :data)))
                (auto-ready
                 (and niwa-compact-auto
+                     (not (niwa-working-context-enabled-p info))
                      (not niwa--compact-auto-disabled)
                      (not niwa-compact-run-in-flight)))
                (admission
@@ -494,16 +532,11 @@ PENDING-START, when non-nil, begins the continuation batch that must survive."
     (when (and (niwa--compact-continuation-wait-p fsm)
                (buffer-live-p chat-buffer))
       (with-current-buffer chat-buffer
-        (let* ((target-policy
-                (or (plist-get info :niwa-compaction-target-policy)
-                    (let ((gptel-backend
-                           (or (plist-get info :backend) gptel-backend))
-                          (gptel-model
-                           (or (plist-get info :model) gptel-model)))
-                      (niwa-compact-estimation-target-policy))))
+        (let* ((target-policy (niwa-compact-estimation-target-policy info))
                (token-estimate
-                (niwa-compact-estimation-estimate-data-tokens
-                 (plist-get info :data)))
+                (when (eq niwa-compaction 'legacy)
+                  (niwa-compact-estimation-estimate-data-tokens
+                   (plist-get info :data))))
                (gptel-backend (plist-get target-policy :backend))
                (gptel-model (plist-get target-policy :model))
                (gptel-reasoning-effort
@@ -606,7 +639,7 @@ state machine."
                        (gptel--request-params effective-request-params))
                    (niwa-compact-estimation-target-policy)))
                 (admission
-                 (unless niwa-compact-run-in-flight
+                 (unless (or niwa-compact-run-in-flight (eq niwa-compaction t))
                    (let ((gptel-backend effective-backend)
                          (gptel-model effective-model)
                          (gptel-max-tokens effective-max-tokens)
@@ -651,7 +684,7 @@ state machine."
                              (continue-with-snapshot))
                             ((and niwa-compact-run-callback-aborted-p
                                   (not (plist-get info :niwa-request-id)))
-                             (niwa--compact-terminate-request fsm " Abort" err t))
+                             (niwa--compact-terminate-request fsm " Abort" err 'abort))
                             (err
                              (niwa--compact-auto-failure
                               fsm source-buffer err))

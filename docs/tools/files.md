@@ -27,6 +27,8 @@ are not filesystem paths.
 | `sessions://` | Yes | IDs | Summaries | Workspace roots and mail targets |
 | `sessions://current`, `sessions://SID` | Yes | No | No | Coordination metadata, not transcript access |
 | `workspace://work/`, `sessions://SID/work/`, `sessions://SID/plans/` | Yes | Yes | Yes | Shared work, private files and plans |
+| `sessions://current/attachments/` | List | Display names | Metadata and delivered text | Owning root's verified uploads and pasted images |
+| `sessions://SID/attachments/ID` | Yes | No | Metadata and delivered text | Owning root only; follow a returned link |
 | `sessions://SID/executions/` | Yes | IDs | List | Live status; exact ID is Read-only |
 | `sessions://SID/executions/output/` | Yes | Yes | Text | Persisted tool/execution output |
 | `sessions://SID/tasks/` | Yes | IDs | Summaries | Task status, owners and blockers |
@@ -81,6 +83,15 @@ searches the visible exchange bodies and cites exact turn read lines. Follow
 a returned turn link for the request, answers, calls, bounded results and
 delivered messages. Standalone messages and live edits remain on the root.
 
+Only the owning session's `/root` can access attachments. Neither transcript
+access nor a copied exchange grants access. When selected, the Resources
+reminder includes the link for a workspace root with ordinary read, even if
+the list is empty. Inspection-only read does not cover attachments.
+Follow the returned link, not the display name. Read it for metadata and
+bounded text, an image or a PDF, or to learn why the content is unavailable.
+grep searches verified delivered text and metadata, not images or PDF contents.
+Attachments cannot be patched.
+
 Read `workspace://history/` for saved titles, dates and `sessions://SID/history/`
 links. glob matches session IDs. grep searches saved root conversations, not
 unsaved edits or child transcripts. Follow a turn link for the saved exchange
@@ -104,20 +115,19 @@ Unopened sources are read without visiting buffers; live sources include
 unsaved edits. This read-only family is distinct from working files under
 `workspace://work/` and cannot be an apply-patch target.
 
-Use `sessions://current/work/` for private files and `sessions://current/plans/`
-for plans. Coordination peers can inspect plans, not read private files or edit
-your plans. Draft edits never launch a plan. Accepted archives are immutable.
- `workspace://work/RELATIVE-PATH`
-belongs to the workspace and persists across sessions. Search before creating
-notes and update relevant existing files. Working-file descendants and explicit
-memory file descendants can be apply-patch targets, subject to Plan and native
-write checks. So can an HTML artifact's authored files,
-`artifact://ID/files/PATH`: Read `artifact://ID/files` lists them and
-`artifact://ID/files/PATH` reads one; grep searches the text files at or under
-either. Bare, root-only, and memory union addresses
-are discovery surfaces, not patch targets. Journal records are dated evidence,
-not current instructions; they remain read-only. Private pending journal state
-is unavailable.
+Use `sessions://current/work/` for private files and `sessions://current/plans/` for plans.
+Coordination peers can inspect plans, not read private files or edit your plans.
+Draft edits never launch a plan; managed snapshots and accepted archives are immutable.
+Plan permits patches only under those session roots or, in a private Plan draft, separately to files inside the draft.
+See [apply-patch](applypatch.md#adds-deletes-and-moves) for source and destination restrictions.
+
+`workspace://work/RELATIVE-PATH` belongs to the workspace and persists across sessions.
+Search before creating notes and update relevant existing files.
+Outside Plan, working files, explicit memory files and authored HTML artifact files can be patch targets subject to native write checks.
+Read `artifact://ID/files` to list files and `artifact://ID/files/PATH` to read one; grep searches text at or under either.
+Bare, root-only and memory union addresses are for discovery, not patching.
+Journal records are read-only dated evidence, not current instructions.
+Private pending journal state is unavailable.
 
 Read of `workspace://work/` or a shared descendant directory generates bounded
 note rows. Search each collection separately.
@@ -134,7 +144,7 @@ where SOURCE-KEY is the full lowercase SHA-256 source identity from discovery.
 Use the returned address as written. Append `/README.md` for a descendant.
 Reading source does not invoke a skill or prepare its dependencies.
 
-MCP locators encode the entire server name and native resource URI as separate
+MCP addresses require MCP hub support. Locators encode the entire server name and native resource URI as separate
 URI components: `mcp://ENCODED-SERVER/ENCODED-RESOURCE-URI`. Encode internal
 slashes, colons, fragments, percent signs, spaces, and Unicode. Reading
 `mcp://ENCODED-SERVER` lists only its advertised resources. Neither catalog
@@ -187,10 +197,10 @@ read(file_path="docs/design.pdf", pages="2-4")
 ```
 
 `max_width`, `max_height`, and `max_tokens` resize images or rendered PDF pages
-and require ImageMagick (`magick` or `convert`). Omit them when original media
-is suitable. They are not text-output limits. `offset` and `limit` are text
-line controls and cannot select image/PDF content. Omit them for media; zero
-values and the default `limit=2000` are tolerated as absent.
+and require ImageMagick (`magick` or `convert`).
+They do not limit text or resize a native PDF document.
+Omit `offset`, `limit` and `char_offset` for media.
+Image and PDF reads ignore valid line ranges but reject a positive `char_offset`.
 
 ```text
 read(file_path="screenshots/failure.png", max_width=1600)
@@ -230,43 +240,28 @@ the observed line bounds and a concrete last-page `read` call using the visible
 path or resource address. The suggested page is no wider than the requested
 limit or the 2000-line default. Use that returned range rather than guessing a
 tail offset; bounds describe this read, not a promise about a growing file.
-Empty content still returns successfully as empty text.
+Empty content is a successful read; a zero-byte file returns an explicit empty-file notice.
 
-glob returns up to 100 entries by default with a 30 KiB hard output cap.
-grep bounds output at 200 KiB. Content mode previews overlong lines with
-ripgrep's 2000-column limit and an omission marker. grep's `head_limit` and zero-based `offset`
-select returned lines/entries. `head_limit` defaults to 250; zero removes that
-page limit while retaining the other bounds. Paging does not make an unbounded
-search cheap.
-For an omitted long-line tail, use read on the result's source and line with
-`limit=1`, then follow its character-page continuations. grep's `offset` pages
-search results, not characters within a match.
-For a bounded content page, collection stops after at most
-`min(1000, offset + head_limit + 1)` matches per file. The extra match preserves
-truncation reporting; context lines remain part of the returned line budget.
-Unlimited content keeps the existing 1000-match per-file ceiling, and count
-mode still counts every match.
-Resource content matches carry their source address on each line, so paging
-does not discard the filename needed to follow a match with read. This includes
-single-directory and explicit-file searches. Resource filename lists are converted
-to logical entries before applying glob and grep page limits; ripgrep's internal
-NUL separators do not turn an entire list into one returned entry.
-Bounded resource content keeps only the requested offset, page and one extra
-line before formatting source addresses; a dense search does not format every
-per-file match merely to return a small global page.
-Normal oversized-result persistence can provide an artifact for further reads.
+glob returns up to 100 entries and 30 KiB; grep returns up to 200 KiB.
+The ripgrep timeout defaults to 20 seconds.
+After a timeout or output limit, narrow the path or pattern and retry.
+Even a saved result cannot recover matches omitted by the search itself.
+Result order is unspecified, so successive pages are not a stable snapshot.
 
-Both searches stop at the configured search timeout (20 seconds by default).
-Timeout/output-limit messages identify partial output; narrow the path or
-pattern before retrying. Result order is unspecified, so pagination across
-changing searches is not a stable snapshot or proof of exhaustive coverage.
+Both searches include hidden files and exclude version-control metadata.
+glob includes ignored files; grep respects ignore rules unless an explicit path or positive glob selects ignored content.
+Directory glob patterns are relative to `path` and cannot be absolute or traverse `..`.
+grep uses ripgrep regex syntax, not Emacs regex syntax: `^[(]defcustom` matches a literal opening parenthesis at line start.
+With `multiline=true`, matches may span lines and `.` matches newlines.
 
-glob includes hidden and ignored files. grep includes hidden files but respects
-ordinary traversal ignores; an explicit path or positive glob can select
-ignored content. Both exclude version-control metadata. A directory-qualified
-glob is relative to `path`; absolute patterns and `..` traversal are rejected.
+grep's zero-based `offset` skips output lines or entries, not characters within a match.
+`head_limit` defaults to 250; zero removes only this page limit.
+In `content` mode, headings and context count against the page limit.
+For ordinary files ripgrep collects up to `min(1000, offset + head_limit + 1)` matches per file, including one extra to detect truncation when possible.
+With `head_limit=0` the 1,000-match ceiling still applies.
+Resource content lines include source addresses so a page can start mid-file.
+For lines clipped by ripgrep's 2,000-column preview, read that source line with `limit=1` and follow the `char_offset` continuations.
 
-grep uses ripgrep regex syntax, not Emacs regex syntax. For example,
-`^[(]defcustom` matches a literal opening parenthesis. Set `multiline=true` only
-when the pattern needs to match across lines. Context controls apply to content
-mode, not file lists or counts.
+`count` bypasses the content match ceiling, not the output limits.
+For files, ripgrep counts matching lines, not occurrences, unless multiline mode and the pattern allow matches across lines, in which case it counts matches.
+For resources mapped to read views, counts refer to distinct matching lines in those views.

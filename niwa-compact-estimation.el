@@ -12,16 +12,27 @@
 
 (require 'cl-lib)
 (require 'niwa-models)
+(require 'niwa-structs)
 (require 'niwa-telemetry)
 (require 'niwa-telemetry-usage)
 (require 'niwa-transcript-audit)
+(require 'niwa-working-context)
 
 ;; `gptel-request'
+(declare-function gptel-fsm-state "ext:gptel-request" (cl-x) t)
 (defvar gptel--request-params)
 (defvar gptel-backend)
 (defvar gptel-max-tokens)
 (defvar gptel-model)
 (defvar gptel-reasoning-effort)
+
+;; `niwa-agent-conversation'
+(autoload 'niwa-agent-conversation-fenced-p "niwa-agent-conversation")
+
+;; `niwa-agents'
+(declare-function niwa-agent-invocation-runtime-fsm "niwa-agents" (cl-x) t)
+(declare-function niwa-agent-invocation-started-at "niwa-agents" (cl-x) t)
+(declare-function niwa-agent-invocation-transcript-status "niwa-agents" (cl-x) t)
 
 ;; `niwa-models'
 (defvar niwa-model-context-limit)
@@ -47,36 +58,94 @@ token usage remains authoritative once a request has completed."
 (defvar-local niwa-compact-estimation--known-token-baseline nil
   "Last known non-compaction request token baseline plist.")
 
-(defvar niwa-context-meter)
 (defvar niwa--agent-invocation)
 
+(defvar-local niwa-context-meter-pricing nil
+  "Benchmark pricing routes, each (BACKEND MODEL COST).
+BACKEND is the gptel backend object, MODEL its model symbol and COST
+a pinned models.dev cost plist in USD per million tokens.  No lookup
+or network access takes place during a request.")
+
 (defvar-local niwa-compact-estimation--usage-totals nil
-  "Running plist (:input :cached :output :started) over recorded responses.
-Feeds the opt-in `niwa-context-meter'; :started is a `float-time'.")
+  "Conversation meter totals and last measured input, independent of admission.
+The :started time is in seconds; :usd is nil once any cost is unknown.")
 
 (defvar-local niwa-compact-estimation--counted-usage nil
-  "The provider usage plist last added to the totals, compared with `eq'.")
+  "Last usage object counted, or its dispatch turn for a missing sample.")
 
-(defun niwa-compact-estimation--accumulate-usage (usage)
-  "Add provider USAGE plist (:input :cached :output) to the running totals.
-Only for root chats with `niwa-context-meter' on; the same USAGE object,
-recorded at both TPRE and DONE for one response, counts once."
-  (when (and (bound-and-true-p niwa-context-meter)
-             (not (bound-and-true-p niwa--agent-invocation))
-             usage (not (eq usage niwa-compact-estimation--counted-usage)))
-    (setq niwa-compact-estimation--counted-usage usage)
-    (niwa-compact-estimation--add-usage usage)))
+(defun niwa-context-meter-cost (usage cost)
+  "Price one gptel USAGE at COST in USD, or nil if unknown.
+COST is a models.dev cost plist, optionally with one context tier.
+Cache writes are already included in gptel's :input, reads are not."
+  (when-let* ((input (plist-get usage :input))
+              (cached (plist-get usage :cached))
+              (written (or (plist-get usage :cache) 0))
+              (output (plist-get usage :output))
+              ((and (cl-every #'natnump (list input cached written output))
+                    (<= written input))))
+    (when-let* ((tiers (plist-get cost :tiers)))
+      (let* ((higher (and (sequencep tiers) (= 1 (length tiers)) (seq-first tiers)))
+             (tier (plist-get higher :tier))
+             (limit (plist-get tier :size)))
+        (setq cost (and (equal (plist-get tier :type) "context")
+                        (natnump limit) (> limit 0)
+                        (if (> (+ input cached) limit) higher cost)))))
+    (cl-loop for count in (list (- input written) cached written output)
+             for key in '(:input :cache_read :cache_write :output)
+             for rate = (plist-get cost key)
+             when (and (> count 0) (not (and (numberp rate) (<= 0 rate) (< rate 1.0e+INF))))
+             return nil
+             when (> count 0) sum (* count rate) into total
+             finally return (and cost (/ total 1e6)))))
 
-(defun niwa-compact-estimation--add-usage (usage)
-  "Add USAGE to the running totals."
-  (let ((totals (or niwa-compact-estimation--usage-totals
-                    (list :input 0 :cached 0 :output 0
-                          :started (float-time)))))
+(defun niwa-compact-estimation--add-usage (backend model usage)
+  "Add USAGE for BACKEND and MODEL without changing the last root reading."
+  (let ((totals niwa-compact-estimation--usage-totals))
     (dolist (key '(:input :cached :output))
-      (let ((n (plist-get usage key)))
-        (when (natnump n)
-          (setq totals (plist-put totals key (+ n (plist-get totals key)))))))
-    (setq niwa-compact-estimation--usage-totals totals)))
+      (when-let* ((n (plist-get usage key)) ((natnump n)))
+        (cl-incf (plist-get totals key) n)))
+    (setf (plist-get totals :usd)
+          (when-let* ((previous (plist-get totals :usd))
+                      (route (cl-find-if (lambda (row) (and (eq (car row) backend)
+                                                           (eq (cadr row) model)))
+                                         niwa-context-meter-pricing))
+                      (cost (niwa-context-meter-cost usage (nth 2 route))))
+            ;; Freehand rounds the running total after each request.
+            (string-to-number (format "%.6f" (+ previous cost)))))))
+
+(defun niwa-compact-estimation-record-summary-usage (result)
+  "Charge a compaction RESULT without advancing the root turn or context."
+  (when (and (eq niwa-compaction t) niwa-compact-estimation--usage-totals)
+    (niwa-compact-estimation--add-usage
+     (plist-get result :backend) (plist-get result :model)
+     (list :input (plist-get result :input-tokens) :cached (plist-get result :cached-tokens)
+           :cache (plist-get result :cache-write-tokens) :output (plist-get result :output-tokens)))))
+
+(defun niwa-compact-estimation--accumulate-usage (info model input)
+  "Record INFO's response for MODEL with measured prompt size INPUT.
+TPRE and DONE can observe the same usage object; count it once."
+  (when (and (eq niwa-compaction t)
+             (or (not niwa--agent-invocation)
+                 (and (eq niwa--agent-invocation (plist-get info :niwa-agent-invocation))
+                      (niwa-working-context-enabled-p info))))
+    (let* ((usage (plist-get info :tokens))
+           (sample (or usage (plist-get info :niwa-meter-turn) 0))
+           (request (plist-get info :niwa-request)))
+      (unless (or (eq sample niwa-compact-estimation--counted-usage)
+                  (and (not usage) (plist-get info :error)))
+        (setq niwa-compact-estimation--counted-usage sample)
+        (unless niwa-compact-estimation--usage-totals
+          (setq niwa-compact-estimation--usage-totals
+                (list :input 0 :cached 0 :output 0 :turn 0 :usd 0.0
+                      :started (float-time (if niwa--agent-invocation
+                                               (niwa-agent-invocation-started-at niwa--agent-invocation)
+                                             (and (niwa-request-p request)
+                                                  (niwa-request-started-at request)))))))
+        (niwa-compact-estimation--add-usage (plist-get info :backend) model usage)
+        (cl-incf (plist-get niwa-compact-estimation--usage-totals :turn))
+        (setf (plist-get niwa-compact-estimation--usage-totals :context) (or input 0)
+              (plist-get niwa-compact-estimation--usage-totals :window)
+              (or (niwa-model-context-window model) niwa-model-context-limit))))))
 
 (defun niwa-compact-estimation--file-local-variables-start ()
   "Return position where file-local variables block begins, or nil.
@@ -110,14 +179,15 @@ block."
   (append '(:max-tokens nil :request-params nil)
           (niwa-model-resolve-workload 'summarization)))
 
-(defun niwa-compact-estimation-target-policy ()
-  "Return the current request's model policy for compaction budgeting."
-  (list :backend gptel-backend
-        :model gptel-model
-        :effort (and (boundp 'gptel-reasoning-effort)
-                     gptel-reasoning-effort)
-        :max-tokens gptel-max-tokens
-        :request-params gptel--request-params))
+(defun niwa-compact-estimation-target-policy (&optional info)
+  "Return the realized request policy from INFO or current model settings."
+  (or (plist-get info :niwa-compaction-target-policy)
+      (list :backend (or (plist-get info :backend) gptel-backend)
+            :model (or (plist-get info :model) gptel-model)
+            :effort (or (plist-get info :reasoning-effort)
+                        (bound-and-true-p gptel-reasoning-effort))
+            :max-tokens gptel-max-tokens
+            :request-params gptel--request-params)))
 
 (defun niwa-compact-estimation-policy-threshold-tokens (policy)
   "Return the compaction threshold for model POLICY."
@@ -181,7 +251,7 @@ fallback budgets, not provider confirmation or native Claude admission."
     (and (listp context)
          (plist-get context :niwa-context-summary))))
 
-(defun niwa-compact-estimation-record-token-baseline (fsm)
+(cl-defun niwa-compact-estimation-record-token-baseline (fsm)
   "Record FSM's active-context baseline for future estimates.
 
 Context-summary requests are ignored so their token
@@ -192,6 +262,19 @@ count never becomes the baseline for the chat buffer."
               (chat-buffer (plist-get info :buffer))
               ((buffer-live-p chat-buffer)))
     (with-current-buffer chat-buffer
+      (when-let* ((agent (plist-get info :niwa-agent-invocation)))
+        (unless (and (eq agent niwa--agent-invocation)
+                     (eq fsm (niwa-agent-invocation-runtime-fsm agent))
+                     (not (niwa-agent-conversation-fenced-p agent)))
+          (cl-return-from niwa-compact-estimation-record-token-baseline)))
+      (niwa-working-context-settle fsm info)
+      ;; No new provider input: keep the previous baseline, not the full originals.
+      (when (or (plist-get info :niwa-context-refused)
+                (and (plist-get info :niwa-agent-invocation)
+                     (not (or (memq (gptel-fsm-state fsm) '(TPRE DONE))
+                              (eq (niwa-agent-invocation-transcript-status niwa--agent-invocation)
+                                  'completed)))))
+        (cl-return-from niwa-compact-estimation-record-token-baseline))
       (let* ((provider-usage (plist-get info :tokens))
              (cumulative-usage (plist-get info :tokens-full))
              (provider-input
@@ -222,7 +305,8 @@ count never becomes the baseline for the chat buffer."
                          provider-count
                        fresh-estimate))
              (request-id (plist-get info :niwa-request-id)))
-        (niwa-compact-estimation--accumulate-usage provider-usage)
+        (when (or (not niwa--agent-invocation) (plist-get info :niwa-history-start))
+          (niwa-compact-estimation--accumulate-usage info model provider-input))
         (setq niwa-compact-estimation--known-token-baseline
               (list :tokens chosen
                     :source source
@@ -387,7 +471,8 @@ run."
                            source-buffer))
             (prompt-fresh (niwa-compact-estimation-estimate-buffer-tokens
                            prompt-buffer)))
-        (if niwa-compact-estimation--known-token-baseline
+        (if (and niwa-compact-estimation--known-token-baseline
+                 (not (niwa-working-context-record)))
             (+ source-estimate (max 0 (- prompt-fresh source-fresh)))
           prompt-fresh)))))
 

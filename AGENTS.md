@@ -9,10 +9,13 @@ integration.
 
 ## Coding standards
 
-Before designing or implementing a change, editing maintained documentation,
-or reviewing a diff, read [CODING_STANDARDS.md](CODING_STANDARDS.md). It owns
-the deep-harness, compatibility and migration, ADR, and documentation review
-rules, and points to the development guide's conventions.
+Read [CODING_STANDARDS.md](CODING_STANDARDS.md) in full for diff review.
+For other work, read the sections that apply:
+
+- Design and implementation: [deep harness through responsiveness](CODING_STANDARDS.md#deep-harness).
+  Preserve user state and host authority. Follow [no backwards compatibility](CODING_STANDARDS.md#no-backwards-compatibility);
+  read the migration rules there when touching stored data.
+- Behavior changes and maintained docs: [ADRs and documentation](CODING_STANDARDS.md#adrs-are-revisable).
 
 When explaining order, flow, ownership, or a tradeoff to a human, including in
 chat and reviews, see [Visual aids](CODING_STANDARDS.md#visual-aids).
@@ -42,17 +45,19 @@ contracts remain in the documentation map above.
 
 ## Development contract
 
-Before planning or implementing code changes, writing or running tests,
-compiling, or committing, read [docs/development.md](docs/development.md).
-It owns dependency setup, upstream checkout procedures, code conventions,
-test structure, diagnostic handling, and compilation commands. Its
-[checks table](docs/development.md#checks-before-committing) fixes the test
-tier: the affected tier before every commit, the full suite and fresh-file
-lane before merging a branch and in CI.
+Use the relevant sections of the [development guide](docs/development.md):
 
-Before changing prompts, requests, callbacks, tool calls, presets, buffers,
-transcripts, session flow, agents, or coordination, follow the development
-guide's [gptel source rule](docs/development.md#gptel-source-rule).
+- Code changes: [code style](docs/development.md#code-style) and, for dependencies
+  or entry points, [loading and initialization](docs/development.md#loading-and-initialization).
+- Before changing prompts, requests, callbacks, tool calls, presets, buffers,
+  transcripts, session flow, agents or coordination, follow the
+  [gptel source rule](docs/development.md#gptel-source-rule).
+- Writing tests: [testing conventions](docs/development.md#testing-conventions).
+  Running checks: [testing](docs/development.md#testing), [byte compilation](docs/development.md#byte-compilation)
+  or the relevant acceptance check. The [checks table](docs/development.md#checks-before-committing)
+  requires the affected tier before every commit and full then fresh-file
+  before merging a branch.
+- Setup, packaging and deployment: consult their instructions when working on them.
 
 For interactive commands, see [README.md](README.md#usage).
 

@@ -157,7 +157,8 @@ disable the cap."
   "When non-nil, require trust for project hooks and skill injections.
 
 Project hook configs and skill manifests are trusted by file hash via
-`niwa-hooks-trust-project'.  User hooks are always trusted."
+`niwa-hooks-trust-project'.  User hooks are always trusted.
+Project prompt overrides always require explicit review."
   :type 'boolean
   :group 'niwa)
 
@@ -589,21 +590,49 @@ Without SCOPE the source is user-wide configuration."
   "Return the user hook trust database path."
   (file-name-concat niwa-user-dir "trusted-hooks.eld"))
 
-(defun niwa-hooks--read-trust-db ()
-  "Read the trusted hook hash database."
+(defun niwa-hooks--single-file-id (file)
+  "Return FILE's identity, nil if absent, or signal on links and special files."
+  (let ((attrs (file-attributes file)))
+    (cond
+     ((and attrs (not (file-attribute-type attrs))
+           (equal 1 (file-attribute-link-number attrs)) (file-regular-p file))
+      (file-attribute-file-identifier attrs))
+     ((or attrs (file-symlink-p file) (file-exists-p file))
+      (signal 'file-error (list "Expected an unlinked regular file" file))))))
+
+(defun niwa-hooks--read-trust-db (&optional strict)
+  "Read the project trust database, granting nothing on failure.
+With STRICT, signal read failures so a writer cannot replace unknown data."
   (let ((file (niwa-hooks--trust-file)))
-    (if (file-readable-p file)
-        (condition-case nil
-            (niwa-hooks--read-lisp-file file)
-          (error nil))
-      nil)))
+    (condition-case err
+        (with-temp-buffer
+          (let ((id (niwa-hooks--single-file-id file)))
+            (insert-file-contents file)
+            (unless (and id (equal id (niwa-hooks--single-file-id file)))
+              (error "Project trust store changed during read")))
+          (let* ((read-eval nil)
+                 (records (read (current-buffer))))
+            (skip-chars-forward " \t\r\n")
+            (unless (and (eobp) (proper-list-p records)
+                         (cl-every (lambda (r) (and (proper-list-p r) (keywordp (car r)))) records))
+              (error "Invalid project trust records"))
+            records))
+      (error
+       (unless (and (eq (car err) 'file-missing) (not (file-symlink-p file)))
+         (niwa--warn-once 'global (list 'trust-unreadable file)
+                          "Cannot read %s; repair it to use project trust: %s"
+                          file (error-message-string err))
+         (when strict (signal (car err) (cdr err))))))))
 
 (defun niwa-hooks--write-trust-db (db)
   "Write trusted hook hash database DB atomically."
-  (let ((print-length nil)
+  (let ((file (niwa-hooks--trust-file))
+        (print-length nil)
         (print-level nil)
         (print-quoted t))
-    (niwa--write-file-atomically (niwa-hooks--trust-file) (prin1-to-string db))))
+    (niwa-hooks--single-file-id file)
+    (niwa--write-file-atomically file (prin1-to-string db) nil nil
+                                 (unless (file-remote-p file) #'niwa-hooks--single-file-id))))
 
 (defun niwa-hooks--update-trust-db (update)
   "Write UPDATE applied to the trust database's current contents.
@@ -614,7 +643,7 @@ change is either seen by UPDATE or waits for this write."
    (list (directory-file-name
           (file-name-directory (niwa-hooks--trust-file))))
    (lambda (_lock)
-     (niwa-hooks--write-trust-db (funcall update (niwa-hooks--read-trust-db))))))
+     (niwa-hooks--write-trust-db (funcall update (niwa-hooks--read-trust-db t))))))
 
 (defun niwa-hooks--config-snapshot (file)
   "Return FILE's path, SHA256 hash, and decoded content from one read."
@@ -1131,9 +1160,66 @@ ELIGIBLE receives a (PATH . HASH) pair for each candidate file."
   "Return non-nil if RECORD belongs to workspace ID."
   (and (keywordp (car-safe record)) (equal (plist-get record :workspace-id) id)))
 
+(defun niwa-hooks--prompt-snapshot (workspace file)
+  "Read a regular Markdown FILE in WORKSPACE's prompt tree, excluding links."
+  (let* ((root (file-name-as-directory (expand-file-name (niwa-workspace-root workspace))))
+         (dir (file-name-concat root ".niwa/prompts/"))
+         (coding-system-for-read 'utf-8))
+    (ignore-error file-error
+      (when (and (stringp file) (string-prefix-p dir file) (string-suffix-p ".md" file)
+                 (equal file (expand-file-name file))
+                 (cl-loop with path = root
+                          for part in (split-string (substring file (length root)) "/")
+                          never (file-symlink-p (setq path (file-name-concat path part))))
+                 (niwa-hooks--single-file-id file))
+        (niwa-hooks--config-snapshot file)))))
+
+(defun niwa-hooks-prompt-store-eligible-p (workspace)
+  "Return non-nil for local user settings independent of WORKSPACE.
+With nil WORKSPACE check only the global prompt store's location."
+  (ignore-error file-error
+    (let ((root (and workspace (niwa-workspace-root workspace)))
+          (user (directory-file-name (expand-file-name niwa-user-dir))))
+      (and (file-name-absolute-p niwa-user-dir) (not (file-remote-p user))
+           (equal user (file-truename user))
+           (or (not workspace)
+               (and root (or (file-remote-p root) (not (file-in-directory-p user root)))))))))
+
+(defun niwa-hooks-approved-prompt-snapshots (workspace)
+  "Return WORKSPACE's approved (RELATIVE . SNAPSHOT) prompt overrides.
+RELATIVE is relative to .niwa/prompts/.  Use SNAPSHOT's `:content' directly:
+it was decoded from the bytes that matched the reviewed `:hash' and `:path'.
+Only prompt grants count, regardless of `niwa-hooks-require-project-trust'."
+  (when (and workspace (niwa-hooks-prompt-store-eligible-p workspace))
+    (cl-loop with id = (niwa-hooks--workspace-id workspace)
+             with dir = (file-name-concat (niwa-workspace-state-dir workspace) "prompts/")
+             for record in (niwa-hooks--read-trust-db)
+             for file = (plist-get record :prompt)
+             for snapshot = (and file (niwa-hooks--trust-record-for-p record id)
+                                 (niwa-hooks--prompt-snapshot workspace file))
+             when (and snapshot (equal (plist-get snapshot :hash) (plist-get record :hash)))
+             collect (cons (substring file (length dir)) snapshot))))
+
+(defun niwa-hooks--prompt-reviews (workspace previous opening eligible)
+  "Snapshot WORKSPACE prompts for review against PREVIOUS grants.
+When OPENING, include only new or changed prompts satisfying ELIGIBLE."
+  (let* ((state (directory-file-name (niwa-workspace-state-dir workspace)))
+         (dir (file-name-concat state "prompts"))
+         (case-fold-search nil))
+    (when (and (not (file-symlink-p state)) (not (file-symlink-p dir)) (file-directory-p dir))
+      (cl-loop for file in (ignore-error file-error (directory-files-recursively dir "\\.md\\'" nil t))
+               for snapshot = (niwa-hooks--prompt-snapshot workspace file)
+               for hash = (plist-get snapshot :hash)
+               for old = (and opening (cl-find file previous :key (lambda (r) (plist-get r :prompt))
+                                               :test #'equal))
+               when (and snapshot (not (equal hash (plist-get old :hash)))
+                         (funcall eligible 'prompt (cons file hash)))
+               collect snapshot))))
+
 ;;;###autoload
 (defun niwa-hooks-trust-project (&optional workspace confirm)
   "Trust WORKSPACE's hook configs, executable skills, and enabled plugin hooks.
+Only a confirmed interactive review can also approve project prompt overrides.
 Interactively, use the current buffer's workspace and list all reviewed files.
 With CONFIRM equal to `on-open', ask only about changed or new files, and
 remember a refusal for the same content.  Other non-nil CONFIRM values ask
@@ -1147,17 +1233,26 @@ explicitly even after a refusal.  Trust is keyed by workspace, path and hash."
     (cl-return-from niwa-hooks--review-project nil))
   (require 'niwa-skills-core)
   (require 'niwa-plugin-registry)
-  (let* ((workspace (or workspace (niwa-workspace-current)))
-         (id (niwa-hooks--workspace-id workspace))
+  (setq workspace (or workspace (niwa-workspace-current)))
+  ;; Even a failed or declined review must discard previously cached rules.
+  (remhash (niwa-hooks--config-cache-key workspace) niwa-hooks--config-rules-cache)
+  (let* ((id (niwa-hooks--workspace-id workspace))
          (opening (eq confirm 'on-open))
          (skills (niwa-skills-project-files (niwa-workspace-root workspace)))
          (entries (when (or (not opening) niwa-hooks-require-project-trust)
                     (niwa-hooks--project-trust-entries workspace skills (not opening))))
          (previous (cl-remove-if-not (lambda (r) (niwa-hooks--trust-record-for-p r id))
-                                     (niwa-hooks--read-trust-db)))
+                                     (condition-case nil (niwa-hooks--read-trust-db t)
+                                       (error (cl-return-from niwa-hooks--review-project nil)))))
          (decline (lambda (scope file) (list :workspace-id id :declined (cons scope file))))
          (eligible (lambda (scope file)
                      (not (and opening (member (funcall decline scope file) previous)))))
+         (prompts (when (and confirm (niwa-hooks-prompt-store-eligible-p workspace))
+                    (niwa-hooks--prompt-reviews workspace previous opening eligible)))
+         ;; A prompt grant has no :path, so it can never authorize a hook or skill.
+         (prompt-grants (cl-loop for prompt in prompts
+                                 collect (list :workspace-id id :prompt (plist-get prompt :path)
+                                               :hash (plist-get prompt :hash))))
          (changes (cl-loop for entry in entries
                            for delta = (niwa-hooks--trust-delta
                                         entry (and opening
@@ -1174,28 +1269,32 @@ explicitly even after a refusal.  Trust is keyed by workspace, path and hash."
                   (append (mapcar #'car project-files)
                           (cl-loop for review in plugins append (mapcar #'car (caddr review)))))))
          (decisions (append (mapcar (lambda (f) (funcall decline nil f)) project-files)
+                            (cl-loop for p in prompts
+                                     collect (funcall decline 'prompt (cons (plist-get p :path)
+                                                                           (plist-get p :hash))))
                             (cl-loop for (_ review files) in plugins
                                      append (mapcar (lambda (f) (funcall decline (plist-get review :binding) f))
                                                     files)))))
-    ;; Even declining must discard rules cached before a trusted file changed.
-    (remhash (niwa-hooks--config-cache-key workspace) niwa-hooks--config-rules-cache)
-    (when paths
-      (let ((yes (or (not confirm) (niwa-hooks--confirm-trust workspace paths user-invoked))))
+    (when (or paths prompts)
+      (let ((yes (or (not confirm) (niwa-hooks--confirm-trust workspace paths user-invoked prompts))))
         (when (or yes opening)
           (when yes
             (niwa-plugins-approve-project-hook-reviews workspace plugins))
           (let* ((approved (mapcar (lambda (d) (plist-get d :entry)) changes))
+                 (prompt-paths (mapcar (lambda (p) (plist-get p :path)) prompts))
                  (approved-paths (mapcar (lambda (r) (plist-get r :path)) approved)))
             (niwa-hooks--update-trust-db
              (lambda (db)
                (if yes
-                   (append approved
+                   (append approved prompt-grants
                            (cl-remove-if
                             (lambda (old)
                               (or (member old decisions)
                                   (and (niwa-hooks--trust-record-for-p old id)
-                                       (or (member (plist-get old :path) approved-paths)
-                                           (and (not opening) (not (plist-member old :declined)))))))
+                                       (if-let* ((file (plist-get old :prompt)))
+                                           (member file prompt-paths)
+                                         (or (member (plist-get old :path) approved-paths)
+                                             (and (not opening) (not (plist-member old :declined))))))))
                             db))
                  (cl-union decisions db :test #'equal)))))
           (remhash (niwa-hooks--config-cache-key workspace) niwa-hooks--config-rules-cache)
@@ -1204,26 +1303,33 @@ explicitly even after a refusal.  Trust is keyed by workspace, path and hash."
           (cond
            ((not yes) (message "niwa: project trust unchanged"))
            (plugins (message "niwa: project and plugin trust updated"))
-           (t (message "niwa: trusted %d project file(s)" (length entries)))))))))
+           (t (message "niwa: trusted %d project file(s)" (+ (length entries) (length prompts))))))))))
 
 ;;;###autoload
 (defun niwa-hooks-review-project-on-open (workspace)
-  "Offer to review WORKSPACE's executable project resources in the UI."
+  "Offer to review WORKSPACE's executable resources and prompt overrides."
   (when (and (not noninteractive) (called-interactively-p 'interactive))
     (niwa-hooks--review-project workspace 'on-open t)))
 
-(defun niwa-hooks--confirm-trust (workspace paths &optional user-invoked)
-  "List PATHS for WORKSPACE and ask for approval only when USER-INVOKED."
+(defun niwa-hooks--confirm-trust (workspace paths &optional user-invoked prompts)
+  "Show WORKSPACE's PATHS and PROMPTS for approval only when USER-INVOKED."
   (when (and (not noninteractive) user-invoked)
     (save-window-excursion
       (with-current-buffer (get-buffer-create "*niwa trust*")
         (let ((inhibit-read-only t))
           (erase-buffer)
-          (insert "Trusting lets its hooks run and its skills use tools.\n"
-                  "Either way, the agent runs with your permissions: Niwa has no sandbox.\n\n"
-                  "Review these files and scripts before agreeing:\n")
-          (dolist (path paths)
-            (insert "  " (niwa-hooks--display-name path) "\n"))
+          (when paths (insert "Trusting lets its hooks run and its skills use tools.\n"))
+          (when prompts
+            (insert "Prompt overrides can replace system instructions and tool descriptions.\n"))
+          (insert "Either way, the agent runs with your permissions: Niwa has no sandbox.\n")
+          (when paths
+            (insert "\nReview these files and scripts before agreeing:\n")
+            (dolist (path paths)
+              (insert "  " (niwa-hooks--display-name path) "\n")))
+          (dolist (prompt prompts)
+            (insert "\nPrompt: " (niwa-hooks--display-name (plist-get prompt :path)) "\n")
+            (dolist (line (split-string (plist-get prompt :content) "\n"))
+              (insert "  | " (niwa-hooks--display-name line) "\n")))
           (goto-char (point-min))
           (special-mode))
         (pop-to-buffer (current-buffer))

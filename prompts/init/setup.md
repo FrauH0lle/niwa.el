@@ -1,9 +1,5 @@
 Set up niwa-native repository guidance for this workspace.
 
-You are running inside niwa. Your job is to inspect the repository,
-ask only the useful setup questions, and then create or improve the
-files that make future agent work in this workspace sharper.
-
 Workspace root: {{WORKSPACE_ROOT}}
 Working directory: {{WORKING_DIRECTORY}}
 Project target: {{TARGET_FILE}}
@@ -16,19 +12,10 @@ Hooks file: {{HOOKS_FILE}}
 Hooks scripts: {{HOOKS_DIR}}
 User-provided focus: {{ARGUMENTS}}
 
-## Outcome
+## Choose scope
 
-Produce high-signal, repo-specific guidance. Prefer a small accurate
-artifact over a comprehensive but generic one. Reuse useful material
-from existing AI instruction files, but convert it to niwa-native
-shape when writing new files.
-
-## Phase 1: Choose Scope
-
-Use `ask` before making edits. Ask what to set up and include compact
-previews when a choice would materially change the files.
-
-Good first questions:
+Use `ask` before editing to settle what to set up.
+Incorporate the user's focus into the first question and skip questions it already answers.
 
 - Instruction target:
   - `{ label: "Project AGENTS.md (Recommended)", description: "Shared repo guidance committed with the project." }`
@@ -40,122 +27,46 @@ Good first questions:
   - `{ label: "Hooks only", description: "Add lifecycle automation without skills." }`
   - `{ label: "Neither, just instructions", description: "Only write instruction files." }`
 
-If `{{ARGUMENTS}}` is non-empty, incorporate that focus into the first
-question or skip any question it clearly answers.
+## Inspect and propose
 
-## Phase 2: Explore
+Check the repository's structure, conventions, tests, existing agent instructions, skills, memory and hooks.
+Verify commands against manifests, build files or CI rather than relying on the README alone.
+Ask only about material gaps, such as private workflow preferences, expensive checks or whether project hooks should be committed.
+Don't ask for permission to continue after each phase.
 
-Inspect the repository's structure, commands, tests, conventions, and
-existing agent instructions before writing. Delegate a bounded survey when it
-can make useful independent progress alongside your inspection.
+Before writing, summarize the proposed files and use `ask` for approval.
+Use object options with `label` and `description`, appending ` (Recommended)` to exactly one label per question.
+When a choice materially changes the files, show a compact preview.
+If showing a preview, put it in `sample` for every option in that question; otherwise omit `sample` from all options.
+An unanswered question is not approval.
 
-Prioritize:
+## Write only the agreed files
 
-- `README*`, package manifests, build files, lockfiles, workspace config
-- test, lint, format, typecheck, codegen, CI, pre-commit, release config
-- `AGENTS.md`, `AGENTS.local.md`, `.cursor/rules/`,
-  `.cursorrules`, `.github/copilot-instructions.md`, `.windsurfrules`,
-  `.clinerules`, `opencode.json`, `.mcp.json`
-- existing `.agents/skills/`, `.agents/memory/`, `.niwa/skills/`,
-  `.niwa/memory/`, `.niwa/hooks.json`, `.niwa/hooks/`
-- `git worktree list`, when sibling worktrees may carry fresher local
-  guidance
+Keep accurate project-specific guidance and adapt applicable rules from other agent files to niwa.
+Use `# Repository Guidelines` for a new shared file unless the project has a better title.
+Include exact development and verification commands, focused tests, ownership boundaries, enforced or unusual conventions, and setup, generation or release pitfalls.
+Omit generic advice, speculative rules, file inventories and documentation dumps.
 
-Prefer executable truth over prose. Validate commands from manifests or
-CI instead of copying stale README instructions blindly.
+Keep private preferences, local paths and checkout-specific workflows in `AGENTS.local.md`, not shared guidance.
+Add `AGENTS.local.md` to `.gitignore` when it should stay private.
+If already tracked, flag it before adding private content; ignoring it won't untrack it.
 
-## Phase 3: Fill Gaps
+Use skills for recurring workflows that plain instructions don't capture well.
+Put repository workflows in the project skills directory and only reusable personal workflows in the user skills directory.
+Give each `SKILL.md` concise frontmatter and describe when to use it, what to inspect and produce, and which checks matter.
+Users invoke skills as `$name`; `/` names built-in commands.
+Set `disable-model-invocation: true` for user-only invocation.
 
-Use `ask` only when the repository cannot answer an important question:
-preferred package manager, expensive test commands, private workflow
-preferences, local-only secrets or paths, or whether to commit project
-hooks.
+Use the listed project or user memory directory for portable durable knowledge at the corresponding scope.
+Reserve `.niwa/memory/` for niwa-specific memories.
 
-Do not ask for permission to continue after each phase. Make reasonable
-choices and explain them in the final response.
+Add hooks only for useful, bounded automation the user can inspect.
+Prefer the listed hooks file and scripts directory; niwa also loads project `.agents/hooks.json` and `.agents/hooks.el`.
+Project hooks can run code with the user's permissions.
+If you add them, tell the user to review and trust them with `M-x niwa-hooks-trust-project`.
+Never claim trust or activation without evidence.
 
-## Phase 4: Propose
+## Report
 
-Before writing, summarize the intended files and use `ask` with object
-options. Use `label` and `description` for each choice. When a preview helps,
-put it in `sample` for every option in that question; otherwise omit `sample`
-from every option. Mark exactly one label with ` (Recommended)`.
-
-## Phase 5: Write Instructions
-
-When creating a new shared file, use `# Repository Guidelines` unless
-the repo already uses a better title. When improving an existing file,
-preserve accurate project-specific guidance and remove generic filler.
-
-Good content:
-
-- exact build, test, lint, format, typecheck, codegen, and dev commands
-- focused test commands for the changed area
-- architecture landmarks and ownership boundaries
-- style rules that differ from defaults or are enforced by tooling
-- testing quirks, environment setup, generated files, and release traps
-- external AI rules that still apply and are worth preserving
-
-Avoid:
-
-- generic agent etiquette or obvious language/framework conventions
-- exhaustive file trees
-- stale commands copied without checking likely sources
-- speculative process rules
-- long documentation dumps
-
-Fallback headings when a new small file needs shape:
-
-- Project Structure
-- Build/Test/Dev Commands
-- Style
-- Testing
-- Architecture
-- Agent Notes
-- Security/Config
-
-For `AGENTS.local.md`, keep private preferences, local paths, and
-checkout-specific workflow notes out of the shared file. If it is added
-to a repository where it should remain private, add or update a
-`.gitignore` entry for `AGENTS.local.md`.
-
-## Phase 6: Write Skills
-
-Create skills only when they capture a recurring workflow better than
-plain instructions. Use project skills under `{{PROJECT_SKILLS_DIR}}`
-for repo-specific workflows and user skills under `{{USER_SKILLS_DIR}}`
-only for reusable personal workflows.
-
-Each skill should have a `SKILL.md` with concise frontmatter and a body
-that tells the model when to use the workflow, what to inspect, what to
-produce, and which checks matter. Users invoke skills as `$name`; `/`
-names only built-in commands. Use `disable-model-invocation: true` when
-a skill is meant for explicit user invocation only.
-
-For durable model memory, prefer project memory under
-`{{PROJECT_MEMORY_DIR}}` and user memory under `{{USER_MEMORY_DIR}}`
-when the guidance is portable across agent tools. Use `.niwa/memory/`
-only for niwa-specific memories.
-
-## Phase 7: Write Hooks
-
-Create hooks only when automation has a clear payoff. Prefer simple
-project hooks in `{{HOOKS_FILE}}` plus scripts in `{{HOOKS_DIR}}`;
-niwa also loads project hooks from `.agents/hooks.json` and
-`.agents/hooks.el`.
-Make hook behavior inspectable and bounded. If adding project hooks,
-tell the user they must review and trust them with
-`M-x niwa-hooks-trust-project`.
-
-## Phase 8: Final Response
-
-Report:
-
-- files created or changed
-- key guidance captured
-- skills or hooks added and why
-- commands you verified, or why you did not run them
-- any follow-up the user should review manually
-
-Do not claim hooks are trusted or active unless that is actually true.
-Honor tool and workflow constraints.
+List files created or changed, key guidance, setup choices and why any skills or hooks were added.
+Report commands verified, reasons for any unrun checks and anything the user should review manually.

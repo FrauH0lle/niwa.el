@@ -44,7 +44,13 @@ Use the supplied BEFORE snapshots instead of reading source when non-nil."
       (cl-remf proposal :baseline)
       (dolist (operation (plist-get proposal :operations))
         (cl-remf operation :baseline-content))
+      (unless before
+        (setq before (mapcar (lambda (change)
+                               (or (plist-get change :before)
+                                   (niwa-change-snapshot (plist-get change :path))))
+                             changes)))
       (dolist (change changes)
+        (cl-remf change :before)
         (when (plist-get change :bytes)
           (cl-remf change :content)))
       (list :id (niwa--create-uuid)
@@ -53,10 +59,7 @@ Use the supplied BEFORE snapshots instead of reading source when non-nil."
                       (niwa-current-turn session)
                     (or (niwa-session-turn-count session) 0))
             :proposal proposal :changes changes
-            :before (or (copy-tree before)
-                        (mapcar (lambda (change)
-                                  (niwa-change-snapshot (plist-get change :path)))
-                                changes))))))
+            :before (copy-tree before)))))
 
 (defun niwa-note-change--base-extent (note record)
   "Return NOTE's zero-based line extent in RECORD's base coordinates."

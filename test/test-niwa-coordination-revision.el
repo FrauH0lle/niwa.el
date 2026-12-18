@@ -91,7 +91,7 @@
                                (responseText . "Done.")))))))
           (when acp-p
             (niwa-claude-code-register)
-            (setq niwa-launch-menu '((niwa-implement "co-test:co-main" "Claude Code:sonnet"))))
+            (setq niwa-launch-menu '((niwa-standard "co-test:co-main" "Claude Code:sonnet"))))
           (setq requester (buffer-local-value 'niwa--session (niwa-coordination-chat workspace)))
           (should-not (equal sha tip))
           (should-not (file-exists-p checkout))

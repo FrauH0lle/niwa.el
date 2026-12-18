@@ -21,6 +21,10 @@
 ;; `niwa-journal-jobs'
 (autoload 'niwa-journal-jobs "niwa-journal-jobs" nil t)
 
+;; `niwa-resource'
+(declare-function niwa-resource-encode-component "niwa-resource" (value))
+(autoload 'niwa-resource-encode-component "niwa-resource")
+
 ;; `niwa-utilities'
 (autoload 'niwa-diagnostic-message "niwa-utilities")
 (autoload 'niwa-diagnostic-scope "niwa-utilities")
@@ -694,7 +698,8 @@ Check original root authority before disclosing private topic contents."
                    :title (concat "Evidence · " (or (plist-get entry :file) (plist-get note :path) id))
                    :mode 'markdown-mode
                    :body (cond (entry (format "memory://journal/%s\n\n%s\n"
-                                              (plist-get entry :file) (plist-get entry :body)))
+                                              (niwa-resource-encode-component (plist-get entry :file))
+                                              (plist-get entry :body)))
                                (note (format "%s (captured %s)\n\n%s\n"
                                              id (plist-get note :modified) (plist-get note :body)))
                                (t (format "%s: retained evidence unavailable.\n" id))))))

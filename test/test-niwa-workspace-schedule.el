@@ -172,13 +172,13 @@ sessions, as an Emacs restart would."
     (append overrides
             (list :name "Triage" :when "0 7 * * 1-5"
                   :prompt "Triage new GitHub issues; notify only release blockers."
-                  :preset 'niwa-implement
+                  :preset 'niwa-standard
                   :policy niwa-workspace-schedule-test--policy)))))
 
 (niwa-deftest niwa-workspace-schedule-default-preset ()
   ,test
   (test)
-  :doc "an omitted schedule preset follows `niwa-unattended-default-preset', nil restores niwa-implement and an explicit preset wins"
+  :doc "an omitted schedule preset follows `niwa-unattended-default-preset', nil restores niwa-standard and an explicit preset wins"
   (niwa-workspace-schedule-test--with-workspace
    (let ((propose (lambda (&rest extra)
                    (plist-get
@@ -187,12 +187,12 @@ sessions, as an Emacs restart would."
                              (list :name "Triage" :when "0 7 * * 1-5" :prompt "Triage."
                                    :policy niwa-workspace-schedule-test--policy)))
                     :preset))))
-    (should (eq 'niwa-bash (funcall propose)))
+    (should (eq 'niwa-minimal (funcall propose)))
     (let ((niwa-unattended-default-preset nil))
-      (should (eq 'niwa-implement (funcall propose))))
-    (let ((niwa-unattended-default-preset 'niwa-lean))
-      (should (eq 'niwa-lean (funcall propose)))
-      (should (eq 'niwa-implement (funcall propose :preset 'niwa-implement)))))))
+      (should (eq 'niwa-standard (funcall propose))))
+    (let ((niwa-unattended-default-preset 'niwa-standard))
+      (should (eq 'niwa-standard (funcall propose)))
+      (should (eq 'niwa-minimal (funcall propose :preset 'niwa-minimal)))))))
 
 (niwa-deftest niwa-workspace-schedule-run-due ()
   ,test
@@ -218,7 +218,7 @@ sessions, as an Emacs restart would."
         (should (equal niwa-workspace-schedule-test--policy policy))
         (let ((session (buffer-local-value 'niwa--session buffer)))
           (should (equal "Triage 2026-11-23 07:00" (niwa-session-name session)))
-          (should (eq 'niwa-implement (niwa-session-preset-name session)))
+          (should (eq 'niwa-standard (niwa-session-preset-name session)))
           (should (niwa-session-save-path session))
           (let ((run (car (niwa-workspace-schedule-runs workspace id))))
             (should (equal (niwa-session-session-id session) (plist-get run :session-id)))
@@ -554,7 +554,7 @@ sessions, as an Emacs restart would."
         (should-error (niwa-workspace-schedule--id id) :type 'user-error)))
     (let ((entry (list :id "s-ABCDEF" :name "x" :prompt "y" :created-at 0
                        :timing '(:kind once :at 60) :status 'active :due 60
-                       :preset 'niwa-implement :overlap 'skip
+                       :preset 'niwa-standard :overlap 'skip
                        :policy niwa-workspace-schedule-test--policy)))
       (should-not (niwa-workspace-schedule-entry-p entry))
       (should (niwa-workspace-schedule-entry-p (plist-put (copy-sequence entry)
@@ -797,16 +797,20 @@ sessions, as an Emacs restart would."
 (niwa-deftest niwa-watchdog/toggle-and-idle (:quiet t)
   (niwa-workspace-schedule-test--with-workspace
     (let ((default-directory (niwa-workspace-root workspace))
-          (niwa-launch-menu '((niwa-implement "ws-test:ws-model")))
+          (niwa-unattended-default-preset ',setting)
+          (niwa-launch-menu '((niwa-standard "ws-test:ws-other") (niwa-minimal "ws-test:ws-model")))
           (niwa-watchdog-scope 'unattended) (niwa-watchdog-interval "every 15m"))
       (should-not (niwa-workspace-schedule-list workspace))
-      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "ws-test:ws-model")))
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt choices &rest _)
+                   (should (equal (list "fast" ,provider) choices))
+                   ,provider)))
         (niwa-watchdog))
       (let* ((job (car (niwa-workspace-schedule-list workspace)))
              (id (plist-get job :id)))
         (should (eq 'bound (plist-get job :mode)))
-        ;; Its instructions need tools niwa-bash lacks.
-        (should (eq 'niwa-implement (plist-get job :preset)))
+        (should (eq ',preset (plist-get job :preset)))
+        (should (equal ,provider (plist-get (plist-get job :policy) :model-provider)))
         (should (eq 'unattended (plist-get job :watchdog-scope)))
         (should (plist-get job :keep-running-on-failure))
         (should-error (niwa-workspace-schedule-create workspace job) :type 'user-error)
@@ -816,7 +820,47 @@ sessions, as an Emacs restart would."
         (should-not (plist-get (niwa-workspace-schedule-get workspace id) :session-id))
         (should (eq 'skipped (plist-get (car (niwa-workspace-schedule-runs workspace id)) :outcome)))
         (niwa-watchdog)
-        (should-not (niwa-workspace-schedule-list workspace))))))
+        (should-not (niwa-workspace-schedule-list workspace)))))
+  (setting preset provider)
+  niwa-minimal niwa-minimal "ws-test:ws-model"
+  nil niwa-standard "ws-test:ws-other")
+
+(niwa-deftest niwa-watchdog/custom-preset (:quiet t)
+  (niwa-workspace-schedule-test--with-workspace
+    (let ((default-directory (niwa-workspace-root workspace))
+          (niwa-unattended-default-preset 'watchdog-custom)
+          (niwa-launch-menu '((watchdog-custom "ws-test:ws-model")))
+          (niwa-preset-extra-tool-specs nil)
+          asked)
+      (niwa-define-preset watchdog-custom
+        :post (lambda () (ert-fail "Preflight ran a preset hook"))
+        :tools '((:tool "read") (:tool "apply-patch") (:discoverable agents) (:discoverable (:tool "notify"))))
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (&rest _) (setq asked t) "ws-test:ws-model")))
+        (let ((err (should-error (niwa-watchdog) :type 'user-error)))
+          (should (string-search "interrupt-turn" (error-message-string err))))
+        (should-not asked)
+        (should-not (niwa-workspace-schedule-list workspace))
+        ;; Only the session currently opening the menu has Eval.
+        (with-temp-buffer
+          (setq-local niwa-preset-extra-tool-specs '((watchdog-custom (:tool "eval"))))
+          (should-error (niwa-watchdog) :type 'user-error))
+        (should-not asked)
+        (should-not (niwa-workspace-schedule-list workspace))
+        (let ((niwa-preset-extra-tool-specs '((watchdog-custom (:inspect tools)))))
+          (niwa-watchdog))
+        (should asked)
+        (should (eq 'watchdog-custom (plist-get (car (niwa-workspace-schedule-list workspace)) :preset)))
+        ;; Disabling does not require the old preset's tools.
+        (niwa-watchdog)
+        (should-not (niwa-workspace-schedule-list workspace))
+        (niwa-define-preset watchdog-inherited :parents 'watchdog-custom)
+        (let ((niwa-unattended-default-preset 'watchdog-inherited)
+              (niwa-preset-extra-tool-specs '((watchdog-inherited (:tool "eval")))))
+          (should (eq 'watchdog-inherited (niwa-watchdog--preset workspace))))
+        (niwa-define-preset watchdog-native :tools '(agents read apply-patch notify))
+        (let ((niwa-unattended-default-preset 'watchdog-native))
+          (should (eq 'watchdog-native (niwa-watchdog--preset workspace))))))))
 
 (niwa-deftest niwa-watchdog/one-notice-per-outage (:quiet t)
   (niwa-workspace-schedule-test--with-workspace

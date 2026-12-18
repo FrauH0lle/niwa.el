@@ -1,44 +1,10 @@
-Inspect a file's tree-sitter syntax nodes, ranges, and hierarchy.
+Inspect syntax with the visiting buffer's first active tree-sitter parser, including unsaved edits.
+An installed grammar alone does not provide a parser.
+With no `line`, lookup uses the buffer's current point and ignores `column`.
+Lines start at 1 and display columns at 0; tabs count at their displayed width.
+Missing parsers, missing nodes and out-of-range positions are errors.
 
-### When to use `tree-sitter`
-
-- Examine syntax at a location, its parents/children, or the whole syntax tree.
-
-### When NOT to use `tree-sitter`
-
-- Looking for source text without needing syntax information.
-- The file has no active tree-sitter parser; installing a grammar alone does
-  not ensure the visiting buffer has a parser.
-
-### How to use `tree-sitter`
-
-- Pass one existing file. The tool uses its visiting buffer's first parser,
-  including unsaved contents. Missing parser/node and invalid positions are
-  reported as errors.
-- A line is 1-based and a column is 0-based. Without a line, inspect the buffer's
-  current point. `whole_file=true` selects the root and ignores position and
-  ancestor/child options.
-- A location result includes node type, Emacs buffer-position range, short text,
-  and available name/field details. Optional ancestry is limited to nine levels
-  and direct children to twenty.
-- Whole-file trees stop before depth 20 and have a roughly 200 Ki-character
-  construction cap. Large results are persisted with a bounded preview and a
-  retrieval address; omitted depth or truncated construction is not in that
-  artifact.
-
-### Examples of good usage
-
-<example>
-tree-sitter(file_path="src/parser.js", line=10, column=5, include_ancestors=true)
--> Inspect the node and its enclosing syntax in a buffer with a working parser.
-</example>
-
-### Examples of bad usage
-
-<example>
-tree-sitter(file_path="src/parser.js", line=0)
-<reasoning>
-Lines start at 1. Use line=1 for the first line, or whole_file=true to inspect
-from the root.
-</reasoning>
-</example>
+Node ranges are Emacs buffer positions, not line numbers.
+A position lookup returns the node type, a text preview and optional details for up to nine ancestors and twenty direct children.
+`whole_file=true` ignores the other options and shows depths 0–19 up to about 204,800 characters.
+Even saved output omits deeper nodes and anything beyond that construction limit.

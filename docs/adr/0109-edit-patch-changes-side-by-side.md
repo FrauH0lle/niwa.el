@@ -8,8 +8,9 @@ The apply-patch review decision is superseded by [ADR 0139](0139-run-admitted-wo
 
 Patch review has one editor for a staged change: an ediff session comparing the
 captured baseline against the planned result. Every operation kind uses it —
-Update and Move compare baseline to the hunk-applied result, Add compares an
-empty buffer to the proposed content, Delete compares the baseline to an empty
+Update and Move compare baseline to the hunk-applied result, Add compares the
+file it replaces (an empty buffer for a new file) to the proposed content,
+Delete compares the baseline to an empty
 buffer. Committing an Update or Move re-derives its hunks by diffing the edited
 result against `:baseline-content`. The review has no separate diff-syntax
 editor. See the

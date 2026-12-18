@@ -33,11 +33,11 @@ in preset `lp-task' and to the unregistered lp-ghost in `lp-ghosty'."
      (niwa-tools-register)
      (niwa--define-presets)
      (niwa-preset--define 'lp-task
-                          '(:parents (niwa-implement)
+                          '(:parents (niwa-standard)
                             :model-workloads
                             ((verifier :provider "lp-test:lp-strong"))))
      (niwa-preset--define 'lp-ghosty
-                          '(:parents (niwa-implement)
+                          '(:parents (niwa-standard)
                             :model-workloads
                             ((verifier :provider "lp-test:lp-ghost"))))
      ,@body))

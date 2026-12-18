@@ -119,6 +119,7 @@ jobs:
         python3 -m unittest test/test_check.py
         python3 -m unittest test/test_check_standards.py
         python3 -m unittest test/test_graphical_check_private_kwin.py
+        python3 -m unittest test/test_skill_packaging.py
 
     - name: Check execution spool worker
       run: python3 -m unittest test/test_execution_spool.py

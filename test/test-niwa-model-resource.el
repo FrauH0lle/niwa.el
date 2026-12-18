@@ -202,7 +202,7 @@
     (let ((address "niwa://models/co-test/co-main") effects)
       (should (string-search "Launch: no session" (niwa-model-resource-test--page address)))
       (with-current-buffer (niwa-coordination-chat workspace)
-        (let ((niwa-launch-menu '((niwa-implement "co-test:co-main"))))
+        (let ((niwa-launch-menu '((niwa-standard "co-test:co-main"))))
           (cl-labels ((call (success name &rest args)
                         (let (outcome)
                           (niwa-pipeline-run-tool-outcome

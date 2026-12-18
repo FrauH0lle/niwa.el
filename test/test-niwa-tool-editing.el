@@ -50,7 +50,7 @@
       (unwind-protect
           (progn
             (niwa-tool-render-data-install-provider-adapter)
-            (niwa-preset-apply 'niwa-lean)
+            (niwa-preset-apply 'niwa-standard)
             (niwa-preset-add-session-tool '(:tool ("niwa" "artifact-create")))
             (pcase-let* ((`(,_ ,created ,view)
                           (niwa-roster-test--probe "artifact-create" '(:kind "whiteboard" :title "Draft") 'native))
@@ -59,8 +59,11 @@
                          (read (list "read" :file_path address)))
               (should (equal (niwa-session-attached-artifacts session)
                              (list (string-remove-prefix "artifact://" address))))
+              (should (string-search "tools://artifact-edit" (nth 2 (niwa-roster-test--turn "Inspect." (list read)))))
+              (niwa-define-preset inspect-artifact :parents (niwa-standard) :tools ((:tool "read") (:tool "eval")))
+              (niwa-preset-apply 'inspect-artifact)
               (should-not (string-search "artifact-edit" (nth 2 (niwa-roster-test--turn "Inspect." (list read)))))
-              (niwa-preset-apply 'niwa-implement)
+              (niwa-preset-apply 'niwa-standard)
               (pcase-let ((`(,_ ,_ ,_ ,_ (,full ,page ,history))
                            (niwa-roster-test--turn
                             "Compare views."

@@ -102,7 +102,7 @@
                (forward-line 1)
                (setq note (niwa-note-create "Improve this"))
                (niwa-note-mark-sent (list note) (niwa-session-session-id session)))
-             (setf (niwa-session-preset-name session) 'niwa-implement)
+             (setf (niwa-session-preset-name session) 'niwa-standard)
              (with-current-buffer data-buf
                (setq-local default-directory (file-name-as-directory root)
                            niwa--workspace workspace
@@ -1591,6 +1591,25 @@ runpy.run_path(%s, run_name='__main__')
       (should (equal "before\nnew\nafter\n" (niwa-test--read-file file)))
       (should (equal "user heading\ntwo before\nnewer user code\ntwo after\n"
                      (niwa-test--read-file two)))))
+  :doc "A prepared replacement waits for Apply and Revert restores both ends of a Move"
+  (niwa-note-change-test--with-note
+    (let ((from (file-name-concat root "from.txt"))
+          (to (file-name-concat root "to.txt"))
+          (uuid (overlay-get note 'niwa-uuid)))
+      (write-region "source\n" nil from nil 'silent)
+      (write-region "destination\n" nil to nil 'silent)
+      (niwa-note-change-test--propose
+       data-buf "*** Begin Patch\n*** Add File: source.txt\n+replacement\n*** Update File: from.txt\n*** Move to: to.txt\n*** End Patch")
+      (should (equal "before\nold\nafter\n" (niwa-test--read-file file)))
+      (should (equal "destination\n" (niwa-test--read-file to)))
+      (niwa-note-apply-change note)
+      (should (equal "replacement\n" (niwa-test--read-file file)))
+      (should-not (file-exists-p from))
+      (should (equal "source\n" (niwa-test--read-file to)))
+      (niwa-note-revert-change uuid 0 workspace)
+      (should (equal "before\nold\nafter\n" (niwa-test--read-file file)))
+      (should (equal "source\n" (niwa-test--read-file from)))
+      (should (equal "destination\n" (niwa-test--read-file to)))))
   :doc "deleting a note never undoes source, and explicit revert restores creation/deletion"
   (niwa-note-change-test--with-note
     (let ((old (file-name-concat root "old.txt"))
@@ -1709,7 +1728,7 @@ runpy.run_path(%s, run_name='__main__')
 (niwa-deftest niwa-note-revert-change/note-write
   (:quiet t :doc "an applied note-write suggestion remains reversible after closing and reloading")
   (niwa-note-change-test--with-note
-    (setf (niwa-session-preset-name session) 'niwa-implement)
+    (setf (niwa-session-preset-name session) 'niwa-standard)
     (with-current-buffer data-buf
       (setq result
             (niwa-tool-note-write
@@ -1743,7 +1762,7 @@ runpy.run_path(%s, run_name='__main__')
       (puthash other "agent-before\n" snapshots)
       (write-region "agent-after\n" nil other nil 'silent)
       (niwa-session-artifacts-snapshot-modified session 0 snapshots)
-      (setf (niwa-session-preset-name session) 'niwa-implement)
+      (setf (niwa-session-preset-name session) 'niwa-standard)
       (with-current-buffer data-buf
         (setq result
               (niwa-tool-note-write
@@ -1773,7 +1792,7 @@ runpy.run_path(%s, run_name='__main__')
             (let ((niwa--current-request
                    (niwa-request--create :turn 0 :file-snapshots snapshots)))
               (niwa-session-artifacts-save session data-buf nil t)))
-          (setf (niwa-session-preset-name session) 'niwa-implement)
+          (setf (niwa-session-preset-name session) 'niwa-standard)
           (with-current-buffer data-buf
             (setq result
                   (niwa-tool-note-write
@@ -1806,7 +1825,7 @@ runpy.run_path(%s, run_name='__main__')
 (niwa-deftest niwa-note-apply-change/edited-capture
   (:quiet t :doc "Rewind leaves user edits made between the turn capture and suggestion apply")
   (niwa-note-change-test--with-note
-    (setf (niwa-session-preset-name session) 'niwa-implement
+    (setf (niwa-session-preset-name session) 'niwa-standard
           (niwa-session-note-conversation session) nil)
     (with-current-buffer data-buf
       (insert "*** Improve source\n")
@@ -1844,7 +1863,7 @@ runpy.run_path(%s, run_name='__main__')
 (niwa-deftest niwa-note-revert-change/deleted-origin
   (:quiet t :doc "a deleted originating main chat refuses revert without touching source or reopening the note")
   (niwa-note-change-test--with-note
-    (setf (niwa-session-preset-name session) 'niwa-implement)
+    (setf (niwa-session-preset-name session) 'niwa-standard)
     (with-current-buffer data-buf
       (setq result
             (niwa-tool-note-write
@@ -1872,7 +1891,7 @@ runpy.run_path(%s, run_name='__main__')
 (niwa-deftest niwa-note-menu/note-write
   (:quiet t :doc "the action menu offers and performs revert for an applied main-chat suggestion")
   (niwa-note-change-test--with-note
-    (setf (niwa-session-preset-name session) 'niwa-implement)
+    (setf (niwa-session-preset-name session) 'niwa-standard)
     (with-current-buffer data-buf
       (setq result
             (niwa-tool-note-write

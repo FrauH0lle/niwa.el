@@ -1,50 +1,11 @@
-Invoke a reusable prompt recipe (skill) by name.
+Invoke a skill by its exact name, including any namespace.
+Reading `skill://` or a listed source does not invoke it.
+Dormant skills can be called by name; disabled and user-only skills cannot be started here.
+A user-only skill already prepared in this conversation can return its saved guidance without running again.
 
-A skill supplies task-specific instructions or a configured agent workflow.
-
-### When to use `skill`
-
-- The user requests the skill and its prepared guidance is not already present.
-- An available skill's scope and approach would help the task. A description
-  match alone does not require invocation.
-
-### When NOT to use `skill`
-
-- To discover names and purposes, Read `skill://`.
-- The relevant prepared guidance is already in context and unchanged; reuse it.
-
-### How to use `skill`
-
-- `read` inspects a skill's source through its registered `skill://` address
-  from the catalog; `skill` runs its preparation and configured
-  workflow. Reading the source does not invoke the skill.
-- Use the exact canonical name from the user or catalog,
-  including a namespace when present. Queried dormant skills can be invoked;
-  user-only or disabled skills cannot be invoked by this tool.
-- `arguments` is a string interpreted by the skill. Preparation applies
-  substitutions and required dependencies; errors report missing prerequisites.
-- An inline skill returns prepared guidance. A skill configured to fork runs
-  in its own agent context and returns its outcome. The result reports any
-  policy fields that could not apply to the current request.
-- Keep guidance within user scope and its authored applicability. A new
-  message alone does not end an ongoing skill; completed or superseded work
-  does. Retrieve guidance again if needed detail is absent or its source changed.
-
-### Examples of good usage
-
-<example>
-- The user requests a typeset comparison memo, and artifact-doc was discovered
-  as model-invocable with its prepared guidance not yet loaded:
-skill(name="artifact-doc", arguments="Create a typeset memo comparing the two cache designs, using the supplied measurements.")
-Use the returned prepared guidance, including its dependencies, for that request.
-</example>
-
-### Examples of bad usage
-
-<example>
-skill(name="artifact-doc") called again immediately after its prepared guidance loaded for the same request
-<reasoning>
-Reuse the loaded guidance unless new arguments or changed instructions require
-another invocation.
-</reasoning>
-</example>
+Honor explicit skill requests; reuse unchanged guidance already present for the task.
+A description match alone does not require invocation.
+Preparation expands arguments and required dependencies and reports missing prerequisites or inapplicable settings.
+An inline skill returns instructions; a fork runs in a separate agent and returns its report.
+Live Eval delivers the skill result even when the expression returns something else.
+Guidance applies only within the user's task and the skill's scope, until completed or superseded.

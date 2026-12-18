@@ -1,15 +1,13 @@
-Track this session's work. Tasks and an optional owner status note commit
-as one batch or not at all. The note can stand alone; it never marks code.
+Write this session's tasks, an owner status note, or both in one atomic batch.
+A note is kept only while its owner has open tasks; it does not mark code.
 
-- Omit `id` to create with a nonblank `subject`. Use the returned integer
-  ID for updates, with only changed fields. After an uncertain result, check
-  `sessions://current/tasks/` before retrying: repeating a create duplicates it.
-- `blockedBy` and `metadata` replace, not merge. Include every prerequisite
-  to keep; `[]` clears blockers. Unknown and completed IDs drop out. A cycle
-  in the final open tasks rejects the batch.
-- Root manages all tasks and notes. Agents manage their own and descendants'
-  work; Main and non-path buckets are shared. Creating for or transferring to
-  another owner assigns credit, not an agent turn. The new owner rules apply
-  on the next call.
-- Successful agent settlement completes its open tasks, unblocks dependents
-  and clears its note. Failure or interruption leaves work open for recovery.
+Omit `id` to create a task with a nonblank `subject`.
+Check `sessions://current/tasks/` before retrying an uncertain create to avoid duplicates.
+Update by returned integer ID with only changed fields.
+`blockedBy` and `metadata` replace rather than merge; `blockedBy: []` clears prerequisites.
+Unknown and completed prerequisites drop out; a cycle among open tasks rejects the batch.
+
+Root manages all tasks and notes; agents manage their own and descendants' work plus shared Main and non-path buckets.
+Assigning another owner changes who can update the task on the next call, not who starts a turn.
+A successful agent turn completes its open tasks, unblocks dependents and clears its note.
+Failure or interruption leaves work open.

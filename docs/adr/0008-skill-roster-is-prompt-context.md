@@ -13,7 +13,8 @@ limits preparation, not discovery. read inspects source; skill prepares and
 invokes it. Neither discovery nor inspection proves invocation.
 
 Path-scoped skills use optional recipient-local notices. Matching file activity
-can trigger a notice, not change authority. Even dormant skills appear in
+can trigger a notice when the recipient can invoke `skill` natively or
+through live eval, not change authority. Even dormant skills appear in
 `skill://`; Grep searches their descriptions without invoking them.
 Notice acknowledgement occurs only on delivery,
 independently for each conversation. A changed skill fact can rearm a notice;

@@ -1721,11 +1721,14 @@ already committed RESULT."
               ;; after success; a prior callback save leaves durable redelivery
               ;; until a later checkpoint includes this receipt as well.
               (if (buffer-live-p buffer)
-                  (with-current-buffer buffer
-                    (let ((inhibit-read-only t))
-                      (save-excursion
-                        (goto-char (point-max))
-                        (insert (niwa-agent-control-message-receipt result)))))
+                  (let ((receipt (niwa-agent-control-message-receipt result)))
+                    ;; Output inserted before the receipt inherits its gptel role.
+                    (unless (niwa--insert-at-active-response buffer receipt)
+                      (with-current-buffer buffer
+                        (let ((inhibit-read-only t))
+                          (save-excursion
+                            (goto-char (point-max))
+                            (insert receipt))))))
                 (when (niwa-session-save-path session)
                   (error "Result recipient has no receiving transcript")))
               (niwa-session-checkpoint-consume session recipient (list result))

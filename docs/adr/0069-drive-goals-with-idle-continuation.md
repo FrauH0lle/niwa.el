@@ -47,6 +47,11 @@ idle work when its last pending interaction closes, and the composer offers
 queued follow-ups when an edit empties the draft that held them. Every offered
 path rechecks its own gates, so a spurious offer is harmless.
 
+Local root compaction accepts follow-ups but does not schedule idle work on
+enqueue: a timer could otherwise run just after cancellation and send them.
+Successful manual compaction re-offers held input because no turn is ending
+to do so. Automatic compaction leaves delivery to the original turn.
+
 The lifecycle is shared by gptel and native ACP turns. Native turns charge
 Claude's per-sample usage through the existing Goal accounting and budget
 reminders ([Goals](../goals.md#request-context-and-authority)); no separate

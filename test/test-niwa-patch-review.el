@@ -891,7 +891,7 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
                              (plist-get operation :content)))))
         (when (file-directory-p root) (delete-directory root t)))))
 
-  :doc "An emptied Add is refused and leaves its content staged"
+  :doc "An emptied Add is adopted as an empty file, as an Add without lines"
   (niwa-view-test--with-buffers
     (let* ((root (file-name-as-directory
                   (make-temp-file "niwa-patch-edit-empty-" t)))
@@ -916,21 +916,20 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
               (niwa-patch-review-test--stage
                (lambda (value) (setq result value))
                (list :patch patch)))
-            (should (string-search
-                     "An added file needs content"
-                     (niwa-patch-review-test--edit
-                      view-buf "A fresh.txt" "")))
+            (should-not (string-search
+                         "revision not adopted"
+                         (niwa-patch-review-test--edit
+                          view-buf "A fresh.txt" "")))
             (with-current-buffer view-buf
               (goto-char (point-min))
               (search-forward "apply-patch ·")
               (niwa-patch-review-submit))
-            (should (equal "model content\n"
-                           (niwa-test--read-file path)))
-            (should-not (string-search "revised by the user"
-                                       (plist-get result :result))))
+            (should (equal "" (niwa-test--read-file path)))
+            (should (string-search "revised by the user"
+                                   (plist-get result :result))))
         (when (file-directory-p root) (delete-directory root t)))))
 
-  :doc "A revision that cannot be staged is reported and rolled back"
+  :doc "A file appearing under a staged Add refuses the submission and survives"
   (niwa-view-test--with-buffers
     (let* ((root (file-name-as-directory
                   (make-temp-file "niwa-patch-edit-stale-" t)))
@@ -955,22 +954,61 @@ Mirrors Note Apply's entry: parse, capture the baseline, then review."
               (niwa-patch-review-test--stage
                (lambda (value) (setq result value))
                (list :patch patch)))
-            ;; The file appears underneath the review, so validating the
-            ;; revision fails and the staged content must survive intact.
+            ;; The file appears underneath the review: an Add may replace
+            ;; an existing file, but not one that changed after staging.
             (with-temp-file path (insert "someone else\n"))
-            (should (string-search
-                     "Cannot add existing file"
-                     (niwa-patch-review-test--edit
-                      view-buf "A fresh.txt" "user content\n")))
-            (let* ((proposal (with-current-buffer view-buf
-                               (goto-char (point-min))
-                               (search-forward "A fresh.txt")
-                               (get-text-property (point)
-                                                  'niwa-patch-proposal)))
-                   (operation (car (plist-get proposal :operations))))
-              (should (equal "model content\n"
-                             (plist-get operation :content)))
-              (should-not (plist-get operation :modified))))
+            (with-current-buffer view-buf
+              (goto-char (point-min))
+              (search-forward "apply-patch ·")
+              (niwa-patch-review-submit)
+              (should (string-search "File changed during review: fresh.txt"
+                                     (buffer-string))))
+            (should-not result)
+            (should (equal "someone else\n" (niwa-test--read-file path))))
+        (when (file-directory-p root) (delete-directory root t)))))
+
+  :doc "An Add over an existing file shows what it replaces and edits against it"
+  (niwa-view-test--with-buffers
+    (let* ((root (file-name-as-directory
+                  (make-temp-file "niwa-patch-edit-replace-" t)))
+           (path (file-name-concat root "fresh.txt"))
+           (workspace (niwa-workspace--create
+                       :type 'file :id root :root root :name "replace-add"
+                       :file-cache (niwa-test-file-cache-create)))
+           (session (niwa-session-create "replace-add" workspace root))
+           (patch (string-join
+                   '("*** Begin Patch"
+                     "*** Add File: fresh.txt"
+                     "+model content"
+                     "*** End Patch")
+                   "\n"))
+           result)
+      (unwind-protect
+          (progn
+            (with-temp-file path (insert "old content\n"))
+            (with-current-buffer data-buf
+              (setq-local default-directory root
+                          niwa--workspace workspace
+                          niwa--session session)
+              (niwa-patch-review-test--stage
+               (lambda (value) (setq result value))
+               (list :patch patch)))
+            (with-current-buffer view-buf
+              (goto-char (point-min))
+              (search-forward "A fresh.txt")
+              (should (string-search " · overwrites" (buffer-string)))
+              (should (string-search "A fresh.txt · +1 −1" (buffer-string)))
+              (let ((operation (car (plist-get (get-text-property (point) 'niwa-patch-proposal)
+                                               :operations))))
+                (should (equal '("old content\n" . "model content\n")
+                               (niwa-patch-review--edit-sides operation)))))
+            (with-current-buffer view-buf
+              (goto-char (point-min))
+              (search-forward "apply-patch ·")
+              (niwa-patch-review-submit))
+            (should (equal "model content\n" (niwa-test--read-file path)))
+            (should (string-search "Applied: fresh.txt (replaced existing file)"
+                                   (plist-get result :result))))
         (when (file-directory-p root) (delete-directory root t)))))
 
   :doc "Editing a Delete keeps the file with the content the user writes"

@@ -16,7 +16,8 @@
 ;; explicit model and effort, as `niwa-model-resolve-workload' does.  The
 ;; resolved provider must be registered, signed in and on the menu for that
 ;; preset.  With no `niwa-launch-menu', owner-configured task and worker
-;; defaults make `niwa-implement' launchable with exactly those providers.
+;; defaults make `niwa-minimal' launchable with exactly those providers
+;; unless the owner selected another `niwa-launch-default-preset'.
 ;; The result carries no permission mode: neither a preset nor a stronger
 ;; model widens what the session may do.
 
@@ -35,13 +36,14 @@
   "Presets and providers a requesting chat may launch.
 Each entry is (PRESET \"BACKEND:MODEL\"...): the providers that PRESET may
 resolve to, whether by default, a workload tier or an explicit choice.
-Nil launches nothing."
+Nil uses the implicit menu from task and worker defaults, if configured."
   :type '(alist :key-type symbol :value-type (repeat string))
   :group 'niwa)
 
 (defcustom niwa-launch-default-preset nil
-  "Preset used when a launch request names none, for example `niwa-implement'.
-It must also be on `niwa-launch-menu'."
+  "Preset used when a launch request names none.
+With an explicit `niwa-launch-menu', the preset must be on that menu.
+With the implicit menu, nil selects `niwa-minimal'."
   :type '(choice (const nil) symbol)
   :group 'niwa)
 
@@ -58,11 +60,11 @@ It must also be on `niwa-launch-menu'."
 
 (defun niwa-launch--implicit-menu ()
   "Return the menu entry the owner's task and worker defaults imply, or nil.
-It names `niwa-launch-default-preset' (else `niwa-implement') and exactly the
+It names `niwa-launch-default-preset' (else `niwa-minimal') and exactly the
 providers the task and worker roles use.  Only a hosted profile counts the
 host's own default when the owner has chosen nothing."
   (when (or (niwa-model-defaults-role 'task) niwa-model-defaults-hosted)
-    (cons (or niwa-launch-default-preset 'niwa-implement)
+    (cons (or niwa-launch-default-preset 'niwa-minimal)
           (delete-dups
            (delq nil (mapcar (lambda (role)
                                (plist-get (niwa-model-defaults-effective role) :provider))

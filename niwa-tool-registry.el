@@ -17,6 +17,10 @@
 ;; `niwa-pipeline'
 (autoload 'niwa-pipeline-run-tool "niwa-pipeline")
 
+;; `niwa-prompt-overrides'
+(declare-function niwa-prompt-overrides-resolve "niwa-prompt-overrides"
+                  (snapshot file default &optional projected-description))
+(autoload 'niwa-prompt-overrides-resolve "niwa-prompt-overrides")
 
 ;; `niwa-utilities'
 (autoload 'niwa--truncate-display "niwa-utilities")
@@ -197,7 +201,7 @@ edit it."
 (defun niwa-tool-callable-p (tool)
   "Return non-nil if TOOL has an unambiguous route through live eval."
   (let ((name (niwa-tool-call-name tool)))
-    (and (not (member name '("eval" "skill")))
+    (and (not (equal name "eval"))
          (not (string-search "/" (niwa-tool-category tool)))
          (eq tool (niwa-tool-for-call name)))))
 
@@ -363,6 +367,11 @@ Invalidated by `niwa-tool--invalidate-resolve-cache' on every
 registration or clear so a stale resolution cannot leak across a
 tool being registered or removed.")
 
+(defvar niwa-tool--default-descriptions (make-hash-table :test #'eq :weakness 'key)
+  "Built-in short descriptions by provider, never project text.
+Live presets can outlast the resolution cache.  Keep explicit user
+descriptions distinct even when their text matches a built-in one.")
+
 (defun niwa-tool--invalidate-resolve-cache ()
   "Clear the `niwa-tool-resolve' memo table."
   (clrhash niwa-tool--resolve-cache))
@@ -397,7 +406,7 @@ and `niwa-tool-clear-registry'."
                ((symbolp item)
                 (let ((grant (list :inspect item)))
                   (cl-pushnew (if later (list :discoverable grant) grant) inspections :test #'equal)))
-               ((and later (not (equal (niwa-tool-call-name item) "skill"))) (push item deferred))
+               (later (push item deferred))
                (t (push item active))))))
         (setq active (delete-dups (nreverse active))
               deferred (cl-remove-if (lambda (tool) (memq tool active))
@@ -457,9 +466,10 @@ Convenience wrapper around `niwa-tool-resolve' that extracts the
 :discoverable GPTEL-TOOLS).
 
 An active (:tool NAME :description TEXT) spec yields a copy of NAME's
-provider tool that offers TEXT as its description; `niwa-tool-for-gptel'
-still maps the copy to the registered tool.  Copies share the
-`niwa-tool-resolve' memo table, so they keep their identity until a
+provider tool that offers TEXT as its description.  Built-in presets use
+:default-description instead to allow project overrides of that text.
+`niwa-tool-for-gptel' still maps the copy to the registered tool.
+Copies share the `niwa-tool-resolve' memo table, keeping their identity until a
 registration invalidates it; the returned lists are fresh.  The copies
 are shallow and read-only: they share argument structures with the
 registered provider and with later resolutions, so a consumer that needs
@@ -467,21 +477,25 @@ to change one must copy it and every leaf it changes first."
   (let ((resolved (niwa-tool-resolve specs))
         descriptions)
     (dolist (spec specs)
-      (when-let* (((eq (car-safe spec) :tool))
-                  (text (plist-get (cddr spec) :description)))
-        (push (cons (car (niwa-tool--resolve-one spec)) text) descriptions)))
+      (when (and (eq (car-safe spec) :tool)
+                 (or (plist-get spec :description) (plist-get spec :default-description)))
+        (push (cons (car (niwa-tool--resolve-one spec)) spec) descriptions)))
     (list :active
           (mapcar (lambda (tool)
-                    (let ((provider (niwa-tool-gptel-tool tool))
-                          (text (alist-get tool descriptions nil nil #'eq)))
+                    (let* ((provider (niwa-tool-gptel-tool tool))
+                           (spec (alist-get tool descriptions))
+                           (custom (plist-get spec :description))
+                           (text (or custom (plist-get spec :default-description))))
                       (if (not text)
                           provider
                         (with-memoization
                             (gethash (list :gptel (niwa-tool-category tool)
-                                           (niwa-tool-name tool) text)
+                                           (niwa-tool-name tool) text (not custom))
                                      niwa-tool--resolve-cache)
                           (let ((copy (gptel--copy-tool provider)))
                             (setf (gptel-tool-description copy) text)
+                            (unless custom
+                              (puthash copy text niwa-tool--default-descriptions))
                             copy)))))
                   (plist-get resolved :active))
           :discoverable (mapcar #'niwa-tool-gptel-tool
@@ -775,6 +789,33 @@ handler."
 ;;
 ;;; Prompt resolution
 
+(defun niwa-tool-prompt-override (tool snapshot &optional provider)
+  "Return TOOL's effective file override in SNAPSHOT, or nil.
+Compose around PROVIDER's built-in projection but version the full
+registered prompt.  Custom and inspection-only offers are final."
+  (when-let* ((snapshot)
+              (file (plist-get (niwa-tool-prompt-source tool) :file))
+              ((string-prefix-p "prompts/tools/" file))
+              ((or (not provider) (eq provider (niwa-tool-gptel-tool tool))
+                   (and (gethash provider niwa-tool--default-descriptions)
+                        (eq (gptel-tool-description provider)
+                            (gethash provider niwa-tool--default-descriptions))
+                        (eq tool (niwa-tool-for-gptel provider)))))
+              (default (niwa-tool-prompt tool))
+              (override (niwa-prompt-overrides-resolve
+                         snapshot file default (and provider (gptel-tool-description provider)))))
+    (plist-put override :default default)))
+
+(defun niwa-tool-project-provider (provider snapshot)
+  "Return PROVIDER with its description projected from SNAPSHOT, if changed."
+  (if-let* ((snapshot)
+            (tool (niwa-tool-for-gptel provider))
+            (override (niwa-tool-prompt-override tool snapshot provider)))
+      (let ((copy (gptel--copy-tool provider)))
+        (setf (gptel-tool-description copy) (plist-get override :text))
+        copy)
+    provider))
+
 (defun niwa-tool--resolve-prompt (prompt)
   "Resolve PROMPT to a string.
 
@@ -897,22 +938,26 @@ The macro creates a `niwa-tool' struct, registers it, and calls
         (niwa-tool--expand-wrap props)
       (niwa-tool--expand-native props))))
 
+(defun niwa-tool--expand-prompt (props)
+  "Embed the prompt from PROPS, but resolve its path at registration."
+  (if-let* ((file (plist-get props :prompt-file)))
+      (let ((path (expand-file-name file niwa-tool-registry--source-dir)))
+        (unless (file-exists-p path)
+          (error "Prompt file not found: %s" path))
+        (list (with-temp-buffer (insert-file-contents path) (buffer-string))
+              `(list :kind 'file :file ,file
+                     :path (expand-file-name ,file niwa-tool-registry--source-dir))))
+    (list (plist-get props :prompt)
+          (cond ((plist-member props :prompt) ''(:kind inline))
+                ((plist-member props :description) ''(:kind description))))))
+
 (defun niwa-tool--expand-native (props)
   "Expand `niwa-define-tool' PROPS for the native registration form."
-  (let* ((name (plist-get props :name))
+  (let* ((prompt (niwa-tool--expand-prompt props))
+         (name (plist-get props :name))
          (handler (plist-get props :handler))
          (description (plist-get props :description))
          (summary (plist-get props :summary))
-         (prompt (plist-get props :prompt))
-         (prompt-file (plist-get props :prompt-file))
-         (prompt-source
-          (cond
-           (prompt-file
-            (list :kind 'file
-                  :path (expand-file-name
-                         prompt-file niwa-tool-registry--source-dir)))
-           ((plist-member props :prompt) '(:kind inline))
-           (t '(:kind description))))
          (args (plist-get props :args))
          (contextualize (plist-get props :contextualize))
          (category (or (plist-get props :category) "niwa"))
@@ -932,16 +977,8 @@ The macro creates a `niwa-tool' struct, registers it, and calls
          (renderer (plist-get props :renderer)))
     (unless name (error "Tool :name is required"))
     (unless description (error "Tool :description is required"))
-    (when prompt-file
-      (let ((path (expand-file-name prompt-file
-                                    niwa-tool-registry--source-dir)))
-        (if (file-exists-p path)
-            (setq prompt (with-temp-buffer
-                           (insert-file-contents path)
-                           (buffer-string)))
-          (error "Prompt file not found: %s" path))))
     `(let* ((resolved-prompt (niwa-tool--resolve-prompt
-                              ,(or prompt description)))
+                              ,(or (car prompt) description)))
             (mtool
              (niwa-tool--create
               :name ,name
@@ -949,7 +986,7 @@ The macro creates a `niwa-tool' struct, registers it, and calls
               :description ,description
               :summary (or ,summary (niwa-tool--default-summary ,description))
               :prompt resolved-prompt
-              :prompt-source ',prompt-source
+              :prompt-source ,(cadr prompt)
               :args ',args
               :contextualize ,contextualize
               :category ,category
@@ -992,21 +1029,11 @@ The macro creates a `niwa-tool' struct, registers it, and calls
 
 (defun niwa-tool--expand-wrap (props)
   "Expand `niwa-define-tool' PROPS for the :wrap registration form."
-  (let* ((wrap-form (plist-get props :wrap))
+  (let* ((prompt (niwa-tool--expand-prompt props))
+         (wrap-form (plist-get props :wrap))
          (category-override (plist-get props :category))
          (description-override (plist-get props :description))
          (summary (plist-get props :summary))
-         (prompt-override (plist-get props :prompt))
-         (prompt-file (plist-get props :prompt-file))
-         (prompt-source
-          (cond
-           (prompt-file
-            (list :kind 'file
-                  :path (expand-file-name
-                         prompt-file niwa-tool-registry--source-dir)))
-           ((plist-member props :prompt) '(:kind inline))
-           ((plist-member props :description) '(:kind description))
-           (t nil)))
          (groups (plist-get props :groups))
          (read-only-p (plist-get props :read-only-p))
          (snapshot-p (plist-get props :snapshot-p))
@@ -1026,22 +1053,13 @@ The macro creates a `niwa-tool' struct, registers it, and calls
                k)))
     (when (plist-member props :contextualize)
       (error "Tool property :contextualize is not supported with :wrap"))
-    (when prompt-file
-      (let ((path (expand-file-name prompt-file
-                                    niwa-tool-registry--source-dir)))
-        (if (file-exists-p path)
-            (setq prompt-override
-                  (with-temp-buffer
-                    (insert-file-contents path)
-                    (buffer-string)))
-          (error "Prompt file not found: %s" path))))
     `(niwa-tool--register-wrap
       :source ,wrap-form
       :category-override ,category-override
       :description-override ,description-override
       :summary ,summary
-      :prompt-override ,prompt-override
-      :prompt-source ',prompt-source
+      :prompt-override ,(car prompt)
+      :prompt-source ,(cadr prompt)
       :groups ',groups
       :read-only-p ,read-only-p
       :snapshot-p ,snapshot-p

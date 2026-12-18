@@ -48,7 +48,7 @@
               (view-buf (generate-new-buffer "*Composer test view*")))
          (unwind-protect
              (progn
-               (setf (niwa-session-preset-name session) 'niwa-implement)
+               (setf (niwa-session-preset-name session) 'niwa-standard)
                (with-current-buffer data-buf
                  (niwa--transcript-org-mode)
                  (setq-local niwa--session session

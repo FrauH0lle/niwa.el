@@ -190,7 +190,7 @@
                 (niwa-model-set-session-provider
                  session (niwa-model-resolve-provider "Claude Code:sonnet") chat)
               (setq launch '(:model "Claude Code:sonnet")
-                    niwa-launch-menu '((niwa-implement "co-test:co-main" "Claude Code:sonnet")))))
+                    niwa-launch-menu '((niwa-standard "co-test:co-main" "Claude Code:sonnet")))))
           (if report
               (let* ((request (niwa-coordination-test--delegate session "Inspect this change."))
                      (task (niwa-coordination--live-buffer (plist-get request :recipient-id))))
@@ -272,7 +272,7 @@ With EARLY-REPLAY, replay before publication.  With REPORT, report instead."
                                 (funcall done success)))))))
         (when (eq engine 'acp)
           (niwa-claude-code-register)
-          (setq niwa-launch-menu '((niwa-implement "co-test:co-main" "Claude Code:sonnet"))))
+          (setq niwa-launch-menu '((niwa-standard "co-test:co-main" "Claude Code:sonnet"))))
         (let* ((request (niwa-coordination-delegate
                          session "Check this revision."
                          (and (eq engine 'acp) '(:model "Claude Code:sonnet"))))
@@ -385,7 +385,7 @@ With EARLY-REPLAY, replay before publication.  With REPORT, report instead."
                 (niwa-model-set-session-provider
                  owner (niwa-model-resolve-provider "Claude Code:sonnet") chat)
               (setq launch '(:model "Claude Code:sonnet")
-                    niwa-launch-menu '((niwa-implement "co-test:co-main" "Claude Code:sonnet")))))
+                    niwa-launch-menu '((niwa-standard "co-test:co-main" "Claude Code:sonnet")))))
           (setq request (if report (niwa-coordination-test--delegate owner "Inspect the fixture.")
                           (niwa-coordination-delegate owner marker launch)))
           (let* ((id (plist-get request :id))
@@ -877,7 +877,7 @@ OUTCOME is nil for a report, `aborted', or `lost'.  CLOSE tests reopening."
                             failure))))
         (when native
           (niwa-claude-code-register)
-          (setq niwa-launch-menu '((niwa-implement "co-test:co-main" "Claude Code:sonnet"))))
+          (setq niwa-launch-menu '((niwa-standard "co-test:co-main" "Claude Code:sonnet"))))
         (let* ((request (niwa-coordination-test--delegate session "Review the changes" launch))
                (id (plist-get request :id))
                (task (niwa-coordination--live-buffer (plist-get request :recipient-id)))
@@ -981,7 +981,7 @@ OUTCOME is nil for a report, `aborted', or `lost'.  CLOSE tests reopening."
                               success)
                             failure))))
         (niwa-claude-code-register)
-        (setq niwa-launch-menu '((niwa-implement "Claude Code:sonnet"
+        (setq niwa-launch-menu '((niwa-standard "Claude Code:sonnet"
                                                  "Claude Code:opus")))
         (let* ((chat (niwa-coordination-chat workspace))
                (view (buffer-local-value 'niwa--view-buffer chat))
@@ -1140,7 +1140,7 @@ OUTCOME is nil for a report, `aborted', or `lost'.  CLOSE tests reopening."
                  (niwa-engine-test--claude-launch
                   (lambda (&rest _) '(:meta ((responseText . "Noted")))))))
         (niwa-claude-code-register)
-        (setq niwa-launch-menu '((niwa-implement "Claude Code:sonnet"
+        (setq niwa-launch-menu '((niwa-standard "Claude Code:sonnet"
                                                  "co-test:co-main")))
         (dolist (task-model '("co-test:co-main" "Claude Code:sonnet"))
           (let* ((text (format "Tested SHA abc%d: passed." (cl-incf n)))

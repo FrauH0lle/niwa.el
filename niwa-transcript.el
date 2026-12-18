@@ -22,6 +22,7 @@
 (autoload 'niwa-tool-media-extract "niwa-tool-media")
 
 ;; `org'
+(autoload 'org-unescape-code-in-string "org-src")
 (declare-function org-entry-get
                   "ext:org" (pom property &optional inherit literal-nil))
 
@@ -2510,10 +2511,21 @@ trusted native media metadata without returning payload bytes."
               (let* ((close (string-match "\n#\\+end_tool[^\n]*\n?\\'"
                                           visible form-end))
                      (raw (substring visible form-end close))
-                     (body (string-trim
-                            (if (and hide-render-data tool-id)
-                                (niwa-tool-render-data-strip raw tool-id project)
-                              raw))))
+                     (eval-p (equal (plist-get form :name) "eval"))
+                     (prefix 0)
+                     (clean (when (and tool-id (or hide-render-data eval-p))
+                              (niwa-tool-render-data-strip
+                               raw tool-id
+                               (lambda (facts)
+                                 (when (and eval-p (eq 'eval (plist-get facts :kind))
+                                            (natnump (plist-get facts :skill-prefix-chars)))
+                                   (setq prefix (plist-get facts :skill-prefix-chars)))
+                                 (when project (funcall project facts))))))
+                     ;; The receipt counts provider characters, before gptel's Org quoting.
+                     (body (cond ((> prefix 0)
+                                  (org-unescape-code-in-string (string-remove-prefix "\n\n" clean)))
+                                 (t (string-trim (if hide-render-data (or clean raw) raw)))))
+                     (cap (+ cap prefix)))
                 (setq result
                       ;; Skill results carry authored guidance, also after
                       ;; cold restore has lost the live invocation records.
@@ -2568,7 +2580,8 @@ invocation descriptions."
    :skill-provenance skill-provenance))
 
 (cl-defun niwa-transcript-project-segments
-    (segments &key (tool-output-max 8000) tool-results-dir skill-provenance hide-render-data output-links)
+    (segments &key (tool-output-max 8000) tool-results-dir skill-provenance hide-render-data output-links
+              omit-reminders)
   "Format already classified SEGMENTS from the current buffer as evidence.
 
 SEGMENTS uses the canonical (TYPE START END) representation returned by
@@ -2578,7 +2591,8 @@ tool results, TOOL-RESULTS-DIR resolves media, and SKILL-PROVENANCE records
 previously selected skill invocations. These options have the same meaning
 as in `niwa-transcript-project-evidence'.  HIDE-RENDER-DATA excludes
 owned tool render metadata from conversation history.  OUTPUT-LINKS may
-project retained destinations from a tool's start, ID and owned facts."
+project retained destinations from a tool's start, ID and owned facts.
+OMIT-REMINDERS lists transient reminder types replaced by the caller."
   (unless (natnump tool-output-max)
     (error "Tool output maximum must be non-negative"))
   (let (items)
@@ -2593,9 +2607,10 @@ project retained destinations from a tool's start, ID and owned facts."
                  (dolist (record (niwa-transcript-audit-records
                                   text 'injected-reminders))
                    (dolist (entry (plist-get record :items))
-                     (push (niwa-transcript--summary-evidence-item
-                            "system-reminder" (plist-get entry :body))
-                           items))))
+                     (unless (memq (plist-get entry :type) omit-reminders)
+                       (push (niwa-transcript--summary-evidence-item
+                              "system-reminder" (plist-get entry :body))
+                             items)))))
                 ('tool
                  (pcase-let*
                      ((id (niwa-transcript--tool-id-in-range start end))

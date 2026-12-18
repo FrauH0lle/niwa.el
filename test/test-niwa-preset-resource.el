@@ -88,7 +88,7 @@
     (let ((niwa-model-defaults '((router :provider "co-test:co-main")))
           (niwa-default-chat-preset 'review)
           (niwa-action-preset-alist '((review . future))))
-      (niwa-define-preset future :parents (niwa-implement) :model 'co-other)
+      (niwa-define-preset future :parents (niwa-standard) :model 'co-other)
       (with-current-buffer (niwa-coordination-chat workspace)
         (should (equal "co-test:co-main" (niwa-model-current-provider-label)))
         (should (eq 'future (niwa-session-preset-name niwa--session)))

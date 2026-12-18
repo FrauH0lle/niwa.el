@@ -38,6 +38,8 @@
 ;; `gptel-request'
 (declare-function gptel-abort "ext:gptel-request" (buf))
 (declare-function gptel-fsm-info "ext:gptel-request" (cl-x) t)
+(declare-function gptel-fsm-p "ext:gptel-request" (cl-x))
+(declare-function gptel-fsm-state "ext:gptel-request" (cl-x) t)
 (defvar gptel--fsm-last)
 (defvar gptel--request-alist)
 
@@ -107,6 +109,9 @@
                   "niwa-agent-persistence" (path save-path))
 (autoload 'niwa-agent-persistence-transcript-path-p
   "niwa-agent-persistence")
+
+;; `niwa-compact-estimation'
+(autoload 'niwa-compact-estimation-record-token-baseline "niwa-compact-estimation")
 
 ;; `niwa-execution'
 (declare-function niwa-execution-owner-live-p
@@ -210,6 +215,10 @@
 (autoload 'niwa-view-agent-live-transcript-finalize
   "niwa-view-agent")
 (autoload 'niwa-view-agent-live-transcript-start "niwa-view-agent")
+
+;; `niwa-working-context'
+(autoload 'niwa-working-context-settle "niwa-working-context")
+(defvar niwa-working-context--pending)
 
 ;; `niwa-worktree'
 (declare-function niwa-worktree-repository-root
@@ -449,6 +458,10 @@ TOKEN is the caller's publication gate ownership, handed to gated writers."
            (niwa-agent-invocation-parent-data-buffer invocation)))
       (when (buffer-live-p buffer)
         (with-current-buffer buffer
+          ;; Terminal publication can precede gptel's DONE handler.
+          (when-let* (((eq (car (bound-and-true-p niwa-working-context--pending)) invocation))
+                      (fsm (niwa-agent-invocation-runtime-fsm invocation)))
+            (niwa-working-context-settle fsm (gptel-fsm-info fsm) status))
           (niwa-request-end)))
       (when session
         (niwa-execution-stop-owner
@@ -535,9 +548,19 @@ caller's publication gate ownership, handed to gated writers."
 
 (defun niwa-agent-runtime-release-turn (invocation)
   "Release settled INVOCATION's provider handles, budget and spare memory."
+  ;; A synchronous callback can release the payload before DONE runs.
+  (when-let* ((fsm (niwa-agent-invocation-runtime-fsm invocation))
+              ((gptel-fsm-p fsm))
+              ((eq (niwa-agent-invocation-transcript-status invocation) 'completed))
+              ((not (eq (gptel-fsm-state fsm) 'DONE)))
+              (info (gptel-fsm-info fsm))
+              ((eq invocation (plist-get info :niwa-agent-invocation)))
+              ((plist-get info :niwa-history-start)))
+    (niwa-agent-runtime--finalize-step
+     invocation 'token-baseline (lambda () (niwa-compact-estimation-record-token-baseline fsm))))
+  (niwa-agent-runtime--release-settled-state invocation)
   (setf (niwa-agent-invocation-runtime-fsm invocation) nil
         (niwa-agent-invocation-runtime-cancel invocation) nil)
-  (niwa-agent-runtime--release-settled-state invocation)
   (when-let* ((timer (niwa-agent-invocation-runtime-budget-timer invocation)))
     (cancel-timer timer)
     (setf (niwa-agent-invocation-runtime-budget-timer invocation) nil)))
@@ -560,8 +583,14 @@ next turn started in the same buffer; that turn's state is left alone."
               ((eq invocation (buffer-local-value 'niwa--agent-invocation
                                                   buffer))))
     (with-current-buffer buffer
-      (when-let* ((fsm (bound-and-true-p gptel--fsm-last)))
-        (setf (gptel-fsm-info fsm) (plist-put (gptel-fsm-info fsm) :data nil)))
+      (when-let* ((fsm (or (niwa-agent-invocation-runtime-fsm invocation)
+                           (bound-and-true-p gptel--fsm-last)))
+                  ((gptel-fsm-p fsm))
+                  (info (gptel-fsm-info fsm))
+                  ((or (not (plist-get info :niwa-agent-invocation))
+                       (eq invocation (plist-get info :niwa-agent-invocation)))))
+        (dolist (key '(:data :niwa-edit :niwa-agent-history-prefix :niwa-agent-history-first))
+          (when (plist-get info key) (plist-put info key nil))))
       (setq niwa-transcript-audit--buffer-records nil
             niwa-transcript-audit--buffer-record-bytes 0))))
 

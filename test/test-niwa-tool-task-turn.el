@@ -12,8 +12,10 @@
 (niwa-deftest niwa-tool-task-turn
   (:quiet t :doc "Create, inspect and update a task through native and eval routes")
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
-    (when ,plan (niwa-plan-mode-enter session))
+    (niwa-preset-apply 'niwa-standard)
+    (when ,plan
+      (niwa-preset-add-session-tool '(:inspect tools))
+      (niwa-plan-mode-enter session))
     (pcase-let ((`(,_ ,_ ,_ ,_ (,created ,record ,contract))
                  (niwa-roster-test--turn
                   "Track release work."
@@ -39,7 +41,7 @@
 (niwa-deftest niwa-tool-task-retained
   (:quiet t :doc "Keep shared task access within the retained agent’s grants")
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
     (let ((niwa-agent-conversation-save-debounce 0)
           (role (niwa-agent--create :name "writer" :description "Manage tasks" :frozen-p t
                                     :system-prompt "Track progress." :tools '(tasks (:tool ("niwa" "read"))))))
@@ -102,7 +104,7 @@
 (niwa-deftest niwa-tool-task-batch
   (:quiet t :doc "Reject invalid task batches without applying earlier operations")
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
     (niwa-preset-add-session-tool '(:tool ("niwa" "task-write")))
     (pcase-let ((`(,_ ,_ ,_ ,_ (,old ,created ,updated ,invalid ,state ,finished ,final))
                  (niwa-roster-test--turn
@@ -132,7 +134,8 @@
 (niwa-deftest niwa-tool-task-observations
   (:quiet t :doc "Match task observations across engines and distinguish peer sessions")
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
+    (niwa-preset-add-session-tool '(:tool "grep"))
     (let* ((peer (niwa--chat-buffer "Peer" t (niwa-session-workspace session)))
            (other (buffer-local-value 'niwa--session peer))
            (link (concat "sessions://" (niwa-session-session-id other) "/tasks/1"))

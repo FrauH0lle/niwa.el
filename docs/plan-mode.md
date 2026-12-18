@@ -96,10 +96,9 @@ ordinary targets are touched by that patch. This is target selection, not
 confinement. Resource-address completion remains side-effect free. See
 [`address-to-resource.md`](address-to-resource.md#execution-target-and-plan-mode).
 
-Plan can delegate. `agent-start` and the other agent tools stay available, so the
-planner can run independent investigations in parallel or ask an agent to
-critique a draft plan passed in its message. The Plan reminder says so; when
-to delegate is the model's call. Each agent turn started under Plan carries an
+Plan can delegate when the preset offers `agent-start` natively. Lean and
+Minimal defer it through eval, which is unavailable in Plan.
+Each agent turn started under Plan carries an
 immutable Plan read-only stamp. Its requests, nested agents and forked skills
 keep Plan's tool and draft rules until that turn ends, even after the proposal
 is accepted or the user leaves Plan. A `/review` or `/verify` started during
@@ -155,9 +154,7 @@ Recover the complete Plan contract here when its earlier reminder is unavailable
 
 - Inspect and discuss, not implement. Outside a private draft, use observational
   bash commands and patch only session-owned `sessions://current/work/` and `sessions://current/plans/` descendants. eval is
-  unavailable. Children inherit these limits;
-  delegate independent investigation or
-  critique of a draft supplied in the task when useful.
+  unavailable. Children inherit these limits.
 - Treat implementation requests as requests to produce or revise the plan.
   Explore available evidence first; ask only about genuine user preferences the
   evidence cannot resolve. Do not ask whether to proceed with implementation.

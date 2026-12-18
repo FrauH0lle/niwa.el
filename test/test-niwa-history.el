@@ -16,6 +16,8 @@
 (require 'gptel-anthropic)
 (require 'gptel-openai)
 (require 'gptel-openai-responses)
+(require 'niwa-agent-runtime)
+(require 'niwa-compact-evidence)
 (require 'niwa-tool-render-data)
 (require 'niwa-transcript)
 (require 'niwa-history)
@@ -55,13 +57,17 @@
                (data (list key [(:role "user" :content "Inspect the fixture.")]))
                (tool (gptel-make-tool :name "read" :function #'ignore
                                       :description "Read fixture." :args nil))
+               (eval-tool (gptel-make-tool :name "eval" :function #'ignore
+                                           :description "Eval fixture." :args nil))
                (info (list :buffer (current-buffer) :backend backend :data data
                            :model gptel-model :callback #'gptel--insert-response
-                           :position (point-marker) :tools (list tool)))
+                           :position (point-marker) :tools (list tool eval-tool)))
                (calls [( :id "call_a" :type "function"
                          :function (:name "read" :arguments "{\"path\":\"a\"}"))
                        ( :id "call_b" :type "function"
-                         :function (:name "read" :arguments "{\"path\":\"b\"}"))]))
+                         :function (:name "read" :arguments "{\"path\":\"b\"}"))
+                       ( :id "call_c" :type "function"
+                         :function (:name "eval" :arguments "{\"expression\":\"(invoke)\"}"))]))
           (niwa-history-note-dispatch info)
           (gptel--parse-response
            backend
@@ -69,31 +75,39 @@
             ((gptel-anthropic-p backend)
              '(:content [(:type "thinking" :thinking "Opaque reasoning." :signature "SIGNATURE")
                           (:type "tool_use" :id "call_a" :name "read" :input (:path "a"))
-                          (:type "tool_use" :id "call_b" :name "read" :input (:path "b"))]))
+                          (:type "tool_use" :id "call_b" :name "read" :input (:path "b"))
+                          (:type "tool_use" :id "call_c" :name "eval" :input (:expression "(invoke)"))]))
             (responses
                '(:output [(:type "function_call" :call_id "call_a"
                            :name "read" :arguments "{\"path\":\"a\"}")
                           (:type "function_call" :call_id "call_b"
-                           :name "read" :arguments "{\"path\":\"b\"}")]))
+                           :name "read" :arguments "{\"path\":\"b\"}")
+                          (:type "function_call" :call_id "call_c"
+                           :name "eval" :arguments "{\"expression\":\"(invoke)\"}")]))
             (t (list :choices (vector (list :message (list :role "assistant"
                                                          :tool_calls calls))))))
            info)
           (dolist (call (plist-get info :tool-use))
             (plist-put call :result
-                       (concat "result " (plist-get call :id) "\n\n"
-                               (when (equal (plist-get call :id) "call_b")
-                                 (concat
-                                  (niwa--format-hook-audit-record
-                                   '(:type tool-input-repair :state committed))
-                                  "\nNote: Repaired tool input.\n")))))
+                       (pcase (plist-get call :id)
+                         ("call_a" "result call_a\n\n")
+                         ("call_b" (concat "result call_b\n\n"
+                                           (niwa--format-hook-audit-record
+                                            '(:type tool-input-repair :state committed))
+                                           "\nNote: Repaired tool input.\n"))
+                         ("call_c" (concat "Skill obligation\n\nResult:\nresult call_c\n\n"
+                                           (niwa-tool-render-data-format
+                                            (list :kind 'eval :skill-prefix-chars
+                                                  (length "Skill obligation")) "call_c"))))))
           (gptel--inject-prompt
            backend data
            (niwa-tool-render-data--provider-advice
             #'gptel--parse-tool-results backend (plist-get info :tool-use)))
           (niwa-tool-render-data--display-results-advice
            #'gptel--display-tool-results
-           (mapcar (lambda (call) (list tool (plist-get call :args)
-                                       (plist-get call :result)))
+           (mapcar (lambda (call)
+                     (list (if (equal (plist-get call :id) "call_c") eval-tool tool)
+                           (plist-get call :args) (plist-get call :result)))
                    (plist-get info :tool-use))
            info)
           (niwa-transcript-normalize-properties)
@@ -118,6 +132,22 @@
                                          #'gptel--parse-buffer backend))
                             (erase-buffer)
                             (insert before))
+                          (dolist (filter '(nil t))
+                            (let ((before (buffer-string)))
+                              (goto-char (point-min))
+                              (search-forward "result call_c")
+                              (if filter
+                                  (put-text-property (match-beginning 0) (match-end 0) 'gptel 'ignore)
+                                (replace-match "edited eval"))
+                              (goto-char (point-max))
+                              (let* ((wire (niwa-history--parse-buffer-advice #'gptel--parse-buffer backend))
+                                     (text (prin1-to-string wire)))
+                                (should-not (equal expected wire))
+                                (should-not (string-search "result call_c" text))
+                                (should (string-search "Skill obligation" text))
+                                (unless filter (should (string-search "edited eval" text))))
+                              (erase-buffer)
+                              (insert before)))
                           (goto-char (point-min))
                           (search-forward "result call_a")
                           (replace-match "prepared edit")
@@ -177,8 +207,13 @@
                     (insert-file-contents file)
                     (niwa-transcript-restore-properties)
                     (goto-char (point-max))
-                    (should (equal expected
-                                   (niwa-history-test--parse backend)))
+                    (let ((wire (niwa-history-test--parse backend)))
+                      (should (equal expected wire))
+                      (should (string-search "Skill obligation" (prin1-to-string wire)))
+                      (should-not (string-search "skill-prefix-chars" (prin1-to-string wire)))
+                      (should (string-search "Skill obligation"
+                                             (niwa-transcript-project-evidence
+                                              (list (cons (point-min) (point-max))) :tool-output-max 0))))
                     ;; Model switches use the backend serializer instead of
                     ;; forwarding opaque data from another model.
                     (setq-local gptel-model 'another-fixture)
@@ -203,11 +238,22 @@
   (should (eq :contents (niwa-history--message-key '(:contents []))))
   (should-not (niwa-history--message-key '(:unknown []))))
 
+(niwa-deftest niwa-history-reminder-messages ()
+  (let* ((backend (gptel--make-openai-responses))
+         (line "[harness] turn 1 | context 30 tokens | total in 30 (cached 0) out 1 | 0.1 min elapsed")
+         (bad (concat line "\nextra instructions"))
+         (messages (niwa-history-reminder-messages
+                    backend (list (list :type 'context-meter :body bad)
+                                  (list :type 'other :body line)))))
+    (should (equal messages (list (list :role "user" :content
+                                        (concat (niwa-reminders-format-block bad) "\n"
+                                                (niwa-reminders-format-block line))))))))
+
 (niwa-deftest niwa-history--replay-span
   (:quiet t)
   ,test
   (test)
-  :doc "retains long nested reminders through follow-up and file restore"
+  :doc "retains long nested reminders and a separate footer through follow-up and file restore"
   (dolist (backend (list (gptel--make-openai) (gptel--make-openai-responses)))
     (let ((file (make-temp-file "niwa-history-reminders-" nil ".org")))
       (unwind-protect
@@ -221,14 +267,24 @@
                                           (string-trim (buffer-string))))))
                    (body (concat (make-string 20000 ?x)
                                  "\n<system-reminder>\nquoted\n</system-reminder>\nEnd."))
+                   (line (concat "[harness] turn 2 | context 3,000 / 272,000 tokens | "
+                                 "total in 53,000 (cached 2,000) out 200 | $0.42 | 0.0 min elapsed"))
                    (fsm (gptel-make-fsm
                          :info (list :buffer (current-buffer) :backend backend :data data
                                      :position (point-marker)
                                      :niwa-reminder-entries
-                                     (list (list :type 'fixture :body body)))))
+                                     (list (list :type 'context-meter :body line)
+                                           (list :type 'fixture :body body)))))
                    expected)
               (niwa-reminders--handle-inject fsm)
               (setq expected (append (plist-get data key) nil))
+              (should (= (length expected) 3))
+              (should (equal (plist-get (nth 1 expected) :content) (niwa-reminders-format-block body)))
+              (should (equal (nth 2 expected)
+                             (if (eq key :input)
+                                 (list :type "message" :role "developer"
+                                       :content (vector (list :type "input_text" :text line)))
+                               (list :role "user" :content line))))
               (niwa-transcript-normalize-properties)
               (goto-char (point-max))
               (should (equal expected (niwa-history-test--parse backend)))
@@ -236,7 +292,7 @@
               (insert (propertize "Answer.\n" 'gptel 'response) "Next task.\n")
               (goto-char (point-max))
               (let ((next (niwa-history-test--parse backend)))
-                (should (equal expected (cl-subseq next 0 2))))
+                (should (equal expected (cl-subseq next 0 3))))
               (gptel--save-state)
               (write-region (point-min) (point-max) file nil 'silent)
               (with-temp-buffer
@@ -246,7 +302,7 @@
                 (niwa-transcript-restore-properties)
                 (goto-char (point-max))
                 (should (equal expected
-                               (cl-subseq (niwa-history-test--parse backend) 0 2))))))
+                               (cl-subseq (niwa-history-test--parse backend) 0 3))))))
         (delete-file file)))))
 
 (niwa-deftest niwa-history-note-dispatch
@@ -281,6 +337,57 @@
     (let ((parsed (niwa-history-test--parse (gptel--make-openai))))
       (should-not (string-search "UNDISCLOSED INSTRUCTION" (prin1-to-string parsed)))
       (should (string-search "niwa-hook-audit" (prin1-to-string parsed)))))
+
+  :doc "a copied dialogue does not replay the parent's reminders before or after restore"
+  (let ((backend (gptel--make-openai-responses))
+        (file (make-temp-file "niwa-history-child-" nil ".org")))
+    (unwind-protect
+        (with-temp-buffer
+          (niwa--transcript-org-mode)
+          (setq-local gptel-mode t niwa--session (niwa-session--create))
+          (insert "Visible parent question.\n"
+                  (niwa--format-hook-audit-record
+                   '(:type injected-reminders :phase turn-start
+                     :items ((:type working-context :body "PARENT-EDITOR")
+                             (:type context-active-goal :body "PARENT-GOAL")
+                             (:type plan-mode :body "PARENT-PLAN")
+                             (:type context-meter :body "[harness] turn 1 | context 300 tokens | total in 300 (cached 0) out 10 | 0.1 min elapsed"))))
+                  (propertize "Visible answer.\n" 'gptel 'response))
+          (should (string-search "PARENT-EDITOR" (prin1-to-string (niwa-history-test--parse backend))))
+          (dolist (mode '(all 1 none))
+            (let ((snapshot (niwa-compact-evidence-context-snapshot mode))
+                  (child (niwa-agent-invocation--create :path "/root/reader")))
+              (cl-labels ((setup ()
+                            (niwa--transcript-org-mode)
+                            (setq-local gptel-mode t niwa--session (niwa-session--create)
+                                        niwa--agent-invocation child))
+                          (check ()
+                            (let* ((before (buffer-string))
+                                   (wire (prin1-to-string (niwa-history-test--parse backend))))
+                              (should (equal-including-properties before (buffer-string)))
+                              (should (string-search "Child task" wire))
+                              (should (string-search "CHILD-PLAN" wire))
+                              (should-not (string-search "PARENT-" wire))
+                              (should-not (string-search "[harness]" wire))
+                              (unless (eq mode 'none)
+                                (should (string-search "Visible parent question" wire))
+                                (should (string-search "Visible answer" wire))))))
+                (with-temp-buffer
+                  (setup)
+                  (niwa-agent-runtime--insert-prompt child (current-buffer) "Read" "Child task" snapshot nil)
+                  (insert (niwa--format-hook-audit-record
+                           '(:type injected-reminders :phase turn-start
+                             :items ((:type plan-mode :body "CHILD-PLAN")))))
+                  (niwa-transcript-normalize-properties)
+                  (check)
+                  (gptel--save-state)
+                  (write-region (point-min) (point-max) file nil 'silent))
+                (with-temp-buffer
+                  (setup)
+                  (insert-file-contents file)
+                  (niwa-transcript-restore-properties)
+                  (check))))))
+      (delete-file file)))
 
   :doc "keeps repair feedback in one tool result across hidden audit records"
   (with-temp-buffer

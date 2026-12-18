@@ -41,6 +41,9 @@
 (autoload 'niwa-tool-usage-available-p "niwa-tool-usage")
 (autoload 'niwa-tool-usage-links "niwa-tool-usage")
 
+;; `niwa-turn'
+(autoload 'niwa-current-origin "niwa-turn")
+
 ;; `niwa-workspace-inbox-resource'
 (declare-function niwa-workspace-inbox-resource-completions "niwa-workspace-inbox-resource" (session token))
 (autoload 'niwa-workspace-inbox-resource-completions "niwa-workspace-inbox-resource")
@@ -368,8 +371,9 @@ HISTORY is a session transcript prefix when completing conversations."
         (when-let* ((id (substring tail 0 slash))
                     (item (cl-find id items :key (lambda (row) (plist-get row :id)) :test #'equal)))
           (cl-loop for part in (append (unless (plist-get item :remote) '("versions/" "discussions/"))
-                                       (when (memq (plist-get item :kind) '(whiteboard document))
-                                         '("history" "elements/" "images/"))
+                                       (if (memq (plist-get item :kind) '(whiteboard document))
+                                           '("history" "elements/" "images/")
+                                         '("files"))
                                        (when (eq (plist-get item :kind) 'whiteboard)
                                          '("view.png" "library/")))
                    for path = (concat id "/" part)
@@ -404,36 +408,42 @@ HISTORY is a session transcript prefix when completing conversations."
        token)
       (let* ((scheme (intern (match-string 1 token)))
              (tail (match-string 2 token))
+             (buffer (or (bound-and-true-p niwa--data-buffer) (current-buffer)))
              (metadata (niwa-resource-completion-metadata
-                        (list :session session :tail tail
-                              :buffer (or (bound-and-true-p niwa--data-buffer) (current-buffer)))
-                        scheme)))
+                        (list :session session :tail tail :buffer buffer) scheme)))
         (setq entries
               (pcase scheme
                 ('niwa (niwa-resource-capf--niwa token metadata))
                 ('workspace
-                 (cond
-                  ((string-prefix-p niwa-resource-shared-work-address token)
-                   (niwa-resource-capf--path-entries
-                    scheme (plist-get metadata :shared-root)
-                    (string-remove-prefix niwa-resource-shared-work-address token)
-                    metadata niwa-resource-shared-work-address))
-                  ((and session (string-prefix-p "workspace://requests/" token))
-                   (niwa-workspace-resource-request-completions session token))
-                  (session
-                   (seq-take
-                    (seq-filter (lambda (entry) (string-prefix-p token (car entry)))
-                                (append '(("workspace://worktrees/" . " [Git worktrees]")
-                                          ("workspace://requests/" . " [private requests]")
-                                          ("workspace://work/" . " [workspace working files]"))
-                                        (when (niwa-session-workspace session)
-                                          '(("workspace://history/" . " [saved workspace conversations]")
-                                            ("workspace://notes/" . " [marked-code notes]")
-                                            ("workspace://outbox/" . " [outgoing items and receipts]")))
-                                        (niwa-resource-capf--schedules token session)
-                                        (mapcar (lambda (link) (cons link " [workspace]"))
-                                                (niwa-workspace-inbox-resource-completions session token))))
-                    100))))
+                 (when (and session (niwa-session-workspace session))
+                   (let ((root-caller
+                          (with-current-buffer buffer
+                            (niwa-resource-root-caller-p
+                             (list :invocation niwa--agent-invocation :origin (niwa-current-origin))))))
+                     (cond
+                      ((string-prefix-p niwa-resource-shared-work-address token)
+                       (niwa-resource-capf--path-entries
+                        scheme (plist-get metadata :shared-root)
+                        (string-remove-prefix niwa-resource-shared-work-address token)
+                        metadata niwa-resource-shared-work-address))
+                      ((string-prefix-p "workspace://requests/" token)
+                       (when root-caller
+                         (niwa-workspace-resource-request-completions session token)))
+                      (t
+                       (seq-take
+                        (seq-filter
+                         (lambda (entry) (string-prefix-p token (car entry)))
+                         (append '(("workspace://worktrees/" . " [Git worktrees]")
+                                   ("workspace://work/" . " [workspace working files]")
+                                   ("workspace://history/" . " [saved workspace conversations]")
+                                   ("workspace://notes/" . " [marked-code notes]")
+                                   ("workspace://outbox/" . " [outgoing items and receipts]"))
+                                 (when root-caller '(("workspace://requests/" . " [private requests]")))
+                                 (niwa-resource-capf--schedules token session)
+                                 (mapcar (lambda (link) (cons link " [workspace]"))
+                                         (with-current-buffer buffer
+                                           (niwa-workspace-inbox-resource-completions session token)))))
+                        100))))))
                 ((and 'sessions (guard (and session (string-match "\\`\\([^/]+\\)/history/" tail))))
                  (let ((owner (match-string 1 tail)) (end (match-end 0)))
                    (when (or (equal owner "current")
@@ -457,7 +467,9 @@ HISTORY is a session transcript prefix when completing conversations."
                           (if plans 'plans 'private)
                           (if (and root plans) (file-name-concat root "plans") root)
                           (string-remove-prefix prefix tail) metadata (concat "sessions://" prefix)))
-                     (seq-take (append (niwa-resource-capf--schedules token session)
+                     (seq-take (append (when (and owner (string-prefix-p token "sessions://current"))
+                                         '(("sessions://current" . " [this session]")))
+                                       (niwa-resource-capf--schedules token session)
                                        (cl-loop for link in (plist-get metadata :session-addresses)
                                                 when (string-prefix-p token link)
                                                 collect (cons link " [session]"))

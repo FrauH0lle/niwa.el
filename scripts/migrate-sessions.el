@@ -7,7 +7,7 @@
 ;; files end in `.el'; the current format stores Lisp data as `.eld'.  Each
 ;; changed session is validated in a private staging copy before replacing its
 ;; original; the original stays in a hidden sibling backup directory.  Current
-;; sessions are untouched.  A project directory also renames its workspace
+;; sessions are untouched.  A project directory also migrates its workspace
 ;; state; `--user' renames the state under `niwa-user-dir' and the XDG state
 ;; directory.  Keep niwa closed throughout migration.
 ;; Run from the repository root:
@@ -326,12 +326,31 @@ Only structured references migrate, never historical calls or free text.")
                                             path))))))
   data)
 
+(defun niwa-migrate--v0.11.0-preset (name &optional note)
+  "Return the replacement for built-in NAME, or nil to keep it.
+Only note settings and session metadata used the NOTE marker."
+  (pcase name
+    ((or 'niwa-implement 'niwa-lean) 'niwa-standard)
+    ('niwa-bash 'niwa-minimal)
+    ('niwa-note (and note 'niwa-standard))))
+
+(defun niwa-migrate-session--v0.11.0-sidecar (data)
+  "Migrate DATA's base preset, keeping note lifecycle independent of it."
+  (let ((name (plist-get data :preset-name)))
+    (when (and (eq name 'niwa-note) (not (plist-get data :forked-from-session-id))
+               (not (plist-get data :note-conversation)))
+      (setq data (plist-put data :note-conversation t)))
+    (when-let* ((new (niwa-migrate--v0.11.0-preset name t)))
+      (setq data (plist-put data :preset-name new))))
+  data)
+
 (defconst niwa-migrate-session--steps
   '(("v0.6.0" "v0.7.0" identity niwa-migrate-session--v0.6.0-layout)
     ("v0.7.0" "v0.8.0" niwa-migrate-session--v0.7.0-sidecar)
     ("v0.8.0" "v0.9.0" niwa-migrate-session--v0.8.0-sidecar)
     ("v0.9.0" "v0.10.0" niwa-migrate-session--v0.9.0-sidecar nil niwa-migrate-session--v0.9.0-backfill)
-    ("v0.10.0" "v0.11.0" niwa-migrate-session--v0.10.0-sidecar))
+    ("v0.10.0" "v0.11.0" niwa-migrate-session--v0.10.0-sidecar)
+    ("v0.11.0" "v0.12.0" niwa-migrate-session--v0.11.0-sidecar))
   "Ordered (SOURCE TARGET FUNCTION [LAYOUT BACKFILL]) format steps.
 Each FUNCTION takes one sidecar plist.  An optional LAYOUT converts a
 session's file names: called with a directory it returns the planned renames,
@@ -1277,7 +1296,7 @@ Return a move, `unknown' when Git cannot classify plugins.eld, or nil."
 
 (defun niwa-migrate-workspace--schedule-writes (state)
   "Plan offline schedule migrations under workspace directory STATE."
-  (let ((schedules (file-name-concat state "schedules")) (indexes 0) (policies 0) writes)
+  (let ((schedules (file-name-concat state "schedules")) (indexes 0) (policies 0) (presets 0) writes)
     (when (file-symlink-p schedules) (error "Symbolic link: %s" schedules))
     (when (file-directory-p schedules)
       (dolist (directory (directory-files schedules t "\\`s-[0-9a-f]\\{6\\}\\'"))
@@ -1290,10 +1309,14 @@ Return a move, `unknown' when Git cannot classify plugins.eld, or nil."
                  (last (plist-get job :last-scheduled-at))
                  (id (file-name-nondirectory directory))
                  (index (and last (not (plist-member job :last-claimed-at))))
+                 (preset (niwa-migrate--v0.11.0-preset (plist-get job :preset)))
                  (policy (plist-get job :policy))
                  (converted (niwa-migrate--v0.8.0-policy policy)))
-            (when (or index (not (eq policy converted)))
+            (when (or preset index (not (eq policy converted)))
               (unless (equal (plist-get job :id) id) (error "Mismatched schedule ID: %s" path))
+              (when preset
+                (setf (plist-get job :preset) preset)
+                (cl-incf presets))
               (when index
                 (setq job (plist-put job :last-claimed-at
                                      (niwa-migrate-workspace--v0.8.0-overlap-index path id last)))
@@ -1303,41 +1326,57 @@ Return a move, `unknown' when Git cannot classify plugins.eld, or nil."
                 (cl-incf policies))
               (let ((print-length nil) (print-level nil) (print-circle t))
                 (push (cons path (prin1-to-string job)) writes)))))))
-    (list :writes (nreverse writes) :overlap indexes :policies policies)))
+    (list :writes (nreverse writes) :overlap indexes :policies policies :presets presets)))
 
-(defun niwa-migrate-workspace--report-writes (state)
-  "Plan the write giving unsettled free-text Delegate reports under STATE a state.
-Reports saved before structured reports hold only a body; a refused assignment
-becomes `dropped', every other one `ready'.  The runtime reads no old shape."
-  (let ((file (file-name-concat state "state" "coordination.eld")))
-    (when (file-exists-p file)
-      (unless (and (file-regular-p file) (not (file-symlink-p file)))
-        (error "Not a regular coordination store: %s" file))
-      (let* ((store (niwa-migrate-session--read file)) changed
-             (requests
-              (mapcar (lambda (request)
-                        (if (and (plist-get request :report) (not (plist-member request :state)))
-                            (progn (setq changed t)
-                                   (plist-put (copy-sequence request) :state
-                                              (if (plist-get request :assignment-refused)
-                                                  'dropped 'ready)))
-                          request))
-                      (plist-get store :requests))))
-        (when changed
-          (let ((print-length nil) (print-level nil))
-            (list (cons file (prin1-to-string (plist-put store :requests requests))))))))))
+(defun niwa-migrate-workspace--store-writes (file)
+  "Plan report and preset changes in workspace store FILE before any move."
+  (when (file-symlink-p file) (error "Symbolic link: %s" file))
+  (when (file-exists-p file)
+    (unless (file-regular-p file) (error "Not a regular workspace store: %s" file))
+    (let ((store (niwa-migrate-session--read file)) changed)
+      (cl-flet ((preset (settings &optional note)
+                  (when-let* ((new (niwa-migrate--v0.11.0-preset (plist-get settings :preset) note)))
+                    (setf (plist-get settings :preset) new)
+                    (setq changed t))))
+        (pcase (file-name-base file)
+          ("instructions"
+           (dolist (entry (plist-get store :files))
+             (dolist (record (plist-get (cdr entry) :instructions))
+               (preset (plist-get (plist-get record :properties) 'niwa-note-settings) t)))
+           (when (and changed (not (eql (plist-get store :format) 2)))
+             (error "Unsupported instruction store format in %s" file)))
+          ("coordination"
+           (dolist (request (plist-get store :requests))
+             (preset (plist-get request :launch))
+             ;; Before structured reports, only the report body was saved.
+             (when (and (plist-get request :report) (not (plist-member request :state)))
+               (nconc request (list :state (if (plist-get request :assignment-refused) 'dropped 'ready)))
+               (setq changed t))))
+          ("inbox"
+           (dolist (thread (plist-get store :threads))
+             (let ((assignment (plist-get (plist-get thread :router) :assignment)))
+               (preset (plist-get assignment :launch)))))))
+      (when changed
+        (let ((print-length nil) (print-level nil) (print-circle nil))
+          (list (cons file (prin1-to-string store))))))))
 
 (defun niwa-migrate-workspace--plan (state)
   "Validate workspace STATE and return its pending changes without applying them."
-  (let ((journal (file-name-concat state "state" "journal")))
-    (list (niwa-migrate-workspace--v0.8.0-instruction-move state)
+  (let* ((dir (file-name-concat state "state"))
+         (journal (file-name-concat dir "journal"))
+         (instruction (niwa-migrate-workspace--v0.8.0-instruction-move state)))
+    (when (file-symlink-p dir) (error "Symbolic link: %s" dir))
+    (list instruction
           (niwa-migrate--moves
            (niwa-migrate--files state '("sessions" "worktrees" "shared" "memory"))
            state niwa-migrate-workspace--v0.6.0-families)
           (niwa-migrate-workspace--schedule-writes state)
           (append (niwa-migrate-workspace--capture-writes journal)
                   (niwa-migrate-workspace--expiry-writes journal)
-                  (niwa-migrate-workspace--report-writes state))
+                  (niwa-migrate-workspace--store-writes
+                   (or (car instruction) (file-name-concat dir "instructions.eld")))
+                  (niwa-migrate-workspace--store-writes (file-name-concat dir "coordination.eld"))
+                  (niwa-migrate-workspace--store-writes (file-name-concat dir "inbox.eld")))
           ;; Check the index after the other scans, just before moving.
           (niwa-migrate-workspace--v0.9.0-plugin-move state))))
 
@@ -1373,7 +1412,8 @@ of a file exist, or when a record is unreadable."
                                      writes)))
            (append (if (or removed moves writes (plist-get schedules :writes))
                        (list :status 'migrated :files (length moves) :expiry records
-                             :overlap (plist-get schedules :overlap) :policies (plist-get schedules :policies))
+                             :overlap (plist-get schedules :overlap) :policies (plist-get schedules :policies)
+                             :presets (plist-get schedules :presets))
                      (list :status 'current))
                    (when removed '(:plugin-base-removed t))
                    (when (eq plugin 'unknown) '(:plugin-tracking-unknown t)))))))))
@@ -1449,7 +1489,7 @@ Return the session rows of `niwa-migrate-sessions', followed by a
                              ('migrated
                               (if (plist-get result :backup)
                                   (format " (backup: %s)" (plist-get result :backup))
-                                (format " (%d files renamed%s%s%s)" (plist-get result :files)
+                                (format " (%d files renamed%s%s%s%s)" (plist-get result :files)
                                         (if (plist-get result :expiry)
                                             (format ", %d expiry records rewritten"
                                                     (plist-get result :expiry))
@@ -1460,6 +1500,9 @@ Return the session rows of `niwa-migrate-sessions', followed by a
                                           "")
                                         (if (> (or (plist-get result :policies) 0) 0)
                                             (format ", %d schedule policies migrated" (plist-get result :policies))
+                                          "")
+                                        (if (> (or (plist-get result :presets) 0) 0)
+                                            (format ", %d schedule presets migrated" (plist-get result :presets))
                                           ""))))
                              ('failed (format " (%s)" (plist-get result :reason)))
                              (_ ""))))

@@ -100,12 +100,18 @@
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa-coordination-chat workspace)
       (niwa-resource-tools-test--admit "read" "agent-start" "delegate" "schedule")
-      (cl-flet ((page () (niwa-resource-tools-test--call t "read" :file_path "niwa://presets/niwa-implement")))
-        (let ((full (page)))
-          (dolist (item '("Native: read, schedule, delegate" "Roles: reviewer, verifier, explorer, worker"
-                          "Context: workspace-config" "tools://delegate" "tools://agent-start" "tools://schedule"))
-            (should (string-search item full)))
-          (should-not (string-search "apply-patch" full)))
+      (niwa-define-preset native-launch :parents (niwa-standard)
+        :tools ((:tool "read") (:tool "schedule") (:tool "delegate") (:tool "apply-patch")))
+      (cl-flet ((page () (niwa-resource-tools-test--call t "read" :file_path "niwa://presets/native-launch")))
+        (let ((standard (niwa-resource-tools-test--call t "read" :file_path "niwa://presets/niwa-standard"))
+              (native (page)))
+          (should (string-search "Native: read\n" standard))
+          (should (string-search "Native: read, schedule, delegate\n" native))
+          (dolist (text (list standard native))
+            (dolist (item '("Roles: reviewer, verifier, explorer, worker" "Context: workspace-config, memory, environment"
+                            "tools://delegate" "tools://agent-start" "tools://schedule"))
+              (should (string-search item text)))
+            (should-not (string-search "apply-patch" text))))
         (niwa-resource-tools-test--admit "read")
         (let ((restricted (page)))
           (should (string-search "Native: read\n" restricted))
@@ -114,10 +120,13 @@
         (setf (plist-get (niwa-request-context niwa--current-request) :tools) nil)
         (should (string-search "Native: none" (page)))
         (niwa-resource-tools-test--admit "read" "eval")
-        (let ((via-eval (niwa-resource-tools-test--call
-                         t "eval" :expression "(niwa-call-tool \"read\" :file_path \"niwa://presets/niwa-lean\")")))
-          (should (string-search "Roles: none" via-eval))
-          (should (string-search "Context: workspace-config, environment" via-eval)))
+        (cl-flet ((minimal () (niwa-resource-tools-test--call
+                               t "eval" :expression "(niwa-call-tool \"read\" :file_path \"niwa://presets/niwa-minimal\")")))
+          (let ((via-eval (minimal)))
+            (should (string-search "Roles: reviewer, verifier, explorer, worker" via-eval))
+            (should (string-search "Context: workspace-config, environment" via-eval)))
+          (setf (niwa-session-tool-catalog niwa--session) nil)
+          (should (string-search "Roles: none" (minimal))))
         (should-not payloads)))))
 
 (niwa-deftest niwa-resource-tools-destination
@@ -130,7 +139,7 @@
             (niwa-model-defaults '((task :provider "co-test:co-main")
                                    (worker :provider "co-test:co-other")))
             (niwa-model-tiers '((caller-only :provider "co-test:co-other"))))
-        (niwa-define-preset parent-team :parents (niwa-implement)
+        (niwa-define-preset parent-team :parents (niwa-standard)
           :model-tiers ((fast :provider "co-test:co-main")))
         (niwa-define-preset dest :parents (parent-team)
           :model-workloads ((audit :tier "fast") (check)))
@@ -149,7 +158,7 @@
             (should (equal "co-test:co-other"
                            (plist-get (niwa-launch-resolve '(:workload audit :model "co-test:co-other"))
                                       :provider))))
-          (niwa-define-preset alternative :parents (niwa-implement)
+          (niwa-define-preset alternative :parents (niwa-standard)
             :model-workloads ((audit :provider "co-test:co-other" :effort nil)))
           (push '(alternative "co-test:co-other") niwa-launch-menu)
           (let ((launch (niwa-launch-resolve '(:preset alternative :workload audit))))
@@ -167,7 +176,7 @@
   (:doc "A caller's local router does not select a fresh workspace chat's model")
   (niwa-coordination-test--with-workspace
     (let ((niwa-model-defaults '((router :provider "co-test:co-main"))))
-      (niwa-define-preset current :parents (niwa-implement)
+      (niwa-define-preset current :parents (niwa-standard)
         :model-defaults '((router :provider "co-test:co-other"))
         :model-tiers ((balanced :provider "co-test:co-other")))
       (with-current-buffer (niwa--chat-buffer "Caller" t workspace (niwa-workspace-root workspace))
@@ -177,7 +186,7 @@
         (let ((page (niwa-resource-tools-test--call t "read" :file_path "niwa://presets/")))
           (with-current-buffer (niwa-coordination-chat workspace)
             (should (equal "co-test:co-main" (niwa-model-current-provider-label)))
-            (should (string-match-p "New workspace chat: niwa-implement .* - co-test:co-main " page))))
+            (should (string-match-p "New workspace chat: niwa-standard .* - co-test:co-main " page))))
         (should (string-search "verifier: co-test:co-other"
                                (niwa-resource-tools-test--call t "read" :file_path "tools://agent-start")))
         (should-not payloads)))))
@@ -191,7 +200,7 @@
             (niwa-launch-menu '((dest "co-test:co-other")))
             (niwa-model-defaults '((default :provider "co-test:co-other" :effort high)))
             (niwa-model-tiers '((caller-only))) effects)
-        (niwa-define-preset dest :parents (niwa-implement)
+        (niwa-define-preset dest :parents (niwa-standard)
           :model-tiers ((fast :provider "co-test:co-other" :effort high))
           :model-workloads ((audit :tier "fast")))
         (cl-letf (((get 'co-other :reasoning-effort) (list 'satisfies (lambda (x) (push x effects)))))
@@ -271,14 +280,14 @@
       (niwa-resource-tools-test--admit "read" "agent-start" "schedule")
       (put 'co-other :reasoning-effort '(member high low))
       (setq-local niwa-model-tiers '((balanced :provider "co-test:co-other" :effort high)))
-      (let* ((niwa-unattended-default-preset 'niwa-lean)
+      (let* ((niwa-unattended-default-preset 'niwa-standard)
              (agent (niwa-resource-tools-test--call t "read" :file_path "tools://agent-start"))
              (schedule (niwa-resource-tools-test--call t "read" :file_path "tools://schedule")))
         (should (string-search "verifier: co-test:co-other (high effort; tier balanced)" agent))
         (should (string-search "default: co-test:co-main" agent))
         (should (eq 'high (plist-get (niwa-model-resolve-workload 'verifier) :effort)))
         (should (eq 'low (plist-get (niwa-model-resolve-workload 'verifier nil 'low) :effort)))
-        (should (string-search "Fresh workspace: niwa-lean" schedule))
+        (should (string-search "Fresh workspace: niwa-standard" schedule))
         (should (string-search "co-test:co-main (default effort; caller)" schedule))
         (should (string-search "Bound" schedule))
         (should (string-search "at wake" schedule))
@@ -297,12 +306,12 @@
       (setf (gptel-tool-function copy) #'ignore)
       (niwa-resource-tools-test--call nil "read" :file_path "tools://emacs-find"))))
 
-(niwa-deftest niwa-resource-tools-lean
-  (:doc "The bash preset can discover its own read route through live eval without ToolSearch")
+(niwa-deftest niwa-resource-tools-minimal
+  (:doc "Minimal can discover its own read route through live eval without ToolSearch")
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
     (niwa-tools-register)
     (niwa--define-presets)
-    (niwa-preset-apply 'niwa-bash)
+    (niwa-preset-apply 'niwa-minimal)
     (setq-local niwa--current-request
                 (niwa-request--create :origin "/root" :session niwa--session
                                       :context (list :buffer (current-buffer) :tools gptel-tools)))
@@ -323,8 +332,9 @@
       (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
         (setq-local gptel--known-backends nil)
         (gptel-make-openai "Roster" :models '(base))
-        (let ((niwa-preset-extra-tool-specs (when extra '((niwa-implement (:tool "agent-start"))))))
-          (niwa-preset-apply 'niwa-implement))
+        (let ((niwa-preset-extra-tool-specs (when extra '((niwa-standard (:tool "agent-start"))))))
+          (niwa-preset-apply 'niwa-standard))
+        (niwa-preset-add-session-tool '(:inspect tools))
         (setf (niwa-session-plan-mode niwa--session) plan)
         (setq-local niwa--current-request
                     (niwa-request--create :origin "/root" :session niwa--session :bridge-tools bridge
@@ -360,7 +370,9 @@
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
     (niwa-tools-register)
     (niwa--define-presets)
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
+    (dolist (name '("grep" "execution-io" "monitor"))
+      (niwa-preset-add-session-tool (list :tool name)))
     (setq-local niwa--current-request
                 (niwa-request--create :origin "/root" :session niwa--session
                                       :context (list :buffer (current-buffer) :tools gptel-tools)))
@@ -383,6 +395,15 @@
           (let ((contract (niwa-resource-tools-test--call t "read" :file_path (concat "tools://" name))))
             (should (string-search "Calling signature:" contract))
             (should (string-search (format "(niwa-call-tool %S %s" name args) contract))))
+        (dolist (origin '("/root" "/root/child" "/root"))
+          (let* ((niwa--current-request (niwa-request--create :origin origin :session niwa--session
+                                                             :context (list :buffer (current-buffer) :tools gptel-tools)))
+                 (contract (niwa-resource-tools-test--call t "read" :file_path "tools://send-message"))
+                 (root (equal origin "/root")))
+            (should (string-search (if root ":target string :message" "[:target string] :message") contract))
+            (should (string-search (if root ":target \"<target>\" :message" "\"send-message\" :message") contract))
+            (dolist (term '("workspace" "worktree" "draft"))
+              (should (string-search term contract)))))
         (should (equal native gptel-tools))
         (should (equal schemas (gptel--json-encode (gptel--parse-tools backend gptel-tools))))
         (setf (niwa-request-bridge-tools niwa--current-request) '("emacs-find"))
@@ -604,7 +625,8 @@
   (:doc "Between turns a Plan link opens the native agent-start contract, never eval"
    :before-each (progn (niwa-tools-register) (niwa--define-presets)))
   (niwa-skills-test--with-chat-buffer (niwa-skills-test--make-session "catalog")
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
+    (niwa-preset-add-session-tool '(:inspect tools))
     (niwa-plan-mode-enter niwa--session)
     (should-not niwa--current-request)
     (should-not (member "agent-start" (mapcar #'gptel-tool-name gptel-tools)))

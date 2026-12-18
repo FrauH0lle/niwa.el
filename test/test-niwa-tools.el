@@ -76,6 +76,22 @@
    :after-each (niwa-tool-clear-registry))
   ,test
   (test)
+  :doc "Every shipped tool prompt reaches its registered provider without drift"
+  (let* ((gptel--known-tools nil)
+         (directory (file-name-concat niwa-tool-registry--source-dir "prompts" "tools"))
+         (files (directory-files directory t "\\.md\\'"))
+         registered)
+    (niwa-tools-register)
+    (should files)
+    (dolist (tool (niwa-tool-all))
+      (when-let* ((file (plist-get (niwa-tool-prompt-source tool) :path)))
+        (let ((text (niwa-test--read-file file)))
+          (push file registered)
+          (should-not (string-blank-p text))
+          (should (equal text (niwa-tool-prompt tool)))
+          (should (equal text (gptel-tool-description (niwa-tool-gptel-tool tool)))))))
+    (should (equal files (sort registered #'string<))))
+
   :doc "registers actions and editor queries without standalone inspection tools"
   (let ((gptel--known-tools nil))
     (niwa-tools-register)

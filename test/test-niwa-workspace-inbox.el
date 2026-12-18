@@ -2131,10 +2131,6 @@ EVENT-IDS, which must be unread when the ACP hook first sees them."
                (niwa-inbox-test--await-mail workspace connection id))
              event-ids sizes))
   (should-not niwa-coordination-test--payloads)
-  ;; Workspace instructions give the turn's context the bulk the hook cap tests
-  ;; need; the lean first-request guidance alone leaves room for every message.
-  (write-region (make-string 3000 ?y) nil
-                (expand-file-name "AGENTS.md" (niwa-workspace-root workspace)) nil 'silent)
   (let* ((session (niwa-workspace-inbox--resolve-session
                    workspace (niwa-workspace-inbox-route workspace connection "th-hook")))
          (buffer (niwa-session-root-buffer session))
@@ -2147,6 +2143,16 @@ EVENT-IDS, which must be unread when the ACP hook first sees them."
     (setf (niwa-engine-info request) (list :buffer buffer))
     (cons session (cons request records))))
 
+(defun niwa-inbox-test--partial-hook (request first)
+  "Prepare REQUEST's hook with room for FIRST but not both messages."
+  ;; Give just this batch fixed-size context independent of the preset's guidance.
+  (let ((niwa-context-components nil)
+        (extra `(:entries ((:type context-workspace-config :body ,(make-string 7500 ?y))))))
+    (should (niwa-claude-code-context-prepare request nil extra)))
+  (let ((batch (plist-get (niwa-engine-info request) :niwa-claude-context-pending)))
+    (should (eq 'hook (plist-get batch :route)))
+    (should (equal (list first) (plist-get batch :messages)))))
+
 (niwa-deftest niwa-workspace-inbox-claim-dispatch/hook-leftover-is-claimed-only-when-selected
   (:doc "ACP's hook batch emits only what fits; mail it leaves behind must not
 be claimed (and so later retired as interrupted) before it is ever emitted.")
@@ -2156,13 +2162,7 @@ be claimed (and so later retired as interrupted) before it is ever emitted.")
                    workspace connection '(300 3900) "ev-hook-1" "ev-hook-2"))
                  (phase (lambda (id)
                           (plist-get (niwa-workspace-inbox-find-receipt workspace connection id) :phase))))
-      ;; The turn's context (about 9,000 units) leaves room for the 300-character
-      ;; message only; the 3,900-character one (within the 4,000 cap) overflows.
-      (should (niwa-claude-code-context-prepare request))
-      (should (equal (list first)
-                     (plist-get (plist-get (niwa-engine-info request)
-                                           :niwa-claude-context-pending)
-                                :messages)))
+      (niwa-inbox-test--partial-hook request first)
       (should (eq 'claimed (funcall phase "ev-hook-1")))
       (should (eq 'deliver (funcall phase "ev-hook-2")))
       ;; The first batch is received; the leftover is still eligible next round.
@@ -2170,10 +2170,9 @@ be claimed (and so later retired as interrupted) before it is ever emitted.")
       (setf (niwa-engine-info request)
             (plist-put (niwa-engine-info request) :niwa-claude-context-pending nil))
       (should (niwa-claude-code-context-prepare request))
-      (should (equal (list second)
-                     (plist-get (plist-get (niwa-engine-info request)
-                                           :niwa-claude-context-pending)
-                                :messages)))
+      (let ((batch (plist-get (niwa-engine-info request) :niwa-claude-context-pending)))
+        (should (eq 'hook (plist-get batch :route)))
+        (should (equal (list second) (plist-get batch :messages))))
       (should (eq 'claimed (funcall phase "ev-hook-2"))))))
 
 (niwa-deftest niwa-workspace-inbox-claim-dispatch/hook-claim-failure-fails-closed ()
@@ -2269,9 +2268,7 @@ be claimed (and so later retired as interrupted) before it is ever emitted.")
                  (niwa-inbox-test--hook-request workspace connection '(300 3900) "first" "later")))
       (should (eq request (buffer-local-value 'niwa--current-request
                                                   (niwa-session-root-buffer session))))
-      (should (niwa-claude-code-context-prepare request))
-      (should (equal (list first)
-                     (plist-get (plist-get (niwa-engine-info request) :niwa-claude-context-pending) :messages)))
+      (niwa-inbox-test--partial-hook request first)
       (niwa-agent-control-acknowledge-mail session (list first))
       (setf (niwa-engine-info request)
             (plist-put (niwa-engine-info request) :niwa-claude-context-pending nil))
@@ -2288,6 +2285,7 @@ be claimed (and so later retired as interrupted) before it is ever emitted.")
         (plist-get (niwa-agent-control-session-mail-record session "owner-report") :wake))
       (should (niwa-claude-code-context-prepare request))
       (let ((batch (plist-get (niwa-engine-info request) :niwa-claude-context-pending)))
+        (should (eq 'hook (plist-get batch :route)))
         (should (equal '("owner-report")
                        (mapcar (lambda (record) (plist-get record :id)) (plist-get batch :messages)))))
       (should-not (memq queued (niwa-agent-control-context-mailbox session)))

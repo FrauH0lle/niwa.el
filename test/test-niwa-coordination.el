@@ -398,6 +398,10 @@
                      chat '(:action "start" :assignment "x"
                             :preset "niwa-review"))
                     :type 'niwa-launch-rejected)
+      (dolist (key '(:preset :workload))
+        (should-error (niwa-coordination-test--tool
+                       chat (list :action "start" :assignment "x" key "nil"))
+                      :type 'niwa-launch-rejected))
       (should-not (niwa-coordination-requests workspace))
       (should (equal (list chat) (niwa-coordination-test--workspace-buffers workspace)))
       (let* ((started (niwa-coordination-test--tool

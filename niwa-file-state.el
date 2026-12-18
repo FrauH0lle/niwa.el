@@ -20,6 +20,12 @@
 
 (require 'niwa-structs)
 
+;; `niwa-working-context'
+(defvar niwa-compaction)
+
+;; `niwa-pipeline'
+(autoload 'niwa-pipeline-active-tool-use-id "niwa-pipeline")
+
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-sidecar-path
                   "niwa-session-artifacts" (save-path))
@@ -293,6 +299,8 @@ the range arguments and are stored to support read deduplication."
     (pcase kind
       ('read
        (setf (niwa-file-interaction-read-turn entry) turn-count
+             (niwa-file-interaction-read-call-id entry)
+             (and (eq (bound-and-true-p niwa-compaction) t) (niwa-pipeline-active-tool-use-id))
              (niwa-file-interaction-read-offset entry) offset
              (niwa-file-interaction-read-limit entry) limit))
       ('modify (setf (niwa-file-interaction-modified-turn entry) turn-count))

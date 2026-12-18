@@ -508,7 +508,9 @@
       (niwa-cockpit-goto-id (plist-get proposal :id))
 		     (let ((details (niwa-report-test-text (niwa-memory-list--details (niwa-cockpit-surface-selected) context))))
         (should (string-search "Observed: Frozen lesson." details))
-        (should (string-search (concat "memory://journal/" (plist-get digest :file)) details)))))
+        (should (string-search (concat "memory://journal/"
+                                       (string-replace ":" "%3A" (plist-get digest :file)))
+                               details)))))
   :doc "the remember command starts a focused sessionless pass and preserves the draft on completion"
   (let* ((gptel--known-backends nil)
          (model (make-symbol "memory-command-model"))

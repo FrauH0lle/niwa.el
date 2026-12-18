@@ -1,61 +1,27 @@
-Create, change or cancel session wake-ups and workspace jobs.
+Schedule a future turn from the session root.
+`create` needs `when` and `note`, plus `name` for workspace jobs.
+Successful background turns finish quietly; include when to call `notify` in the note.
 
-### When to use `schedule`
+- Once: a positive duration (`1h30m`, units `d h m s`) or future `YYYY-MM-DD HH:MM[:SS]`, local unless given an ISO offset or `Z`.
+- Repeat: `every 20m` (minimum one minute) or five-field local cron (`0 9 * * 1-5`; numbers, `*`, ranges, steps and lists).
+- Results include the affected entry and local `now`.
+  For `change`, supply the `id` and only changed fields; a new `when` counts from now.
 
-- The user asks you to check, do or say something later: "check CI in 20
-  minutes and tell me only if it failed", "remind me tomorrow at 10:00",
-  "babysit PR 412 every 20 minutes".
-- The user wants standing work that needs no open conversation, such as
-  "every weekday at 07:00, triage new issues": use `target: "workspace"`.
+Session wake-ups (`sessions://current/schedules/`):
 
-### When NOT to use `schedule`
+- Up to 50 can be pending; only pending wake-ups can change.
+- Repeats expire after 7 days by default and must expire within 30 days of creation, even after changes.
+- Missed repeats produce one `WAKE_UP` with `scheduled_at`, `fired_at` and, at least a minute late, `overdue_by`.
+  Pending decisions can delay a wake; an unsent draft does not.
+- The session keeps its tools and uses its own model and effort unless all mail in the turn consists of wake-ups requesting the same override.
 
-- Waiting for agents or running commands: wait-for-mail, monitor and background
-  bash completions already wake you.
+Workspace jobs (`workspace://schedules/` includes run history):
 
-### How to use `schedule`
-
-- `create` needs `when` and `note`. `when` is a duration (`20m`, `1h30m`,
-  units d, h, m, s) or a local time `YYYY-MM-DD HH:MM` for one wake-up;
-  `every 20m` (at least a minute) or 5-field cron in local time
-  (`0 9 * * 1-5`; numbers, `*`, ranges, steps and lists) to repeat. Every
-  result reports the current local time as `now`. Write `note` for your
-  future self: what to check and when to tell the user. `expires` (a
-  duration or local time) drops a wake-up that could not be delivered in
-  time; repeating wake-ups expire after 7 days unless `expires` sets up to 30.
-- Repeating wake-ups never catch up: runs missed while Emacs was closed or
-  asleep arrive once, marked overdue.
-- When due, the note arrives as a `WAKE_UP` message with `scheduled_at`,
-  `fired_at` and, when late, `overdue_by`; judge whether it still matters.
-- The woken turn finishes without notifying the user; call `notify` in it when
-  the user should hear the result.
-- A wake-up waits for a running turn and for the user's draft or pending
-  decisions.
-- Read `sessions://current/schedules/` for pending and expired wake-ups;
-  `cancel` removes one by `id`.
-  `change` takes a pending wake-up's `id` and only the fields to change; a new
-  `when` is timed from now. At most 50 may be pending.
-- A frequent check can run cheaper: pass `model` (a tier such as `fast`, or
-  `BACKEND:MODEL`) and `effort` to `create`. Only the model and effort change;
-  an unavailable model or unsupported effort is an error. Omit both for the
-  session's own.
-
-### Workspace schedules
-
-- `create` with `target: "workspace"` needs `name`, `when` and `note`.
-  Optional: `preset` (Read `tools://schedule` for the unattended default), `model` and `effort`
-  (default this session's selection for a new session), and
-  `expires` (no default; `never` on `change` removes it).
-- Default `mode: "fresh"` starts each run in a new session; write `note`
-  for a session that knows nothing of this conversation. Overlaps are skipped.
-- Use `mode: "bound"` for a job that should remember its previous runs.
-  Omit `session_id` to create the session on the first firing, or use the
-  saved session ID the owner names. The note arrives in that session's
-  mailbox as `WAKE_UP`, with at most one unread firing per job. An inaccessible
-  session holds the firing; confirmed deletion pauses the job. Neither starts
-  a replacement.
-- `change` takes the `id` and only the fields to change, including `session_id`
-  to rebind a bound job. The mode cannot change. Runs finish quietly; say
-  in the note when to call `notify`.
-- Read `workspace://schedules/` for jobs and run history links.
-  `cancel` deletes a workspace schedule by its `id`.
+- Up to 50 active or paused jobs, with no default expiry.
+  `cancel` deletes the job **and its run history**.
+- `fresh` skips overlaps and starts each run with only the note as its first prompt.
+  New sessions use the stored model and effort (defaulting to this session's selection at creation) and the configured unattended preset unless overridden; see `tools://schedule`.
+- `bound` delivers at most one unread `WAKE_UP` per job; an existing session keeps its own setup.
+  An inaccessible target holds delivery; confirmed deletion pauses the job without replacing the session.
+  Restore the target or change `session_id`, then resume a paused job from Standing jobs.
+  The mode cannot change.

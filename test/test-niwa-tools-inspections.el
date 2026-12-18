@@ -21,7 +21,7 @@
 
 (niwa-deftest niwa-tools-inspection-retired (:quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
     (let* ((calls (cl-loop for name in niwa-roster-test--retired
                            append `((,name) ("eval" :expression ,(format "(niwa-call-tool %S)" name))
                                     ("read" :file_path ,(concat "tools://" name)))))
@@ -36,7 +36,7 @@
 
 (niwa-deftest niwa-tools-inspection-tasks (:quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
     (with-temp-file (file-name-concat root "private") (insert "file-secret"))
     (pcase-let ((`(,names ,_ ,result ,schemas)
                  (niwa-roster-test--turn
@@ -53,7 +53,7 @@
 
 (niwa-deftest niwa-tools-inspection-catalog (:quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
     (with-temp-file (file-name-concat root "check.el") (insert "(defun local-check () t)\n"))
     (pcase-let ((`(,names ,_ ,_ ,_ ,results)
                  (niwa-roster-test--turn
@@ -80,7 +80,7 @@
 
 (niwa-deftest niwa-tools-inspection-deferred-only (:quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
     (with-temp-file (file-name-concat root "check.el") (insert "(defun local-check () t)\n"))
     (pcase-let ((registered (gptel-get-tool "imenu"))
                 (`(,names ,_ ,_ ,_ ,results)
@@ -101,8 +101,8 @@
 (niwa-deftest niwa-tools-inspection-inheritance (:quiet t)
   (niwa-roster-test--with-engines
     (setq-local niwa-preset-extra-tool-specs
-                '((niwa-bash (:inspect agents) (:discoverable (:group tasks)))))
-    (niwa-preset-apply 'niwa-bash)
+                '((niwa-minimal (:inspect agents) (:discoverable (:group tasks)))))
+    (niwa-preset-apply 'niwa-minimal)
     (pcase-let ((`(,names ,_ ,_ ,_ ,results)
                  (niwa-roster-test--turn
                   "Check assigned tasks and running commands."
@@ -117,7 +117,7 @@
 
 (niwa-deftest niwa-tools-inspection-bridge (:quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
     (pcase-let ((`(,names ,_ ,_ ,schemas ,results)
                  (niwa-roster-test--turn
                   "Check assigned tasks and running commands."
@@ -135,7 +135,7 @@
 
 (niwa-deftest niwa-tools-inspection-plan (:quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-bash)
+    (niwa-preset-apply 'niwa-minimal)
     (niwa-plan-mode-enter session)
     (dolist (family '(skills info quotas goal inbox))
       (niwa-preset-add-session-tool (list :inspect family)))
@@ -178,9 +178,9 @@
 (niwa-deftest niwa-tools-inspection-revocation (:quiet t)
   (niwa-roster-test--with-engines
     (setq-local niwa-preset-extra-tool-specs
-                '((niwa-bash (:inspect tools) (:inspect tasks) (:discoverable (:inspect quotas))
+                '((niwa-minimal (:inspect tools) (:inspect tasks) (:discoverable (:inspect quotas))
                              (:discoverable (:tool "imenu")))))
-    (niwa-preset-apply 'niwa-bash)
+    (niwa-preset-apply 'niwa-minimal)
     (niwa-plan-mode-enter session)
     (with-temp-file (file-name-concat root "check.el") (insert "(defun local-check () t)\n"))
     (niwa-skills-activate-context 'user :bridge-tools '("imenu" "read" "inspect:quotas"))

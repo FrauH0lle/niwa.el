@@ -27,6 +27,15 @@ and Goal observations are delivered according to
 profile's selection. Authored inline components remain in the system prompt.
 Changing a retained role contract requires a new agent.
 
+The `standard` profile uses seven interactive Markdown components: role,
+objective, task policy, tone, progress, completion and references. A tone
+change need not replace progress updates, reporting or clickable references.
+The `minimal` profile pairs `bash.md` with the same interactive task policy.
+Both receive workspace configuration and environment observations; `standard`
+also includes memory guidance and the memory index. Deferring a tool does not
+remove its consequences. The autonomous role needs the same authorization boundary,
+including what to do when a required approval cannot be requested.
+
 The approval reviewer receives only its trusted approval policy as a system
 component. Actual root user turns, Goal objective, operation, target and authority
 facts arrive as quoted evidence. It excludes tools, ambient conversation, memory,
@@ -36,6 +45,62 @@ is `permission-review`, with `:workspace-aware nil`.
 The [architecture manual](../architecture.md) describes composition and retained
 instruction delivery. The guardian described here was retired; see
 [tool execution and access](../permissions.md).
+
+### Versioned prompt overrides
+
+Overrides follow the selected file, not the preset name. Only
+`prompts/system/interactive-*.md`, `prompts/system/bash.md` and file-backed
+`prompts/tools/*.md` descriptions participate. This does not open other
+system policies, inline text, dynamic producers or summary prompts to file
+replacement.
+
+Mirror the built-in path under the workspace's `.niwa/` or under
+`niwa-user-dir` (normally `~/.niwa/`). For example, Niwa resolves the
+interactive role in this order:
+
+1. `.niwa/prompts/system/interactive-role.md` in the workspace, only for
+   [reviewed and approved content](../hooks.md#project-prompt-overrides).
+2. `prompts/system/interactive-role.md` under `niwa-user-dir`.
+3. The built-in role.
+
+The two overrides never stack. Use regular UTF-8 files, not symbolic or hard
+links. The settings directory must be local and absolute. If the checkout
+contains the global settings directory, Niwa skips both sources rather than
+trust a checkout's own approval database or treat project files as user files.
+
+Start the override with a header on its own line, then a nonempty body:
+
+```markdown
+<!-- niwa: append sha256:HASH -->
+Use the project's terminology when explaining examples.
+```
+
+Replace `HASH` with the 64 hexadecimal digits of the SHA-256 of the trimmed
+built-in text encoded as UTF-8. For the role example, evaluate this in the
+unmodified built-in `interactive-role.md` buffer:
+
+```elisp
+(secure-hash 'sha256 (encode-coding-string (string-trim (buffer-string)) 'utf-8-unix))
+```
+
+This base version is **not** the hash that authorizes a project file. `prepend` and
+`append` separate the trimmed body from the default with a blank line;
+`replace` uses the body alone. A malformed header or empty body leaves the
+default in place with a warning. A no-op is ignored. Niwa never rewrites or
+deletes the file.
+
+Tool descriptions are resolved for the request, not installed on the global
+tool. For a built-in short description, additions surround the short text but
+the version tracks the full registered prompt. Explicit custom descriptions
+and inspection-only offers stand as authored. Changing wording grants no
+tools or permissions.
+
+`niwa-system-prompt-component-report` reports the override and diff for each
+changed component. `/prompt` (`M-x niwa-inspect-effective-prompt`) previews
+the profile actually rendered, including custom profiles, and the configured
+tools. A different base hash flags **Default updated** without disabling the
+override. The diff compares the current built-in with the effective text, not
+with a historical copy of the default. Review it before updating the header.
 
 ## Rationale and consequences
 
@@ -52,7 +117,20 @@ Retrieving the memory manual reduces always-visible procedure text, but relies
 on model compliance with the before-write trigger; compliance has not been
 established for every model.
 
+Keeping only the base digest lets authors extend a component without copying
+the original or silently missing a change beneath a replacement. The component
+cache stores only built-ins. Applying overrides after the cache lookup and
+using request-local tool descriptions keeps one workspace's reviewed wording
+out of other workspaces without changing tool registration or dispatch.
+
 ## Decision history
+
+- **The lean interactive prompt was split in December 2026.** A single coding
+  role mixed tool inventory, strategy and communication. It duplicated native
+  tool definitions and made an ordinary discussion sound like an implementation
+  task. Separate paragraphs let the profile ask for a direct answer to questions
+  and reserve verification reports for work. Project instructions already
+  arrive through workspace delivery, so the prompt need not list filenames.
 
 - **The installed manuals moved under `niwa://docs/` (2026-12-16).** The
   before-write trigger formerly named `niwa://memory.md`. Only its target

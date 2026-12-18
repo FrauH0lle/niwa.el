@@ -376,6 +376,26 @@ the requested timeout budget but remove the race with connection/redirect I/O."
          (should (eq 'error (plist-get (test-niwa-tool-web--call "web-fetch" (list :url base))
                                        :handler-status)))))))
 
+  :doc "a failed PDF save is fatal only when extraction also fails"
+  (niwa-test-http
+   (lambda (_) (list "200 OK" "Content-Type: application/pdf\r\n"
+                     test-niwa-tool-web--pdf))
+   (lambda (base)
+     (cl-letf (((symbol-function 'niwa-tool-web--save-pdf)
+                (lambda (&rest _) (error "Disk full"))))
+       (cl-letf (((symbol-function 'executable-find)
+                  (test-niwa-tool-web--without-executable "pdftotext")))
+         (let ((result (test-niwa-tool-web--call "web-fetch" (list :url base))))
+           (should (equal (plist-get result :result)
+                          (concat "The PDF could not be saved: Disk full\n\n"
+                                  "No text extracted: PDF text extraction needs 'pdftotext'.")))
+           (should (eq 'error (plist-get result :handler-status)))))
+       (when (executable-find "pdftotext")
+         (let ((result (test-niwa-tool-web--call "web-fetch" (list :url base))))
+           (should (string-search "Disk full" (plist-get result :result)))
+           (should (string-search "Hello PDF" (plist-get result :result)))
+           (should (eq 'success (plist-get result :handler-status))))))))
+
   :doc "HTTP failure becomes a canonical tool error"
   (niwa-test-http
    (lambda (_) '("500 Internal Server Error" "" "failed"))
@@ -815,7 +835,7 @@ display URL and snippet all link to DuckDuckGo's redirect for URL."
 (niwa-deftest niwa-tools-naming-web
   (:quiet t :doc "Route web operations by exact name without capturing foreign namesakes")
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-lean)
+    (niwa-preset-apply 'niwa-standard)
     (let ((route ',route) target)
       (dolist (name '("web-search" "web-fetch"))
         (let ((spec (list :tool (list "niwa" name))))

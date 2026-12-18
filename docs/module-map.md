@@ -18,7 +18,7 @@ Data model
   niwa-workspace-identity.el project-owned durable workspace identity
   niwa-journal-worker.el   isolated maintenance, consolidation storage and cold publication observations
   niwa-journal-store.el     immutable workspace digest, review, and decision publication
-  niwa-journal-index.el     disposable journal discovery and bounded main prompt map
+  niwa-journal-index.el     disposable journal discovery and optional retained map
   niwa-journal-claim.el     bounded journal work ownership and durable outcomes
   niwa-journal-gc.el        bounded coordination collection and retained proof references
   niwa-journal-cleanup.el   accepted expiry manifests and retained turn coverage
@@ -51,7 +51,8 @@ Data model
   niwa-memory-write.el     exact before/after row classification and checked target batches
   niwa-memory-library.el   current topic inventory and structured user deletion
   niwa-memory-list.el      candidates/memories/history cockpit, diffs, decisions, recovery
-  niwa-hooks.el            project/user/skill/agent hook loading + runner
+  niwa-hooks.el            hook loading and execution, project trust and prompt review
+  niwa-prompt-overrides.el versioned user and reviewed project prompt files
   niwa-prompt-submission.el accepted prompt + lifecycle-context transaction
   niwa-bash-analysis.el    conservative shell parsing and normalized command facts
   niwa-bash-policy.el      bash classification and reusable rules
@@ -90,6 +91,7 @@ Data model
   niwa-queue.el            session lookup and interaction entry metadata
   niwa-reminders.el        shared reminder collection, staged delivery and firing policy
   niwa-history.el          retained reminders and provider response reconstruction
+  niwa-working-context.el  opt-in live Eval selection of completed root tool exchanges
   niwa-history-search.el   cooperative saved-transcript discovery, filtering and search
   niwa-attachment.el       submitted file identity, delivery proof and verified reads
   niwa-edit-diagnostics.el post-edit Flymake/Flycheck report state machine

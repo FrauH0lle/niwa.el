@@ -22,6 +22,19 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
 
+(niwa-deftest niwa-request-owner-p ()
+  (let ((request (niwa-request--create)) (invocation (niwa-agent-invocation--create)) owner)
+    (with-temp-buffer
+      (setq owner (current-buffer))
+      (should (niwa-request-owner-p owner nil nil))
+      (setq-local niwa--current-request request niwa--agent-invocation invocation)
+      (should (niwa-request-owner-p owner request invocation))
+      (should-not (niwa-request-owner-p owner request nil))
+      (should-not (niwa-request-owner-p owner nil invocation))
+      (setf (niwa-request-cancelled-p request) t)
+      (should-not (niwa-request-owner-p owner request invocation)))
+    (should-not (niwa-request-owner-p owner nil nil))))
+
 (defmacro niwa-turn-ownership-test--with-session (&rest body)
   "Run BODY with an isolated session, buffer, request and FSM."
   (declare (indent 0) (debug t))

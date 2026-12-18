@@ -42,6 +42,8 @@
                   "niwa-agent-control" (cl-x) t)
 (declare-function niwa-agent-record-id
                   "niwa-agent-control" (cl-x) t)
+(declare-function niwa-agent-record-path
+                  "niwa-agent-control" (cl-x) t)
 (declare-function niwa-agent-record-role
                   "niwa-agent-control" (cl-x) t)
 (autoload 'niwa-agent-control-current-path "niwa-agent-control")
@@ -81,6 +83,9 @@
 (autoload 'niwa-hooks-event-plist "niwa-hooks")
 (autoload 'niwa-hooks-run-event "niwa-hooks")
 (autoload 'niwa-hooks-sanitize-final-decision "niwa-hooks")
+
+;; `niwa-pipeline'
+(defvar niwa-pipeline--active-call-source)
 
 ;; `niwa-reminders'
 (declare-function niwa-reminders-format-block
@@ -426,34 +431,34 @@ compaction/replay."
           (niwa-skills-commit-invoked-records
            session (list invoked-skill))))))))
 
+(defun niwa-skills-activate-inline (origin context)
+  "Commit prepared inline CONTEXT for ORIGIN on the receiving request."
+  (niwa-skills-activate-context
+   origin :model (plist-get context :model) :effort (plist-get context :effort)
+   :hook-rules (plist-get context :hook-rules)
+   :bridge-tools (if (eq origin 'model) :unrestricted (plist-get context :bridge-tools)))
+  (dolist (record (plist-get context :invoked-skills))
+    (niwa-skills-activate-context origin :invoked-skill record)))
+
 (cl-defun niwa-skills--invoke-inline
     (skill arguments callback &key origin display-callback skip-gates)
   "Prepare and commit inline SKILL with ARGUMENTS from ORIGIN.
 CALLBACK receives the normalized outcome.  DISPLAY-CALLBACK receives
 lifecycle events from the canonical preparation pipeline."
-  (niwa-skills-prepare
-   skill arguments
-   (lambda (outcome)
-     (when (eq (plist-get outcome :status) 'ok)
-       (let ((context (plist-get outcome :request-context)))
-         (niwa-skills-activate-context
-          origin
-          :model (plist-get context :model)
-          :effort (plist-get context :effort)
-          :hook-rules (plist-get context :hook-rules)
-          :bridge-tools
-          (if (eq origin 'model)
-              :unrestricted
-            (plist-get context :bridge-tools)))
-         (dolist (record (plist-get context :invoked-skills))
-           (niwa-skills-activate-context
-            origin :invoked-skill record))))
-     (funcall callback outcome))
-   :role 'command
-   :origin origin
-   :policy-owner-p (not (eq origin 'model))
-   :display-callback display-callback
-   :skip-gates skip-gates))
+  (let ((defer (and (eq origin 'model)
+                    (eq (bound-and-true-p niwa-pipeline--active-call-source) 'eval))))
+    (niwa-skills-prepare
+     skill arguments
+     (lambda (outcome)
+       ;; Eval commits only once the bridge accepts the post-hook delivery.
+       (when (and (not defer) (eq (plist-get outcome :status) 'ok))
+         (niwa-skills-activate-inline origin (plist-get outcome :request-context)))
+       (funcall callback outcome))
+     :role 'command
+     :origin origin
+     :policy-owner-p (not (eq origin 'model))
+     :display-callback display-callback
+     :skip-gates skip-gates)))
 
 (defun niwa-skills--preparation-rejection (skill role origin)
   "Return a structured preflight rejection for SKILL, ROLE, and ORIGIN."
@@ -1188,8 +1193,6 @@ DISPLAY-CALLBACK retain the normal fork dispatch meanings."
        skill 'missing-session "Fork skills require an active session"
        callback display-callback))
      (t
-      (niwa-skills-commit-invoked-records
-       session (plist-get context :invoked-skills))
       (require 'niwa-agent-control)
       (condition-case err
           (niwa-agent-control-spawn
@@ -1197,7 +1200,13 @@ DISPLAY-CALLBACK retain the normal fork dispatch meanings."
            (niwa-skills--fork-task-name session skill-name)
            (or prompt (plist-get prepared :body) "")
            (lambda (outcome)
-             (unless (eq (plist-get outcome :outcome) 'success)
+             (if (eq (plist-get outcome :outcome) 'success)
+                 (let ((path (niwa-agent-record-path (plist-get outcome :record)))
+                       (records (plist-get context :invoked-skills)))
+                   ;; Only the launched child received the prepared instructions.
+                   (dolist (record records)
+                     (setf (niwa-skill-invocation-record-agent-path record) path))
+                   (niwa-skills-commit-invoked-records session records))
                (niwa-skills--invoke-error
                 skill 'agent-dispatch-failed
                 (or (plist-get outcome :error)
@@ -1228,26 +1237,31 @@ DISPLAY-CALLBACK retain the normal fork dispatch meanings."
 ORIGIN identifies the invocation source.  ADDITIONAL-CONTEXT is appended to
 the prepared child prompt.  DESCRIPTION, ON-INVOCATION, DISPLAY-CALLBACK, and
 CALLBACK retain the public invocation lifecycle semantics."
-  (niwa-skills-prepare
-   skill arguments
-   (lambda (prepared)
-     (if (not (eq (plist-get prepared :status) 'ok))
-         (funcall callback prepared)
-       (let ((prompt (niwa-skills-format-model-input prepared)))
-         (when (and (stringp additional-context)
-                    (not (string-empty-p additional-context)))
-           (setq prompt (concat prompt "\n\n" additional-context)))
-         (niwa-skills-dispatch-prepared-fork
-          prepared callback
-          :prompt prompt
-          :description description
-          :on-invocation on-invocation
-          :display-callback display-callback))))
-   :role 'command
-   :origin origin
-   :policy-owner-p t
-   :display-callback display-callback
-   :skip-gates skip-gates))
+  (let ((buffer (current-buffer))
+        (request niwa--current-request)
+        (invocation niwa--agent-invocation)
+        cancelled cancel-spawn)
+    (niwa-skills-prepare
+     skill arguments
+     (lambda (prepared)
+       (unless cancelled
+         (when (and (eq origin 'model) (not (niwa-request-owner-p buffer request invocation)))
+           (setq prepared '(:status error :reason cancelled :message "Skill request is no longer active")))
+         (if (not (eq (plist-get prepared :status) 'ok))
+             (funcall callback prepared)
+           (let ((prompt (niwa-skills-format-model-input prepared)))
+             (when (and (stringp additional-context)
+                        (not (string-empty-p additional-context)))
+               (setq prompt (concat prompt "\n\n" additional-context)))
+             (setq cancel-spawn
+                   (niwa-skills-dispatch-prepared-fork
+                    prepared callback :prompt prompt :description description
+                    :on-invocation on-invocation :display-callback display-callback))))))
+     :role 'command :origin origin :policy-owner-p t
+     :display-callback display-callback :skip-gates skip-gates)
+    (list :cancel (lambda ()
+                    (setq cancelled t)
+                    (when (functionp cancel-spawn) (funcall cancel-spawn))))))
 
 (cl-defun niwa-skills-invoke
     (skill arguments callback &key origin display-callback
@@ -1465,6 +1479,7 @@ returns the body; error returns a `Error: ' prefixed message."
          (arguments (plist-get args :arguments))
          (session niwa--session)
          (skill (and session (niwa-session-get-skill session name)))
+         (bridge (eq (bound-and-true-p niwa-pipeline--active-call-source) 'eval))
          (return
           (lambda (result &optional outcome)
             ;; OUTCOME is present only for a successful invocation.
@@ -1495,9 +1510,11 @@ returns the body; error returns a `Error: ' prefixed message."
                                           (or (plist-get attachment :body) "")))
                                   (plist-get outcome :required-attachments)))))
               (funcall callback
-                       (if render-data
-                           (list :result result :render-data render-data)
-                         (list :result result)))))))
+                       (append (list :result result)
+                               (and render-data (list :render-data render-data))
+                               (when (and bridge outcome)
+                                 (list :status 'success :skill-context
+                                       (plist-get outcome :request-context)))))))))
     (cond
      ((not (stringp name))
       (funcall return "Error: Skill name is required."))

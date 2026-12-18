@@ -91,11 +91,11 @@
   (niwa-model-defaults-test--with-backends
     (niwa-model-defaults-select 'default "md-b" "b1")
     ;; No menu: the owner's defaults alone make the default preset launchable.
-    (should (equal '(:preset niwa-implement :reason default
+    (should (equal '(:preset niwa-minimal :reason default
                      :provider "md-b:b1" :effort nil)
                    (niwa-launch-resolve nil)))
     (niwa-model-defaults-select 'task "md-a" "a2" 'low)
-    (should (equal '(:preset niwa-implement :reason role
+    (should (equal '(:preset niwa-minimal :reason role
                      :provider "md-a:a2" :effort low)
                    (niwa-launch-resolve nil)))
     ;; The worker role applies to workload launches, not to tasks.
@@ -324,7 +324,7 @@ The host default is md-k1.  Storing a key goes through the real hooks."
   (niwa-model-defaults-test--with-backends
     ;; A preset that pins md-a, as the desktop profile does with Codex.
     (niwa-preset--define 'md-pinned
-                         '(:parents (niwa-implement)
+                         '(:parents (niwa-standard)
                            :model-workloads ((verifier :provider "md-a:a1"))))
     (setq niwa-launch-default-preset 'md-pinned
           niwa-model-defaults-hosted t)
@@ -342,7 +342,7 @@ The host default is md-k1.  Storing a key goes through the real hooks."
                 (condition-case err (niwa-launch-resolve '(:model "md-a:a1"))
                   (niwa-launch-rejected (cadr err)))))
     ;; An unpinned preset follows the owner's choice.
-    (setq niwa-launch-default-preset 'niwa-implement)
+    (setq niwa-launch-default-preset 'niwa-standard)
     (should (equal "md-b:b1" (plist-get (niwa-launch-resolve '(:workload verifier))
                                         :provider)))
     ;; Clearing hands the host its own default back.
@@ -407,7 +407,7 @@ The host default is md-k1.  Storing a key goes through the real hooks."
     (niwa-model-defaults-test--with-room
       (let ((niwa-default-chat-preset 'implement)
             (niwa-launch-default-preset 'team) effects)
-        (niwa-define-preset team :parents (niwa-implement)
+        (niwa-define-preset team :parents (niwa-standard)
           :model-workloads ((audit :provider "md-a:a2" :effort high) (plain)))
         (cl-flet ((preview (role)
                     (let ((row (seq-find (lambda (r) (equal (symbol-name role) (plist-get r :role)))
@@ -417,7 +417,7 @@ The host default is md-k1.  Storing a key goes through the real hooks."
                         summary))))
           (niwa-model-defaults-send room 1)
           (niwa-model-defaults-select 'default "md-a" "a2" 'low)
-          (should (string-search "niwa-implement (implement) - md-a:a2 (low effort; default)" (preview 'chat)))
+          (should (string-search "niwa-standard (implement) - md-a:a2 (low effort; default)" (preview 'chat)))
           (handle 1 credential :t "model-defaults-action" :action "select" :role "worker"
                   :provider "md-b" :model "b1" :effort "default")
           (should (string-search "plain: md-b:b1 (default effort; worker)" (preview 'worker)))

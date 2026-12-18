@@ -202,7 +202,7 @@
     (dolist (mode '(plan request invocation explorer))
       (with-current-buffer data-buf
         (setf (niwa-session-plan-mode session) (eq mode 'plan)
-              (niwa-session-preset-name session) 'niwa-implement)
+              (niwa-session-preset-name session) 'niwa-standard)
         (setq-local niwa--current-request
                     (and (eq mode 'request) (niwa-request--create :plan-read-only t))
                     niwa--agent-invocation
@@ -690,8 +690,9 @@
                                     (error "Injected sent render failure"))
                            (funcall render note)))))
               (niwa-define-preset niwa-test-send :description "Isolated note conversation")
-              (overlay-put (niwa-note-resolve id workspace) 'niwa-note-settings
-                           '(:preset niwa-test-send))
+              (dolist (uuid (list id second-id))
+                (overlay-put (niwa-note-resolve uuid workspace) 'niwa-note-settings
+                             '(:preset niwa-test-send)))
               (niwa-tool-note-test--write data-buf (vector (list :action "send" :note (concat "workspace://notes/" id))
                                                            (list :action "send" :note (concat "workspace://notes/" second-id))))))
            (report (plist-get outcome :result)))

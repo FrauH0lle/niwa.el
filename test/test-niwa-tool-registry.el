@@ -606,6 +606,23 @@
       (should (equal '(read test) (niwa-tool-groups tool)))
       (should (niwa-tool-gptel-tool tool))))
 
+  :doc "file prompts embed the build text but report the installed path"
+  (let* ((gptel--known-tools nil)
+         (forms (mapcar
+                 (lambda (props)
+                   (macroexpand `(niwa-define-tool ,@props :prompt-file "prompts/tools/bash.md")))
+                 '((:name "Local" :handler #'ignore :description "Local")
+                   (:wrap (gptel-make-tool :name "Wrapped" :function #'ignore
+                                           :description "Wrapped" :category "fixture" :args nil)))))
+         (text (niwa-test--read-file (expand-file-name "prompts/tools/bash.md"
+                                                       niwa-tool-registry--source-dir)))
+         (niwa-tool-registry--source-dir temporary-file-directory))
+    (dolist (form forms) (eval form t))
+    (dolist (tool (list (niwa-tool-get "Local" "niwa") (niwa-tool-get "Wrapped" "niwa-fixture")))
+      (should (equal text (niwa-tool-prompt tool)))
+      (should (equal (expand-file-name "prompts/tools/bash.md" temporary-file-directory)
+                     (plist-get (niwa-tool-prompt-source tool) :path)))))
+
   :doc "creates gptel-tool with correct name"
   (progn
     (niwa-define-tool
@@ -993,7 +1010,7 @@
   :doc "native-only exceptions cannot enter Eval through a colliding identity"
   (let ((niwa-tool--registry (make-hash-table :test #'equal)))
     (dolist (spec '(("Good" "server" t) ("Probe" "server/team" nil)
-                    ("team/Probe" "server" t) ("list" "niwa" t) ("eval" "niwa" nil) ("skill" "niwa" nil)))
+                    ("team/Probe" "server" t) ("list" "niwa" t) ("eval" "niwa" nil) ("skill" "niwa" t)))
       (let ((tool (niwa-tool--create :name (car spec) :category (cadr spec))))
         (niwa-tool-register tool)
         (should (eq (not (null (niwa-tool-callable-p tool))) (nth 2 spec)))))))

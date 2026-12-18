@@ -1827,7 +1827,7 @@ The list of stopped transports is bound to `stopped'."
            (wire (append (list :key key :peers (make-hash-table)) callbacks))
            (niwa-schedule--workspaces nil) (niwa-schedule--timer nil)
            (now (niwa-schedule-now))
-           (job (list :id id :name "Private" :prompt "secret" :preset 'niwa-implement
+           (job (list :id id :name "Private" :prompt "secret" :preset 'niwa-standard
                       :policy '(:model-provider "test:model" :reasoning-effort nil)
                       :timing '(:kind interval :seconds 900) :overlap 'skip
                       :created-at now :due (+ now 900) :status 'active)))

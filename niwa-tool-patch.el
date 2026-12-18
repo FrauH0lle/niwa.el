@@ -86,8 +86,9 @@
   "The remote files of the proposal being planned, or nil.
 A plist: `:files' is a hash table from artifact://ALIAS/files/PATH address
 to (:text TEXT :hash HASH), or (:binary t :data BASE64 :hash HASH) for
-content that is not text; an address without an entry was not fetched,
-as it is created.  `:workspace', `:actor' and `:authorize' are the
+content that is not text; an Add or Move destination without an entry
+did not exist when the files were read.  `:workspace', `:actor' and
+`:authorize' are the
 workspace, attribution and authority the files are written with.")
 
 (define-error 'niwa-tool-patch-remote-stale
@@ -397,12 +398,10 @@ tolerated, and content lines are kept raw."
                          (1+ index)))
                 (push (substring added-line 1) added))
               (setq index (1+ index)))
-            (unless added
-              (error "Invalid patch at line %d: Add File requires content"
-                     line-number))
+            ;; Like Codex, an Add without lines writes an empty file.
             (push (list :kind 'add :path (funcall resolve rel-path)
                         :rel-path rel-path
-                        :content (concat (string-join (nreverse added) "\n") "\n")
+                        :content (if added (concat (string-join (nreverse added) "\n") "\n") "")
                         :selected t)
                   operations)))
          ((string-prefix-p niwa-tool-patch--delete line)
@@ -501,63 +500,103 @@ artifact's file is read from `niwa-tool-patch--remote'."
         (gethash address files))
       (error "File does not exist: %s" address)))
 
-(defun niwa-tool-patch--remote-change (path &optional absent)
+(defun niwa-tool-patch--remote-change (path &optional whole)
   "Return the remote fields of a planned change to PATH, nil for a local one.
 They are `:remote' (ALIAS . FILE) and the `:hash' the content was read
-with, none for a change creating the file, which ABSENT marks.
-`:origin' is `niwa-tool-patch--remote'."
+with.  WHOLE marks an Add or either end of a Move: a new destination
+has no hash, and a stale file must not be retried.  `:origin' is
+`niwa-tool-patch--remote'."
   (when-let* ((remote (niwa-tool-patch-remote-p path)))
-    (let ((entry (unless absent (niwa-tool-patch--remote-entry path))))
-      (list :remote remote :hash (plist-get entry :hash)
+    (let ((entry (if whole
+                     (when-let* ((files (plist-get niwa-tool-patch--remote :files)))
+                       (gethash path files))
+                   (niwa-tool-patch--remote-entry path))))
+      (when (and whole (plist-get entry :binary))
+        (error "Cannot patch a file that is not text: %s" path))
+      (list :remote remote :hash (plist-get entry :hash) :whole whole
             :origin niwa-tool-patch--remote))))
 
-(defun niwa-tool-patch--remote-operands (proposal)
+(defun niwa-tool-patch--remote-operands (proposal &optional whole)
   "Return the remote file addresses PROPOSAL reads before planning.
-Added files and move destinations are created, so they are not read."
+With WHOLE, return its Add and Move destinations instead, which are read
+only when they exist."
   (delete-dups
    (cl-loop for operation in (plist-get proposal :operations)
-            for path = (plist-get operation :rel-path)
-            when (and (not (eq (plist-get operation :kind) 'add))
-                      (niwa-tool-patch-remote-p path))
+            for add = (eq (plist-get operation :kind) 'add)
+            for path = (if whole
+                           (if add (plist-get operation :rel-path)
+                             (plist-get operation :move-rel-path))
+                         (and (not add) (plist-get operation :rel-path)))
+            when (niwa-tool-patch-remote-p path)
             collect path)))
+
+(defun niwa-tool-patch--remote-whole-current-p (proposal changes)
+  "Check PROPOSAL's refetched files against the Add and Move hashes in CHANGES."
+  (let ((files (plist-get (plist-get proposal :remote-artifact) :files)))
+    (cl-loop for change in changes
+             always (or (not (plist-get change :whole))
+                        (equal (plist-get change :hash)
+                               (plist-get (gethash (plist-get change :path) files) :hash))))))
 
 (defun niwa-tool-patch--fetch-remote (proposal workspace callback)
   "Read PROPOSAL's remote files from WORKSPACE's artifact origins.
-Record them on PROPOSAL, then call CALLBACK with nil, or with the error
-condition of the first file that could not be read."
+An Add or Move destination is read when the artifact's file list shows
+it exists.  Record them on PROPOSAL, then call CALLBACK with nil, or with
+the error condition of the first request that failed."
   (let* ((addresses (niwa-tool-patch--remote-operands proposal))
+         (targets (niwa-tool-patch--remote-operands proposal t))
          (files (make-hash-table :test #'equal))
-         (pending (length addresses))
+         (pending 0)
          (settled nil))
     (plist-put (plist-get proposal :remote-artifact) :files files)
-    (cl-flet ((finish (failure)
-                (unless settled
-                  (when (or failure (zerop pending))
-                    (setq settled t)
-                    (funcall callback failure)))))
-      (if (null addresses)
-          (finish nil)
-        (dolist (address addresses)
-          (pcase-let ((`(,alias . ,file) (niwa-tool-patch-remote-p address)))
-            (if (not (and (plist-get proposal :binding)
-                          (equal (plist-get proposal :binding)
-                                 (niwa-remote-artifact-binding workspace alias))))
-                (finish (list 'error (format "Remote artifact not attached: %s; Read artifact:// to list this project's artifacts"
-                                             address)))
-              (niwa-artifact-backend-call
-               workspace (list :action "file" :id alias :file file)
-               (lambda (reply)
-                 (if-let* ((message (plist-get reply :error)))
-                     (finish (list 'error (format "Cannot read %s: %s" address message)))
-                   (let ((result (plist-get reply :result)))
-                     (puthash address
-                              (if (stringp (plist-get result :text))
-                                  (list :text (plist-get result :text) :hash (plist-get result :hash))
-                                (list :binary t :data (plist-get result :data)
-                                      :hash (plist-get result :hash)))
-                              files)
-                     (cl-decf pending)
-                     (finish nil))))))))))))
+    (cl-labels ((finish (failure)
+                  (unless settled
+                    (when (or failure (zerop pending))
+                      (setq settled t)
+                      (funcall callback failure))))
+                ;; PENDING counts a request until its handler has issued
+                ;; any follow-up, so a synchronous reply cannot finish early.
+                (call (address args handle)
+                  (if (not (and (plist-get proposal :binding)
+                                (equal (plist-get proposal :binding)
+                                       (niwa-remote-artifact-binding
+                                        workspace (car (niwa-tool-patch-remote-p address))))))
+                      (finish (list 'error (format "Remote artifact not attached: %s; Read artifact:// to list this project's artifacts"
+                                                   address)))
+                    (niwa-artifact-backend-call
+                     workspace args
+                     (lambda (reply)
+                       (if-let* ((message (plist-get reply :error)))
+                           (finish (list 'error (format "Cannot read %s: %s" address message)))
+                         (funcall handle (plist-get reply :result))
+                         (cl-decf pending)
+                         (finish nil))))))
+                (read-all (addresses)
+                  (cl-incf pending (length addresses))
+                  (dolist (address addresses)
+                    (pcase-let ((`(,alias . ,file) (niwa-tool-patch-remote-p address)))
+                      (call address (list :action "file" :id alias :file file)
+                            (lambda (result)
+                              (puthash address
+                                       (if (stringp (plist-get result :text))
+                                           (list :text (plist-get result :text) :hash (plist-get result :hash))
+                                         (list :binary t :data (plist-get result :data)
+                                               :hash (plist-get result :hash)))
+                                       files)))))
+                  (finish nil)))
+      (if (null targets)
+          (read-all addresses)
+        (cl-incf pending)
+        (call (car targets)
+              (list :action "files" :id (car (niwa-tool-patch-remote-p (car targets))))
+              (lambda (result)
+                (let ((existing (mapcar (lambda (entry) (plist-get entry :file))
+                                        (plist-get result :files))))
+                  (read-all (append addresses
+                                    (cl-remove-if-not
+                                     (lambda (target)
+                                       (member (cdr (niwa-tool-patch-remote-p target)) existing))
+                                     targets))))))))))
 
 (defun niwa-tool-patch--remote-request (changes)
   "Return the origin request carrying out the planned remote CHANGES.
@@ -582,10 +621,8 @@ They change files of one remote artifact, all in this one request."
     (cond
      ((not (and change (equal (plist-get reply :code) "stale")))
       (list 'error (plist-get reply :error)))
-     ;; A creation is refused when the file exists, as locally.
-     ((and (eq (plist-get change :action) 'write) (null (plist-get change :hash)))
-      (list 'error (format "Cannot add existing file: %s" address)))
-     (t (list 'niwa-tool-patch-remote-stale
+     ;; Never move or overwrite content nobody planned against.
+     (t (list (if (plist-get change :whole) 'error 'niwa-tool-patch-remote-stale)
               (format "%s changed at its origin since it was read; nothing was applied.  Read it again and redo the patch"
                       address))))))
 
@@ -594,7 +631,8 @@ They change files of one remote artifact, all in this one request."
 They go in one request naming the hash each file was read with, and the
 origin checks every hash before it changes any file, so the patch lands
 whole or not at all.  On a refusal FAIL receives an error condition,
-`niwa-tool-patch-remote-stale' for a file changed since it was read."
+`niwa-tool-patch-remote-stale' for a file changed since it was read
+unless it is part of an Add or Move."
   (let ((origin (plist-get (car changes) :origin)))
     (unless (and (plist-get origin :binding)
                  (equal (plist-get origin :binding)
@@ -1019,11 +1057,15 @@ Returns nil when the two contents hold the same lines."
    (t (list 'file (niwa-tool-patch--read-file path)))))
 
 (defun niwa-tool-patch-capture-baseline (proposal)
-  "Capture every affected path in PROPOSAL for later stale detection."
+  "Capture every affected path in PROPOSAL for later stale detection.
+An Add or Move whose destination exists is marked `:overwrite'."
   (let ((niwa-tool-patch--remote (plist-get proposal :remote-artifact))
         baseline)
     (dolist (operation (plist-get proposal :operations))
       (let ((paths (niwa-tool-patch--affected-paths operation))
+            (destination (if (eq (plist-get operation :kind) 'add)
+                             (niwa-tool-patch-physical-path operation)
+                           (niwa-tool-patch--physical-move-path operation)))
             (relative (delq nil
                             (list (plist-get operation :rel-path)
                                   (plist-get operation :move-rel-path)))))
@@ -1034,6 +1076,8 @@ Returns nil when the two contents hold the same lines."
                               (niwa-tool-patch-physical-path operation))
                         (eq (car state) 'file))
                (plist-put operation :baseline-content (cadr state)))
+             (when (equal path destination)
+               (plist-put operation :overwrite (not (eq (car state) 'missing))))
              (push (list :path path :rel-path rel-path :state state)
                    baseline)))
          paths relative)))
@@ -1081,7 +1125,8 @@ A remote artifact's file is checked by its origin when it is written."
 (defun niwa-tool-patch-planned-changes (proposal)
   "Validate PROPOSAL and return its selected filesystem changes.
 Prepared note reviews select changes against their captured source snapshots.
-A tracked local update guards its write with the exact bytes used for planning."
+A tracked local write guards itself with the exact bytes used for planning.
+An Add or Move replaces an existing destination file, as in Codex."
   (let* ((operations (plist-get proposal :operations))
          (snapshots (plist-get proposal :prepared-snapshots))
          (owner (plist-get proposal :operation-owner))
@@ -1096,6 +1141,22 @@ A tracked local update guards its write with the exact bytes used for planning."
                          (text (decode-coding-string (plist-get snapshot :bytes) 'undecided)))
                     (cons text last-coding-system-used)))
               (niwa-tool-patch--read-file path t))))
+         ;; Check the same pinned bytes that the transaction will revalidate.
+         (whole-before
+          (lambda (path)
+            (unless (niwa-tool-patch-remote-p path)
+              (when (and (not snapshots) (file-directory-p path))
+                (error "Cannot patch a directory: %s" path))
+              (let* ((before (if snapshots
+                                 (or (cl-find path snapshots :test #'equal
+                                              :key (lambda (item) (plist-get item :path)))
+                                     (error "Missing prepared snapshot: %s" path))
+                               (niwa-change-snapshot path)))
+                     (bytes (plist-get before :bytes)))
+                ;; Git's binary heuristic: a NUL in the first 8000 bytes.
+                (when (and bytes (cl-position 0 bytes :end (min 8000 (length bytes))))
+                  (error "Cannot patch a file that is not text: %s" path))
+                before))))
          (niwa-tool-patch--remote (plist-get proposal :remote-artifact))
          (checks (cl-mapcan (lambda (operation)
                              (delq nil (list (plist-get operation :resource-check-path)
@@ -1109,16 +1170,15 @@ A tracked local update guards its write with the exact bytes used for planning."
         ('add
          (let ((path (niwa-tool-patch-physical-path operation)))
            (when (plist-get operation :selected)
-             ;; A remote file's origin refuses to create an existing one.
-             (when (and (not snapshots)
-                        (not (niwa-tool-patch-remote-p path)) (file-exists-p path))
-               (error "Cannot add existing file: %s" path))
-             (push (append (list :action 'write :path path)
-                           (and (plist-get operation :resource-path-p)
-                                '(:resource-p t))
-                           (niwa-tool-patch--remote-change path t)
-                           (list :content (plist-get operation :content)))
-                   changes))))
+             (let ((before (funcall whole-before path)))
+               (push (append (list :action 'write :path path)
+                             (and (plist-get operation :resource-path-p)
+                                  '(:resource-p t))
+                             (niwa-tool-patch--remote-change path t)
+                             (when before
+                               (list :before before :user-revision (plist-get operation :modified)))
+                             (list :content (plist-get operation :content)))
+                     changes)))))
         ('delete
          (let ((path (niwa-tool-patch-physical-path operation)))
            (when (plist-get operation :selected)
@@ -1144,9 +1204,9 @@ A tracked local update guards its write with the exact bytes used for planning."
                                  (niwa-tool-patch-hunk-changes-p hunk)))
                           hunks)
              (pcase-let* ((before (and owner (not snapshots)
-                                         (not (or (file-remote-p path) (niwa-tool-patch-remote-p path)
-                                                  (plist-get operation :resource-path-p)))
-                                         (niwa-change-snapshot path)))
+                                       (not (or (file-remote-p path) (niwa-tool-patch-remote-p path)
+                                                (plist-get operation :resource-path-p)))
+                                       (niwa-change-snapshot path)))
                           (`(,content . ,coding)
                            (if before
                                (progn
@@ -1173,37 +1233,31 @@ A tracked local update guards its write with the exact bytes used for planning."
                (destination
                 (niwa-tool-patch--physical-move-path operation)))
            (when (plist-get operation :selected)
-             (pcase-let ((`(,content . ,coding)
-                          (funcall read-source path)))
-               (when (and (not snapshots)
-                          (not (niwa-tool-patch-remote-p destination))
-                          (file-exists-p destination))
-                 (error "Cannot move to existing file: %s" destination))
+             (pcase-let* ((source (funcall whole-before path))
+                          (`(,content . ,coding)
+                           (cond ((not source) (funcall read-source path))
+                                 ((plist-get source :exists) (niwa-change-text source))
+                                 (t (error "File does not exist: %s" path))))
+                          (target (funcall whole-before destination))
+                          (hunks (plist-get operation :hunks))
+                          (updated (if hunks (niwa-tool-patch-apply-hunks
+                                              content hunks (or (plist-get operation :rel-path) path))
+                                     content)))
                (push (append (list :action 'delete :path path)
+                             (when source (list :before source))
                              (and (plist-get operation :resource-path-p)
                                   '(:resource-p t))
-                             (niwa-tool-patch--remote-change path))
+                             (niwa-tool-patch--remote-change path t))
                      changes)
                (push (append (list :action 'write :path destination)
                              (and (plist-get operation :resource-move-path-p)
                                   '(:resource-p t))
                              (niwa-tool-patch--remote-change destination t)
-                             (let ((updated
-                                    (if-let* ((hunks
-                                               (plist-get operation :hunks)))
-                                        (niwa-tool-patch-apply-hunks
-                                         content hunks (or (plist-get operation :rel-path) path))
-                                      content)))
-                               (append
-                                (unless (niwa-tool-patch-remote-p path)
-                                  (list :mode (if snapshots
-                                                  (plist-get (cl-find path snapshots :test #'equal
-                                                                      :key (lambda (item) (plist-get item :path)))
-                                                             :mode)
-                                                (file-modes path))))
-                                (list :content updated
-                                      :bytes
-                                      (encode-coding-string updated coding)))))
+                             (when target
+                               (list :before target :mode (or (plist-get target :mode) (plist-get source :mode))
+                                     :user-revision (or (plist-get operation :modified)
+                                                        (cl-some (lambda (hunk) (plist-get hunk :modified)) hunks))))
+                             (list :content updated :bytes (encode-coding-string updated coding)))
                      changes)))))))
     ;; Every change of a proposal commits together, so one merged freshness
     ;; check guards each change; commit folds the shared closure into `currentp'.
@@ -1314,9 +1368,14 @@ Call CONTINUATION after diagnostics."
       (setq lines
             (pcase kind
               ('add
-               (mapcar (lambda (line) (concat "+" line))
-                       (niwa-tool-patch-content-lines
-                        (plist-get operation :content))))
+               ;; An Add over an existing file shows what it replaces.
+               (append
+                (mapcar (lambda (line) (concat "-" line))
+                        (niwa-tool-patch-content-lines
+                         (or (plist-get operation :baseline-content) "")))
+                (mapcar (lambda (line) (concat "+" line))
+                        (niwa-tool-patch-content-lines
+                         (plist-get operation :content)))))
               ('delete
                (mapcar (lambda (line) (concat "-" line))
                        (niwa-tool-patch-content-lines
@@ -1438,12 +1497,15 @@ the review just applied."
                          (plist-get operation :rel-path))
                         details))
                 (revision operation)
-                (push (format "Applied: %s%s"
+                (push (format "Applied: %s%s%s"
                               (plist-get operation :rel-path)
                               (if-let* ((destination
                                          (plist-get operation
                                                     :move-rel-path)))
                                   (format " -> %s" destination)
+                                "")
+                              (if (plist-get operation :overwrite)
+                                  " (replaced existing file)"
                                 ""))
                       details)
                 (when-let* ((pass (cl-some
@@ -1523,7 +1585,8 @@ whole-operation kinds always report their full size."
        (list :selected selected-p :total 1
              :added (length (niwa-tool-patch-content-lines
                              (plist-get operation :content)))
-             :deleted 0))
+             :deleted (length (niwa-tool-patch-content-lines
+                               (or (plist-get operation :baseline-content) "")))))
       ('delete
        (list :selected selected-p :total 1
              :added 0
@@ -1702,9 +1765,8 @@ file buttons, rewritten links, or inline images."
 (defun niwa-tool-patch-handler (callback args)
   "Handle an apply-patch call with CALLBACK and ARGS.
 A patch of a remote artifact's files first reads them from the origin.
-Applied without review, a write refused because a file changed meanwhile
-is retried once on the current content, where a hunk that no longer
-matches fails as it does for a local file."
+An ordinary remote Update or Delete may retry once on current content.
+An Add or Move requires unchanged files even on that retry."
   (let ((data-buffer (current-buffer))
         proposal)
     (cl-labels
@@ -1744,7 +1806,10 @@ matches fails as it does for a local file."
                           (lambda (err)
                             (if (and (> retries 0)
                                      (eq (car err) 'niwa-tool-patch-remote-stale))
-                                (fetch (lambda () (proceed (1- retries))))
+                                (fetch (lambda ()
+                                         (if (niwa-tool-patch--remote-whole-current-p proposal changes)
+                                             (proceed (1- retries))
+                                           (fail '(error "An Add or Move file changed at its origin since it was read; nothing was applied.  Read it again and redo the patch")))))
                               (fail err)))))))))
              (error (fail err)))))
       (condition-case err

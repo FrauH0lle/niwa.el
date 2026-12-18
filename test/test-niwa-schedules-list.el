@@ -105,7 +105,7 @@
             (dolist (job jobs)
               (niwa-workspace-schedule-create
                ws (append job '(:prompt "Check the build" :created-at 1799990000
-                                :preset niwa-implement :overlap skip
+                                :preset niwa-standard :overlap skip
                                 :policy (:model-provider "test:model" :reasoning-effort nil)))))
             (niwa-schedules-list-open (niwa-cockpit-workspace-context ws (current-buffer)))
             (dolist (row (list (list "Check the pilot" (format-time-string "%Y-%m-%d %H:%M" 1800000000) "Once")
@@ -189,7 +189,7 @@
             (with-current-buffer data
               (setq-local niwa--view-buffer view
                           niwa--session (niwa-session-create "run" ws))
-              (setf (niwa-session-preset-name niwa--session) 'niwa-implement))
+              (setf (niwa-session-preset-name niwa--session) 'niwa-standard))
             (niwa-schedules-list-open (niwa-cockpit-workspace-context ws (current-buffer)))
             (call-interactively (key-binding (kbd "RET")))
             (goto-char (point-min))

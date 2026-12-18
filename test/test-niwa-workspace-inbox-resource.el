@@ -88,6 +88,7 @@
     (niwa-recording-test--with-processes
       (with-current-buffer (niwa-coordination-chat workspace)
         (niwa--ensure-chat-preset (current-buffer))
+        (niwa-preset-add-session-tool '(:tool "inbox"))
         (let ((route (niwa-inbox-resource-test--connector
                       workspace "route" [(:name "message" :target "event_id" :kinds ["comment"] :surfaces ["mr"])
                                          (:name "diff" :target "thread_id" :thread_prefix "mr:")]))
@@ -468,8 +469,8 @@
   (:doc "An observer can discover and use deferred Inbox on both engines" :quiet t)
   (niwa-roster-test--with-engines
     (setq-local niwa-preset-extra-tool-specs
-                '((niwa-lean (:inspect tools) (:inspect inbox) (:discoverable (:tool "inbox")))))
-    (niwa-preset-apply 'niwa-lean)
+                '((niwa-standard (:inspect tools) (:inspect inbox) (:discoverable (:tool "inbox")))))
+    (niwa-preset-apply 'niwa-standard)
     (niwa-inbox-resource-test--observer workspace session)
     (pcase-let ((`(,names ,_ ,_ ,_ (,contract ,thread ,reply))
                  (niwa-roster-test--turn
@@ -499,8 +500,8 @@
                 (niwa-skills-activate-context 'internal :bridge-tools '("read"))
                 (list :result "Read only")))
     (setq-local niwa-preset-extra-tool-specs
-                '((niwa-lean (:inspect inbox) (:tool "Narrow") (:discoverable (:tool "inbox")))))
-    (niwa-preset-apply 'niwa-lean)
+                '((niwa-standard (:inspect inbox) (:tool "Narrow") (:discoverable (:tool "inbox")))))
+    (niwa-preset-apply 'niwa-standard)
     (niwa-inbox-resource-test--observer workspace session)
     (niwa-skills-test--write-skill
      (file-name-concat root ".niwa/skills") "observe"
@@ -533,11 +534,12 @@
 (niwa-deftest niwa-workspace-inbox-resource-inspect
   (:doc "Inspection alone, Plan and limited read never suggest actions" :quiet t)
   (niwa-roster-test--with-engines
-    (setq-local niwa-preset-extra-tool-specs
-                '((niwa-lean (:inspect inbox)) (niwa-bash (:inspect inbox) (:tool "inbox") (:tool "schedule"))))
+    (niwa-define-preset inspect-inbox :parents (niwa-standard)
+                        :tools ((:tool "read") (:tool "eval") (:inspect inbox)))
+    (setq-local niwa-preset-extra-tool-specs '((niwa-minimal (:inspect inbox) (:tool "inbox") (:tool "schedule"))))
     (niwa-inbox-resource-test--observer workspace session)
     (let ((read '("read" :file_path "workspace://inbox/full/threads/12")))
-      (niwa-preset-apply 'niwa-bash)
+      (niwa-preset-apply 'niwa-minimal)
       (pcase-let ((`(,names ,_ ,_ ,_ (,summary ,denied))
                    (niwa-roster-test--turn "Check receipt." `(,read ("read" :file_path "workspace://schedules/")))))
         (should (member "inbox" names))
@@ -545,7 +547,7 @@
         (should (string-search "Alpine" summary))
         (should-not (string-match-p "Stored Inbox\\|inbox actions:" summary))
         (should (string-search "Outside this inspection" denied)))
-      (niwa-preset-apply 'niwa-lean)
+      (niwa-preset-apply 'inspect-inbox)
       (dolist (plan '(nil t))
         (when plan (niwa-preset-add-session-tool '(:tool "inbox")) (niwa-plan-mode-enter session))
         (pcase-let ((`(,names ,_ ,_ ,_ (,thread)) (niwa-roster-test--turn "Check thread." (list read))))
@@ -558,6 +560,7 @@
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa-coordination-chat workspace)
       (niwa--ensure-chat-preset (current-buffer))
+      (niwa-preset-add-session-tool '(:tool "inbox"))
       (niwa-inbox-resource-test--stopped-connector workspace "full")
       (niwa-inbox-resource-test--seed workspace "full" "12" nil "Alpine")
       (let ((dir "workspace://inbox/full/threads/") (hint "inbox actions:"))
@@ -591,7 +594,9 @@
            (observer (niwa--chat-buffer "Ordinary" t workspace))
            (path "workspace://inbox/brief/threads/12")
            (marker (niwa-coordination--initialization-marker workspace)))
-      (dolist (buffer (list chat worker observer)) (niwa--ensure-chat-preset buffer))
+      (dolist (buffer (list chat worker observer))
+        (niwa--ensure-chat-preset buffer)
+        (with-current-buffer buffer (niwa-preset-add-session-tool '(:tool "inbox"))))
       (niwa-inbox-resource-test--stopped-connector workspace "brief" "{\"bind\":true,\"hand_back\":8}")
       (niwa-inbox-resource-test--stopped-connector workspace "full")
       (cl-labels ((choices (name expected)
@@ -772,6 +777,7 @@
                                                           :bridge-tools :unrestricted)))
           (niwa-inbox-resource-test--call nil "read" :file_path thread))
         ;; Without eval, native tools inspection would promote deferred Inbox.
+        (niwa-preset-add-session-tool '(:inspect tools))
         (let ((gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
               (grants (niwa-session-tool-inspections niwa--session)))
           (should (member '(:inspect tools) grants))

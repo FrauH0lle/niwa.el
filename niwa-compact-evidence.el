@@ -11,6 +11,7 @@
 (require 'niwa-shared-conversation)
 (require 'niwa-transcript)
 (require 'niwa-transcript-audit)
+(require 'niwa-working-context)
 (require 'subr-x)
 
 ;; `gptel-request'
@@ -666,26 +667,62 @@ pending continuation."
   "Return TARGET's projected evidence selection ending at LIMIT.
 AGGRESSIVE selects whether to preserve the ordinary recent-turn tail."
   (let* ((body-start (plist-get target :body-start))
-         (tail-start
-          (niwa-compact-evidence-tail-start limit aggressive body-start))
-         (compact-end (max body-start tail-start))
-         (history-regions
-          (niwa-compact-evidence--regions-without-isolated-turns
-           (append (plist-get target :history-prefix-regions)
-                   (list (cons body-start compact-end)))))
+         (agent (plist-get target :invocation))
+         (selection (and (eq agent niwa--agent-invocation) (niwa-working-context-record)))
+         ;; A moved batch may depend on an original in a different turn.
+         ;; Keep the selection together on the summary side of rotation.
+         (covered (and selection (niwa-working-context-batch-span
+                                  (car (last (plist-get selection :keys))))))
+         (ordinary (niwa-compact-evidence-tail-start limit aggressive body-start))
+         (candidate
+          (if (and covered (< ordinary (plist-get covered :end)))
+              (or (cl-find-if (lambda (pos) (> pos (plist-get covered :end)))
+                              (niwa-compact-evidence-turn-starts-before limit body-start)) limit)
+            ordinary))
+         (regions-before
+          (lambda (end)
+            (niwa-compact-evidence--regions-without-isolated-turns
+             (append (plist-get target :history-prefix-regions)
+                     (list (cons body-start (max body-start end)))))))
+         (regions (funcall regions-before candidate))
+         ;; The agent anchor can include the opening audit of its first
+         ;; response.  Validate from the task, never from inherited evidence.
+         (task (and agent covered (niwa-compact-evidence-agent-task-heading agent)))
+         (extract (lambda (r) (buffer-substring (car r) (cdr r))))
+         (text (and covered (if task (buffer-substring task candidate)
+                              (mapconcat extract regions ""))))
+         (groups (and text (niwa-working-context--groups text)))
+         ;; A stale receipt must not shorten the verbatim tail either.
+         (valid (and groups (niwa-working-context--matches-p groups selection)))
+         (tail-start (if valid candidate ordinary))
+         (history-regions (if (= tail-start candidate) regions (funcall regions-before ordinary)))
          (preserved-tail-turns
           (niwa-compact-evidence-preserved-tail-turn-count
            tail-start limit aggressive))
+         (options (list :tool-output-max niwa-compact-evidence-body-tool-output-max
+                        :tool-results-dir (plist-get target :tool-results-dir)
+                        :skill-provenance
+                        (niwa-compact-evidence--skill-provenance
+                         (plist-get target :prompt-session) preserved-tail-turns
+                         (plist-get target :skill-agent-path))))
          (content
-          (niwa-transcript-project-evidence
-           history-regions
-           :tool-output-max niwa-compact-evidence-body-tool-output-max
-           :tool-results-dir (plist-get target :tool-results-dir)
-           :skill-provenance
-           (niwa-compact-evidence--skill-provenance
-            (plist-get target :prompt-session)
-            preserved-tail-turns
-            (plist-get target :skill-agent-path)))))
+          (if (not valid)
+              (apply #'niwa-transcript-project-evidence history-regions options)
+            (let ((prefix (and task (mapconcat extract (plist-get target :history-prefix-regions) "")))
+                  (body (niwa-working-context-project selection groups text)))
+              (with-temp-buffer
+                (niwa--transcript-org-mode)
+                (if task
+                    (insert prefix (substring body (min (- body-start task) (cadar groups))))
+                  (insert body))
+                ;; Notes are assistant data, never input to Org control detection.
+                (apply #'niwa-transcript-project-segments
+                       (cl-loop for at = (point-min) then end while (< at (point-max))
+                                for end = (next-single-property-change at 'niwa-history-fragment nil (point-max))
+                                append (if (eq (get-text-property at 'niwa-history-fragment) 'working-note)
+                                           (list (list 'response at end))
+                                         (niwa-transcript-segments at end)))
+                       options))))))
     (list :content content
           :history-regions history-regions
           :preserved-tail-turns preserved-tail-turns

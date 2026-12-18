@@ -11,8 +11,11 @@
 (require 'cl-lib)
 (require 'niwa-transcript-audit)
 (require 'niwa-utilities)
+(require 'niwa-working-context)
 
 ;; `gptel-request'
+(declare-function gptel-fsm-info "ext:gptel-request" (cl-x) t)
+(declare-function gptel-fsm-p "ext:gptel-request" (cl-x))
 (declare-function gptel--parse-list "ext:gptel-request" (backend prompt-list))
 (declare-function gptel-backend-endpoint "ext:gptel-request" (cl-x) t)
 (declare-function gptel-backend-host "ext:gptel-request" (cl-x) t)
@@ -22,11 +25,21 @@
 (defvar gptel-cache)
 (defvar gptel-model)
 
+;; `gptel-openai-responses'
+(declare-function gptel-openai-responses-p "ext:gptel-openai-responses" (cl-x) t)
+
+;; `niwa-agents'
+(declare-function niwa-agent-invocation-runtime-fsm "niwa-agents" (cl-x) t)
+
+;; `niwa-compact-evidence'
+(declare-function niwa-compact-evidence-agent-task-heading "niwa-compact-evidence" (&optional invocation))
+(autoload 'niwa-compact-evidence-agent-task-heading "niwa-compact-evidence")
+
 ;; `niwa-transcript'
 (autoload 'niwa-transcript-normalize-properties "niwa-transcript")
 
 (defvar-local niwa-history--origin nil
-  "Non-nil in a prompt buffer prepared from a niwa conversation.")
+  "Non-nil in a niwa prompt copy; the owning FSM for a retained agent.")
 
 (defun niwa-history--prepared-hash (text)
   "Fingerprint TEXT and its nonblank provider-visible role boundaries.
@@ -65,6 +78,15 @@ Audit insertion can reclassify adjacent blank separators without changing text."
               (marker (niwa--active-response-marker info buffer)))
     (when-let* ((old (plist-get info :niwa-history-start)))
       (set-marker old nil))
+    (when (and (plist-get info :niwa-agent-invocation)
+               (not (plist-member info :niwa-agent-history-prefix)))
+      ;; gptel can prepend a system message.  Only object identity proves
+      ;; which replay is ours when an ancestor delivered identical messages.
+      (let* ((items (plist-get (plist-get info :data) key))
+             (first (plist-get info :niwa-agent-history-first))
+             (at (and first (cl-position first items :test #'eq))))
+        (plist-put info :niwa-agent-history-prefix (seq-subseq items 0 (or at (length items))))
+        (plist-put info :niwa-agent-history-first nil)))
     (plist-put info :niwa-history-start (copy-marker marker nil))
     (plist-put info :niwa-history-count
                (length (plist-get (plist-get info :data) key)))))
@@ -106,12 +128,53 @@ The source digest prevents replay after edits or partial context selection."
           (insert (niwa--format-hook-audit-record record))
           (set-marker end (point))
           (goto-char start)
-          (insert opening))))
+          (insert opening))
+        (when (niwa-working-context-enabled-p)
+          ;; The source digest uses normalized Org roles, even before autosave.
+          (niwa-transcript-normalize-properties)
+          (niwa-working-context-adopt info end))))
     (set-marker start nil)
     (plist-put info :niwa-history-start nil)))
 
-(defun niwa-history--replay-span (span text backend)
+(defconst niwa-history--meter-pattern
+  (rx string-start "[harness] turn " (+ digit) " | context " (+ (any "0-9,"))
+      (optional " / " (+ (any "0-9,"))) " tokens | total in " (+ (any "0-9,"))
+      " (cached " (+ (any "0-9,")) ") out " (+ (any "0-9,"))
+      (optional " | $" (+ digit) "." (= 2 digit))
+      " | " (+ digit) "." digit " min elapsed" string-end)
+  "Only a numeric meter line can become a Responses developer message.")
+
+(defun niwa-history-meter-entry (entries)
+  "Return the one valid meter in ENTRIES serialized outside the reminder block."
+  (let ((case-fold-search nil))
+    (cl-find-if (lambda (item)
+                  (and (eq (plist-get item :type) 'context-meter)
+                       (stringp (plist-get item :body))
+                       (string-match-p niwa-history--meter-pattern (plist-get item :body))))
+                entries)))
+
+(defun niwa-history-reminder-messages (backend entries)
+  "Serialize ENTRIES for both initial injection and replay on BACKEND."
+  (let* ((meter (niwa-history-meter-entry entries))
+         (ordinary (if meter (remq meter entries) entries))
+         (line (plist-get meter :body)))
+    (append
+     (when ordinary
+       (gptel--parse-list
+        backend (list (cons 'prompt
+                            (mapconcat (lambda (entry)
+                                         (format "<system-reminder>\n%s\n</system-reminder>"
+                                                 (plist-get entry :body)))
+                                       ordinary "\n")))))
+     (when line
+       (if (and (fboundp 'gptel-openai-responses-p) (gptel-openai-responses-p backend))
+           (list (list :type "message" :role "developer"
+                       :content (vector (list :type "input_text" :text line))))
+         (gptel--parse-list backend (list (cons 'prompt line))))))))
+
+(defun niwa-history--replay-span (span text backend &optional source-only)
   "Return (START END MESSAGES) for a replayable SPAN in TEXT for BACKEND.
+With SOURCE-ONLY, validate source boundaries but return no messages.
 Offsets are relative to TEXT.  Reject modified or incomplete source spans."
   (let* ((record (plist-get span :record))
          (begin (niwa-transcript--audit-block-start
@@ -122,23 +185,18 @@ Offsets are relative to TEXT.  Reject modified or incomplete source spans."
 	('injected-reminders
 	 (let ((gptel-cache nil))
            (list begin end
-		 (gptel--parse-list
-                  backend
-                  (list (cons 'prompt
-                              (mapconcat
-                               (lambda (entry)
-				 (format "<system-reminder>\n%s\n</system-reminder>"
-					 (plist-get entry :body)))
-                               (plist-get record :items) "\n")))))))
+                 (unless (get-text-property (plist-get span :start) 'niwa-history-ancestor text)
+                   (niwa-history-reminder-messages backend (plist-get record :items))))))
 	('provider-tool-batch
 	 (let* ((length (plist-get record :source-length))
 		(start (and (natnump length) (- begin length))))
            (when (and start (>= start 0)
                       (equal (plist-get record :source-hash)
                              (niwa-history--prepared-hash (substring text start begin)))
-                      (equal (plist-get record :backend) (niwa-history--provider backend))
-                      (equal (plist-get record :model) gptel-model)
-                      (equal (plist-get record :cache) gptel-cache))
+                      (or source-only
+                          (and (equal (plist-get record :backend) (niwa-history--provider backend))
+                               (equal (plist-get record :model) gptel-model)
+                               (equal (plist-get record :cache) gptel-cache))))
              (let* ((opening-length (plist-get record :opening-length))
                     (opening-start (and (natnump opening-length)
 					(- start opening-length))))
@@ -150,19 +208,40 @@ Offsets are relative to TEXT.  Reject modified or incomplete source spans."
                              (list :type 'provider-tool-batch-start
                                    :id (plist-get record :id))))))
 		 (list opening-start end
-                       (append (copy-tree (plist-get record :messages) t) nil)))))))))))
+                       (unless source-only
+                         (append (copy-tree (plist-get record :messages) t) nil))))))))))))
+
+(defun niwa-history--join-split-results ()
+  "Keep edits inside one tool result in the disposable prompt up to point.
+Each gptel tool run must start with a call plist, never a result suffix."
+  (let ((pos (point-min)))
+    (while (< pos (point))
+      (let* ((next (next-single-property-change pos 'gptel nil (point)))
+             (role (get-text-property pos 'gptel))
+             (left (and (> pos (point-min)) (get-text-property (1- pos) 'gptel))))
+        (when (and (memq role '(nil ignore)) (eq (car-safe left) 'tool)
+                   (< next (point)) (eq left (get-text-property next 'gptel)))
+          ;; Repairing the role must not revalidate the original batch.
+          (remove-text-properties (1- pos) pos '(niwa-history-fragment nil))
+          (if role
+              (progn (delete-region pos next) (setq next pos))
+            (put-text-property pos next 'gptel left)))
+        (setq pos next)))))
 
 (defun niwa-history--parse-buffer-advice (original backend &optional max-entries)
   "Reconstruct retained fragments while ORIGINAL parses ordinary text.
 Respect BACKEND and MAX-ENTRIES, and never read beyond the selected context."
   (if (not (or niwa-history--origin (bound-and-true-p niwa--session)))
       (funcall original backend max-entries)
+    (when niwa-history--origin (niwa-history--join-split-results))
     (let* ((end (point))
            (ordinary (funcall original backend max-entries))
            (begin (point))
            (text (buffer-substring begin end))
            (spans (niwa-transcript-audit-spans text))
            (cursor 0)
+           (agent-info (and (gptel-fsm-p niwa-history--origin)
+                            (gptel-fsm-info niwa-history--origin)))
            replays
            fragments)
       (let ((position 0))
@@ -170,7 +249,12 @@ Respect BACKEND and MAX-ENTRIES, and never read beyond the selected context."
           (let* ((next (next-single-property-change
 			position 'niwa-history-fragment text (length text)))
 		 (record (get-text-property position 'niwa-history-fragment text)))
-            (when (and record
+              (when (and (eq record 'working-note)
+                         (not (text-property-not-all position next 'gptel 'response text)))
+                (let ((note (string-trim (substring-no-properties text position next))))
+                  (push (list position next (niwa-working-context-note-messages backend note))
+                        replays)))
+	      (when (and (consp record)
                        (equal (plist-get record :backend) (niwa-history--provider backend))
                        (equal (plist-get record :model) gptel-model)
                        (equal (plist-get record :cache) gptel-cache)
@@ -205,6 +289,10 @@ Respect BACKEND and MAX-ENTRIES, and never read beyond the selected context."
 		(narrow-to-region (+ begin cursor) (+ begin (car replay)))
 		(goto-char (point-max))
 		(push (funcall original backend nil) fragments))))
+          (when (and agent-info (eq (plist-get agent-info :data) (current-buffer))
+                     (not (plist-get agent-info :niwa-agent-history-first))
+                     (not (get-text-property (car replay) 'niwa-history-ancestor text)))
+            (plist-put agent-info :niwa-agent-history-first (car (nth 2 replay))))
           (push (nth 2 replay) fragments)
           (setq cursor (nth 1 replay))))
       (if (null fragments)
@@ -242,15 +330,27 @@ Remove hidden metadata between runs of one tool result in the prompt copy,
 so backend parsers read its call metadata once and retain the entire result."
   (if (not (bound-and-true-p niwa--session))
       (apply original arguments)
+    ;; An unsaved source edit can split a tool role before gptel parses it.
+    (when (and (not (use-region-p)) (niwa-working-context-enabled-p))
+      (niwa-transcript-normalize-properties))
     (let ((buffer (current-buffer))
           (modified (buffer-modified-p))
           (text (buffer-substring (point-min) (point-max)))
-          ranges)
+          (selection (and (not (use-region-p)) (niwa-working-context-record)))
+          ;; Without an owned task boundary no hidden reminder is proven ours.
+          (ancestor-end (and (bound-and-true-p niwa--agent-invocation)
+                             (or (niwa-compact-evidence-agent-task-heading) (point-max))))
+          (owner (and (bound-and-true-p niwa--agent-invocation)
+                      (niwa-agent-invocation-runtime-fsm niwa--agent-invocation)))
+          ranges groups)
       (unwind-protect
           (progn
             (with-silent-modifications
+              ;; Org can strip the task drawer. Carry the boundary through its copy.
+              (when ancestor-end
+                (put-text-property (point-min) ancestor-end 'niwa-history-ancestor t))
               (dolist (span (niwa-transcript-audit-spans text 'provider-tool-batch))
-		(when-let* ((replay (niwa-history--replay-span span text gptel-backend)))
+		(when-let* ((replay (niwa-history--replay-span span text gptel-backend selection)))
                   (let ((start (+ (point-min) (car replay)))
 			(end (+ (point-min) (nth 1 replay))))
                     (put-text-property start end 'niwa-history-fragment
@@ -258,7 +358,7 @@ so backend parsers read its call metadata once and retain the entire result."
                     (push (cons (copy-marker start) (copy-marker end)) ranges)))))
             (let ((prompt (apply original arguments)))
               (with-current-buffer prompt
-		(setq-local niwa-history--origin t)
+		(setq-local niwa-history--origin (or owner t))
 		(let ((position (point-min)))
                   (while (< position (point-max))
                     (let ((next (next-single-property-change
@@ -283,16 +383,25 @@ so backend parsers read its call metadata once and retain the entire result."
                                   position 'niwa-history-fragment nil (point-max)))
                            (record (get-text-property position 'niwa-history-fragment)))
                       (when record
+                        (when (and selection (not (get-text-property position 'niwa-history-ancestor)))
+                          (push (list record (- position (point-min)) (- next (point-min))) groups))
 			(put-text-property
 			 position next 'niwa-history-fragment
 			 (plist-put (copy-sequence record) :prepared-hash
                                     (niwa-history--prepared-hash
                                      (buffer-substring position next)))))
-                      (setq position next)))))
+                      (setq position next))))
+                (when selection
+                  (let ((projected (niwa-working-context-project
+                                    selection (nreverse groups) (buffer-string))))
+                    (erase-buffer)
+                    (insert projected))))
               prompt))
 	(when (buffer-live-p buffer)
           (with-current-buffer buffer
             (with-silent-modifications
+              (when ancestor-end
+                (remove-text-properties (point-min) ancestor-end '(niwa-history-ancestor nil)))
               (dolist (range ranges)
 		(remove-text-properties (car range) (cdr range)
 					'(niwa-history-fragment nil))

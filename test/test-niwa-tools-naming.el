@@ -26,7 +26,7 @@
        :name name :description "Check a token."
        :args ((token string :required "Test token")) :read-only-p t
        :handler (lambda (args) (push 'local effects) (list :result (concat "checked:" (plist-get args :token)))))
-      (niwa-preset-apply 'niwa-lean)
+      (niwa-preset-apply 'niwa-standard)
       (niwa-preset-add-session-tool (if native spec (list :discoverable spec)))
       (pcase-let* ((result (if wrapped "external:route-proof" "checked:route-proof"))
                    (`(,schema ,reply ,view)
@@ -58,7 +58,9 @@
 (niwa-deftest niwa-tools-naming-patch
   (:quiet t :doc "Exercise patch hooks and Plan enforcement on both engines")
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-define-preset patch-review :parents (niwa-standard)
+      :tools ((:tool "read") (:tool "eval") (:tool "apply-patch")))
+    (niwa-preset-apply 'patch-review)
     (let ((niwa-hooks-require-project-trust nil)
           (policy (file-name-concat root ".niwa/hooks/policy.py")))
       (make-directory (file-name-directory policy) t)
@@ -131,7 +133,7 @@
        :args ((token string :required "Test token")) :read-only-p t
        :handler (lambda (_) (push 'foreign effects) (list :result "wrong tool")))
       (should (niwa-tool-for-call "extra/proof-check"))
-      (niwa-preset-apply 'niwa-lean)
+      (niwa-preset-apply 'niwa-standard)
       (niwa-preset-add-session-tool '(:tool ("niwa" "proof-check")))
       (niwa-skills-test--write-skill
        (file-name-concat root ".niwa/skills") "observe"
@@ -166,7 +168,7 @@
 (niwa-deftest niwa-tools-naming-questionnaire
   (:quiet t :doc "Render questionnaire answers and cancellations consistently")
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
     (when ,cancel (niwa-preset-add-session-tool '(:tool "ask")))
     (let* ((view (niwa-view--ensure buffer))
            (timer (run-at-time
@@ -198,7 +200,8 @@
 (niwa-deftest niwa-tools-naming-notice
   (:quiet t :doc "Report notifications and suppress repeated delivery")
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
+    (niwa-preset-add-session-tool '(:tool "notify"))
     (let* (notices
            (niwa-notify-function (lambda (kind details)
                                    (when (eq kind 'notify) (push (plist-get details :text) notices))))
@@ -224,7 +227,7 @@
         (insert ";;; Outline\n(defun example-leaf () (mapcar #'car nil))\n"))
       (niwa-define-tool :name name :category "extra" :description "Not granted."
                         :args ((token string :required "Token")) :read-only-p t :handler #'ignore)
-      (niwa-preset-apply 'niwa-lean)
+      (niwa-preset-apply 'niwa-standard)
       (niwa-preset-add-session-tool (if (eq route 'native) spec (list :discoverable spec)))
       (pcase-let ((`(,_ ,reply ,view) (niwa-roster-test--probe name ',args route)))
         (should (string-search ,result reply))
@@ -251,7 +254,7 @@
     (skip-unless (and (fboundp 'json-ts-mode) (treesit-ready-p 'json t)))
     (let ((auto-mode-alist (cons '("sample[.]json$" . json-ts-mode) auto-mode-alist)))
       (with-temp-file (expand-file-name "sample.json" root) (insert "[42]\n"))
-      (niwa-preset-apply 'niwa-implement)
+      (niwa-preset-apply 'niwa-standard)
       (pcase-let ((`(,_ ,reply ,view)
                    (niwa-roster-test--probe "tree-sitter" '(:file_path "sample.json" :line 1 :column 1
                                                             :include_ancestors t) 'eval)))
@@ -291,17 +294,35 @@
 (niwa-deftest niwa-tools-naming-offers
   (:quiet t :doc "Check exact tool offers across presets and restrictions")
   (niwa-roster-test--with-engines
+    (niwa-define-preset native-specialists :parents (niwa-standard)
+      :tools (read (:tool "bash") (:tool "apply-patch") (:tool "eval")
+                   (:tool "execution-io") (:tool "monitor") (:tool "notify")
+                   (:tool "schedule") (:tool "delegate") (:tool "inbox") (:tool "skill")
+                   (:inspect tools) (:discoverable (:inspect executions))
+                   (:discoverable (:tool "execution-stop")) (:discoverable edit)
+                   (:discoverable util) (:discoverable code) (:discoverable web)
+                   (:discoverable elisp) (:discoverable tasks) (:discoverable agents) (:discoverable notes)))
     (niwa-preset-apply ',preset)
     (when ,plan (niwa-plan-mode-enter session))
     (should (equal (niwa-roster-test--offer ',call) ',expected)))
   (preset plan call expected)
-  niwa-lean nil read
-  (("apply-patch" "bash" "eval" "read") ("execution-io" "execution-stop") nil (executions) nil)
-  niwa-bash nil Eval
-  (("bash" "eval") ("execution-io" "execution-stop" "read") nil (executions) nil)
-  niwa-lean t read (("apply-patch" "bash" "read") nil nil nil nil)
-  niwa-bash t bash (("bash") nil nil nil nil)
-  niwa-implement nil read
+  niwa-standard nil read
+  (("apply-patch" "bash" "eval" "read")
+   ("agent-start" "artifact-create" "artifact-edit" "artifact-save-image" "ask" "emacs-describe"
+    "emacs-find" "execution-io" "execution-stop" "glob" "goal-create" "grep" "imenu" "interrupt-turn"
+    "monitor" "note-write" "notify" "schedule" "send-message" "skill" "task-write" "tree-sitter" "wait-for-mail"
+    "web-fetch" "web-search" "xref-definitions" "xref-references")
+   nil (agents executions goal inbox info quotas skills tasks tools) nil)
+  niwa-minimal nil Eval
+  (("bash" "eval")
+   ("agent-start" "apply-patch" "artifact-create" "artifact-edit" "artifact-save-image" "ask" "emacs-describe"
+    "emacs-find" "execution-io" "execution-stop" "glob" "goal-create" "grep" "imenu" "interrupt-turn"
+    "monitor" "note-write" "notify" "read" "schedule" "send-message" "skill" "task-write" "tree-sitter" "wait-for-mail"
+    "web-fetch" "web-search" "xref-definitions" "xref-references")
+   nil (agents executions goal inbox info quotas skills tasks tools) nil)
+  niwa-standard t read (("apply-patch" "bash" "read") nil nil nil nil)
+  niwa-minimal t bash (("bash") nil nil nil nil)
+  native-specialists nil read
   (("apply-patch" "bash" "eval" "execution-io" "glob" "grep" "monitor" "notify" "read" "schedule"
     "skill")
    ("agent-start" "artifact-create" "artifact-edit" "artifact-save-image" "ask" "emacs-describe"
@@ -309,7 +330,7 @@
     "task-write" "tree-sitter" "wait-for-mail" "web-fetch" "web-search" "xref-definitions"
     "xref-references")
    (tools) (agents executions goal inbox info quotas skills tasks) nil)
-  niwa-implement t read
+  native-specialists t read
   (("agent-start" "apply-patch" "ask" "bash" "emacs-describe" "emacs-find" "execution-io"
     "execution-stop" "glob" "grep" "imenu" "interrupt-turn" "monitor" "note-write" "notify" "read"
     "schedule" "send-message" "skill" "task-write" "tree-sitter" "wait-for-mail" "web-fetch"
@@ -322,7 +343,7 @@
 (niwa-deftest niwa-tools-naming-agent-mail
   (:quiet t :doc "Queue agent mail and show its destination")
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
     (when (eq ',route 'native) (niwa-preset-add-session-tool '(:tool ("niwa" "send-message"))))
     (pcase-let ((`(,_ ,reply ,view)
                  (niwa-roster-test--probe "send-message" '(:target "/root" :message "Check receipt") ',route)))
@@ -335,7 +356,7 @@
 (niwa-deftest niwa-tools-naming-read-selector
   (:quiet t :doc "Distinguish the read group from a single read grant")
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
     (let ((role (niwa-agent--create :name "auditor" :description "Check offers" :frozen-p t
                                     :system-prompt "Report the evidence." :tools '(,selector))))
       (should (equal (car (niwa-roster-test--offer 'read role)) ',expected))))
@@ -347,11 +368,10 @@
 (niwa-deftest niwa-tools-naming-file-routes
   (:quiet t :doc "Read, glob and grep the same fixture on both engines")
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-lean)
+    (niwa-preset-apply 'niwa-standard)
     (with-temp-file (file-name-concat root "sample.txt") (insert "needle\n"))
-    (unless (equal ,name "read")
-      (let ((spec (list :tool (list "niwa" ,name))))
-        (niwa-preset-add-session-tool (if (eq ',route 'native) spec (list :discoverable spec)))))
+    (when (and (eq ',route 'native) (not (equal ,name "read")))
+      (niwa-preset-add-session-tool (list :tool (list "niwa" ,name))))
     (should (string-search ,result (cadr (niwa-roster-test--probe ,name ',args ',route)))))
   (name args route result)
   "read" (:file_path "sample.txt") native "needle"
@@ -365,7 +385,7 @@
   (niwa-roster-test--with-engines
     (niwa-define-tool :name "code" :description "Check a token." :read-only-p t
                       :args ((token string :required "Test token")) :handler #'ignore)
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
     (let ((niwa-agent-conversation-save-debounce 0)
           (role (niwa-agent--create :name "auditor" :description "Check offers" :frozen-p t
                                    :system-prompt "Report the requested evidence."
@@ -378,12 +398,16 @@
 (niwa-deftest niwa-tools-naming-session-extras
   (:quiet t :doc "Resolve session code and outbox grants without broadening the preset")
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-lean)
-    (niwa-preset-add-session-tool 'code)
-    (niwa-preset-add-session-tool '(:tool "outbox"))
-    (should (equal (niwa-roster-test--offer 'read)
-                   '(("apply-patch" "bash" "eval" "imenu" "outbox" "read" "tree-sitter"
-                      "xref-definitions" "xref-references") ("execution-io" "execution-stop") nil (executions) nil)))))
+    (niwa-preset-apply 'niwa-standard)
+    (let ((before (niwa-roster-test--offer 'read)))
+      (should-not (member "outbox" (append (car before) (cadr before))))
+      (niwa-preset-add-session-tool 'code)
+      (niwa-preset-add-session-tool '(:tool "outbox"))
+      (should (equal (niwa-roster-test--offer 'read)
+                     (list '("apply-patch" "bash" "eval" "imenu" "outbox" "read" "tree-sitter"
+                             "xref-definitions" "xref-references")
+                           (seq-difference (cadr before) '("imenu" "tree-sitter" "xref-definitions" "xref-references"))
+                           nil (nth 3 before) nil))))))
 
 (provide 'test-niwa-tools-naming)
 ;;; test-niwa-tools-naming.el ends here

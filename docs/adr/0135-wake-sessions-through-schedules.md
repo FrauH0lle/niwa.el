@@ -88,7 +88,11 @@ starts a fresh session for each run.
   indefinitely without sending two alerts for one failure.
   The opt-in [workspace watchdog](../tools.md#workspace-watchdog) uses a
   per-job exemption: a provider outage must not pause the job charged with
-  detecting outages. The first failure in a streak notifies; success resets
+  detecting outages. A custom preset can list specialists without giving the
+  new session a way to call them. Before enabling the job, check the fresh
+  preset's declared tool routes instead of widening its grants or starting
+  an ineffective monitor. Disabling the job never requires those tools.
+  The first failure in a streak notifies; success resets
   the streak. An idle watchdog firing is recorded as skipped without a turn;
   the saved workspace chat's error still counts when the chat is closed.
   If the saved outcome is unreadable, the firing is held and retried.
@@ -126,8 +130,10 @@ starts a fresh session for each run.
   lose a wake-up, never duplicate it, as the firing commit already ensures.
 - **Workspace schedules.** `create` with `target` `workspace` stores a name,
   the run prompt, the same timing forms, an optional expiry (no default), a
-  base preset (default `niwa-implement`) and one implementation policy in
-  the strict shape of accepted plans and Goals. At most 50 are active or
+  base preset and one implementation policy in the strict shape of accepted
+  plans and Goals. If no preset is specified, `niwa-unattended-default-preset`
+  selects `niwa-minimal` by default, or `niwa-standard` when set to nil.
+  Changing the option leaves stored jobs alone. At most 50 are active or
   paused per workspace. `schedule` follows the deployment's normal
   [tool admission](../permissions.md). Bound mode does not change it.
 - **Workspace store and runs.** The workspace state holds each schedule and
@@ -266,9 +272,10 @@ and its day, at the cost of running half an hour "early" in wall terms on one
 night a year. Firing a repeated wall time only once matches what a calendar
 entry means; firing twice would duplicate work with no request for it.
 
-Fresh workspace runs keep context lean; continuity comes from memory and
-the agent's notes. Bound jobs opt into conversation continuity, keeping the
-session's normal engine and tool selection.
+Fresh workspace runs start without prior conversation history. Minimal omits
+automatic memory indexes; the run can still consult permitted memory and notes.
+Bound jobs opt into conversation continuity, keeping the session's normal
+engine and tool selection.
 
 Pushing after every finished turn reached the user too often: thirty
 overnight Goal turns meant thirty pushes, and the agent had no way to stay
@@ -295,6 +302,11 @@ across Emacs instances relies on first-request settlement and the run
 session's own lease, since only the owner sees the active request.
 
 ## Decision history
+
+- Workspace jobs originally defaulted to Full. Unattended work can call
+  deferred tools through live eval without sending their native schemas on
+  every request. Minimal makes that the default without relaxing unattended
+  restrictions or replacing an existing session's setup.
 
 - `Schedule list` initially provided the model's only schedule inventory.
   Separate wake-up and job addresses replace that action and link to run

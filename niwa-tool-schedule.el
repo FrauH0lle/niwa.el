@@ -100,8 +100,9 @@ PREVIOUS is the existing schedule when changing one."
          (entry (niwa-workspace-schedule-propose
                  (list :name (plist-get args :name) :prompt (plist-get args :note)
                        :when (plist-get args :when) :expires (plist-get args :expires)
-                       :preset (and preset (intern preset))
-                       :mode (and mode (intern mode)) :session-id (plist-get args :session_id)
+                       :preset (and preset (or (intern-soft preset) (user-error "Unknown preset %s" preset)))
+                       :mode (and mode (or (intern-soft mode) (user-error "Unknown schedule mode %s" mode)))
+                       :session-id (plist-get args :session_id)
                        :policy (niwa-tool-schedule--policy args previous))
                  previous)))
     (niwa-tool-schedule--result
@@ -197,19 +198,19 @@ PREVIOUS is the existing schedule when changing one."
           (session_id string :optional
                       "For bound workspace create or change: saved session ID. Omit at creation to bind the session started by the first firing.")
           (when string :optional
-                "For create or change: a duration such as 20m or a local time such as 2026-11-21 10:00; every 20m or a cron expression such as 0 9 * * 1-5 to repeat.")
+                "Required on create. Set a one-time or repeating schedule; omit on change to keep the next run.")
           (note string :optional
-                "For create or change: what to do when woken or when a workspace job fires.")
+                "Required on create: nonblank instructions for the future turn, up to 4000 characters.")
           (expires string :optional
-                   "For create or change: optional duration or local time after which a run is dropped; never removes it.")
+                   "Drop runs after this duration or timestamp, later than the next run. Use never to remove expiry except on repeating session wake-ups.")
           (name string :optional
-                "For a workspace schedule: a short name; runs are named after it.")
+                "Required on workspace create: one nonblank line of at most 80 characters.")
           (preset string :optional
-                  "Base preset for new workspace runs. Omit for the configured unattended default.")
+                  "Base preset for new workspace job sessions. Omit on create for the unattended default.")
           (model string :optional
-                 "For create or change: run on this model: a tier (fast, balanced, strong) or BACKEND:MODEL. Omit for the session's.")
+                 "Session wake-up or new workspace job session: tier (fast, balanced, strong) or BACKEND:MODEL.")
           (effort string :optional
-                  "For create or change: reasoning effort. Omit for the session's.")
+                  "Reasoning effort supported by the selected model.")
           (id string :optional "For change or cancel: the schedule id."))
    ;; Wake-ups and workspace schedules register timing, not new tool access.
    :read-only-p t

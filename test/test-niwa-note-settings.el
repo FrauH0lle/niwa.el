@@ -110,11 +110,11 @@
            (uuid (overlay-get note 'niwa-uuid)))
       (niwa-note-settings note)
       (with-current-buffer transient--buffer-name
-        (should (string-search "Base: niwa-implement" (buffer-string))))
+        (should (string-search "Base: niwa-standard" (buffer-string))))
       (cl-letf (((symbol-function 'completing-read)
-                 (lambda (&rest _) "niwa-implement")))
+                 (lambda (&rest _) "niwa-standard")))
         (call-interactively (lookup-key transient--transient-map (kbd "p"))))
-      (should (eq 'niwa-implement
+      (should (eq 'niwa-standard
                   (plist-get (overlay-get note 'niwa-note-settings) :preset)))
       (should-not (overlay-get note 'niwa-note-session-id))
       (should-not (cl-some (lambda (buffer)
@@ -124,7 +124,7 @@
       (niwa-instruction-store-flush t)
       (niwa--clear-instruction-state workspace)
       (niwa-instruction-store-observe workspace)
-      (should (eq 'niwa-implement
+      (should (eq 'niwa-standard
                   (plist-get (overlay-get (niwa-note-resolve uuid workspace)
                                           'niwa-note-settings) :preset)))))
   :doc "unsent model and effort choices stay on the note"
@@ -186,7 +186,7 @@
            (data (niwa--chat-buffer nil t workspace root))
            (session (buffer-local-value 'niwa--session data))
            (other (niwa--chat-buffer nil t workspace root)))
-      (niwa-define-preset settings-team :parents (niwa-implement))
+      (niwa-define-preset settings-team :parents (niwa-standard))
       (overlay-put note 'niwa-note-session-id (niwa-session-session-id session))
       (niwa-note-settings note)
       (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "settings-team")))

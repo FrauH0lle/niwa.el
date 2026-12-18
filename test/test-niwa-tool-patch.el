@@ -104,6 +104,85 @@
     (should (string-prefix-p "Applied patch: 4 changes" (plist-get result :result)))
     (should (eq 'patch (plist-get (plist-get result :render-data) :kind))))
 
+  :doc "Add and Move replace existing files whole and report it, like Codex"
+  (progn
+    (set-file-modes update-path #o640)
+    (set-file-modes move-path #o755)
+    (set-file-modes delete-path #o600)
+    (with-current-buffer buffer
+      (niwa-tool-patch-handler
+       (lambda (value) (setq result value))
+       '(:patch "*** Begin Patch\n*** Add File: update.txt\n+replaced\n*** Update File: move.txt\n*** Move to: delete.txt\n*** End Patch")))
+    (should (equal "replaced\n" (niwa-test--read-file update-path)))
+    (should (= #o640 (file-modes update-path)))
+    (should (= #o600 (file-modes delete-path)))
+    (should-not (file-exists-p move-path))
+    (should (equal "before move\n" (niwa-test--read-file delete-path)))
+    (let ((text (plist-get result :result))
+          (file (car (plist-get (plist-get result :render-data) :files))))
+      (should (string-search "Applied: update.txt (replaced existing file)" text))
+      (should (string-search "Applied: move.txt -> delete.txt (replaced existing file)" text))
+      (should (equal "-alpha\n-old\n-omega\n+replaced" (plist-get file :diff)))
+      (should (= 3 (plist-get file :deleted)))))
+
+  :doc "An empty Add writes zero bytes; a lone + line writes one newline"
+  (progn
+    (with-current-buffer buffer
+      (niwa-tool-patch-handler
+       (lambda (value) (setq result value))
+       '(:patch "*** Begin Patch\n*** Add File: empty.txt\n*** Add File: newline.txt\n+\n*** Add File: update.txt\n*** End Patch")))
+    (should (equal "" (test-niwa-tool-patch--read-bytes (file-name-concat root "empty.txt"))))
+    (should (equal "\n" (test-niwa-tool-patch--read-bytes (file-name-concat root "newline.txt"))))
+    (should (equal "" (test-niwa-tool-patch--read-bytes update-path))))
+
+  :doc "Overwrites refuse directories, binary files, symlinks and unsaved buffers without writing"
+  (let ((link (file-name-concat root "link.txt"))
+        (binary (file-name-concat root "image.bin")))
+    (make-directory (file-name-concat root "dir"))
+    (make-symbolic-link update-path link)
+    (let ((coding-system-for-write 'no-conversion))
+      (write-region "PNG\0\1\2" nil binary nil 'silent))
+    (dolist (case '(("*** Add File: dir\n+x" . "Cannot patch a directory")
+                    ("*** Update File: move.txt\n*** Move to: dir" . "Cannot patch a directory")
+                    ("*** Add File: image.bin\n+x" . "not text: .*image.bin")
+                    ("*** Update File: move.txt\n*** Move to: image.bin" . "not text: .*image.bin")
+                    ("*** Add File: link.txt\n+x" . "link")))
+      (with-current-buffer buffer
+        (niwa-tool-patch-handler
+         (lambda (value) (setq result value))
+         (list :patch (format "*** Begin Patch\n%s\n*** End Patch" (car case)))))
+      (should (eq 'error (plist-get result :status)))
+      (should (string-match-p (cdr case) (plist-get result :result))))
+    (should (file-symlink-p link))
+    (should (equal "PNG\0\1\2" (test-niwa-tool-patch--read-bytes binary)))
+    (should (equal "before move\n" (niwa-test--read-file move-path)))
+    (let ((visiting (find-file-noselect update-path)))
+      (unwind-protect
+          (progn
+            (with-current-buffer visiting (insert "draft"))
+            (with-current-buffer buffer
+              (niwa-tool-patch-handler
+               (lambda (value) (setq result value))
+               '(:patch "*** Begin Patch\n*** Add File: update.txt\n+x\n*** End Patch")))
+            (should (string-search "unsaved buffer changes" (plist-get result :result))))
+        (with-current-buffer visiting (set-buffer-modified-p nil))
+        (kill-buffer visiting)))
+    (should (equal "alpha\nold\nomega\n" (niwa-test--read-file update-path))))
+
+  :doc "A tracked overwrite is a checked in-place operation for Rewind; a creation is not"
+  (let ((request (niwa-request--create :session session)))
+    (with-current-buffer buffer
+      (setq-local niwa--current-request request)
+      (niwa-tool-patch-handler
+       (lambda (value) (setq result value))
+       '(:patch "*** Begin Patch\n*** Add File: update.txt\n+replaced\n*** Add File: fresh.txt\n+x\n*** End Patch")))
+    (let ((operations (niwa-request-file-operations request)))
+      (should (equal "alpha\nold\nomega\n"
+                     (plist-get (car (alist-get update-path operations nil nil #'equal)) :bytes)))
+      (should (equal "replaced\n"
+                     (plist-get (cdr (alist-get update-path operations nil nil #'equal)) :bytes)))
+      (should (stringp (alist-get (file-name-concat root "fresh.txt") operations nil nil #'equal)))))
+
   :doc "Growing an unterminated final line preserves EOF and mixed line endings"
   (progn
     (let ((coding-system-for-write 'no-conversion))
@@ -835,6 +914,14 @@
                    (mapcar (lambda (op) (plist-get op :kind))
                            (plist-get proposal :operations)))))
 
+  :doc "parses an Add without lines as empty content and a lone + as one newline"
+  (let ((proposal (niwa-tool-patch-parse
+                   "*** Begin Patch\n*** Add File: a\n*** Add File: b\n+\n*** End Patch"
+                   "/tmp/")))
+    (should (equal '("" "\n")
+                   (mapcar (lambda (op) (plist-get op :content))
+                           (plist-get proposal :operations)))))
+
   :doc "tolerates whitespace around markers and an Environment ID line"
   (let ((proposal (niwa-tool-patch-parse
                    (concat "  *** Begin Patch  \n"
@@ -1152,6 +1239,17 @@
             (niwa-tool-patch-capture-baseline proposal)
             (should (equal "x" (plist-get operation :baseline-content)))
             (should (= 1 (length (plist-get proposal :baseline))))))
+      (delete-file path)))
+  :doc "Marks an Add or Move only when its destination exists"
+  (let ((path (make-temp-file "niwa-patch-baseline-")))
+    (unwind-protect
+        (let ((operations (list (list :kind 'add :path path :rel-path "a")
+                                (list :kind 'add :path (concat path ".new") :rel-path "b")
+                                (list :kind 'move :path (concat path ".src") :rel-path "c"
+                                      :move-path path :move-rel-path "a"))))
+          (niwa-tool-patch-capture-baseline (list :operations operations))
+          (should (equal '(t nil t)
+                         (mapcar (lambda (op) (plist-get op :overwrite)) operations))))
       (delete-file path))))
 
 (niwa-deftest niwa-tool-patch--selected-paths
@@ -1191,11 +1289,52 @@
   (:doc "Plans selected Add writes without touching disk") ,test (test)
   (let ((path (make-temp-name
                (expand-file-name "niwa-patch-plan-" temporary-file-directory))))
-    (should (equal (list (list :action 'write :path path :content "x\n"))
+    (should (equal (list (list :action 'write :path path :before (niwa-change-snapshot path)
+                               :user-revision nil :content "x\n"))
                    (niwa-tool-patch-planned-changes
                     (list :operations
                           (list (list :kind 'add :path path :content "x\n"
                                       :selected t)))))))
+  :doc "A Move without a request owner still rechecks both files before committing"
+  (let* ((root (make-temp-file "niwa-patch-move-" t))
+         (source (file-name-concat root "from"))
+         (target (file-name-concat root "to")))
+    (unwind-protect
+        (dolist (changed (list source target))
+          (write-region "source\n" nil source nil 'silent)
+          (write-region "target\n" nil target nil 'silent)
+          (let ((changes (niwa-tool-patch-planned-changes
+                          (niwa-tool-patch-parse "*** Begin Patch\n*** Update File: from\n*** Move to: to\n*** End Patch" root))))
+            (write-region "theirs\n" nil changed nil 'silent)
+            (should (string-search "File changed before the transaction"
+                                   (cadr (should-error (niwa-change-commit changes)))))
+            (should (equal (if (equal changed source) "theirs\n" "source\n") (niwa-test--read-file source)))
+            (should (equal (if (equal changed target) "theirs\n" "target\n") (niwa-test--read-file target)))))
+      (delete-directory root t)))
+  :doc "A tracked Add commits only over the planned target state, present or absent"
+  (let* ((root (make-temp-file "niwa-patch-plan-tracked-" t))
+         (existing (file-name-concat root "existing.txt"))
+         (fresh (file-name-concat root "fresh.txt"))
+         (request (niwa-request--create)))
+    (unwind-protect
+        (progn
+          (write-region "old\n" nil existing nil 'silent)
+          (let ((changes (niwa-tool-patch-planned-changes
+                          (list :operation-owner request
+                                :operations
+                                (list (list :kind 'add :path existing :content "new\n" :selected t)
+                                      (list :kind 'add :path fresh :content "new\n" :selected t))))))
+            (should (equal '(t nil) (mapcar (lambda (change)
+                                              (plist-get (plist-get change :before) :exists))
+                                            changes)))
+            (dolist (case (list (cons existing "theirs\n") (cons fresh "appeared\n")))
+              (write-region (cdr case) nil (car case) nil 'silent)
+              (should (string-match-p "File changed before the transaction"
+                                      (cadr (should-error (niwa-change-commit changes)))))
+              (should (equal (cdr case) (niwa-test--read-file (car case))))
+              (if (equal (car case) fresh) (delete-file fresh)
+                (write-region "old\n" nil existing nil 'silent)))))
+      (delete-directory root t)))
   :doc "Preserves a changed file's non-default coding in final bytes"
   (let* ((path (make-temp-file "niwa-patch-plan-coding-" nil ".el"))
          (destination (concat path ".moved"))

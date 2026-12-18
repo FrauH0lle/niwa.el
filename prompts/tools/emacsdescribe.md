@@ -1,57 +1,10 @@
-Read one function's, variable's, or library's documentation, source, location,
-Info manual section, or global value from the running Emacs.
+Inspect one exact name in the running Emacs.
+Use `kind` to disambiguate a function, variable or library with the same name.
+`documentation` returns a docstring and `manual` looks up the symbol in Info; browse manuals at `info://`.
+`value` returns the variable's global default, not a buffer-local binding.
+Do not request credentials or private values.
 
-### When to use `emacs-describe`
-
-- Understand an Emacs Lisp symbol or library that is loaded or on `load-path`,
-  including one outside the workspace.
-- Check a variable's actual global value when runtime behavior depends on it.
-- Find where a definition lives, or whether a library is available and loaded.
-
-### When NOT to use `emacs-describe`
-
-- Browsing installed Info manuals or named nodes: follow `info://` instead.
-- Searching project files: use grep, glob, or read.
-- Reading credentials or other private values.
-
-### How to use `emacs-describe`
-
-- `aspect` selects `documentation` (docstring), `source` (definition located by
-  Emacs), `location` (the defining file; for a library, its path and whether its
-  feature is loaded), `manual` (the Info section documenting the symbol), or
-  `value` (the global default value).
-- `kind` is inferred when omitted: a defined function, else a variable, else a
-  library for `source` or `location`. Pass `variable` for a name that is both,
-  and `library` for a library such as `calc` whose name is also a command.
-- An unknown name returns a not-defined message; it never interns the symbol.
-- Source text can differ from the loaded or advised definition. A docstring or
-  source does not establish a current runtime value; read `value` for that.
-- `value` returns the global default, not a buffer-local binding.
-- Library source must resolve inside a local `load-path` directory. Location
-  searches only local `load-path` directories, and a miss does not prove the
-  package is absent. C primitive and variable source needs
-  `find-function-C-source-directory`; without it the call returns an error
-  instead of prompting.
-- Large output is persisted with a bounded preview and a retrieval address.
-
-### Examples of good usage
-
-<example>
-emacs-describe(symbol="fill-column", aspect="value")
-Establishes the global default; a buffer can still have its own binding.
-</example>
-
-<example>
-emacs-describe(symbol="calc", aspect="location", kind="library")
-Reports the library's path and whether it is loaded.
-</example>
-
-### Examples of bad usage
-
-<example>
-emacs-describe(symbol="my-project-helper", aspect="source")
-<reasoning>
-For code in the workspace, grep and read show the file itself, including
-unloaded edits.
-</reasoning>
-</example>
+`location` reports the recorded defining file or, for a library, its local `load-path` match and whether the same-named feature is loaded.
+Library `source` must resolve inside a local `load-path` directory.
+C source requires `find-function-C-source-directory`.
+Source may differ from the loaded or advised definition.

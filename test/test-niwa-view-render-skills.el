@@ -30,6 +30,9 @@
     (let* ((view (generate-new-buffer " *plan-skill-view*"))
            (niwa-skills-include-bundled nil)
            (niwa-skills-check-for-modifications nil)
+           (niwa-memory-dirs '(".agents/memory/"))
+           (memory-index (file-name-concat root ".agents" "memory" "MEMORY.md"))
+           (memory-fact "HANDOFF MEMORY INDEX FIXTURE")
            (skill-root (file-name-concat root "skills"))
            (niwa-skill-dirs (list skill-root))
            (source (file-name-concat skill-root "alpha" "SKILL.md"))
@@ -38,6 +41,10 @@
            launched owner launch-policy)
       (unwind-protect
           (progn
+            ;; An empty memory index has no first-delivery disclosure.
+            (make-directory (file-name-directory memory-index) t)
+            (with-temp-file memory-index
+              (insert "- [Fixture](fixture.md) - " memory-fact "\n"))
             (dolist (entry '(("base" "BASE ATTACHMENT BODY")
                              ("alpha" "!$base\nALPHA ATTACHMENT BODY")))
               (let ((dir (file-name-concat skill-root (car entry))))
@@ -119,6 +126,9 @@
                   (should (string-search plan received))
                   (should (string-search "ALPHA ATTACHMENT BODY" received))
                   (should (string-search "BASE ATTACHMENT BODY" received))
+                  (should (string-search memory-fact received))
+                  ;; An archived plan is not a draft.  No initial empty roster.
+                  (should-not (string-search "## Resources\nThis updates only Resources" received))
                   (should-not (string-search "niwa-render-data" received)))
                 (should (eq 'success
                             (plist-get (niwa-engine-info owner) :niwa-acp-outcome)))
@@ -133,9 +143,8 @@
                   (should (= 1 (how-many "2 attached skills (base, alpha)"
                                          (point-min) (niwa-view-transcript-tail))))
                   (should (string-search
-                           (concat "5 system reminders (context-environment, context-tools, "
-                                   "context-skills, context-memory, "
-                                   "context-resources)")
+                           (concat "4 system reminders (context-environment, context-tools, "
+                                   "context-skills, context-memory)")
                            (buffer-string)))
                   (should (string-search "ALPHA ATTACHMENT BODY" (buffer-string)))
                   (should (string-search "BASE ATTACHMENT BODY" (buffer-string)))

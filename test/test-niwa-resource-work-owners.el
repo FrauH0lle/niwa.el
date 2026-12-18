@@ -102,7 +102,7 @@
       (with-current-buffer peer
         (should (string-search plans (niwa-work-test--call t "read" :file_path root)))
         (let ((listing (niwa-work-test--call t "read" :file_path plans)))
-          (dolist (item (list "accepted" "execution" archive draft))
+          (dolist (item (list "draft available" "accepted" "execution" archive draft))
             (should (string-search item listing))))
         (should (string-search "archived choice" (niwa-work-test--call t "read" :file_path archive)))
         (should (string-search archive (niwa-work-test--call t "grep" :path plans :pattern "archived")))
@@ -137,6 +137,7 @@
         (let ((link (concat plans (file-name-nondirectory archive)))
               (listing (niwa-work-test--call t "read" :file_path plans)))
           (should (string-search "Saved plans" listing))
+          (should (string-search "draft none" listing))
           (should (string-search "acceptance: accepted" listing))
           (should (string-search link listing))
           (should (string-search "published choice" (niwa-work-test--call t "read" :file_path link)))

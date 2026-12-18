@@ -107,11 +107,11 @@
                           (string-remove-prefix "workspace://inbox/" (or (plist-get args :thread) ""))))
    :handler #'niwa-tool-inbox--handle
    :async-p t
-   :args ((action string :required "Thread action.")
-          (thread string :required "Exact workspace://inbox/CONNECTION/threads/ID link from mail or a stored thread.")
-          (task_session string :optional "Existing task to bind or session to subscribe on a Router offer.")
-          (generation integer :optional "For hand_back: current binding generation.")
-          (text string :optional "For hand_back: a short reason."))
+   :args ((action string :required "Thread action: bind, hand_back, subscribe or unsubscribe, subject to connection support.")
+          (thread string :required "Exact thread link from mail or a stored record.")
+          (task_session string :optional "Required for bind: existing task session ID. For subscribe on a Router offer: optional subscriber session ID.")
+          (generation integer :optional "Required for hand_back: binding.generation from the current thread.")
+          (text string :optional "Required for hand_back: nonblank reason for workspace chat, up to the connection limit (at most 240 characters)."))
    :groups (util)))
 
 (provide 'niwa-tool-inbox)

@@ -192,7 +192,7 @@ For PASSIVE display return `unknown' instead of running a type predicate."
 
 (defun niwa-model-defaults--host-effort ()
   "Return the host's own default reasoning effort, or nil."
-  (and (boundp 'gptel-reasoning-effort) (default-value 'gptel-reasoning-effort)))
+  (and (default-boundp 'gptel-reasoning-effort) (default-value 'gptel-reasoning-effort)))
 
 (defun niwa-model-defaults--sync-host ()
   "In a hosted profile, make the `default' role the host's default provider.

@@ -8,7 +8,11 @@ Delivered reminders remain at their original conversation boundary until
 compaction retires that history. Eligibility is sparse and state-driven;
 staging without delivery creates no history. Trusted injection records retain
 complete bodies and reconstruct separate user messages after the current prompt
-or complete tool results.
+or complete tool results. The opt-in [context meter](../reminders.md#context-meter-opt-in)
+is a separate final message to match Freehand's provider roles in the benchmark.
+Only its numeric status-line format can become a Responses developer message;
+the entry type alone cannot promote arbitrary text. Injection and replay use
+the same serializer.
 
 Named workspace guidance, environment, Goal facts and policy, skill discovery,
 memory indexes, journal discovery, and resource availability are independently
@@ -25,6 +29,12 @@ decoding. Agents receive only their frozen selected components; authored inline
 components remain system content. There is no independent persisted
 acknowledgment schema or runtime model-name gate. See [retained instruction context](../architecture.md#retained-instruction-context).
 
+Copied parent dialogue previously replayed the parent's reminders, including
+an editor the child might not have. During gptel prompt preparation, the
+agent's own task heading separates ancestor evidence from its conversation.
+Suppress injected reminders before that boundary, not the dialogue, completed
+tool groups or the child's own deliveries. Keep the original transcript intact.
+
 An external engine that owns model history acknowledges the same independent
 observations at its own receipt boundary instead of a realized gptel payload.
 The Claude engine's receipt decision is recorded in
@@ -37,7 +47,17 @@ unchanged complete covered source. Paired boundaries and source/prepared digests
 protect context selection and filtering; prepared digests include role
 properties so a newly ignored span cannot reappear. Provider changes, edits,
 omitted results, and incomplete spans use ordinary backend serialization.
+An edit inside a prepared tool result can split its role into two runs.
+gptel expects a call at the start of each run, so it could read result text
+or even the following hidden metadata as a second call. In the prompt copy,
+join fragments of the same tool run around plain edits, remove explicitly
+ignored text and invalidate the retained batch. Never repair the saved source.
 Transport credentials are not retained.
+
+Retention does not require sending every completed batch. The opt-in
+[working selection](0142-edit-the-working-selection.md) can omit or reorder
+whole batches, or replace them with assistant notes. It does not edit the
+stored originals or grant notes the authority of retained reminders.
 
 Prompt-copy preparation removes hidden audit/render metadata between runs of
 the same tool ID before prepared-digest computation. This preserves a complete

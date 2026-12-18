@@ -71,8 +71,9 @@ text part after typed context and mail, with no authority-restoration header or
 instruction to continue the old task ahead of new user intent. Initial lazy
 preparation and continuations use the same part assembly, including images.
 Receipt requires the exact submitted text parts and total image count in one
-top-level user echo. Steering also becomes a further prompt when the native
-prompt ends before another tool boundary. A native turn cannot park at a
+top-level user echo. A message containing a tool result cannot acknowledge
+input, even if sibling text matches. Steering also becomes a further prompt
+when the native prompt ends before another tool boundary. A native turn cannot park at a
 held boundary the way a gptel state machine waits, so steering still held when
 the turn succeeds becomes the first follow-ups.
 
@@ -244,11 +245,16 @@ callback exceptions but cannot release niwa's active-turn state.
 
 Queued input records one durable delivery intent, a sidecar-only `dispatching`
 mark, before dispatch; delivery writes nothing further, so a committed prompt
-cannot return to the runnable queue. Other queue and pause changes use the
-coalesced sidecar save, so a crash can lose queue changes from its debounce
-interval, and a session without a committed sidecar keeps its queue only in
-memory; the intent write then has nothing to update. On restart, interrupted delivery and uncertain native
-turns require explicit review before continuation. A failed turn pauses delivery
+cannot return to the runnable queue. The mark also claims the head in memory:
+saving intent can yield to another delivery attempt before a request owns the
+session. That attempt must not dispatch the same entry. If saving signals an
+error or quit, Niwa releases the unsent entry for retry.
+
+Other queue and pause changes use the coalesced sidecar save, so a crash can
+lose queue changes from its debounce interval. A session without a committed
+sidecar keeps its queue only in memory; the intent write then has nothing to
+update. On restart, interrupted delivery and uncertain native turns require
+explicit review before continuation. A failed turn pauses delivery
 only for input it left undelivered or uncertain. Refused guest input is dropped
 with a notice rather than held, unless the refusal left a blocking issue whose
 owner re-checks it, such as an expired Codex login: then it waits in the queue

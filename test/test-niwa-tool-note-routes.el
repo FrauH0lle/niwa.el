@@ -13,7 +13,7 @@
 (niwa-deftest niwa-tool-note-write/routes
   (:quiet t :doc "Exercise note creation and inspection through the offered routes")
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-lean)
+    (niwa-preset-apply 'niwa-standard)
     (should-not (niwa-tool-ensure "NoteWrite"))
     (let ((route ',route)
           (file (file-name-concat root "review.txt"))
@@ -96,7 +96,7 @@
 (niwa-deftest niwa-tool-note-write/retained
   (:quiet t :doc "Keep a retained reviewer’s note access create-only")
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
     (let ((file (file-name-concat root "review.txt"))
           (niwa--instruction-states (make-hash-table :test #'equal))
           (niwa-instruction-store--dirty nil)

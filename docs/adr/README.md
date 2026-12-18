@@ -232,3 +232,7 @@ to the decision bearing that ID.
   amends ADRs 0099 and 0114: local access and relay sharing use one session
   projection but independent credentials and lifetimes. Only the local owner
   speaks as the host.
+
+- [ADR 0142: Edit the working selection, not the conversation](0142-edit-the-working-selection.md)
+  separates the optional root gptel prompt selection from the durable history
+  retained under ADR 0115.

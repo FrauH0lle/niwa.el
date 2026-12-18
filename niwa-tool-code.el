@@ -251,7 +251,7 @@ and :file_path."
                                             identifier))))))))
            (error
             (funcall callback
-                     (list :result
+                     (list :status 'error :result
                            (format "Error searching for '%s' in %s: %s"
                                    identifier file-path
                                    (error-message-string err)))))))))))
@@ -310,7 +310,7 @@ and :file_path."
                                      pattern))))))))
            (error
             (funcall callback
-                     (list :result
+                     (list :status 'error :result
                            (format
                             "Error searching for pattern '%s' in %s: %s"
                             pattern file-path
@@ -377,7 +377,7 @@ CALLBACK receives the result envelope.  ARGS is a plist with :file_path."
                                file-path)))))
          (error
           (funcall callback
-                   (list :result
+                   (list :status 'error :result
                          (format "Error listing symbols in %s: %s"
                                  file-path
                                  (error-message-string err))))))))))
@@ -482,7 +482,7 @@ and optional :line, :column, :whole_file, :include_ancestors,
                                                  "\n"))))))))
          (error
           (funcall callback
-                   (list :result
+                   (list :status 'error :result
                          (format
                           "Error getting tree-sitter info for %s: %s"
                           file-path (error-message-string err))))))))))
@@ -647,7 +647,7 @@ than silently answered for somewhere else."
     :prompt-file "prompts/tools/xref-references.md"
     :handler #'niwa-tool-code--xref-references
     :args ((identifier string :required
-                       "The exact identifier to find references for (case-sensitive).")
+                       "Exact identifier, not a regular expression.")
            (file_path path :required
                       "File path to use as context for the search (affects which xref backend is used)."))
     :async-p t
@@ -676,7 +676,7 @@ than silently answered for somewhere else."
 
   (niwa-define-tool
     :name "imenu"
-    :description "Navigate and explore a file's structure by listing all its functions, classes, and variables with their locations."
+    :description "List the names and locations in a file's Imenu index."
     :summary "Fast outline of functions, classes, and variables in one file."
     :prompt-file "prompts/tools/imenu.md"
     :handler #'niwa-tool-code--imenu
@@ -700,9 +700,9 @@ than silently answered for somewhere else."
            (line integer :optional
                  "Line number (1-based); must exist in the file.")
            (column integer :optional
-                   "Column number (0-based); must exist on that line.")
+                   "Emacs display column (0-based, default 0); ignored without line.")
            (whole_file boolean :optional
-                       "Show the entire file's syntax tree.")
+                       "Show a bounded tree from the root, ignoring position and relationship options.")
            (include_ancestors boolean :optional
                               "Include parent node hierarchy.")
            (include_children boolean :optional

@@ -557,31 +557,20 @@ Returns the native FSM or external invocation handle."
                        :stream gptel-stream
                        :callback wrapped
                        :system gptel-system-prompt
-                       :transforms (list #'gptel--transform-add-context
-					 #'niwa-reminders--agent-transform)))
-      (let ((req-info (gptel-fsm-info fsm)))
-        ;; `gptel-request' replaces the FSM info plist wholesale, so
-        ;; every niwa key must be installed on the plist it built.
-        ;; The terminal callback is what settles the invocation from the
-        ;; ERRS handler; losing it leaves the agent running forever
-        ;; after an error the provider callback never sees.
-        (setq req-info
-              (plist-put req-info :niwa-agent-invocation invocation))
-        (setq req-info
-              (plist-put req-info
-                         :niwa-agent-terminal-callback niwa-cb))
-        (setq req-info
-              (plist-put
-               req-info :niwa-compaction-target-policy
-               (list :backend effective-backend
-                     :model effective-model
-                     :max-tokens
-                     (alist-get 'gptel-max-tokens request-locals)
-                     :request-params
-                     (alist-get 'gptel--request-params request-locals))))
-        ;; The callback must be supplied to gptel-request before it can
-        ;; dispatch, not replaced afterwards: observers may have wrapped it.
-        (setf (gptel-fsm-info fsm) req-info))
+                       :transforms
+                       (list
+                        ;; gptel replaces INFO, then can enter WAIT and even
+                        ;; fail admission before `gptel-request' returns.
+                        (lambda (machine)
+                          (let ((info (gptel-fsm-info machine)))
+                            (plist-put info :niwa-agent-invocation invocation)
+                            (plist-put info :niwa-agent-terminal-callback niwa-cb)
+                            (plist-put info :niwa-compaction-target-policy
+                                       (list :backend effective-backend :model effective-model
+                                             :max-tokens (alist-get 'gptel-max-tokens request-locals)
+                                             :request-params (alist-get 'gptel--request-params request-locals)))))
+                        #'gptel--transform-add-context
+                        #'niwa-reminders--agent-transform)))
       fsm)))
 
 (defun niwa-agent-exec--wrap-callback (niwa-cb scope)

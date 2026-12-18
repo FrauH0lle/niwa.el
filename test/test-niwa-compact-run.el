@@ -172,6 +172,20 @@
       (should completed)
       (should-not result))))
 
+(niwa-deftest niwa-compact-run--handle-summary ()
+  (with-temp-buffer
+    (let* ((niwa-compaction t)
+           (niwa-context-meter-pricing '((provider summary (:input 2 :cache_read 1 :cache_write 3 :output 4))))
+           (niwa-compact-estimation--usage-totals
+            (list :turn 2 :context 100 :input 123 :cached 23 :output 12 :usd 0.05))
+           (state (niwa-compact-run--state-create :purpose 'continuation :chat-buffer (current-buffer))))
+      (cl-letf (((symbol-function 'niwa-compact-run--apply-summary) #'ignore))
+        (niwa-compact-run--handle-summary
+         state nil '(:outcome success :backend provider :model summary :summary "short"
+                     :input-tokens 100 :cache-write-tokens 20 :cached-tokens 25 :output-tokens 200)))
+      (should (equal niwa-compact-estimation--usage-totals
+                     '(:turn 2 :context 100 :input 223 :cached 48 :output 212 :usd 0.051045))))))
+
 (niwa-deftest niwa-compact-run--apply-summary ()
   ,test
   (test)

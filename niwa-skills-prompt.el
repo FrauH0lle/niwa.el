@@ -15,10 +15,6 @@
 (require 'niwa-structs)
 (require 'niwa-tool-registry)
 
-;; `gptel'
-(declare-function gptel-tool-name "ext:gptel-request" (cl-x) t)
-(defvar gptel-tools)
-
 ;; `niwa-agents'
 (declare-function niwa-agent-invocation-parent-session
                   "niwa-agents" (cl-x) t)
@@ -26,14 +22,13 @@
 ;; `niwa-hooks'
 (defvar niwa-post-tool-use-functions)
 
-;; `niwa-tools'
-(autoload 'niwa-tools--buffer-context "niwa-tools")
-
 ;; `niwa-tool-permission'
 (declare-function niwa-tool-permission-paths "niwa-tool-permission"
                   (tool args &optional context))
 (autoload 'niwa-tool-permission-paths "niwa-tool-permission")
 
+;; `niwa-tools'
+(autoload 'niwa-tools-resource-route "niwa-tools")
 
 
 ;;
@@ -60,7 +55,7 @@ notice throttle, not skill activation, invocation, or authority state.")
 (defun niwa-skills--activation-reminder (path skill)
   "Return an optional discovery notice for SKILL matching PATH."
   (format
-   "Optional skill `%s` matches the path `%s` from your tool call: %s\nRead `skill://` for details or call native skill if offered. This notice does not invoke the skill."
+   "Optional skill `%s` matches the path `%s` from your tool call: %s\nThis notice does not invoke the skill."
    (niwa-skill-name skill) path
    (niwa-skills--entry-description skill)))
 
@@ -79,7 +74,7 @@ Each skill has its own coalescing key, so observing another path cannot erase
 a different skill's notice.  Acknowledgement belongs to BUFFER and commits
 only after delivery.  Path notices do not change the catalog pointer."
   (with-current-buffer buffer
-    (when (cl-find "skill" gptel-tools :key #'gptel-tool-name :test #'equal)
+    (when (and skills (niwa-tools-resource-route "skill"))
       (dolist (skill skills)
         (let ((fact (list (niwa-skill-name skill)
                           (niwa-skill-source-file skill)

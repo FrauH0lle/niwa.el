@@ -20,6 +20,9 @@
 (declare-function niwa-agent-context-components "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-agent "niwa-agents" (cl-x) t)
 
+;; `niwa-history'
+(autoload 'niwa-history-meter-entry "niwa-history")
+
 ;; `niwa-reminders'
 (declare-function niwa-reminders-stage-entry "niwa-reminders"
                   (fsm type body &optional commit))
@@ -83,11 +86,12 @@ and compaction reconstruct solely from retained records."
                                (buffer-substring-no-properties payload (match-beginning 0))))
                       ((eq (plist-get record :type) 'injected-reminders)))
             (let* ((items (plist-get record :items))
+                   (ordinary (remq (niwa-history-meter-entry items) items))
                    (text (mapconcat
                           (lambda (item)
                             (format "<system-reminder>\n%s\n</system-reminder>"
                                     (plist-get item :body)))
-                          items "\n")))
+                          ordinary "\n")))
               (push (cons text record) (cdr niwa-context-delivery--cache)))))))
     (set-marker (car niwa-context-delivery--cache) (point-max)))
   (cdr niwa-context-delivery--cache))
@@ -143,7 +147,8 @@ A nil ID starts without acknowledged observations."
   "Body of an observation that has nothing to report.")
 
 (defconst niwa-context-delivery--skip-first-empty
-  '(context-workspace-config context-goal-policy context-active-goal context-journal context-agent-choices)
+  '(context-workspace-config context-goal-policy context-active-goal
+    context-memory context-journal context-resources context-agent-choices context-long-running-work)
   "Observation types not worth delivering while empty and never delivered.")
 
 (defun niwa-context-delivery--format (name body)
@@ -184,7 +189,8 @@ Each section replaces only its earlier state; omitted sections stay applicable."
              (niwa-context-delivery--format name body))))
    (cl-remove-if-not
     (lambda (name) (memq (if (eq name 'agent-choices) 'tools name) names))
-    '(workspace-config goal-policy environment active-goal tools agent-choices skills memory journal resources))))
+    '(workspace-config goal-policy environment active-goal tools agent-choices
+      skills memory journal resources long-running-work))))
 
 (defun niwa-context-delivery-stage (fsm)
   "Stage changed context sections for FSM as retained messages.

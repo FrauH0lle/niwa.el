@@ -75,7 +75,9 @@
          (current (cdr (assoc file files)))
          (fields (lambda (text)
                    (list :file file :hash (niwa-remote-artifact-test--hash text)
-                         :bytes (string-bytes text) :text text)))
+                         :bytes (string-bytes text)
+                         (if (string-search "\0" text) :data :text)
+                         (if (string-search "\0" text) (base64-encode-string text t) text))))
          (stale (lambda ()
                   (append (list :error (format "%s changed since it was read; redo the change on its current content" file)
                                 :code "stale")
@@ -1244,8 +1246,20 @@ EDIT maps the file's text to the text another writer leaves there."
                                           "@@" "-<p>Rewritten</p>" "+<p>Mine</p>")))))
     (should-not (string-search "Mine" (file "index.html")))))
 
+(niwa-deftest niwa-tool-patch-handler/remote-binary
+  (:doc "A binary destination stops Add and Move before the origin sees a write" :quiet t)
+  (niwa-remote-artifact-test--with-html
+    (setf (alist-get "image.bin" (plist-get origin :files) nil nil #'equal) "a\0b")
+    (dolist (lines '(("*** Add File: artifact://landing/files/image.bin" "+replacement")
+                     ("*** Update File: artifact://landing/files/site.css"
+                      "*** Move to: artifact://landing/files/image.bin")))
+      (should (string-search "not text" (text (apply #'patch 'error lines))))
+      (should (equal "read" (plist-get (sent) :action)))
+      (should (equal "a\0b" (file "image.bin")))
+      (should (equal "h1 { color: red; }\n" (file "site.css"))))))
+
 (niwa-deftest niwa-tool-patch-handler/remote-assets
-  (:doc "apply-patch creates, deletes and moves a remote HTML artifact's files in one write, all or nothing"
+  (:doc "apply-patch creates, replaces, deletes and moves a remote HTML artifact's files in one write, all or nothing"
    :quiet t)
   (niwa-remote-artifact-test--with-html
     ;; A new file is written without a hash, so it is only ever created.
@@ -1256,17 +1270,42 @@ EDIT maps the file's text to the text another writer leaves there."
                                               :text "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n")])
                    (sent)))
     (should (equal "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n" (file "assets/logo.svg")))
-    (should (string-search "Cannot add existing file: artifact://landing/files/site.css"
-                           (text (patch 'error "*** Add File: artifact://landing/files/site.css"
-                                        "+p {}"))))
-    (should (equal "h1 { color: red; }\n" (file "site.css")))
+    ;; An existing file found in the file list is read, then replaced whole
+    ;; with the hash it was read with.
+    (let ((hash (niwa-remote-artifact-test--hash (file "site.css"))))
+      (should (string-search "Applied: artifact://landing/files/site.css (replaced existing file)"
+                             (text (patch 'success "*** Add File: artifact://landing/files/site.css"
+                                          "+p {}"))))
+      (should (equal (list :action "write-files"
+                           :changes (vector (list :file "site.css" :hash hash :text "p {}\n")))
+                     (sent))))
+    (should (equal "p {}\n" (file "site.css")))
+    ;; A destination that changes, or appears, after it was read fails
+    ;; closed: nothing is written and no second write is attempted.
+    (dolist (target '("site.css" "fresh.css"))
+      (let* ((writes 0)
+             (count (let ((transport niwa-remote-artifact--transport))
+                      (lambda (request callback)
+                        (when (equal "write-files" (plist-get (plist-get request :body) :action))
+                          (cl-incf writes))
+                        (funcall transport request callback))))
+             (niwa-remote-artifact--transport
+              (let ((niwa-remote-artifact--transport count))
+                (niwa-remote-artifact-test--edit-before-write
+                 origin target (lambda (_) "theirs\n")))))
+        (should (string-search (format "artifact://landing/files/%s changed at its origin" target)
+                               (text (patch 'error (format "*** Add File: artifact://landing/files/%s" target)
+                                            "+mine"))))
+        (should (= 1 writes))
+        (should (equal "theirs\n" (file target)))))
+    (setf (alist-get "site.css" (plist-get origin :files) nil nil #'equal) "h1 { color: red; }\n")
     ;; A move is a deletion with the read hash and a creation, in one write.
     (let ((sent-before (length (plist-get origin :requests))))
       (patch 'success "*** Update File: artifact://landing/files/site.css"
              "*** Move to: artifact://landing/files/assets/site.css"
              "@@" "-h1 { color: red; }" "+h1 { color: blue; }")
-      ;; One read and one write.
-      (should (= (+ 2 sent-before) (length (plist-get origin :requests)))))
+      ;; One file list for the destination, one read and one write.
+      (should (= (+ 3 sent-before) (length (plist-get origin :requests)))))
     (should-not (file "site.css"))
     (should (equal "h1 { color: blue; }\n" (file "assets/site.css")))
     ;; A deletion names the hash it was read with.
@@ -1292,6 +1331,41 @@ EDIT maps the file's text to the text another writer leaves there."
                                           "@@" "-h1 { color: blue; }" "+h1 { color: green; }")))))
     (should (equal "<!doctype html>\n<h1>Hello</h1>\n" (file "index.html")))
     (should-not (string-search "green" (file "assets/site.css")))
+    ;; An update refused as stale is retried, but not over an Add
+    ;; destination that changed since it was first read.
+    (let ((niwa-remote-artifact--transport
+           (let ((niwa-remote-artifact--transport
+                  (niwa-remote-artifact-test--edit-before-write
+                   origin "index.html" (lambda (text) (concat text "<!-- theirs -->\n")))))
+             (niwa-remote-artifact-test--edit-before-write
+              origin "fresh.css" (lambda (_) "changed\n")))))
+      (should (string-search "An Add or Move file changed at its origin"
+                             (text (patch 'error
+                                          "*** Update File: artifact://landing/files/index.html"
+                                          "@@" "-<h1>Hello</h1>" "+<h1>Hi</h1>"
+                                          "*** Add File: artifact://landing/files/fresh.css"
+                                          "+mine")))))
+    (should (equal "changed\n" (file "fresh.css")))
+    (should (equal "<!doctype html>\n<h1>Hello</h1>\n<!-- theirs -->\n" (file "index.html")))
+    (setf (alist-get "index.html" (plist-get origin :files) nil nil #'equal)
+          "<!doctype html>\n<h1>Hello</h1>\n")
+    ;; A concurrent edit of the Move source must not be moved on a retry.
+    (let ((niwa-remote-artifact--transport
+           (niwa-remote-artifact-test--edit-before-write origin "fresh.css" (lambda (_) "new edit\n"))))
+      (should (string-search "fresh.css changed at its origin"
+                             (text (patch 'error "*** Update File: artifact://landing/files/fresh.css"
+                                          "*** Move to: artifact://landing/files/renamed.css"))))
+      (should (equal "new edit\n" (file "fresh.css")))
+      (should-not (file "renamed.css")))
+    ;; A move may replace an existing destination, named by its read hash.
+    (let ((hash (niwa-remote-artifact-test--hash (file "fresh.css"))))
+      (setf (alist-get "theirs.css" (plist-get origin :files) nil nil #'equal) "old\n")
+      (patch 'success "*** Update File: artifact://landing/files/theirs.css"
+             "*** Move to: artifact://landing/files/fresh.css")
+      (should (equal "old\n" (file "fresh.css")))
+      (should-not (file "theirs.css"))
+      (should (equal (list :file "fresh.css" :hash hash :text "old\n")
+                     (aref (plist-get (sent) :changes) 1))))
     ;; One patch changes the files of one remote artifact, which its origin
     ;; writes at once.
     (niwa-remote-artifact-attach

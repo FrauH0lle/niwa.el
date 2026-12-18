@@ -432,6 +432,22 @@ This does not send a request or need a runnable draft."
   (niwa-note-frame-display note view t)
   (with-current-buffer view (goto-char (point-max))))
 
+(defun niwa-note-conversation--batch-settings (tree)
+  "Return the common launch settings for unsent notes in TREE.
+Descendants inherit omitted choices.  An explicit nil effort is a choice."
+  (let* ((settings (overlay-get (plist-get (car tree) :note) 'niwa-note-settings))
+         (defaults '(:preset niwa-standard :effort :unspecified))
+         (expected (append settings defaults)))
+    (dolist (entry (cdr tree))
+      (unless (plist-get entry :excluded)
+        (let ((actual (append (overlay-get (plist-get entry :note) 'niwa-note-settings)
+                              (if (plist-get entry :parent) expected defaults))))
+          (dolist (key '(:preset :provider :effort))
+            (unless (equal (plist-get expected key) (plist-get actual key))
+              (user-error "Notes have different %s settings; match them or send separately"
+                          (substring (symbol-name key) 1)))))))
+    settings))
+
 (cl-defun niwa-note-conversation--send-notes (notes &key no-display defer-write on-effect)
   "Send or reopen NOTES in one session and return its view.
 NO-DISPLAY leaves windows and focus alone.  DEFER-WRITE leaves the store
@@ -454,6 +470,8 @@ sync to the caller's batch.  ON-EFFECT is as in `niwa-note-send-batch'."
                          (lambda (item) (equal id (overlay-get item 'niwa-note-session-id)))
                          notes)
                   (user-error "Notes already belong to different conversations; send them separately")))
+             (new-tree (unless id (niwa-note-conversation--batch-tree notes)))
+             (settings (when new-tree (niwa-note-conversation--batch-settings new-tree)))
              (draft (unless id (niwa-note-draft-start (niwa-workspace-root workspace))))
              (data (if id
                        (or (niwa-session-control-transfer-root-buffer-for-id id)
@@ -472,7 +490,7 @@ sync to the caller's batch.  ON-EFFECT is as in `niwa-note-send-batch'."
                                     (cl-some (lambda (item)
                                                (eq 'unsent (overlay-get item 'niwa-note-state)))
                                              notes)))))
-             (tree (and initial (niwa-note-conversation--batch-tree notes)))
+             (tree (or new-tree (and initial (niwa-note-conversation--batch-tree notes))))
              (members (if initial
                           (cl-loop for entry in tree unless (plist-get entry :excluded)
                                     collect (plist-get entry :note))
@@ -495,10 +513,9 @@ sync to the caller's batch.  ON-EFFECT is as in `niwa-note-send-batch'."
                                             (lambda () (funcall on-effect 'keep-from-buddy (list item)))))))
               (with-current-buffer data
                 (unless id
-                  (let ((settings (overlay-get note 'niwa-note-settings)))
-                    (unless (plist-member settings :preset)
-                      (niwa-preset-apply 'niwa-implement data))
-                    (niwa-note-settings-apply settings data))
+                  (unless (plist-member settings :preset)
+                    (niwa-preset-apply 'niwa-standard data))
+                  (niwa-note-settings-apply settings data)
                   (let ((niwa-instruction-store--inhibit
                          (if defer-write t niwa-instruction-store--inhibit)))
                     (niwa-note-draft-save draft (niwa-session-session-id session))
@@ -550,6 +567,8 @@ NO-DISPLAY leaves focus alone; DEFER-WRITE lets a batch caller sync the store."
 ;;;###autoload
 (cl-defun niwa-note-send-batch (notes &key no-display defer-write on-effect)
   "Send NOTES together in one conversation and return its view.
+Outer notes must agree on preset, model and effort before the first send.
+Included descendants inherit omitted settings but cannot override them.
 An already sent batch reopens its session.  Mixing existing conversations
 refuses rather than losing either thread.  Interactively, choose loaded notes.
 NO-DISPLAY leaves focus alone; DEFER-WRITE lets a batch caller sync the store.

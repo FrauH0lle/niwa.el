@@ -4,7 +4,7 @@
 ;; Copyright (C) 2025- FrauH0lle
 
 ;; Author: FrauH0lle
-;; Version: 0.11.0
+;; Version: 0.12.0
 ;; Keywords: convenience, tools, llm, gptel
 ;; Package-Requires: ((emacs "31.1") (gptel "0.9.9.6") (acp "0.15.2") (yaml "1.2.0") (orderless "1.1") (websocket "1.15") (qrencode "1.4"))
 ;; URL: https://github.com/FrauH0lle/niwa.el
@@ -682,7 +682,7 @@ target, so it stays off the startup path."
             #'niwa-tool-exec-handle-execution-event)
     (setq niwa-execution-mailbox-delivery-function nil))
   ;; Remove presets
-  (dolist (preset '(niwa-implement))
+  (dolist (preset '(niwa-standard niwa-minimal))
     (setf (alist-get preset gptel--known-presets nil 'remove) nil))
 
   ;; Remove mention expansion from gptel

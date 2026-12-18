@@ -5363,7 +5363,7 @@ turn's later text, live and after reconstruction."
   (niwa-view-stream-test--with-buffers
     (niwa-view-stream-test--insert-data
      data-buf
-     ":PROPERTIES:\n:GPTEL_PRESET: niwa-implement\n:GPTEL_MODEL: gpt-5.5\n:GPTEL_BOUNDS: ((ignore (1 2)))\n:END:\n\nSkill prompt body\n\nVisible model prompt.\n"
+     ":PROPERTIES:\n:GPTEL_PRESET: niwa-standard\n:GPTEL_MODEL: gpt-5.5\n:GPTEL_BOUNDS: ((ignore (1 2)))\n:END:\n\nSkill prompt body\n\nVisible model prompt.\n"
      nil)
     (with-current-buffer data-buf
       (let ((start (point)))

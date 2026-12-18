@@ -20,7 +20,10 @@ replace or retry a reservation, even if empty or stopped before dispatch.
 The private `.scratch/resource-addresses/trials/gptel-<variant>-<task>` file
 in the primary checkout is both reservation and JSON-lines evidence. Run from
 a clean checkout: `harness_commit` records its HEAD separately from the runtime
-`revision`. Do not publish raw records.
+`revision`. The environment record reports the preset selected in that runtime:
+the frozen baseline keeps its original presets; runtimes with Standard use
+`niwa-standard` for interactive fixtures and `niwa-minimal` for the specialist.
+The restricted fixture still exposes only `ListExecutions`. Do not publish raw records.
 
 ```text
 Networkless worker       Host driver                Provider-only batch Emacs

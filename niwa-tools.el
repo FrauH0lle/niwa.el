@@ -92,6 +92,10 @@
 ;; `niwa-models'
 (autoload 'niwa-model-effective-context-window "niwa-models")
 
+;; `niwa-prompt-overrides'
+(declare-function niwa-prompt-overrides-snapshot "niwa-prompt-overrides" (workspace))
+(autoload 'niwa-prompt-overrides-snapshot "niwa-prompt-overrides")
+
 ;; `niwa-reminders'
 (declare-function niwa-reminders-stage-entry
                   "niwa-reminders" (fsm type body &optional commit))
@@ -261,18 +265,23 @@ the other before the turn ends.  Calls still face current authority.  Capture
 OWNER's Goal attribution first; goal-update visibility depends on it."
   (let* ((visible (niwa-tools-visibility owner))
          (mutators niwa-tool-goal-names)
-         (goal-p (cl-some visible mutators)))
-    (cl-loop for tool in (niwa-tools--native-with-catalog gptel-tools owner visible)
-             for name = (gptel-tool-name tool)
-             when (if (member name mutators) goal-p (funcall visible name))
+         (goal-p (cl-some visible mutators))
+         (providers (cl-loop for tool in (niwa-tools--native-with-catalog gptel-tools owner visible)
+                             for name = (gptel-tool-name tool)
+                             when (if (member name mutators) goal-p (funcall visible name))
+                             collect tool)))
+    ;; MCP exports these exact offers, not a reconstruction from the registry.
+    (setf (plist-get (niwa-engine-info owner) :niwa-native-providers) providers)
+    (cl-loop for tool in providers
              collect (or (niwa-tool-for-gptel tool)
-                         (error "Tool %s is not registered with niwa" name)))))
+                         (error "Tool %s is not registered with niwa" (gptel-tool-name tool))))))
 
 (defun niwa-tools-offered-providers (tools &optional engine)
   "Return the providers offered for registered TOOLS on ENGINE.
 A preset may offer a copy with its own description; schemas should show
 that copy while authorization and dispatch keep using TOOLS."
-  (let ((offers (plist-get (niwa-tools-limited-read engine) :providers)))
+  (let ((offers (append (plist-get (niwa-tools-limited-read engine) :providers)
+                        (and engine (plist-get (niwa-engine-info engine) :niwa-native-providers)))))
     (mapcar (lambda (tool)
               (or (cl-find tool offers :key #'niwa-tool-for-gptel)
                   (cl-find tool gptel-tools :key #'niwa-tool-for-gptel)
@@ -316,6 +325,18 @@ that copy while authorization and dispatch keep using TOOLS."
   (if (niwa-agent-invocation-p ctx)
       (niwa-agent-invocation-tool-catalog ctx)
     (niwa-session-tool-catalog ctx)))
+
+(defun niwa-tools--prompt-snapshot (owner engine)
+  "Resolve OWNER's tool overrides once across ENGINE's samples and discovery."
+  (let ((info (and engine (niwa-engine-info engine))))
+    (if (plist-member info :niwa-tool-prompts)
+        (plist-get info :niwa-tool-prompts)
+      (when-let* ((session (if (niwa-agent-invocation-p owner)
+                               (niwa-agent-invocation-parent-session owner) owner))
+                  (workspace (niwa-session-workspace session)))
+        (let ((snapshot (niwa-prompt-overrides-snapshot workspace)))
+          (when engine (setf (plist-get (niwa-engine-info engine) :niwa-tool-prompts) snapshot))
+          snapshot)))))
 
 (defun niwa-tools--ordinary-bridge-p (limit restriction)
   "Check the original ordinary read grant in LIMIT against live RESTRICTION."
@@ -376,6 +397,13 @@ that copy while authorization and dispatch keep using TOOLS."
          (providers (if (or eval (not (member '(:inspect tools) (niwa-tools--inspection-specs owner))))
                         tools (niwa-tools--expand-catalog tools engine owner)))
          (read-tool (niwa-tool-for-call "read")))
+    ;; Apply overrides before narrowing read or appending mandatory Eval limits.
+    (when-let* ((engine) (snapshot (niwa-tools--prompt-snapshot owner engine)))
+      (setq providers (mapcar (lambda (provider)
+                                (let ((offer (niwa-tool-project-provider provider snapshot)))
+                                  (when (eq provider eval) (setq eval offer))
+                                  offer))
+                              providers)))
     (when (and engine owner read-tool (not (cl-find read-tool tools :key #'niwa-tool-for-gptel))
                (not (plist-member (niwa-engine-info engine) :niwa-limited-read)))
       ;; Later samples may lose authority but cannot originate a grant.
@@ -632,9 +660,10 @@ inheritance.  Membership and skill restrictions still apply."
     ((pred symbolp) (symbol-name type))
     (_ (format "%s" type))))
 
-(defun niwa-tools--tool-declaration (name)
-  "Return one compact eval bridge declaration for tool NAME."
+(defun niwa-tools--tool-declaration (name &optional contract)
+  "Return one compact eval bridge declaration for NAME using its live CONTRACT."
   (let* ((tool (niwa-tool-for-call name))
+         (contract (or contract (and tool (niwa-tool-contextual-contract tool))))
          (args
           (mapcar
            (lambda (spec)
@@ -642,16 +671,15 @@ inheritance.  Membership and skill restrictions still apply."
                                 (car spec)
                                 (niwa-tools--arg-type-name (cadr spec)))))
                (if (eq (nth 2 spec) :required) arg (format "[%s]" arg))))
-           (and tool (niwa-tool-args tool))))
-         (summary (and tool (or (cdr (niwa-tool-contextual-contract tool))
-                                (niwa-tool-description tool)))))
+           (car contract)))
+         (summary (and tool (or (cdr contract) (niwa-tool-description tool)))))
     (format "- (niwa-call-tool %S%s)%s"
             name
             (if args (concat " " (string-join args " ")) "")
             (if summary (concat " - " (string-trim summary)) ""))))
 
-(defun niwa-tools--call-template (name)
-  "Return a single-call template for NAME with required argument placeholders."
+(defun niwa-tools--call-template (name args)
+  "Return a single-call template for NAME with placeholders for required ARGS."
   (concat "(niwa-call-tool " (prin1-to-string name)
           (mapconcat
            (lambda (spec)
@@ -663,7 +691,7 @@ inheritance.  Membership and skill restrictions still apply."
                          ('array "[]")
                          ('object "'()")
                          (_ (prin1-to-string (format "<%s>" (car spec))))))))
-           (niwa-tool-args (niwa-tool-for-call name)) "")
+           args "")
           ")"))
 
 (defun niwa-tools--dispatch-restriction (owner engine)
@@ -722,17 +750,19 @@ with catalog order preserved within each group."
          (and (member (car a) exact-identities)
               (not (member (car b) exact-identities))))))))
 
-(defun niwa-tools--eval-contract (tool)
-  "Return the complete live eval contract for TOOL."
+(defun niwa-tools--eval-contract (tool snapshot)
+  "Return the complete live eval contract for TOOL under SNAPSHOT."
   (let* ((name (niwa-tool-call-name tool))
-         (args (car (niwa-tool-contextual-contract tool))))
+         (contract (niwa-tool-contextual-contract tool))
+         (args (car contract)))
     (format "%s\n\n%s\n\nArguments (name type requirement description schema):\n%S\n\nCalling signature: %s\n\nExpression template (replace placeholders using the contract above):\n%s"
-            name (or (niwa-tool-prompt tool) (niwa-tool-description tool)) args
-            (niwa-tools--tool-declaration name)
-            (niwa-tools--call-template name))))
+            name (or (plist-get (niwa-tool-prompt-override tool snapshot) :text)
+                     (niwa-tool-prompt tool) (niwa-tool-description tool)) args
+            (niwa-tools--tool-declaration name contract)
+            (niwa-tools--call-template name args))))
 
-(defun niwa-tools--resource-entry (name provider full)
-  "Describe NAME via native PROVIDER or live eval, including details if FULL."
+(defun niwa-tools--resource-entry (name provider full snapshot)
+  "Describe NAME via PROVIDER or eval, with details from SNAPSHOT if FULL."
   (let ((tool (if provider (niwa-tool-for-gptel provider) (niwa-tool-for-call name))))
     (cons name
           (concat
@@ -749,7 +779,7 @@ with catalog order preserved within each group."
                           (gptel-tool-name provider) (gptel-tool-description provider)
                           (gptel-tool-args provider))
                 (concat "Pass the filled template as live eval(expression).\n"
-                        (niwa-tools--eval-contract tool)))))))))
+                        (niwa-tools--eval-contract tool snapshot)))))))))
 
 (defun niwa-tools--listing-engine ()
   "Return the engine offering tools to the current conversation."
@@ -807,10 +837,15 @@ Prefer the actual offered native schema to the live eval route."
                                                   (plist-get context :session))))))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
-        (let ((engine (or (plist-get context :engine) (niwa-tools--listing-engine))))
+        (let* ((engine (or (plist-get context :engine) (niwa-tools--listing-engine)))
+               (snapshot (and selected (niwa-tools--prompt-snapshot
+                                        (if engine (niwa-tools--context-for engine)
+                                          (niwa-tools--buffer-context)) engine))))
           (cl-loop for (name . provider) in (niwa-tools--resource-routes engine)
                    when (or (null selected) (equal name selected))
-                   collect (let ((entry (niwa-tools--resource-entry name provider selected)))
+                   collect (let* ((offer (if (or engine (not provider)) provider
+                                           (niwa-tool-project-provider provider snapshot)))
+                                  (entry (niwa-tools--resource-entry name offer selected snapshot)))
                              (when (member selected '("agent-start" "delegate" "schedule"))
                                (setcdr entry (concat (cdr entry) "\n"
                                                      (niwa-preset-resource-contract name context))))
@@ -837,9 +872,10 @@ Inspect session membership, not the current turn's callable roster."
                   (if (> (length terms) 20) (format " (first 20 of %d)" (length terms)) "")
                   (string-join (seq-take (sort terms #'string<) 20) ", "))))
        ((<= count 3)
-        (mapconcat (lambda (entry)
-                     (niwa-tools--eval-contract (niwa-tool-get (cadar entry) (caar entry))))
-                   matches "\n\n---\n\n"))
+        (let ((snapshot (niwa-tools--prompt-snapshot session nil)))
+          (mapconcat (lambda (entry)
+                       (niwa-tools--eval-contract (niwa-tool-get (cadar entry) (caar entry)) snapshot))
+                     matches "\n\n---\n\n")))
        (t
         (format "Found %d tools%s:\n%s\n\nSearch one or two exact names for their full contracts."
                 count (if (> count 20) "; showing the first 20" "")

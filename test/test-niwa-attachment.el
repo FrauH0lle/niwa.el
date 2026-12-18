@@ -244,7 +244,7 @@
   (niwa-coordination-test--with-workspace
     (let* ((gptel-backend (gptel-make-anthropic "offline" :key "fixture"))
            (gptel-model 'claude-sonnet-5-5)
-           (niwa-launch-menu '((niwa-implement "offline:claude-sonnet-5-5")))
+           (niwa-launch-menu '((niwa-standard "offline:claude-sonnet-5-5")))
            (chat (niwa-coordination-chat workspace))
            (sid (niwa-session-session-id (buffer-local-value 'niwa--session chat)))
            (base (concat "sessions://" sid "/attachments/"))
@@ -301,7 +301,7 @@
   (niwa-coordination-test--with-workspace
     (let* ((gptel-backend (gptel-make-anthropic "offline" :key "fixture"))
            (gptel-model 'claude-sonnet-5-5)
-           (niwa-launch-menu '((niwa-implement "offline:claude-sonnet-5-5")))
+           (niwa-launch-menu '((niwa-standard "offline:claude-sonnet-5-5")))
            (chat (niwa-coordination-chat workspace))
            (send (symbol-function 'gptel--handle-wait))
            (base "sessions://current/attachments/")
@@ -329,7 +329,7 @@
   (niwa-coordination-test--with-workspace
     (let* ((gptel-backend (gptel-make-anthropic "offline" :key "fixture"))
            (gptel-model 'claude-sonnet-5-5)
-           (niwa-launch-menu '((niwa-implement "offline:claude-sonnet-5-5")))
+           (niwa-launch-menu '((niwa-standard "offline:claude-sonnet-5-5")))
            (chat (niwa-coordination-chat workspace))
            (sid (niwa-session-session-id (buffer-local-value 'niwa--session chat)))
            (host (system-name))
@@ -386,7 +386,7 @@
   (niwa-coordination-test--with-workspace
     (let* ((gptel-backend (gptel-make-anthropic "offline" :key "fixture"))
            (gptel-model 'claude-sonnet-5-5)
-           (niwa-launch-menu '((niwa-implement "offline:claude-sonnet-5-5")))
+           (niwa-launch-menu '((niwa-standard "offline:claude-sonnet-5-5")))
            (chat (niwa-coordination-chat workspace))
            (send (symbol-function 'gptel--handle-wait)))
       (with-current-buffer chat
@@ -410,7 +410,7 @@
   (niwa-coordination-test--with-workspace
     (let* ((gptel-backend (gptel-make-openai "images" :key "fixture" :models '((image-test :capabilities (media) :mime-types ("image/png")))))
            (gptel-model 'image-test)
-           (niwa-launch-menu '((niwa-implement "images:image-test"))))
+           (niwa-launch-menu '((niwa-standard "images:image-test"))))
       (with-current-buffer (niwa-coordination-chat workspace)
         (let ((pdf (test-niwa-attachment--pdf)))
           (test-niwa-attachment--send (list (list :name "page.pdf" :mime "application/pdf" :data pdf)))

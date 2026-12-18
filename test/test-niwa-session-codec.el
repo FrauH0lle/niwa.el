@@ -12,6 +12,22 @@
            (or buffer-file-name load-file-name byte-compile-current-file))
           "niwa-session-test-support"))
 (require 'niwa-session-checkpoint)
+(require 'niwa-session-catalog)
+
+(niwa-deftest niwa-session-persistence--check-note-references-p ()
+  ,test
+  (test)
+  :doc "base preset does not determine note identity; unsupported sidecars still need a reference check"
+  (let ((data (list :version niwa-session-codec-format-version :preset-name 'niwa-standard)))
+    (should-not (niwa-session-persistence--check-note-references-p data))
+    (setf (plist-get data :note-conversation) t)
+    (should (niwa-session-persistence--note-p data))
+    (should (niwa-session-persistence--check-note-references-p data))
+    (setf (plist-get data :forked-from-session-id) "parent")
+    (should-not (niwa-session-persistence--note-p data))
+    (should-not (niwa-session-persistence--check-note-references-p data))
+    (setf (plist-get data :version) "unsupported")
+    (should (niwa-session-persistence--check-note-references-p data))))
 
 (niwa-deftest niwa-session-codec-validate-authority-mode ()
   ,test

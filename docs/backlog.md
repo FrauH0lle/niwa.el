@@ -10,17 +10,17 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Inbox
 
-- **Prune overlapping skills.** Review local and bundled skills for obsolete or
-  duplicate workflows. Check references before removing any. Flag overlap with
-  plugin skills without editing plugin files. Keep this separate from changes
-  to skill discovery and invocation.
+- **Live acceptance of the tool-name cutover.** The model-facing tool renames
+  (2026-12-17) were verified only with offline gptel and simulated ACP
+  fixtures. Run representative turns against real providers and the real
+  Claude Code CLI, a remote handoff, and the migration on real closed
+  sessions. Check that models find and call the new names without retries.
 - **From an annotated screenshot to a draft PR/MR.** Give a vision-capable
   model the actual issue image, not just its URL. Test “move this button here”
   with an arrow marking the target. Verify the change in a browser on desktop
   and mobile. Let the owner preview and approve the exact before/after images
   and reply text before any upload or post. Respect attachment access controls
   and verify that the screenshots render for the intended audience.
-- rename tools, ApplyPatch -> apply-patch? More Emacsy?
 - **Tool rendering: a pretty header and body for every tool call.** A
   specialist called through live Eval should show its own result when safe,
   as in `web-fetch: <host>`. Give every tool a readable header
@@ -199,10 +199,10 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   Code hook bridge stops after its 30 s wait are now labelled from Claude's
   `hook_response` receipt, and a workspace-wide lag gate (`niwa-admission.el`)
   delays new agents, agent mail starts and background root turns while
-  Emacs lags (2026-12-12). Ask is no longer offered to unattended roots or
+  Emacs lags (2026-12-12). `ask` is no longer offered to unattended roots or
   their agents until the owner sends a turn, nor in a turn that took up Router
   mail; blocked tasks report their question instead (2026-12-12). Still open:
-  Ask has no timeout; and agent reports to a chat the user is watching wait behind the lag
+  `ask` has no timeout; and agent reports to a chat the user is watching wait behind the lag
   gate like other background turns.
 - **Micro-VM execution for unattended tasks** (needs planning first): run
   Inbox, Router and scheduled sessions in a local micro-VM such as
@@ -225,31 +225,12 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   owner and send no mail. Open: wake the requester on `blocked`.
 - **Per-message hand-back** (adopted 2026-12-12; needs a design pass and a new
   ADR): let a task hand back or drop one Inbox message while it keeps the
-  thread binding. Today `Inbox hand_back` releases the whole thread
+  thread binding. Today `inbox` `hand_back` releases the whole thread
   binding. This changes the per-thread epoch and binding routing in the Inbox
   (see [Workspace provider connections](workspace-providers.md)). No ADR
   covers thread binding today (ADR 0139 covers admission only), so a new ADR
   records per-message routing. Idea "per-message hand-back" from DeepSeek's
   dsh-superagent-prototype.
-- **Overridable, composable and versioned prompts** (decided 2026-12-12):
-  prompts and their components, at least the system prompt, must be
-  overridable or composable. Today overrides exist only in Lisp (a preset's
-  `:system`, redefining a component or profile, per-preset tool `:description`
-  copies). There is no file-based override, no way to change one built-in
-  component without copying it, the effective-prompt inspector knows only
-  `niwa-implement`, and nothing records a base revision. Land file-based
-  overrides together with versioning: workspace `.niwa/prompts/`, then the
-  user directory, same relative path as the built-in; tool prompts resolved at
-  call time. Store the base hash; flag "Default updated" with a diff in the
-  component report and inspector for any preset; drop an override identical to
-  the default; key the prompt cache on the override hash. Needs an ADR
-  extending ADR 0070. Idea "versioned overrides" from the same prototype.
-- **Prompt-file and tool-surface hygiene** (agreed 2026-12-12): decide in
-  CODING_STANDARDS whether `prompts/**` use one sentence per line, then apply
-  it once; add a drift test over model-facing tool descriptions and prompts;
-  have tool descriptions cross-reference prompt sections instead of repeating
-  rules.
-  Idea "prompt-file and tool-surface hygiene" from the same prototype.
 
 ## Defects
 
@@ -310,16 +291,19 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Harness guidance and work-mode tool sets
 
-Follow-ups from the Freehand paper ([arXiv 2612.02442](https://arxiv.org/abs/2612.02442),
+Claimed for the Lean rollout (2026-12-18), including the experiments below.
+
+Follow-ups from the Freehand paper ([arXiv 2612.02442v2](https://arxiv.org/abs/2612.02442v2),
 Dec 2026). Freehand gives the model a descriptive prompt of about 200 words,
 one `bash` tool with model-set timeouts, an editable transcript, and a
 per-turn meter of context, tokens, cost and time. With frontier models
 (GPT-6-astra, Claude Opus 5.5, Gemini 4 Carbon at high effort) it beat the
-first-party harnesses by 5.1 points at 49% lower cost. With lower-tier models
+first-party harnesses by 5.1 points at 45% lower cost. With lower-tier models
 (GPT-6 Sol, Claude Sonnet 5.5, DeepSeek V4.1 Flash) the first-party harnesses
 won by 5.1-6.7 points. In its ablations, restoring Codex's prompt and tools
-raised cost by 53-68%. Replacing self-management with threshold compaction left
-accuracy unchanged and raised cost by 7-19%. This matches the
+raised cost by 52-67%. The fixed-compaction variant cost 18% more on Agents'
+Last Exam; the smaller cost increase on Terminal-Bench 4 was not significant.
+Neither showed a detectable accuracy change. This matches the
 [deep harness](https://github.com/FrauH0lle/niwa.el/blob/master/CODING_STANDARDS.md#deep-harness) rule: cut guidance that
 depends on model capability, and keep the mechanics (permissions, execution
 lifecycle, persistence, review). The paper's claim that safety boundaries
@@ -349,8 +333,9 @@ Astra, and each model wrote the same kind of filter in every harness, so this
 task separates models, not harnesses. With Codex session routing
 (`niwa-engine--codex-cache-key`), niwa reached 94% cached input, against 92-93%
 for Codex, and became the cheapest harness at list prices: $2.21 on Sol against
-$3.11 for Codex and $3.25 for Freehand, which sends no cache key and got no
-cache hits. niwa's first request carries 13.2k tokens against Freehand's 0.8k:
+$3.11 for Codex and $3.25 for Freehand. In these runs Freehand's Harbor adapter
+sent no cache key and recorded no hits. niwa's first request carries 13.2k
+tokens against Freehand's 0.8k:
 59% tool definitions, 21% context reminders and 18% system prompt. Two slimmed
 presets each passed twice on Sol. Bash, ApplyPatch and Read with niwa's role,
 task-policy and tone prompts (first request 3.7k tokens) cost $1.84-1.87 and
@@ -372,22 +357,36 @@ scored near the ceiling, so these tasks show the cost gap but cannot establish
 that the lean presets are as capable. Next: harder tasks that separate pass
 rates.
 
-### Context meter
+### Repository comparison
 
-After each root turn, show the model its context size against the window, its
-cumulative tokens (with the cached share), its cost and the elapsed time, as one
-compact line. niwa already counts tokens for compaction and telemetry, but does
-not give these numbers to the model. The paper never measures the meter apart
-from self-editing, so judge it with the harness benchmark.
+Recheck the six historical fix pairs against the final candidate and the
+frozen reference with matching usage accounting. Before live trials, check
+for solution leakage through the running Emacs and verify grading isolation,
+discovery, recovery and multi-turn behavior separately. After the
+guidance, tool, delivery, context and workflow changes below, compare current
+and lean with automatic summaries, then lean with model-managed context alone.
+Judge correctness, exhaustion and interventions before cost. Run after
+implementation with verified routing and spend limits. Keep automatic
+summaries available for comparison until recovery is proven.
 
 ### Guidance audit
+
+**Rewrite all niwa-authored model instructions in Pi and Freehand's style.**
+Review the actual text delivered across system prompts, presets, agent roles,
+tool and parameter descriptions, results, errors, reminders, hooks, skills,
+manuals and recovery messages. Ask what breaks without each instruction.
+Delete unnecessary guidance outright, even if most of it goes. Rewrite the
+rest as brief facts about capabilities, constraints and consequences. Leave
+strategy to the model. Preserve user instructions and enforce permissions in
+the harness. Compare verified outcomes, cost and interruptions on realistic
+tasks, including tool discovery, recovery and multi-turn work.
 
 Measure the reminders delivered per task and the extra turns that follow
 them, then apply the deletion test to base prompt components and recurring
 reminders. Evidence from the paper: Claude Code injects 38-199 reminders per
 task, roughly doubling model turns. Codex's system prompt alone caused false
 refusals of a benign task in 10 of 10 runs. Codex averages 11.6 terminal polls
-per task, against 0 for Freehand. Also count WriteStdin polls per task, to
+per task, against 0 for Freehand. Also count `execution-io` polls per task, to
 confirm that wake-on-completion keeps models from polling.
 
 Measured 2026-12-12 over 76 Terminal-Bench trials (single-turn tasks only):
@@ -399,85 +398,123 @@ fixed prefix explains the whole cost gap. The cuts the data supported are
 applied (2026-12-12): empty first deliveries were skipped, the Skills roster
 used aliases, the Tools list kept names only and Resources detail moved to
 the resource manual; first-delivery reminder text fell from 5,041 to
-2,165 characters in a fixture session. Still open: cuts to task-policy or
-tone, and checking with interactive or skill-using tasks that models still
-find specialists and resources through `tools://` and `niwa://docs/`.
+2,165 characters in a fixture session. After simplifying shared task policy
+and main tone, check interactive and skill-using tasks for lost collaboration,
+verification and specialist discovery through `tools://` and `niwa://docs/`.
+
+**Skill discovery in the lean presets.** During approved evaluation, check
+unaided discovery, real fork dispatch and continued use of guidance after
+compaction on both engines. Distinguish tool availability from actual use.
 
 ### Model-directed context pruning
 
-For the gptel engine, give the model a tool that removes or shortens
-transcript spans by id. The harness keeps tool calls paired with their results
-and keeps the full history on disk. The model would curate its own working
-context instead of relying only on threshold compaction. This changes the
-retention rule of
-[ADR 0115](adr/0115-retain-delivered-conversation-fragments.md) and needs a new
-ADR. The Claude Code engine keeps its own history and is out of scope. Expect
-cost savings rather than accuracy gains, concentrated in work that produces a
-lot of output such as screenshots and simulator logs. In the paper, models
-edited their transcript 23-25 times per task on OSWorld but left history
-untouched on 99.8% of AutomationBench tasks.
+**Benchmark the full package first.** Compare current root gptel sessions
+(automatic compaction, meter off) with the same setup plus all three:
 
-Revisit compaction as well. Models with small context windows, such as Codex
-`gpt-6.3-astra`, compact very often. Survey how other harnesses handle it
-(Freehand, the Pi harness and others), then consider letting the model
-control compaction, keeping what it needs through files it can already write.
-Measure compactions per task and the cost of each before changing the
-default.
+- Let the model repeatedly remove, condense or reorganize any completed work
+  in its active context, or leave it untouched. No preselected result or note size.
+- Give brief instructions explaining what changes on the next request, how
+  to recover originals and how to read the meter. Don't prescribe when to edit,
+  what to keep or how to solve the task.
+- Enable the [context meter](#context-meter) from session start. Verify the
+  model receives the instructions and accurate feedback across edits before
+  running the comparison.
+
+Match model, effort, tasks, ordinary tools, permissions and emergency fallback.
+Start with the [live Eval prototype](reminders.md#working-context-opt-in),
+not a new resource or a required group-ID language. Test recovery of just
+the missing lines from the originals without quoting bulky results.
+Preserve full history, paired calls and results,
+and trusted instructions separately from model notes ([ADR 0142](adr/0142-edit-the-working-selection.md)).
+Claude Code owns its native history. Compare Freehand and Pi's compaction
+policies before changing defaults, especially for `gpt-6.3-astra`.
+Repeat the six gptel multi-release build tasks through ordinary Claude Code
+subscription ACP, pairing the native policy with optional fresh-session
+continuation from selected Org evidence. Keep the native window and allow
+extra turns. Verify delivery, terminal acknowledgement and no repeated effects.
+Measure whether edits avoid native compaction; report fallback and mixed
+runs separately without treating compaction itself as failure.
+
+Check that the next continuation, later sends and emergency summaries use
+the same active view. A repeated `read` must not refer the model to contents
+it can no longer see. Control for the protected batch boundary: the ordinary
+fallback can have less compactable history in a tool-only turn.
+
+Use externally verified, multi-stage tasks long enough for repeated edits and
+actual baseline compactions, plus short controls where abstaining is a choice.
+Include noisy builds, cropped and stale screenshots and delayed recall. Allow
+both selective reading before delivery (Freehand Fig. 7b) and editing after a
+subtask (Fig. 6b). Keep bounded previews and access to full output. Measure
+task success, total cost, elapsed time, first delivery, peak context, summary
+cost, cache loss, edits, non-use and re-reads. Only then isolate components or
+test a cue tied to the compaction gate rather than the advertised window.
+
+Vary how many calls follow a large result and how much of the prefix is
+already cached. Repeat each pair in both orders. Find when editing pays for
+itself by pricing cache hits, misses, output and any extra lookups separately.
+Compare actual summaries per completed task, not just threshold crossings.
+
+**Calibrate continuation estimates separately.** In 118 matched Astra root
+calls immediately before compaction (Dec 10–16), the estimate exceeded actual
+input by a median 51.6k tokens. Compare the full-request estimate with previous
+measured input plus request growth. For exact replay, also test previous
+measured input and output plus only the new material after replay. Check
+encrypted reasoning, images, prefix changes, missing usage and worst
+underestimates before changing admission.
+Hold the estimator fixed when comparing editing policies.
+
+### Model-controlled execution and workflow
+
+On long jobs, compare model-selected waits with early returns and completion
+wakes. Count idle polls, missed completions, cancellation latency and cost.
+Separately test batching actions and verification in scripts versus individual
+calls, and model-chosen workflow and stopping versus prescribed steps and
+behavioral reminders (Freehand Fig. 7). Keep external verification, required
+guidance, permissions, resource limits and process cleanup fixed.
+
+### Context meter
+
+**First prerequisite for the [full benchmark](#model-directed-context-pruning).**
+Match [Freehand's meter](https://github.com/microsoft/FreeHand/blob/f0e2395f46d07c3b55b51c285fd200db9df9979c/src/freehand/runtime/agent.py#L1703-L1712)
+before trying variants. Verify the [opt-in meter](reminders.md#context-meter-opt-in)
+in successive requests, including the one-request lag after edits, cumulative
+cost and cache accounting, recovery and compaction. Use the same rates for the
+meter and scoring without maintaining a second price list. Check Claude Code's
+native ACP cost reports separately, including when they arrive and reset.
+
+Deviate only for a documented reason. Before enabling by default, check task
+completion, premature stops, compaction frequency and cost on long jobs.
 
 ### Resource inventory and naming
 
-Use the [shipped families](address-to-resource.md#supported-families) as the
-baseline. Evaluate only the remaining candidates where a concrete task needs
-them. Check ownership, lifetime, audience and whether an existing family fits.
-
-#### Resource address candidates
-
-Unresolved views include note drafts, patch and rewind previews, plugins,
-hooks, context, memory review, diagnostics and selected editor content.
-Keep inspection separate from permissions and actions.
+Keep conditional discovery using existing grants and the common reference
+for the [shipped families](address-to-resource.md#supported-families). The
+offline comparison found no missing family. Drafts, previews, plugin and
+hook state, assembled context, memory review, diagnostics and selections
+would need new access decisions, not just names. Revisit only for a concrete
+task. In the matched discovery trials below, compare unnecessary model calls
+and missed resources against a common catalog with identical access checks.
 
 ### Discover skills and tools through resources
 
-Assess spontaneous discovery through `skill://` and `tools://` in ordinary
-use. Check use of `implement`, specialist discovery and recovery on tasks
-that name neither skills nor tools. Functional checks did not measure
-comparative task success, cost, latency or interruptions.
+Assess spontaneous discovery through `skill://` and `tools://` on tasks that
+name neither skills nor tools. On both engines, verify `implement` is listed
+with `disable-model-invocation: true`. Compare the old and clarified catalog
+labels on matched coding tasks. Score discovery, reading and actual use of
+the guidance separately from attempted invocation. Check specialist discovery,
+recovery, task success, cost, latency and interruptions.
 
 ### Work-mode tool sets
 
-Choose the tool selection by work mode instead of offering one catalog
-everywhere. Test a minimal preset for unattended Delegate tasks against the
-interactive preset before changing the defaults.
-Keep the default interactive presets unchanged until the harness benchmark
-shows a gain.
+Decided 2026-12-18: retire Full. Make today's Lean the standard interactive
+preset and Minimal the default for delegated tasks and schedules. Keep the
+same permitted capabilities with different native tools. Preserve explicit
+choices, launch limits and unattended restrictions. Migrate saved references
+and check the watchdog, Router, Plan, agents and custom presets.
 
-Decided 2026-12-12: new workspace schedules default to `niwa-bash` through
-`niwa-unattended-default-preset` (nil restores `niwa-implement`; an explicit
-preset wins). The watchdog stays on `niwa-implement`; interactive defaults
-and stored schedules are unchanged. Delegate and Router launches stay
-owner-configured through `niwa-launch-default-preset` and `niwa-launch-menu`,
-where the docs recommend `niwa-bash`. Open: a worker-chat default outside the
-launch menu, if one is needed. Next, consider `niwa-lean` as the new
-interactive default; first confirm on harder tasks and on other models (such
-as DeepSeek) that pass rates hold.
-
-Unattended tool set (open): Ask is already hidden from unattended roots and
-their agents, and from any turn that took up Router mail, even in an owner
-chat (see [Agents](agents.md)). Revisit a smaller unattended preset when
-presets are re-derived from the
-[harness benchmark](#harness-benchmark).
-
-Guidance should follow the work mode too. niwa's main prompt is written for
-interactive collaboration: updates before tool work, a final report, nested
-`AGENTS.md` lookups, failure handling, Emacs citation links and
-design-review checks. In the [harness benchmark](#harness-benchmark), the
-five-sentence Bash preset used fewer requests than the three-tool preset with
-niwa's prompts in both pairs (8 and 14 against 12 and 17), but tools and prompt
-changed together and two runs are too few. Autonomous sessions of the
-always-on super agent, such as Delegate tasks and standing assignments, are the
-place for a short prompt profile with a small tool set; interactive sessions
-keep the full collaborator guidance. `niwa-define-prompt-profile` and presets
-already allow this without engine changes.
+Check ACP support separately. After verified long-task recovery, switch the
+context default and retire automatic summaries together. Keep manual recovery.
+Do not select different strategies by model tier.
 
 ## Hook extensions
 

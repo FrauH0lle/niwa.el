@@ -235,7 +235,8 @@ PURPOSE is `continuation', `handoff', or `digest'.
 CALLBACK receives one plist with
 `:outcome' equal to `success', `error', or `aborted'.  Success also carries
 `:summary'; errors carry `:error' and `:error-class'.  Available provider usage
-is returned as `:input-tokens', `:cached-tokens', and `:output-tokens',
+is returned as `:input-tokens', `:cached-tokens', `:cache-write-tokens' (a
+subset of input), and `:output-tokens',
 including without SESSION.  Input and cached token counts are exclusive.
 Client counters :output-bytes and :output-estimated-tokens include reasoning
 and reply text; :reasoning-bytes and :reply-bytes provide the breakdown.
@@ -324,7 +325,8 @@ continuation and handoff summaries."
                   (funcall callback
                            (append
                             result
-                            (list :backend (plist-get policy :backend))
+                            (list :backend (plist-get policy :backend)
+                                  :cache-write-tokens (plist-get tokens :cache))
                             (list :output-bytes (+ output-bytes reasoning-bytes)
                                   :output-estimated-tokens output-estimated-tokens
                                   :reasoning-bytes reasoning-bytes :reply-bytes output-bytes)

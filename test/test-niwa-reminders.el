@@ -1199,9 +1199,8 @@ this collapses both shapes to the delivered text."
     (let ((content (funcall (niwa-reminder-content reminder) session)))
       (dolist (text '("eval is unavailable"
                       "session-owned sessions://current/work/ and sessions://current/plans/ descendants"
-                      "requests carrying inherited Plan limits permit apply-patch only"
+                      "requests carrying inherited Plan limits permit edits only"
                       "Agents you start inherit these Plan limits"
-                      "critique of a draft plan"
                       "bash is limited"
                       "implementation request"
                       "Explore available evidence"
@@ -1209,6 +1208,7 @@ this collapses both shapes to the delivered text."
                       "replaces the previous proposal completely"
                       "Do not ask whether you should proceed"))
         (should (string-match-p text content)))
+      (should-not (string-search "Delegate independent" content))
       (should (string-match-p (regexp-quote skeleton) content)))
     (test-niwa-reminders--collect-and-commit (list reminder) 1 session)
     (should (niwa-reminders--should-fire-p reminder 2 session))
@@ -1346,7 +1346,7 @@ this collapses both shapes to the delivered text."
     (niwa-session-record-interaction session "/tmp/example.el" 'modify 12)
     (should-not (niwa-reminders--should-fire-p reminder 12 session))
     (niwa-session-record-interaction session "/tmp/second.el" 'modify 12)
-    (should (niwa-reminders--should-fire-p reminder 12 session)))
+    (should-not (niwa-reminders--should-fire-p reminder 12 session)))
 
   :doc "does not fire when session has no touched files"
   (let* ((tmp (make-temp-file "niwa-vs-" t))
@@ -1360,78 +1360,18 @@ this collapses both shapes to the delivered text."
           (should-not (funcall (niwa-reminder-trigger r) session)))
       (delete-directory tmp t)))
 
-  :doc "fires after the latest turn modified multiple implementation files"
-  (let* ((tmp (make-temp-file "niwa-vs-" t))
-         (ws (niwa-workspace-get-or-create
-              'project (file-name-as-directory tmp)
-              (file-name-as-directory tmp) "vs"))
-         (session (niwa-session-create "main" ws))
-         (r (niwa-reminders-make-verification-suggestion)))
-    (unwind-protect
-        (progn
-          (niwa-session-record-interaction session "/tmp/example.el" 'modify 0)
-          (niwa-session-record-interaction session "/tmp/second.el" 'modify 0)
-          (should (funcall (niwa-reminder-trigger r) session))
-          (should (string-match-p "independent verification"
-                                  (funcall (niwa-reminder-content r) session))))
-      (delete-directory tmp t)))
-
-  :doc "keeps generic verification guidance for recent edits after plan verification"
-  (let* ((tmp (make-temp-file "niwa-vs-" t))
-         (ws (niwa-workspace-get-or-create
-              'project (file-name-as-directory tmp)
-              (file-name-as-directory tmp) "vs"))
-         (session (niwa-session-create "main" ws))
-         (r (niwa-reminders-make-verification-suggestion)))
-    (unwind-protect
-        (progn
-          (setf (niwa-session-plan-metadata session)
-                '(:status accepted :verification-pending nil))
-          (niwa-session-record-interaction session "/tmp/example.el" 'modify 0)
-          (niwa-session-record-interaction session "/tmp/second.el" 'modify 0)
-          (should (funcall (niwa-reminder-trigger r) session))
-          (should-not (string-match-p
-                       "accepted plan"
-                       (funcall (niwa-reminder-content r) session))))
-      (delete-directory tmp t)))
-
-  :doc "fires for rejected/cancelled/presented metadata without accepted wording"
-  (let* ((tmp (make-temp-file "niwa-vs-" t))
-         (ws (niwa-workspace-get-or-create
-              'project (file-name-as-directory tmp)
-              (file-name-as-directory tmp) "vs"))
-         (session (niwa-session-create "main" ws))
-         (r (niwa-reminders-make-verification-suggestion)))
-    (unwind-protect
-        (progn
-          (niwa-session-record-interaction session "/tmp/example.el" 'modify 0)
-          (niwa-session-record-interaction session "/tmp/second.el" 'modify 0)
-          (dolist (status '(rejected cancelled presented))
-            (setf (niwa-session-plan-metadata session)
-                  (list :status status :verification-pending t))
-            (should (funcall (niwa-reminder-trigger r) session))
-            (should-not (string-match-p
-                         "accepted plan"
-                         (funcall (niwa-reminder-content r) session)))))
-      (delete-directory tmp t)))
-
-  :doc "adds accepted-plan guidance after a recent modification"
-  (let* ((tmp (make-temp-file "niwa-vs-" t))
-         (ws (niwa-workspace-get-or-create
-              'project (file-name-as-directory tmp)
-              (file-name-as-directory tmp) "vs"))
-         (session (niwa-session-create "main" ws))
-         (r (niwa-reminders-make-verification-suggestion)))
-    (unwind-protect
-        (progn
-          (setf (niwa-session-plan-metadata session)
-                '(:status accepted :verification-pending t))
-          (niwa-session-record-interaction session "/tmp/example.el" 'modify 0)
-          (niwa-session-record-interaction session "/tmp/second.el" 'modify 0)
-          (should (funcall (niwa-reminder-trigger r) session))
-          (should (string-match-p "plan"
-                                  (funcall (niwa-reminder-content r) session))))
-      (delete-directory tmp t)))
+  :doc "only explicit pending verification on an accepted plan qualifies, regardless of edits"
+  (let ((session (niwa-session--create :turn-count 0 :touched-files (make-hash-table :test #'equal)))
+        (r (niwa-reminders-make-verification-suggestion)))
+    (dolist (path '("/tmp/example.el" "/tmp/second.el"))
+      (niwa-session-record-interaction session path 'modify 0))
+    (should-not (funcall (niwa-reminder-trigger r) session))
+    (dolist (status '(rejected cancelled presented accepted))
+      (dolist (pending '(nil t))
+        (setf (niwa-session-plan-metadata session) (list :status status :verification-pending pending))
+        (should (eq (and pending (eq status 'accepted)) (funcall (niwa-reminder-trigger r) session)))))
+    (should (string-search "accepted plan" (funcall (niwa-reminder-content r) session)))
+    (should-not (string-search "independent verification" (funcall (niwa-reminder-content r) session))))
 
   :doc "ignores docs, isolated edits, and generated or vendored code"
   (dolist (paths '(("/tmp/one.el")
@@ -1449,7 +1389,8 @@ this collapses both shapes to the delivered text."
 
   :doc "commits at most once in a turn and preserves retry and ten-turn throttle"
   (let ((session (niwa-session--create
-                  :turn-count 0 :touched-files (make-hash-table :test #'equal)))
+                  :turn-count 0 :plan-metadata '(:status accepted :verification-pending t)
+                  :touched-files (make-hash-table :test #'equal)))
         (r (niwa-reminders-make-verification-suggestion)))
     (dolist (path '("/tmp/src/a.el" "/tmp/test/a.el"))
       (niwa-session-record-interaction session path 'modify 0))
@@ -1468,7 +1409,8 @@ this collapses both shapes to the delivered text."
   (with-temp-buffer
     (let* ((r (niwa-reminders-make-verification-suggestion))
            (session (niwa-session--create
-                     :turn-count 0 :touched-files (make-hash-table :test #'equal)
+                     :turn-count 0 :plan-metadata '(:status accepted :verification-pending t)
+                  :touched-files (make-hash-table :test #'equal)
                      :reminders (list r)))
            (backend (gptel-make-openai "verification-delivery"
                       :host "example.test" :key "test" :models '(test)))
@@ -1489,7 +1431,7 @@ this collapses both shapes to the delivered text."
         (niwa-reminders--handle-inject fsm)
         (niwa-reminders--handle-inject fsm)
         (should (= 2 (length (plist-get data :messages))))
-        (should (string-search "independent verification"
+        (should (string-search "Verification of the accepted plan"
                                (plist-get (aref (plist-get data :messages) 1) :content))))
       (should (= 0 (niwa-reminder-last-fired r)))
       (should-not (plist-get (niwa-reminders--collect-from (list r) 0 session) :entries)))))
@@ -2076,7 +2018,30 @@ this collapses both shapes to the delivered text."
     (should (equal today (niwa-session-last-observed-date session)))
     (should-not (niwa-reminders--should-fire-p r 1 session))))
 
-(niwa-deftest niwa-reminders-context-meter ()
+(niwa-deftest niwa-context-meter-cost ()
+  (let ((rates '(:input 2 :cache_read 1 :cache_write 3 :output 4
+                 :tiers [(:tier (:type "context" :size 125)
+                          :input 4 :cache_read 2 :cache_write 6 :output 6)])))
+    (should (= 0.001045 (niwa-context-meter-cost
+                         '(:input 100 :cache 20 :cached 25 :output 200) rates)))
+    (should (= 0.001692 (niwa-context-meter-cost
+                         '(:input 100 :cache 20 :cached 26 :output 200) rates)))
+    (should (= 0.0 (niwa-context-meter-cost '(:input 5 :cached 0 :output 0) '(:input 0))))
+    (should-not (niwa-context-meter-cost '(:input 5 :cache 6 :cached 0 :output 0) rates))
+    (should-not (niwa-context-meter-cost '(:input 5 :output 0) rates))
+    (should-not (niwa-context-meter-cost '(:input 5 :cached 1 :output 0) '(:input 2)))))
+
+(niwa-deftest niwa-reminders-context-meter-format ()
+  ,test
+  (test)
+  :doc "incomplete counters retain the measured context without guessing totals or cost"
+  (let ((sum (list :turn 7 :context 1200 :started (float-time) :input 400 :output 0 :usd 0.1)))
+    (should (equal "[harness] turn 7 | context 1,200 tokens | 0.0 min elapsed"
+                   (niwa-reminders-context-meter-format sum)))
+    (should-not (niwa-reminders-context-meter-format (plist-put sum :context nil)))))
+
+(niwa-deftest niwa-reminders-context-meter
+  (:after-each (niwa-workspace-clear-registry))
   ,test
   (test)
   :doc "meter line uses the real counters; off by default; nothing before a response"
@@ -2084,31 +2049,105 @@ this collapses both shapes to the delivered text."
     (let* ((gptel-model nil)
            (niwa-reminders--current-chat-buffer (current-buffer))
            (r (niwa-reminders-make-context-meter))
-           (niwa-context-meter nil)
+           (niwa-compaction 'legacy)
            (mk (lambda (in cached out)
                  (gptel-make-fsm
                   :info (list :buffer (current-buffer) :model 'm
                               :tokens (list :input in :cached cached :output out))))))
-      (should-not (default-value 'niwa-context-meter))
+      (should (eq (default-value 'niwa-compaction) 'legacy))
       (should-not (niwa-reminders--context-meter-line))
-      (setq niwa-context-meter t)
+      (setq niwa-compaction t)
       (should-not (niwa-reminders--should-fire-p r 0 nil)) ; negative control
       (niwa-compact-estimation-record-token-baseline (funcall mk 1000 500 20))
       (niwa-compact-estimation-record-token-baseline (funcall mk 2000 1000 30))
       (should (niwa-reminders--should-fire-p r 1 nil))
-      (let ((line (funcall (niwa-reminder-content r) nil))
-            (window (niwa-model-effective-context-window 'm)))
-        (should (string-prefix-p
-                 (format "[meter] context 3,030 / %s tokens | total in 4,500 (cached 1,500) out 50 | "
-                         (niwa-reminders--group window))
-                 line))
+      (let ((line (funcall (niwa-reminder-content r) nil)))
+        (should (string-prefix-p (concat "[harness] turn 2 | context 3,000 tokens | "
+                                         "total in 4,500 (cached 1,500) out 50 | ") line))
+        (should-not (string-search "$" line))
         (should (string-suffix-p " min elapsed" line)))
-      (setq niwa-context-meter nil)
+      (setq niwa-compaction 'legacy)
       (should-not (niwa-reminders--should-fire-p r 2 nil))))
+
+  :doc "each tool continuation carries one new reading after all results, even after a baseline reset"
+  (with-temp-buffer
+    (let* ((niwa-compaction t) (niwa-model-context-limit 200000)
+           (ws (niwa-workspace-get-or-create 'project "/tmp/p/" "/tmp/p/" "p"))
+           (niwa--session (niwa-session-create "main" ws))
+           (niwa--current-request (niwa-request--create :session niwa--session
+                                                       :started-at (seconds-to-time 100)))
+           (gptel-backend (gptel--make-openai))
+           (niwa-context-meter-pricing (list (list gptel-backend 'm '(:input 2 :cache_read 1 :output 4))))
+           (data (list :messages [(:role "user" :content "task")]))
+           (fsm (gptel-make-fsm :info (list :buffer (current-buffer) :backend gptel-backend
+                                             :niwa-request niwa--current-request :model 'm
+                                             :data data :position (point-marker) :tokens nil))))
+      (niwa-session-add-reminder niwa--session (niwa-reminders-make-context-meter))
+      (niwa-reminders--transform fsm)
+      (niwa-reminders--handle-inject fsm)
+      (should (= 1 (length (plist-get data :messages))))
+      (dotimes (i 2)
+        (plist-put (gptel-fsm-info fsm) :tokens (list :input 10000 :cached 20000 :output 2500))
+        (niwa-compact-estimation-record-token-baseline fsm)
+        (niwa-compact-estimation-record-token-baseline fsm)
+        (when (= i 1) (niwa-compact-estimation-clear-baseline))
+        (plist-put data :messages
+                   (vconcat (plist-get data :messages)
+                            [(:role "assistant" :tool_calls [(:id "a") (:id "b")])
+                             (:role "tool" :tool_call_id "a" :content "first")
+                             (:role "tool" :tool_call_id "b" :content "last")]))
+        (cl-letf (((symbol-function 'float-time) (lambda (&optional time) (if time 100.0 238.0))))
+          (niwa-reminders--handle-inject fsm)
+          (niwa-reminders--handle-inject fsm)))
+      (let ((messages (plist-get (gptel--json-read-string (gptel--json-encode data)) :messages)))
+        (should (= 9 (length messages)))
+        (should (equal "last" (plist-get (aref messages 3) :content)))
+        (should (equal (concat "[harness] turn 1 | context 30,000 / 200,000 tokens | "
+                               "total in 30,000 (cached 20,000) out 2,500 | $0.05 | 2.3 min elapsed")
+                       (plist-get (aref messages 4) :content)))
+        (should (equal (concat "[harness] turn 2 | context 30,000 / 200,000 tokens | "
+                               "total in 60,000 (cached 40,000) out 5,000 | $0.10 | 2.3 min elapsed")
+                       (plist-get (aref messages 8) :content))))
+      (should (= 2 (length (niwa-transcript-audit-spans (buffer-string)))))
+      (dolist (model '(other m))
+        (plist-put (gptel-fsm-info fsm) :model model)
+        (plist-put (gptel-fsm-info fsm) :tokens (list :input 1 :cached 0 :output 1))
+        (niwa-compact-estimation-record-token-baseline fsm)
+        (should-not (plist-get niwa-compact-estimation--usage-totals :usd)))))
+
+  :doc "a rebuilt first WAIT includes summary charges; missing usage never reuses a stale reading"
+  (with-temp-buffer
+    (let* ((niwa-compaction t)
+           (gptel-backend (gptel--make-openai))
+           (niwa--session (niwa-session--create))
+           (niwa-context-meter-pricing (list (list gptel-backend 'm '(:input 1 :output 1))))
+           (data (list :messages [(:role "user" :content "next")]))
+           (fsm (gptel-make-fsm :info (list :buffer (current-buffer) :backend gptel-backend :model 'm
+                                             :position (point-marker) :data data :tokens nil))))
+      (niwa-session-add-reminder niwa--session (niwa-reminders-make-context-meter))
+      (niwa-compact-estimation-record-token-baseline
+       (gptel-make-fsm :info (list :buffer (current-buffer) :backend gptel-backend :model 'm
+                                   :tokens '(:input 10000 :cached 0 :output 20))))
+      (niwa-reminders--transform fsm)
+      (niwa-compact-estimation-record-summary-usage
+       (list :backend gptel-backend :model 'm :input-tokens 20000 :cached-tokens 0 :output-tokens 30))
+      (niwa-compact-estimation-clear-baseline)
+      (plist-put data :messages [(:role "user" :content "rebuilt")])
+      (niwa-reminders--handle-inject fsm)
+      (should (= 2 (length (plist-get data :messages))))
+      (let ((line (plist-get (aref (plist-get data :messages) 1) :content)))
+        (should (string-prefix-p "[harness] turn 1 | context 10,000 tokens" line))
+        (should (string-search "total in 30,000 (cached 0) out 50 | $0.03 |" line)))
+      (niwa-compact-estimation-record-token-baseline fsm)
+      (niwa-compact-estimation-record-token-baseline fsm)
+      (niwa-reminders--handle-inject fsm)
+      (let ((line (plist-get (aref (plist-get data :messages) 2) :content)))
+        (should (string-prefix-p "[harness] turn 2 | context 0 tokens" line))
+        (should-not (string-search "$" line)))))
 
   :doc "disabled meter keeps no counters and installs no reminder"
   (with-temp-buffer
-    (let ((gptel-model nil) (niwa-context-meter nil))
+    (let ((gptel-model nil) (niwa-compaction 'legacy))
       (niwa-compact-estimation-record-token-baseline
        (gptel-make-fsm :info (list :buffer (current-buffer) :model 'm
                                    :tokens '(:input 10 :cached 0 :output 1))))
@@ -2119,14 +2158,14 @@ this collapses both shapes to the delivered text."
         (niwa-reminders-install-defaults off)
         (should-not (memq 'context-meter (mapcar #'niwa-reminder-type
                                                  (niwa-session-reminders off))))
-        (let ((niwa-context-meter t))
+        (let ((niwa-compaction t))
           (niwa-reminders-install-defaults on))
         (should (memq 'context-meter (mapcar #'niwa-reminder-type
                                              (niwa-session-reminders on)))))))
 
   :doc "one response recorded at TPRE and DONE counts once; agents never count"
   (with-temp-buffer
-    (let* ((gptel-model nil) (niwa-context-meter t)
+    (let* ((gptel-model nil) (niwa-compaction t)
            (fsm (gptel-make-fsm
                  :info (list :buffer (current-buffer) :model 'm
                              :tokens (list :input 100 :cached 0 :output 5)))))
@@ -2143,7 +2182,7 @@ this collapses both shapes to the delivered text."
 
   :doc "no line under an external engine; digits group fully"
   (with-temp-buffer
-    (let* ((gptel-model nil) (niwa-context-meter t))
+    (let* ((gptel-model nil) (niwa-compaction t))
       (niwa-compact-estimation-record-token-baseline
        (gptel-make-fsm :info (list :buffer (current-buffer) :model 'm
                                    :tokens (list :input 5 :cached 0 :output 1))))
@@ -2178,8 +2217,8 @@ this collapses both shapes to the delivered text."
                (lambda ()
                  '(:tokens 95 :threshold 80 :usable 100 :ratio 0.95))))
       (should (niwa-reminders--should-fire-p r 0 nil))
-      (should (string-match-p "Context pressure is high"
-                              (funcall (niwa-reminder-content r) nil)))))
+      (should (equal "Context pressure is high: estimated usage is about 95% of the usable window (95 of 100 tokens)."
+                     (funcall (niwa-reminder-content r) nil)))))
 
   :doc "compaction-available does not fire when auto-compaction is ineligible"
   (let ((r (niwa-reminders-make-compaction-available 0.70)))

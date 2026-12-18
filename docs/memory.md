@@ -7,6 +7,10 @@ selective by default: optional saves should preserve durable context useful to
 future work. Explicit user requests to save, forget, or ignore memory take
 precedence over package preferences about what is worth retaining.
 
+The interactive Standard preset delivers the curated index automatically;
+Minimal omits it. See
+[prompt inclusion and delivery](memory-curated.md#prompt-inclusion-and-delivery)
+for role selection and explicit lookups.
 
 Curated topics hold reusable knowledge; journal digests hold dated evidence
 supporting that knowledge. Use `/remember` to review memory and journal evidence, then

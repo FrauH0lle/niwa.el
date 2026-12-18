@@ -16,12 +16,14 @@
 (declare-function gptel-backend-name "ext:gptel" (backend))
 
 ;; `niwa-compact-estimation'
+(declare-function niwa-compact-estimation-record-summary-usage
+                  "niwa-compact-estimation" (result))
 (declare-function niwa-compact-estimation-clear-baseline
                   "niwa-compact-estimation" ())
 (declare-function niwa-compact-estimation-estimate-tokens
                   "niwa-compact-estimation" ())
 (declare-function niwa-compact-estimation-target-policy
-                  "niwa-compact-estimation" ())
+                  "niwa-compact-estimation" (&optional info))
 (declare-function niwa-compact-estimation-telemetry-inputs
                   "niwa-compact-estimation" (estimate target-policy))
 (declare-function niwa-compact-estimation-workload-policy
@@ -39,6 +41,8 @@
                   (beg end cap &optional no-properties))
 (declare-function niwa-compact-evidence-select
                   "niwa-compact-evidence" (target limit aggressive))
+(declare-function niwa-compact-evidence-turn-starts-before
+                  "niwa-compact-evidence" (limit &optional body-start))
 (defvar niwa-compact-evidence-tail-tool-output-max)
 (defvar niwa-compact-evidence-tail-turns)
 
@@ -351,6 +355,9 @@ persistent failure counter unchanged."
   (when (and (not (niwa-compact-run--state-settled state))
              (buffer-live-p (niwa-compact-run--state-chat-buffer state)))
     (with-current-buffer (niwa-compact-run--state-chat-buffer state)
+      (when (and (eq (niwa-compact-run--state-purpose state) 'continuation)
+                 (or (eq (plist-get result :outcome) 'success) (plist-get result :input-tokens)))
+        (niwa-compact-estimation-record-summary-usage result))
       (pcase (plist-get result :outcome)
         ('success
          (niwa-compact-run--apply-summary
@@ -461,6 +468,11 @@ rather than escaping, because the caller may be an asynchronous hook."
          (preserved-tail-turns
           (plist-get selection :preserved-tail-turns))
          (tail-start (plist-get selection :tail-start))
+         ;; A refused submission is canonical, unlike a pending pre-send prompt.
+         (unanswered (and (not pending-start)
+                          (eq (niwa-compact-run--state-purpose state) 'continuation)
+                          (niwa-compact-evidence-turn-starts-before (point-max) limit)
+                          (buffer-substring limit (point-max))))
          (archived-tool-use-ids
           (delete-dups
            (mapcan
@@ -488,9 +500,10 @@ rather than escaping, because the caller may be an asynchronous hook."
      preserved-tail-turns
      (niwa-compact-run--state-summary-ready state) summary-ready
      (niwa-compact-run--state-tail-text state)
-     (and (not aggressive)
-          (niwa-compact-evidence-region-with-tool-output-cap
-           tail-start limit niwa-compact-evidence-tail-tool-output-max)))
+     (if aggressive unanswered
+       (concat (niwa-compact-evidence-region-with-tool-output-cap
+                tail-start limit niwa-compact-evidence-tail-tool-output-max)
+               unanswered)))
     ;; Freeze completed evidence before the attempt replaces the transcript.
     ;; A failed attempt leaves only an unsealed checkpoint for later recovery.
     (when (and (niwa-compact-run--state-session state)

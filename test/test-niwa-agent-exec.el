@@ -779,7 +779,10 @@ fire-count and payload."
 					  ;; keys set before the call are lost.
 					  (when-let* ((fsm (plist-get args :fsm)))
 					    (setf (gptel-fsm-info fsm)
-						  (list :buffer (current-buffer))))))
+						  (list :buffer (current-buffer)))
+                                            (funcall (car (plist-get args :transforms)) fsm)
+                                            (should (eq inv (plist-get (gptel-fsm-info fsm)
+                                                                       :niwa-agent-invocation))))))
 				       ((symbol-function 'gptel--update-status)
 					#'ignore))
 		       (setq captured-fsm

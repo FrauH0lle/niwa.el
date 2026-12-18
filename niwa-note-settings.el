@@ -83,7 +83,7 @@ SEEN records parent names already visited to avoid cycles."
   (let* ((scope (transient-scope))
          (settings (niwa-note-settings--values scope))
          (preview (unless (plist-get scope :data)
-                    (niwa-note-settings--static-model (or (plist-get settings :preset) 'niwa-implement))))
+                    (niwa-note-settings--static-model (or (plist-get settings :preset) 'niwa-standard))))
          (backend (plist-get preview :backend))
          (gptel-backend (or (and (stringp backend) (ignore-errors (gptel-get-backend backend)))
                             (and (gptel-backend-p backend) backend) gptel-backend))
@@ -107,7 +107,7 @@ SEEN records parent names already visited to avoid cycles."
     (format "Note %s · %s\nBase: %s · Model: %s · Effort: %s"
             (overlay-get (niwa-note-settings--note scope) 'niwa-id)
             (if (plist-get scope :data) "live session" "before first send")
-            (or (plist-get settings :preset) 'niwa-implement)
+            (or (plist-get settings :preset) 'niwa-standard)
             (or (plist-get settings :provider) "preset/default")
             (if (plist-member settings :effort)
                 (or (plist-get settings :effort) "default") "preset/default"))))

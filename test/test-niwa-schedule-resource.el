@@ -77,7 +77,7 @@
      workspace (concat id "/schedule.eld")
      (append (list :id id :status 'active :created-at 1700000000 :due 1700000900
                    :timing '(:kind interval :seconds 900) :name (if sid "Watchdog" "Sweep")
-                   :prompt "Inspect β" :preset 'niwa-implement :overlap 'skip
+                   :prompt "Inspect β" :preset 'niwa-standard :overlap 'skip
                    :mode (if sid 'bound 'fresh)
                    :policy '(:model-provider "co-test:co-main" :reasoning-effort nil))
              (when sid (list :session-id sid :watchdog-scope 'unattended :keep-running-on-failure t
@@ -99,7 +99,7 @@
           (pcase-dolist (`(,id ,name ,mode) '(("s-a00123" "Watchdog" "bound") ("s-b12345" "Sweep" "fresh")))
             (let* ((link (concat dir id)) (item (niwa-schedule-resource-test--read link)))
               (should (string-search link listing))
-              (dolist (field (list id "\"target\":\"workspace\"" name mode "Inspect β" "co-test:co-main" "niwa-implement"
+              (dolist (field (list id "\"target\":\"workspace\"" name mode "Inspect β" "co-test:co-main" "niwa-standard"
                                    "active" (niwa-schedule-format-time 1700000900) "every 15m 00s"))
                 (should (string-search field item)))
               (should (string-search (concat link "/runs/") item))
@@ -188,8 +188,8 @@
 (defun niwa-schedule-resource-test--defer ()
   "Offer search and ordinary read, with schedule only through live eval."
   (setq-local niwa-preset-extra-tool-specs
-              '((niwa-lean (:inspect tools) (:discoverable (:tool "schedule")) (:tool "glob") (:tool "grep"))))
-  (niwa-preset-apply 'niwa-lean)
+              '((niwa-standard (:inspect tools) (:discoverable (:tool "schedule")) (:tool "glob") (:tool "grep"))))
+  (niwa-preset-apply 'niwa-standard)
   (should-not (member "schedule" (mapcar #'gptel-tool-name gptel-tools))))
 
 (niwa-deftest niwa-schedule-resource-deferred
@@ -243,7 +243,8 @@
 (niwa-deftest niwa-schedule-resource-native
   (:doc "An empty skill bridge leaves an independently native schedule intact" :quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
+    (niwa-preset-add-session-tool '(:tool "schedule"))
     (niwa-skills-test--write-skill
      (file-name-concat root ".niwa/skills") "closed"
      "name: closed\ndescription: No bridge\nbridge-tools: []" "Inspect $ARGUMENTS here")

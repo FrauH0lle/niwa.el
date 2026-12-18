@@ -1,45 +1,18 @@
-Search file contents with ripgrep regular expressions.
+Search text with ripgrep regular expressions, not Emacs regexps.
+Traversal includes hidden files, respects ignore rules and excludes version-control metadata.
+An explicit path or positive `glob` can select ignored files; directory filters must be relative to `path` without `..`.
 
-Use glob for filenames and read for a known contiguous range.
+Use `path` for file collections such as `workspace://work/`, `sessions://current/executions/output/`, `niwa://docs/` or a selected `skill://` package.
+`memory://` excludes `memory://journal/`; search them separately.
+At `skill://`, `mcp://` or a selected MCP server, search catalog rows, not bodies.
+Omit file filters for these catalogs, `niwa://presets/`, `niwa://models/` and exact `info://MANUAL/NODE` searches.
+`tools://` searches callable summaries and `artifact://` searches text views, not linked files.
+`workspace://history/` searches saved root conversations; `sessions://SID/history/` searches one root across archives.
+Use `sessions://current/history/root` for live text or an exact retained-agent path below it for that conversation.
+`sessions://SID/agents/` searches activity, not results; `workspace://inbox/` searches stored receipts, not live provider views.
 
-- Searches from the session working directory unless `path` selects another
-  file or directory. Supported resources: `workspace://work/`, `sessions://current/work/`, `sessions://current/plans/`, `sessions://current/executions/output/`, a selected `skill://` package,
-  curated `memory://` or its descendants, separate `memory://journal/` evidence, `workspace://history/`
-  (saved root conversations only), `sessions://SID/history/` (root across archives),
-  `sessions://current/history/root` or an explicit retained-agent path below it,
-  `artifact://` text views, `workspace://notes/` or a returned note address,
-  and `niwa://docs/` or its descendants.
-  Search callable summaries at `tools://`.
-  Search preset summaries at `niwa://presets/` or model summaries at
-  `niwa://models/` or its descendants without file filters.
-  Search exact Info nodes at `info://MANUAL/NODE` without file filters.
-  Search visible lists at `sessions://` or `workspace://worktrees/`.
-  Search `sessions://SID/tasks/` for status rows or `sessions://SID/tasks/ID` for details.
-  Search wake-up, job and run rows at their schedule links without file filters.
-  Search live activity at `sessions://SID/agents/`, not result payloads.
-  Under `workspace://connections/` and `workspace://inbox/`, search visible
-  metadata and stored receipts, not provider bodies. Omit file filters.
-  Search your private assignments and reports at `workspace://requests/`.
-  Search `workspace://outbox/` or a returned item without file filters.
-  At `skill://`, `mcp://` or a selected MCP server, search catalog rows, not bodies;
-  omit file filters. Agent result addresses do not support grep.
-- Patterns use ripgrep syntax. For literal parentheses or braces, character
-  classes such as `[(]` and `[{]` avoid escaping ambiguity. `multiline=true`
-  permits matches across lines; ordinary patterns match within one line.
-- The default result is file paths. `output_mode="content"` returns matching
-  lines and supports context; `"count"` returns per-file match counts.
-  `head_limit` and `offset` bound the returned entries, not the search scope.
-- Long content lines are previews. Read the returned source and line with
-  `limit=1`, then follow read's `char_offset` continuations to reach the tail.
-- Scope with `path`, `glob`, or `type`. glob filters are relative to `path`;
-  absolute filters and parent traversal are rejected. Ordinary traversal
-  includes hidden files and respects ignores; an explicit path or positive
-  glob can select ignored files. Version-control metadata is excluded.
-- Ordering is unspecified. Timeouts (20 seconds by default) and output limits
-  label partial results. Narrow the scope when results are partial; absence in
-  a partial result is not proof of absence. Follow-up searches are valid.
-- For resource aliases, search caps, and partial-output details, read
-  `niwa://docs/tools/files.md`. If unavailable, stay within the known contract.
-
-grep(pattern="authentication failed", path="src", output_mode="content", context=3)
-returns matches with three lines of surrounding context.
+`offset` and `head_limit` page unordered output lines, including headings and context.
+Content stops at 1,000 matches per file even with `head_limit=0`.
+For a long-line preview, read that source line with `limit=1` and follow its `char_offset` hints.
+After a timeout (default 20 seconds) or the 200 KiB output cap, narrow the search rather than paging partial results.
+See `niwa://docs/tools/files.md` for more collections, aliases, counts and limits.

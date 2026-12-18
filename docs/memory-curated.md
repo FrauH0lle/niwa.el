@@ -25,12 +25,11 @@ flowchart TD
   external-systems.md   ; topic file
 ```
 
-`MEMORY.md` is an index, not a body store. It is the only memory file
-included in normal conversation context. Each configured root may
-have its own `MEMORY.md`; the first 200 lines of every present index are
-loaded in configured order and prefixed with the root label plus a
-generated HTML comment describing the index file's last modification
-date:
+`MEMORY.md` is an index, not a body store. It is the only curated memory
+file delivered automatically. When memory is selected, the first 200 lines
+of each available index are considered in configured root order. Nonblank
+excerpts include the root label and an HTML comment with the index file's
+last modification date:
 
 ```markdown
 <!-- Last updated: 2026-05-08 -->
@@ -135,11 +134,26 @@ The stable `memory-policy` owns relevance, authority, and freshness. The short
 including model-initiated saves. The manual owns format, routing, index updates,
 and forget semantics; Read retrieves it as `niwa://docs/memory.md`.
 
-Main and worker receive current configured roots and index contents as retained
-context updates. Changed or removed indexes replace earlier observations for
-current decisions without rewriting prior messages. Other role profiles receive
-only the memory components they select. Stateless buddy prompts include their
-current memory snapshot directly.
+Standard (`niwa-standard`), the interactive default, automatically delivers
+visible roots and index excerpts as retained `context-memory` reminders on
+both engines. Minimal (`niwa-minimal`) omits automatic index delivery and
+does not check indexes for that purpose. A custom preset can select or omit
+`memory` in `:context-components`. This selection does not change authorized
+explicit lookups through `memory://` or erase already delivered history.
+
+A missing or blank index contributes no excerpt. If there are no excerpts
+or errors, normal delivery skips the reminder until there is something to
+report. When a previously delivered index becomes empty or is removed, an
+update supersedes the earlier contents without rewriting prior messages.
+An index read failure is reported as unavailable and retried, not treated
+as an empty index. Unchanged observations already in the selected history
+are not sent again; available indexes can be redelivered after context loss.
+
+The named worker role selects memory; explorer, verifier, and reviewer do
+not. The unnamed agent role inherits its delegator's selection. Inbox-triggered
+tasks only receive workspace-contained local roots, not user-global roots or
+indexes that resolve outside the workspace. Stateless buddy prompts include
+their current memory snapshot directly.
 
 ## Staleness
 
@@ -151,4 +165,5 @@ external system.
 
 If the user says to ignore memory or not use memory, the model should
 proceed as if `MEMORY.md` were empty. It should not apply remembered
-facts, cite them, compare against them, or mention them.
+facts, cite them, compare against them, or mention them. This is a rule for
+using context, not a request to change delivery settings or redact history.

@@ -172,19 +172,28 @@
   (niwa-coordination-test--with-workspace
     (with-temp-buffer
       (setq-local niwa--session (niwa-session-create "Caller" workspace root "here"))
+      (niwa-session-set-root-buffer niwa--session (current-buffer))
       (niwa-session--set-agent-registry
        niwa--session (list (cons "/root/work" (niwa-agent-record--create
                                               :path "/root/work" :activity 'idle :role "worker"
                                               :settled-outcome 'completed :settled-result "settled"))))
-      (let ((roster (niwa-system-build-prompt
-                     '(:workspace-aware nil :components (resources))
-                     :workspace workspace :working-directory root :session niwa--session))
-            buffers)
-        (should (string-search "`sessions://`" roster))
-        (should (string-search "agents" roster))
+      (let* ((providers (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
+                                '("read" "grep")))
+             (niwa-tools--current-engine
+              (gptel-make-fsm :info (list :buffer (current-buffer) :tools providers)))
+             (roster (niwa-system-build-prompt
+                      '(:workspace-aware nil :components (resources))
+                      :workspace workspace :working-directory root :session niwa--session
+                      :refresh-buffer (current-buffer)))
+             buffers)
+        (should (string-match "`\\(sessions://\\)`" roster))
         (should-not (string-search "agent://" roster))
-        (insert (niwa-resource-agents-test--call t "grep" :pattern "worker" :output_mode "content"
-                                                 :path "sessions://current/agents/"))
+        (let* ((roots (niwa-resource-agents-test--call t "read" :file_path (match-string 1 roster)))
+               (owner (progn (should (string-match "sessions://here" roots)) (match-string 0 roots)))
+               (metadata (niwa-resource-agents-test--call t "read" :file_path owner)))
+          (should (string-match "sessions://here/agents/" metadata))
+          (insert (niwa-resource-agents-test--call t "grep" :pattern "worker" :output_mode "content"
+                                                   :path (match-string 0 metadata))))
         (niwa-view--decorate-markdown-in-range (point-min) (point-max))
         (unwind-protect
             (cl-letf (((symbol-function 'display-buffer) (lambda (buf &rest _) (push buf buffers))))

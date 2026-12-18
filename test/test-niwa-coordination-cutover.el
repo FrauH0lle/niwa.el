@@ -132,7 +132,9 @@
                 (niwa-model-set-session-provider
                  owner (niwa-model-resolve-provider
                         (if (eq engine 'acp) "Claude Code:sonnet" "Fixture:fixture")) chat)
-                (niwa-preset-apply 'niwa-implement)
+                (niwa-preset-apply 'niwa-standard)
+                (niwa-preset-add-session-tool 'read)
+                (niwa-preset-add-session-tool '(:tool "inbox"))
                 (let ((listing (niwa-cutover-test--turn "Find my assignment."
                                                         '("read" :file_path "workspace://requests/"))))
                   (should (string-search link listing))
@@ -161,7 +163,8 @@
 (niwa-deftest niwa-coordination-cutover-schedule
   (:doc "A discovered wake-up can be changed and cancelled by its listed ID" :quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
+    (niwa-preset-add-session-tool '(:tool "schedule"))
     (let ((read '("read" :file_path "sessions://current/schedules/")))
       (niwa-cutover-test--turn "Create a reminder." '("schedule" :action "create" :when "30m" :note "original-note"))
       (let ((listing (niwa-cutover-test--turn "Find the reminder." read)))
@@ -180,7 +183,8 @@
 (niwa-deftest niwa-coordination-cutover-bound
   (:doc "Bound jobs remain workspace-owned and link to their target and run history" :quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
+    (niwa-preset-add-session-tool '(:tool "schedule"))
     (let ((niwa-schedule--workspaces nil)
           (sid (niwa-session-session-id session)))
       (let ((created (niwa-cutover-test--turn
@@ -211,7 +215,8 @@
 (niwa-deftest niwa-coordination-cutover-tree
   (:doc "Filter one subtree without its prefix neighbour, then open a settled result" :quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
+    (niwa-preset-add-session-tool 'read)
     (niwa-session--set-agent-registry
      session (cl-loop for path in '("/root/a" "/root/ab" "/root/a/b")
                       for name = (file-name-nondirectory path)
@@ -245,7 +250,8 @@
 (niwa-deftest niwa-coordination-cutover-filters
   (:doc "Match IDs and actual task status, not status-like text in a title" :quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
+    (niwa-preset-add-session-tool 'read)
     (setf (niwa-session-tasks session)
           (list (niwa-task--create :id 1 :subject "Decoy [in_progress]" :status 'completed)
                 (niwa-task--create :id 2 :subject "Actual task" :status 'in-progress :description "Detail only")))
@@ -263,23 +269,28 @@
 
 (niwa-deftest niwa-coordination-cutover-root-routes
   (:doc "Coordinating roots retain only preset-authorized actions, including through Eval" :quiet t)
-  (dolist (preset '(niwa-bash niwa-lean niwa-implement))
+  (dolist (preset '(niwa-minimal niwa-standard native-coordination))
     (ert-info ((symbol-name preset))
       (niwa-roster-test--with-engines
         (niwa-coordination--with-store
          workspace (lambda (store) (niwa-coordination--write
                                     workspace (plist-put store :chat-id (niwa-session-session-id session)))))
+        (niwa-define-preset native-coordination :parents (niwa-standard)
+          :tools ((:tool "read") (:tool "eval") (:tool "schedule") (:tool "delegate")))
         (niwa-preset-apply preset)
-        (pcase-let ((`(,names ,_ ,result ,_)
-                     (niwa-roster-test--turn
-                      "Check available coordination routes."
-                      '(("eval" :expression "(niwa-call-tool \"schedule\" :action \"cancel\" :id \"w-missing\")")
-                        ("eval" :expression "(niwa-call-tool \"delegate\" :action \"report\" :summary \"none\")")))))
-          (should (member "eval" names))
-          (if (eq preset 'niwa-implement)
-              (dolist (name '("schedule" "delegate" "read")) (should (member name names)))
-            (should-not (member "delegate" names))
-            (should-not (member "schedule" names))
+        (let ((calls '(("eval" :expression "(niwa-call-tool \"schedule\" :action \"cancel\" :id \"w-missing\")")
+                       ("eval" :expression "(niwa-call-tool \"delegate\" :action \"report\" :summary \"none\")"))))
+          (pcase-let ((`(,names ,_ ,result ,_) (niwa-roster-test--turn "Check coordination routes." calls)))
+            (should (member "eval" names))
+            (if (eq preset 'native-coordination)
+                (dolist (name '("schedule" "delegate" "read")) (should (member name names)))
+              (should-not (member "delegate" names))
+              (should-not (member "schedule" names)))
+            (should (string-search "No schedule with id w-missing" result))
+            (should (string-search "No outstanding request" result)))
+          (niwa-define-preset inspect-only :parents (niwa-minimal) :tools ((:tool "read") (:tool "eval")))
+          (niwa-preset-apply 'inspect-only)
+          (let ((result (nth 2 (niwa-roster-test--turn "Check restricted routes." calls))))
             (should (string-search "schedule is not available" result))
             (should (string-search "delegate is not available" result))))))))
 

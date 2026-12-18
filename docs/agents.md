@@ -1,31 +1,23 @@
 # Multi-agent system
 
-Main and worker prompts ask for short attributed notes in `workspace://work/`
-when there is something to hand off or a reusable lesson, and the current
-request permits shared-file writes. Routine tasks need no ceremonial note. Standalone Plan
+When shared-file writes are permitted, use `workspace://work/` for short
+attributed handoffs and reusable lessons. Routine tasks need no ceremonial note. Standalone Plan
 permits session-owned plan edits but excludes shared and memory writes. Explorer, verifier, and
 reviewer report observations and hypotheses through existing results or an
 available send-message; they receive no file, shared-file or memory write
 authority. Like Plan, they may create workspace review notes with `note-write` but
 cannot edit, send or close existing notes. Reviewer lessons
-stay within its existing JSON response schema. Only the main prompt receives
-the recent journal map; all roles may use permitted journal reads on demand.
+stay within its existing JSON response schema. Neither built-in preset includes
+the recent journal map; roles may use permitted journal reads on demand.
 
 The model-facing `agent-start` tool starts a retained child asynchronously. It
 accepts a free-form `task_name`, a complete `message`, and optional `role`,
 `context`, `model`, `effort`, and `working_directory` controls, then returns the committed canonical
 path after preparation and provider dispatch succeed.
 
-Work directly by default. Delegation earns its overhead for useful parallel work
-or fresh-context investigation returning compact results. The task message owns
-the assignment, file ownership, and expected result even when dialogue is copied.
-The contract keeps these decisions and authority limits inline; name
-normalization and lifecycle reference details live here behind its
-`niwa://docs/agents.md` pointer.
-
-Delegation and result guidance asks for labeled measurement lists rather than
-compressed numeric strings. Each item names its scenario/configuration, metric,
-value, unit, and statistic or sample count; distinct metrics stay separate.
+The task message defines the assignment, file ownership and expected result
+even when dialogue is copied. The `agent-start` contract covers context and
+authority limits. Named roles can require specific report formats.
 
 The harness lowercases the name, replaces runs outside `[a-z0-9_-]` with
 hyphens, trims boundary hyphens, and caps the base at 40 characters, preferring
@@ -37,6 +29,9 @@ or `/root/review-code-block-copy-2` if the first path is occupied. Callers use
 the returned path for follow-ups; a repeated name creates a new conversation,
 not a continuation. Canonical path inputs remain strict lowercase ASCII paths.
 
+Both Standard and Minimal offer worker, explorer, reviewer and verifier.
+Starting a retained child is distinct from [delegating a new workspace
+task](tools.md#delegate): the task's Minimal default does not apply here.
 An omitted role selects `default` and inherits the delegator's effective
 instructions, tools, model policy, and delegation capability. A named role
 supplies its own configuration rather than intersecting its tools with the
@@ -79,18 +74,21 @@ addresses such as `sessions://current/work/` retain their own roots.
 
 Selecting a directory changes the working directory, not the execution target
 or the checks on protected Niwa state.
-The default role also inherits its delegator's context observations, frozen
-with the agent: a named delegator's own selection, or for a root child the
-root's workspace guidance, memory index, environment, tool listing, skills and
-resources. Neither inherits the root Goal or journal map. Without these
-observations the inherited system prompt would lack its changing parts, which
-arrive as context updates rather than system text.
+The default role freezes its delegator's selection of context observations.
+A root child inherits the root's selection minus Goal and journal. Under both
+built-ins that leaves workspace guidance, environment and the child's own
+long-running work; Standard also includes the memory index. A child of a named
+agent inherits that agent's selection instead. These observations arrive as
+context updates rather than system text.
 
 The inherited default is the **general-purpose agent** for ordinary delegation:
 research, implementation, debugging, or mixed tasks. Callers select it by omitting
 `role`, not by passing a named `general-purpose` role. Named roles are
 specializations. Copying parent dialogue is a separate `context` choice and is
-not required to inherit capabilities.
+not required to inherit capabilities. Copying recent turns or all dialogue
+keeps user messages and tool evidence but does not replay the parent's injected
+reminders. The child receives its own current guidance, including any applicable
+inherited restrictions.
 
 Each chat buffer has its own role roster: its preset's `:agents`, or the parent's
 roster for a child. Omitting `:agents` permits all registered roles; an explicit
@@ -111,7 +109,8 @@ Freezing retains specialists hidden only by the current Plan or Goal state;
 each invocation applies its own visibility. A later ordinary follow-up can
 therefore use the role's tools without retaining the preceding Plan turn's
 restriction. Skill capability restrictions still bound the frozen membership.
-Every agent receives a retained tool listing of its own callable specialists.
+Agents with `tools` context and live `eval` receive a retained listing of their
+own callable specialists. Neither built-in root preset selects that listing.
 Named roles get native send-message; a default child inherits its delegator's
 native tools and gets native send-message only when its inherited catalog permits
 send-message, so a request restriction never grants it.
@@ -131,6 +130,13 @@ must inspect parent dialogue and identify that dialogue as background in the
 initial task. Archived raw segments are never reconstructed. The initial task
 is appended after this immutable snapshot; parent turns added later are not
 synchronized into the child.
+
+An eligible retained gptel agent can [edit its working context](reminders.md#working-context-opt-in)
+only for completed tool exchanges after its own initial task. The task's
+`NIWA_AGENT_PATH` identifies that boundary even in a nested fork. Inherited
+dialogue and tool results stay outside both Eval copies. Prompt replay omits
+ancestors' hidden reminder deliveries, including their meter readings. A
+child's edits never change the parent's conversation or file-read state.
 
 Before provider dispatch, after task preparation, niwa materializes the
 role's dynamic instructions and effective tools, then captures the exact
@@ -490,9 +496,10 @@ See [agent activity, results and history](address-to-resource.md#agent-activity-
 
 ## Interrupting retained agent turns
 
-`interrupt-turn(target)` resolves only canonical or relative retained paths. It
-rejects `/root`, the caller itself, malformed paths, unknown paths, and opaque
-storage ids. An idle target is a successful no-op. An active target's provider
+For retained agents, `interrupt-turn(target)` resolves canonical or relative
+paths. It rejects `/root`, the caller itself, malformed paths, unknown paths,
+and opaque storage ids. Interrupting an idle agent cancels any pending wake
+without ending a turn or deleting its mailbox. An active target's provider
 request or requestless wait is aborted, its transcript is finalized as
 `aborted`, its active-turn slot is released, and exactly one canonical RESULT
 with outcome `interrupted` goes to the stable spawn parent. The payload includes
@@ -613,9 +620,9 @@ next provider request as for the root. Settlement publishes the unchanged final
 answer as `RESULT`, and each completion the agent could not read (arrived after
 its answer or still unread) as a separate `EXECUTION` record to the spawn parent,
 attributed to the agent. These records commit together; workflow result
-handlers consume only the `RESULT`. A child's bash completion does not wake
-`wait-for-mail` before settlement or itself start a model request; the ordinary
-terminal `RESULT` to a root spawn parent can wake the root.
+handlers consume only the `RESULT`. A completion can release its active owner's
+`wait-for-mail`, but does not release the parent's wait before settlement or itself
+start a new request. An ordinary terminal `RESULT` can wake the root spawn parent.
 
 The root's own completions differ: a root `EXECUTION` record from a command
 that ended on its own, and a root `MONITOR` event batch or terminal notice
@@ -782,9 +789,10 @@ Frozen request locals use one closed symbol schema owned by
 once, and hydration rejects unknown, duplicate, or missing keys before it
 changes a conversation buffer.
 
-Persisted agents may compact older history immediately before a continuation
-request.  The canonical transcript path remains stable, the original task and
-recent tail remain visible. The latest direct follow-up task or immediate-parent
+With [automatic summaries](compaction.md#user-model), a persisted gptel agent
+may compact older history immediately before a continuation request. The
+canonical transcript path remains stable. The original task and recent tail
+remain visible. The latest direct follow-up task or immediate-parent
 MAIL is also carried verbatim, independently of the generated summary; peer mail
 and inherited context do not replace it. Later compactions update the existing anchored
 summary instead of stacking summaries.  Each rewrite first creates the next

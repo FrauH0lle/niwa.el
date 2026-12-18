@@ -740,9 +740,16 @@ at `size unavailable' rather than hiding the chooser."
 
 (defun niwa-session-persistence--note-p (sidecar)
   "Return non-nil when SIDECAR describes an original note conversation."
-  (and (or (plist-get sidecar :note-conversation)
-           (eq (plist-get sidecar :preset-name) 'niwa-note))
+  (and (plist-get sidecar :note-conversation)
        (not (plist-get sidecar :forked-from-session-id))))
+
+(defun niwa-session-persistence--check-note-references-p (sidecar)
+  "Return non-nil if deleting SIDECAR requires checking workspace notes.
+An unsupported or incomplete sidecar cannot prove an ordinary session."
+  (or (niwa-session-persistence--note-p sidecar)
+      (not (and (equal (plist-get sidecar :version) niwa-session-codec-format-version)
+                (plist-member sidecar :preset-name)
+                (symbolp (plist-get sidecar :preset-name))))))
 
 (defun niwa-session-persistence--dedicated-p (workspace sidecar)
   "Return non-nil when SIDECAR is a note or artifact conversation in WORKSPACE.
@@ -1235,9 +1242,7 @@ Return non-nil only when the directory was deleted."
                             (and (listp data) data))
                         (error nil))))
          (not
-          (when (or (niwa-session-persistence--note-p sidecar)
-                    (not (and (plist-member sidecar :preset-name)
-                              (symbolp (plist-get sidecar :preset-name)))))
+          (when (niwa-session-persistence--check-note-references-p sidecar)
             (when (eq note-session-ids 'unread)
               (require 'niwa-persistence)
               (setq note-session-ids
@@ -1345,9 +1350,7 @@ workspace was swept too recently."
                                            (and parsed-time (float-time parsed-time))
                                            (plist-get sidecar :session-id))))
                       (cond
-                       ((or (niwa-session-persistence--note-p sidecar)
-                            (not (and (plist-member sidecar :preset-name)
-                                      (symbolp (plist-get sidecar :preset-name)))))
+                       ((niwa-session-persistence--check-note-references-p sidecar)
                         (when (eq note-session-ids 'unread)
                           (require 'niwa-persistence)
                           (setq note-session-ids
@@ -1358,7 +1361,8 @@ workspace was swept too recently."
                                             note-session-ids))
                           (if (niwa-session-persistence--note-p sidecar)
                               (push candidate note-candidates)
-                            (push candidate candidates))))
+                            (unless (niwa-session-persistence--dedicated-p workspace sidecar)
+                              (push candidate candidates)))))
                        (t
                         (setq ordinary-sessions t)
                         (unless (niwa-session-persistence--dedicated-p workspace sidecar)

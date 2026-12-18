@@ -367,9 +367,34 @@ presets are registered.  `workspace' is the session's workspace."
       (should (eq 'success (plist-get outcome :status)))
       (should (equal '(:model-provider "ws-models:ws-main" :reasoning-effort low)
                      (plist-get stored :policy)))
-      (should (eq 'niwa-bash (plist-get stored :preset)))
+      (should (eq 'niwa-minimal (plist-get stored :preset)))
       (should-not (plist-get stored :expires-at))
       (should (string-search (plist-get stored :id) (plist-get outcome :result)))))
+
+  :doc "an explicit nil name is not an omitted workspace launch setting"
+  (niwa-tool-schedule-test--with-workspace
+    (dolist (key '(:preset :mode))
+      (let ((outcome (niwa-tool-schedule-test--call
+                      (format (concat "(schedule :action \"create\" :target \"workspace\" :name \"Check\" "
+                                      ":when \"10m\" :note \"Check.\" %s \"nil\")") key))))
+        (should-not (eq 'success (plist-get outcome :status)))
+        (should-not (niwa-workspace-schedule-list workspace)))))
+
+  :doc "change preserves the chosen preset on omission and refuses the literal nil without saving"
+  (niwa-tool-schedule-test--with-workspace
+    (let* ((created (niwa-tool-schedule-test--created
+                     (concat "(schedule :action \"create\" :target \"workspace\" :name \"Check\" "
+                             ":when \"10m\" :note \"Check.\" :preset \"niwa-standard\")")))
+           (change (format "(schedule :action \"change\" :id %S" (plist-get created :id))))
+      (should (eq 'success (plist-get (niwa-tool-schedule-test--call
+                                       (concat change " :note \"Updated.\")")) :status)))
+      (let ((stored (car (niwa-workspace-schedule-list workspace))))
+        (should (eq 'niwa-standard (plist-get stored :preset)))
+        (should (equal "Updated." (plist-get stored :prompt)))
+        (let ((result (niwa-tool-schedule-test--call
+                       (concat change " :note \"Refused.\" :preset \"nil\")"))))
+          (should (string-search "Unknown preset nil" (plist-get result :result))))
+        (should (equal (list stored) (niwa-workspace-schedule-list workspace))))))
 
   :doc "bound creation reports and stores the owner-named saved session ID"
   (niwa-tool-schedule-test--with-workspace

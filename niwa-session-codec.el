@@ -96,7 +96,7 @@
 ;;
 ;;; Constants
 
-(defconst niwa-session-codec-format-version "v0.11.0"
+(defconst niwa-session-codec-format-version "v0.12.0"
   "Current on-disk session sidecar format.
 
 The authority profile is part of this format.  Readers accept exactly this
@@ -787,8 +787,7 @@ owners is dropped."
          (workspace-identity-changed-p (cdr workspace-binding))
          (note-conversation
           (and (not (plist-get plist :forked-from-session-id))
-               (or (plist-get plist :note-conversation)
-                   (eq (plist-get plist :preset-name) 'niwa-note))))
+               (plist-get plist :note-conversation)))
          (raw-directory (plist-get plist :working-directory))
          ;; A pending deletion cannot make the saved transcript depend on its draft.
          (retired-draft (memq note-conversation '(discarding discarded)))
@@ -857,9 +856,7 @@ owners is dropped."
                      :mentions-shown   (make-hash-table :test #'equal)
                      :tasks            tasks
                      :plan-mode        (plist-get plist :plan-mode)
-                     :preset-name      (if (eq (plist-get plist :preset-name) 'niwa-note)
-                                           'niwa-implement
-                                         (plist-get plist :preset-name))
+                     :preset-name      (plist-get plist :preset-name)
                      :note-conversation note-conversation
                      :recovery-issues  (copy-tree (plist-get plist :recovery-issues))
                      :pending-follow-ups (mapcar (lambda (entry)

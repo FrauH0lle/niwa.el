@@ -125,7 +125,7 @@
                                         process-environment))
            (niwa-claude-code-directory (file-name-concat root "claude"))
            (acp--shutdown-grace-period 0)
-           (niwa-preset-extra-tool-specs '((niwa-implement (:tool "send-message"))))
+           (niwa-preset-extra-tool-specs '((niwa-standard (:tool "send-message"))))
            (niwa-sessions-directory (file-name-concat root "shared-sessions"))
            (message "MAIL-IN-f1a9 check the result.")
            (reply "MAIL-OUT-421d verified.")
@@ -145,7 +145,7 @@
                                   (args . ((target . ,sender-address) (message . ,reply))))]]))))))))
         (when acp
           (niwa-claude-code-register)
-          (setq niwa-launch-menu '((niwa-implement "co-test:co-main"
+          (setq niwa-launch-menu '((niwa-standard "co-test:co-main"
                                                    "Claude Code:sonnet" "Claude Code:opus")))
           (with-current-buffer sender
             (niwa-model-set-session-provider niwa--session
@@ -496,7 +496,7 @@
                   (lambda (&rest _) '(:meta ((responseText . "Read recovery mail.")))))))
         (when ,acp
           (niwa-claude-code-register)
-          (setq niwa-launch-menu '((niwa-implement "co-test:co-main" "Claude Code:sonnet"))))
+          (setq niwa-launch-menu '((niwa-standard "co-test:co-main" "Claude Code:sonnet"))))
         (let* ((sender (niwa-session-mail-test--root workspace "Sender"))
                (recipient (niwa-session-mail-test--root workspace "Worker"
                                                          (and ,acp "Claude Code:sonnet")))

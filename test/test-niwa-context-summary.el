@@ -790,7 +790,7 @@
                (lambda (_prompt &rest args)
                  (funcall (plist-get args :callback)
                           test-niwa-context-summary--handoff
-                          '(:tokens (:input 41 :cached 23 :output 17))))))
+                          '(:tokens (:input 41 :cached 23 :cache 9 :output 17))))))
       (niwa-context-summary-generate
        "PRIVATE-EVIDENCE" 'handoff
        (lambda (value) (setq result value))
@@ -804,6 +804,7 @@
                    '(summary-span :outcome success :error-class nil
                      :input-tokens 41 :cached-tokens 23 :output-tokens 17)))
     (should (= 23 (plist-get result :cached-tokens)))
+    (should (= 9 (plist-get result :cache-write-tokens)))
     (let ((telemetry (prin1-to-string (list started finished))))
       (should-not (string-match-p "PRIVATE-EVIDENCE" telemetry))
       (should-not (string-match-p "## Scope" telemetry))))

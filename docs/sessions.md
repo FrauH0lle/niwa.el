@@ -14,17 +14,21 @@ transcript and file-change history own the conversation. Reopening a sent note
 resumes that session. Closing its child frame or terminal side window leaves
 the session and composer draft alive.
 
-The base preset defaults to `niwa-implement` and can be changed normally.
-The note's **Settings** transient selects that preset, model/effort through the
-existing chat selector. Before send these choices persist
-on the workspace note; after send they update its live session. A durable note
+The base preset defaults to `niwa-standard` and can be changed normally.
+The note's **Settings** transient selects the preset and opens the chat selector
+for model and effort. Before send these choices persist on the workspace note;
+after send they update its live session. For a new batch, outer notes must
+agree on all three choices. Descendants inherit omitted choices. Selecting the
+provider's default effort explicitly is different from leaving effort to the
+preset. Conflicts stop the send before draft creation. A durable note
 layer reapplies isolation, input recording and conversation keys after preset
 changes and resume, without replacing the base preset's `:system` or tools.
 It filters only the `journal`, `active-goal` and `goal-policy` prompt components.
 The session uses ordinary editing tools, with bash targeted at the Note draft
-and source patches prepared for Note Apply. Its automatic observations
-include project instructions, environment, tools, the skill catalog pointer, resource
-descriptions and memory. It excludes journal digests, another chat's history,
+and source patches prepared for Note Apply. Both built-ins select project
+instructions, environment and long-running work. Standard also selects the
+memory index. Custom presets may select tool, skill and resource observations.
+The conversation excludes journal digests, another chat's history,
 unrelated notes, the workspace-wide changed-file reminder, the active Goal and
 Goal policy. Explicit note/ref mentions in the note text expand once at send time; the
 captured code and attachments cannot expand further mentions after reload.
@@ -313,7 +317,7 @@ Transport and publication scheduling defer metadata work until it can run safely
 It updates the persisted name and buffer/view presentation, without moving files.
 Save As creates a new identity with the explicitly supplied display name.
 
-The closed sidecar schema is `v0.11.0`, including recovery issues, retained input
+The closed sidecar schema is `v0.12.0`, including recovery issues, retained input
 and pause state, naming input, closed chats (`:chapters`),
 the ids of attached [store artifacts](view.md#artifact-store) (`:attached-artifacts`),
 for an artifact's own conversation, that artifact's id (`:dedicated-artifact`),
@@ -1113,7 +1117,7 @@ confirmation; declining aborts resume, while accepting binds the conversation
 to the opened workspace and discards copied additional roots. The next save
 records the opened workspace's identity. Resume rejects superseded sidecar shapes.
 
-The package release is `0.11.0` and the persisted session format is `v0.11.0`:
+The package release is `0.12.0` and the persisted session format is `v0.12.0`:
 the format is named after the package release that last changed it. The top-level `:authority-mode` and
 execution-target incarnation are
 required by that session format:
@@ -2796,7 +2800,23 @@ unreadable-store warning is shown only once while the failure lasts.
 The standalone [migration script](https://github.com/FrauH0lle/niwa.el/blob/master/scripts/migrate-sessions.el)
 accepts a session directory, a project root, or its `.niwa/sessions`
 directory, and with `--user` the user-level state. The session chain is
-`v0.6.0` → `v0.7.0` → `v0.8.0` → `v0.9.0` → `v0.10.0` → `v0.11.0`.
+`v0.6.0` → `v0.7.0` → `v0.8.0` → `v0.9.0` → `v0.10.0` → `v0.11.0` → `v0.12.0`.
+
+The `v0.12.0` step changes the session's `:preset-name` from `niwa-implement`
+or `niwa-lean` to `niwa-standard`, and from `niwa-bash` to `niwa-minimal`.
+The old `niwa-note` marker becomes `niwa-standard` with `:note-conversation`
+set on the original conversation, not its forks. Existing draft retirement
+states are preserved. Resume and the session picker use the flag, not the
+preset, to identify note conversations.
+
+**Run the project command**, not just the session command, to update the same
+base preset names in schedules, note settings, Delegate launches and the
+Router's saved Inbox assignments. `niwa-note` in note settings also becomes
+`niwa-standard`. Custom preset names, model choices, frozen role grants,
+prompts, transcripts and run history are not rewritten by this step. Update
+external configuration yourself, including launch menus and preset inheritance.
+If you overrode a retired built-in under its exact name, the stored symbol
+cannot distinguish your override; review those choices before resuming jobs.
 
 The `v0.11.0` step updates frozen role snapshots: exact grants (including
 deferred ones), inherited native provider paths and literal tool-event hook
@@ -2916,8 +2936,8 @@ transfer records, publication `manifest`s, the per-session logs and
 records. Published `.data` files keep their names; only the published
 sidecar's bytes change, and its checksum is recomputed. The migrator rejects
 versions outside the chain and does not import per-session artifacts. Before
-opening an older project with 0.11.0, stop Niwa on all clients, back up the
-project state and run the project command locally, even for 0.10.0 projects.
+opening an older project with 0.12.0, stop Niwa on all clients, back up the
+project state and run the project command locally, even for 0.11.0 projects.
 Upgrades from before 0.7.0 also need the user command.
 
 ```bash
@@ -2968,7 +2988,7 @@ names change: hooks, shared notes, artifact content and plugin Lisp keep `.el`.
 
 With all Niwa processes for the project stopped, the same project command
 moves `.niwa/instructions.eld` (or `.niwa/instructions.el`) to
-`.niwa/state/instructions.eld` without changing its bytes. It refuses to merge
+`.niwa/state/instructions.eld`, rewriting it only for preset changes. It refuses to merge
 multiple instruction stores: keep copies and reconcile them before retrying.
 It also moves untracked `.niwa/plugins.eld` (or `.niwa/plugins.el`) to
 `.niwa/state/plugins.eld` unchanged, refusing malformed or competing files.
@@ -2983,7 +3003,7 @@ For schedules that have fired but lack `:last-claimed-at`, it adds the overlap
 index from the latest earlier claimed run or run with a session. It preserves
 run files and refuses missing or invalid history before writing. The project
 command also removes known retired permission modes from schedule policies,
-preserving all other fields. Until migrated, Niwa refuses either old instruction
+preserving all other policy fields. Until migrated, Niwa refuses either old instruction
 path. A workspace schedule with a missing overlap index is left untouched and
 the others keep running, but one with an obsolete policy makes reading the
 workspace's schedules fail, which pauses every schedule in that workspace until

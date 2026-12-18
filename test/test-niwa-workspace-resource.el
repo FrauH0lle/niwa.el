@@ -81,7 +81,7 @@
             (should-not (string-search "Foreign" roster))
             (let ((text (niwa-resource-workspace-test--call t "read" :file_path there)))
               (dolist (field (list "Second β" "live" "observed" "cwd" (niwa-workspace-root workspace)
-                                   "isolation" "niwa-implement" "co-test:co-other" "high" here))
+                                   "isolation" "niwa-standard" "co-test:co-other" "high" here))
                 (should (string-search field text)))
               (should-not (string-search "Unsent-secret" text)))
             (should-not (string-search "Foreign" (niwa-resource-workspace-test--call
@@ -120,7 +120,7 @@
           (dolist (field (list "saved" "closed here" "revision" "schedule" "success" stamp))
             (should (string-search field text))
             (should (string-search field roster)))
-          (dolist (field '("co-test:co-other" "high" "niwa-implement"))
+          (dolist (field '("co-test:co-other" "high" "niwa-standard"))
             (should (string-search field text)))
           (should-not (string-match-p "invisible-parent\\|\\.publications\\|live observed" text))
           (should-not (get-buffer (niwa-session-buffer-name "Saved peer" workspace))))))))
@@ -688,12 +688,14 @@
   (niwa-coordination-test--with-workspace
     (with-current-buffer (niwa--chat-buffer "Caller" t workspace)
       (niwa--ensure-chat-preset (current-buffer))
+      ;; Plan hides Eval; explicitly retain promotion of deferred inspections.
+      (push '(:inspect tools) (niwa-session-tool-inspections niwa--session))
       (let* ((fsm (gptel-make-fsm :info (list :buffer (current-buffer))))
              (niwa-tools--current-engine fsm)
              (niwa--current-request (niwa-request--create :session niwa--session :fsm fsm :plan-read-only t))
              (tasks "sessions://current/tasks/") (goal "sessions://current/goal"))
         (setf (plist-get (gptel-fsm-info fsm) :tools)
-              (niwa-tools-offered-providers (niwa-tools-native-roster fsm)))
+              (niwa-tools-offered-providers (niwa-tools-native-roster fsm) fsm))
         (niwa-resource-workspace-test--call t "read" :file_path tasks)
         (niwa-resource-workspace-test--call t "read" :file_path goal)
         (niwa-resource-workspace-test--call nil "goal-create" :objective "Not authorized")

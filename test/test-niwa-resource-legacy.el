@@ -263,7 +263,7 @@
                    (published (file-relative-name (plist-get entry :published) dir))
                    (digest (plist-get entry :sha256))
                    (result (cdar (niwa-migrate-sessions dir))))
-              (should (equal "v0.11.0" current))
+              (should (equal "v0.12.0" current))
               (should (eq 'migrated (plist-get result :status)))
               (let ((snapshot (niwa-migrate-session--snapshot dir)))
                 (should (eq 'current (plist-get (cdar (niwa-migrate-sessions dir)) :status)))

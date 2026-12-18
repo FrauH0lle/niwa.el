@@ -1,7 +1,7 @@
 ;; -*- mode: eask; lexical-binding: t -*-
 
 (package "niwa"
-         "0.11.0"
+         "0.12.0"
          "Instructed LLM programmer/assistant")
 
 (website-url "https://github.com/FrauH0lle/niwa.el")
@@ -11,7 +11,8 @@
 (files :defaults
        '("native" "native/*.c" "native/*.eld")
        '("scripts" "scripts/niwa-mcp-stdio.py"
-         "scripts/niwa-execution-spool.py" "scripts/niwa-pin.py")
+         "scripts/niwa-execution-spool.py" "scripts/niwa-pin.py"
+         "scripts/analyze-gptel-log.py")
        '("agents" "agents/*.md")
        '("prompts/context-summary" "prompts/context-summary/*.md")
        '("prompts/goals" "prompts/goals/*.md")
@@ -20,12 +21,25 @@
        '("prompts/system" "prompts/system/*.md")
        '("prompts/tones" "prompts/tones/*.md")
        '("skills/analyze-log" "skills/analyze-log/SKILL.md")
+       '("skills/artifact" "skills/artifact/SKILL.md")
+       '("skills/artifact-dashboard" "skills/artifact-dashboard/SKILL.md"
+         "skills/artifact-dashboard/template.html")
+       '("skills/artifact-data-table" "skills/artifact-data-table/SKILL.md"
+         "skills/artifact-data-table/template.html")
+       '("skills/artifact-design" "skills/artifact-design/SKILL.md")
+       '("skills/artifact-diagramming" "skills/artifact-diagramming/SKILL.md")
+       '("skills/artifact-doc" "skills/artifact-doc/SKILL.md"
+         "skills/artifact-doc/template.html")
+       '("skills/artifact-explainer" "skills/artifact-explainer/SKILL.md"
+         "skills/artifact-explainer/template.html")
        '("skills/clean-work" "skills/clean-work/SKILL.md")
        '("skills/frontend" "skills/frontend/SKILL.md")
+       '("skills/git-worktree" "skills/git-worktree/SKILL.md")
        '("skills/learn" "skills/learn/SKILL.md")
        '("skills/pair" "skills/pair/SKILL.md")
        '("skills/review" "skills/review/SKILL.md")
-      '("skills/schedule" "skills/schedule/SKILL.md")
+       '("skills/schedule" "skills/schedule/SKILL.md")
+       '("skills/shared-whiteboard" "skills/shared-whiteboard/SKILL.md")
        '("collaboration" "collaboration/*")
        '("relay/viewer" "relay/viewer/*")
        '("shared-editing" "shared-editing/host.bundle.mjs" "shared-editing/THIRD-PARTY-NOTICES.txt" "shared-editing/resvg.wasm" "shared-editing/font.ttf" "shared-editing/Excalifont.ttf" "shared-editing/Nunito.ttf" "shared-editing/ComicShanns.ttf" "shared-editing/builtin.excalidrawlib" "shared-editing/FONT-LICENSE")

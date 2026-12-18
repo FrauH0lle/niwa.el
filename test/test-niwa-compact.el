@@ -17,6 +17,7 @@
 (require 'niwa-compact-target)
 (require 'niwa-execution-transcript)
 (require 'niwa-models)
+(require 'niwa-reminders)
 (require 'niwa-hooks)
 (require 'niwa-session-persistence)
 (require 'niwa-structs)
@@ -145,7 +146,7 @@
                     ((symbol-function 'niwa-context-delivery-stage)
                      (lambda (_fsm) (push 'context events)))
                     ((symbol-function 'niwa-reminders--handle-inject)
-                     (lambda (_fsm) (push 'reminders events))))
+                     (lambda (_fsm &optional _validate) (push 'reminders events))))
             (niwa--compact-provider-wait fsm))
           (should (eq fsm forwarded))
           (should (equal '(context reminders provider) (nreverse events)))
@@ -596,6 +597,30 @@
           (should-not checked))
       (kill-buffer chat-buf)))
 
+  :doc "initial refusal uses the realized model and rolls back staged guidance before any receipt"
+  (dolist (stage '(nil t))
+    (with-temp-buffer
+      (let* ((model (make-symbol "small"))
+             (gptel-model nil) (niwa-model-context-limit 100000)
+             (text (make-string 2000 ?x))
+             (data (list :messages (vector (list :role "user" :content (if stage "task" text)))))
+             (before (gptel--json-encode data))
+             (fsm (gptel-make-fsm :info (list :buffer (current-buffer) :backend (gptel--make-openai)
+                                             :data data :model model :position (point-marker)
+                                             :tokens '(:input 15))))
+             committed sent)
+        (put model :context-window 0.4)
+        (if stage
+            (niwa-reminders-stage-entry fsm 'test text (lambda () (setq committed t)))
+          (niwa-reminders-stage-commit fsm (lambda () (setq committed t))))
+        (cl-letf (((symbol-function 'gptel--handle-wait) (lambda (_) (setq sent t))))
+          (niwa--compact-handle-wait fsm))
+        (should (eq 'ERRS (gptel-fsm-state fsm)))
+        (should (string-search "200 usable" (plist-get (gptel-fsm-info fsm) :status)))
+        (should (equal before (gptel--json-encode data)))
+        (should-not (plist-get (gptel-fsm-info fsm) :tokens))
+        (should-not (or sent committed (> (buffer-size) 0))))))
+
   :doc "held pending input keeps WAIT open without provider dispatch"
   (let ((chat-buf (generate-new-buffer " *niwa-compact-held-wait*"))
         (sent 0))
@@ -672,7 +697,7 @@
                            :buffer chat-buf
                            :history '(TRET)
                            :niwa-compaction-target-policy
-                           '(:backend target-backend :model target-model
+                           '(:backend nil :model target-model
                              :effort max :max-tokens nil
                              :request-params nil)
                            :data '(:messages [])))))
@@ -763,38 +788,44 @@
           (should (= sent 1)))
       (kill-buffer chat-buf)))
 
-  :doc "runs continuation gate on TRET to WAIT over threshold"
-  (let ((chat-buf (generate-new-buffer " *niwa-compact-wait*"))
-        (sent 0)
-        (ran nil))
-    (unwind-protect
-        (let ((fsm (gptel-make-fsm
-                    :info (list :buffer chat-buf
-                                :history '(TRET)
-                                :data (list :messages
-                                            (vector
-                                             (list :role "user"
-                                                   :content
-                                                   (make-string 400 ?x))))))))
-          (with-current-buffer chat-buf
-            (insert "Prompt\n")
-            (insert (propertize "Response\n" 'gptel 'response))
-            (insert "Tool result\n"))
-          (cl-letf (((symbol-function 'gptel--handle-wait)
-                     (lambda (_fsm) (cl-incf sent)))
-                    ((symbol-function 'niwa--compact-auto-eligible-p)
-                     (lambda () t))
-                    ((symbol-function 'niwa-compact-run-start)
-                     (lambda (&rest args)
-                       (setq ran t)
-                       (funcall (plist-get args :callback) :skip))))
-            (let ((niwa-compact-estimation-token-threshold 0.5)
-                  (gptel-model nil)
-                  (niwa-model-context-limit 200))
-              (niwa--compact-handle-wait fsm)))
-          (should ran)
-          (should (= sent 1)))
-      (kill-buffer chat-buf)))
+  :doc "a skipped compaction sends above threshold only within usable context"
+  (dolist (size '(240 400))
+    (let ((chat-buf (generate-new-buffer " *niwa-compact-wait*"))
+          (sent 0)
+          (ran nil))
+      (unwind-protect
+          (let ((fsm (gptel-make-fsm
+                      :info (list :buffer chat-buf
+                                  :history '(TRET)
+                                  :data (list :messages
+                                              (vector
+                                               (list :role "user"
+                                                     :content
+                                                     (make-string size ?x))))))))
+            (with-current-buffer chat-buf
+              (insert "Prompt\n")
+              (insert (propertize "Response\n" 'gptel 'response))
+              (insert "Tool result\n"))
+            (cl-letf (((symbol-function 'gptel--handle-wait)
+                       (lambda (_fsm) (cl-incf sent)))
+                      ((symbol-function 'niwa--compact-auto-eligible-p)
+                       (lambda () t))
+                      ((symbol-function 'niwa-compact-run-start)
+                       (lambda (&rest args)
+                         (setq ran t)
+                         (funcall (plist-get args :callback) :skip))))
+              (let ((niwa-compact-estimation-token-threshold 0.5)
+                    (gptel-model nil)
+                    (niwa-model-context-limit 200))
+                (niwa--compact-handle-wait fsm)))
+            (should ran)
+            (if (= size 240)
+                (should (= sent 1))
+              (should (zerop sent))
+              (should (eq 'ERRS (gptel-fsm-state fsm)))
+              (should (equal "context_length_exceeded"
+                             (plist-get (plist-get (gptel-fsm-info fsm) :error) :type)))))
+        (kill-buffer chat-buf))))
 
   :doc "suppresses original wait handler until compaction succeeds"
   (let ((chat-buf (generate-new-buffer " *niwa-compact-wait*"))
@@ -1235,7 +1266,8 @@
                      :niwa-compaction-target-policy
                      '(:backend nil :model niwa-agent-target-model
                        :max-tokens 0 :request-params nil)))))
-        (put 'niwa-agent-target-model :context-window 0.4)
+        ;; Admit at 250 tokens and leave room for the rebuilt transcript.
+        (put 'niwa-agent-target-model :context-window 0.5)
         (put 'niwa-agent-summary-model :context-window 2)
         (let ((niwa-compact-estimation-token-threshold 0.5)
               (niwa-model-reserve-tokens 0)

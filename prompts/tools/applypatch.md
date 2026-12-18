@@ -1,27 +1,5 @@
-Propose a coherent text-file change as one structured patch. Related operations
-can be reviewed and applied together.
-
-Create, edit, delete, move, or rename text files; empty files and standalone
-directories are not expressible. Re-propose rejected changes only when the
-user's feedback asks for a revision.
-
-- Paths are absolute or relative to the session working directory. Writable
-  resources are `workspace://work/`, `sessions://current/work/`, `sessions://current/plans/` descendants, explicit memory file descendants, and
-  authored HTML artifact files at `artifact://ID/files/PATH` (read
-  `artifact://ID/files` to list them). A remote patch targets only one artifact
-  and applies to the current files at its origin.
-  Bare, root-only, and union addresses and other schemes are not patch targets.
-  Keep authored addresses in patch markers.
-- Standalone or sticky Plan mode permits only session-owned `sessions://current/work/` and `sessions://current/plans/`
-  descendants, such as `sessions://current/plans/draft.md`, for every source/destination.
-  Managed snapshots and accepted archives are immutable.
-  Requests carrying inherited Plan limits follow the same rule.
-  Shared, memory, ordinary, malformed, and root-only endpoints are denied before
-  materialization. Outside Plan mode, resource and ordinary paths may share one
-  atomic patch. `workspace://work/...` belongs to the workspace.
-- Understand the relevant contents before changing them. Unsaved buffer edits
-  are rejected; existing user changes must be preserved.
-- The basic grammar is:
+Create, replace, edit, move or delete text files in one patch.
+Use each path once, absolute or relative to the session working directory.
 
 ```text
 *** Begin Patch
@@ -36,18 +14,25 @@ user's feedback asks for a revision.
 *** End Patch
 ```
 
-- Add creates missing parent directories but rejects an existing file. Update
-  hunks must locate the old content unambiguously; include useful surrounding
-  context. An ambiguous match fails instead of choosing a location. Delete
-  removes the entire file. A move uses `*** Update File: old-path` followed by
-  `*** Move to: new-path`; source and destination are one operation.
-- An Update may contain ordered `@@` hunks. A hunk containing only unchanged
-  context is a locator for later hunks. Include a changing hunk unless the Update
-  moves the file.
-- For unchanged locator hunks, multiple hunks, repeated matches, line/context
-  anchors, or move details, first read `niwa://docs/tools/applypatch.md`. The manual
-  defines detailed matching behavior. If unavailable, use only grammar described
-  here when it meets the user's requested method; otherwise report the missing
-  guidance.
-- Results report application/rejection or actionable errors. Do not treat a
-  proposed or rejected patch as an applied change.
+Add creates missing parents and replaces the entire file if it exists.
+An Add without `+` lines writes an empty file.
+Delete removes the whole file; standalone directories are not supported.
+Update hunks use whole lines in file order with enough context to match uniquely.
+An unchanged hunk locates later hunks; include a change unless moving the file.
+To move, follow `*** Update File: old-path` with `*** Move to: new-path`; this overwrites an existing destination.
+See `niwa://docs/tools/applypatch.md` for anchors, repeated matches, multiple hunks and moves.
+
+Outside Plan mode, resource and ordinary paths may share one atomic patch.
+Use the file address in patch markers: `workspace://work/PATH`, `sessions://current/work/PATH`, `sessions://current/plans/PATH`, `memory://ROOT-KEY/PATH` or `artifact://ID/files/PATH`.
+Read `artifact://ID/files` to list an HTML artifact's authored files; a remote patch changes only one artifact's current files at its origin.
+Keep draft files separate from resources in Note conversations.
+
+Standalone or sticky Plan mode without a private draft permits only session-owned `sessions://current/work/` and `sessions://current/plans/` descendants for every source and destination.
+Shared, memory, ordinary, malformed, and root-only endpoints are denied before materialization.
+A private Plan draft also allows a separate patch entirely inside the draft.
+Requests carrying inherited Plan limits follow the same rule.
+Managed snapshots and accepted archives are immutable.
+
+Preserve user changes; unsaved buffer edits or a failed match block the whole patch.
+After a mismatch, check current contents and resend all intended operations.
+Only the result confirms what applied; revise user-rejected changes only on request.

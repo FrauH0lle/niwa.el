@@ -8,6 +8,7 @@
 (require 'gptel)
 (require 'imenu)
 (require 'xref)
+(require 'niwa-pipeline)
 (require 'niwa-tool-registry)
 (require 'niwa-tool-code)
 (require 'niwa-execution-target)
@@ -128,6 +129,28 @@ formatter without a compiled grammar."
        (eq 'path
            (cadr (assq 'file_path
                        (niwa-tool-args (niwa-tool-get name)))))))))
+
+
+(niwa-deftest niwa-tool-code/handler-status
+  (:vars ((file (make-temp-file "niwa-lookup-" nil ".txt")) result)
+   :before-each (niwa-tool-code--register)
+   :after-each (delete-file file))
+  (cl-letf (((symbol-function 'xref-find-backend) (lambda () (error "Index failed")))
+            ((symbol-function 'imenu--make-index-alist) (lambda () (error "Index failed")))
+            ((symbol-function 'treesit-available-p) (lambda () t))
+            ((symbol-function 'treesit-parser-list) #'ignore))
+    (niwa-pipeline--step-handler
+     (list :tool (niwa-tool-get ,name "niwa") :name ,name
+           :args (append (list :file_path file) ,args))
+     (lambda (context) (setq result context)) #'ert-fail)
+    (should (string-prefix-p ,prefix (plist-get result :result)))
+    (should (string-search ,reason (plist-get result :result)))
+    (should (eq 'error (plist-get result :handler-status))))
+  (name args prefix reason)
+  "xref-references" '(:identifier "foo") "Error searching for 'foo'" "Index failed"
+  "xref-definitions" '(:pattern "foo") "Error searching for pattern 'foo'" "Index failed"
+  "imenu" nil "Error listing symbols" "Index failed"
+  "tree-sitter" nil "Error getting tree-sitter info" "No tree-sitter parser")
 
 
 ;;

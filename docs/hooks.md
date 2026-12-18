@@ -393,6 +393,9 @@ can add context or persist oversized output. `:raw-result` is available
 for audit, formatting, redaction, or repair hooks that need the handler's
 original output.  Post-tool hooks cannot block already-completed tool side
 effects; they may replace feedback with `:updated-result` or add context.
+For `skill` inside live eval, rewrite the `skill` child's result to change
+both the Lisp value and the independently delivered guidance. Rewriting the
+outer `eval` result changes the expression output, not completed child deliveries.
 
 A `:continue nil` decision from `PreToolUse`, `PostToolUse`, or
 `PostToolUseFailure` stops the turn, matching Claude Code's `continue: false`.
@@ -581,7 +584,8 @@ Shell hooks are arbitrary code in their resource environment.  Project-file
 commands run on the target and must not run unless the workspace hook config
 is trusted. Opening a workspace with `M-x niwa` or `M-x niwa-in-directory`
 asks one question if it has project hook configs, executable skill manifests,
-or enabled plugin hooks awaiting review. A plain project never prompts.
+enabled plugin hooks or [prompt overrides](#project-prompt-overrides) awaiting
+review. A plain project never prompts.
 Trust lets these hooks run and skills use tools; either way the agent runs
 with your permissions. Niwa has no sandbox.
 
@@ -598,8 +602,8 @@ By default:
 - project `.agents/hooks.*`, `.niwa/hooks.*`, and `SKILL.md` hook declarations
   are ignored until the user trusts them for that workspace. Untrusted skills
   still provide their text, but skip executable shell and Elisp injections.
-- trust state lives under user state. Each record holds a workspace id, a
-  hook config or skill manifest's path and hash, and the hash of each project
+- trust state lives under user state. Each hook or skill grant holds a
+  workspace id, the config or manifest's path and hash, and the hash of each project
   script named by its hook commands or shell injections. A script hash counts
   only for the record that admitted the command, so another workspace's
   approval of the same path does not extend to this one.
@@ -678,6 +682,35 @@ authority. Trust the handler implementation as well as its configuration.
 
 `PermissionDenied` observes refusals from `PreToolUse` and native state-path
 checks. It may add feedback but cannot unblock the call.
+
+### Project prompt overrides
+
+`AGENTS.md` supplies workspace instructions without a trust decision. A file
+under `.niwa/prompts/` can instead **replace system instructions or a tool
+description**. The interactive trust review shows the Markdown contents
+alongside the paths of any hooks and scripts in the same question. Read the
+whole list before accepting. A prompt grant never authorizes a hook, skill,
+script or tool call, and disabling `niwa-hooks-require-project-trust` does not
+waive prompt review.
+
+Approval binds the workspace, path and SHA-256 of the **exact file bytes**.
+Niwa uses the text decoded from those same checked bytes, not a second read
+of the path. Even changing only the header or line endings invalidates the
+match. Until you approve the new version, the next request uses the user
+override or built-in instead. Run `M-x niwa-hooks-trust-project` to review
+changes without reopening the workspace. `niwa-hooks-reload` does not approve
+them.
+
+The trust database (`trusted-hooks.eld` under `niwa-user-dir`) and prompt
+files must be regular files with no symbolic or hard links. An unreadable or
+invalid database grants no trust and is left in place for repair. By default,
+Niwa's native write tools treat that database and the user `prompts/` tree
+as read-only. This is not an operating-system sandbox.
+
+Reviewing a Markdown file does not make it an active component. Only the
+[interactive files listed in ADR 0070](adr/0070-compose-system-prompts-from-ordered-profiles.md#versioned-prompt-overrides)
+can supply overrides. The ADR also describes the header, precedence and how
+to inspect a change to the built-in prompt.
 
 ## Emacs API
 
@@ -758,8 +791,8 @@ second line such as `blocked by PreToolUse: reason`.
 Useful commands:
 
 - `niwa-hooks-list`: show effective hooks for the current session.
-- `niwa-hooks-trust-project`: trust the current project's hook files, skill
-  manifests, and their scripts. It lists every file before recording trust.
+- `niwa-hooks-trust-project`: review the current project's hooks, skill
+  manifests, scripts, enabled plugin hooks and prompt overrides.
 - `niwa-hooks-run-dry`: show which native and declarative hooks would
   run for an event/matcher target without executing Elisp or shell
   handlers.

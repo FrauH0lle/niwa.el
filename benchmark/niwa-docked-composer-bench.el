@@ -208,7 +208,7 @@ CPU time."
          (view (generate-new-buffer "*Benchmark view*")))
     (unwind-protect
         (progn
-          (setf (niwa-session-preset-name session) 'niwa-implement)
+          (setf (niwa-session-preset-name session) 'niwa-standard)
           (with-current-buffer data
             (niwa--transcript-org-mode)
             (setq-local niwa--session session niwa--workspace workspace

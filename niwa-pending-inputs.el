@@ -83,7 +83,7 @@
                   "niwa-coordination" (session))
 
 ;; `niwa-compact-run'
-(defvar niwa-compact-run-in-flight)
+(defvar niwa-compact-run-in-flight nil)
 
 ;; `niwa-schedule'
 (declare-function niwa-schedule-wake-request-context "niwa-schedule" (mailbox))
@@ -1167,6 +1167,9 @@ removed only when the resulting prompt reaches its transcript commit boundary."
               session)
              (niwa-view--drop-disallowed-guest-skills session data-buffer)
              (when-let* ((entry (niwa-view--next-follow-up session data-buffer))
+                         ;; Publishing intent can yield to another drain before
+                         ;; a prompt hook or request owns the session.
+                         ((not (eq (plist-get entry :state) 'dispatching)))
                          (kind (niwa-view--pending-follow-up-kind entry))
                          (input (niwa-view--pending-input-text entry)))
                (let ((dropped-file-grants (plist-get entry :dropped-file-grants)))
@@ -1267,7 +1270,11 @@ removed only when the resulting prompt reaches its transcript commit boundary."
                    ;; retraction from deleting attachment files an
                    ;; in-flight prompt is about to read.
                    (plist-put entry :state 'dispatching)
-                   (niwa-recovery-save-now session)
+                   (condition-case err
+                       (niwa-recovery-save-now session)
+                     ((error quit)
+                      (plist-put entry :state nil)
+                      (signal (car err) (cdr err))))
                    (plist-put entry :delivering t)
                    ;; A blocked dispatch reports through its own callback,
                    ;; but preparation and the submit hook re-signal instead,
@@ -1381,6 +1388,9 @@ Only an idle data buffer with a live root view qualifies."
               (session (buffer-local-value 'niwa--session data-buffer))
               ((buffer-live-p
                 (buffer-local-value 'niwa--view-buffer data-buffer)))
+              ;; Only successful compaction should offer the held input.  An
+              ;; enqueue timer could otherwise run just after cancellation.
+              ((not (buffer-local-value 'niwa-compact-run-in-flight data-buffer)))
               ((not (buffer-local-value 'niwa--current-request
                                         data-buffer))))
     (cond

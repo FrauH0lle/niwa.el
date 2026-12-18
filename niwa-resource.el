@@ -596,6 +596,11 @@ Return a plist containing decoded `:fragment', canonical `:raw', and pointer
   "Return the private workspace request address for ID."
   (concat "workspace://requests/" (niwa-resource-encode-component id)))
 
+(defun niwa-resource-root-caller-p (context)
+  "Return non-nil if CONTEXT represents a root, not a retained agent."
+  (and (not (plist-get context :invocation))
+       (member (plist-get context :origin) '(nil "/root"))))
+
 (defun niwa-resource--workspace (context session)
   "Return the workspace represented by CONTEXT and SESSION."
   (or (plist-get context :workspace)
@@ -764,7 +769,10 @@ SCHEME is nil, include roster metadata without resolving skill identities."
           :decode-component #'niwa-resource--decode-component
           :owner (and (eq scheme 'sessions) session (niwa-session-session-id session))
           :turns-p (and session (niwa-session-save-path session) t)
-          :output-prefix (and session (niwa-resource-output-prefix session))
+          :output-prefix (when (and (eq scheme 'sessions) session)
+                           (if (string-prefix-p "current/" tail)
+                               "sessions://current/executions/output/"
+                             (niwa-resource-output-prefix session)))
           :session-addresses
           (when (and (eq scheme 'sessions)
                      (string-match-p "\\`[^/]*\\(?:/\\(?:t[^/]*\\|g[^/]*\\)?\\)?\\'" tail))
@@ -1298,7 +1306,12 @@ Each element is (RELATIVE . ACCESSES), ACCESSES being (SESSION . TIME) rows."
        (t
         (format "%s plans: draft %s; acceptance: %s; execution: %s\n%s"
                 (if live "Live" "Saved")
-                (if (seq-find (lambda (f) (not (string-prefix-p "accepted-" f))) files) "available" "none")
+                (if (seq-some (lambda (file)
+                                (let ((logical (concat prefix file)))
+                                  (not (or (string-prefix-p "local/plans/accepted-" logical)
+                                           (member logical published)))))
+                              files)
+                    "available" "none")
                 (or (plist-get metadata :status) 'none)
                 (or (plist-get (plist-get metadata :implementation-retry) :step)
                     (when (plist-get metadata :accepted-path)
@@ -1790,7 +1803,7 @@ context.  Other retained agents and their activity remain untouched."
               (unless (and (niwa-skill-model-invocable-p skill)
                            (niwa-skill-effective-model-invocable-p skill))
                 (if (niwa-skill-user-invocable-p skill)
-                    "[user-only]" "[no model invocation]"))
+                    "[guidance available; user-only invocation]" "[no model invocation]"))
               (niwa-skill-description skill))))
 
 (defun niwa-resource--skill-list-result (session operation)
@@ -1912,7 +1925,11 @@ the union index read, which already tolerates missing roots."
                       "\nniwa://quotas/ - Fetch fresh account-wide subscription quotas for all supported backends; append an encoded backend name for one.")))))
       ('skill
        (if (null (plist-get data :source-file))
-           (niwa-resource--skill-list-result session operation)
+           (let ((catalog (niwa-resource--skill-list-result session operation)))
+             (if (plist-get context :limited-read)
+                 (concat "Inspection lists descriptions only; opening skill sources requires ordinary read.\n"
+                         catalog)
+               catalog))
          (signal 'niwa-resource-unavailable
                  (list "Internal resource error: skill file reached discovery execution"))))
       ((guard (and (eq scheme 'workspace) (equal (car components) "notes")))
@@ -1922,14 +1939,14 @@ the union index read, which already tolerates missing roots."
              :history-caller session :history-allowed-ids (niwa-coordination-external-task-ids session)))
       ((and 'sessions (guard (equal (cadr components) "attachments")))
        (unless (and session (equal (car components) (niwa-session-session-id session))
-                    (null (plist-get context :invocation)) (member (plist-get context :origin) '(nil "/root")))
+                    (niwa-resource-root-caller-p context))
          (signal 'niwa-resource-unavailable '("Attachment unavailable")))
        (list :history-workspace (niwa-session-workspace session) :history-components components
              :history-caller session :history-root (plist-get data :address)))
       ((and 'sessions (guard (equal (cadr components) "history")))
        (let ((result (niwa-resource--session-history session components operation)))
          (if (and (listp result) (plist-get result :history-caller)
-                  (not (plist-get context :invocation)) (member (plist-get context :origin) '(nil "/root")))
+                  (niwa-resource-root-caller-p context))
              (plist-put result :attachment-links t)
            result)))
       ((or 'workspace 'sessions)
@@ -2365,8 +2382,7 @@ errors before any content or handler is reached."
                      (and working (plist-get parsed :dynamic-p))))
         (signal 'niwa-resource-error '("Patch targets must name a file descendant")))
       (when (and (eq scheme 'workspace) (equal (car components) "requests")
-                 (or (plist-get context :invocation)
-                     (not (member (plist-get context :origin) '(nil "/root")))))
+                 (not (niwa-resource-root-caller-p context)))
         (signal 'niwa-resource-error '("Private requests are available only to /root")))
       (cond
        (working

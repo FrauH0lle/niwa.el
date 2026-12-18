@@ -31,9 +31,11 @@
 (defun niwa-tool-delegate--launch-request (args)
   "Return the launch request ARGS name, for `niwa-launch-resolve'."
   (list :preset (when-let* ((preset (niwa-tool-delegate--arg args :preset)))
-                  (intern preset))
+                  (or (intern-soft preset)
+                      (niwa-launch--reject 'unlisted-preset "Preset %s is not on the launch menu" preset)))
         :workload (when-let* ((workload (niwa-tool-delegate--arg args :workload)))
-                    (intern workload))
+                    (or (intern-soft workload)
+                        (niwa-launch--reject 'unknown-workload "Unknown workload %s" workload)))
         :model (niwa-tool-delegate--arg args :model)
         :effort (niwa-tool-delegate--arg args :effort)))
 
@@ -133,26 +135,26 @@
    :args ((action string :required "What to do."
                   :enum ["start" "report"])
           (assignment string :optional
-                      "For start: everything the new session needs; it sees nothing else of this conversation.")
+                      "Required for start: the full assignment, or a short routing note for a Router offer.")
           (preset string :optional
-                  "For start: the destination preset. Omit for the owner's default.")
+                  "New task only: destination preset. Omit for the owner's default.")
           (workload string :optional
-                    "For start: a workload such as verifier, to take its model tier from the preset.")
+                    "New task only: workload name from the destination preset, such as verifier.")
           (model string :optional
-                 "For start: BACKEND:MODEL, only when the owner's launch menu allows it.")
-          (effort string :optional "For start: reasoning effort.")
+                 "New task only: BACKEND:MODEL allowed by the owner's launch policy.")
+          (effort string :optional "New task only: reasoning effort.")
           (task_session string :optional
-                        "For start: task to follow up with.")
+                        "For a follow-up start: ID of a task this session launched, with no outstanding request.")
           (thread string :optional "New start: known workspace://inbox/CONNECTION/threads/ID link.")
           (connection string :optional "Threadless Router start only: connection from the offer.")
           (event_ref string :optional "Threadless Router start only: event reference from the same offer.")
           (state string :optional
-                 "For report: progress, ready, blocked, failed or dropped; default ready."
+                 "For report: defaults to ready (final)."
                  :enum ["progress" "ready" "blocked" "failed" "dropped"])
           (summary string :optional
-                   "For report: outcome and evidence, or where you are.")
+                   "Required for report: nonblank outcome and evidence, progress or blocker.")
           (question string :optional
-                    "For report: your one open question for the owner. Omit to keep it; \"\" clears it."))
+                    "Nonfinal reports: omit to keep the open question, replace it with text or clear it with \"\". Blocked requires an open question."))
    :groups (util)))
 
 (provide 'niwa-tool-delegate)

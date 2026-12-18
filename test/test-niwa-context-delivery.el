@@ -190,29 +190,28 @@
                  (data (list :messages [(:role "user" :content "Current user task")]))
                  (fsm (gptel-make-fsm :info (list :buffer (current-buffer)
                                                   :backend backend :data data
+                                                  :tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read")))
                                                   :position (point-marker))))
-                 (system (niwa-system-build-prompt 'main :retained t
+                 (system (niwa-system-build-prompt 'standard :retained t
                                                       :session session)))
             (niwa-context-delivery-stage fsm)
-            ;; Without instructions or a Goal, workspace-config, goal-policy and
-            ;; active-goal are empty on first delivery and stay out.
-            (should (= 6 (length (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))
+            ;; Workspace instructions, Goals, and memory are empty on first delivery.
+            (should (= 5 (length (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))
             ;; Retrying undelivered staging neither acknowledges nor duplicates it.
             (niwa-context-delivery-stage fsm)
-            (should (= 6 (length (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))
+            (should (= 5 (length (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))
             (niwa-reminders--handle-inject fsm)
             (let ((body (plist-get (car (last (append (plist-get data :messages) nil)))
                                    :content)))
               (should-not (string-search "Inspect fixture state." body))
               (should (string-search "## Skills\n" body))
               (dolist (text '("## Environment\n" "## Tools\n"
-                              "## Memory\n" "## Journal\n" "## Resources\n" "<env>"
+                              "## Journal\n" "## Resources\n" "`sessions://`" "<env>"
                               "Unreviewed digests: 1" "journal lesson"
-                              "Read `skill://` for descriptions and available instructions."
-                              "### Available indexes"))
+                              "Read `skill://` for descriptions and available instructions."))
                 (should (string-search text body)))
               (should-not (string-match-p "## [^\n]+\n+## " body))
-              (should-not (string-search "## Memory context" body)))
+              (should-not (string-search "## Memory" body)))
             (let ((prefix (copy-tree (plist-get data :messages) t)))
               (niwa-context-delivery-stage fsm)
               (should-not (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))
@@ -240,7 +239,7 @@
                   (should-not (string-search text body)))
                 (should (string-search "### Available indexes" body)))
               (should (equal prefix (cl-subseq (plist-get data :messages) 0 (length prefix))))
-              (should (equal system (niwa-system-build-prompt 'main :retained t
+              (should (equal system (niwa-system-build-prompt 'standard :retained t
                                                                :session session))))
             ;; Filtering only the latest memory delivery rearms that section,
             ;; even though its newer audit record remains in the source buffer.
@@ -259,6 +258,7 @@
                                   (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries)
                                   :key (lambda (item) (plist-get item :type)))))
               (should entry)
+              (should (string-search "None currently available or active." (plist-get entry :body)))
               (should-not (string-search "[Fact]" (plist-get entry :body))))
             (niwa-reminders--handle-inject fsm)
             ;; Repository changes neither rewrite history nor repeat current facts.
@@ -286,7 +286,7 @@
             (niwa-reminders--handle-inject fsm)
             (niwa-context-delivery-stage fsm)
             (should-not (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))
-            (should (equal system (niwa-system-build-prompt 'main :retained t
+            (should (equal system (niwa-system-build-prompt 'standard :retained t
                                                              :session session)))
             ;; Loss of the map explicitly clears the previous journal observation.
             (delete-file (file-name-concat (niwa-journal-store-directory root)
@@ -336,19 +336,26 @@
             ;; Filtering payload history rearms delivery even if source is intact.
             (setf (plist-get data :messages) [(:role "user" :content "Selected new task")])
             (niwa-context-delivery-stage fsm)
-            ;; The retired Goal and the deleted journal are empty and no longer
-            ;; delivered, so their "None" is not re-sent.
-            (should (= 6 (length (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))
+            ;; Empty observations are not resent after their earlier state is filtered.
+            (should (= 5 (length (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))
+            (niwa-reminders--handle-inject fsm)
+            (with-temp-file (file-name-concat root ".agents/memory/MEMORY.md")
+              (insert "- [Fact](fact.md) - restore remembered context\n"))
+            (niwa-context-delivery-stage fsm)
             (niwa-reminders--handle-inject fsm)
             ;; Removing the retained observations (compaction or rewind) rearms delivery.
             (erase-buffer)
             (set-marker (plist-get (gptel-fsm-info fsm) :position) (point-max))
             (niwa-context-delivery-stage fsm)
-            (should (= 6 (length (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))))))
+            (let* ((entries (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries))
+                   (memory (cl-find 'context-memory entries :key (lambda (item) (plist-get item :type)))))
+              (should (= 6 (length entries)))
+              (should (string-search "restore remembered context" (plist-get memory :body))))))
       (delete-directory root t)))
 
-  :doc "an empty first delivery skips workspace-config, goal-policy, active-goal and journal"
+  :doc "an empty first delivery skips workspace-config, Goal, memory, journal and resources"
   (let* ((root (make-temp-file "niwa-empty-first-" t))
+         (niwa-memory-dirs '(".agents/memory/"))
          (workspace (niwa-workspace--create :root (file-name-as-directory root)
                                                :id root :type 'project :name "empty"))
          (session (niwa-session-create "empty" workspace)))
@@ -363,7 +370,7 @@
                                   (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries)))))
             (should (memq 'context-environment types))
             (dolist (type '(context-workspace-config context-goal-policy
-                            context-active-goal context-journal))
+                            context-active-goal context-memory context-journal context-resources))
               (should-not (memq type types)))
             ;; Negative control: real guidance that ends with the empty
             ;; sentence is not empty and must still reach the model.
@@ -376,6 +383,45 @@
                                   :key (lambda (e) (plist-get e :type)))))
               (should entry)
               (should (string-search "Always run make check." (plist-get entry :body))))))
+      (delete-directory root t)))
+
+  :doc "inspection-only Read skips initial Resources but clears a delivered roster once"
+  (let* ((root (make-temp-file "niwa-context-resources-" t))
+         (workspace (niwa-workspace--create :root root))
+         (session (niwa-session--create :workspace workspace :working-directory root
+                                        :tool-inspections '((:inspect tools))))
+         (niwa-context-components '(resources))
+         (gptel--known-backends nil)
+         (backend (gptel-make-openai "context-resources" :key "test"
+                                     :host "example.test" :models '(test))))
+    (unwind-protect
+        (with-temp-buffer
+          (setq-local niwa--session session)
+          (niwa-session-set-root-buffer session (current-buffer))
+          (insert "Task\n")
+          (let* ((limit (list :owner session :session session :native '(tools)))
+                 (info (list :buffer (current-buffer) :backend backend :position (point-marker)
+                             :data (list :messages [(:role "user" :content "Task")])
+                             :tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read")))
+                             :niwa-limited-read limit))
+                 (fsm (gptel-make-fsm :info info)))
+            (should (eq 'native (niwa-tools-inspection-allowed-p session fsm 'tools)))
+            (niwa-context-delivery-stage fsm)
+            (should-not (plist-get info :niwa-reminder-entries))
+            (plist-put info :niwa-limited-read nil)
+            (niwa-context-delivery-stage fsm)
+            (should (string-search "sessions://current/attachments/"
+                                   (plist-get (car (plist-get info :niwa-reminder-entries)) :body)))
+            (niwa-reminders--handle-inject fsm)
+            (plist-put info :niwa-limited-read limit)
+            (niwa-context-delivery-stage fsm)
+            (let ((entries (plist-get info :niwa-reminder-entries)))
+              (should (length= entries 1))
+              (should (eq 'context-resources (plist-get (car entries) :type)))
+              (should (string-search "None currently available or active." (plist-get (car entries) :body))))
+            (niwa-reminders--handle-inject fsm)
+            (niwa-context-delivery-stage fsm)
+            (should-not (plist-get info :niwa-reminder-entries))))
       (delete-directory root t)))
 
   :doc "expiry replaces a delivered journal observation even with a warm journal cache"
@@ -474,8 +520,9 @@
           (let ((agent (niwa-agent-freeze (niwa-agent-default))))
             (setq-local niwa--agent-invocation
                         (niwa-agent-invocation--create
-                         :agent agent
-                         :tool-catalog '((("niwa" "imenu") . "Outline")))))
+                         :agent agent :parent-session session :path "/root/worker"
+                         :tool-catalog '((("niwa" "imenu") . "Outline")
+                                         (("niwa" "read") . "Read files")))))
           (setq-local gptel-tools
                       (list (niwa-tool-gptel-tool (niwa-tool-get "eval"))))
           (let ((fsm (gptel-make-fsm :info (list :buffer (current-buffer)
@@ -494,6 +541,8 @@
                 (should-not (memq type types)))
               (should (string-search "PROJECT-RULE-7731" body))
               (should (string-search "<env>" body))
+              (should (string-search "`sessions://`" body))
+              (should-not (string-search "sessions://current/attachments/" body))
               (should-not (string-search "ROOT-ONLY-OBJECTIVE" body))
               (should (string-search "imenu" tools))
               (should-not (string-search "task-write" tools)))))

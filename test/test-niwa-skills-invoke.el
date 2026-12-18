@@ -2143,6 +2143,7 @@ description: Yell
       (setq-local niwa--current-request (niwa-request--create :session niwa--session :fsm fsm)
                   gptel-tools (mapcar (lambda (name) (niwa-tool-gptel-tool (niwa-tool-ensure name)))
                                       '("read" "skill")))
+      (setf (gptel-fsm-info fsm) (plist-put (gptel-fsm-info fsm) :tools gptel-tools))
       (setf (niwa-session-skills niwa--session)
             (cl-loop for (name description) in '(("brief" "Inspect") ("empty" nil)
                                                  ("n" "xxxxxxxxxxxxxxxxxxxxxxxxxxxx"))

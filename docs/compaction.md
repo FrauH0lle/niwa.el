@@ -78,7 +78,8 @@ automatic gates:
 - the pre-send prompt transform for ordinary user requests.
 - the continuation WAIT gate before tool-result follow-up requests.
 
-Click **compact on/off** in the chat's top status strip to toggle these
+With `niwa-compaction` set to `legacy` (the default), click **compact on/off**
+in the chat's top status strip to toggle these
 automatic gates for the open session. This overrides `niwa-compact-auto`
 locally, not its global default or another chat's setting. Closing and reopening
 the session restores the configured default. Re-enabling also clears the
@@ -88,11 +89,47 @@ works when automatic compaction is off. Claude Code instead shows the
 non-interactive **compact provider** label and refuses `/compact`. Continue
 the conversation; Claude compacts its own history automatically.
 
+Set `niwa-compaction` to `t` before opening a root gptel chat for
+[model-directed context](reminders.md#working-context-opt-in). Both automatic
+gates are then off. **compact manual** is not a toggle. `/compact` still works,
+including when the preset or mode does not offer the live Eval editor.
+Switching back to `legacy` uses ordinary history, not the working selection;
+it does not undo a summary.
+
+Retained gptel agents bypass their continuation summary gate only for
+requests [eligible for the editor](reminders.md#working-context-opt-in).
+Other gptel agents keep their usual automatic policy, even when the root
+uses model-directed context. Native Claude children still compact natively.
+
+In both strategies the root and agent chat dispatchers check the realized
+request, including staged reminders and tool results, against usable input.
+An over-budget estimate ends the request before transport, without consuming
+those reminders or undoing completed tools. Telemetry records `context-refused`
+with the estimated and usable tokens, not a dispatch or a new usage baseline.
+The estimate is not a provider token count. Compact manually or use a larger
+window; the summary request must also fit its own budget.
+
+Manual `/compact` keeps an unanswered submission after the last completed
+boundary verbatim in the saved successor, even with aggressive compaction.
+It is not summary input. Send a follow-up to continue. With no completed
+history to summarize, use a larger window instead.
+
 During auto-compaction the view reuses the request progress row and
 changes its status to `Compacting...`. When compaction completes, the
 original request continues and the spinner returns to `Thinking...`.
 The slash/manual command remains useful when the user wants to compact
 with custom instructions.
+
+While Niwa compacts a root gptel chat, `C-c RET` and `C-c TAB` put ordinary
+messages in the existing follow-up queue, not in the summary or the current
+turn. Each starts a separate turn in queue order once delivery is allowed.
+A newer composer draft holds delivery until you clear or send it.
+
+| Compaction outcome | When Niwa checks the queue |
+|---|---|
+| Manual success | After the compaction callback finishes. |
+| Automatic success | After the original request resumes and its turn finishes successfully. |
+| Failure or cancellation | Neither triggers delivery. Messages stay pending for a later delivery check or explicit Resume (`C-c C-r`). |
 
 Standalone Plan's Here/Summary context uses the same aggressive root
 compaction runner before implementation. It selects the full compactable
@@ -294,9 +331,19 @@ That wrapper injects and commits reminders only after any rebuild, immediately
 before calling the original wait handler, so staged events cannot be
 committed into a payload that compaction later discards.
 
+With an active [working selection](adr/0142-edit-the-working-selection.md),
+root continuation compaction protects the current batch from its recorded
+start. This can summarize more of the current turn than the ordinary last
+response boundary. The summary includes the selection as a unit, even if a
+moved exchange would otherwise straddle the retained tail. Notes enter the
+summary as assistant evidence, not as Org controls. Archive ranges still refer
+to the original transcript. When rebuilding the request, normalize pending
+tool roles before checking retained provider fragments, just as on save.
+
 Continuation compaction supports the active persisted session segment and a
-persisted sub-agent transcript.  Agent compaction is considered only in the
-agent FSM's continuation `WAIT`, after the preceding response and tool result
+persisted sub-agent transcript. With automatic summaries enabled, agent
+compaction is considered only in the agent FSM's continuation `WAIT`,
+after the preceding response and tool result
 have settled and immediately before gptel would send the follow-up request.
 Initial requests and streaming responses are never interrupted.
 
@@ -480,7 +527,9 @@ and replaces native media with textual kind/MIME/path placeholders. Transcript
 text and hook additions remain untrusted evidence below the fixed prompt.
 `skill` results are exempt from the ordinary output cap: they carry authored
 instructions that must remain available as evidence after cold resume loses
-the live invocation records. Later user retirement/correction remains in its
+the live invocation records. For live eval only the skill prefix identified
+by that call's render data is exempt; the remaining Lisp output stays bounded.
+Later user retirement/correction remains in its
 original conversation order. Full instruction results count toward the existing
 generator input-size gate; they are not promoted to summarizer instructions.
 
@@ -693,6 +742,7 @@ model-facing workload shares it:
 
 Compaction-specific settings follow their owners:
 
+- working context: `niwa-compaction` (default `legacy`)
 - facade: `niwa-compact-auto` (default `t`)
 - estimation: `niwa-compact-estimation-token-threshold` (default `0.80`)
 - estimation: `niwa-compact-estimation-image-token-estimate` (default `1844`)

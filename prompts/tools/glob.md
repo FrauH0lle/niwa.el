@@ -1,33 +1,16 @@
-Find files by name patterns, including hidden and ignored files except
-version-control metadata.
+Find files by name, including hidden and ignored files but excluding version-control metadata.
+Use a relative pattern such as `src/**/*.{js,ts}`; absolute patterns and `..` are rejected.
+Literal directory prefixes select the search root before case-insensitive matching.
+A missing prefix returns no matches.
 
-Use grep for file contents and read for a known file.
+Use `path` for a file collection such as `workspace://work/`, `sessions://current/executions/output/`, `niwa://docs/` or a selected `skill://` package.
+`memory://` excludes `memory://journal/`; search them separately.
+At `tools://`, `skill://`, `info://`, `niwa://presets/`, `niwa://models/`, `mcp://` or a selected MCP server, match whole names ignoring case with `*`, `?` or bracket classes, not percent-encoded addresses.
+`sessions://` and `workspace://history/` match session IDs, not titles.
+`sessions://SID/agents/` matches paths like `root/review/*`; `sessions://SID/history/turns/` matches saved exchange IDs.
+Live history and agent results do not support glob.
+`artifact://` matches IDs; `artifact://ID/files` matches authored paths.
 
-- Patterns such as `**/*.ts`, `*.{js,jsx}`, and `src/**/*.py` are relative to
-  `path`, which defaults to the session working directory. Absolute patterns
-  and parent traversal are rejected; set `path` to the intended search root.
-- Supported resources: `workspace://work/`, `sessions://current/work/`, `sessions://current/plans/`, `sessions://current/executions/output/`, a selected `skill://` package,
-  curated `memory://` or its descendants, separate `memory://journal/` evidence,
-  `workspace://history/` (match saved session IDs),
-  `workspace://notes/` or a returned note UUID address, and `niwa://docs/` or its descendants.
-  Use `sessions://` to match workspace session IDs, not titles, and
-  `workspace://requests/` for your private request IDs.
-  At `sessions://SID/tasks/` match task IDs.
-  Match wake-up, job and run IDs under the corresponding schedule links.
-  At `sessions://SID/agents/` match paths such as `root/review/*`.
-  Match visible names or IDs under `workspace://connections/` and `workspace://inbox/`.
-  Match workspace IDs under `artifact://` or authored paths under `artifact://ID/files`.
-  For local artifacts, match numbers under `artifact://ID/versions/` or discussion
-  IDs under `artifact://ID/discussions/`. Use grep for contribution history.
-  Use `workspace://outbox/` to match outgoing item IDs.
-  At `tools://` (callable names), `skill://`, `info://`, `info://MANUAL`,
-  `niwa://presets/`, `niwa://models/`, a backend directory, `mcp://` or a selected MCP server,
-  match whole names (not their percent encoding) with `*`, `?`
-  or bracket classes, ignoring case. Live history and agent results do not support glob.
-- Results are newline-separated paths or resource addresses, with unspecified
-  ordering and a default cap of 100 entries. Timeouts (20 seconds by default)
-  and output limits label partial results; narrow the path or pattern to continue.
-- For resource aliases and detailed search limits, read
-  `niwa://docs/tools/files.md`. If unavailable, stay within the known contract.
-
-glob(pattern="**/*.test.js", path="src") finds test files beneath src.
+Results are unordered paths or addresses, capped at 100 entries and 30 KiB.
+After truncation or a timeout (default 20 seconds), narrow `path` or `pattern`.
+See `niwa://docs/tools/files.md` for other searchable collections, aliases and limits.

@@ -112,11 +112,13 @@ path.  READ-TURN is the session turn count when the file was last
 read by a tool, or nil if never.  MODIFIED-TURN is the same for tool
 modifications.  READ-OFFSET and READ-LIMIT capture the arguments of
 the last read call so that repeated read calls over the same range
-can be deduplicated when the on-disk mtime is unchanged."
+can be deduplicated when the on-disk mtime is unchanged.  READ-CALL-ID
+identifies that result when checking an edited working context."
   read-turn
   modified-turn
   read-offset
-  read-limit)
+  read-limit
+  read-call-id)
 
 (cl-defstruct (niwa-file-cache (:constructor niwa-file-cache--create))
   "LRU-bounded workspace file cache.

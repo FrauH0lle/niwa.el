@@ -136,7 +136,7 @@
 (niwa-deftest niwa-tool-notify/authority ()
   ,test
   (test)
-  :doc "the standard root offers notify without widening custom or child rosters"
+  :doc "an explicit native notify grant does not widen custom or child rosters"
   (niwa-tool-notify-test--with-request
     (let ((gptel-tools nil)
           (niwa-preset--registry nil))
@@ -144,7 +144,9 @@
       (niwa-preset--post 'notice-test nil)
       (should (equal '("read") (mapcar #'niwa-tool-name (niwa-tools-native-roster fsm))))
       (niwa--define-presets)
-      (niwa-preset--post 'niwa-implement nil)
+      (niwa-preset--post 'niwa-standard nil)
+      (should-not (member "notify" (mapcar #'niwa-tool-name (niwa-tools-native-roster fsm))))
+      (niwa-preset-add-session-tool '(:tool "notify"))
       (should (member "notify" (mapcar #'niwa-tool-name (niwa-tools-native-roster fsm))))
       (setq-local niwa--agent-invocation
                   (niwa-agent-invocation--create :parent-session session :path "/root/child"))

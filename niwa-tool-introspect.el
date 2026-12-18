@@ -342,16 +342,16 @@ Source is preferred over compiled files within one directory."
   "Register the native Emacs introspection tools."
   (niwa-define-tool
    :name "emacs-describe"
-   :description "Read a symbol's or library's documentation, source, location, Info manual section, or global value from the running Emacs."
-   :summary "Read an Emacs function, variable or library's documentation, source, location, manual section or current value."
+   :description "Inspect a symbol, a variable's default value or a library's source or location in the running Emacs."
+   :summary "Read Emacs symbol documentation, source, location, Info or variable defaults, or locate a library and read its source."
    :prompt-file "prompts/tools/emacsdescribe.md"
    :handler #'niwa-tool-introspect--describe
    :args ((symbol string :required
                   "Exact function, variable or library name, such as \"mapcar\", \"fill-column\" or \"subr-x\".")
-          (aspect string :required "What to read."
+          (aspect string :required "Libraries support source and location; value requires a variable."
                   :enum ["documentation" "source" "location" "manual" "value"])
           (kind string :optional
-                "What SYMBOL names. Omit to infer: a defined function, else a variable, else a library for source or location."
+                "Defaults to a defined function, then a bound variable, then a library for source or location. Ignored for manual."
                 :enum ["function" "variable" "library"]))
    :groups (elisp)
    :read-only-p t

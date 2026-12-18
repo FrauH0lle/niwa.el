@@ -26,7 +26,7 @@
    :args ((command string :required
                    "The bash command to execute from the session working directory. Can include pipes and standard shell operators.")
           (description string :required
-                       "Short active label of three to six words, such as Run tests. Give one on every call: it names the command in background work and completion notices.")
+                       "Active label of three to six words for background work and completion notices, e.g. Run focused tests.")
           (yield_time_ms integer :optional
                          "Milliseconds to wait before yielding a still-running command. Defaults to 10000; range 250-30000."
                          :minimum 250 :maximum 30000)
@@ -46,9 +46,9 @@
    :args ((command string :required
                    "Watcher command to execute from the session working directory. Each stdout line is an event.")
           (description string :required
-                       "Short description of what is being watched, shown on every event.")
+                       "Nonempty label for the watcher and its event notifications.")
           (timeout_ms integer :optional
-                      "monitor lifetime in milliseconds. Defaults to 300000 (5 minutes); re-arm explicitly after expiry."
+                      "Lifetime from process start in milliseconds. Defaults to 300000 (5 minutes); range 1000-3600000."
                       :minimum 1000 :maximum 3600000))
    :async-p t
    :max-result-size 30000
@@ -64,9 +64,9 @@
    :args ((execution_id string :required
                         "Your yielded execution ID from bash, eval (batch), or monitor.")
           (chars string :optional
-                 "Input to send. Omit or use an empty string to poll. eval rejects non-empty input. Ordinary input requires a bash PTY; a single Ctrl-C interrupts bash or monitor.")
+                 "Omit or pass an empty string to poll. Send text to a bash PTY or a single Ctrl-C to request a bash or monitor interrupt (not on Windows). Batch eval only accepts polls.")
           (yield_time_ms integer :optional
-                         "Wait before returning: polls default to 5000ms and clamp positive shorter waits to 5000ms (maximum 300000); input defaults to 250ms (250-30000)."
+                         "Wait in milliseconds (250-300000). Polls default to 5000 with a 5000 minimum; input defaults to 250 with a 30000 maximum."
                          :minimum 250 :maximum 300000))
    :async-p t
    :max-result-size 30000
@@ -95,7 +95,7 @@
                 :enum ["live" "batch"])
           (preserve_ui boolean :optional "Live only: restore window layout before bridge waits and on return. Defaults to true.")
           (yield_time_ms integer :optional
-                         "Batch only: milliseconds to wait before yielding an execution_id. Defaults to 10000."
+                         "Batch only: milliseconds to wait before yielding an execution_id. Defaults to 10000; range 250-30000."
                          :minimum 250 :maximum 30000))
    :async-p t
    :max-result-size 30000

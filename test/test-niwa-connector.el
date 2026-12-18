@@ -21,6 +21,7 @@
 (require 'niwa-coordination)
 (require 'niwa-pending-inputs)
 (require 'niwa-pipeline)
+(require 'niwa-presets)
 (require 'niwa-resource)
 (require 'niwa-workspace)
 (require 'niwa-workspace-inbox)
@@ -971,6 +972,8 @@ Return its exit status; a connector refusal exits with 73."
                               :inbox (:on_new_thread ask-router
                                       :start_rules ((:name "mention" :when (:mentions_agent t))))))
       (niwa--ensure-chat-preset chat)
+      (when (eq action 'bind)
+        (with-current-buffer chat (niwa-preset-add-session-tool '(:tool "inbox"))))
       (cl-labels ((offer (id)
                     (niwa-workspace-inbox-submit
                      workspace connection `(:event-id ,id :thread-id ,thread
@@ -1038,7 +1041,10 @@ Return its exit status; a connector refusal exits with 73."
               ;; Receiving Router mail alone doesn't supply the turn's native tools.
               (should-not (choices))
               (setf (plist-get (niwa-engine-info owner) :tools) gptel-tools)
-              (should (equal "bind(task_session); subscribe([task_session])" (choices)))
+              (should (equal (if (eq action 'bind)
+                                 "bind(task_session); subscribe([task_session])"
+                               "bind(task_session); subscribe([task_session]) via live eval")
+                             (choices)))
               (niwa-pipeline-run-tool-outcome
                (niwa-tool-ensure (if existing "inbox" "delegate"))
                (lambda (reply) (setq result reply))
@@ -1259,7 +1265,7 @@ Return its exit status; a connector refusal exits with 73."
       (let* ((niwa-sessions-directory (concat "/niwamock:inbox-test:" root "/sessions"))
              (engine ',engine)
              (provider (if (eq engine 'acp) "Claude Code:sonnet" "co-test:co-main"))
-             (niwa-launch-menu `((niwa-implement "co-test:co-main" ,provider)))
+             (niwa-launch-menu `((niwa-standard "co-test:co-main" ,provider)))
              (niwa-claude-code-directory (file-name-concat root "claude"))
              (launch (symbol-function 'niwa-coordination-launch-task))
              acks task)

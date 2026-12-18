@@ -191,6 +191,7 @@ Return the path for a follow-up through the decoded configuration."
                             ("read" :file_path "sessions://current/executions/output/")
                             ("read" :file_path "tools://") ("read" :file_path "file.txt") ,stop)
                           nil role (lambda () (should (niwa-execution-owner-live-p session owner)) id))))
+              (should-not (niwa-execution-owner-live-p session owner))
               (should (string-search "Check my running commands." input))
               (should (equal names '("read")))
               (should (string-search "sessions://current/executions/" (plist-get (elt schemas 0) :description)))
@@ -200,7 +201,9 @@ Return the path for a follow-up through the decoded configuration."
                 (should (string-search "Outside this inspection" denial)))
               (should (string-search (if (eq engine 'gptel) "Unknown tool execution-stop"
                                        "lacks its admitted tool") action))))
-        (when id (test-niwa-execution--stop-all session owner (list id)))))))
+        ;; The turn stops the job; only an interrupted fixture needs cleanup.
+        (when (and id (niwa-execution-owner-live-p session owner))
+          (test-niwa-execution--stop-all session owner (list id)))))))
 
 (niwa-deftest niwa-role-cutover-observer (:quiet t)
   ,test

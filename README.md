@@ -106,7 +106,8 @@ Github using [straight.el](https://github.com/radian-software/straight.el).
            :repo "FrauH0lle/niwa.el"
            :files ("*.el"
                    ("native" "native/*.c" "native/*.eld")
-                   ("scripts" "scripts/niwa-mcp-stdio.py")
+                   ("scripts" "scripts/niwa-mcp-stdio.py"
+                    "scripts/analyze-gptel-log.py")
                    "agents"
                    "prompts"
                    "skills"
@@ -369,15 +370,17 @@ reverts its code changes.
 Sending a note includes all descendants, at every depth, without duplicating
 their code. Sending a child does not include its parent. A descendant with its
 own conversation is named but excluded together with its subtree. Batch send
-deduplicates notes already included as descendants.
+deduplicates notes already included as descendants. Before the first send,
+match the preset, model and effort of the outer notes or send them separately.
+Descendants inherit unset choices; conflicting choices stop the send.
 Notes already sharing a conversation reopen it together; notes belonging to
 different conversations must be sent separately. Each conversation is a normal
 saved session with its own history and Rewind. There is no separate Discuss or
 Implement action.
-Choose `S` in the Actions row for a settings transient: base preset, the existing
-and the chat model/effort selector. Before send, settings persist
+Choose `S` in the Actions row to select the base preset, model and effort.
+Before send, settings persist
 on the note without contacting a model; afterward they change its live session.
-The base preset defaults to `niwa-implement` and remains changeable. A durable
+The base preset defaults to `niwa-standard` and remains changeable. A durable
 note layer keeps isolation, input recording and conversation keys across preset
 changes and resume, preserving the base preset's system prompt and tools.
 Explicit forks are ordinary chats without that layer.
@@ -643,7 +646,7 @@ them within its retention limits.
 
 | Custom Variable               | Variable Description                                             |
 |-------------------------------|------------------------------------------------------------------|
-| `niwa-default-chat-preset` | Default preset when `niwa` is invoked without prefix arg.     |
+| `niwa-default-chat-preset` | Default chat action (`implement`), mapped to `niwa-standard` by `niwa-action-preset-alist`. |
 | `niwa-user-dir`            | Global user-state directory for skills, memory, plugins, and config. Set before niwa loads. |
 
 ### Sessions
@@ -731,8 +734,13 @@ authoritative transcript; ordinary menu and cockpit navigation never exposes
 the internal data buffer as a side effect.
 
 During a running root turn, `C-c RET` sends steering at its next interaction boundary;
-`C-c TAB` queues a separate follow-up turn. `C-c C-w` retracts the newest pending
-entry into an empty composer, including its mentions and attachments,
+`C-c TAB` queues a separate follow-up turn. While Niwa compacts a gptel chat,
+both keys queue ordinary messages as follow-ups in submission order. Automatic
+compaction lets the original turn finish first. If compaction fails or you
+cancel it, your messages stay queued.
+
+`C-c C-w` retracts the newest pending entry into an empty composer,
+including its mentions and attachments,
 without opening a cockpit or pausing delivery. `d` or `DEL` on a pending summary
 row drops that entry directly. Entries already being dispatched cannot be
 retracted or deleted. `C-c C-u` still clears the draft.
@@ -963,6 +971,13 @@ still works when automatic compaction is off. Reopening a session restores the
 configured default. Claude Code shows **compact provider** and refuses
 `/compact`. Continue chatting; Claude compacts its own history automatically.
 
+For experimental [model-directed context](docs/reminders.md#working-context-opt-in),
+set `(setq niwa-compaction t)` before opening a gptel chat. **Compact manual** means
+`/compact` remains available but automatic summaries are off. Neither
+mode sends an estimated over-budget chat request. If manual compaction also
+exceeds its budget, use a larger context window. Set `(setq niwa-compaction 'legacy)`
+to restore the default on reopening.
+
 To carry out an accepted plan yourself, cycle **Execution** (`e`) in its approval
 card to **Buddy — Implement myself with notes**, then accept. The assistant reads
 the plan and code and creates one unsent note per step, anchored beside the
@@ -988,6 +1003,18 @@ niwa comes with its own set of tools which are used by the LLM to process the
 user's request. Each tool flows through a single pipeline that handles
 validation, hooks, file snapshots, oversized-result persistence, and
 display rendering.
+
+### Presets
+
+| Preset | Default for | Native tools |
+| --- | --- | --- |
+| Standard (`niwa-standard`) | Interactive chats, workspace chat and note conversations | `read`, `bash`, `apply-patch`, `eval` |
+| Minimal (`niwa-minimal`) | New tasks on the implicit `delegate` menu and new workspace schedules | `bash`, `eval` |
+
+Both offer the same permitted capabilities. Minimal reaches `read` and
+`apply-patch` through live `eval` and omits the automatic memory index.
+Launch limits and unattended restrictions still apply. `agent-start` without
+a role inherits its caller's setup rather than switching to Minimal.
 
 ### Available Tools
 
@@ -1455,8 +1482,8 @@ that can be checked into version control. `AGENTS.local.md` is loaded after
 `AGENTS.md` in each directory for private checkout-specific guidance.
 
 When a prompt profile selects memory, the first 200 lines of each configured
-memory index are included. Main and worker profiles select it;
-Explorer, verifier, reviewer and context-summary requests do not. The default
+memory index are included. Standard and worker select it; Minimal, explorer,
+verifier, reviewer and context-summary requests do not. The default
 memory roots are `.niwa/memory/`,
 `.agents/memory/`, `memory/` under `niwa-user-dir` (default
 `~/.niwa/`), and `~/.agents/memory/`.
@@ -1527,12 +1554,15 @@ Persisted Lisp data uses the `.eld` extension; `.el` is reserved for code such a
 `.el`. Version 0.8.0 added the latest late wake-up delivery to session metadata;
 0.9.0 removed the retired permission mode from saved implementation policies.
 Version 0.10.0 records verified history and execution output references and
-converts saved inspection permissions. Update custom role, preset and skill
-configuration separately using the [migration table](docs/sessions.md#explicit-session-migration).
-Before opening an existing project with 0.11.0, close Niwa on every client and run the
-[migration script](docs/sessions.md#explicit-session-migration) for each project,
-even if it was already migrated to 0.10.0. When upgrading from before 0.7.0, also
-run it with `--user` to rename user-level data files.
+converts saved inspection permissions. Version 0.11.0 updates saved tool names.
+Version 0.12.0 retires Full: saved `niwa-implement` and `niwa-lean` become
+`niwa-standard`, and `niwa-bash` becomes `niwa-minimal`. There are no aliases.
+Update custom roles, preset parents, launch menus and skills separately.
+
+Before opening an existing project with 0.12.0, close Niwa on every client and
+run the [migration script](docs/sessions.md#explicit-session-migration) at each
+project root, even if it was already migrated to 0.11.0. When upgrading from
+before 0.7.0, also run it with `--user` to rename user-level data files.
 
 **Upgrading an existing workspace.** Run the migration script at the project
 root to move an old note store and untracked plugin activation into

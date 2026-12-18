@@ -46,7 +46,7 @@
          (niwa-schedule-clock (lambda () now))
          (niwa-schedule--workspaces nil) (niwa-schedule--timer nil)
          (system-time-locale "C")
-         (niwa-preset--registry '((niwa-implement))))
+         (niwa-preset--registry '((niwa-standard))))
     (niwa-view-composer-graphical--with-chat
       (let* ((dock (selected-window)) (transcript (niwa-view-transcript-window dock))
              (draft "> first\nsecond line")
@@ -59,7 +59,7 @@
                    (niwa-workspace-schedule-create
                     workspace (niwa-workspace-schedule-propose
                                '(:name "Triage" :when "in 15m" :prompt "Review"
-                                 :preset niwa-implement :policy (:model-provider "test:model" :reasoning-effort nil))))
+                                 :preset niwa-standard :policy (:model-provider "test:model" :reasoning-effort nil))))
                    :id)))
           (unwind-protect
               (progn

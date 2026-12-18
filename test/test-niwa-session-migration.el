@@ -885,6 +885,85 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
     (niwa-migrate-session--write file manifest)
     (plist-get data :agent-registry)))
 
+(niwa-deftest niwa-migrate-session--v0.11.0-sidecar (:quiet t)
+  ,test
+  (test)
+  :doc "rename only the selected preset and preserve restricted frozen roles and prose"
+  (niwa-migration-test--with-source "v0.11.0"
+    (setf (niwa-session-preset-name session) 'niwa-lean)
+    (let ((expected (niwa-migration-test--write-roles
+                     source head old session '(("watcher" nil nil "niwa-lean niwa-bash")))))
+      (should (eq 'migrated (plist-get (cdar (niwa-migrate-sessions source)) :status)))
+      (let ((saved (niwa-session-persistence-load-sidecar
+                    (plist-get (niwa-session-publication-read source head) :sidecar))))
+        (should (equal "v0.12.0" (plist-get saved :version)))
+        (should (eq 'niwa-standard (plist-get saved :preset-name)))
+        (should (equal expected (plist-get saved :agent-registry)))
+        (should (eq 'current (plist-get (cdar (niwa-migrate-sessions source)) :status))))))
+  :doc "separate note identity from the preset without reviving forks or retired drafts"
+  (niwa-migration-test--with-source "v0.11.0"
+    (setf (plist-get old :preset-name) 'niwa-note)
+    (cl-remf old :note-conversation)
+    (should (eq t (plist-get (niwa-migrate-session--sidecar old) :note-conversation)))
+    (pcase-dolist (`(,name ,note ,fork ,new ,flag)
+                   '((niwa-implement nil nil niwa-standard nil)
+                     (niwa-bash t nil niwa-minimal t)
+                     (niwa-note nil nil niwa-standard t)
+                     (niwa-note discarded nil niwa-standard discarded)
+                     (niwa-note nil "parent" niwa-standard nil)
+                     (custom-restricted nil nil custom-restricted nil)
+                     (nil nil nil nil nil)))
+      (setf (plist-get old :preset-name) name
+            (plist-get old :note-conversation) note
+            (plist-get old :forked-from-session-id) fork
+            (plist-get old :first-user-message) "niwa-implement niwa-bash niwa-note")
+      (let ((expected (copy-tree old)))
+        (setf (plist-get expected :version) "v0.12.0"
+              (plist-get expected :preset-name) new
+              (plist-get expected :note-conversation) flag)
+        (should (equal expected (niwa-migrate-session--sidecar old))))))
+  :doc "current readers use a preset symbol literally, never as the old note marker"
+  (niwa-migration-test--with-source niwa-session-codec-format-version
+    (setf (plist-get old :preset-name) 'niwa-note)
+    (let ((restored (plist-get (niwa-session-codec-deserialize old (niwa-session-workspace session))
+                               :session)))
+      (should (eq 'niwa-note (niwa-session-preset-name restored)))
+      (should-not (niwa-session-note-conversation restored))
+      (should-not (niwa-session-persistence--note-p old)))))
+
+(niwa-deftest niwa-migrate-session-preset-offer
+  (:quiet t :doc "Cold-open a converted copy and check the first native offer on both engines")
+  (niwa-roster-test--with-engines
+    (let* ((provider (niwa-session-model-provider session))
+           (backup (file-name-concat root "closed"))
+           (source (let ((niwa-session-codec-format-version "v0.11.0"))
+                     (test-niwa-history-search--source workspace "legacy" "Earlier question")))
+           (owner (car source)) (chat (cdr source)) (dir (niwa-session-save-path owner)))
+      (unwind-protect
+          (let ((niwa-session-codec-format-version "v0.11.0"))
+            (setf (niwa-session-preset-name owner) ,old
+                  (niwa-session-model-provider owner) provider)
+            (niwa-session-artifacts-save owner chat t))
+        (test-niwa-session-persistence--release-and-kill chat owner))
+      (rename-file dir backup)
+      (let ((before (niwa-migrate-session--snapshot backup)))
+        (should (> (niwa-migrate-session-copy backup dir) 0))
+        (let ((restored (niwa-session-persistence-restore dir nil nil workspace)))
+          (unwind-protect
+              (with-current-buffer restored
+                (should (equal (niwa-session-session-id owner) (niwa-session-session-id niwa--session)))
+                (should (string-search "Earlier question" (buffer-string)))
+                (should (eq ,new (niwa-session-preset-name niwa--session)))
+                (should (equal provider (niwa-session-model-provider niwa--session)))
+                (should (eq (eq engine 'acp) (not (null (niwa-claude-code-backend-p gptel-backend)))))
+                (should (equal ,tools (sort (car (niwa-roster-test--turn "Continue." nil)) #'string<))))
+            (kill-buffer restored)))
+        (should (equal before (niwa-migrate-session--snapshot backup))))))
+  (old new tools)
+  'niwa-implement 'niwa-standard '("apply-patch" "bash" "eval" "read")
+  'niwa-lean 'niwa-standard '("apply-patch" "bash" "eval" "read")
+  'niwa-bash 'niwa-minimal '("bash" "eval"))
+
 (niwa-deftest niwa-migrate-session-frozen-hooks
   (:quiet t :doc "Guard renamed tools without rewriting roles, commands or evidence")
   (niwa-migration-test--with-source "v0.10.0"
@@ -983,7 +1062,7 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
   (niwa-roster-test--with-engines
     (let* ((table niwa-migrate-session--v0.10.0-tool-identities)
            (names (mapcar #'caddr table))
-           (native (if ,deferred '("eval" "skill") names))
+           (native (if ,deferred '("eval") names))
            (specs (cl-loop for (_ . path) in table for spec = (list :tool path)
                            collect (if (member (cadr path) native) spec (list :discoverable spec)))))
       (should (= 35 (length (delete-dups (copy-sequence names)))))
@@ -1038,25 +1117,49 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
   (niwa-migration-test--with-source "v0.10.0"
     (niwa-migration-test--write-roles
      source head old session
-     '(("checker" (Read Eval (:inspect tools) (:discoverable WebFetch)) (("niwa" "Read") ("niwa" "Eval")))))
+     `(("checker" (Read Eval (:inspect tools) (:discoverable WebFetch) (:discoverable (:tool ("niwa" "Skill"))))
+        (("niwa" "Read") ("niwa" "Eval") ,@(when ,native '(("niwa" "Skill")))))))
     (should (zerop (car (niwa-migration-test--cli source))))
-    (let* ((data (niwa-session-persistence-load-sidecar
-                  (plist-get (niwa-session-publication-read source head) :sidecar)))
-           (restored (niwa-session-codec-deserialize data (niwa-session-workspace session)))
-           (record (cdar (niwa-session-agent-registry (plist-get restored :session))))
-           (role (niwa-agent-configuration-agent (niwa-agent-record-configuration record))))
+    (let ((data (niwa-session-persistence-load-sidecar
+                 (plist-get (niwa-session-publication-read source head) :sidecar)))
+          (source-workspace (niwa-session-workspace session)))
       (niwa-roster-test--with-engines
-        (niwa-preset-apply 'niwa-implement)
-        (let ((niwa-agent-conversation-save-debounce 0))
+        (niwa-preset-apply 'niwa-standard)
+        (niwa-skills-test--write-skill (file-name-concat root ".niwa/skills") "proof"
+                                       "name: proof\ndescription: Check" "Retained skill guidance")
+        (niwa-skills-install session buffer)
+        (let* ((niwa-agent-conversation-save-debounce 0)
+               (restored (niwa-session-codec-deserialize data source-workspace))
+               (record (cdar (niwa-session-agent-registry (plist-get restored :session))))
+               (configuration (niwa-agent-record-configuration record))
+               (role (niwa-agent-configuration-agent configuration))
+               (saved (alist-get 'gptel-tools (niwa-agent-configuration-request-locals configuration))))
           (dolist (origin (list role "/root/checker"))
-            (pcase-let ((`(,names ,_ ,_ ,_ (,web ,denied))
+            (when (stringp origin)
+              (let* ((child (cdr (assoc origin (niwa-session-agent-registry session))))
+                     (resident (niwa-agent-record-conversation-buffer child))
+                     (locals (niwa-agent-configuration-request-locals (niwa-agent-record-configuration child))))
+                ;; Restore the actual native offer, not one regenerated by spawning the role today.
+                (setf (alist-get 'gptel-tools locals) saved)
+                (should (buffer-live-p resident))
+                (kill-buffer resident)))
+            (pcase-let ((`(,names ,_ ,_ ,_ (,web ,denied ,skill . ,extra))
                          (niwa-roster-test--turn
                           "Check the contract."
-                          '(("read" :file_path "tools://web-fetch") ("read" :file_path "tools://bash"))
+                          `(("read" :file_path "tools://web-fetch") ("read" :file_path "tools://bash")
+                            ("read" :file_path "tools://skill")
+                            ,@(when (stringp origin)
+                                (if ,native '(("skill" :name "proof"))
+                                  '(("eval" :expression "(progn (niwa-call-tool \"skill\" :name \"proof\") t)")))))
                           (stringp origin) origin)))
-              (should (equal '("eval" "read") (sort names #'string<)))
+              (should (equal (if (and ,native (stringp origin)) '("eval" "read" "skill") '("eval" "read"))
+                             (sort names #'string<)))
               (should (string-search "niwa-call-tool \"web-fetch\"" web))
-              (should (string-search "Tool unavailable to this caller" denied)))))))))
+              (should (string-search (if (and ,native (stringp origin)) "Native: call skill directly."
+                                       "niwa-call-tool \"skill\"") skill))
+              (when (stringp origin) (should (string-search "Retained skill guidance" (car extra))))
+              (should (string-search "Tool unavailable to this caller" denied))))))))
+  (native) nil t)
 
 (niwa-deftest niwa-migrate-session-frozen-tool-paths
   (:quiet t :doc "Rewrite only frozen paths whose original binding is a built-in")
@@ -1179,7 +1282,7 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
                        (:group read) (:tool ("niwa" "glob")) (:discoverable (:tool ("niwa" "grep"))))
                 (alist-get 'gptel-tools (plist-get config :request-locals))
                 '(("niwa" "read") ("extra" "Read") ("niwa" "glob"))))
-        (should (equal "v0.11.0" (plist-get saved :version)))
+        (should (equal "v0.12.0" (plist-get saved :version)))
         (should (equal expected (plist-get saved :agent-registry)))
         (should (eq 'current (plist-get (cdar (niwa-migrate-sessions source)) :status)))
         (should (equal snapshot (niwa-migrate-session--snapshot source)))))))
@@ -1446,7 +1549,7 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
                (config (plist-get (car registry) :configuration))
                (specs (plist-get (plist-get config :agent) :tools))
                (native (assq 'gptel-tools (plist-get config :request-locals))))
-          (should (equal "v0.11.0" (plist-get saved :version)))
+          (should (equal "v0.12.0" (plist-get saved :version)))
           (should (= 1 (length registry)))
           (if (equal manifest prior)
               (progn
@@ -1554,7 +1657,7 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
                                    (file-name-concat backup published))))
             (let ((saved (niwa-migrate-session--read
                           (plist-get (niwa-session-publication-read source head) :sidecar))))
-              (should (equal "v0.11.0" (plist-get saved :version)))
+              (should (equal "v0.12.0" (plist-get saved :version)))
               (should (plist-member saved :latest-late-delivery))
               (should (equal receipt (plist-get saved :latest-late-delivery)))
               (should-not (plist-get saved :messages)))))))))
@@ -1785,7 +1888,9 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
         (progn
           (dolist (name (append niwa-migration-test--workspace-families
                                 niwa-migration-test--workspace-kept))
-            (niwa-migration-test--put state name (when (equal name "plugins.el") "nil")))
+            (niwa-migration-test--put state name (pcase name
+                                                   ("plugins.el" "nil")
+                                                   ("instructions.el" "(:format 2 :files nil)"))))
           (let ((row (niwa-migrate-workspace root)))
             (should (eq 'migrated (plist-get row :status)))
             (should (= (length niwa-migration-test--workspace-families) (plist-get row :files))))
@@ -1794,7 +1899,10 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
                          ("instructions.el" "state/instructions.eld")
                          ("plugins.el" "state/plugins.eld")
                          (_ (replace-regexp-in-string "\\.el\\(\\.1\\)?\\'" ".eld\\1" name)))))
-              (should (equal (if (equal name "plugins.el") "nil" name)
+              (should (equal (pcase name
+                               ("plugins.el" "nil")
+                               ("instructions.el" "(:format 2 :files nil)")
+                               (_ name))
                              (niwa-migration-test--text (file-name-concat state new))))
               (should-not (file-exists-p (file-name-concat state name)))))
           (dolist (name niwa-migration-test--workspace-kept)
@@ -2093,6 +2201,85 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
               (should (zerop status))
               (should (string-search "user: MIGRATED (1 files renamed)" (buffer-string)))))
           (should (file-exists-p (file-name-concat root ".niwa" "permissions.eld"))))
+      (delete-directory root t))))
+
+(niwa-deftest niwa-migrate-workspace--store-writes (:quiet t)
+  ,test
+  (test)
+  :doc "migrate job, note and launch presets once without rewriting other settings or history"
+  (let* ((root (make-temp-file "niwa-migration-presets-" t))
+         (state (file-name-concat root ".niwa"))
+         (note '(:format 2 :files
+                 (("niwa-lean.el" :instructions
+                   ((:properties (niwa-note-text "niwa-lean"
+                                  niwa-note-settings (:preset niwa-lean :effort high)))
+                    (:properties (niwa-note-settings (:preset restricted))))))))
+         (job '(:id "s-abcdef" :preset niwa-bash :prompt "niwa-bash" :policy (:model-provider "A:B")))
+         (request '(:requests ((:id "a" :launch (:preset niwa-implement :provider "A:B")
+                                :report "niwa-implement"))))
+         (inbox '(:threads ((:router (:assignment (:launch (:preset niwa-bash :effort low)
+                                                   :assignment "niwa-bash"))
+                              :events ((:preset niwa-bash))))))
+         (job-path (niwa-migration-test--put state "schedules/s-abcdef/schedule.eld" (prin1-to-string job)))
+         (custom (niwa-migration-test--put state "schedules/s-aaaabb/schedule.eld"
+                                           "(:id \"s-aaaabb\" :preset restricted :prompt \"niwa-bash\")\n"))
+         (run (niwa-migration-test--put state "schedules/s-abcdef/runs/50.eld" "(:preset niwa-bash)"))
+         (coord (niwa-migration-test--put state "state/coordination.eld" (prin1-to-string request)))
+         (router (niwa-migration-test--put state "state/inbox.eld" (prin1-to-string inbox)))
+         (notes (file-name-concat state "state" "instructions.eld")))
+    (unwind-protect
+        (progn
+          (niwa-migration-test--put state "instructions.el" (prin1-to-string note))
+          (let ((result (cdr (assoc "workspace" (niwa-migrate-project root)))))
+            (should (eq 'migrated (plist-get result :status)))
+            (should (= 1 (plist-get result :presets))))
+          (should (equal (plist-put (copy-sequence job) :preset 'niwa-minimal)
+                         (niwa-migrate-session--read job-path)))
+          (should (equal "(:id \"s-aaaabb\" :preset restricted :prompt \"niwa-bash\")\n"
+                         (niwa-migration-test--text custom)))
+          (should (equal "(:preset niwa-bash)" (niwa-migration-test--text run)))
+          (should (equal '(:format 2 :files
+                           (("niwa-lean.el" :instructions
+                             ((:properties (niwa-note-text "niwa-lean"
+                                            niwa-note-settings (:preset niwa-standard :effort high)))
+                              (:properties (niwa-note-settings (:preset restricted)))))))
+                         (niwa-migrate-session--read notes)))
+          (should (equal '(:requests ((:id "a" :launch (:preset niwa-standard :provider "A:B")
+                                       :report "niwa-implement" :state ready)))
+                         (niwa-migrate-session--read coord)))
+          (should (equal '(:threads ((:router (:assignment (:launch (:preset niwa-minimal :effort low)
+                                                            :assignment "niwa-bash"))
+                                      :events ((:preset niwa-bash)))))
+                         (niwa-migrate-session--read router)))
+          (should (eq 'current (plist-get (niwa-migrate-workspace root) :status))))
+      (delete-directory root t)))
+  :doc "refuse unreadable or linked stores before editing a valid job"
+  (let* ((root (make-temp-file "niwa-migration-presets-" t))
+         (state (file-name-concat root ".niwa"))
+         (bytes "(:id \"s-abcdef\" :preset niwa-bash)")
+         (job (niwa-migration-test--put state "schedules/s-abcdef/schedule.eld" bytes))
+         (store (niwa-migration-test--put state "state/instructions.eld" "(")))
+    (unwind-protect
+        (progn
+          (should-error (niwa-migrate-project root))
+          (should (equal bytes (niwa-migration-test--text job)))
+          (delete-file store)
+          (make-symbolic-link job store)
+          (should-error (niwa-migrate-project root))
+          (should (equal bytes (niwa-migration-test--text job)))
+          (delete-file store)
+          (let ((data '(:format 99 :files (("f" :instructions
+                                            ((:properties (niwa-note-settings (:preset niwa-note)))))))))
+            (niwa-migrate-session--write store data)
+            (should-error (niwa-migrate-project root))
+            (should (equal data (niwa-migrate-session--read store)))
+            (should (equal bytes (niwa-migration-test--text job)))
+            (setq data (plist-put (copy-sequence data) :format 2))
+            (niwa-migrate-session--write store data)
+            (should (eq 'migrated (plist-get (niwa-migrate-workspace root) :status)))
+            (should (equal '(:format 2 :files (("f" :instructions
+                                                ((:properties (niwa-note-settings (:preset niwa-standard)))))))
+                           (niwa-migrate-session--read store)))))
       (delete-directory root t))))
 
 (niwa-deftest niwa-migrate-workspace/report-state

@@ -465,9 +465,9 @@ redraws preserve the active composer draft.
 
 ## Context delivery
 
-Active root Goal facts (objective, accepted-plan reference, counters and budget)
-are retained current-context updates. Changed counters do not rewrite the system
-prefix. Goal execution policy is delivered separately on activation/context loss,
-so counter updates do not repeat its full instructions. New state supersedes
+The active root Goal's objective, accepted-plan reference and token budget
+are retained context updates. Read the Goal resource for live usage and turns.
+Goal execution policy is delivered separately on activation or context loss.
+New state supersedes
 older observations; leaving the active state delivers an explicit inactive
 observation. Retained workers do not inherit the root Goal.

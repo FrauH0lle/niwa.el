@@ -21,7 +21,7 @@ malformed coverage fails closed. These observations are not cached across calls.
 `memory://journal/` supports ordinary read, glob, and grep over validated published
 records, with cached composer completion.
 Read lists records newest first. Curated memory searches exclude them.
-The main conversation receives a bounded recent-digest map as retained context.
+Standard and Minimal do not automatically include a recent-digest map.
 Inbox-triggered tasks and their derivatives receive neither the map nor
 access through journal addresses, even if they know a filename.
 Consolidation runs on demand through `/remember` or automatically in `propose` and `auto` modes;
@@ -31,8 +31,8 @@ storage contract and the [memory cockpit](memory-review.md#memory-cockpit) for t
 
 ## Journal discovery and context
 
-The `journal` component is selected only by `main` and delivered as an independent
-retained context update, leaving the system prefix stable. It shows at most
+A custom root preset can select `journal` in `:context-components` for an
+independent retained update, leaving the system prefix stable. It shows at most
 five recent digests with date, session name, canonical address, and the first
 nonempty Learned bullet (falling back to Done). The entire component is bounded
 to 2 KiB of UTF-8, including labels and addresses. Each row has a fixed 358-byte

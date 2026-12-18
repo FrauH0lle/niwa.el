@@ -507,8 +507,9 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
         (niwa-view-composer-insert "A reply without the minibuffer"))
       (with-current-buffer source
         (should (equal "outside-before\nselected code\noutside-after\n" (buffer-string))))))
-  :doc "initial input includes capabilities and memory but excludes unrelated conversation context"
+  :doc "initial input includes opted-in capabilities and memory but excludes unrelated conversation context"
   (niwa-note-conversation-test--with-source
+    (niwa-define-preset note-capabilities :parents (niwa-standard) :context-components t)
     (make-directory (file-name-concat root ".niwa" "memory") t)
     (write-region "UNRELATED-MEMORY-SECRET" nil
                   (file-name-concat root ".niwa" "memory" "MEMORY.md") nil 'silent)
@@ -519,6 +520,7 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
       (with-current-buffer main (insert "UNRELATED-CHAT-SECRET")))
     (forward-line 1)
     (let* ((note (niwa-note-create "Explain this code?"))
+           (_ (overlay-put note 'niwa-note-settings '(:preset note-capabilities)))
            (view (niwa-note-send note))
            (payload (decode-coding-string (car sent-payloads) 'utf-8-unix)))
       (dolist (expected '("Explain this code?" "selected code" "Project-only instruction"
@@ -617,23 +619,26 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
         (niwa-note-conversation-test--answer (car sent) "An answer.")))))
 
 (niwa-deftest niwa-note-send/base-preset
-  (:quiet t :doc "notes use the implementation base and keep isolation after a preset change")
+  (:quiet t :doc "notes use Standard and keep isolation after a preset change")
   (niwa-note-conversation-test--with-source
     (let* ((note (niwa-note-create "Explain this code"))
            (view (niwa-note-send note))
            (data (buffer-local-value 'niwa--data-buffer view))
            (session (buffer-local-value 'niwa--session data)))
-      (should (eq 'niwa-implement (niwa-session-preset-name session)))
+      (should (eq 'niwa-standard (niwa-session-preset-name session)))
       (niwa-note-conversation-test--answer (car sent) "An answer.")
       (with-current-buffer data
+        (should (equal '(workspace-config memory environment long-running-work)
+                       (niwa-system-context-components session)))
         (niwa-define-preset note-test-base
           :description "Custom base" :system "CUSTOM-BASE-SYSTEM"
+          :context-components t
           :tools ((:tool "read")))
         (niwa-preset-apply 'note-test-base)
         (should (equal "CUSTOM-BASE-SYSTEM" gptel-system-prompt))
         (should (equal '("read") (mapcar #'gptel-tool-name gptel-tools)))
         (should-not gptel-use-context)
-        (should (equal '(workspace-config memory environment tools skills resources)
+        (should (equal '(workspace-config memory environment tools skills resources long-running-work)
                        (niwa-system-context-components session))))
       (with-current-buffer view
         (should niwa-note-conversation-mode)
@@ -774,7 +779,7 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
     (dolist (condition '(error quit))
       (let ((note (niwa-note-create "Explain this code"))
             (existing (buffer-list)))
-        (setf (plist-get (alist-get 'niwa-implement gptel--known-presets) :pre)
+        (setf (plist-get (alist-get 'niwa-standard gptel--known-presets) :pre)
               (lambda () (signal condition '("Preset refused first send"))))
         (condition-case err
             (progn (niwa-note-send note) (ert-fail "First send did not fail"))
@@ -987,24 +992,29 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
         (should (overlay-get restored 'niwa-note-session-id))))))
 
 (niwa-deftest niwa-inspect-effective-prompt/note
-  (:quiet t :doc "note conversations expose their profile and ordered prompt components")
+  (:quiet t :doc "notes preview the stable profile and deliver workspace guidance separately")
   (niwa-note-conversation-test--with-source
     (let ((view (niwa-note-send (niwa-note-create "Explain this code"))))
+      (should (string-search "Project-only instruction" (car sent-payloads)))
       (niwa-note-conversation-test--answer (car sent) "An answer.")
       (with-current-buffer view
         (with-current-buffer (niwa-inspect-effective-prompt)
-          (should (string-search "Profile: main" (buffer-string)))
-          (should (string-search "** workspace-config" (buffer-string)))
+          (should (string-search "Profile: standard" (buffer-string)))
+          (goto-char (point-min))
+          (dolist (component '(role objective task-policy tone progress completion references))
+            (should (search-forward (format "** %s\n" component) nil t)))
+          (should-not (string-search "** workspace-config" (buffer-string)))
+          (should-not (string-search "Project-only instruction" (buffer-string)))
           (should-not (string-search "component breakdown unavailable" (buffer-string))))))))
 
 (niwa-deftest niwa/default-preset
-  (:quiet t :doc "a removed saved default falls back to the implement preset for a new chat")
+  (:quiet t :doc "a removed saved default falls back to Standard for a new chat")
   (niwa-note-conversation-test--with-source
     (let ((niwa-default-chat-preset 'discuss))
       (call-interactively #'niwa)
       (let* ((view (window-buffer (selected-window)))
              (data (buffer-local-value 'niwa--data-buffer view)))
-        (should (eq 'niwa-implement
+        (should (eq 'niwa-standard
                     (niwa-session-preset-name (buffer-local-value 'niwa--session data))))))))
 
 (niwa-deftest niwa-note-send/chat-selection-isolation
@@ -1062,8 +1072,8 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
         (should (eq child (buffer-local-value 'niwa--data-buffer
                                              (window-buffer (selected-window)))))
         (with-current-buffer child
-          (niwa-preset-apply 'niwa-implement)
-          (should (eq 'niwa-implement (niwa-session-preset-name niwa--session))))))))
+          (niwa-preset-apply 'niwa-standard)
+          (should (eq 'niwa-standard (niwa-session-preset-name niwa--session))))))))
 
 (niwa-deftest niwa-session-persistence-cleanup-expired/note
   (:quiet t)
@@ -1599,6 +1609,20 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
           (should (eq view (niwa-note-send second)))
           (should (eq view (niwa-note-send-batch (list first second)))))
         (should (= 1 (length sent))))))
+  :doc "conflicting launch choices refuse in either order before creating a draft"
+  (niwa-note-conversation-test--with-source
+    (let ((first (niwa-note-create "First question")))
+      (forward-line 1)
+      (let ((second (niwa-note-create "Second question")))
+        (cl-letf (((symbol-function 'niwa-note-draft-start)
+                   (lambda (&rest _) (ert-fail "Started a draft for conflicting settings"))))
+          (dolist (settings '((:preset niwa-minimal) (:provider "other:model") (:effort nil)))
+            (overlay-put second 'niwa-note-settings settings)
+            (dolist (notes (list (list first second) (list second first)))
+              (should-error (niwa-note-send-batch notes :no-display t) :type 'user-error))))
+        (should-not sent)
+        (should-not (overlay-get first 'niwa-note-session-id))
+        (should-not (overlay-get second 'niwa-note-session-id)))))
   :doc "interactive batch choices keep comma prose in annotations, not candidate IDs"
   (niwa-note-conversation-test--with-source
     (let ((note (niwa-note-create "Rename foo, then update callers")))
@@ -1758,8 +1782,9 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
   (:quiet t)
   ,test
   (test)
-  :doc "native note session retains its exact initial context including ordinary capabilities"
+  :doc "native note session retains its exact initial context including opted-in capabilities"
   (niwa-note-conversation-test--with-source
+    (niwa-define-preset note-capabilities :parents (niwa-standard) :context-components t)
     (let ((niwa-claude-code-directory (file-name-concat root "claude"))
           (acp--shutdown-grace-period 0)
           system prompts view data)
@@ -1779,8 +1804,9 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
                       (lambda (_client input &rest _) (push input prompts))
                       '((name . niwa-note-native-test)))
           (unwind-protect
-              (progn
-                (setq view (niwa-note-send (niwa-note-create "Native question?"))
+              (let ((note (niwa-note-create "Native question?")))
+                (overlay-put note 'niwa-note-settings '(:preset note-capabilities))
+                (setq view (niwa-note-send note)
                       data (buffer-local-value 'niwa--data-buffer view))
                 (niwa-test--await 10 "Native note did not settle"
                   (not (niwa-turn-busy-p data)))
@@ -2240,12 +2266,30 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
         (should (eq view (niwa-note-send child :no-display t)))
         (should-not (overlay-get new 'niwa-note-session-id))
         (should (= 1 (length sent))))))
+  :doc "descendants inherit the outer note's settings but cannot silently lose explicit choices"
+  (niwa-note-conversation-test--with-tree
+    (overlay-put parent 'niwa-note-settings '(:preset niwa-minimal))
+    (overlay-put grandchild 'niwa-note-settings '(:preset niwa-standard))
+    (should-error (niwa-note-send parent :no-display t) :type 'user-error)
+    (should-not sent)
+    (overlay-put grandchild 'niwa-note-settings nil)
+    (niwa-note-send-batch (list grandchild parent child) :no-display t)
+    (let* ((info (gptel-fsm-info (car sent)))
+           (session (buffer-local-value 'niwa--session (plist-get info :buffer))))
+      (should (eq 'niwa-minimal (niwa-session-preset-name session)))
+      (should (equal '("bash" "eval") (sort (mapcar #'gptel-tool-name (plist-get info :tools)) #'string<)))))
   :doc "selecting an independent child together with its parent refuses rather than losing either thread"
   (niwa-note-conversation-test--with-tree
     (niwa-note-send child :no-display t)
     (should-error (niwa-note-send-batch (list parent child) :no-display t) :type 'user-error)
     (should-not (overlay-get parent 'niwa-note-session-id))
-    (should (= 1 (length sent))))
+    (should (= 1 (length sent)))
+    (overlay-put parent 'niwa-note-settings '(:preset niwa-minimal))
+    (overlay-put child 'niwa-note-settings '(:preset niwa-standard))
+    (niwa-note-send parent :no-display t)
+    (should (= 2 (length sent)))
+    (should-not (equal (overlay-get parent 'niwa-note-session-id)
+                       (overlay-get child 'niwa-note-session-id))))
   :doc "invalid selections fail validation before any new conversation"
   (niwa-note-conversation-test--with-tree
     (should-error (niwa-note-send-batch (list parent 'invalid) :no-display t) :type 'user-error)

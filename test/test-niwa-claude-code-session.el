@@ -13,6 +13,7 @@
 (require 'niwa-claude-code-context)
 (require 'niwa-session-control-transfer)
 (require 'niwa-journal-store)
+(require 'gptel-anthropic)
 
 (niwa-deftest niwa-engine-test--with-claude-session (:quiet t)
   (dolist (file-p '(nil t))
@@ -346,8 +347,8 @@
     (niwa-tools-register)
     (niwa--define-presets)
     (setq-local niwa-preset-extra-tool-specs
-                '((niwa-implement (:tool "agent-start"))))
-    (niwa-preset-apply 'niwa-implement)
+                '((niwa-standard (:tool "agent-start") (:tool "delegate") (:tool "inbox"))))
+    (niwa-preset-apply 'niwa-standard)
     (let ((previous gptel-tools) offered)
       (niwa-tools-register)
       (should-not (niwa-tool-for-gptel (car previous)))
@@ -373,13 +374,13 @@
         (should agent)
         (should (niwa-agents-specs))
         (should (eq agent (niwa-tool-gptel-tool (niwa-tool-get "agent-start" "niwa")))))
-      (should (eq 'niwa-implement (niwa-session-preset-name session)))))
+      (should (eq 'niwa-standard (niwa-session-preset-name session)))))
 
   :doc "a raw request-only tool spec is not replaced by the session preset"
   (niwa-engine-test--with-claude-session
     (niwa-tools-register)
     (niwa--define-presets)
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
     (let ((offered 'not-launched))
       (cl-letf (((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
@@ -393,7 +394,7 @@
           (not (niwa-turn-busy-p buffer))))
       (should-not offered)
       (should (eq 'success (niwa-session-last-outcome session)))
-      (should (eq 'niwa-implement (niwa-session-preset-name session)))))
+      (should (eq 'niwa-standard (niwa-session-preset-name session)))))
 
   :doc "raw tool replacement alone suspends session grants until teardown"
   (dolist (spec '((:tools ("eval")) (:tools (:eval nil)) (:tools (:function identity))
@@ -402,7 +403,8 @@
     (niwa-engine-test--with-claude-session
       (niwa-tools-register)
       (niwa--define-presets)
-      (niwa-preset-apply 'niwa-implement)
+      (niwa-preset-apply 'niwa-standard)
+      (niwa-preset-add-session-tool '(:inspect tools))
       (when (equal spec '(:tools (:eval nil)))
         (setf (niwa-session-preset-name session) nil))
       (let ((catalog (niwa-session-tool-catalog session))

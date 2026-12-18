@@ -289,7 +289,8 @@ Read `skill://` for one row per enabled file-backed source. glob matches
 canonical names, including disambiguating prefixes. grep searches descriptions
 without searching package bodies. Read a returned address to inspect source;
 glob and grep there search the selected package. Origin labels are not aliases.
-The native `skill` call with `name` set to its canonical name still prepares and invokes it.
+Call `skill` with its canonical `name` to prepare and invoke it. `tools://skill`
+shows the recipient's native or [live eval](tools/eval.md) route.
 Disabled or stale resources retain the provider's normal validation. To edit
 skill sources, use ordinary filesystem paths rather than `skill://` addresses.
 
@@ -632,7 +633,8 @@ policy, agent, model, effort, and hooks. User instruction
 attachments flatten dependencies and parent into the existing pending
 `skill-attachment` collection. User commands and fork prompts, and model-side
 inline results, receive the complete dependency contribution. A model-side fork
-still returns the eventual fork result.
+still returns the eventual fork result. Invocation records for the prepared
+prompt belong to the child after successful launch, not to the caller.
 
 Graph validation and request or child dispatch are atomic: a failed dependency
 does not send a partial model request or child. Preparation itself can have
@@ -803,7 +805,10 @@ are `inspect:agents`, `inspect:goal`, `inspect:inbox`, `inspect:info`,
 
 This field alone does not trigger a project trust review.
 The field neither adds tools nor restricts arbitrary Lisp. A retained agent
-uses its own tool roster. The native skill tool delivers instructions directly.
+uses its own tool roster. A model-side `skill` call through live eval delivers
+its successful result independently of the expression's return value. The
+caller receives inline instructions or a fork report, in call order. Later
+errors and cancellation do not undo completed calls.
 
 ## Hooks
 
@@ -968,7 +973,8 @@ Path discovery runs at the shared post-tool pipeline hook, so native and
 eval child operations use the same recipient and delivery acknowledgement.
 Hook metadata retains the tool category; equal names on different servers do
 not select another tool's path extractor. Failed path attempts can also suggest
-optional guidance. A notice requires an available native `skill` tool.
+optional guidance. A notice requires a `skill` route for this recipient,
+either native or through live eval.
 
 ## Catalog delivery
 

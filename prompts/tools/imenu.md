@@ -1,36 +1,3 @@
-List a file's symbol outline using its Emacs major mode's Imenu index.
-
-### When to use `imenu`
-
-- Find named definitions or sections and their locations in one file.
-
-### When NOT to use `imenu`
-
-- Searching multiple files or finding references to a symbol.
-- Reading implementation text; an outline contains names and locations only.
-
-### How to use `imenu`
-
-- Pass one existing file path, not a directory or glob. An existing visiting
-  buffer is used, including its unsaved contents.
-- Results are location lines with hierarchical symbol names. Coverage depends
-  on the file's major mode and index; an empty index does not prove the file
-  contains no definitions. Missing support or a failed lookup is reported.
-- Large results are persisted with a bounded preview and a retrieval address.
-
-### Examples of good usage
-
-<example>
-imenu(file_path="src/auth.js")
--> Inspect the outline and locations provided by this file's major mode.
-</example>
-
-### Examples of bad usage
-
-<example>
-imenu(file_path="**/*.py")
-<reasoning>
-The tool accepts one file. Discover the paths first, then inspect the relevant
-file's outline.
-</reasoning>
-</example>
+List one existing file's Imenu outline as `file:line: [category > subcategory] name`.
+The visiting buffer includes unsaved edits; line numbers refer to the whole buffer even when narrowed.
+Coverage depends on the major mode, so an empty index does not rule out definitions.

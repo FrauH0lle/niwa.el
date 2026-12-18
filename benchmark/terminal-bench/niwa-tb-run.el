@@ -18,8 +18,7 @@
 ;;   NIWA_TB_OUT          local output directory
 ;;   NIWA_TB_MODEL        model registered on the exported backend
 ;;   NIWA_TB_EFFORT       reasoning effort symbol, such as high
-;;   NIWA_TB_PRESET       niwa preset, default niwa-implement; also the opt-in
-;;                        lean presets niwa-lean or niwa-bash
+;;   NIWA_TB_PRESET       niwa preset, default niwa-standard; opt-in niwa-minimal
 ;;   NIWA_TB_TIMEOUT      wall-clock seconds before the session is aborted
 ;;   NIWA_TB_QUIET        quiet seconds that count as finished, default 30
 ;;
@@ -240,7 +239,7 @@ routing."
          (backend (niwa-tb--backend config))
          (model (niwa-tb--env "NIWA_TB_MODEL"))
          (effort (intern (niwa-tb--env "NIWA_TB_EFFORT" "high")))
-         (preset (intern (niwa-tb--env "NIWA_TB_PRESET" "niwa-implement")))
+         (preset (intern (niwa-tb--env "NIWA_TB_PRESET" "niwa-standard")))
          (timeout (string-to-number (niwa-tb--env "NIWA_TB_TIMEOUT" "2700")))
          (quiet (string-to-number (niwa-tb--env "NIWA_TB_QUIET" "30")))
          (root (format "/docker:%s:%s" (niwa-tb--env "NIWA_TB_CONTAINER")

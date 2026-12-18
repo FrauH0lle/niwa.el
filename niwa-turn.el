@@ -266,6 +266,14 @@ buffer switch, which costs microseconds in a buffer with many locals."
     (and (buffer-live-p buffer)
          (buffer-local-value 'niwa--current-request buffer))))
 
+(defun niwa-request-owner-p (buffer request invocation)
+  "Whether BUFFER still belongs to the captured REQUEST and INVOCATION.
+Check both slots even when nil: an intervening admission changes the owner."
+  (and (buffer-live-p buffer)
+       (eq request (buffer-local-value 'niwa--current-request buffer))
+       (eq invocation (buffer-local-value 'niwa--agent-invocation buffer))
+       (not (and request (niwa-request-cancelled-p request)))))
+
 (defun niwa-turn-busy-p (&optional buffer)
   "Return non-nil when BUFFER has a request or pending settlement."
   (let ((buffer (or buffer (current-buffer))))

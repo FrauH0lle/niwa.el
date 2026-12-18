@@ -2887,7 +2887,7 @@ completion, prompt submission, and integration with that history ring. The
 related input bindings are:
 
 - `C-c RET`: send while idle, or enqueue same-turn steering for the active
-  ordinary root turn
+  ordinary root turn; queue a follow-up during local compaction or turn settlement
 - `C-c TAB`: send while idle, or enqueue a separate queued follow-up while the
   session is occupied
 - `C-y`: yank text or insert a clipboard image
@@ -3010,16 +3010,19 @@ priority over follow-ups regardless of submission order; FIFO applies within
 each category. While idle, both send keys perform an ordinary immediate send.
 Slash commands cannot become pending input.
 
-While a completed turn is still saving or running its completion hooks, both
-send keys accept ordinary composer text as a queued follow-up. It starts only
-after settlement finishes and the normal delivery holds clear; it cannot steer
-the completed turn or start a new request before its history is published.
+Both keys queue ordinary composer text as a follow-up while Niwa is
+[compacting a root gptel chat](compaction.md#compaction-flow) or a completed
+turn is still saving or running completion hooks. Mentions bind at submission;
+prompt preparation and `UserPromptSubmit` wait for delivery. The message
+cannot steer the old turn or start a new request before its history is
+published. During compaction, Send refuses slash commands, explicit steering
+and armed forks rather than converting them to follow-ups.
 
-An idle send whose asynchronous preparation or prompt hook finishes after
-another turn took the session, or while a turn is settling, is queued the same
-way, before its prompt reaches the transcript. Its `UserPromptSubmit` hook
-runs again when the follow-up is finally sent, so a hook with side effects
-fires twice and may decide differently the second time.
+An idle send can also finish preparation or its prompt hook while another
+turn is running, a turn is settling or local compaction is in progress. It
+joins the queue before reaching the transcript. If `UserPromptSubmit` already
+ran, it runs again at delivery, so side effects can repeat and the hook may
+decide differently the second time.
 
 The interaction zone shows up to three compact previews per category. Click or
 `RET` on an entry expands its input locally, with one entry open at a time.

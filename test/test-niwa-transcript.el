@@ -2193,7 +2193,14 @@ TOOL-PROP."
                 "(:name \"Read\" :args (:file_path \"x\"))\n\nresult"
                 100 nil nil)))
     (should (string-match-p "Read" call))
-    (should (equal "result" result))))
+    (should (equal "result" result)))
+  :doc "only the Eval result's own receipt can extend its evidence cap"
+  (dolist (owner '(nil "foreign" "call"))
+    (let* ((text (concat "(:name \"eval\" :args nil)\n\nSkill body\n\nordinary text"
+                         (niwa-tool-render-data-format '(:kind eval :skill-prefix-chars 10) owner)))
+           (result (cadr (niwa-transcript--summary-tool-parts text 4 nil "call" t))))
+      (should (equal (equal owner "call") (and (string-search "Skill body" result) t)))
+      (should-not (string-search "ordinary text" result)))))
 
 (niwa-deftest niwa-transcript--summary-evidence-item ()
   ,test

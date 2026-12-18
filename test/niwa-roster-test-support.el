@@ -12,9 +12,11 @@
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-coordination-test-support"))
 (require 'niwa-claude-code)
+(require 'niwa-compact)
 (require 'niwa-compact-target)
 (require 'niwa-pipeline)
 (require 'niwa-presets)
+(require 'niwa-reminders)
 
 (defconst niwa-roster-test--inspections
   '("ListSkills" "ToolSearch" "TaskList" "GetGoal" "ListAgents" "ListExecutions"
@@ -52,13 +54,18 @@ Start BODY with :no-presets t when it defines its own parent preset."
              (setq-local gptel-send--handlers (niwa-preset--build-handlers (copy-tree gptel-send--handlers))
                          gptel-send--transitions (niwa-preset--build-transitions (copy-tree gptel-send--transitions)))
              (add-hook 'gptel-prompt-transform-functions #'niwa-view--transform-model-input -91 t)
+             (niwa-reminders-install-defaults session)
+             (add-hook 'gptel-prompt-transform-functions #'niwa-reminders--transform -80 t)
+             (add-hook 'gptel-prompt-transform-functions #'niwa--compact-transform-auto -70 t)
              ,@body
              (niwa-roster-test--assert-absent)))))))
 
-(defun niwa-roster-test--turn (prompt calls &optional compact origin job)
+(defun niwa-roster-test--turn (prompt calls &optional compact origin job child-reply outcome)
   "Send PROMPT from ORIGIN, attempt CALLS after COMPACT, then stop JOB.
 ORIGIN is nil for the root, t for a wake-up, `goal' for an idle Goal
 continuation, a role to spawn or an idle agent's path for a follow-up.
+CHILD-REPLY answers a nested agent request without running CALLS again.
+Expect root OUTCOME, defaulting to success.
 Return names, input, combined results,
 schemas and individual tool replies in order."
   (let* ((buffer (current-buffer))
@@ -70,6 +77,13 @@ schemas and individual tool replies in order."
          (pending calls) (index 0) schemas input results system)
     (cl-labels
         ((transport (fsm)
+           (let ((root (eq buffer (plist-get (gptel-fsm-info fsm) :buffer))))
+             ;; A retained agent's result can wake the parent during settlement.
+             (if (or (and agent root) (and child-reply (not root)))
+                 (let ((niwa-coordination-test--answers (list (if root "Received" child-reply))))
+                   (niwa-coordination-test--transport fsm))
+               (run-calls fsm))))
+         (run-calls (fsm)
            (let* ((info (gptel-fsm-info fsm)) (data (plist-get info :data))
                   (messages (or (plist-get data :messages) (plist-get data :input))))
              (unless input
@@ -92,13 +106,16 @@ schemas and individual tool replies in order."
                 ((symbol-function 'niwa-claude-code-launch)
                  (niwa-engine-test--claude-launch
                   (lambda (prompt &rest _)
-                    (setq system prompt)
-                    (list :meta `((responseText . "Done") (rosterLog . ,log)
+                    (if (and child-reply system)
+                        (list :meta `((responseText . ,child-reply)))
+                      (setq system prompt)
+                      (list :meta `((responseText . "Done") (rosterLog . ,log)
+                                  (suppressResponseOnStop . t)
                                   (compactBeforeBatch . ,(when compact 0))
                                   (toolBatches . ,(vector
                                                    (vconcat (cl-loop for (name . args) in calls for n from 1
                                                                      collect `((name . ,name) (id . ,(format "id%d" n))
-                                                                               (args . ,args))))))))))))
+                                                                               (args . ,args)))))))))))))
         (when (and compact (not acp))
           (let ((target (niwa-compact-target-main-target)))
             (niwa-compact-target-call target :apply "Initial inspection complete." nil nil nil nil 0)
@@ -134,7 +151,7 @@ schemas and individual tool replies in order."
             (niwa-view-composer-insert prompt)
             (with-current-buffer (niwa-view-composer-buffer) (niwa-view-send)))))
         (niwa-test--await 10 "Turn did not settle" (not (niwa-turn-busy-p buffer)))
-        (unless agent (should (eq 'success (niwa-session-last-outcome niwa--session))))
+        (unless agent (should (eq (or outcome 'success) (niwa-session-last-outcome niwa--session))))
         (when acp
           (pcase-let ((`[,tools ,content ,replies] (with-temp-buffer
                                             (insert-file-contents log)

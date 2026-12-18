@@ -2241,7 +2241,7 @@ ENTRIES is an alist of logical names and their content strings."
                (org-entry-put (point-min) "GPTEL_BACKEND" "Codex")
                (org-entry-put (point-min) "GPTEL_MODEL" "gpt-5.6-sol")
                (org-entry-put (point-min) "GPTEL_REASONING_EFFORT" "max")
-               (org-entry-put (point-min) "GPTEL_PRESET" "niwa-implement")
+               (org-entry-put (point-min) "GPTEL_PRESET" "niwa-standard")
                (org-entry-put (point-min) "GPTEL_TOOLS" "read bash")
                (org-entry-put (point-min) "GPTEL_BOUNDS"
                               "((response (1 2)))"))))
@@ -2285,7 +2285,7 @@ ENTRIES is an alist of logical names and their content strings."
             ":GPTEL_BACKEND: Codex\n"
             ":GPTEL_MODEL: gpt-5.6-sol\n"
             ":GPTEL_REASONING_EFFORT: max\n"
-            ":GPTEL_PRESET: niwa-implement\n"
+            ":GPTEL_PRESET: niwa-standard\n"
             ":GPTEL_SYSTEM: Frozen prompt\n"
             ":GPTEL_TEMPERATURE: 0.7\n"
             ":GPTEL_MAX_TOKENS: 4096\n"

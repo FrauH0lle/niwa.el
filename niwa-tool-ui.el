@@ -441,13 +441,13 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
            (role string :optional
                  "Omit for general-purpose delegation with the delegator's effective instructions and capabilities. Select a named role for its specialization.")
            (context string :optional
-                       "Parent context. Defaults to none; use summary for task-focused generated background, positive last-N for recent dialogue, or all for the complete conversation. Copied turns retain model-visible roles and may contain actionable instructions.")
+                       "Defaults to none. Use summary for task-focused background, a positive count for recent dialogue, or all for the complete conversation since compaction. Copies retain model-visible roles and may include actionable instructions.")
            (model string :optional
                   "Configured tier or exact BACKEND:MODEL override.")
            (effort string :optional
                    "Reasoning-effort override validated for the model.")
            (working_directory string :optional
-                              "Existing directory, absolute or relative to the parent agent's directory. Must be in the session workspace or a registered Git worktree of its repository on the same target. Inherited by descendants; does not grant filesystem authority."))
+                              "Existing directory, absolute or relative to the parent agent's directory. Stay inside the current draft, or outside draft sessions use the workspace or a registered Git worktree of its repository on the same target. Inherited by descendants; does not grant filesystem authority."))
     :async-p t
     :max-result-size 50000
     :groups (agents)
@@ -460,7 +460,7 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
     :prompt-file "prompts/tools/interruptagent.md"
     :handler #'niwa-tool-ui--interrupt-agent
     :args ((target string :required "Retained agent path, or session:ID from the watchdog only.")
-           (reason string :optional "Required for session targets; committed as mail before interrupting."))
+           (reason string :optional "Required for watchdog session targets and sent as mail before interruption. Ignored for retained agents."))
     :groups (agents)
     :read-only-p t
     :renderer '((success . niwa-tool-ui--render-interrupt-agent)))
@@ -469,12 +469,17 @@ ends before `niwa-mcp-client-idle-timeout' so the client does not abort it."
     :description "Send a message to a retained agent, starting its turn if idle, or to another root session in this workspace."
     :prompt-file "prompts/tools/sendmessage.md"
     :handler #'niwa-tool-ui--send-message
+    :contextualize (lambda (args summary)
+                     (when (equal (niwa-current-origin) "/root")
+                       (setq args (copy-tree args))
+                       (setf (nth 2 (assq 'target args)) :required))
+                     (cons args summary))
     :args ((target string :optional
                    "A retained agent path or a session:ID mail target from `sessions://`. Omit to message your immediate parent; root must supply a target.")
            (message string :required
                     "Message body to deliver.")
            (working_directory string :optional
-                              "Existing directory for the retained agent's later turns, validated like agent-start's. Use it when the agent's directory was removed or its next task lives in another worktree."))
+                              "Existing directory for a retained agent's future turns, absolute or relative to the sender's directory. Stay inside the current draft, or outside draft sessions use the workspace or a registered Git worktree of its repository on the same target. Cannot redirect a running turn, /root or a session:ID target."))
     :read-only-p t
     :groups (agents)
     :renderer '((success . niwa-tool-ui--render-agent-interaction)))

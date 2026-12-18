@@ -69,6 +69,12 @@ it from the interface.
   work, correctness, cost, latency, and user interruptions; fewer tokens alone
   do not establish a better interface.
 
+Write Markdown prose under `prompts/` one sentence per line so a change to
+one instruction does not reflow the others. Preserve literal formats, examples
+and machine-consumed templates. Keep argument details in the schema and
+shared policy in its owning prompt. A tool description still needs to make
+its own consequential effects clear when read in isolation.
+
 ## PROPORTIONATE SOLUTIONS
 
 Match a solution's complexity to the stakes of the problem. Some problems need

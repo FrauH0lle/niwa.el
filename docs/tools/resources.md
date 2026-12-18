@@ -3,10 +3,11 @@
 read, glob, grep and, where noted, apply-patch accept these address families.
 An inspection-only read covers only the offered addresses, not files or all
 linked records. See [inspection grants](../tools.md#inspection-grants).
-The context reminder lists only the families available in the session; this
-manual holds the rules. The note lifecycle (age-readiness, extraction, disposal)
-is owned by the [shared-note lifecycle](../memory-notes.md) and summarized in
-the base prompt's tool-orchestration section.
+This manual covers possible families, not the current caller's permissions.
+When selected, the Resources reminder suggests starting points without
+checking each record. Standard and Minimal omit it. See the
+[shared-note lifecycle](../memory-notes.md) for age-readiness, extraction
+and disposal.
 
 - `niwa://` - Read to discover `niwa://docs/` without a session. Read the
   index at `niwa://docs/index.md`, glob for Markdown or grep for text under
@@ -56,6 +57,13 @@ the base prompt's tool-orchestration section.
   via `sessions://SID/plans/`, not edit them or read private files. Use read,
   glob and grep; apply-patch can edit your own drafts, not managed snapshots.
   Editing does not propose, accept or launch a plan.
+- `sessions://current/attachments/` - Only the owning `/root` can inspect
+  delivered uploads and pasted images, not children or other sessions.
+  The Resources hint requires a workspace and ordinary read, not inspection-only
+  read. It does not imply any files exist. Read the list or glob display names;
+  read a returned `sessions://SID/attachments/ID` for metadata and available
+  text, image or PDF. grep the list or one link for metadata and verified
+  delivered text, not image pixels or PDF contents. Attachments are read-only.
 - `workspace://work/` shares working notes and
   handoffs between the main agent, subagents, and later sessions in the same
   workspace, including its niwa-created worktree sessions. Note contents are
@@ -142,7 +150,8 @@ the base prompt's tool-orchestration section.
   saved content or discussion threads. glob matches version numbers and
   discussion IDs. Reading does not restore, reply, resolve or revert.
   Only authored files accept apply-patch.
-- `mcp://` - configured servers and known availability. Follow one server
-  link for its advertised resources. glob matches names and grep searches
+- `mcp://` - configured servers and known availability when the MCP hub is
+  available. Follow a server link for its advertised resources.
+  glob matches names and grep searches
   catalog rows without fetching bodies. Read an exact resource for text;
   use tool discovery for callable MCP actions.

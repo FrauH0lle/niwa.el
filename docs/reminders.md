@@ -43,12 +43,13 @@ flowchart TD
     C -- No --> D[Keep or throttle reminder]
     C -- Yes --> E[Stage typed entry or queue turn event]
     E --> F[Coalesce at the next WAIT]
-    F --> G[Inject one synthetic user-role message]
+    F --> G[Inject guidance, then the optional meter]
     G --> H[Write hidden injection record into the transcript]
 ```
 
 Staged reminders travel as typed entries `(:type SYM :body STRING)`;
-wrapping into `<system-reminder>` blocks happens once at injection.
+wrapping into `<system-reminder>` blocks happens once at injection, except
+for the standalone [context meter](#context-meter-opt-in).
 At every WAIT, the synthetic message appends after the actual user message or
 complete tool results, matching the durable record's transcript position. This
 never splits a tool call from its result. Observations produced while tools run are buffer-local and
@@ -100,11 +101,12 @@ A trigger that mutates state has no commit channel, so a reminder
 whose trigger consumes still reports once per attempt rather than once
 per delivery.
 
-Context observations for workspace-config, goal-policy, active-goal and
-journal are not delivered while empty and never delivered before: the "None
-currently available or active." body would carry nothing. Once one has been
-delivered, a later empty state still sends "None" to clear it. Both engines
-share this rule (`niwa-context-delivery-unchanged-p`).
+When deciding whether to send a context update, both engines skip a first
+empty observation for types including workspace-config, goal-policy,
+active-goal, memory, and journal. If the recipient still has a previous
+observation of that type, a later empty state sends "None currently
+available or active." to supersede it
+(`niwa-context-delivery-unchanged-p`).
 
 At Roland's request for cache stability and engine parity, Claude delivers
 the same selected observations as gptel through conversation reminders, starting
@@ -148,7 +150,7 @@ correlation marker (`<!-- niwa-delivery:... -->`) never enters the
 transcript, so the view, excerpts and engine transfer never see it.
 
 The encoded record stays out of provider text. `niwa-history.el` decodes it
-as a separate message during prompt preparation, including fresh-process
+into provider messages during prompt preparation, including fresh-process
 restore. Compaction evidence includes its instruction bodies, and local token
 estimates count the decoded guidance instead of encoded metadata. The record
 continues to be excluded from collaboration projection and persists through
@@ -170,6 +172,10 @@ the shared WAIT injector. The max-turns warning is instead evaluated at
 every agent WAIT, where each model sample is counted, so it fires inside
 long tool loops ([Agents](agents.md)). Turn events queue against the
 invocation as owner exactly as on the root path.
+
+On gptel, replay includes only the agent's own hidden reminder deliveries.
+If the agent's task boundary is missing, none of those records can be
+attributed to it. Ordinary inherited dialogue and tool results still replay.
 
 Claude children use the same warning and final-sample producers at native
 sample boundaries; see [Agents](agents.md) for their sample accounting.
@@ -209,16 +215,9 @@ sample boundaries; see [Agents](agents.md) for their sample accounting.
   handoff does not use this reminder. Native Claude compaction restores an
   eligible reference immediately through the same producer; it does not wait
   for the next user prompt.
-- **Recent-edit verification:** `verification-suggestion` requires at least two
-  recently modified implementation files in the latest committed or active turn,
-  and fires at most once every ten turns, never twice in a delivered turn.
-  Documentation, isolated edits, generated/dependency/build paths, reads and old
-  edits do not qualify. The conservative path/extension heuristic intentionally
-  misses large single-file changes; the model can still choose verification.
-  Collection performs no file reads or new mutation accounting. When an
-  accepted plan's verification is pending, the suggestion also asks for
-  evidence that the plan was executed. Spawning a verifier clears that
-  plan flag. The generic suggestion remains applicable to recent edits.
+- **Plan verification:** `verification-suggestion` fires at most once every ten
+  turns, only for an accepted plan with explicit pending verification. Ordinary
+  Plan handoff does not set this flag. Editing multiple files does not trigger it.
 
 Read-only role and report contracts live in the frozen agent prompt, restored
 for every request even when the transcript is compacted. They are not repeated
@@ -238,26 +237,63 @@ Ordinary read/grep calls and open editor buffers do not trigger navigation
 workflow advice; a registered tool alone does not establish that its backend
 works for a particular file.
 
+### Working context (opt-in)
+
+Set `niwa-compaction` to `t` before opening an experimental root
+session (default `legacy`). When available, live `eval` can use
+`(niwa-context-buffer)` to edit a temporary Org copy of completed tool
+exchanges, and `(niwa-context-buffer t)` to recover passages from the
+read-only originals in the active segment. Both copies expire after that
+Eval. User messages, harness guidance and the current batch are outside the
+copy. The editor requires Niwa's live Eval in the filtered request. Plan
+mode and segments with isolated shared-item turns do not get it.
+
+A retained gptel agent also needs its own persisted task boundary and a
+request with an `input` or `messages` vector. Only the agent's own completed
+exchanges are editable. This option grants no tools: agents restricted from
+live Eval, agents using unsupported payloads and native Claude children get
+neither the editor nor a fresh meter reading.
+
+On gptel, only `input` and `messages` support editing, not Gemini's `contents`.
+Keep a whole exchange intact to preserve its tool identity. Other text is
+an assistant note. A successful edit affects the next request, not the
+displayed conversation. After acceptance, a read without a demonstrably
+retained result can return the file again. See [ADR 0142](adr/0142-edit-the-working-selection.md)
+for the receipt and recovery rules.
+
 ### Context meter (opt-in)
 
-With `niwa-context-meter` non-nil (default nil) the `context-meter`
-reminder fires at every root request after the first response, so the model
-sees its own state without any earlier message being rewritten:
+Set `niwa-compaction` to `t` before opening a chat to enable the meter.
+The first request has no reading. Subsequent gptel requests, including tool
+continuations, end with [Freehand's status line](https://github.com/microsoft/FreeHand/blob/f0e2395f46d07c3b55b51c285fd200db9df9979c/src/freehand/runtime/agent.py#L1703-L1712):
 
 ```
-[meter] context 3,030 / 200,000 tokens | total in 4,500 (cached 1,500) out 50 | 2.3 min elapsed
+[harness] turn 2 | context 3,000 / 272,000 tokens | total in 53,000 (cached 2,000) out 200 | $0.42 | 2.3 min elapsed
 ```
 
-Context size and window come from the compaction token baseline; totals sum
-each recorded response's usage (total in = input + cached); elapsed time counts from the first recorded response. Cost is
-omitted because niwa has no price table. Root chats only; the reminder
-is installed, and the totals kept, only while the option is on when the
-session starts (toggling later needs a new session). The totals restart
-when a session is reopened, and the line is skipped right after compaction
-clears the baseline until the next response. gptel only: the Claude Code engine
-does not record this baseline, so no line is delivered there. The shape
-follows Freehand's status line; enable it only to measure it with the
-harness benchmark.
+Responses gets a separate developer message; Chat Completions gets plain
+user text. The footer follows complete tool results and other reminders.
+Each eligible gptel agent has its own counters. An idle agent's next follow-up
+can show its last reading without advancing the root meter. Reopening a saved
+conversation replays its retained footers but starts new counters.
+
+`turn` counts model responses in that conversation, not user prompts. `context`
+reports its previous input including cache hits, not output or a forecast. A shorter
+prompt therefore shows up one request later. Missing input reads as zero;
+the window appears only when declared or configured. Compaction summaries
+add to totals without advancing the turn or changing the reading. The
+admission estimate is independent. Elapsed time starts at the first request.
+
+For benchmarks, set buffer-local `niwa-context-meter-pricing` to a list of
+`(BACKEND MODEL COST)` rows for the exact gptel backend objects and model
+symbols, including the summary route. Use each model's `cost` object from
+one pinned [models.dev](https://models.dev/api.json) snapshot, decoded as a
+plist. `niwa-context-meter-cost` prices normalized gptel usage for both the
+meter and offline scoring. Reads are separate; writes are a subset of input.
+A single context tier applies to the whole request above its threshold.
+Niwa fetches no prices. If any call lacks a matching rate or complete usage,
+the cumulative dollar field disappears. These are estimates at the selected
+rates, not subscription debits or a live time-of-day tariff.
 
 ### Changing prompt observations
 
@@ -266,8 +302,11 @@ catalogs, resource availability and active Goal facts are separate from the stab
 system prefix. Each changed section delivers its complete current contents with
 an explicit notice that other previously supplied state remains applicable.
 Unchanged sections remain in retained history. Delivery is checked against actual
-selected history; absent observations are redelivered after compaction, filtering
-or restore. If all selected sections are absent, all are delivered again. Explicitly configured custom date reminders remain available. See
+selected history; missing current observations can be redelivered after compaction,
+filtering or restore. Standard selects `context-memory` for automatic delivery;
+Minimal does not. See [memory prompt inclusion](memory-curated.md#prompt-inclusion-and-delivery)
+for index availability and role selection. Explicitly configured custom date
+reminders remain available. See
 [retained instruction context](architecture.md#retained-instruction-context).
 
 ### Runtime status and event reminders

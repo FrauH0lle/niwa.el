@@ -240,7 +240,7 @@ replacement resolution nor undo changes a note's conversation or state.
 
 Sending a note (`niwa-note-send`, or `niwa-note-send-batch` for several
 notes) creates an ordinary durable session with a user-chosen base preset
-(default `niwa-implement`) and a separate durable note layer, then
+(default `niwa-standard`) and a separate durable note layer, then
 submits one generated turn: the note text, the noted code at send time, and
 the explicitly mentioned notes, with mention syntax in captured text made
 inert. It never forks or reads another chat's history. The conversation then
@@ -612,33 +612,39 @@ order (later parents win, then the child). Ordinary preset keys resolve to
 composition semantics. Persistent application is buffer- and session-local;
 request-only application is dynamically scoped for variables. Its agent roster
 and tool catalog are read by tool calls after dispatch, so they last until the
-request ends, when teardown reinstalls the session preset's. The built-in base
-preset is `niwa-implement`. Note conversations add isolation, input recording
-and keys independently of the selected base preset, preserving its system prompt
-and tools across preset changes and resume. There is no retired-preset
-substitution on resume.
+request ends, when teardown reinstalls the session preset's. Note conversations
+add isolation, input recording and keys independently of the selected base
+preset, preserving its system prompt and tools across preset changes and resume.
+Full is retired. [Project migration](sessions.md#explicit-session-migration)
+updates saved preset names; resume does not alias or substitute them.
+
 Presets can also merge named model tiers and workload maps.
 Dispatch resolves session values, tier values, workload values, then explicit
 Agent policy or request-owning skill policy. Skill preset entries use
 `$skill-name` workload symbols and are consumed before request realization.
 
-The [preset rosters](tools.md#discovery-and-stable-native-tools) include two
-lean choices. `niwa-lean` offers read, bash, apply-patch and eval with a short
-role prompt (`prompts/system/lean.md`). `niwa-bash` offers bash and eval with
-a short autonomous-task prompt (`prompts/system/bash.md`). To use it for
-Delegate, include it in `niwa-launch-menu` and set
-`niwa-launch-default-preset` accordingly. New workspace jobs independently
-default to `niwa-bash` through `niwa-unattended-default-preset`. Both lean
-presets point to the `niwa://docs/tools/` manuals and defer execution-io,
-execution-stop and live execution inspection. `niwa-bash` also defers read.
-They name no agent roles and receive only workspace configuration and environment
-observations: no memory, journal, skills, tool listing, resources or Goal.
-Their prompts do not describe composing tools in eval; eval's description
-already does. A `(:tool NAME :description TEXT)` spec gives a preset a copy of
-the provider tool with TEXT as its description; gptel requests and Claude
-Code's MCP schemas both offer that copy, while authorization and dispatch use
-the registered tool. `:context-components` sets `niwa-context-components`,
-the observations a root receives: t selects every retained component.
+The two [built-in presets](tools.md#discovery-and-stable-native-tools) offer
+the same capabilities and four named roles. They differ in native tools,
+system instructions and automatic context:
+
+- **Standard** (`niwa-standard`) is the default for interactive and workspace
+  chats. The `implement` action maps to it. Its seven
+  `prompts/system/interactive-*.md` files render as paragraphs without headings,
+  followed by memory policy. `/prompt` shows component names, order and sources.
+- **Minimal** (`niwa-minimal`) uses an autonomous role (`prompts/system/bash.md`)
+  and the same interactive task policy. It is the default for new tasks on the implicit
+  [delegate menu](tools.md#delegate) and, independently, new
+  [workspace schedules](tools.md#workspace-schedules). Setting
+  `niwa-unattended-default-preset` to nil selects Standard for new jobs.
+  Neither setting changes how `agent-start` inherits from its caller.
+
+Both select workspace configuration, environment, active Goal and policy,
+and long-running work when applicable. Only Standard selects the memory index.
+Neither selects journal, skills, specialist listing or resource observations.
+`:context-components` sets `niwa-context-components`, the observations a root
+receives: `t` selects every retained component. The short native descriptions
+and manual links appear in both gptel requests and Claude Code's MCP schemas;
+authorization and dispatch use the registered tools.
 Wording adapted from Pi and Freehand is MIT-licensed; its notices are in
 `prompts/system/THIRD-PARTY-NOTICES.md`.
 
@@ -663,24 +669,25 @@ The built-in selection is deliberate:
 
 | Consumer | Role/tone/context |
 | --- | --- |
-| Main | Base role, task policy, main tone, memory use/save policy, tool orchestration, workspace config, memory data, environment, tool listing, skills, Goal |
-| Worker | Worker role, task policy, report tone, memory use/save policy, tool orchestration, workspace config, memory data, environment, tool listing, skills |
-| Explorer | Explorer role, task policy, report tone, tool orchestration, workspace config, environment, tool listing, skills |
-| Verifier | Verifier role, task policy, report tone, tool orchestration, workspace config, environment, tool listing |
-| Reviewer | Reviewer role, task policy, tool orchestration, workspace config, environment, tool listing |
+| Standard | Interactive role, objective, task policy, tone, progress, completion, references, memory use/save policy, workspace config, memory index, environment, Goal, long-running work |
+| Minimal | Autonomous role, interactive task policy, workspace config, environment, Goal, long-running work |
+| Worker | Worker role, task policy, report tone, memory use/save policy, tool orchestration, resources, workspace config, memory index, environment, skill policy, tools, skills, long-running work |
+| Explorer | Explorer role, task policy, report tone, tool orchestration, resources, workspace config, environment, skill policy, tools, skills |
+| Verifier | Verifier role, task policy, report tone, tool orchestration, resources, workspace config, environment, tools, long-running work |
+| Reviewer | Reviewer role, task policy, tool orchestration, resources, workspace config, environment, tools, long-running work |
 | Default agent | Inherited delegator instructions and context: a named delegator's selection, or the root's without Goal and journal |
 | Context summary | Fixed continuation/handoff summary contract only |
 | Buddy / Buddy guide | Respective role, memory use policy, workspace config, memory data, environment |
 
-The shared task policy owns scoped autonomy, existing edits,
-instruction provenance/conflicts, and truthful verification. Role text supplies
-the task purpose, direct-tool limits, and consumed report contract. Context summaries exclude coding task policy. Tone owns communication;
-tool descriptions own suitability and calling contracts.
+Both built-ins honor requested planning and approval workflows. If authorization
+is needed but cannot be requested, the assistant reports the blocker. Standard
+also explains clickable Emacs source references. Named roles share a separate
+task policy and keep their own duties, direct-tool limits and report contracts.
+Context summaries exclude coding task policy.
 
-The shared tool-orchestration component describes useful delegation and batching
-without search/file thresholds. Dependencies, waits, approvals, and conflicting
-mutations remain sequential. eval's description distinguishes Lisp computation
-from tool calls through `niwa-call-tool`.
+The shared `tool-orchestration` component explains resource addresses, composer
+syntax and working notes. Tool descriptions own suitability and calling
+contracts. Eval distinguishes Lisp computation from calls through `niwa-call-tool`.
 Resource availability remains context-specific. Provider cache reuse still depends on provider policy and request configuration.
 
 `niwa-gptel-stream-bridge.el` isolates private gptel stream advice. It
@@ -802,11 +809,10 @@ ones.
 ## Retained instruction context
 
 A retained conversation separates behavioral instructions from observations that
-change during work. Main and retained-agent system prompts keep role, authority,
-style, skill dispatch, memory-use policy and a short memory-manual retrieval
-requirement. Named workspace configuration, environment, memory indexes, skill
-catalogs, resource availability, the main journal map and root Goal context are
-delivered after current input through the existing reminder transaction.
+change during work. Root and retained-agent system prompts keep the selected
+role, authority, style and policies. Selected observations such as workspace
+configuration, memory indexes and root Goal context arrive after current input
+through the existing reminder transaction.
 
 At Roland's request for cache stability and engine parity, Claude keeps the same
 static system instructions as gptel and delivers all selected observations as
@@ -826,8 +832,8 @@ execution relative to Emacs. Labels use existing target metadata or parse the
 working directory without probing. Container, VM, and WSL environments beyond
 what the TRAMP method identifies are not detected.
 
-Environment, active Goal, the specialist tool listing, skills, memory, journal and
-resource availability are retained as independent current-state sections. If one
+Environment, active Goal, long-running work, the specialist tool listing, skills,
+memory, journal and resource availability are independent sections. If one
 selected section changes, the next
 request appends that section's complete current contents. Its notice explicitly
 replaces only that section and says other previously supplied state remains
@@ -837,7 +843,7 @@ change repeats neither their instructions nor the other fact sections.
 
 `niwa-context-delivery.el` owns this delivery boundary. Only components selected
 by an agent's frozen definition reach that agent. Workers do not inherit the
-root Goal or the main journal map. The default role, which declares no
+root Goal or journal map. The default role, which declares no
 components of its own, freezes its delegator's selection; a root child takes the
 root's minus Goal and journal. An instruction-only recipient receives no fact
 sections. Authored inline components remain in the system prompt even when named like a built-in
@@ -988,7 +994,7 @@ Memory indexes are read from configured `.niwa/memory/` and
 `.agents/memory/` roots, both workspace-local and user-global. The first
 200 lines of each present `MEMORY.md` are included when a profile selects
 the `memory` data component, with an absolute modification-date annotation.
-Stable `memory-policy` governs use; main/worker also select
+Stable `memory-policy` governs use; Standard and worker also select
 `memory-save-policy` before the changing data. This short policy requires
 retrieving the memory manual before mutations. Buddy receives no saving
 procedure. Unchanged indexes do not rewrite this section at midnight. Durable memory bodies live in linked topic files under the

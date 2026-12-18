@@ -10,15 +10,11 @@ loads its host implementation when an editing entry point is called.
 
 ## Model-facing descriptions and manuals
 
-Native tool schemas own parameter names, types, required fields, and basic
-constraints. Descriptions retain suitability, ordinary usage, essential limits,
-and failure behavior in When to use / When NOT to use / How to use sections.
-Keep worked examples that clarify parameter combinations, result interpretation,
-recovery, or consequential mistakes. Examples may repeat a contract when the
-concrete case makes it easier to use. Improve or omit examples that add no useful
-information; neither an example nor a good/bad pair is required for every tool.
-Avoid repeating a workflow policy across tools; suitability should explain this
-tool's actual behavior.
+Tool schemas own parameter names, types, required fields and basic constraints.
+Descriptions explain what the tool does, consequential limits and how to
+interpret the result. Include examples only where they clarify syntax or
+prevent mistakes. A deferred tool can be read in isolation, so refer to shared
+guidance by an accessible address rather than assuming a particular preset.
 
 bash requires both `command` and a short human-readable `description`. The same
 required-field schema feeds native provider tools and eval bridge validation;
@@ -673,35 +669,47 @@ adds that group to its catalog. Before extras and request restrictions:
 
 | Preset | Native tools | Deferred tools via live eval |
 | --- | --- | --- |
-| `niwa-implement` | read, bash, execution-io, monitor, glob, grep, apply-patch, eval, skill, notify, schedule, delegate, inbox | Permitted specialists, including execution-stop and agent-start |
-| `niwa-lean` | read, bash, apply-patch, eval | execution-io and execution-stop |
-| `niwa-bash` | bash, eval | read, execution-io and execution-stop |
+| Standard (`niwa-standard`) | read, bash, apply-patch, eval | glob, grep, skill, execution-io, execution-stop, monitor, notify, schedule, delegate, inbox, agent-start and other permitted specialists |
+| Minimal (`niwa-minimal`) | bash, eval | Same as Standard, plus read and apply-patch |
 
-Both lean presets include deferred execution inspection. Named roles with bash
-also get native execution-io. Every named role gets native send-message, and a
-default agent gets it natively when its inherited catalog permits it, so
-reporting to a parent needs no lookup. Other capabilities, including configured
+Both presets grant the same tool set, deferred inspections and named roles.
+Standard is the interactive default. Minimal is the default for new tasks on
+the implicit launch menu and for new workspace jobs. The short native list is
+**not** an access boundary. For example, Minimal can reach web and code tools
+through live eval just like Standard, but unattended turns on either preset
+cannot call `ask`. Outbox still requires a separate grant and approval.
+Neither preset grants native catalog promotion. When Plan removes eval,
+Standard retains read, bash and apply-patch; Minimal retains only bash. Plan
+restrictions still apply to those tools. A skill can likewise narrow the bridge
+without removing independently native tools.
+
+Named roles with bash also get native execution-io. Every named role gets
+native send-message, and a default agent gets it natively when its inherited
+catalog permits it, so reporting to a parent needs no lookup.
+Other capabilities, including configured
 wrapped tools, remain discoverable.
 User extras use `niwa-preset-extra-tool-specs` and
 `niwa-agent-extra-tool-specs`; an explicitly native extra remains native.
 A native `(:tool NAME :description TEXT)` spec offers a copy of NAME's provider
 tool with TEXT as its description, leaving the registered tool and its
-permissions unchanged; the lean presets (`niwa-lean`, `niwa-bash`) use it for
-short descriptions that point to the `niwa://docs/tools/` manuals.
+permissions unchanged. The built-ins use `:default-description` for short
+descriptions pointing to the `niwa://docs/tools/` manuals. Project prompt
+overrides can change these defaults, not an explicit `:description`.
 
 Conversations offering native eval with specialist context enabled receive a
-retained **specialist tool listing**; the lean presets (`niwa-lean`,
-`niwa-bash`) omit the listing and keep manual access through read.
-bash-only callers can use live eval with
+retained **specialist tool listing**. Standard and Minimal omit the listing
+and keep manual access through read.
+Callers without native read can use live eval with
 `(niwa-call-tool "read" :file_path "tools://")` when permitted; bash itself
-does not interpret addresses. Neither lean preset adds skill. An explicit
-`$skill` in the composer uses user preparation independently of model tools;
-reading `skill://` never invokes it. The listing names catalog tools the
+does not interpret addresses. Both built-ins defer `skill` to live eval.
+An explicit `$skill` in the composer uses user preparation independently of
+model tools; reading `skill://` never invokes it.
+
+The listing names catalog tools the
 current role and request may call through live eval,
 excluding native tools, with a pointer to the
 [eval manual](tools/eval.md) and `tools://` when read is reachable. Signatures
-and summaries are not repeated there. `skill` is
-native because it prepares prompt content for the next turn. Interactive tools
+and summaries are not repeated there. Interactive tools
 such as `ask` can wait inside live eval. `niwa-tools-listing-section` renders
 it from the receiving conversation's catalog, so an agent sees its own
 specialists. Retained observations use that conversation's admitted engine and
@@ -1489,8 +1497,8 @@ test/run-remote-acceptance.sh
 
 `monitor` runs a watcher whose repeated stdout lines should reach the root model
 as events. For a single eventual result, use bash (for example, an `until` loop)
-and let its completion wake the model instead. monitor is native in the
-implementation preset, hidden from retained agents, and rejected by the handler
+and let its completion wake the model instead. Both built-ins defer `monitor`
+to live eval. It is hidden from retained agents and rejected by the handler
 for any owner other than `/root`.
 
 The required arguments are `command` and a non-empty `description`, shown on
@@ -1570,11 +1578,10 @@ request after restart.
 `schedule` lets the root conversation wake itself later with a note for its
 future self, or run a prompt unattended in new sessions on a
 [workspace schedule](#workspace-schedules)
-([ADR 0135](adr/0135-wake-sessions-through-schedules.md)). It is
-in the standard implementation preset's native roster and the `util` group,
-hidden from retained agents, and rejected by
-the handler for any owner other than `/root`; a child agent asks the root to
-schedule.
+([ADR 0135](adr/0135-wake-sessions-through-schedules.md)). Both built-ins
+defer `schedule` through the `util` group. It is hidden from retained agents
+and rejected by the handler for any owner other than `/root`; a child agent
+asks the root to schedule.
 
 `action` is `create`, `change` or `cancel`. `create` requires `when` and a
 non-blank `note` of at most 4,000 characters. `when` is a duration (`20m`,
@@ -1672,10 +1679,12 @@ Emacs restart; the index, startup restore and lease rule are described under
 It also requires a one-line
 `name` of at most 80 characters and takes the same `when` forms as a wake-up.
 There is no default expiry; an optional `expires` drops runs after it, and
-`expires` `never` on a change removes it. The
-schedule stores a base `preset` (default `niwa-unattended-default-preset`, `niwa-bash`;
-nil restores `niwa-implement`; stored schedules are unchanged) and one
-implementation policy in the strict shape accepted plans and Goals use: the
+`expires` `never` on a change removes it. The schedule stores a base `preset`.
+When omitted, `niwa-unattended-default-preset` selects `niwa-minimal` by
+default; setting the option to nil selects `niwa-standard`. This also applies
+when enabling the watchdog. Changing the option does not change existing jobs.
+The schedule also stores one implementation policy in the strict shape
+accepted plans and Goals use: the
 exact `BACKEND:MODEL` and effort resolved at creation from `model` and
 `effort` (default the session's selection). A workspace holds at most 50 active
 or paused schedules, including a change that reactivates a finished or expired
@@ -1782,7 +1791,13 @@ change it. Resuming clears the count and the pause reason.
 ### Workspace watchdog
 
 `M-x niwa-watchdog` enables one bound **Watchdog** job for this workspace. It
-is off by default. Choose its model at enable time; if available, an alternate
+is off by default. Before offering models, Niwa checks that the unattended
+preset can reach `read`, `apply-patch`, `agent-start`, `wait-for-mail`,
+`send-message`, `interrupt-turn` and `notify` natively or via Eval. Both
+built-ins qualify. The check uses inherited declarations and default extras,
+not the current chat's additions or preset hooks. It grants no tools and
+does not override restrictions at execution time.
+Choose its model at enable time; if available, an alternate
 provider from the launch menu is recommended, not required. Set
 `niwa-watchdog-recommend-other-provider` to nil to default to the fast tier instead.
 Run the command again, delete the job in Standing jobs, or use `schedule(cancel)`
@@ -1859,40 +1874,36 @@ Router offer takes `connection` and `event_ref` instead. For follow-ups,
 use `task_session` alone as the destination. Use [inbox](#inbox) for routing
 and subscriptions.
 
-**start** resolves the launch through `niwa-launch-resolve`
-(`niwa-launch-policy.el`).  `niwa-launch-menu` lists, per preset, the
-`BACKEND:MODEL` labels the owner allows; an unset menu fails closed.  The real
-preset is applied in a fresh temporary buffer, an unavailable provider is
-rejected rather than replaced by a fallback, and the requester's buffer never
-influences the result.  Rejection creates no session and sends nothing.  With
-`task_session`, the assignment goes to a task this chat launched earlier, which
-keeps its own setup and must owe no report.  **report** goes only to the
-requester recorded on the calling task's open request; the arguments carry no
-route. Read `workspace://requests/` for assignments and reports shared by
-the requester and recipient. Inspection sends no report.
+**start** resolves new launches through `niwa-launch-resolve` (`niwa-launch-policy.el`).
+`niwa-launch-menu` lists the `BACKEND:MODEL` labels the owner allows per preset.
+With an explicit menu, the requested preset or `niwa-launch-default-preset`
+must be on that menu. Without a menu, a configured task default or hosted
+profile allows only the effective task and worker providers on
+`niwa-launch-default-preset` (or `niwa-minimal` if unset). Without either
+source of allowed providers, Niwa refuses the launch.
+Niwa applies the destination preset in a fresh buffer, independent of the requester, and rejects unavailable providers without creating a session or sending mail.
+A follow-up uses `task_session` to address a task this session launched that owes no report.
+It keeps its own setup; if the saved model disappeared, the assignment fails rather than going to a fallback model.
 
-**Storage and delivery.**  Requests and reports are mail records
-(`request:ID`, `report:ID`) in the recipient's durable root mailbox, so they
-survive closing and reopening and are read once.
-`.niwa/state/coordination.eld` keeps only the route, status and, between the
-task's `report` and the requester's receipt, the report body.  It lies under
-the protected-path policy, so agents can read it but not edit it.  A request is
-`launching`, `awaiting`, `reported`, `delivering`, `delivered`, `failed` or
-`unknown`.  A commit error signalled before the mail was committed leaves the
-request `reported` with its exact body.  After a crash, replay settles
-`launching` and `delivering` only on positive evidence (the mail still unread,
-or a receipt in the transcript); otherwise the request becomes `unknown`, keeps
-its exact body, and is never resent.  The body is dropped only with a confirmed
-receipt.  A report to a requester nobody has open is queued without waking it,
-so no unattended model turn starts; opening the chat (`niwa-coordination-chat`,
-the status buttons or an owner lobby link) offers the turn, and the report is
-read once.  Resuming the chat by another route leaves the report unread until
-the next prompt.  If the commit fails, `report` answers with status `reported`
-(saved, not delivered), the owner gets one warning, and nothing retries by
-itself.  `unknown` has no owner dismiss action: it stays open, blocks `/clear`
-and needs inspection of the task session.  A task whose launch model
-disappeared is restored on the host fallback model; a follow-up to it fails
-rather than send the assignment there.
+**report** addresses the requester on the task's open request, not a caller-supplied route.
+`progress` and `blocked` update the record without sending mail; `blocked` requires an open question.
+`ready`, `failed` and `dropped` close the question and send a final report.
+Read `workspace://requests/` to inspect shared assignments and reports without sending anything.
+
+**Storage and delivery.**
+Requests and reports survive closing and reopening as mail (`request:ID`, `report:ID`) in the recipient's durable root mailbox.
+The protected `.niwa/state/coordination.eld` stores the route, launch details and status, plus the assignment or report body while delivery is pending.
+Agents can read it but not edit it.
+Reopening the requester replays unfinished deliveries:
+
+- For `launching` and `delivering`, committed mail or a receipt confirms delivery (`awaiting` for an assignment, `delivered` for a report).
+  Otherwise replay retries the saved body with the original mail ID when it can access the recipient.
+  An unresolved `unknown` status blocks `/clear`; inspect the task session rather than duplicating the request.
+- `reported` means the report is saved but not delivered, for example after a failed mailbox commit.
+  Replay retries it; a deleted requester or one outside this workspace instead leaves the report `undeliverable`.
+
+A report addressed to a closed requester waits unread without starting an unattended turn.
+Opening workspace chat through `niwa-coordination-chat`, the status buttons or an owner lobby link offers the turn; other resume routes leave the report for the next prompt.
 
 **`/clear`** in the workspace chat refuses while any request is `launching`,
 `awaiting`, `reported`, `delivering` or `unknown`.  The refusal lists the tasks

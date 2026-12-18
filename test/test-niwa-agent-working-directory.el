@@ -132,10 +132,18 @@
                 (should (equal "/root/child/inherited"
                                (niwa-agent-invocation-path
                                 (buffer-local-value 'niwa--agent-invocation inherited))))
-                (let ((linked (launch parent "linked" linked-subdir linked-subdir linked-subdir)))
+                (let ((linked (with-current-buffer parent
+                                (let ((gptel-tools (cons (niwa-tool-gptel-tool (niwa-tool-get "read"))
+                                                         gptel-tools)))
+                                  (launch parent "linked" linked-subdir linked-subdir linked-subdir)))))
                   (with-current-buffer linked
                     (should (equal linked-root niwa--conversation-instruction-root))
                     (should (eq workspace niwa--workspace))
+                    ;; Both simulated engines receive the linked child's frozen providers.
+                    (setf (niwa-engine-info niwa--agent-invocation)
+                          (plist-put (plist-put (niwa-engine-info niwa--agent-invocation)
+                                                :buffer linked)
+                                     :tools gptel-tools))
                     (let* ((context (niwa-system--make-context
                                      workspace linked-subdir session linked))
                            (native (niwa-claude-code-context-system
@@ -150,7 +158,7 @@
                                                                    :models '(cwd-test))))
                            (data (list :input [(:role "user" :content "Inspect cwd.")]))
                            (fsm (gptel-make-fsm
-                                 :info (list :buffer linked :data data
+                                 :info (list :buffer linked :data data :tools gptel-tools
                                              :backend backend :model 'cwd-test
                                              :position (point-marker)))))
                       (should (eq session (niwa-system--context-session context)))

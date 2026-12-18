@@ -624,8 +624,7 @@ Returns a cons (NAME . PLIST) suitable for the request-local role roster."
 ;;; Agent definitions
 
 (niwa-define-agent worker
-  :description "Implementation agent with broad repository tools and recursive
-delegation authority."
+  :description "Implements repository changes and can delegate recursively."
   :tools ((:tool ("niwa" "read")) (:tool ("niwa" "glob")) (:tool ("niwa" "grep"))
           (:discoverable read)
           (:tool ("niwa" "apply-patch")) (:discoverable edit) (:tool "bash")
@@ -637,7 +636,7 @@ delegation authority."
           (:discoverable (:inspect executions))
           (:discoverable (:tool "execution-stop"))
           (:discoverable (:tool "ask"))
-          (:discoverable (:tool ("niwa" "skill")))
+          (:tool ("niwa" "skill"))
           (:discoverable (:inspect skills))
           (:discoverable (:tool "task-write"))
           (:discoverable (:inspect tasks))
@@ -655,20 +654,19 @@ delegation authority."
     environment
     skill-policy
     tools
-    skills))
+    skills
+    long-running-work))
 
 (niwa-define-agent explorer
-  :description "Read-only exploration agent for codebase investigation and, when
-needed, web research.  Caller specifies the thoroughness level
-(quick/moderate/thorough) in the prompt.  Returns a structured report -- never
-modifies files."
+  :description "Read-only codebase and web research with a structured report.
+Specify quick, moderate, or thorough in the task."
   :tools ((:tool ("niwa" "read")) (:tool ("niwa" "glob")) (:tool ("niwa" "grep"))
           (:discoverable read)
           (:discoverable code)
           (:discoverable web)
           (:discoverable elisp)
           (:discoverable (:tool "ask"))
-          (:discoverable (:tool ("niwa" "skill")))
+          (:tool ("niwa" "skill"))
           (:discoverable (:inspect skills))
           (:discoverable (:tool "task-write"))
           (:discoverable (:inspect tasks))
@@ -686,9 +684,7 @@ modifies files."
     skills))
 
 (niwa-define-agent verifier
-  :description "Adversarial verification specialist.  Read-only -- \
-tries to break implementations through edge cases, tests, and code \
-review.  Cannot edit, write, or create files."
+  :description "Read-only adversarial checks against requirements with a PASS, FAIL, or PARTIAL verdict."
   :tools ((:tool ("niwa" "read")) (:tool ("niwa" "glob")) (:tool ("niwa" "grep"))
           (:discoverable read) (:tool "bash") (:tool ("niwa" "eval")) (:tool "execution-io")
           (:discoverable code)
@@ -702,11 +698,11 @@ review.  Cannot edit, write, or create files."
     resources
     workspace-config
     environment
-    tools))
+    tools
+    long-running-work))
 
 (niwa-define-agent reviewer
-  :description "Dedicated code review agent.  Read-only -- inspects diffs and \
-returns prioritized structured findings as JSON."
+  :description "Read-only diff review with prioritized findings in JSON."
   :tools ((:tool ("niwa" "read")) (:tool ("niwa" "glob")) (:tool ("niwa" "grep"))
           (:discoverable read) (:tool "bash") (:tool "execution-io")
           (:discoverable code))
@@ -717,7 +713,8 @@ returns prioritized structured findings as JSON."
     resources
     workspace-config
     environment
-    tools))
+    tools
+    long-running-work))
 
 
 ;;

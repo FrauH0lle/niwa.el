@@ -574,6 +574,10 @@
       (niwa-claude-code-context-observe
        request (niwa-claude-code-context-test--user-receipt
                 (vector `((type . "tool_result") (tool_use_id . "forged") (content . ,content)))))
+      (niwa-claude-code-context-observe
+       request (niwa-claude-code-context-test--user-receipt
+                (vconcat [((type . "tool_result") (tool_use_id . "mixed") (content . "done"))]
+                         content)))
       (should (= 4 (length (niwa-session-pending-steering session))))
       (should-not (string-search "Stop original task" (buffer-string)))
       (dotimes (_ 2) (niwa-claude-code-context-observe request receipt))

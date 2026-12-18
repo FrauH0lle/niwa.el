@@ -13,7 +13,7 @@
 (niwa-deftest niwa-tool-goal-roster
   (:quiet t :doc "Create a Goal through eval and inspect its state through read")
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
     (cl-letf (((symbol-function 'niwa-goal-schedule-continuation) #'ignore))
       (pcase-let ((`(,_ ,_ ,_ ,_ (,empty ,created ,page ,active ,contract))
                    (niwa-roster-test--turn
@@ -34,7 +34,7 @@
 (niwa-deftest niwa-tool-goal-native-roster
   (:quiet t :doc "Expose native Goal creation only while eligible")
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-lean)
+    (niwa-preset-apply 'niwa-standard)
     (dolist (spec '((:inspect goal) (:tool ("niwa" "goal-create")) (:tool ("niwa" "goal-update"))))
       (niwa-preset-add-session-tool spec))
     (cl-letf (((symbol-function 'niwa-goal-schedule-continuation) #'ignore))
@@ -80,7 +80,7 @@
 (niwa-deftest niwa-tool-goal-decision
   (:quiet t :doc "Persist the blocked Goal decision and reject stale updates")
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
     (when ,native (niwa-preset-add-session-tool '(:tool ("niwa" "goal-update"))))
     (cl-letf (((symbol-function 'niwa-goal-schedule-continuation) #'ignore))
       (let ((goal (niwa-goal-start "Publish the index")))

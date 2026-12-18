@@ -50,7 +50,7 @@ HOW is `direct' or `menu' for usage, or `generic' for a plain special buffer."
                         niwa--workspace workspace
                         niwa-view--abort-function #'niwa-view-test--abort-interactions
                         default-directory root)
-            (setf (niwa-session-preset-name niwa--session) 'niwa-implement)
+            (setf (niwa-session-preset-name niwa--session) 'niwa-standard)
             (niwa-session-set-root-buffer niwa--session second-data))
           (niwa-view-test--insert-data second-data "Another response.\n" 'response)
           (niwa-view--setup second-view second-data)

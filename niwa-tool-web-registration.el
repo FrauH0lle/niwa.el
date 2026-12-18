@@ -44,7 +44,7 @@
     :summary "Fetch and read the contents of a URL."
     :prompt-file "prompts/tools/webfetch.md"
     :handler #'niwa-tool-web--fetch
-    :args ((url string :required "The URL to fetch."))
+    :args ((url string :required "Complete HTTP or HTTPS URL with a host."))
     :async-p t
     :groups (web)
     :read-only-p t

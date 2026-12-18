@@ -1335,6 +1335,19 @@
         (should (string-search "compact on" (niwa-view--status-strip))))
     (should-not niwa-compact-auto)))
 
+  :doc "model-directed context keeps automatic summaries off without changing legacy settings"
+  (niwa-view-test--with-buffers
+    (with-current-buffer data-buf
+      (setq-local niwa--session (niwa-session--create :name "model")
+                  niwa-compaction t niwa-compact-auto t))
+    (with-current-buffer view-buf
+      (let* ((line (niwa-view--status-strip)) (index (string-search "compact manual" line)))
+        (should index)
+        (should-not (get-text-property index 'local-map line))
+        (should-error (niwa-view-toggle-auto-compaction) :type 'user-error))
+      (with-current-buffer data-buf (setq niwa-compaction 'legacy))
+      (should (string-search "compact on" (niwa-view--status-strip)))))
+
   :doc "provider-managed compaction has no clickable control and refuses direct toggling"
   (niwa-view-test--with-buffers
     (with-current-buffer data-buf

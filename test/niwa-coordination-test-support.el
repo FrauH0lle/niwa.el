@@ -82,8 +82,8 @@ The transport is cut off below gptel's WAIT handlers, so injected mail shows."
                                       :models '(co-main co-other)))
           (gptel-backend backend)
           (gptel-model 'co-main)
-          (niwa-launch-menu '((niwa-implement "co-test:co-main" "co-test:co-other")))
-          (niwa-launch-default-preset 'niwa-implement))
+          (niwa-launch-menu '((niwa-standard "co-test:co-main" "co-test:co-other")))
+          (niwa-launch-default-preset 'niwa-standard))
      (setq niwa-coordination-test--payloads nil
            niwa-coordination-test--answers nil)
      (niwa-tools-register)

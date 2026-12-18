@@ -21,6 +21,7 @@
 (require 'cl-lib)
 (require 'niwa-engine)
 (require 'niwa-structs)
+(require 'niwa-working-context)
 
 (eval-when-compile
   (require 'gptel-request nil t))
@@ -32,9 +33,10 @@
 ;; `gptel-request'
 (declare-function gptel--inject-prompt "ext:gptel-request"
                   (backend data new-prompt &optional position))
-(declare-function gptel--parse-list "ext:gptel-request"
-                  (backend prompt-list))
 (declare-function gptel-fsm-info "ext:gptel-request" (cl-x) t)
+
+;; `niwa-history'
+(autoload 'niwa-history-reminder-messages "niwa-history")
 
 ;; `niwa-agents'
 (declare-function niwa-agent-invocation-agent
@@ -60,18 +62,14 @@
 
 ;; `niwa-compact'
 (declare-function niwa--compact-auto-eligible-p "niwa-compact" ())
-(defvar niwa-compact-auto)
 
 ;; `niwa-compact-estimation'
+(defvar niwa-compact-estimation--usage-totals)
 (declare-function niwa-compact-estimation-estimate-tokens
                   "niwa-compact-estimation" ())
-(declare-function niwa-compact-estimation-threshold-tokens
-                  "niwa-compact-estimation" (&optional usable-tokens))
 (declare-function niwa-compact-estimation-usable-tokens
                   "niwa-compact-estimation" ())
 (autoload 'niwa-compact-estimation-estimate-tokens
-  "niwa-compact-estimation")
-(autoload 'niwa-compact-estimation-threshold-tokens
   "niwa-compact-estimation")
 (autoload 'niwa-compact-estimation-usable-tokens
   "niwa-compact-estimation")
@@ -456,8 +454,12 @@ Do not acknowledge or consume the captured context until the returned commits."
                (niwa-reminders--current-chat-buffer buffer))
           (when context
             (let* ((batch (niwa-reminders--collect-from
-                           (if invocation (niwa-agent-invocation-reminders invocation)
-                             (niwa-session-reminders context))
+                           (cond (invocation (niwa-agent-invocation-reminders invocation))
+                                 ;; The meter needs post-compaction usage at dispatch.
+                                 ((eq niwa-compaction t)
+                                  (cl-remove 'context-meter (niwa-session-reminders context)
+                                             :key #'niwa-reminder-type))
+                                 (t (niwa-session-reminders context)))
                            (if invocation (niwa-agent-invocation-turn-count invocation)
                              (niwa-session-turn-count context))
                            context))
@@ -476,19 +478,17 @@ Do not acknowledge or consume the captured context until the returned commits."
 
 (defun niwa-reminders--compact-token-state ()
   "Return context-pressure state for the current chat buffer.
-The returned plist contains `:tokens', `:threshold', `:usable', and `:ratio'.
+The returned plist contains `:tokens', `:usable', and `:ratio'.
 Return nil without an active collection buffer or for external model history."
   (when-let* ((buf (niwa-reminders--current-buffer)))
     (with-current-buffer buf
       (unless (niwa-engine-external-p gptel-backend)
         (let* ((tokens (niwa-compact-estimation-estimate-tokens))
-               (threshold (niwa-compact-estimation-threshold-tokens))
                (usable (niwa-compact-estimation-usable-tokens))
                (ratio (and (numberp usable)
                            (> usable 0)
                            (/ (float tokens) usable))))
           (list :tokens tokens
-                :threshold threshold
                 :usable usable
                 :ratio ratio))))))
 
@@ -612,12 +612,43 @@ missing marker signals rather than committing unrecorded guidance."
             (set-marker marker (point))))
         (error "Missing reminder transcript insertion marker")))))
 
-(defun niwa-reminders--handle-inject (fsm)
+(defun niwa-reminders--stage-meter (buffer info)
+  "Stage at most one reading per model turn for BUFFER's dispatch INFO."
+  (with-current-buffer buffer
+    (when-let* ((session (bound-and-true-p niwa--session))
+                ((or (not niwa--agent-invocation) (niwa-working-context-enabled-p info)))
+                (totals (bound-and-true-p niwa-compact-estimation--usage-totals))
+                (turn (plist-get totals :turn))
+                ((not (equal turn (plist-get info :niwa-meter-turn))))
+                ;; Firing the session reminder would advance the root's clock.
+                (meter (if niwa--agent-invocation (niwa-reminders-make-context-meter)
+                         (cl-find 'context-meter (niwa-session-reminders session)
+                                  :key #'niwa-reminder-type))))
+      (let ((niwa-reminders--current-chat-buffer buffer))
+        (plist-put (niwa-reminders--collect-from (list meter) turn session) :turn turn)))))
+
+(defun niwa-reminders--working-context (buffer info)
+  "Return editor guidance for BUFFER if INFO still offers Niwa's live Eval."
+  ;; Plan and other request filters run after the prompt transforms.
+  (when-let* (((eq (buffer-local-value 'niwa-compaction buffer) t))
+              ((eq (buffer-local-value 'niwa--agent-invocation buffer)
+                   (plist-get info :niwa-agent-invocation)))
+              ((not (plist-get info :niwa-shared-item)))
+              ((not (niwa-engine-external-p (plist-get info :backend))))
+              ((niwa-working-context-editable-payload-p (plist-get info :data)))
+              ((with-current-buffer buffer (niwa-working-context-enabled-p info))))
+    (list :type 'working-context
+          :body (concat "In live eval, (niwa-context-buffer) returns an Org buffer of completed tool exchanges. "
+                        "You can remove, shorten or reorder them and add notes. "
+                        "The original conversation is preserved; (niwa-context-buffer t) gives the originals. "
+                        "Edits take effect on the next request. The meter shows the previous input size and cumulative usage. "
+                        "There are no automatic summaries; oversized requests stop before sending."))))
+
+(defun niwa-reminders--handle-inject (fsm &optional validate)
   "Inject staged and same-turn reminders into FSM's request payload.
 
-Consumable state is committed only once the payload exists, so a request
-that fails to realize or is cancelled before this point keeps everything
-for the next turn."
+When supplied, VALIDATE must accept the completed payload or signal
+before any transcript receipt or consumption is committed."
   (let* ((info (gptel-fsm-info fsm))
          (buffer (plist-get info :buffer))
          (data (plist-get info :data))
@@ -627,30 +658,28 @@ for the next turn."
          ;; or complete tool results.  Never split calls from their results.
          (turn-start (not (plist-get info :niwa-reminders-wait-seen))))
     (when (and data (buffer-live-p buffer))
-      (let* ((events (niwa-reminders--stage-turn-events buffer))
-             (entries (append initial (plist-get events :entries))))
+      (let* ((editor (and turn-start (niwa-reminders--working-context buffer info)))
+             (events (niwa-reminders--stage-turn-events buffer))
+             (meter (and (eq (buffer-local-value 'niwa-compaction buffer) t)
+                         (niwa-reminders--stage-meter buffer info)))
+             (entries (append initial (and editor (list editor))
+                              (plist-get events :entries) (plist-get meter :entries))))
+        (when (and validate (not entries)) (funcall validate data))
         (when entries
           (let* ((backend (plist-get info :backend))
-                 (message
-                  (car (gptel--parse-list
-                        backend
-                        (list (cons 'prompt
-                                    (mapconcat
-                                     (lambda (entry)
-                                       (niwa-reminders-format-block
-                                        (plist-get entry :body)))
-                                     entries "\n")))))))
+                 (messages (niwa-history-reminder-messages backend entries)))
             (let ((previous (copy-sequence data)))
               (condition-case err
                   (progn
-                    (gptel--inject-prompt backend data message)
+                    (gptel--inject-prompt backend data messages)
+                    (when validate (funcall validate data))
                     (niwa-reminders--write-injection-record
                      info buffer entries (if turn-start 'turn-start 'mid-turn)))
                 (error
                  (setcar data (car previous))
                  (setcdr data (cdr previous))
                  (signal (car err) (cdr err)))))
-            (dolist (commit (plist-get events :commits))
+            (dolist (commit (append (plist-get events :commits) (plist-get meter :commits)))
               (condition-case-unless-debug commit-error (funcall commit)
                 (error (niwa-diagnostic-message (niwa-diagnostic-scope buffer)
                                                   "Reminder commit failed: %S" commit-error))))))
@@ -661,6 +690,7 @@ for the next turn."
           (condition-case-unless-debug commit-error (funcall commit)
             (error (niwa-diagnostic-message (niwa-diagnostic-scope buffer)
                                               "Reminder commit failed: %S" commit-error))))
+        (when meter (setq info (plist-put info :niwa-meter-turn (plist-get meter :turn))))
         (setf (gptel-fsm-info fsm)
               (plist-put
                (plist-put
@@ -805,7 +835,7 @@ prompt transform and from WAIT-time handlers that run before injection."
             (draft (niwa-plan-mode-draft-root session)))
        (concat
         (when draft
-          (format (concat "Private Plan draft: `%s`. Use bash and apply-patch in this copy for experiments; "
+          (format (concat "Private Plan draft: `%s`. Use this copy for experiments; "
                           "return a plan, not an implementation. The copy contains saved bytes only and is not a sandbox; "
                           "do not use commands to reach the original checkout or external services. "
                           "Acceptance carries the plan and conversation, not project edits. ")
@@ -814,9 +844,9 @@ prompt transform and from WAIT-time handlers that run before injection."
             "Plan mode remains active. Follow the earlier contract; if unavailable, read `niwa://docs/plan-mode.md` (Proposal guidance). Finish with one <proposed_plan>...</proposed_plan> block replacing the prior proposal."
           (concat
            (if draft
-               "eval is unavailable. Keep apply-patch experiments and session-owned sessions://current/plans/ plan documents in separate patches. "
-             "Plan mode is active: inspect and discuss, not implement. bash is limited to read-only-classified commands; eval is unavailable. Standalone/sticky Plan and requests carrying inherited Plan limits permit apply-patch only for session-owned sessions://current/work/ and sessions://current/plans/ descendants. ")
-           "Agents you start inherit these Plan limits. Delegate independent investigation or critique of a draft plan supplied in the task when useful. An implementation request means produce or revise the plan. Explore available evidence before asking about genuine user preferences it cannot resolve. Every new <proposed_plan> block replaces the previous proposal completely. Do not ask whether you should proceed with implementation. Finish with exactly one line-oriented block:\n\n"
+               "eval is unavailable. Keep experimental patches and session-owned sessions://current/plans/ plan documents in separate patches. "
+             "Plan mode is active: inspect and discuss, not implement. bash is limited to read-only-classified commands; eval is unavailable. Standalone/sticky Plan and requests carrying inherited Plan limits permit edits only for session-owned sessions://current/work/ and sessions://current/plans/ descendants. ")
+           "Agents you start inherit these Plan limits. An implementation request means produce or revise the plan. Explore available evidence before asking about genuine user preferences it cannot resolve. Every new <proposed_plan> block replaces the previous proposal completely. Do not ask whether you should proceed with implementation. Finish with exactly one line-oriented block:\n\n"
           "<proposed_plan>\n"
           "# Concrete Plan Title\n\n"
           "## Summary\n"
@@ -1021,7 +1051,7 @@ has crossed THRESHOLD of usable context.  THRESHOLD defaults to 0.70."
                        (usable (or (plist-get state :usable) 1))
                        (pct (round (* 100 (/ (float tokens)
                                              (max 1 usable))))))
-                  (format "Automatic compaction is available for this session and context usage is about %d%% of the usable window. Do not stop prematurely because the thread is long; continue the task and let compaction preserve the necessary context when it runs."
+                  (format "Automatic compaction is available for this session and context usage is about %d%% of the usable window."
                           pct)))
      :interval 'one-shot)))
 
@@ -1043,41 +1073,40 @@ context and INTERVAL defaults to 4 turns."
                 (let* ((state (niwa-reminders--compact-token-state))
                        (tokens (or (plist-get state :tokens) 0))
                        (usable (or (plist-get state :usable) 1))
-                       (threshold-tokens
-                        (or (plist-get state :threshold) 0))
                        (pct (round (* 100 (/ (float tokens)
                                              (max 1 usable))))))
-                  (format "Context pressure is high: estimated usage is about %d%% of the usable window (%d tokens; compaction threshold %d). Be concise, avoid reprinting large context, and rely on compaction/re-reading files when needed."
-                          pct tokens threshold-tokens)))
+                  (format "Context pressure is high: estimated usage is about %d%% of the usable window (%d of %d tokens)."
+                          pct tokens usable)))
      :interval (or interval 4))))
 
-(defcustom niwa-context-meter nil
-  "When non-nil, tell the model its own context size, usage and elapsed time.
-One compact line is delivered at each root request after the first, as
-a `context-meter' reminder (appended, so earlier messages stay cached).
-Off by default until the harness benchmark shows it helps."
-  :type 'boolean
-  :group 'niwa)
+(defun niwa-reminders-context-meter-format (sum)
+  "Format the measured context in SUM, omitting unavailable totals and cost.
+Normalized input includes cache writes but excludes cached reads."
+  (when-let* ((context (plist-get sum :context)) ((natnump context)))
+    (let ((window (plist-get sum :window))
+          (input (plist-get sum :input))
+          (cached (plist-get sum :cached))
+          (output (plist-get sum :output))
+          (cost (plist-get sum :usd)))
+      (concat (format "[harness] turn %d | context %s"
+                      (plist-get sum :turn) (niwa-reminders--group context))
+              (when window (concat " / " (niwa-reminders--group window)))
+              " tokens"
+              (when (and (natnump input) (natnump cached) (natnump output))
+                (format " | total in %s (cached %s) out %s%s"
+                        (niwa-reminders--group (+ input cached))
+                        (niwa-reminders--group cached)
+                        (niwa-reminders--group output)
+                        (if cost (format " | $%.2f" cost) "")))
+              (format " | %.1f min elapsed" (/ (- (float-time) (plist-get sum :started)) 60))))))
 
 (defun niwa-reminders--context-meter-line ()
-  "Return the meter line for the current chat buffer, or nil before a response."
+  "Return the status line for the last measured gptel request."
   (when-let* ((buf (niwa-reminders--current-buffer)))
     (with-current-buffer buf
-      (let ((base niwa-compact-estimation--known-token-baseline)
-            (sum niwa-compact-estimation--usage-totals))
-        (when (and base sum (not (niwa-engine-external-p gptel-backend)) (natnump (plist-get base :tokens)))
-          (let* ((input (plist-get sum :input))
-                 (cached (plist-get sum :cached))
-                 (window (plist-get base :model-context-window)))
-            ;; Cost is omitted: niwa keeps no price table, so it is never known.
-            (format "[meter] context %s%s tokens | total in %s (cached %s) out %s | %.1f min elapsed"
-                    (niwa-reminders--group (plist-get base :tokens))
-                    (if (natnump window)
-                        (concat " / " (niwa-reminders--group window)) "")
-                    (niwa-reminders--group (+ input cached))
-                    (niwa-reminders--group cached)
-                    (niwa-reminders--group (plist-get sum :output))
-                    (/ (- (float-time) (plist-get sum :started)) 60))))))))
+      (when-let* ((sum (bound-and-true-p niwa-compact-estimation--usage-totals))
+                  ((not (niwa-engine-external-p gptel-backend))))
+        (niwa-reminders-context-meter-format sum)))))
 
 (defun niwa-reminders--group (n)
   "Format N with thousands separators."
@@ -1087,12 +1116,12 @@ Off by default until the harness benchmark shows it helps."
     s))
 
 (defun niwa-reminders-make-context-meter ()
-  "Create the opt-in `context-meter' reminder (see `niwa-context-meter')."
+  "Create the model-directed `context-meter' reminder."
   (niwa-reminder-create
    :type 'context-meter
    :recipe '(context-meter)
    :trigger (lambda (_session)
-              (and niwa-context-meter (niwa-reminders--context-meter-line) t))
+              (and (eq niwa-compaction t) (niwa-reminders--context-meter-line) t))
    :content (lambda (_session) (niwa-reminders--context-meter-line))
    :interval nil))
 
@@ -1398,40 +1427,17 @@ INTERVAL defaults to 8 turns.  Child-owned work is labelled as such."
    :interval (or interval 8)))
 
 (defun niwa-reminders-make-verification-suggestion ()
-  "Suggest verification after recent multi-file implementation work.
-
-At least two implementation files modified in the latest committed turn
-or the active turn qualify.  Documentation and isolated edits do not.
-Delivery remains throttled to once every ten turns."
+  "Remind about verification explicitly pending on an accepted plan."
   (niwa-reminder-create
    :type 'verification-suggestion
    :recipe '(verification-suggestion)
    :trigger (lambda (session)
-              (and (niwa-session-p session)
-                   (niwa-session-touched-files session)
-                   (let ((count 0)
-                         (case-fold-search t))
-                     (maphash
-                      (lambda (path entry)
-                        (when (and (niwa-file-interaction-modified-turn entry)
-                                   (>= (niwa-file-interaction-modified-turn entry)
-                                       (or (niwa-session-turn-count session) 0))
-                                   (not (string-match-p
-                                         "/\\(?:docs?\\|node_modules\\|vendor\\|generated\\|build\\|dist\\|target\\|\\.git\\|\\.eask\\|\\.scratch\\|\\.niwa\\)/"
-                                         path))
-                                   (string-match-p
-                                    "\\.\\(?:el\\|py\\|[cm]?js\\|jsx\\|ts\\|tsx\\|c\\|h\\|cc\\|cpp\\|cxx\\|hpp\\|cs\\|java\\|go\\|rs\\|rb\\|sh\\|bash\\|zsh\\|fish\\|ex\\|exs\\|erl\\|hs\\|lua\\|php\\|swift\\|kt\\|kts\\|scala\\|clj\\|cljs\\|vue\\|svelte\\)\\'"
-                                    path))
-                          (cl-incf count)))
-                      (niwa-session-touched-files session))
-                     (>= count 2))))
-   :content (lambda (session)
-              (concat
-               "Multi-file implementation changes: consider independent verification before completion."
-               (let ((metadata (niwa-session-plan-metadata session)))
-                 (when (and (eq (plist-get metadata :status) 'accepted)
-                            (plist-get metadata :verification-pending))
-                   " Check that the accepted plan was executed, not only that tests pass."))))
+              (when-let* (((niwa-session-p session))
+                          (metadata (niwa-session-plan-metadata session)))
+                (and (eq (plist-get metadata :status) 'accepted)
+                     (plist-get metadata :verification-pending))))
+   :content (lambda (_session)
+              "Verification of the accepted plan is pending. Check that the plan was executed, not only that tests pass.")
    :interval 10))
 
 
@@ -1447,7 +1453,7 @@ reminder names its own type, so the guard needs no second list."
   (let ((existing (mapcar #'niwa-reminder-type
                           (niwa-session-reminders session)))
         ;; Opt-in: a disabled meter installs nothing.
-        (makes (and niwa-context-meter
+        (makes (and (eq niwa-compaction t)
                     (list #'niwa-reminders-make-context-meter))))
     (dolist (make (append makes (list #'niwa-reminders-make-pending-events
                         #'niwa-reminders-make-compaction-available

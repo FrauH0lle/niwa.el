@@ -57,7 +57,7 @@
   (let* ((recipient (niwa-session-session-id session))
          (origin '(:kind owner))
          (launch (list :provider (niwa-model-current-provider-label buffer)
-                       :preset 'niwa-implement :effort 'high))
+                       :preset (niwa-session-preset-name session) :effort 'high))
          (record (list :id "release" :requester-id "owner" :recipient-id recipient
                        :assignment request :launch launch :origin origin
                        :status 'awaiting :state 'blocked :summary "Waiting for seal"

@@ -148,11 +148,11 @@
   "Return the session discovery link for ID."
   (concat "sessions://" (niwa-resource-encode-component id)))
 
-(defun niwa-workspace-resource--row (row)
-  "Render the visible summary ROW on one line."
+(defun niwa-workspace-resource--row (row &optional mail-only)
+  "Render the visible summary ROW, omitting the resource link if MAIL-ONLY."
   (let ((mail (plist-get row :address)))
-    (format "%s  %s  %s here (%s)  %s  %s"
-            (niwa-workspace-resource--link (string-remove-prefix "session:" mail))
+    (format "%s%s  %s here (%s)  %s  %s"
+            (if mail-only "" (concat (niwa-workspace-resource--link (string-remove-prefix "session:" mail)) "  "))
             mail (plist-get row :state)
             (if (equal (plist-get row :state) "closed") "saved; activity elsewhere unknown" "live")
             (replace-regexp-in-string "[[:cntrl:]]" " " (plist-get row :title))
@@ -342,6 +342,7 @@ During COMPLETION offer eligible live routes without projecting progress."
   "Run OPERATION on SESSION's visible roots or metadata for ID in CONTEXT."
   (let* ((roster (niwa-workspace-resource--roster session #'niwa-workspace-resource--metadata id))
          (rows (plist-get roster :sessions))
+         (limited (plist-get context :limited-read))
          (stamp (format-time-string "%FT%T%z")))
     (cond
      ((eq operation 'glob)
@@ -356,9 +357,10 @@ During COMPLETION offer eligible live routes without projecting progress."
                      for sid = (string-remove-prefix "session:" (plist-get row :address))
                      collect (cons sid (niwa-workspace-resource--row row)))))
      ((not id)
-      (format "Workspace roots observed %s%s\n%s" stamp
+      (format "Workspace roots observed %s%s\n%s%s" stamp
               (if-let* ((warning (plist-get roster :warning))) (concat " - " warning) "")
-              (mapconcat #'niwa-workspace-resource--row rows "\n")))
+              (if limited "Own activity: sessions://current/agents/\n" "")
+              (mapconcat (lambda (row) (niwa-workspace-resource--row row limited)) rows "\n")))
      (t
       (let* ((row (cl-find (concat "session:" id) rows :key (lambda (r) (plist-get r :address))
                            :test #'equal))
@@ -451,11 +453,12 @@ During COMPLETION offer eligible live routes without projecting progress."
                         result-base (substring path 1))
               ""))))
 
-(defun niwa-workspace-resource--agents (caller id operation)
-  "Run OPERATION on live activity in session ID visible to CALLER."
+(defun niwa-workspace-resource--agents (caller id operation limited)
+  "Run OPERATION on live activity in session ID visible to CALLER.
+Omit result links under LIMITED inspection."
   (let* ((owner (niwa-workspace-resource--activity-owner caller id))
          (base (concat (niwa-workspace-resource--link id) "/agents/"))
-         (result-base (and (eq caller owner) base))
+         (result-base (and (not limited) (eq caller owner) base))
          (rows (niwa-agent-control-list-agents owner))
          (hits (unless (eq operation 'read)
                  (cl-loop for row in rows for line from 2
@@ -691,7 +694,7 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
          (root (niwa-execution-target-native-path target (niwa-workspace-root workspace))))
     (cond
      ((and (eq scheme 'sessions) (equal (cadr components) "agents"))
-      (niwa-workspace-resource--agents session (car components) operation))
+      (niwa-workspace-resource--agents session (car components) operation (plist-get context :limited-read)))
      ((and (eq scheme 'sessions) (equal (cadr components) "executions"))
       (when (and (plist-get context :limited-read) (not (equal (plist-get context :origin) (niwa-current-origin))))
         (signal 'niwa-resource-unavailable '("Outside this inspection")))
@@ -709,14 +712,15 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
      (t
       (format (concat "Workspace: %s\nProject root: %s\nExecution target: %s\n"
                       "Live observation: %s\nworkspace://worktrees/ - Git worktrees\n"
-                      "workspace://history/ - Saved workspace conversations\n"
-                      "workspace://requests/ - Your private delegated requests\n"
+                      "workspace://history/ - Saved workspace conversations\n%s"
                       "workspace://notes/ - Marked-code notes\n"
                       "workspace://outbox/ - Outgoing items and receipts\n"
                       "workspace://work/ - Temporary shared working files and handoffs\n"
                       "sessions:// - Workspace roots and mail targets%s%s")
               (or (niwa-workspace-name workspace) root) root
               (niwa-execution-target-label target) (format-time-string "%FT%T%z")
+              (if (niwa-resource-root-caller-p context)
+                  "workspace://requests/ - Your private delegated requests\n" "")
               (if (niwa-workspace-resource-schedules-p session) "\nworkspace://schedules/ - Workspace jobs" "")
               (if (niwa-workspace-inbox-resource-available-p session)
                   (concat "\nworkspace://connections/ - Accepted connections and capabilities"

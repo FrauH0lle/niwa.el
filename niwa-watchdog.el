@@ -8,11 +8,13 @@
 
 (require 'niwa-coordination)
 (require 'niwa-launch-policy)
+(require 'niwa-presets)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-codec)
 (require 'niwa-session-control-fs)
 (require 'niwa-session-publication)
 (require 'niwa-tool-ui)
+(require 'niwa-tools)
 (require 'niwa-workspace-schedule)
 
 (declare-function niwa-abort "niwa-chat" (&optional buf))
@@ -79,6 +81,25 @@ Finish silently when nothing needs action."
                               (plist-get (plist-get info :context) :wake-runs))))
           (niwa-abort root))))))
 
+(defun niwa-watchdog--preset (workspace)
+  "Check the declared tool routes for a new watchdog in WORKSPACE."
+  (let ((preset (niwa-workspace-schedule-default-preset)))
+    ;; Start from fresh defaults, without running preset hooks or inheriting session grants.
+    (with-temp-buffer
+      (setq-local niwa--session (niwa-session--create :workspace workspace :last-turn-trigger 'scheduled-wake)
+                  gptel-tools nil)
+      (niwa-preset--refresh-tools preset)
+      (niwa-preset--setup-catalog preset)
+      (niwa-preset--setup-extras preset)
+      (when-let* ((missing (cl-loop for name in '("read" "apply-patch" "agent-start" "wait-for-mail"
+                                                   "send-message" "interrupt-turn" "notify")
+                                    unless (assoc name (niwa-tools--resource-routes nil name)) collect name)))
+        (niwa-diagnostic-user-error
+         (niwa-diagnostic-scope workspace)
+         "Watchdog cannot use %s with %s; choose a capable `niwa-unattended-default-preset'"
+         (string-join missing ", ") preset)))
+    preset))
+
 ;;;###autoload
 (defun niwa-watchdog ()
   "Toggle the bound watchdog job in the current workspace."
@@ -89,7 +110,8 @@ Finish silently when nothing needs action."
     (if job
         (progn (niwa-workspace-schedule-delete workspace (plist-get job :id))
                (message "Watchdog disabled; its saved session remains"))
-      (let* ((choices (alist-get 'niwa-implement niwa-launch-menu))
+      (let* ((preset (niwa-watchdog--preset workspace))
+             (choices (alist-get preset niwa-launch-menu))
              (provider (car (niwa-model--split-provider-string (niwa-model-current-provider-label))))
              (other (and niwa-watchdog-recommend-other-provider
                          (cl-find-if (lambda (choice)
@@ -99,7 +121,7 @@ Finish silently when nothing needs action."
              (model (completing-read "Watchdog model: " (cons "fast" choices) nil t nil nil (or other "fast")))
              (selection (niwa-model-resolve-workload nil (niwa-model-parse-selector model)))
              (entry (niwa-workspace-schedule-propose
-                     (list :name "Watchdog" :preset 'niwa-implement :mode 'bound :when niwa-watchdog-interval
+                     (list :name "Watchdog" :preset preset :mode 'bound :when niwa-watchdog-interval
                            :prompt (format "Scope: %s. Window: %d seconds.\n%s"
                                            niwa-watchdog-scope niwa-watchdog-window niwa-watchdog--instructions)
                            :policy (list :model-provider (niwa-model--provider-label selection)

@@ -394,7 +394,10 @@ OPERATION owns TARGET and is retained as interaction metadata."
                    (counts
                     (pcase kind
                       ('add (concat (sep)
-                                    (plus (plist-get ostats :added) dim-p)))
+                                    (plus (plist-get ostats :added) dim-p)
+                                    (when (plist-get operation :overwrite)
+                                      (concat " " (minus (plist-get ostats :deleted)
+                                                         dim-p)))))
                       ('delete (concat (sep)
                                        (minus (plist-get ostats :deleted)
                                               dim-p)))
@@ -422,6 +425,8 @@ OPERATION owns TARGET and is retained as interaction metadata."
                      (concat (if expanded "▼" "▶") " "
                              (sel-glyph state) " " letter " " label
                              (or counts "")
+                             (and (plist-get operation :overwrite)
+                                  (propertize " · overwrites" 'font-lock-face 'warning))
                              (and (plist-get operation :modified)
                                   (propertize " · edited"
                                               'font-lock-face 'shadow))
@@ -516,6 +521,12 @@ OPERATION owns TARGET and is retained as interaction metadata."
                      (apply #'hunk-lines hunk dim-p
                             'niwa-patch-edit-hunk hunk content-props)))
                   ('add
+                   ;; An Add over an existing file first shows what it replaces.
+                   (cl-loop for line in (niwa-tool-patch-content-lines
+                                         (or (plist-get operation :baseline-content) ""))
+                            for number from 1
+                            do (apply #'diff-line ?- number line dim-p
+                                      content-props))
                    (cl-loop for line in (niwa-tool-patch-content-lines
                                          (plist-get operation :content))
                             for number from 1
@@ -852,7 +863,8 @@ On an Update file row this toggles every hunk in the file at once."
                'niwa-patch-hunk)))
     (unless operation
       (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "No patch change at point"))
-    (when (eq (plist-get operation :kind) 'add)
+    (when (and (eq (plist-get operation :kind) 'add)
+               (not (plist-get operation :overwrite)))
       (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "File is not created until the patch is applied"))
     (let ((path (niwa-tool-patch-physical-path operation)))
       (when (niwa-tool-patch-remote-p path)
@@ -1042,7 +1054,8 @@ produces, so a hunk the user deselected is absent from the right-hand
 side of an edit session and from the hunks derived out of it.  A
 deselected indivisible operation has no planned change, so both sides
 are its baseline, except for Add/Delete feedback whose confirmed edit
-path may replace the feedback with an adopted revision."
+path may replace the feedback with an adopted revision.  The baseline of
+an Add is the file it replaces, empty for a new file."
   (let ((baseline (or (plist-get operation :baseline-content) ""))
         (kind (plist-get operation :kind)))
     (if (and (not (eq kind 'update))
@@ -1053,7 +1066,7 @@ path may replace the feedback with an adopted revision."
                        (plist-get operation :feedback))))
         (cons baseline baseline)
       (pcase kind
-        ('add (cons "" (or (plist-get operation :content) "")))
+        ('add (cons baseline (or (plist-get operation :content) "")))
         ('delete (cons baseline ""))
         (_ (cons baseline
                  (niwa-tool-patch-apply-hunks
@@ -1215,12 +1228,11 @@ revision that cannot be staged leaves the proposal exactly as it was."
                    (error-message-string err) proposal))))))))
 
 (defun niwa-patch-review--adopt-content (proposal operation content)
-  "Replace Add OPERATION's proposed content in PROPOSAL with CONTENT."
-  (when (string-empty-p (string-trim content))
-    (user-error "An added file needs content; reject the file instead"))
+  "Replace Add OPERATION's proposed content in PROPOSAL with CONTENT.
+Empty CONTENT adds an empty file, as an Add without lines does."
   (let ((original (plist-get operation :content)))
     (plist-put operation :content
-               (if (string-suffix-p "\n" content)
+               (if (or (string-empty-p content) (string-suffix-p "\n" content))
                    content
                  (concat content "\n")))
     (condition-case err

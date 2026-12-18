@@ -16,7 +16,7 @@ options against a declared schema:
                                its ``:models`` list.
     NIWA_TB_EFFORT, NIWA_TB_PRESET, NIWA_TB_TIMEOUT, NIWA_TB_QUIET  passed through
 
-NIWA_TB_PRESET selects niwa-implement (default), niwa-lean or niwa-bash;
+NIWA_TB_PRESET selects niwa-standard (default) or niwa-minimal;
 see niwa-presets.el.
 """
 

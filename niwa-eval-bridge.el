@@ -9,11 +9,14 @@
 (require 'cl-lib)
 (require 'macroexp)
 (require 'niwa-structs)
+(require 'niwa-working-context)
 
 (autoload 'niwa-pipeline-active-tool-use-id "niwa-pipeline")
 (autoload 'niwa-pipeline--copy-display-value "niwa-pipeline")
 (autoload 'niwa-pipeline--head-tail-preview "niwa-pipeline")
 (autoload 'niwa-pipeline-run-tool-outcome "niwa-pipeline")
+(autoload 'niwa-request-owner-p "niwa-turn")
+(autoload 'niwa-skills-activate-inline "niwa-skills-invoke")
 (autoload 'niwa-tool-for-call "niwa-tool-registry")
 (autoload 'niwa-tool-media-reference-items "niwa-tool-media")
 (autoload 'niwa-tools--current-context "niwa-tools")
@@ -133,6 +136,9 @@ registration."
                              :status 'running :result nil :render-data nil :media nil))
                   (finish
                    (lambda (outcome)
+                     (when (and (plist-get outcome :skill-context)
+                                (not (niwa-request-owner-p buffer request invocation)))
+                       (setq outcome '(:status error :reason cancelled :result "Skill request is no longer active")))
                      (let ((result (plist-get outcome :result))
                            (reason (plist-get outcome :reason)))
                        (setf (plist-get row :status)
@@ -147,6 +153,15 @@ registration."
                              (plist-get row :media)
                              (niwa-pipeline--copy-display-value
                               (niwa-tool-media-reference-items (plist-get outcome :media))))
+                       (when (and (equal name "skill") (eq (plist-get outcome :status) 'success))
+                         ;; Lisp may discard or destructively edit the value it gets.
+                         (setq side-channel
+                               (plist-put side-channel :skill-results
+                                          (append (plist-get side-channel :skill-results)
+                                                  (list (copy-sequence (niwa-eval-bridge--result-text result))))))
+                         (when-let* ((context (plist-get outcome :skill-context)))
+                           (with-current-buffer buffer
+                             (niwa-skills-activate-inline 'model context))))
                        (dolist (key '(:media :hook-additional-context :hook-audit-records
                                      :input-repairs))
                          (setq side-channel
@@ -161,9 +176,10 @@ registration."
              (progress 'progress)
              (condition-case err
                  (let ((cancel
-                        (with-current-buffer buffer
-                          (let ((niwa--current-request request)
-                                (niwa--agent-invocation invocation))
+                        (progn
+                          (unless (niwa-request-owner-p buffer request invocation)
+                            (error "Eval request is no longer active"))
+                          (with-current-buffer buffer
                             ;; A previous child or a wait can revoke an admitted route.
                             (unless (member name (niwa-tools--eval-roster owner :engine engine))
                               (error "Tool %s is no longer available.%s" name
@@ -236,7 +252,9 @@ registration."
                                           (niwa-eval-bridge--call #'call))
                                       (when preserve-ui
                                         (setq layout (niwa-view-capture-window-configuration)))
-                                      (funcall evaluate (lambda () calls)))))
+                                      (niwa-working-context-evaluate
+                                       engine request invocation
+                                       (lambda () (funcall evaluate (lambda () calls)))))))
                               (quit (list :status 'error :result "Error: eval interrupted"))
                               (error (list :status 'error :result (error-message-string err))))
                           (restore-layout))))
@@ -245,7 +263,7 @@ registration."
                       (unless cancelled
                         (setq settled t)
                         (when calls (progress 'terminal))
-                        (funcall callback (receipt envelope))))))))
+                        (funcall callback (receipt (niwa-working-context-stage envelope)))))))))
              "Niwa live eval"))
       (list :cancel
             (lambda ()

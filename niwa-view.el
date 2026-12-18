@@ -56,6 +56,9 @@
 (defvar niwa-compact-auto)
 (defvar niwa--compact-auto-disabled)
 
+;; `niwa-working-context'
+(defvar niwa-compaction)
+
 ;; `niwa-compact-run'
 (defvar niwa-compact-run-failure-count)
 
@@ -1075,6 +1078,9 @@ not cancelled.  Native providers manage their own automatic compaction."
     (with-current-buffer niwa--data-buffer
       (when (niwa-engine-external-p gptel-backend)
         (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer)) "Automatic compaction is managed by the provider"))
+      (when (eq niwa-compaction t)
+        (niwa-diagnostic-user-error (niwa-diagnostic-scope (current-buffer))
+                                    "Set niwa-compaction to 'legacy to use automatic summaries"))
       (setq-local niwa-compact-auto
                   (not (and niwa-compact-auto
                             (not niwa--compact-auto-disabled))))
@@ -1544,6 +1550,7 @@ when one of them changes."
                  (cond
                   ((niwa-engine-external-p
                     (buffer-local-value 'gptel-backend data-buffer)) 'provider)
+                  ((eq (buffer-local-value 'niwa-compaction data-buffer) t) 'manual)
                   ((and (buffer-local-value 'niwa-compact-auto data-buffer)
                         (not (buffer-local-value
                               'niwa--compact-auto-disabled data-buffer))) 'on)
@@ -1586,9 +1593,14 @@ when one of them changes."
                              (propertize (format "lease %s" lease-state)
                                          'face 'warning))
                         (when compaction
-                          (if (eq compaction 'provider)
+                          (cond
+                           ((eq compaction 'provider)
                               (propertize "compact provider" 'face 'niwa-view-dim
-                                          'help-echo "Automatic compaction is managed by the provider")
+                                          'help-echo "Automatic compaction is managed by the provider"))
+                           ((eq compaction 'manual)
+                            (propertize "compact manual" 'face 'niwa-view-dim
+                                        'help-echo "Model-directed context; use /compact for a manual summary"))
+                           (t
                             (let ((map (make-sparse-keymap)))
                               (define-key map [tab-line mouse-1]
                                           #'niwa-view-toggle-auto-compaction)
@@ -1596,7 +1608,7 @@ when one of them changes."
                                (format "compact %s" compaction)
                                'face 'niwa-view-header-link
                                'mouse-face 'highlight 'local-map map
-                               'help-echo "Toggle automatic compaction for this open session"))))
+                               'help-echo "Toggle automatic compaction for this open session")))))
                         (propertize
                          state 'face (if (string= state "running")
                                          'success

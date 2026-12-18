@@ -230,6 +230,7 @@ row redraws a second.")
   unread-head
   unread-tail
   workdir
+  yielded-at
   yield-time-ms
   yield-timer
   yielded-p)
@@ -1710,6 +1711,7 @@ process-filter appends use the published path."
                (niwa-execution--record-child record)))
       (niwa-execution--publish-yielded-artifact record)
       (setf (niwa-execution--record-yielded-p record) t
+            (niwa-execution--record-yielded-at record) (float-time)
             (niwa-execution--record-retained-p record) t)
       ;; The command now runs in the background, where observers list it.
       (niwa-execution--notify-state-change record)
@@ -2153,6 +2155,47 @@ after WAIT-MS while the process remains live."
          (push (niwa-execution--facts record) facts)))
      (niwa-execution--state-records state))
     (nreverse facts)))
+
+(defun niwa-execution-long-running-work (session owner)
+  "Describe SESSION's still-running bash and batch eval yielded to OWNER.
+Report only executions yielded at least five minutes ago.  The snapshot
+contains no clock readings or output and does not observe or settle jobs."
+  (when-let* ((state (niwa-session-execution-state session)))
+    (let ((cutoff (- (float-time) 300)) records)
+      (maphash
+       (lambda (_id record)
+         (when-let* ((yielded-at (niwa-execution--record-yielded-at record))
+                     ((<= yielded-at cutoff))
+                     ((memq (niwa-execution--record-kind record) '(bash eval)))
+                     ((eq (niwa-execution--lifecycle-state record) 'running))
+                     ((equal (niwa-execution--origin-owner
+                              (niwa-execution--record-origin record)) owner)))
+           (push record records)))
+       (niwa-execution--state-records state))
+      (when records
+        (setq records (sort records :key #'niwa-execution--record-execution-id
+                            :lessp #'string<))
+        (concat
+         "Still running in this conversation:\n"
+         (mapconcat
+          (lambda (record)
+            (let* ((description (niwa-execution--record-description record))
+                   (label (and description
+                               (string-trim
+                                (replace-regexp-in-string
+                                 "[[:cntrl:]<>`]+" " "
+                                 (substring-no-properties
+                                  description 0 (min (length description) 72)))))))
+              (format "- `%s` (%s)%s"
+                      (niwa-execution--record-execution-id record)
+                      (if (eq (niwa-execution--record-kind record) 'eval)
+                          "batch eval" "bash")
+                      (if (and label (not (string-empty-p label)))
+                          (concat ": " label) ""))))
+          (seq-take records 5) "\n")
+         (when (> (length records) 5)
+           (format "\n%d more; see `sessions://current/executions/`."
+                   (- (length records) 5))))))))
 
 (defun niwa-execution--user-snapshot (record)
   "Return an immutable user-authority snapshot for live RECORD."

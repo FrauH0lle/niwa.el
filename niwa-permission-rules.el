@@ -63,7 +63,7 @@
                 (mapcar (lambda (name)
                           (cons (file-name-concat dir name) 'read-only))
                         '("trusted-hooks.eld" "plugin-consent.eld"
-                          "hooks.el" "hooks.json")))
+                          "hooks.el" "hooks.json" "prompts/**")))
               ;; A symlinked user dir also reaches the stores by its
               ;; physical name, which the checker does not map back.
               (delete-dups (list niwa-user-dir (file-truename niwa-user-dir))))

@@ -15,6 +15,17 @@ import uuid
 import baseline
 
 HERE = Path(__file__).resolve().parent
+
+
+def _trial_preset(src, preset):
+    """Use the archived runtime's preset names, not the driver's checkout."""
+    definitions = (src / 'niwa-presets.el').read_text(encoding='utf-8')
+    if '\n  (niwa-define-preset niwa-standard\n' not in definitions:
+        return preset
+    return {'niwa-implement': 'niwa-standard', 'niwa-lean': 'niwa-standard',
+            'niwa-bash': 'niwa-minimal'}[preset]
+
+
 LOADER = '''(progn
   (require 'niwa-engine-test-support)
   (with-temp-buffer
@@ -282,6 +293,8 @@ def run(task, variant, revision, *, authorize, fake=None):
             temp = Path(tmp)
             packages, report = baseline.snapshot(temp, revision)
             row = next(r for r in baseline.score([]) if r['engine'] == 'gptel' and r['task'] == task)
+            if revision != baseline.BASE:
+                row['preset'] = _trial_preset(temp / 'src', row['preset'])
             report.update(task=task, engine='gptel', variant=variant, simulated=fake is not None,
                           harness_commit=harness, emacs='31.1', context=row['context'], preset=row['preset'])
             record(**report)

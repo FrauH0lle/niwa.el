@@ -1,0 +1,57 @@
+[
+  {
+    "id": "viewer-search",
+    "base": "4b3b16e4d5747fd8535f473788de5f5e17c16f94",
+    "fix": "1b24d25b8b19cac3d7d8183ba23b1070f2cfe2d0",
+    "turns": [
+      "In the browser transcript, grep and glob results now look like plain text. Restore the path, line number and syntax styling for grep and dim just the directory for glob. Keep saved Grep and Glob rows working and leave unrelated results alone."
+    ],
+    "checks": {"grep": [0, 1], "glob": [0, 1], "saved": [1, 1], "plain": [1, 1]}
+  },
+  {
+    "id": "table-links",
+    "base": "ae6dcfc7e3b0391cbd903c1223c8d10f5c2b37a3",
+    "fix": "5bdefb4e6201612495521e8ec252dc54103a975c",
+    "turns": [
+      "Markdown table cells in the Emacs view can show links in the right color but lose their click actions when the cell is fontified. Preserve the projected buttons, including distinct destinations on adjacent links with the same face. Don't extend a button onto plain text or lose normal inline formatting."
+    ],
+    "checks": {"first": [0, 1], "second": [0, 1], "bounds": [1, 1], "prose": [1, 1]}
+  },
+  {
+    "id": "org-replay",
+    "base": "89dbf01ea0b7946b4cf1c7028e2814d3ae2efa7b",
+    "fix": "2c14841cd959a7dc6c8965e81fc9fb6dd9eb18d7",
+    "turns": [
+      "On replay of an Org transcript, a multiline apply-patch argument comes back with extra commas in front of patch headings. It can even stop a literal eval call matching its saved child. Make the tool segment parser round-trip gptel's Org escaping for arguments as well as output. Preserve intentional commas, non-Org text and the stored transcript."
+    ],
+    "checks": {"patch": [0, 1], "literal": [0, 1], "result": [1, 1], "original": [1, 1], "plain": [1, 1]}
+  },
+  {
+    "id": "mcp-options",
+    "base": "2efa70b87d263261095e39542251cc614e78cac8",
+    "fix": "4a1e152fc0062a33e6bcb3fe326dc7e54f837fa1",
+    "turns": [
+      "An invalid Read of an mcp:// resource still fetches the body before complaining. Reject unsupported media options and invalid text ranges before any fetch, including for mixed-case schemes. Keep valid paged reads working against the selected connection and original URI with just one fetch. Use offline fixtures only."
+    ],
+    "checks": {"media-fetches": [2, 0], "range-fetches": [3, 0], "rejected": [5, 5], "route": [1, 1], "page": [1, 1]}
+  },
+  {
+    "id": "frozen-guards",
+    "base": "0ae3193e94dbca8383039768d16805e4d6625438",
+    "fix": "88065646d4905054cf596a07dc58270e22d419aa",
+    "turns": [
+      "The standalone v0.10.0 session migration can silently drop a saved agent's tool guard when a deferred built-in group and a foreign tool share a short name. Account for the groups as they existed when frozen, including discoverable grants and alternative matchers. Refuse ambiguous guards with a diagnostic naming the tool. Keep unambiguous built-in and foreign-only guards working.",
+      "Also fix rewind after that migration. Uncovered Bash and Eval effects must still produce a snapshot gap warning for discarded turns. Migrate the structured effect keys to current names, not the reasons, unrelated keys or historical calls. Keep the guard fix."
+    ],
+    "checks": {"group": [0, 1], "discoverable": [0, 1], "foreign": [1, 1], "builtin": [1, 1], "effects": [0, 1], "warnings": [1, 2], "retained": [1, 1]}
+  },
+  {
+    "id": "eval-history",
+    "base": "88065646d4905054cf596a07dc58270e22d419aa",
+    "fix": "89dbf01ea0b7946b4cf1c7028e2814d3ae2efa7b",
+    "turns": [
+      "Saved Eval rows can look like direct tool calls even when the expression computed the arguments. Fix both the Emacs and browser transcript presentations, for current eval and historical Eval. Only show the child in place of Eval when the recorded expression is a single literal niwa-call-tool matching the tool and arguments of the sole successful child of a settled successful call. Never execute saved expressions or mutate the evidence. Keep genuine direct calls showing the child's result."
+    ],
+    "checks": {"computed": [0, 1], "mismatch": [0, 1], "live": [0, 1], "direct": [1, 1], "failed": [1, 1], "evidence": [1, 1]}
+  }
+]

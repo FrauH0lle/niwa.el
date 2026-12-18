@@ -290,7 +290,7 @@ stops to say no guidance applies.")
 
 (niwa-deftest niwa-tool-outbox/ordinary-chat-never-sees-it ()
   (niwa-outbox-test--with-package
-    ;; The owner chat is an ordinary niwa-implement session with no Inbox
+    ;; The owner chat is an ordinary niwa-standard session with no Inbox
     ;; dispatch of its own: it must neither actively nor discoverably see
     ;; Outbox, which would otherwise always fail there anyway.
     (with-current-buffer (niwa-coordination-chat workspace)
@@ -301,7 +301,8 @@ stops to say no guidance applies.")
 
 (niwa-deftest niwa-tool-outbox/threadless-input-has-no-destination ()
   (niwa-outbox-test--with-package
-    (let ((adapter (niwa-recording-test--start workspace connection)))
+    (let ((niwa-preset-extra-tool-specs '((niwa-standard (:tool "delegate"))))
+          (adapter (niwa-recording-test--start workspace connection)))
       (niwa-recording-test--offer
        adapter '(:event-id "ev-one-way" :facts (:author "alice" :body "One-way fixture")))
       (niwa-test--await 5 "Threadless input did not reach the engine" payloads)

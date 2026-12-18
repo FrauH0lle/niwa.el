@@ -190,9 +190,9 @@ whole PATH from inside gptel's curl sentinel."
     :handler (lambda (callback args)
                (niwa-tool-fs--async-registration (niwa-tool-fs-search-glob callback args)))
     :args ((pattern string :required
-                   "The glob pattern to match files against.")
+                   "Relative file glob or name pattern for a resource collection.")
            (path path-or-resource :optional
-                 "The directory to search in. If not specified, the session working directory will be used. Relative paths are resolved from the session working directory."))
+                 "Directory or resource collection (default: session working directory)."))
     :async-p t
     :read-only-p t
     :max-result-size 30000
@@ -208,13 +208,13 @@ whole PATH from inside gptel's curl sentinel."
     :async-p t
     :args ((file_path path-or-resource :required "Absolute or relative path to the file to read, or a canonical resource address. Relative paths are resolved from the session working directory.")
            (offset integer :optional
-                  "Text-file line number to start reading from. Do not provide for images or PDFs.")
+                  "First text line, starting at 1. Ignored for images and PDFs.")
            (limit integer :optional
-                  "Text-file number of lines to read. Do not provide for images or PDFs.")
+                  "Number of text lines (default 2000). Ignored for images and PDFs.")
            (char_offset integer :optional
                         "Zero-based character offset within the selected text line (default 0). A positive value selects one line; limit must be 1 or omitted. Returns at most 2000 characters with continuation guidance. Do not provide for images or PDFs.")
            (pages string :optional
-                  "PDF pages as images (\"3\", \"1-5\", or \"3-\"; max 20 pages). For large PDFs, search extracted text when possible. Use pages for figures or scans.")
+                  "PDF pages as images (\"3\", \"1-5\", or \"3-\"; max 20 pages).")
            (max_width integer :optional
                       "Image/PDF-page-image maximum width in pixels. Requires ImageMagick.")
            (max_height integer :optional
@@ -235,13 +235,13 @@ whole PATH from inside gptel's curl sentinel."
     :args ((pattern string :required
                    "The regular expression pattern to search for in file contents.")
            (path path-or-resource :optional
-                 "File or directory to search in (rg PATH). Defaults to the session working directory. Relative paths are resolved from the session working directory. An explicitly selected ignored path is searched.")
+                 "File, directory or resource (default: session working directory). An explicitly selected ignored path is searched.")
            (glob string :optional
-                 "Explicit inclusion glob for files (e.g. \"*.el\", \"*.{ts,tsx}\") -- maps to rg --glob and may select otherwise ignored files.")
+                 "An explicit inclusion glob relative to path can select ignored files (rg --glob).")
            (output_mode string :optional
-                        "Output mode: \"content\" shows matching lines (supports -A/-B/-C context, -n line numbers, head_limit), \"files_with_matches\" shows file paths (supports head_limit), \"count\" shows match counts (supports head_limit). Defaults to \"files_with_matches\".")
+                        "files_with_matches (default): paths or links; content: matching lines; count: per-file counts, normally of matching lines.")
            (head_limit integer :optional
-                      "Limit output to first N lines/entries. Defaults to 250 when unspecified. Pass 0 for unlimited (use sparingly).")
+                      "Maximum output lines or entries (default 250). Zero removes only the page limit.")
            (offset integer :optional
                   "Skip first N lines/entries before applying head_limit. Defaults to 0.")
            (context integer :optional

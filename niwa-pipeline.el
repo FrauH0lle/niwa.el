@@ -148,8 +148,7 @@ and :reason.  Observer errors cannot affect tool execution.")
 
 (defvar niwa-pipeline--active-call-source nil
   "Call source dynamically visible while a handler starts its work.
-`eval' names a live Eval child call, whose result reaches the script
-instead of the provider transcript.")
+`eval' names a live Eval child call, whose result reaches the script.")
 
 (defvar niwa-pipeline--canonical-path-map nil
   "Pre-authorized lexical-to-canonical paths for the active handler.")
@@ -391,6 +390,8 @@ REASON and MESSAGE describe an early pipeline failure."
           :parent-tool-use-id (plist-get context :parent-tool-use-id)
           :source (plist-get context :call-source)
           :failure-message (and reason message)
+          :skill-context (plist-get context :skill-context)
+          :skill-results (plist-get context :skill-results)
           :input-repairs (plist-get context :input-repairs)
           :hook-additional-context (plist-get context :hook-additional-context)
           :hook-audit-records (plist-get context :hook-audit-records))))
@@ -420,14 +421,28 @@ REASON and MESSAGE describe an early pipeline failure."
                failure))))
     failure))
 
+(defun niwa-pipeline--deliver-skills (context)
+  "Keep completed skill results ahead of CONTEXT's bounded Eval output."
+  (when-let* ((results (plist-get context :skill-results)))
+    (let* ((prefix (mapconcat #'identity results "\n\n"))
+           (text (gptel--to-string (plist-get context :result))))
+      (setq context (plist-put context :result
+                               (if (string-empty-p text) prefix (concat prefix "\n\n" text))))
+      (setq context (plist-put context :render-data
+                               (plist-put (copy-sequence (plist-get context :render-data))
+                                          :skill-prefix-chars (length prefix))))))
+  context)
+
 (defun niwa-pipeline--provider-result (outcome &optional scope)
   "Project canonical OUTCOME to a provider result, reporting in SCOPE."
   (if (plist-get outcome :failure-message)
       (condition-case nil
-          (let ((text (niwa-pipeline-append-hook-side-channel
-                       (niwa-pipeline--format-outcome-failure outcome scope) outcome))
-                (data (plist-get outcome :render-data)))
-            (if (and data (or (eq (plist-get outcome :reason) 'cancelled)
+          (let* ((outcome (niwa-pipeline--deliver-skills outcome))
+                 (text (niwa-pipeline-append-hook-side-channel
+                        (niwa-pipeline--format-outcome-failure outcome scope) outcome))
+                 (data (plist-get outcome :render-data)))
+            (if (and data (or (plist-get outcome :skill-results)
+                              (eq (plist-get outcome :reason) 'cancelled)
                               (plist-get data :permission-approvals)))
                 (concat text (niwa-tool-render-data-format
                               (plist-put (copy-sequence data) :status 'error)
@@ -1242,9 +1257,9 @@ buffer."
                         (setq updated (plist-put updated key
                                                  (append (plist-get updated key)
                                                          (plist-get raw key))))))
-                    (when (plist-member raw :result-limit)
-                      (setq updated (plist-put updated :result-limit
-                                               (plist-get raw :result-limit))))
+                    (dolist (key '(:result-limit :skill-context :skill-results))
+                      (when (plist-member raw key)
+                        (setq updated (plist-put updated key (plist-get raw key)))))
                     (plist-put updated :media (plist-get raw :media)))))
          (finish
           (lambda (raw)
@@ -1341,6 +1356,12 @@ buffer."
          (dispatch-buffer (plist-get context :buffer)))
     (cond
      ((null dispatch-buffer) (funcall invoke))
+     ;; An async hook or permission prompt can outlive Eval's dispatch check.
+     ((and (or (eq (plist-get context :call-source) 'eval)
+               (member (niwa-tool-name tool) '("eval" "skill")))
+           (not (niwa-request-owner-p dispatch-buffer (plist-get context :request)
+                                      (plist-get context :invocation))))
+      (funcall fail "Tool request is no longer active"))
      ((buffer-live-p dispatch-buffer)
       (with-current-buffer dispatch-buffer
         (funcall invoke)))
@@ -1446,7 +1467,8 @@ see `niwa-tool-render-data-format'.
 FAIL is unused; render-data attachment never fails.
 
 When neither was produced, passes CONTEXT through unchanged."
-  (let* ((result (plist-get context :result))
+  (let* ((context (niwa-pipeline--deliver-skills context))
+         (result (plist-get context :result))
          (status (plist-get context :status))
          (tool-use-id (plist-get context :tool-use-id))
          (render-data (niwa-pipeline--approval-render-data context))
@@ -1504,6 +1526,15 @@ truncated rather than persisted.  The handler boundary supplies canonical
 status before this step runs.
 CONTEXT must contain :tool and :result.  NEXT is called with the
 possibly-updated context."
+  ;; A returned skill is already its own delivery.  Keep it out of the
+  ;; ordinary spill preview, without exempting stdout or other Eval output.
+  (when-let* ((skills (plist-get context :skill-results))
+              (text (plist-get context :result))
+              ((stringp text))
+              (direct (concat "Result:\n" (car (last skills))))
+              ((or (equal direct text) (string-prefix-p (concat direct "\n\n") text))))
+    (setq context (plist-put context :skill-results (append (butlast skills) (list direct))))
+    (setq context (plist-put context :result (string-remove-prefix "\n\n" (substring text (length direct))))))
   (let* ((tool (plist-get context :tool))
          (result (plist-get context :result))
          (max-size (if (plist-member context :result-limit)

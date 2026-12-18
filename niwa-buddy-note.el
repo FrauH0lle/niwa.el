@@ -857,6 +857,10 @@ would otherwise pass the scope check and land in that review -- with
         (apply function args)
       "This review has ended; its notes are no longer yours to change")))
 
+(defconst niwa-buddy-note--kind-description
+  (concat "A likely mistake or a goal-directed idea. Explicit reviews and guides allow ideas. "
+          "Automatic reviews allow them only in Active within six lines of a known goal."))
+
 (defun niwa-buddy-note-tools (currentp)
   "Return the gptel tools a Buddy review is given.
 
@@ -891,7 +895,7 @@ the review, not once per tool call."
     (concat "Attach one short remark to one line of a buffer, shown to the "
             "user as an overlay. Returns the note_id you need to update or "
             "remove it later.")
-    :args '((:name "buffer" :type string
+    :args `((:name "buffer" :type string
              :description "Name of the buffer to annotate.")
             (:name "line_number" :type integer
              :description "Line to annotate, from the diff or from a read.")
@@ -901,7 +905,7 @@ the review, not once per tool call."
              :enum ["trivial" "significant" "critical"]
              :description "How much this matters.")
             (:name "kind" :type string :enum ["mistake" "idea"]
-             :description "A likely mistake, or a goal-directed idea (automatic Active only)."))
+             :description ,niwa-buddy-note--kind-description))
     :category "buddy")
    (gptel-make-tool
     :name "update_note"
@@ -909,12 +913,12 @@ the review, not once per tool call."
     :description
     (concat "Replace the text of a note you left earlier, when it is still "
             "worth making but no longer worded correctly.")
-    :args '((:name "note_id" :type integer
+    :args `((:name "note_id" :type integer
              :description "The note_id from the note list.")
             (:name "note" :type string
              :description "Replacement remark text.")
             (:name "kind" :type string :enum ["mistake" "idea"]
-             :description "A likely mistake, or a goal-directed idea (automatic Active only)."))
+             :description ,niwa-buddy-note--kind-description))
     :category "buddy")
    (gptel-make-tool
     :name "remove_note"

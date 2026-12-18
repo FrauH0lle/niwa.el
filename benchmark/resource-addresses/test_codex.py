@@ -45,6 +45,17 @@ class Offline(unittest.TestCase):
         self.calls = []
         self.sessions = set()
 
+    def test_trial_preset_follows_archived_runtime(self):
+        definitions = self.directory / 'niwa-presets.el'
+        row_presets = {row['task']: row['preset'] for row in baseline.score([])}
+        definitions.write_text('(defun presets ()\n  (niwa-define-preset niwa-lean\n    :agents nil))')
+        self.assertEqual({task: codex._trial_preset(self.directory, preset)
+                          for task, preset in row_presets.items()}, row_presets)
+        definitions.write_text('(defun presets ()\n  (niwa-define-preset niwa-standard\n    :agents nil))')
+        for task, preset in row_presets.items():
+            self.assertEqual(codex._trial_preset(self.directory, preset),
+                             'niwa-minimal' if task == 'specialist' else 'niwa-standard')
+
     def trial(self, task='direct', variant='baseline', revision=baseline.BASE, **options):
         auth = options.pop('authorize', f'gptel:{variant}:{task}:{revision}')
         return codex.run(task, variant, revision, authorize=auth, fake=self, **options)

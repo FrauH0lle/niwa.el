@@ -95,6 +95,7 @@ See `niwa-admission-test--batches'; each batch is a later model response."
   (declare (indent 1) (debug (form body)))
   `(niwa-inbox-test--with-workspace
      (let* ((acp-p (eq ,engine 'acp))
+            (niwa-preset-extra-tool-specs '((niwa-standard read (:tool "delegate") (:tool "inbox"))))
             (trace (file-name-concat root "acp.jsonl"))
             (process-environment (cons (concat "NIWA_ACP_TEST_TRACE=" trace) process-environment))
             (niwa-claude-code-directory (file-name-concat root "claude"))
@@ -158,7 +159,7 @@ See `niwa-admission-test--batches'; each batch is a later model response."
            (when acp-p
              (setq gptel-backend (niwa-claude-code-register)
                    gptel-model 'sonnet
-                   niwa-launch-menu '((niwa-implement "Claude Code:sonnet"))))
+                   niwa-launch-menu '((niwa-standard "Claude Code:sonnet"))))
            ,@body)))))
 
 (defun niwa-admission-test--submit (workspace connection id author text state &optional thread)
@@ -1467,7 +1468,7 @@ Releasing it offers the held wake."
            (observer-session (buffer-local-value 'niwa--session observer))
            (observer-id (niwa-session-session-id observer-session)))
       (with-current-buffer observer
-        (niwa-preset-apply 'niwa-implement)
+        (niwa-preset-apply 'niwa-standard)
         (niwa-model-set-session-provider observer-session
                                          (niwa-model-resolve-provider
                                           (if acp-p "Claude Code:sonnet" "co-test:co-main")) observer))

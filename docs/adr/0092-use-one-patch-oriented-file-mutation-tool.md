@@ -12,6 +12,13 @@ Ordinary calls run without a per-call prompt. The pipeline checks both ends
 of a move before applying the changes in one rollback-backed transaction.
 The [tool reference](../tools/applypatch.md) owns matching and operation syntax.
 
+Add writes a whole file, possibly empty. Both Add and Move can replace an
+existing text file. Review marks overwrites and shows the old lines for Add.
+The transaction rechecks the planned snapshots, including both ends of a Move.
+Rewind can use checked in-place replacements but not a creation or deletion.
+Remote artifact writes use the origin's file list and content hashes; a stale
+destination fails the patch instead of retrying against unseen content.
+
 `niwa-change` owns the shared file/buffer transaction used by apply-patch,
 note changes, Rewind and memory consolidation. Consumers
 may supply expected-before snapshots and current target ownership. Recovery
@@ -49,6 +56,13 @@ exception text: even a relative patch operand can produce an exception naming
 private absolute host paths. The browser diff continues to use authored operands.
 
 ## Decision history
+
+Add originally refused an existing target and required at least one line, and
+Move refused an existing destination, so replacing a file meant an Update with
+its complete old contents. Following Codex's whole-file operations avoids
+repeating the old text or splitting replacement into two non-atomic calls.
+The tradeoff is that a mistaken destination can replace unrelated text; the
+unsaved-buffer and stale-state checks cannot detect a mistaken path.
 
 ADR 0092 replaced the separate Edit, Write and MkDir model tools with ApplyPatch.
 The tool became `apply-patch` across native calls, the `eval` bridge and hooks.

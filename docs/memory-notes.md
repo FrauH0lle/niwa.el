@@ -2,11 +2,13 @@
 
 ## Shared working-note lifecycle
 
-Main and worker guidance asks for attributed factual lessons in
-`workspace://work/` when the request permits workspace writes. Agents search before
-creating and update relevant existing files, using Markdown with one topic per
-note and freely chosen filenames, a descriptive first heading and source/task
-attribution in prose. There is no note header, lifecycle label, kind/status or
+Named agent profiles include `tool-orchestration` guidance to keep attributed
+handoffs and reusable lessons in `workspace://work/` when writes are permitted.
+Standard and Minimal do not include that prompt component; workspace instructions
+can still supply the guidance. Agents search before creating and update relevant
+existing files, using Markdown with one topic per note and freely chosen filenames,
+a descriptive first heading and source/task attribution in prose. There is no
+note header, lifecycle label, kind/status or
 managed/unmanaged distinction. apply-patch treats shared files as ordinary authored
 content: it neither inserts nor validates frontmatter. Existing header-shaped
 text has no lifecycle meaning and needs no migration. Keep actionable work in the

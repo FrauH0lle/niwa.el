@@ -139,6 +139,32 @@
       (response 4)
       (should-not (seq-find (lambda (row) (equal (plist-get row :id) 2)) replies))))
 
+  :doc "progress timers retire immediately on answer, cancellation, disconnect or shutdown"
+  (dolist (end '(answer cancel disconnect stop))
+    (ert-info ((format "end=%s" end))
+      (let (finish cancelled)
+        (niwa-mcp-test--with-client
+            (lambda () [(:name "Wait" :inputSchema (:type "object"))])
+            (lambda (_name _args _metadata callback)
+              (setq finish callback)
+              (lambda () (setq cancelled t)))
+          (initialize)
+          (let ((before (copy-sequence timer-list)))
+            (send '(:jsonrpc "2.0" :id 2 :method "tools/call"
+                    :params (:name "Wait" :_meta (:progressToken 0))))
+            (send '(:jsonrpc "2.0" :id 3 :method "ping"))
+            (response 3)
+            (let ((armed (cl-set-difference timer-list before :test #'eq)))
+              (should (= 1 (length armed)))
+              (pcase end
+                ('answer (funcall finish '(:content [])) (response 2))
+                ('cancel (send '(:jsonrpc "2.0" :method "notifications/cancelled"
+                                 :params (:requestId 2))))
+                ('disconnect (process-send-eof client))
+                ('stop (niwa-mcp-stop server)))
+              (unless (eq end 'answer) (niwa-test--await 5 "Not cancelled" cancelled))
+              (should-not (memq (car armed) timer-list))))))))
+
   :doc "pending calls with a progress token report progress until answered"
   (let ((niwa-mcp--progress-interval 0.05) finishes)
     (niwa-mcp-test--with-client

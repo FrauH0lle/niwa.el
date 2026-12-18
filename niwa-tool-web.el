@@ -616,11 +616,12 @@ web-fetch cannot return."
                        :final-host (and redirected (niwa-tool-web--url-host final))
                        :code (plist-get response :code)
                        :content-type type :bytes bytes)))
-    (cl-flet ((text-result (text)
-                (let ((result (concat prefix text)))
-                  (funcall deliver (list :result result
-                                         :render-data (append render
-                                                              (list :chars (length result))))))))
+    (cl-flet ((text-result (text &optional failed)
+                (let* ((result (concat prefix text))
+                       (data (append render (list :chars (length result)))))
+                  (funcall deliver
+                           (append (list :result result :render-data data)
+                                   (when failed (list :status 'error)))))))
       (pcase (plist-get response :kind)
         ((or 'html 'text) (text-result (plist-get response :text)))
         ('image
@@ -653,7 +654,8 @@ web-fetch cannot return."
             (lambda (text error)
               (if (and error (not saved))
                   (funcall deliver (list :result (concat "Error: " error) :status 'error))
-                (text-result (niwa-tool-web--pdf-result text error saved)))))))
+                (text-result (niwa-tool-web--pdf-result text error saved)
+                             (and error (not (niwa-resource-output-p saved)))))))))
         (_ (error "Binary content (%s, %d bytes) is not readable by web-fetch"
                   (or type "unknown type") bytes))))))
 

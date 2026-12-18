@@ -83,14 +83,19 @@ is unexpected and still signals."
 
 ;; Calls and hook controls share one pending table, so cancellation and
 ;; disconnect retire whichever is still unanswered.
+(defun niwa-mcp--retire (calls id cell status)
+  "Remove ID from CALLS and replace CELL's pending timer with STATUS."
+  (remhash id calls)
+  (when (timerp (cdr cell)) (cancel-timer (cdr cell)))
+  (setcdr cell status))
+
 (defun niwa-mcp--cancel (client id)
   "Retire CLIENT request ID and cancel its pending work."
   (let* ((calls (process-get client 'niwa-mcp-calls))
          (cell (and calls (gethash id calls))))
     (when cell
       ;; Retire before cancellation: cancellers can synchronously call back.
-      (remhash id calls)
-      (setcdr cell 'cancelled)
+      (niwa-mcp--retire calls id cell 'cancelled)
       (when (functionp (car cell))
         (funcall (car cell))))))
 
@@ -107,9 +112,10 @@ is unexpected and still signals."
         ((error quit) nil))))
   (when (process-live-p client) (delete-process client)))
 
-(defun niwa-mcp--pending (client id kind start)
+(defun niwa-mcp--pending (client id kind start &optional token)
   "Answer CLIENT request ID when asynchronous START completes.
 KIND is `tool' or `hook', naming the reply should it be lost.
+Report progress under TOKEN if supplied while the request is pending.
 START receives a completion taking a result plist, or nil and an error
 message; it returns non-nil when its answer reached the client.  START may
 return a canceller for client cancellation or disconnect.  Only the first
@@ -123,8 +129,7 @@ completion of a still-pending request answers it."
              (complete
               (lambda (result &optional failure carried)
                 (when (eq (gethash id calls) cell)
-                  (remhash id calls)
-                  (setcdr cell 'completed)
+                  (niwa-mcp--retire calls id cell 'completed)
                   (if failure (niwa-mcp--error client id -32603 failure reply carried)
                     ;; Raw-byte text cannot be serialized; the call must still end.
                     (if-let* ((line (ignore-errors
@@ -138,7 +143,9 @@ completion of a still-pending request answers it."
             (progn
               (setcar cell (funcall start complete))
               (when (and (eq (cdr cell) 'cancelled) (functionp (car cell)))
-                (funcall (car cell))))
+                (funcall (car cell)))
+              (when (or (stringp token) (integerp token))
+                (niwa-mcp--progress client id cell token 1)))
           (error
            ;; A failure while START still owes its answer becomes that answer.
            ;; Once completion began the request is retired, so a failure in
@@ -151,7 +158,8 @@ completion of a still-pending request answers it."
 (defun niwa-mcp--call (server client id params)
   "Dispatch SERVER tool PARAMS for CLIENT request ID."
   (let ((name (plist-get params :name))
-        (args (plist-get params :arguments)))
+        (args (plist-get params :arguments))
+        (meta (plist-get params :_meta)))
     (if (not (and (stringp name) (listp args)))
         (let ((message "Invalid tool call parameters"))
           (niwa-mcp--error client id -32602 message)
@@ -161,27 +169,24 @@ completion of a still-pending request answers it."
       (niwa-mcp--pending
        client id 'tool
        (lambda (complete)
-         (funcall (niwa-mcp-dispatch server)
-                  name args (plist-get params :_meta) complete)))
-      (when-let* ((meta (plist-get params :_meta))
-                  ((listp meta))
-                  (token (plist-get meta :progressToken))
-                  ((or (stringp token) (integerp token)))
-                  (cell (gethash id (process-get client 'niwa-mcp-calls))))
-        (niwa-mcp--progress client id cell token 1)))))
+         (funcall (niwa-mcp-dispatch server) name args meta complete))
+       (and (listp meta) (plist-get meta :progressToken))))))
 
 (defun niwa-mcp--progress (client id cell token count)
   "Report progress COUNT under TOKEN while CLIENT's call ID is still CELL.
 Each report schedules the next, so the reports stop once the call is
 answered, cancelled or disconnected."
-  (niwa-transport-run-at-time
-   niwa-mcp--progress-interval
-   (lambda ()
-     (when (eq cell (gethash id (process-get client 'niwa-mcp-calls)))
-       (niwa-mcp--send client (list :jsonrpc "2.0" :method "notifications/progress"
-                                       :params (list :progressToken token
-                                                     :progress count)))
-       (niwa-mcp--progress client id cell token (1+ count))))))
+  ;; Dispatch and progress writes can re-enter and retire this exact call.
+  (let ((calls (process-get client 'niwa-mcp-calls)))
+    (when (eq cell (gethash id calls))
+      (setcdr cell
+              (niwa-transport-run-at-time
+               niwa-mcp--progress-interval
+               (lambda ()
+                 (when (eq cell (gethash id calls))
+                   (niwa-mcp--send client (list :jsonrpc "2.0" :method "notifications/progress"
+                                                :params (list :progressToken token :progress count)))
+                   (niwa-mcp--progress client id cell token (1+ count)))))))))
 
 (defun niwa-mcp--receive (server client message)
   "Handle one decoded MESSAGE from SERVER's CLIENT."

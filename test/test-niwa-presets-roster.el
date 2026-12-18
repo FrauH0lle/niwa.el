@@ -9,59 +9,467 @@
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-roster-test-support"))
 (require 'niwa-agent-exec)
+(require 'niwa-agent-control)
 (require 'niwa-claude-code)
+(require 'niwa-compact-evidence)
+(require 'niwa-compact-estimation)
+(require 'niwa-compact-run)
+(require 'niwa-compact-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-compact-test-support"))
+(require 'niwa-context-summary)
+(require 'niwa-coordination)
 (require 'niwa-goal)
+(require 'niwa-gptel-retry)
+(require 'niwa-hooks)
 (require 'niwa-execution-test-helpers
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-execution-test-helpers"))
 (require 'niwa-recording-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name)) "niwa-recording-test-support"))
 (require 'niwa-skills-invoke)
+(require 'niwa-session-persistence)
 (require 'niwa-subscription-usage-provider)
+(require 'niwa-tool-render-data)
+(require 'niwa-transcript-restore)
 (require 'niwa-workspace-inbox)
 
+(niwa-deftest niwa-presets-roster-goal (:quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply ',preset)
+    (let ((input (nth 1 (niwa-roster-test--turn "Check the index." nil))))
+      (should-not (string-search "three consecutive goal turns" input))
+      (should-not (string-search "Continue working toward the active Goal" input)))
+    (cl-letf (((symbol-function 'niwa-goal-schedule-continuation) #'ignore))
+      (niwa-goal-start "Publish the index")
+      (let ((input (nth 1 (niwa-roster-test--turn
+                           nil '(("eval" :expression "(niwa-call-tool \"goal-update\" :status \"blocked\" :summary \"fixture\")"))
+                           nil 'goal))))
+        (dolist (text '("Continue working toward the active Goal" "Publish the index"
+                        "three consecutive goal turns" "goal-update"))
+          (should (string-search text input)))
+        (should (eq 'blocked (niwa-goal-status (niwa-session-goal session)))))))
+  (preset) niwa-standard niwa-minimal)
+
+(niwa-deftest niwa-presets-roster-defaults (:quiet t)
+  (niwa-roster-test--with-engines
+    (let* ((niwa-default-chat-preset 'implement)
+           (niwa-launch-menu nil) (niwa-launch-default-preset nil)
+           (provider (if (eq engine 'acp) "Claude Code:sonnet" "Fixture:fixture"))
+           (niwa-model-defaults `((task :provider ,provider))))
+      (should-not (niwa-session-preset-name session))
+      (niwa--ensure-chat-preset buffer)
+      (should (equal (sort (car (niwa-roster-test--turn "Chat default." nil)) #'string<)
+                     '("apply-patch" "bash" "eval" "read")))
+      (should (eq 'niwa-standard (niwa-session-preset-name session)))
+      (let* ((id (cdr (niwa-coordination-launch-task workspace "Task default" nil)))
+             (task (should (niwa-coordination--live-buffer id))))
+        (unwind-protect
+            (with-current-buffer task
+              (should (eq 'niwa-minimal (niwa-session-preset-name niwa--session)))
+              (should (equal provider (niwa-session-model-provider niwa--session)))
+              (should (equal (sort (car (niwa-roster-test--turn "Task default." nil)) #'string<)
+                             '("bash" "eval"))))
+          (when (buffer-live-p task) (kill-buffer task)))))))
+
 (niwa-deftest niwa-presets-roster-native (:quiet t)
-  (dolist (preset '(niwa-bash niwa-lean niwa-implement))
+  (dolist (preset '(niwa-minimal niwa-standard native-extras))
     (niwa-roster-test--with-engines
+      (niwa-define-preset native-extras :parents (niwa-standard))
+      (setq-local niwa-preset-extra-tool-specs
+                  '((native-extras (:tool "glob") (:tool "grep") (:tool "monitor") (:tool "notify"))))
       (niwa-preset-apply preset)
-      (let* ((edit (not (eq preset 'niwa-bash))) (full (eq preset 'niwa-implement))
+      (let* ((edit (not (eq preset 'niwa-minimal))) (extras (eq preset 'native-extras))
              (calls `(("bash" :command "printf native-proof" :description "Check fixture output")
                       ,@(when edit '(("apply-patch" :patch "*** Begin Patch\n*** Add File: proof.txt\n+written\n*** End Patch")
                                      ("read" :file_path "proof.txt")))
-                      ,@(when full '(("glob" :pattern "*.txt") ("grep" :pattern "written" :output_mode "content")
+                      ,@(when extras '(("glob" :pattern "*.txt") ("grep" :pattern "written" :output_mode "content")
                                      ("monitor" :command "true" :description "Watch local completion" :timeout_ms 1000)
                                      ("notify" :text " ")))))
              (result (nth 2 (niwa-roster-test--turn "Check a local change." calls))))
         (should (string-search "native-proof" result))
         (when edit (should (string-search "1\twritten" result)))
-        (when full
+        (when extras
           (should (string-search "proof.txt\n1:written" result))
           (should (>= (length (split-string result "/proof.txt")) 3))
           (should (string-search "<monitor-execution" result))
           (should (string-search "notify needs one nonblank line" result)))))))
 
 (niwa-deftest niwa-presets-roster-discovery (:quiet t)
-  (dolist (preset '(niwa-lean niwa-bash))
+  (dolist (preset '(niwa-standard niwa-minimal))
     (niwa-roster-test--with-engines
       (niwa-preset-apply preset)
-      (let ((bash (eq preset 'niwa-bash)))
+      (let ((minimal (eq preset 'niwa-minimal)))
         (pcase-let ((`(,names ,_ ,result ,schemas)
                      (niwa-roster-test--turn
                       "Which commands are running?"
-                      (if bash '(("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://\")"))
+                      (if minimal '(("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://\")")
+                                    ("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://apply-patch\")"))
                         '(("read" :file_path "tools://"))))))
           (should (equal (sort names #'string<)
-                         (if bash '("bash" "eval") '("apply-patch" "bash" "eval" "read"))))
+                         (if minimal '("bash" "eval") '("apply-patch" "bash" "eval" "read"))))
           (should (string-search "tools://execution-io execution-io [live eval" result))
-          (should-not (string-search "tools://skill" result))
+          (should (string-search "tools://skill skill [live eval" result))
+          (let ((patch (if minimal result
+                         (plist-get (cl-find "apply-patch" schemas :key (lambda (s) (plist-get s :name))
+                                             :test #'equal) :description))))
+            (should (string-search "replaces the entire file if it exists" patch))
+            (should (string-search "overwrites an existing destination" patch)))
           (let ((description (plist-get (cl-find "eval" schemas :key (lambda (s) (plist-get s :name))
                                                   :test #'equal) :description)))
             (should (string-search "(niwa-call-tool \"read\" :file_path \"tools://\")" description))
             (should (string-search "skill://" description))))))))
 
-(niwa-deftest niwa-presets-roster-plan (:quiet t)
-  (dolist (preset '(niwa-lean niwa-bash niwa-implement))
+(niwa-deftest niwa-presets-roster-catalog (:quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply 'niwa-minimal)
+    (pcase-let ((`(,names ,_ ,_ ,_ (,standard ,minimal))
+                 (niwa-roster-test--turn
+                  "Compare the two presets."
+                  '(("eval" :expression "(niwa-call-tool \"read\" :file_path \"niwa://presets/niwa-standard\")")
+                    ("eval" :expression "(niwa-call-tool \"read\" :file_path \"niwa://presets/niwa-minimal\")")))))
+      (should (equal names '("bash" "eval")))
+      (should (string-search "Native: read, bash, apply-patch, eval" standard))
+      (should (string-search "Context: workspace-config, memory, environment" standard))
+      (should (string-search "Native: bash, eval" minimal))
+      (should (string-search "Context: workspace-config, environment" minimal))
+      (should (eq 'niwa-minimal (niwa-session-preset-name session))))))
+
+(niwa-deftest niwa-presets-roster-bridge-skill (:quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply ',preset)
+    (let ((dir (file-name-concat root ".niwa/skills")))
+      (niwa-skills-test--write-skill dir "base" "name: base\ndescription: First" "Base marker")
+      (niwa-skills-test--write-skill dir "inspect" "name: inspect\ndescription: Inspect"
+                                     "!$base\nInspect $ARGUMENTS here")
+      (niwa-skills-test--write-skill dir "direct" "name: direct\ndescription: Direct" "Direct marker")
+      (niwa-skills-test--write-skill dir "last" "name: last\ndescription: Last" "Last marker"))
+    (niwa-skills-install session buffer)
+    (pcase-let* ((owner (if (eq engine 'gptel) "call-5" "id5"))
+                 (calls `(("eval" :expression "(progn (niwa-call-tool \"skill\" :name \"inspect\" :arguments \"abc\") t)")
+                          ("eval" :expression "(niwa-call-tool \"skill\" :name \"inspect\")")
+                          ("eval" :expression "(prog1 (niwa-call-tool \"skill\" :name \"direct\") nil)")
+                          ("eval" :expression "(progn (clear-string (niwa-call-tool \"skill\" :name \"last\")) (error \"after-skill\"))")
+                          ("eval" :expression
+                           ,(prin1-to-string
+                             `(progn (princ (make-string 50 ?Z))
+                                     (princ (substring-no-properties
+                                             (niwa-tool-render-data-format '(:kind eval :skill-prefix-chars 999) ,owner)))
+                                     t)))))
+                 (`(,names ,_ ,_ ,_ (,first ,again ,direct ,last ,ordinary))
+                  (unwind-protect
+                      (progn (niwa-tool-render-data-install-provider-adapter)
+                             (niwa-roster-test--turn "Inspect with skills." calls))
+                    (niwa-tool-render-data-uninstall-provider-adapter))))
+      (should-not (member "skill" names))
+      (should (< (string-search "Base marker" first) (string-search "Inspect abc here" first)
+                 (string-search "Result:\nt" first)))
+      (should (string-search "Skill source: `skill://inspect@" first))
+      (should (string-search "already attached" again))
+      (should (= 2 (length (split-string direct "Direct marker"))))
+      (should (string-search "Last marker" last))
+      (should (string-search "after-skill" last))
+      (should (string-search (make-string 50 ?Z) ordinary))
+      (should-not (string-search "skill-prefix-chars" ordinary))
+      (when (eq engine 'gptel)
+        (let ((file (file-name-concat root "restored.org")))
+          (gptel--save-state)
+          (write-region (point-min) (point-max) file nil 'silent)
+          (with-temp-buffer
+            (org-mode)
+            (setq-local gptel-mode t niwa--session (niwa-session--create))
+            (insert-file-contents file)
+            (should (string-search (substring-no-properties
+                                    (niwa-tool-render-data-format '(:kind eval :skill-prefix-chars 999) owner))
+                                   (buffer-string)))
+            (niwa-transcript-restore-properties)
+            (dolist (hide '(nil t))
+              (let ((evidence (niwa-transcript-project-segments
+                               (niwa-transcript-segments (point-min) (point-max))
+                               :tool-output-max 4 :hide-render-data hide)))
+                (should (string-search "Inspect abc here" evidence))
+                (should (string-search "Last marker" evidence))
+                (should-not (string-search (make-string 50 ?Z) evidence))
+                (should-not (string-search "after-skill" (substring evidence (string-search "Last marker" evidence)))))))))
+      (should (equal '("base" "inspect" "direct" "last")
+                     (mapcar #'niwa-skill-invocation-record-name (niwa-session-invoked-skills session))))))
+  (preset) niwa-standard niwa-minimal)
+
+(niwa-deftest niwa-presets-roster-skill-hooks (:quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply 'niwa-standard)
+    (let ((dir (file-name-concat root ".niwa/skills")) (child t))
+      (niwa-skills-test--write-skill dir "one" "name: one\ndescription: First" "Original instructions")
+      (niwa-skills-test--write-skill dir "two" "name: two\ndescription: Second" "Second instructions")
+      (niwa-skills-install session buffer)
+      (cl-letf (((symbol-function 'niwa-hooks-run-tool-event)
+                 (lambda (event payload callback &rest _)
+                   (funcall callback
+                            (when (eq event 'PostToolUse)
+                              (pcase (plist-get payload :tool-name)
+                                ("skill" (when child '(:updated-result "Child replacement")))
+                                ("eval" (if child (progn (setq child nil) nil)
+                                          '(:updated-result "Outer replacement")))))))))
+        (pcase-let* ((calls '(("eval" :expression "(equal (niwa-call-tool \"skill\" :name \"one\") \"Child replacement\")")
+                              ("eval" :expression "(progn (niwa-call-tool \"skill\" :name \"two\") 'unreplaced-value)")))
+                     (`(,first ,second)
+                      (unwind-protect
+                          (progn (niwa-tool-render-data-install-provider-adapter)
+                                 (nth 4 (niwa-roster-test--turn "Check both rewrites." calls)))
+                        (niwa-tool-render-data-uninstall-provider-adapter))))
+          (should (string-search "Child replacement" first))
+          (should (string-search "Result:\nt" first))
+          (should-not (string-search "Original instructions" first))
+          (should (string-search "Second instructions" second))
+          (should (string-search "Outer replacement" second))
+          (should-not (string-search "unreplaced-value" second))
+          (should (string-search "Original instructions"
+                                 (niwa-skill-invocation-record-prepared-body
+                                  (car (niwa-session-invoked-skills session))))))))))
+
+(niwa-deftest niwa-presets-roster-skill-stop (:quiet t)
+  (dolist (stop '(nil t))
     (niwa-roster-test--with-engines
+      (niwa-preset-apply 'niwa-standard)
+      (niwa-skills-test--write-skill (file-name-concat root ".niwa/skills") "proof"
+                                     "name: proof\ndescription: Check" "Completed guidance")
+      (niwa-skills-install session buffer)
+      (cl-letf (((symbol-function 'niwa-hooks-run-tool-event)
+                 (lambda (event payload callback &rest _)
+                   (funcall callback (when (and stop (eq event 'PostToolUse)
+                                                (equal (plist-get payload :tool-name) "skill"))
+                                       '(:continue nil :stop-reason "Check complete"))))))
+        (niwa-roster-test--turn "Check guidance."
+                                '(("eval" :expression "(progn (niwa-call-tool \"skill\" :name \"proof\") t)"))))
+      (let ((evidence (niwa-engine-test--evidence)))
+        (should (string-search "Completed guidance" evidence))
+        (should (= 1 (length (niwa-session-invoked-skills session))))
+        (should (eq stop (not (string-search "Done" evidence))))))))
+
+(niwa-deftest niwa-presets-roster-skill-spill (:quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply 'niwa-standard)
+    (let ((dir (file-name-concat root ".niwa/skills")))
+      (niwa-skills-test--write-skill dir "large" "name: large\ndescription: Large"
+                                     (concat "Start marker\n* item\n#+begin_x\n,* literal\n"
+                                             (make-string 31000 ?L) "\nEnd marker"))
+      (niwa-skills-test--write-skill dir "child" "name: child\ndescription: Child\ncontext: fork"
+                                     "For the child only")
+      (niwa-skills-test--write-skill dir "returned" "name: returned\ndescription: Returned"
+                                     (concat "Returned once\n" (make-string 31000 ?R)))
+      (niwa-skills-install session buffer)
+      (pcase-let* ((calls '(("eval" :expression "(progn (niwa-call-tool \"skill\" :name \"large\") (niwa-call-tool \"skill\" :name \"child\") (make-string 40000 ?x))")
+                            ("eval" :expression "(prog1 (niwa-call-tool \"skill\" :name \"returned\") (princ \"printed marker\"))")))
+                   (`(,reply ,direct)
+                    (unwind-protect
+                        (progn
+                          (niwa-tool-render-data-install-provider-adapter)
+                          (nth 4 (niwa-roster-test--turn "Run all three." calls nil nil nil "Child report")))
+                      (niwa-tool-render-data-uninstall-provider-adapter)))
+                   (path "/root/skill_child")
+                   (record (cdr (assoc path (niwa-session-agent-registry session)))))
+        (should (= 2 (length (split-string direct "Returned once"))))
+        (should (string-search "printed marker" direct))
+        (should (string-search (make-string 31000 ?R) direct))
+        (should (string-search "For the child only"
+                               (niwa-session-artifacts-read-artifact
+                                session (niwa-agent-record-conversation-location record))))
+        (should (equal path (niwa-skill-invocation-record-agent-path
+                             (cadr (niwa-session-invoked-skills session)))))
+        (should (string-search "For the child only" (car (niwa-compact-evidence--skill-provenance session 0 path))))
+        (should-not (string-search "For the child only" (niwa-compact-evidence-summary-context-evidence "absent")))
+        (should-not (string-search "For the child only" reply))
+        (should (< (string-search "Start marker" reply) (string-search "End marker" reply)
+                   (string-search "Child report" reply)))
+        (should (string-search (make-string 31000 ?L) reply))
+        (when (eq engine 'gptel)
+          (let ((evidence (niwa-transcript-project-evidence
+                           (list (cons (point-min) (point-max))) :tool-output-max 0))
+                (niwa-model-context-limit 12000) dispatched outcome)
+            (should (equal '("call-1" "call-2")
+                           (cl-loop for (kind start end) in (niwa-transcript-segments (point-min) (point-max))
+                                    when (eq kind 'tool) collect (niwa-transcript--tool-id-in-range start end))))
+            (should (string-search (make-string 31000 ?L) evidence))
+            (should (string-search "\n* item\n#+begin_x\n,* literal\n" evidence))
+            (should (string-search "End marker" evidence))
+            (should (string-search (make-string 31000 ?R) evidence))
+            (should-not (string-search (make-string 100 ?x) evidence))
+            (should-not (string-search "printed marker" (substring evidence (string-search "Returned once" evidence))))
+            (cl-letf (((symbol-function 'gptel-request) (lambda (&rest _) (setq dispatched t))))
+              (niwa-context-summary-generate evidence 'continuation (lambda (value) (setq outcome value))
+                                             :policy (list :backend gptel-backend :model gptel-model)))
+            (should-not dispatched)
+            (should (eq 'size (plist-get outcome :error-class)))))
+        (should-not (string-search (make-string 40000 ?x) reply))))))
+
+(niwa-deftest niwa-presets-roster-context-limit (:quiet t)
+  (let ((niwa-compaction t))
+    (niwa-roster-test--with-engines
+      (when (eq engine 'gptel)
+        (niwa-preset-apply 'niwa-standard)
+        (let ((niwa-model-context-limit 12000)
+              (niwa-compact-auto t)
+              (hook '((:event "SessionStart" :body "Reserved context")))
+              (guidance (make-string 60000 ?G)))
+          (write-region guidance nil (file-name-concat root "AGENTS.md") nil 'silent)
+          ;; The composer commits existing context into the canonical prompt.
+          ;; Only context arriving after that is reserved by the transform.
+          (setf (niwa-session-hook-context-pending session)
+                '((:event "SessionStart" :body "Composer context")))
+          (let ((gptel-prompt-transform-functions gptel-prompt-transform-functions))
+            (add-hook 'gptel-prompt-transform-functions
+                      (lambda () (setf (niwa-session-hook-context-pending session) hook)) -85 t)
+            (cl-letf (((symbol-function 'niwa-gptel-retry-dispatch)
+                       (lambda (_) (ert-fail "Oversized initial request dispatched"))))
+              (niwa-roster-test--turn "Small request." nil nil nil nil nil 'error)))
+          (should (equal hook (niwa-session-hook-context-pending session)))
+          (should-not (string-search guidance (buffer-string)))
+          (let* ((niwa-model-context-limit 100000)
+                 (input (nth 1 (niwa-roster-test--turn "Resume." nil))))
+            (should (string-search guidance input))
+            (should (string-search "Composer context" input))
+            (should (string-search "Reserved context" input))
+            (should (string-search "(niwa-context-buffer)" input))
+            (should-not (niwa-session-hook-context-pending session))))))))
+
+(niwa-deftest niwa-presets-roster-manual-recovery (:quiet t)
+  (dolist (niwa-compaction '(t legacy))
+    (niwa-roster-test--with-engines
+      (when (eq engine 'gptel)
+        (niwa-preset-apply 'niwa-standard)
+        (let ((niwa-model-context-limit 12000)
+              (niwa-compact-auto nil)
+              (niwa-compact-run-warn-on-completion nil)
+              (niwa-telemetry-enabled t)
+              (aggressive (not (eq ',mode 'resume-ordinary)))
+              (body (make-string 30000 ?H))
+              (summary (make-symbol "summary"))
+              (backend gptel-backend) seen)
+          (put summary :context-window 100)
+          (let ((niwa-model-context-limit 100000))
+            (niwa-roster-test--turn (concat "Record this: " body) nil)
+            (unless (eq ',mode 'live) (niwa-roster-test--turn "Recent marker." nil)))
+          (setf (niwa-session-hook-context-pending session)
+                '((:event "SessionStart" :body "Composer context")))
+          (let ((prior (should niwa-compact-estimation--known-token-baseline)))
+            (cl-letf (((symbol-function 'niwa-gptel-retry-dispatch)
+                       (lambda (_) (ert-fail "Oversized initial request dispatched"))))
+              (niwa-roster-test--turn "Pending question." nil nil nil nil nil 'error))
+            (should (eq prior niwa-compact-estimation--known-token-baseline)))
+          (let ((event (seq-find (lambda (e) (eq (plist-get e :event) 'context-refused))
+                                 (test-niwa-compact--read-telemetry session))))
+            (should (= 6000 (plist-get event :target-usable-tokens)))
+            (should (> (plist-get event :estimate) 6000)))
+          (cl-letf (((symbol-function 'niwa-compact-estimation-workload-policy)
+                     (lambda () (list :backend backend :model summary)))
+                    ((symbol-function 'gptel-request)
+                     (lambda (prompt &rest args)
+                       (setq seen (format "%s" prompt))
+                       (funcall (plist-get args :callback) test-niwa-compact--valid-summary nil))))
+            (niwa-compact aggressive)
+            (niwa-test--await 5 "Manual compaction did not settle" (not niwa-compact-run-in-flight)))
+          (should (string-search body seen))
+          (should-not (string-search "Pending question." seen))
+          (should (= 2 (niwa-session-current-segment session)))
+          (dolist (number '(1 2))
+            (let ((saved (niwa-session-artifacts-read-segment session number)))
+              (unwind-protect
+                  (with-current-buffer saved
+                    (should (= 1 (how-many "Pending question[.]" (point-min) (point-max)))))
+                (kill-buffer saved))))
+          (unless (eq ',mode 'live)
+            (let ((id (niwa-session-session-id session)))
+              (should-not (niwa-engine-test--release session buffer timers))
+              (should-not (buffer-live-p buffer))
+              (setq buffer (should (niwa-session-persistence-resume-id workspace id)))
+              (set-buffer buffer)
+              (should-not (eq niwa--session session))
+              (setq session niwa--session)
+              (should (= 2 (niwa-session-current-segment session)))
+              (should (= 1 (how-many "Pending question[.]" (point-min) (point-max))))))
+          (let ((input (nth 1 (niwa-roster-test--turn "Continue after compaction." nil))))
+            (should (string-search "## Work & Evidence" input))
+            (should (eq aggressive (not (string-search "Recent marker." input))))
+            (dolist (text '("Pending question." "Composer context"))
+              (let ((at (should (string-search text input))))
+                (should-not (string-search text input (1+ at)))))
+            (should-not (string-search body input)))))))
+  (mode) live resume-ordinary resume-aggressive)
+
+(niwa-deftest niwa-presets-roster-skill-size (:quiet t)
+  (niwa-roster-test--with-engines
+    (when (eq engine 'gptel)
+      (niwa-preset-apply 'niwa-standard)
+      (let ((niwa-model-context-limit 12000) (niwa-compact-auto nil)
+            (niwa-agent-conversation-save-debounce 0)
+            (body (make-string 60000 ?Q))
+            (send (symbol-function 'niwa-gptel-retry-dispatch))
+            (agent (niwa-agent--create :name "checker" :description "Check" :system-prompt "Check."
+                                       :tools '((:tool "eval") (:discoverable (:tool ("niwa" "skill")))))))
+        (niwa-skills-test--write-skill (file-name-concat root ".niwa/skills") "big"
+                                       "name: big\ndescription: Check" body)
+        (niwa-skills-install session buffer)
+        (niwa-tool-render-data-install-provider-adapter)
+        (unwind-protect
+            (progn
+              (niwa-roster-test--turn "Prepare." nil nil agent)
+              (dolist (origin '(nil "/root/checker"))
+                (let (sent)
+                  (cl-letf (((symbol-function 'niwa-gptel-retry-dispatch)
+                             (lambda (fsm) (push fsm sent) (funcall send fsm))))
+                    (niwa-roster-test--turn
+                     "Run skill." '(("eval" :expression "(progn (niwa-call-tool \"skill\" :name \"big\") t)"))
+                     nil origin nil nil 'error))
+                  (should (= 1 (length sent)))
+                  (let* ((info (gptel-fsm-info (car sent))) (err (plist-get info :error)))
+                    (should (equal "context_length_exceeded" (plist-get err :type)))
+                    (should (string-search "6000 usable" (plist-get err :message)))
+                    (should (string-search body (with-current-buffer (plist-get info :buffer) (buffer-string)))))
+                  (let ((niwa-model-context-limit 100000))
+                    (should (string-search body (nth 1 (niwa-roster-test--turn "Resume." nil nil origin))))))))
+          (niwa-tool-render-data-uninstall-provider-adapter))))))
+
+(niwa-deftest niwa-presets-roster-patch (:quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply ',preset)
+    (dolist (name '("answer.txt" "from.txt" "to.txt"))
+      (with-temp-file (file-name-concat root name) (insert name "\n")))
+    (let* ((file (file-name-concat root "answer.txt"))
+           (patch "*** Begin Patch\n*** Add File: answer.txt\n+written\n*** Update File: from.txt\n*** Move to: to.txt\n*** Add File: empty.txt\n*** End Patch")
+           (turn (niwa-roster-test--turn
+                  "Write the file and verify its contents."
+                  (list (if (eq ',preset 'niwa-standard) (list "apply-patch" :patch patch)
+                          (list "eval" :expression (format "(niwa-call-tool \"apply-patch\" :patch %S)" patch)))
+                        '("eval" :expression "(niwa-call-tool \"grep\" :pattern \"written\" :output_mode \"content\")")))))
+      (should (string-search "replaced existing file" (car (nth 4 turn))))
+      (should (equal (niwa-test--read-file file) "written\n"))
+      (should (equal (niwa-test--read-file (file-name-concat root "empty.txt")) ""))
+      (should-not (file-exists-p (file-name-concat root "from.txt")))
+      (should (equal (niwa-test--read-file (file-name-concat root "to.txt")) "from.txt\n"))
+      (should (string-search "1:written" (cadr (nth 4 turn))))))
+  (preset) niwa-standard niwa-minimal)
+
+(niwa-deftest niwa-presets-roster-bridge-unattended (:quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply ',preset)
+    (pcase-let ((`(,names ,_ ,_ ,_ (,index ,denied))
+                 (niwa-roster-test--turn
+                  "Check automated routes."
+                  '(("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://\")")
+                    ("eval" :expression "(niwa-call-tool \"ask\")")) nil t)))
+      (should-not (member "ask" names))
+      (should (string-search "tools://agent-start" index))
+      (should (string-search "tools://skill skill [live eval" index))
+      (should-not (string-search "tools://ask" index))
+      (should (string-search "ask is not available" denied))))
+  (preset) niwa-standard niwa-minimal)
+
+(niwa-deftest niwa-presets-roster-plan (:quiet t)
+  (dolist (preset '(niwa-standard niwa-minimal custom-plan))
+    (niwa-roster-test--with-engines
+      (setq-local niwa-compaction t)
+      (niwa-define-preset custom-plan :parents (niwa-standard))
+      (setq-local niwa-preset-extra-tool-specs '((custom-plan (:inspect tools) (:tool "skill"))))
       (niwa-preset-apply preset)
       (niwa-plan-mode-enter session)
       (niwa-skills-test--write-skill
@@ -74,12 +482,13 @@
                    (niwa-roster-test--turn "$limited this file"
                                           '(("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://\")")))))
         (should (string-search "Outline this file here" input))
+        (should-not (string-search "niwa-context-buffer" input))
         (should-not (member "eval" names))
         (should (string-search (if (eq engine 'acp) "lacks its admitted tool" "Unknown tool eval") result))
-        (when (eq preset 'niwa-bash) (should-not (string-search "tools://" result)))
+        (when (eq preset 'niwa-minimal) (should-not (string-search "tools://" result)))
         (pcase preset
-          ('niwa-bash (should (equal names '("bash"))))
-          ('niwa-lean (should (equal (sort names #'string<) '("apply-patch" "bash" "read"))))
+          ('niwa-minimal (should (equal names '("bash"))))
+          ('niwa-standard (should (equal (sort names #'string<) '("apply-patch" "bash" "read"))))
           (_ (should (member "skill" names))
              (should (member "imenu" names))
              (should-not (member "agent-start" names))))))))
@@ -99,7 +508,7 @@ hooks:
 
 (niwa-deftest niwa-presets-roster-admission (:quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-bash)
+    (niwa-preset-apply 'niwa-minimal)
     (niwa-roster-test--closed root session buffer)
     (let ((niwa-hooks-require-project-trust nil) (attempts 0) events
           (replacement (and ,replace (eq engine 'acp))))
@@ -131,7 +540,7 @@ hooks:
 
 (niwa-deftest niwa-presets-roster-preparation (:quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-bash)
+    (niwa-preset-apply 'niwa-minimal)
     (niwa-roster-test--closed root session buffer)
     (when (eq engine 'acp)
       (let ((attempts 0))
@@ -153,9 +562,11 @@ hooks:
         (cl-letf (((symbol-function 'niwa-roster-test--observe)
                    (lambda (event) (push (plist-get event :tool-name) events) nil)))
           (pcase-let ((`(,names ,input ,result ,_)
-                       (niwa-roster-test--turn "$closed again" calls)))
+                       (niwa-roster-test--turn
+                        "$closed again" (append calls '(("eval" :expression "(niwa-call-tool \"skill\" :name \"closed\")"))))))
             (should (string-search "Inspect again here" input))
-            (should (equal events '("eval")))
+            (should (equal events '("eval" "eval")))
+            (should (string-search "skill is not available" result))
             (pcase-let ((`(,record) (niwa-session-invoked-skills session)))
               (should (eq 'user (niwa-skill-invocation-record-origin record)))
               (should (equal (file-name-concat root ".niwa/skills/closed/SKILL.md")
@@ -178,8 +589,8 @@ hooks:
 (niwa-deftest niwa-presets-roster-narrow (:quiet t)
   (niwa-roster-test--with-engines
     (niwa-roster-test--narrow)
-    (setq-local niwa-preset-extra-tool-specs '((niwa-implement (:tool "Narrow"))))
-    (niwa-preset-apply 'niwa-implement)
+    (setq-local niwa-preset-extra-tool-specs '((niwa-standard (:inspect tools) (:tool "skill") (:tool "Narrow"))))
+    (niwa-preset-apply 'niwa-standard)
     (niwa-plan-mode-enter session)
     (with-temp-file (file-name-concat root "demo.el") (insert "(defun local-proof () nil)\n"))
     (niwa-skills-test--write-skill
@@ -214,9 +625,10 @@ hooks:
     (dolist (address addresses)
       (should (string-search address (plist-get schema :description))))))
 
-(niwa-deftest niwa-presets-roster-implement (:quiet t)
+(niwa-deftest niwa-presets-roster-schedule-extra (:quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
+    (niwa-preset-add-session-tool '(:tool "schedule"))
     (pcase-let ((`(,names ,input ,result ,schemas)
                  (niwa-roster-test--turn
                   "Outline this session's work."
@@ -226,9 +638,7 @@ hooks:
                     ("read" :file_path "sessions://current/goal")
                     ("schedule" :action "list")
                     ("read" :file_path "sessions://current/schedules/")))))
-      (should (equal (sort names #'string<)
-                     '("apply-patch" "bash" "eval" "execution-io" "glob" "grep" "monitor" "notify"
-                       "read" "schedule" "skill")))
+      (should (equal (sort names #'string<) '("apply-patch" "bash" "eval" "read" "schedule")))
       (should (string-search "tools://agent-start agent-start [live eval" result))
       (should (string-search "TaskList is not available" result))
       (niwa-roster-test--actions schemas "schedule" ["create" "change" "cancel"]
@@ -242,7 +652,7 @@ hooks:
 
 (niwa-deftest niwa-presets-roster-contracts (:quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
     (pcase-let ((`(,_ ,_ ,_ ,_ (,mail ,wait ,stdin ,stop ,write ,tasks))
                  (niwa-roster-test--turn
                   "Check coordination and record the next task."
@@ -261,7 +671,8 @@ hooks:
 
 (niwa-deftest niwa-presets-roster-pair (:quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
+    (niwa-preset-add-session-tool '(:tool "skill"))
     (niwa-skills-install session buffer)
     (should (niwa-session-get-skill session "pair"))
     (let (questions)
@@ -270,7 +681,7 @@ hooks:
                    (push prompt questions)
                    (pcase prompt ("Partner model: " "Claude Code:sonnet") ("Partner effort: " "high")
                           (_ (error "Unexpected selector: %s" prompt))))))
-        (pcase-let ((`(,_ ,input ,result ,_)
+        (pcase-let ((`(,_ ,input ,result ,_ (,_ ,native ,bridge))
                      (niwa-roster-test--turn
                       "$pair review count.py with a partner."
                       '(("read" :file_path "tools://agent-start") ("skill" :name "pair")
@@ -279,12 +690,13 @@ hooks:
           (dolist (marker '("Partner selection" "Claude Code:sonnet" ":effort high" "review count.py"))
             (should (string-search marker input)))
           (should (string-search "agent-start [live eval" result))
-          (should (string-search "already attached" result))
-          (should (string-search "skill is not available" result)))))))
+          (should (string-search "already attached" native))
+          (should (string-search "already attached" bridge)))))))
 
 (niwa-deftest niwa-presets-roster-unattended (:quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
+    (niwa-preset-add-session-tool '(:tool "skill"))
     (niwa-skills-install session buffer)
     (let (questions)
       (cl-letf (((symbol-function 'completing-read)
@@ -299,14 +711,16 @@ hooks:
           (should-not questions))))))
 
 (niwa-deftest niwa-presets-roster-recover (:quiet t)
-  (dolist (preset '(niwa-lean niwa-bash niwa-implement))
+  (dolist (preset '(niwa-standard niwa-minimal native-io))
     (niwa-roster-test--with-engines
+      (niwa-define-preset native-io :parents (niwa-standard))
+      (setq-local niwa-preset-extra-tool-specs '((native-io (:tool "execution-io"))))
       (niwa-preset-apply preset)
-      (let* ((bash (eq preset 'niwa-bash))
+      (let* ((minimal (eq preset 'niwa-minimal))
              (calls `(("ListExecutions")
-                      ,(if bash '("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://execution-io\")")
+                      ,(if minimal '("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://execution-io\")")
                          '("read" :file_path "tools://execution-io"))
-                      ,(if (eq preset 'niwa-implement) '("execution-io" :execution_id "absent")
+                      ,(if (eq preset 'native-io) '("execution-io" :execution_id "absent")
                          '("eval" :expression "(niwa-call-tool \"execution-io\" :execution_id \"absent\")"))
                       ("eval" :expression "(niwa-call-tool \"read\" :file_path \"sessions://current/executions/\")"))))
         (dolist (compact '(nil t))
@@ -321,12 +735,36 @@ hooks:
             (should (string-search "No yielded execution with that id" result))
             (should (string-search "No yielded executions." result))))))))
 
+(niwa-deftest niwa-presets-roster-skill-grants (:quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply 'niwa-standard)
+    (let* ((spec '(:tool ("niwa" "skill")))
+           (agent (niwa-agent--create :name "checker" :description "Check routes"
+                                      :system-prompt "Check the offered tool contract."
+                                      :tools `((:tool "eval") (:tool "read") (:discoverable ,spec))))
+           (calls '(("read" :file_path "tools://skill")))
+           (niwa-agent-conversation-save-debounce 0))
+      (dolist (origin (list agent "/root/checker"))
+        (when (stringp origin) (niwa-preset-add-session-tool spec))
+        (pcase-let ((`(,names ,_ ,result ,_)
+                     (niwa-roster-test--turn "Check skill route." calls (stringp origin) origin)))
+          (should-not (member "skill" names))
+          (should (string-search "niwa-call-tool \"skill\"" result))))
+      (niwa-skills-test--write-skill (file-name-concat root ".niwa/skills") "proof"
+                                     "name: proof\ndescription: Check" "Explicit native guidance")
+      (niwa-skills-install session buffer)
+      (pcase-let ((`(,names ,_ ,_ ,_ (,result ,reply))
+                   (niwa-roster-test--turn "Check native extra." (append calls '(("skill" :name "proof"))))))
+        (should (= 1 (cl-count "skill" names :test #'equal)))
+        (should (string-search "Explicit native guidance" reply))
+        (should (string-search "Native: call skill directly." result))))))
+
 (niwa-deftest niwa-presets-roster-roles (:quiet t)
   (dolist (role '("worker" "explorer"))
     (niwa-roster-test--with-engines
-      (niwa-preset-apply 'niwa-implement)
+      (niwa-preset-apply 'niwa-standard)
       (niwa-skills-install session buffer)
-      (pcase-let ((`(,names ,input ,result ,_)
+      (pcase-let ((`(,names ,input ,result ,_ (,listing ,native ,bridge ,_))
                    (niwa-roster-test--turn
                     "$pair review local code."
                     '(("read" :file_path "tools://") ("skill" :name "pair")
@@ -335,18 +773,18 @@ hooks:
         (should (string-search "$pair review local code." input))
         (should-not (string-search "Partner selection" input))
         (should (member "skill" names))
-        (should (string-search "not model-invocable" result))
+        (should (string-search "not model-invocable" native))
         (should-not (member "ToolSearch" names))
         (should-not (string-search "tools://inbox" result))
         (if (equal role "worker")
-            (progn (should (string-search "skill is not available" result))
-                   (should (string-search "tools://imenu imenu [live eval" result)))
+            (progn (should (string-search "not model-invocable" bridge))
+                   (should (string-search "tools://imenu imenu [live eval" listing)))
           (should-not (member "eval" names))
           (should (string-search "tools://imenu imenu [Native" result)))))))
 
 (niwa-deftest niwa-presets-roster-inheritance (:quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
     (let ((result (nth 2 (niwa-roster-test--turn
                           "Check the task list." '(("read" :file_path "sessions://current/tasks/"))
                           nil (niwa-agent-default)))))
@@ -354,7 +792,7 @@ hooks:
 
 (niwa-deftest niwa-presets-roster-status-bridge (:quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-bash)
+    (niwa-preset-apply 'niwa-minimal)
     (niwa-skills-test--write-skill
      (file-name-concat root ".niwa/skills") "jobs"
      "name: jobs\ndescription: Check status\nbridge-tools: [inspect:executions]" "Status only: $ARGUMENTS")
@@ -378,7 +816,7 @@ hooks:
 (niwa-deftest niwa-presets-roster-status-only (:quiet t)
   ;; A retained status-only observer cannot silently acquire a general reader.
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-implement)
+    (niwa-preset-apply 'niwa-standard)
     (let* ((role (niwa-agent--create :name "observer" :description "Report command status"
                                      :frozen-p t :system-prompt "You are a read-only observer."
                                      :tools '((:inspect executions))))
@@ -400,6 +838,7 @@ hooks:
                             ("read" :file_path "sessions://current/executions/output/")
                             ("read" :file_path "tools://") ("read" :file_path "file.txt"))
                           nil role (lambda () (should (stringp id)) id))))
+              (should-not (niwa-execution-owner-live-p session origin))
               (should (string-search "Check my running commands." input))
               (should (equal names '("read")))
               (should (string-search id result))
@@ -412,15 +851,16 @@ hooks:
               (if (eq engine 'gptel)
                   (should (string-search "Unknown tool ListExecutions" result))
                 (should (= 1 (1- (length (split-string result "lacks its admitted tool"))))))))
-        (when id (test-niwa-execution--stop-all session origin (list id)))))))
+        (when (and id (niwa-execution-owner-live-p session origin))
+          (test-niwa-execution--stop-all session origin (list id)))))))
 
 (niwa-deftest niwa-presets-roster-evidence (:quiet t)
   (niwa-roster-test--with-engines
     (unless ,native
       (setq-local niwa-preset-extra-tool-specs
-                  '((niwa-lean (:discoverable (:inspect tasks)) (:discoverable (:inspect goal))
-                               (:discoverable (:inspect quotas)) (:discoverable (:inspect inbox))))))
-    (niwa-preset-apply 'niwa-lean)
+                  '((niwa-standard (:discoverable (:inspect tasks)) (:discoverable (:inspect goal))
+                                   (:discoverable (:inspect quotas)) (:discoverable (:inspect inbox))))))
+    (niwa-preset-apply 'niwa-standard)
     (niwa-plan-mode-enter session)
     (niwa-roster-test--closed root session buffer)
     (niwa-coordination--with-store
@@ -476,8 +916,8 @@ hooks:
   (dolist (bridge '("" "inspect:executions" "read"))
     (niwa-roster-test--with-engines
       (niwa-roster-test--narrow)
-      (setq-local niwa-preset-extra-tool-specs '((niwa-bash (:tool "Narrow"))))
-      (niwa-preset-apply 'niwa-bash)
+      (setq-local niwa-preset-extra-tool-specs '((niwa-minimal (:tool "Narrow"))))
+      (niwa-preset-apply 'niwa-minimal)
       (niwa-roster-test--restore-inbox workspace session buffer)
       (with-temp-file (file-name-concat root "demo.txt") (insert "Ordinary proof"))
       (niwa-skills-test--write-skill
@@ -522,8 +962,8 @@ hooks:
   (dolist (inbox '(nil t))
     (niwa-roster-test--with-engines
       (niwa-roster-test--narrow)
-      (setq-local niwa-preset-extra-tool-specs '((niwa-bash (:tool "Narrow"))))
-      (niwa-preset-apply 'niwa-bash)
+      (setq-local niwa-preset-extra-tool-specs '((niwa-minimal (:tool "Narrow"))))
+      (niwa-preset-apply 'niwa-minimal)
       (when inbox (niwa-roster-test--restore-inbox workspace session buffer))
       (with-temp-file (file-name-concat root "demo.txt") (insert "Ordinary proof"))
       (niwa-skills-test--write-skill (file-name-concat root ".niwa/skills") "check"
@@ -551,7 +991,7 @@ hooks:
 
 (niwa-deftest niwa-presets-roster-stored-only (:quiet t)
   (niwa-roster-test--with-engines
-    (niwa-preset-apply 'niwa-bash)
+    (niwa-preset-apply 'niwa-minimal)
     (niwa-plan-mode-enter session)
     (niwa-roster-test--restore-inbox workspace session buffer)
     (pcase-let ((`(,names ,_ ,result ,schemas)
@@ -577,7 +1017,7 @@ hooks:
   (dolist (declared '(t nil))
     (niwa-roster-test--with-engines
       (niwa-recording-test--with-processes
-        (niwa-preset-apply 'niwa-bash)
+        (niwa-preset-apply 'niwa-minimal)
         (niwa-plan-mode-enter session)
         (niwa-session-control-transfer-register-root-buffer session buffer)
         (let* ((views [(:name "message" :target "event_id" :kinds ["comment"])
@@ -640,7 +1080,9 @@ hooks:
      workspace "route" "issue:2" nil
      (lambda (thread)
        (plist-put thread :events '((:event-id "note:1" :epoch 1 :phase claimed :title "Stored proof")))))
-    (niwa-preset-apply 'niwa-implement)
+    (setq-local niwa-preset-extra-tool-specs
+                '((niwa-standard (:inspect tools) (:tool "delegate") (:tool "inbox") (:tool "skill"))))
+    (niwa-preset-apply 'niwa-standard)
     (niwa-skills-install session buffer)
     (pcase-let ((`(,names ,_ ,result ,schemas ,replies)
                  (niwa-roster-test--turn
@@ -666,7 +1108,7 @@ hooks:
           (should (eq (equal name "delegate") (and (plist-get props :connection) t)))))
       (should (string-search "Unsupported Inbox action" result))
       (should (string-search "not model-invocable" result))
-      (should (string-search "skill is not available" result))
+      (should (string-search "not model-invocable" (nth 6 replies)))
       (should (string-search "Stored proof" result))
       (should (string-search "delegate input is invalid" (nth 0 replies)))
       (should (string-search "delegate input is invalid" (nth 1 replies)))
@@ -677,8 +1119,8 @@ hooks:
     (dolist (mode '(promoted absent explicit))
       (when (eq mode 'absent)
         (setq-local niwa-preset-extra-tool-specs
-                    '((niwa-lean (:discoverable (:inspect quotas)))))
-        (niwa-preset-apply 'niwa-lean))
+                    '((niwa-standard (:discoverable (:inspect quotas)))))
+        (niwa-preset-apply 'niwa-standard))
       (when (eq mode 'explicit)
         (niwa-session-control-transfer-register-root-buffer session buffer)
         (should (niwa-workspace-inbox--tx

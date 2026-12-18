@@ -16,7 +16,7 @@ Journal generation and memory consolidation have independent `journal` and
 
 ```elisp
 (niwa-define-preset my-preset
-  :parents (niwa-implement)
+  :parents (niwa-standard)
   :model-workloads ((journal :tier balanced)
                     (memory :tier balanced)))
 ```
