@@ -650,6 +650,17 @@ The result is (WORKSPACE TEMPDIR MISSING-DIR REPLACEMENT-DIR SESSION-DIR)."
                          (lambda (&rest _)
                            (cl-incf dispatches)
                            (error "Restore replayed an abandoned request"))))
+                (let ((head (plist-get (niwa-session-publication-read session-dir) :head)))
+                  (should-error (niwa-session-persistence-restore session-dir) :type 'user-error)
+                  (should (equal head (plist-get (niwa-session-publication-read session-dir) :head))))
+                ;; Only an explicit fixture repair may remove the corrupt row.
+                (test-niwa-session-persistence--edit-published-sidecar
+                 workspace session-dir
+                 (lambda (persisted)
+                   (setf (plist-get persisted :agent-registry)
+                         (cl-remove "/root/bad" (plist-get persisted :agent-registry)
+                                    :key (lambda (entry) (plist-get entry :path)) :test #'equal))
+                   persisted))
                 (setq restored
                       (niwa-session-persistence-restore session-dir)))
               (should (zerop dispatches)))

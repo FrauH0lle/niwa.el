@@ -888,6 +888,44 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
 (niwa-deftest niwa-migrate-session--v0.11.0-sidecar (:quiet t)
   ,test
   (test)
+  :doc "retire only the Niwa ToolCall path without promoting Eval or losing custom groups"
+  (niwa-migration-test--with-source "v0.11.0"
+    (niwa-migration-test--write-roles
+     source head old session
+     '(("worker" ((:discoverable (:tool ("niwa" "ToolCall"))) (:tool ("niwa" "read"))
+                  ToolCall (:group ToolCall) (:discoverable ToolCall))
+        (("niwa" "ToolCall") ("niwa" "read")))
+       ("custom" ((:tool ("niwa" "ToolCall")) (:tool "ToolCall")) (("other" "ToolCall")))))
+    (let ((niwa-tool--registry (copy-hash-table niwa-tool--registry)))
+      (puthash '("other" "probe") (niwa-tool--create :name "probe" :category "other" :groups '(ToolCall))
+               niwa-tool--registry)
+      (should (niwa-tool-group-exists-p 'ToolCall))
+      (niwa-migrate-session-copy source destination))
+    (let* ((saved (niwa-session-persistence-load-sidecar
+                   (plist-get (niwa-session-publication-read destination head) :sidecar)))
+           (registry (plist-get saved :agent-registry))
+           (worker (plist-get (car registry) :configuration))
+           (custom (plist-get (cadr registry) :configuration)))
+      (should (equal '((:tool ("niwa" "read")) ToolCall (:group ToolCall) (:discoverable ToolCall))
+                     (plist-get (plist-get worker :agent) :tools)))
+      (should (equal '(("niwa" "read")) (alist-get 'gptel-tools (plist-get worker :request-locals))))
+      (should (equal '((:tool "ToolCall")) (plist-get (plist-get custom :agent) :tools)))
+      (should (equal '(("other" "ToolCall")) (alist-get 'gptel-tools (plist-get custom :request-locals))))
+      (let ((before (niwa-migration-test--tree destination)))
+        (should (eq 'current (plist-get (cdar (niwa-migrate-sessions destination)) :status)))
+        (should (equal before (niwa-migration-test--tree destination))))))
+  :doc "an unknown tool prevents restore before any publication or file change"
+  (niwa-migration-test--with-source niwa-session-codec-format-version
+    (setf (niwa-session-current-segment session) 1
+          (niwa-session-working-directory session) root)
+    (niwa-migration-test--write-roles source head old session '(("bad" nil (("niwa" "MissingTool"))) ("good")))
+    (let* ((before (niwa-migration-test--tree source))
+           (err (should-error (niwa-session-persistence-restore source nil nil (niwa-session-workspace session))
+                              :type 'user-error)))
+      (dolist (text '("/root/bad" "MissingTool" "migrate-sessions.el" "backup"))
+        (should (string-search text (error-message-string err))))
+      (should (equal head (plist-get (niwa-session-publication-read source) :head)))
+      (should (equal before (niwa-migration-test--tree source)))))
   :doc "rename only the selected preset and preserve restricted frozen roles and prose"
   (niwa-migration-test--with-source "v0.11.0"
     (setf (niwa-session-preset-name session) 'niwa-lean)
@@ -1401,7 +1439,7 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
                    (plist-get (niwa-session-publication-read destination head) :sidecar)))
            (restored (niwa-session-codec-deserialize saved (niwa-session-workspace session)))
            (registry (niwa-session-agent-registry (plist-get restored :session))))
-      (should-not (plist-get restored :agent-registry-repaired-p))
+      (should (niwa-session-agent-registry (plist-get restored :session)))
       (cl-flet ((config (path) (niwa-agent-record-configuration (cdr (assoc path registry)))))
         (should (equal (niwa-agent-tools (niwa-agent-configuration-agent (config "/root/worker")))
                        '((:discoverable (:tool ("niwa" "task-write"))) (:discoverable (:inspect tasks)))))
@@ -1469,7 +1507,7 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
            (restored (niwa-session-codec-deserialize saved (niwa-session-workspace session)))
            (again (niwa-session-codec-serialize (plist-get restored :session)))
            (config (plist-get (car (plist-get again :agent-registry)) :configuration)))
-      (should-not (plist-get restored :agent-registry-repaired-p))
+      (should (niwa-session-agent-registry (plist-get restored :session)))
       (should (equal '(("niwa" "send-message")) (alist-get 'gptel-tools (plist-get config :request-locals))))
       (should (equal '((:tool ("niwa" "send-message")) (:discoverable (:tool ("niwa" "agent-start")))
                        (:discoverable (:tool ("niwa" "interrupt-turn")))
@@ -1559,7 +1597,7 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
                              (:tool ("extra" "ListExecutions")) (:tool ("niwa" "read"))) specs))
             (should (equal '(gptel-tools ("extra" "ListExecutions") ("niwa" "read")) native)))
           (let ((restored (niwa-session-codec-deserialize saved (niwa-session-workspace session))))
-            (should-not (plist-get restored :agent-registry-repaired-p))
+            (should (niwa-session-agent-registry (plist-get restored :session)))
             (should (equal registry (plist-get (niwa-session-codec-serialize (plist-get restored :session))
                                                :agent-registry))))))
       (let ((before (niwa-migration-test--tree root)))

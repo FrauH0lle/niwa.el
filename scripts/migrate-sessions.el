@@ -335,7 +335,21 @@ Only note settings and session metadata used the NOTE marker."
     ('niwa-note (and note 'niwa-standard))))
 
 (defun niwa-migrate-session--v0.11.0-sidecar (data)
-  "Migrate DATA's base preset, keeping note lifecycle independent of it."
+  "Migrate DATA's base preset and retire ToolCall without granting live Eval."
+  (dolist (entry (plist-get data :agent-registry))
+    (let* ((config (plist-get entry :configuration))
+           (agent (plist-get config :agent))
+           (native (assq 'gptel-tools (plist-get config :request-locals)))
+           (path '("niwa" "ToolCall")))
+      (when (plist-get agent :tools)
+        (setf (plist-get agent :tools)
+              (cl-loop for spec in (plist-get agent :tools)
+                       for inner = (if (eq (car-safe spec) :discoverable) (cadr spec) spec)
+                       for name = (if (eq (car-safe inner) :tool) (cadr inner) inner)
+                       ;; Bare symbols may name custom groups, not individual tools.
+                       unless (equal name path)
+                       collect spec)))
+      (when native (setcdr native (remove path (cdr native))))))
   (let ((name (plist-get data :preset-name)))
     (when (and (eq name 'niwa-note) (not (plist-get data :forked-from-session-id))
                (not (plist-get data :note-conversation)))

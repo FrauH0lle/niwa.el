@@ -421,23 +421,6 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
           invalid (make-hash-table :test #'equal) (make-hash-table :test #'equal) target)
          :type 'niwa-agent-persistence-invalid-data)))))
 
-(niwa-deftest niwa-agent-persistence--drop-orphans ()
-  ,test
-  (test)
-  :doc "removes an absent-parent branch while retaining rooted identities"
-  (let ((valid (niwa-agent-record--create :parent-path "/root"))
-        (orphan (niwa-agent-record--create :parent-path "/root/missing"))
-        (descendant
-         (niwa-agent-record--create :parent-path "/root/orphan")))
-    (should
-     (equal '("/root/valid")
-            (mapcar
-             #'car
-             (niwa-agent-persistence--drop-orphans
-              (list (cons "/root/valid" valid)
-                    (cons "/root/orphan" orphan)
-                    (cons "/root/orphan/child" descendant))))))))
-
 (niwa-deftest niwa-agent-persistence-transcript-path-p ()
   ,test
   (test)
@@ -783,12 +766,10 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
             (plist-get (plist-get (car raw) :configuration)
                        :request-locals)))
       (setcdr (assq 'gptel-tools locals) '(("missing" "tool")))
-      (niwa-test--with-captured-diagnostics nil
-        (should-not
-         (niwa-agent-persistence-deserialize-registry
-          raw (niwa-session-execution-target source))))))
+      (should-error (niwa-agent-persistence-deserialize-registry
+                     raw (niwa-session-execution-target source)) :type 'user-error)))
 
-  :doc "drops an identity whose trusted reminder key has invalid arguments"
+  :doc "refuses an identity whose trusted reminder key has invalid arguments"
   (let* ((source (niwa-agent-persistence-test--session))
          (record (niwa-agent-persistence-test--record))
          (_ (setf (niwa-session-agent-registry source)
@@ -797,12 +778,10 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
          (agent-data
           (plist-get (plist-get (car raw) :configuration) :agent)))
     (setf (plist-get agent-data :reminders) '((pending-events 1)))
-    (niwa-test--with-captured-diagnostics nil
-      (should-not
-       (niwa-agent-persistence-deserialize-registry
-        raw (niwa-session-execution-target source)))))
+    (should-error (niwa-agent-persistence-deserialize-registry
+                   raw (niwa-session-execution-target source)) :type 'user-error))
 
-  :doc "drops malformed identities and every descendant of a rejected parent"
+  :doc "refuses mixed registries with a malformed parent or an isolated orphan"
   (let* ((source (niwa-agent-persistence-test--session))
          (configuration (niwa-agent-persistence-test--configuration))
          (valid
@@ -828,12 +807,9 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
     (let ((raw (niwa-agent-persistence-serialize-registry source)))
       (setf (plist-get (cadr raw) :conversation-location)
             "../escape.chat.org")
-      (niwa-test--with-captured-diagnostics nil
-        (should
-         (equal '("/root/valid")
-                (mapcar #'car
-                        (niwa-agent-persistence-deserialize-registry
-                         raw (niwa-session-execution-target source))))))))
+      (dolist (registry (list raw (last raw) '(bad . registry)))
+        (should-error (niwa-agent-persistence-deserialize-registry
+                       registry (niwa-session-execution-target source)) :type 'user-error))))
 
   :doc "propagates unexpected decoder bugs instead of dropping identities"
   (let* ((source (niwa-agent-persistence-test--session))
@@ -857,7 +833,7 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
 (niwa-deftest niwa-agent-persistence-restore-tree ()
   ,test
   (test)
-  :doc "retains an idle identity without loading its conversation and drops an escaping identity"
+  :doc "retains an idle identity without loading its conversation and refuses an escaping identity"
   (let* ((root-dir (make-temp-file "niwa-agent-tree-" t))
          (session (niwa-agent-persistence-test--session root-dir))
          (root-buffer (generate-new-buffer " *agent-tree-root*"))
@@ -886,14 +862,10 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
             (setq-local niwa--session session)
             (setq-local niwa--workspace
                         (niwa-session-workspace session)))
-          ;; The escaping identity is dropped with a warning; the
-          ;; surviving registry is what this case asserts.
-          (niwa-test--with-captured-diagnostics nil
-            (should (= 1 (niwa-agent-persistence-restore-tree
-                          session root-buffer nil))))
-          (should (equal '("/root/valid")
-                         (mapcar #'car
-                                 (niwa-session-agent-registry session))))
+          (should-error (niwa-agent-persistence-restore-tree session root-buffer nil) :type 'user-error)
+          (should (equal '("/root/valid" "/root/escaping") (mapcar #'car (niwa-session-agent-registry session))))
+          (setf (niwa-session-agent-registry session) (list (cons "/root/valid" valid)))
+          (should (zerop (niwa-agent-persistence-restore-tree session root-buffer nil)))
           (should-not (niwa-agent-record-conversation-buffer valid))
           (should (eq configuration (niwa-agent-record-configuration valid))))
       (niwa-agent-persistence-test--release session)
@@ -938,7 +910,7 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
             (setq-local niwa--session session)
             (setq-local niwa--workspace
                         (niwa-session-workspace session)))
-          ;; The count is of dropped records; all three are valid.
+          ;; All three identities are idle; no turns need recovery.
           (should (= 0 (niwa-agent-persistence-restore-tree
                         session root-buffer nil)))
           ;; A resumed agent that failed or was interrupted must not read as

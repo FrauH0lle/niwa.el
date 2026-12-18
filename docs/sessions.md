@@ -2815,10 +2815,17 @@ set on the original conversation, not its forks. Existing draft retirement
 states are preserved. Resume and the session picker use the flag, not the
 preset, to identify note conversations.
 
+This step removes the retired `("niwa" "ToolCall")` path from frozen agent
+roles and their `gptel-tools` lists, preserving custom group selectors. Its
+replacement, `niwa-call-tool` inside live `eval`, requires broader authority,
+so migration never grants `eval`. Roles without `eval` or another call route
+may lose access to deferred tools. If an earlier migrator already marked a
+copy v0.12.0, migrate a fresh copy from the v0.11.0 backup instead.
+
 **Run the project command**, not just the session command, to update the same
 base preset names in schedules, note settings, Delegate launches and the
 Router's saved Inbox assignments. `niwa-note` in note settings also becomes
-`niwa-standard`. Custom preset names, model choices, frozen role grants,
+`niwa-standard`. Custom preset names, model choices, other frozen role grants,
 prompts, transcripts and run history are not rewritten by this step. Update
 external configuration yourself, including launch menus and preset inheritance.
 If you overrode a retired built-in under its exact name, the stored symbol
@@ -3436,6 +3443,11 @@ present. Equal frozen configurations are one shared object, so the sidecar,
 printed with `print-circle`, carries each agent type's configuration once and
 references it from every other record; decoding copies each record's own. The `RESULT` mailbox remains a
 bounded preview; history addresses use the retained transcript identity.
+
+If any retained identity, parent link or required transcript fails validation,
+resume refuses to open the session rather than publish an incomplete registry.
+Resolve the reported problem, migrate the original session with the standalone
+script, or restore from backup before retrying.
 
 On normal resume, a persisted active turn has no surviving provider request.
 Recovery settles it once as interrupted, releases its capacity slot, preserves

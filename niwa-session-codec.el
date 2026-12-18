@@ -814,10 +814,9 @@ owners is dropped."
              plist workspace execution-target)))
          (prompt-index (plist-get plist :prompt-index))
          (latest-user-message (plist-get plist :latest-user-message))
-         (raw-agent-registry (plist-get plist :agent-registry))
          (agent-registry
           (niwa-agent-persistence-deserialize-registry
-           raw-agent-registry execution-target))
+           (plist-get plist :agent-registry) execution-target))
          (tasks
           (niwa-task-prune-resolved-dependencies
            (delq
@@ -959,11 +958,7 @@ owners is dropped."
           :first-user-message  (plist-get plist :first-user-message)
           :latest-user-message latest-user-message
           :additional-roots    (unless workspace-identity-changed-p
-                                 (plist-get plist :additional-roots))
-          :agent-registry-repaired-p
-          (not (= (length agent-registry)
-                  (length (and (proper-list-p raw-agent-registry)
-                               raw-agent-registry)))))))
+                                 (plist-get plist :additional-roots)))))
 
 
 ;;

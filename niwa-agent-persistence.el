@@ -506,45 +506,37 @@ Reject duplicates in SEEN-PATHS and SEEN-IDS."
       (puthash id t seen-ids)
       (cons path record))))
 
-(defun niwa-agent-persistence--drop-orphans (candidates)
-  "Return CANDIDATES without records whose parent is absent."
-  (let ((changed t))
-    (while changed
-      (setq changed nil
-            candidates
-            (cl-remove-if
-             (lambda (entry)
-               (let ((parent (niwa-agent-record-parent-path (cdr entry))))
-                 (when (and (not (equal parent "/root"))
-                            (not (assoc parent candidates)))
-                   (setq changed t)
-                   t)))
-             candidates)))
-    candidates))
+(defun niwa-agent-persistence--refuse-restore (reason)
+  "Refuse to replace an unreadable agent registry for REASON."
+  (user-error "Cannot restore retained agents: %s. Run scripts/migrate-sessions.el or restore from backup"
+              reason))
 
 (defun niwa-agent-persistence-deserialize-registry (raw target)
-  "Return a validated retained registry decoded from sidecar data RAW.
-Qualify target-native working directories through the current TARGET.
-
-Malformed identities are diagnosed and dropped independently.  Unexpected
-  programming errors propagate instead of masquerading as corrupt user data."
+  "Decode the complete retained registry RAW for TARGET or refuse restore.
+A partial registry would overwrite unreadable identities on the next save."
   (require 'gptel)
+  (unless (proper-list-p raw)
+    (niwa-agent-persistence--refuse-restore "malformed registry"))
   (let ((seen-paths (make-hash-table :test #'equal))
         (seen-ids (make-hash-table :test #'equal))
-        candidates)
-    (dolist (entry (and (proper-list-p raw) raw))
-      (condition-case err
-          (push (niwa-agent-persistence--deserialize-record
-                 entry seen-paths seen-ids target)
-                candidates)
-        (niwa-agent-persistence-invalid-data
-         (niwa-diagnostic-warning
-          (niwa-diagnostic-scope
-           (and target (niwa-execution-target-workspace-root target))) 'niwa
-          (format "Persisted agent identity was dropped: %s"
-                  (error-message-string err))
-          :warning))))
-    (niwa-agent-persistence--drop-orphans (nreverse candidates))))
+        candidates failures)
+    (cl-loop for entry in raw for row from 1 do
+             (condition-case err
+                 (push (niwa-agent-persistence--deserialize-record
+                        entry seen-paths seen-ids target)
+                       candidates)
+               (niwa-agent-persistence-invalid-data
+                (push (format "row %d (%s): %s" row
+                              (or (and (proper-list-p entry) (plist-get entry :path)) "unknown")
+                              (error-message-string err))
+                      failures))))
+    (dolist (entry candidates)
+      (let ((parent (niwa-agent-record-parent-path (cdr entry))))
+        (unless (or (equal parent "/root") (gethash parent seen-paths))
+          (push (format "%s: missing parent %s" (car entry) parent) failures))))
+    (when failures
+      (niwa-agent-persistence--refuse-restore (string-join (nreverse failures) "; ")))
+    (nreverse candidates)))
 
 
 ;;
@@ -637,18 +629,16 @@ hydration."
   "Restore SESSION's retained identities below ROOT-BUFFER.
 Idle conversations remain on disk until their first access.
 
-Invalid or missing conversation files reject only their own identity and its
-descendants.  When READONLY-P is nil, active persisted turns recover as
-interrupted without dispatching a provider request.  Return the number of
-dropped or recovered records."
+Invalid or missing conversations prevent restore.  Unless READONLY-P,
+recover active turns as interrupted without dispatching a provider request.
+Return the number of recovered records."
   (let* ((save-path (niwa-session-save-path session))
          (records
           (sort (copy-sequence (niwa-session-agent-registry session))
                 (lambda (left right)
                   (< (length (split-string (car left) "/" t))
                      (length (split-string (car right) "/" t))))))
-         accepted
-         (dropped 0))
+         accepted)
     (dolist (entry records)
       (let* ((record (cdr entry))
              (path (niwa-agent-record-path record))
@@ -702,18 +692,9 @@ dropped or recovered records."
              (with-current-buffer buffer
                (set-buffer-modified-p nil))
              (kill-buffer buffer))
-           (cl-incf dropped)
-           (niwa-diagnostic-warning
-            (niwa-diagnostic-scope session) 'niwa
-            (format "Retained agent %s was not restored: %s"
-                    path (error-message-string err))
-            :warning)))))
-    (setq accepted (nreverse accepted))
-    (setf (niwa-session-agent-registry session) accepted)
-    (+ dropped
-       (if readonly-p
-           0
-         (niwa-agent-control-recover-interrupted session)))))
+           (niwa-agent-persistence--refuse-restore
+            (format "%s: %s" path (error-message-string err)))))))
+    (if readonly-p 0 (niwa-agent-control-recover-interrupted session))))
 
 (provide 'niwa-agent-persistence)
 

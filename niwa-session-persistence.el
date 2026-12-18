@@ -1541,8 +1541,6 @@ mentions-shown reset to empty hash tables on load."
                                (user-error
                                 "Portable session has no valid published sidecar: %s"
                                 session-dir)))
-         (agent-registry-repaired-p
-          (plist-get result :agent-registry-repaired-p))
          (additional-roots (plist-get result :additional-roots))
          (workspace        (niwa-session-workspace session))
          (sidecar-current-n (and had-sidecar-p
@@ -1669,7 +1667,6 @@ mentions-shown reset to empty hash tables on load."
                           (and
                            had-sidecar-p
                            (or cwd-retargeted-p
-                               agent-registry-repaired-p
                                (> agent-repairs 0)
                                (and sidecar-current-n
                                     (not (= sidecar-current-n segment-n)))))))
