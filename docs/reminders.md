@@ -248,11 +248,11 @@ Eval. User messages, harness guidance and the current batch are outside the
 copy. The editor requires Niwa's live Eval in the filtered request. Plan
 mode and segments with isolated shared-item turns do not get it.
 
-A retained gptel agent also needs its own persisted task boundary and a
-request with an `input` or `messages` vector. Only the agent's own completed
-exchanges are editable. This option grants no tools: agents restricted from
-live Eval, agents using unsupported payloads and native Claude children get
-neither the editor nor a fresh meter reading.
+A retained agent also needs its own persisted task boundary. On gptel the
+request must have an `input` or `messages` vector. Only the agent's own
+completed exchanges are editable. This option grants no tools: agents without
+live Eval or with unsupported payloads get neither the editor nor a fresh
+meter reading.
 
 On Claude Code, edits can start a [fresh native conversation](compaction.md#working-selection-on-claude-code)
 with selected text evidence. Native compaction can still occur.
@@ -276,7 +276,7 @@ continuations, end with [Freehand's status line](https://github.com/microsoft/Fr
 
 Responses gets a separate developer message; Chat Completions gets plain
 user text. The footer follows complete tool results and other reminders.
-Each eligible gptel agent has its own counters. An idle agent's next follow-up
+Each eligible agent has its own counters. An idle agent's next follow-up
 can show its last reading without advancing the root meter. Reopening a saved
 conversation replays its retained footers but starts new counters.
 

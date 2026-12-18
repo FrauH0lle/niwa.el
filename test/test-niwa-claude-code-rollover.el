@@ -1,7 +1,7 @@
 ;;; test-niwa-claude-code-rollover.el --- Same-turn fresh native conversation -*- lexical-binding: t -*-
 
 ;;; Commentary:
-;; An opted-in root turn edits its native evidence with live Eval, Claude stops
+;; An opted-in root or child edits its native evidence with live Eval, Claude stops
 ;; at the tool boundary, and the same admission continues in a fresh native
 ;; conversation built from the selected Org transcript.  The real send path,
 ;; Eval, working-context editor and hook bridge run against the inert fixture
@@ -762,6 +762,139 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
     (should (= 1 (length (niwa-claude-code-rollover-test--prompts trace "original"))))
     (should-not (niwa-claude-code-rollover-test--selection-start))
     (should (equal "original" (plist-get (niwa-claude-code-rollover-test--root session) :id)))))
+
+(defconst niwa-claude-code-rollover-test--child-stop
+  `((toolBatches . [[((name . "eval") (id . "first")
+                      (args . ((expression . "(concat \"SENTINEL-\" \"DROPPED\")"))))]
+                    [((name . "eval") (id . "select")
+                      (args . ((expression . ,niwa-claude-code-rollover-test--select))))]])
+    (suppressResponseOnStop . t) (terminalReasons . t))
+  "A child selects a note instead of its first tool result.")
+
+(defun niwa-claude-code-rollover-test--child (session &optional restricted)
+  "Start an agent in SESSION and return its record.  RESTRICTED omits Eval."
+  (let (record)
+    (niwa-agent-control-spawn
+     session "edit" "CHILD-TASK"
+     (lambda (value) (setq record (plist-get value :record)))
+     :context "all"
+     :agent (niwa-agent--create :name "edit" :description "Edit"
+                                :tools (unless restricted '((:tool ("niwa" "eval"))))
+                                :system-prompt "Edit"))
+    (niwa-test--await 5 "Child did not start" record)
+    record))
+
+(niwa-deftest niwa-agent-control-spawn/claude-context-restart (:quiet t)
+  (niwa-claude-code-rollover-test--with
+      (list '("parent" (toolBatches . [[((name . "eval") (id . "parent-call")
+                                        (args . ((expression . "(concat \"PARENT-\" \"EVIDENCE\")"))))]]))
+            (cons "child-old" niwa-claude-code-rollover-test--child-stop)
+            (cons "child-new" '((responseText . "CHILD-DONE"))))
+    (send "Parent task")
+    (let ((restart (symbol-function 'niwa-claude-code--native-restart))
+          (parent (niwa-claude-code-rollover-test--root session))
+          (parent-meter (copy-tree niwa-claude-code-usage--meter))
+          (path "/root/edit") record invocation mailed reading)
+      (unwind-protect
+          (cl-letf (((default-value 'niwa-compaction) t)
+                    ((symbol-function 'niwa-claude-code--native-restart)
+                     (lambda (&rest args)
+                       (when (plist-get (niwa-engine-info invocation) :niwa-native-restart)
+                         (niwa-claude-code-usage--meter-request
+                          invocation "child-sample" '((input_tokens . 100) (cache_creation_input_tokens . 2)
+                                                      (cache_read_input_tokens . 5)) t)
+                         (setq reading (cdr (niwa-claude-code-usage-meter-reading invocation)))
+                         (with-current-buffer buffer
+                           (niwa-agent-control-send-message session path "PENDING-MAIL"))
+                         (setq mailed t))
+                       (apply restart args))))
+            (setq record (niwa-claude-code-rollover-test--child session)
+                  invocation (niwa-agent-record-invocation record))
+            (niwa-test--await 15 "Child did not settle"
+              (niwa-agent-invocation-runtime-settled-p invocation))
+            (with-current-buffer (niwa-agent-record-conversation-buffer record)
+              (should mailed)
+              (should (= 107 (plist-get reading :context)))
+              (should-not (plist-get niwa-claude-code-usage--meter :context))
+              (should (= 2 (length (niwa-claude-code-history-groups))))
+              (should (niwa-claude-code-rollover-test--selection-start))
+              (should (string-search "SENTINEL-DROPPED" (buffer-string))))
+            (should-not (niwa-claude-code-rollover-test--selection-start))
+            (should (eq parent (niwa-claude-code-rollover-test--root session)))
+            (should (equal parent-meter niwa-claude-code-usage--meter))
+            (should (= 3 (niwa-agent-invocation-turn-count invocation)))
+            (should (equal (niwa-claude-code-rollover-test--opens trace)
+                           '(("session/new" "parent") ("session/new" "child-old") ("session/new" "child-new"))))
+            (should (string-search "niwa-context-buffer"
+                                   (car (niwa-claude-code-rollover-test--prompts trace "child-old"))))
+            (let ((prompt (car (niwa-claude-code-rollover-test--prompts trace "child-new"))))
+              (dolist (text '("PARENT-EVIDENCE" "CHILD-TASK" "MODEL-NOTE" "PENDING-MAIL"))
+                (should (= 1 (niwa-claude-code-rollover-test--count text prompt))))
+              (should-not (string-search "SENTINEL-DROPPED" prompt)))
+            (should-not (niwa-agent-record-mailbox record))
+            (should (eq 'completed (niwa-agent-record-settled-outcome record)))
+            (should (string-suffix-p "CHILD-DONE" (niwa-agent-record-settled-result record)))
+            (should (= 1 (cl-count-if (lambda (message)
+                                        (string-search "CHILD-DONE" (plist-get message :payload)))
+                                      (niwa-session-messages session)))))
+        (niwa-agent-control-teardown-session session)))))
+
+(niwa-deftest niwa-agent-control-spawn/claude-context-restricted (:quiet t)
+  (niwa-claude-code-rollover-test--with '(("restricted" (responseText . "OK")))
+    (niwa-request-end)
+    (cl-letf (((default-value 'niwa-compaction) t))
+      (unwind-protect
+          (let* ((record (niwa-claude-code-rollover-test--child session t))
+                 (invocation (niwa-agent-record-invocation record)))
+            (niwa-test--await 10 "Restricted agent did not settle"
+              (niwa-agent-invocation-runtime-settled-p invocation))
+            (should (eq 'completed (niwa-agent-record-settled-outcome record)))
+            (should-not (plist-get (niwa-engine-info invocation) :niwa-native-eval))
+            (should-not (string-search "niwa-context-buffer"
+                                       (car (niwa-claude-code-rollover-test--prompts trace "restricted")))))
+        (niwa-agent-control-teardown-session session)))))
+
+(niwa-deftest niwa-agent-control-interrupt/claude-context-recovery (:quiet t)
+  (niwa-claude-code-rollover-test--with
+      (list (cons "child-old" niwa-claude-code-rollover-test--child-stop)
+            (cons "cancelled" '((responseText . "WRONG")))
+            (cons "recovered" '((responseText . "RECOVERED"))))
+    (niwa-request-end)
+    (let ((path "/root/edit") (prompt (symbol-function 'niwa-claude-code-context-prompt))
+          record restored interrupted)
+      (unwind-protect
+          (cl-letf (((default-value 'niwa-compaction) t)
+                    ((symbol-function 'niwa-claude-code-context-prompt)
+                     (lambda (owner content history)
+                       (prog1 (funcall prompt owner content history)
+                         (when (and (not interrupted) (eq 'unstarted (plist-get history :state)))
+                           (with-current-buffer buffer
+                             (setq interrupted (niwa-agent-control-interrupt session path))))))))
+            (setq record (niwa-claude-code-rollover-test--child session))
+            (niwa-test--await 15 "Interrupted agent did not settle"
+              (not (niwa-agent-control-active-turn-p session)))
+            (should interrupted)
+            (should (eq 'interrupted (niwa-agent-record-settled-outcome record)))
+            (should-not (niwa-claude-code-rollover-test--prompts trace "cancelled"))
+            (let ((save (niwa-session-save-path session)))
+              (niwa-agent-control-teardown-session session)
+              (test-niwa-session-persistence--release-and-kill buffer session)
+              (setq restored (niwa-session-persistence-restore save nil nil workspace)
+                    session (buffer-local-value 'niwa--session restored)
+                    record (niwa-agent-control--record-at-path session path)))
+            (should (eq 'unstarted (plist-get (cdr (assoc path (niwa-session-external-conversations session))) :state)))
+            (with-current-buffer restored
+              (niwa-agent-control-send-message session path "CONTINUE"))
+            (niwa-test--await 10 "Recovered agent did not settle"
+              (not (niwa-agent-control-active-turn-p session)))
+            (let ((text (car (niwa-claude-code-rollover-test--prompts trace "recovered"))))
+              (should (string-search "CHILD-TASK" text))
+              (should (string-search "MODEL-NOTE" text))
+              (should-not (string-search "SENTINEL-DROPPED" text)))
+            (should (string-suffix-p "RECOVERED" (niwa-agent-record-settled-result record))))
+        (niwa-agent-control-teardown-session session)
+        (when (buffer-live-p restored)
+          (test-niwa-session-persistence--release-and-kill restored session))))))
 
 (provide 'test-niwa-claude-code-rollover)
 ;;; test-niwa-claude-code-rollover.el ends here

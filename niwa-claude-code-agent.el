@@ -12,6 +12,7 @@
 (require 'niwa-claude-code)
 (require 'niwa-claude-code-context)
 (require 'niwa-claude-code-history)
+(require 'niwa-claude-code-session)
 (require 'niwa-context-delivery)
 (require 'niwa-session-artifacts)
 (require 'niwa-tools)
@@ -55,7 +56,7 @@ its runtime canceller owns the transport without creating a gptel FSM."
          (scope (niwa-agent-invocation-require-path invocation))
          (history (alist-get scope (niwa-session-external-conversations session)
                              nil nil #'equal))
-         record selected)
+         record selected input restarted)
     (niwa-claude-code-history-assert-current history)
     (niwa-agent-conversation-configure invocation buffer)
     (with-current-buffer buffer
@@ -77,14 +78,30 @@ its runtime canceller owns the transport without creating a gptel FSM."
             (effort gptel-reasoning-effort)
             (system gptel-system-prompt)
             (tools (niwa-tools-native-roster invocation)))
+        (setf (niwa-engine-info invocation)
+              (plist-put (niwa-engine-info invocation) :niwa-native-eval
+                         (and (memq (niwa-tool-get "eval" "niwa") tools)
+                              (niwa-working-context-enabled-p nil t))))
         (niwa-acp-turn-start
          invocation
          (lambda (mcp hook)
-           (niwa-claude-code-launch
-            (niwa-claude-code-context-system invocation system selected (plist-get history :id))
-            mcp model effort (plist-get history :id) hook))
+           (plist-put
+            (niwa-claude-code-launch
+             (niwa-claude-code-context-system invocation system selected (plist-get history :id))
+             mcp model effort (plist-get history :id) hook)
+            :restart-prompt
+            (lambda (_owner outcome)
+              (when-let* ((next (niwa-claude-code--native-restart
+                                 invocation session buffer history record outcome
+                                 (plist-get (niwa-engine-info invocation) :niwa-agent-prompt-start)
+                                 nil input)))
+                (setq history (car next) record nil restarted t)
+                (cdr next)))))
          (lambda ()
            (niwa-claude-code-agent-next-sample invocation)
+           (setq input (niwa-claude-code-context-input
+                        invocation (niwa-tool-render-data-strip-non-media
+                                    (plist-get (niwa-engine-info invocation) :niwa-agent-prompt))))
            (niwa-claude-code-context-prompt
             invocation
             (vconcat
@@ -94,12 +111,14 @@ its runtime canceller owns the transport without creating a gptel FSM."
                                        (plist-get (niwa-engine-info invocation)
                                                   :niwa-agent-prompt-start)))))
                (vector `((type . "text") (text . ,excerpt))))
-             (niwa-claude-code-context-input
-              invocation (niwa-tool-render-data-strip-non-media
-                          (plist-get (niwa-engine-info invocation) :niwa-agent-prompt))))
+             input)
             history))
          tools
          (lambda (id)
+           (niwa-claude-code-history-barrier session)
+           (unless (and (niwa-claude-code-history-owner-p invocation)
+                        (eq history (alist-get scope (niwa-session-external-conversations session) nil nil #'equal)))
+             (error "Claude startup no longer owns this child conversation"))
            (niwa-claude-code-history-assert-current history)
            ;; Children keep one canonical transcript across compactions, rather
            ;; than numbered root segments.  Zero identifies that private body.
@@ -107,7 +126,8 @@ its runtime canceller owns the transport without creating a gptel FSM."
                          invocation id
                          (cons 0
                                (- (marker-position
-                                   (plist-get (niwa-engine-info invocation) :position))
+                                   (plist-get (niwa-engine-info invocation)
+                                              (if restarted :tracking-marker :position)))
                                   (niwa-session-artifacts-content-start buffer)))
                          history))
            (setf (alist-get scope (niwa-session-external-conversations session)

@@ -39,6 +39,9 @@ These identify repeated lifecycle events, not summaries reissued under new IDs."
   (set-marker (plist-get state :start) nil)
   ;; Settlement reads these markers even if publication or cleanup fails.
   (set-marker (plist-get (niwa-engine-info owner) :position) (point-max) (current-buffer))
+  (setf (niwa-engine-info owner)
+        (plist-put (niwa-engine-info owner) :niwa-native-no-edit t))
+  (niwa-claude-code-usage-meter-compacted owner)
   (dolist (field '(:tracking-marker :reasoning-marker :tool-marker :reasoning-block))
     (setf (niwa-engine-info owner)
           (plist-put (niwa-engine-info owner) field nil))))
@@ -72,10 +75,7 @@ These identify repeated lifecycle events, not summaries reissued under new IDs."
                          ;; Erasure also collapsed the post-response bounds.
                          (pcase-dolist (`(,marker . ,position) bounds)
                            (set-marker marker position))
-                       (niwa-acp-compaction--applied owner state key)
-                       (setf (niwa-engine-info owner)
-                             (plist-put (niwa-engine-info owner) :niwa-native-no-edit t))
-                       (niwa-claude-code-usage-meter-compacted owner))))
+                       (niwa-acp-compaction--applied owner state key))))
             (error "Native compaction did not publish a successor segment"))
           (niwa-execution-transcript-commit-archive (current-buffer) plan)
           ;; As after local compaction: the summary replaced file contents.

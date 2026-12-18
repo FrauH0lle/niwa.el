@@ -634,7 +634,6 @@ NATIVE selects Claude's excerpt continuation after its eligibility check."
   (when-let* (((eq (buffer-local-value 'niwa-compaction buffer) t))
               ((eq (buffer-local-value 'niwa--agent-invocation buffer)
                    (plist-get info :niwa-agent-invocation)))
-              ((not (and native (plist-get info :niwa-agent-invocation))))
               ((not (plist-get info :niwa-shared-item)))
               ((or native (and (not (niwa-engine-external-p (plist-get info :backend)))
                                (niwa-working-context-editable-payload-p (plist-get info :data)))))

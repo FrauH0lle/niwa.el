@@ -42,6 +42,7 @@
 (autoload 'niwa-compact-evidence-agent-task-heading "niwa-compact-evidence")
 
 ;; `niwa-engine'
+(declare-function niwa-engine-info "niwa-engine" (owner))
 (autoload 'niwa-engine-external-p "niwa-engine")
 
 ;; `niwa-history'
@@ -60,7 +61,7 @@
 (autoload 'niwa-tool-get "niwa-tool-registry")
 
 (defcustom niwa-compaction 'legacy
-  "Context strategy for root sessions and eligible retained gptel agents.
+  "Context strategy for root sessions and eligible retained agents.
 Set to t before opening a session to enable the experimental context meter
 and working selection with live Eval.  Claude Code can continue an edit
 in a fresh native conversation and keeps native automatic compaction.
@@ -82,9 +83,10 @@ live Eval or a supported gptel payload keep automatic summaries."
   "Return the start of owned history, never an inherited transcript."
   (if niwa--agent-invocation (niwa-compact-evidence-agent-task-heading) (point-min)))
 
-(defun niwa-working-context-enabled-p (&optional info)
+(defun niwa-working-context-enabled-p (&optional info native)
   "Return non-nil for an eligible transcript without isolated shared turns.
-With INFO, also require Niwa's live Eval in the filtered request roster."
+With INFO, also require Niwa's live Eval in the filtered gptel roster.
+NATIVE allows Claude to check the same transcript boundary independently."
   (and (eq niwa-compaction t) (bound-and-true-p niwa--session)
        (or (not niwa--agent-invocation)
            (and (niwa-agent-invocation-p niwa--agent-invocation)
@@ -92,7 +94,7 @@ With INFO, also require Niwa's live Eval in the filtered request roster."
                 (niwa-agent-invocation-transcript-relative-path niwa--agent-invocation)
                 (not (niwa-agent-invocation-plan-read-only niwa--agent-invocation))
                 (not (niwa-session-plan-mode niwa--session))
-                (not (niwa-engine-external-p gptel-backend))
+                (or native (not (niwa-engine-external-p gptel-backend)))
                 (or (not info)
                     (and (eq niwa--agent-invocation (plist-get info :niwa-agent-invocation))
                          (niwa-working-context-editable-payload-p (plist-get info :data))))
@@ -239,10 +241,11 @@ for recovering passages.  Both copies expire when this Eval finishes."
                     (niwa-working-context-enabled-p (and invocation (gptel-fsm-info engine)))
                     (gptel-fsm-info engine)))
          (niwa-working-context--eval
-          (if (and (not invocation) request (eq engine request)
-                   (niwa-claude-code-history-editable-p request))
-              (let ((context (niwa-request-context request)))
-                (list :info context :native request :start (plist-get context :niwa-claude-history)))
+          (if (and request (eq request niwa--current-request)
+                   (eq engine (or invocation request))
+                   (niwa-claude-code-history-editable-p engine))
+              (let ((context (niwa-engine-info engine)))
+                (list :info context :native engine :start (plist-get context :niwa-claude-history)))
             (and info (not (plist-get info :niwa-shared-item))
                (eq invocation (plist-get info :niwa-agent-invocation))
                (eq (current-buffer) (plist-get info :buffer))
@@ -280,7 +283,7 @@ for recovering passages.  Both copies expire when this Eval finishes."
                        (not (plist-get info key)))
             (error "Working context changed; retry the edit"))
           (with-current-buffer (plist-get info :buffer)
-            (unless (if native (and (eq info (niwa-request-context native))
+            (unless (if native (and (eq info (niwa-engine-info native))
                                     (niwa-claude-code-history-editable-p native))
                       (niwa-working-context--owner info))
               (error "Working context request expired"))

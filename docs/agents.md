@@ -131,12 +131,13 @@ initial task. Archived raw segments are never reconstructed. The initial task
 is appended after this immutable snapshot; parent turns added later are not
 synchronized into the child.
 
-An eligible retained gptel agent can [edit its working context](reminders.md#working-context-opt-in)
+An eligible retained agent can [edit its working context](reminders.md#working-context-opt-in)
 only for completed tool exchanges after its own initial task. The task's
 `NIWA_AGENT_PATH` identifies that boundary even in a nested fork. Inherited
-dialogue and tool results stay outside both Eval copies. Prompt replay omits
-ancestors' hidden reminder deliveries, including their meter readings. A
-child's edits never change the parent's conversation or file-read state.
+dialogue and tool results stay outside both Eval copies. On gptel, replay omits
+ancestors' hidden reminder deliveries, including their meter readings. Claude
+Code can [continue in a fresh conversation](compaction.md#working-selection-on-claude-code).
+A child's edits never change the parent's conversation or file-read state.
 
 Before provider dispatch, after task preparation, niwa materializes the
 role's dynamic instructions and effective tools, then captures the exact

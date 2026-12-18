@@ -59,7 +59,7 @@ workloads have no transcript segments and do not advertise this capability.
 
 ### Working selection on Claude Code
 
-With `niwa-compaction` set to `t`, an eligible root model can use
+With `niwa-compaction` set to `t`, an eligible root or retained agent can use
 [live Eval](reminders.md#working-context-opt-in) to select completed tool
 exchanges and add notes. After a confirmed stop at a tool boundary, Niwa
 continues that request in a fresh Claude conversation in the same chat.
@@ -129,7 +129,9 @@ it does not undo a summary.
 Retained gptel agents bypass their continuation summary gate only for
 requests [eligible for the editor](reminders.md#working-context-opt-in).
 Other gptel agents keep their usual automatic policy, even when the root
-uses model-directed context. Native Claude children still compact natively.
+uses model-directed context. Eligible Claude children can [edit their own
+selection](#working-selection-on-claude-code) without changing inherited
+context, parent or sibling history. Claude's automatic compaction stays on.
 
 In both strategies the root and agent chat dispatchers check the realized
 request, including staged reminders and tool results, against usable input.

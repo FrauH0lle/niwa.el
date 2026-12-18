@@ -16,7 +16,7 @@ editor. The final input limit still applies, including on the first request.
 ### Claude Code
 
 Niwa cannot splice Claude's native history. Instead, a successful edit in
-root live Eval can continue the same Niwa turn in a **new** conversation.
+root or retained-agent live Eval can continue the same Niwa turn in a **new** conversation.
 Native automatic compaction stays enabled. The [meter](../reminders.md#context-meter-opt-in)
 uses top-level SDK input counters, not the adapter's `used` (which includes
 output). A fresh conversation retires the reading, not the usage totals.
@@ -27,7 +27,7 @@ output). A fresh conversation retires the reading, not the usage totals.
 | Matching successful hook receipt → SDK `hook_stopped` → ACP `end_turn` | Revalidate ownership and source, then publish the selection and native detachment together. An ordinary reply can also end with `end_turn`; it must never replay the question. |
 | Stop not confirmed | Do not adopt, detach or launch a replacement. A successful turn can carry a missed-edit notice to the next prompt. |
 | Detachment published, replacement not yet sent | The saved selection supports excerpt recovery. Publish the new ID before dispatch. Neither a deferred save nor a queued batch authorizes a prompt. |
-| Replacement dispatched | Keep completed effects. Explicit Retry of a failed replacement uses its selected input and discards only the failed replacement's prose and reasoning. |
+| Replacement dispatched | Keep completed effects. Explicit root Retry of a failed replacement uses its selected input and discards only the failed replacement's prose and reasoning. |
 | Native compaction publishes a new segment | Continue natively for the rest of this turn. The original prompt is archived, even if the SDK boundary or compact hook was absent. A later turn can edit again using the new summary and tail. |
 
 Both saves require synchronous commit. Drain prior writes before changing the
@@ -46,6 +46,12 @@ including images, and selected work on this request. Historical tools are text,
 not live calls or image replay. Regenerate current editor and meter guidance
 rather than quoting old readings. The transcript and native files are not
 rewritten to match the selection. This is not a segment rotation.
+
+A retained agent edits only exchanges after its persisted task heading.
+Publish its private transcript and scoped detachment together. The same
+invocation owns the sample limit, pending mail, cancellation and final RESULT
+across both conversations. An interrupted handoff can resume from the saved
+selection on the next follow-up without resending the original task as new work.
 
 ### gptel
 
@@ -100,7 +106,7 @@ edits. These tradeoffs do not justify enabling the experiment by default.
 The editor initially excluded agents: a shared session does not identify which
 tool batches a child owns. The persisted task path now bounds the child's
 history, and the live invocation identifies the request that can accept an
-edit. This lets retained gptel agents edit their own selection without
+edit. This lets retained agents edit their own selection without
 granting Eval or changing inherited history.
 
 Claude initially received only the meter because it owns its history. The

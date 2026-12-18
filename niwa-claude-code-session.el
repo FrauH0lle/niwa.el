@@ -27,6 +27,9 @@
 (require 'niwa-transcript)
 (require 'niwa-turn)
 
+;; `niwa-agent-conversation'
+(autoload 'niwa-agent-conversation-prepare-save "niwa-agent-conversation")
+
 ;; `niwa-note-conversation'
 (declare-function niwa-note-conversation-record-input
                   "niwa-note-conversation" (session data))
@@ -35,6 +38,7 @@
 ;; `niwa-session-publication'
 (declare-function niwa-session-publication-barrier "niwa-session-publication" (session &optional token))
 (autoload 'niwa-session-publication-barrier "niwa-session-publication")
+(autoload 'niwa-session-publication-publish "niwa-session-publication")
 
 ;; `niwa-skills-invoke'
 (defvar niwa-skills--pending-request-context)
@@ -73,16 +77,21 @@ SETTLED updates the latest fork point during Retry preparation."
     (unless (niwa-session-artifacts-save session buffer settled t)
       (error "Native conversation history did not publish"))))
 
-(defun niwa-claude-code-release-history (session &optional scope at-turn)
+(defun niwa-claude-code-release-history (session &optional scope at-turn child)
   "Detach SESSION's native history in SCOPE for transcript continuation.
 SCOPE defaults to root; a child keeps an unstarted marker for excerpt recovery.
 Persist detachment before dispatch so returning to Claude cannot resume an
 external conversation missing intervening gptel turns.  Selection alone does
 not call this operation.  Edited histories discard prior native coordinates.
 AT-TURN defaults to the active or next admitted turn; explicit recovery can
-detach immediately at the committed turn instead."
+detach immediately at the committed turn instead.  A live CHILD restart has
+already drained earlier writes and must publish its own selection atomically."
   (setq scope (or scope "root"))
-  (when (assoc scope (niwa-session-external-conversations session))
+  (when (and child (not (and (eq session (niwa-agent-invocation-parent-session child))
+                             (equal scope (niwa-agent-invocation-require-path child))
+                             (niwa-claude-code-history-owner-p child))))
+    (error "Claude restart no longer owns this child conversation"))
+  (when (and (not child) (assoc scope (niwa-session-external-conversations session)))
     (niwa-claude-code-history-barrier session))
   ;; A detachment marker retains fork coordinates, not an attached history.
   ;; Releasing it again would forget the new engine's delivery receipts.
@@ -107,7 +116,19 @@ detach immediately at the committed turn instead."
           (niwa-claude-code-reset-root-delivery session)
         (niwa-claude-code--forget-instructions session scope))
       (condition-case err
-          (niwa-claude-code-publish-history session (current-buffer))
+          (if (not child)
+              (niwa-claude-code-publish-history session (current-buffer))
+            (let ((niwa-session-artifacts--terminal-sessions
+                   (cons session niwa-session-artifacts--terminal-sessions)))
+              (niwa-session-artifacts-call-with-checkpoint
+               session
+               (lambda ()
+                 (let* ((save (niwa-agent-conversation-prepare-save child))
+                        (artifacts (plist-get save :artifacts)))
+                   (unless (cdr artifacts)
+                     (error "Missing child transcript for native restart"))
+                   (niwa-session-publication-publish session artifacts t t)
+                   (funcall (plist-get save :finish)))))))
         ((error quit)
          ;; A changed head or retained recovery precludes rollback, never authorizes dispatch.
          (when (and (equal head (plist-get (niwa-session-publication session) :head))
@@ -171,36 +192,40 @@ This command does not start a model request or resume a paused Goal."
 (defun niwa-claude-code--native-restart (request session buffer history record outcome
                                                  prompt-start segment input)
   "Commit REQUEST's staged native edit; return (HISTORY . CONTENT) or nil.
-SESSION's root RECORD in BUFFER was opened from HISTORY and ended with
+SESSION's native RECORD in BUFFER was opened from HISTORY and ended with
 successful OUTCOME.
 PROMPT-START and SEGMENT locate the submitted prompt, whose original ACP
 blocks are INPUT.  Without a confirmed stop, the turn ends natively: drop the
-edit, tell the model on its next prompt and keep native history.  Otherwise
-publish the edit and detachment together, then return the released history
+edit and keep native history.  Only root edits notify the next root prompt.
+Otherwise publish the edit and detachment together, then return released history
 and content for a fresh conversation: history before the prompt, INPUT once,
 this turn's work.
 A confirmed stop that cannot restart, or a publication failure, signals: the
 stopped turn has no answer, so it must not settle as one, and no fresh prompt
 is sent."
-  (let ((info (niwa-engine-info request)))
+  (let* ((info (niwa-engine-info request))
+         (child (and (niwa-agent-invocation-p request) request))
+         (scope (if child (niwa-agent-invocation-require-path child) "root")))
     (cond
      ((not (plist-get info :niwa-native-edit)) nil)
      ((not (plist-get info :niwa-native-restart))
       (setf (niwa-engine-info request) (plist-put info :niwa-native-edit nil))
       ;; The turn is over; a turn event would not cross into the next admission.
-      (unless (member niwa-claude-code--edit-missed-note (niwa-session-pending-reminders session))
-        (niwa-session-enqueue-pending-reminder session niwa-claude-code--edit-missed-note))
-      (niwa-session-ensure-reminder session (niwa-reminders-make-pending-events))
+      (unless child
+        (unless (member niwa-claude-code--edit-missed-note (niwa-session-pending-reminders session))
+          (niwa-session-enqueue-pending-reminder session niwa-claude-code--edit-missed-note))
+        (niwa-session-ensure-reminder session (niwa-reminders-make-pending-events)))
       nil)
      (t
       (niwa-claude-code-history-barrier session)
-      (unless (and input record
+      (unless (and input record (eq buffer (marker-buffer prompt-start))
+                   (niwa-claude-code-history-owner-p request)
                    (eq record (plist-get info :niwa-claude-history))
-                   (eq record (alist-get "root" (niwa-session-external-conversations session)
+                   (eq record (alist-get scope (niwa-session-external-conversations session)
                                          nil nil #'equal))
                    (memq (plist-get record :state) '(in-flight ready))
                    ;; Native compaction rotated the prompt out of this segment.
-                   (eql segment (niwa-session-current-segment session)))
+                   (or child (eql segment (niwa-session-current-segment session))))
         (error "Claude stopped for a context restart that cannot proceed; send again to continue natively"))
       (niwa-claude-code-history-settle request history record outcome)
       (with-current-buffer buffer
@@ -210,38 +235,43 @@ is sent."
             (niwa-claude-code-history-commit-edit request)
             (let ((inhibit-message t) (message-log-max nil))
               (condition-case err
-                  (niwa-claude-code-release-history session "root" (niwa-request-turn request))
+                  (niwa-claude-code-release-history
+                   session scope (if child (niwa-agent-invocation-parent-turn child)
+                                   (niwa-request-turn request)) child)
                 ((error quit)
-                 (when (eq record (alist-get "root" (niwa-session-external-conversations session) nil nil #'equal))
+                 (when (eq record (alist-get scope (niwa-session-external-conversations session) nil nil #'equal))
                    (signal (car err) (cdr err)))
                  (setq failure err)))))
           ;; An excerpt cannot prove a particular Read range survived intact.
-          (niwa-session-forget-read-ranges session)
+          (unless child (niwa-session-forget-read-ranges session))
           (when failure (signal (car failure) (cdr failure))))
         (niwa-claude-code-prepare-restart request)
         (setf (niwa-engine-info request)
               (plist-put (plist-put (niwa-engine-info request) :niwa-native-restart nil)
                          :niwa-native-message-id nil))
-        (let ((released (alist-get "root" (niwa-session-external-conversations session)
+        (let ((released (alist-get scope (niwa-session-external-conversations session)
                                    nil nil #'equal))
               (blocks (vconcat
-                       (mapcar (lambda (text) `((type . "text") (text . ,text)))
-                               (delq nil (list (niwa-claude-code-history-excerpt
-                                                session nil (marker-position prompt-start)))))
+                       ;; The initial child input already includes its inherited snapshot.
+                       (unless (and child (= prompt-start (niwa-working-context--begin)))
+                         (when-let* ((text (niwa-claude-code-history-excerpt
+                                            session child (marker-position prompt-start))))
+                           (vector `((type . "text") (text . ,text)))))
                        input
                        (mapcar (lambda (text) `((type . "text") (text . ,text)))
                                (delq nil (list (niwa-claude-code-history-excerpt
-                                                session nil (point-max)
+                                                session child (point-max)
                                                 (marker-position (plist-get info :position)))
                                                niwa-claude-code--restart-note))))))
           ;; Retry starts at the replacement, not at the turn's first prompt.
           ;; Keep :position at the whole response for post-response hooks.
           (let ((next (niwa-engine-info request)))
             (setq next (plist-put next :niwa-acp-prompted nil)
-                  next (plist-put next :niwa-native-before-history (copy-tree released))
-                  next (plist-put next :niwa-retry-input (copy-tree blocks t)))
-            (setf (niwa-engine-info request)
-                  (plist-put next :niwa-retry-output-start (copy-marker (point-max)))))
+                  next (plist-put next :niwa-native-before-history (copy-tree released)))
+            (unless child
+              (setq next (plist-put next :niwa-retry-input (copy-tree blocks t))
+                    next (plist-put next :niwa-retry-output-start (copy-marker (point-max)))))
+            (setf (niwa-engine-info request) next))
           (message "niwa: continuing in a fresh Claude conversation from the selected context")
           (cons released
                 (lambda () (niwa-claude-code-context-prompt request blocks released)))))))))

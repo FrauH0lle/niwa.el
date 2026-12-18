@@ -447,12 +447,11 @@ Labelling changes nothing about the stop."
 
 (defun niwa-claude-code--native-restart-eligible-p (request)
   "Return non-nil when REQUEST may stop at this tool boundary for a restart.
-Only an ordinary admitted root with a staged native edit qualifies, and only
+Only an admitted conversation with a staged native edit qualifies, and only
 when nothing else owns the boundary: no stop, cancellation, compaction,
 undelivered context, steering or an earlier restart attempt."
   (let ((info (niwa-engine-info request)))
-    (and (niwa-request-p request)
-         (plist-get info :niwa-native-edit)
+    (and (plist-get info :niwa-native-edit)
          (not (plist-get info :niwa-native-isolated))
          (not (plist-get info :niwa-native-stop))
          (not (plist-get info :niwa-native-restart))
@@ -460,7 +459,8 @@ undelivered context, steering or an earlier restart attempt."
          (not (plist-get info :niwa-native-no-edit))
          (not (plist-get info :niwa-end-turn))
          (not (plist-get info :niwa-cancelled))
-         (not (niwa-request-cancelled-p request))
+         (if (niwa-request-p request) (not (niwa-request-cancelled-p request))
+           (niwa-claude-code-history-editable-p request))
          ;; A hook's write diagnostic can outlive its delivery receipt.
          (not (cl-some (lambda (key) (plist-get info key))
                        '(:niwa-claude-input-pending :niwa-claude-context-pending
@@ -558,7 +558,8 @@ Unconfirmed stops never authorize another prompt."
                        (eq 'success (plist-get outcome :status))
                        (not (plist-get info :niwa-end-turn))
                        (not (plist-get info :niwa-cancelled))
-                       (not (niwa-request-cancelled-p owner))))
+                       (if (niwa-request-p owner) (not (niwa-request-cancelled-p owner))
+                         (niwa-claude-code-history-editable-p owner))))
          (confirmed (and stopped (equal "end_turn" (plist-get outcome :stop-reason)))))
     (setf (niwa-engine-info owner)
           (plist-put (plist-put info :niwa-native-stop
@@ -576,7 +577,7 @@ per-prompt usage and acknowledgement state, and retire the stale meter reading.
 Totals, turn count and `:niwa-native-edit' persist."
   (let* ((info (niwa-engine-info request))
          (stop (plist-get info :niwa-native-stop)))
-    (unless (and (niwa-request-p request) (plist-get info :niwa-native-restart)
+    (unless (and (plist-get info :niwa-native-restart)
                  (plist-get stop :confirmed))
       (error "Native history restart was not confirmed"))
     (niwa-claude-code--freeze-prompt-usage request)
@@ -592,11 +593,11 @@ Totals, turn count and `:niwa-native-edit' persist."
 ;;; Boundary bookkeeping for native edits
 
 (defun niwa-claude-code--note-edit-boundary (request)
-  "Record REQUEST's completed tool boundary for the opted-in root's editor.
+  "Record REQUEST's completed tool boundary for the opted-in editor.
 Only text up to this nonadvancing marker may be edited; it is the cheap,
 scan-free counterpart of the transcript the next batch is still extending."
   (let ((info (niwa-engine-info request)))
-    (when-let* (((niwa-request-p request))
+    (when-let* (((or (niwa-request-p request) (plist-get info :niwa-native-eval)))
                 ((not (plist-get info :niwa-native-isolated)))
                 (buffer (plist-get info :buffer))
                 ((buffer-live-p buffer))
@@ -612,8 +613,7 @@ scan-free counterpart of the transcript the next batch is still extending."
 The model learns it did not apply, before context is prepared; a stop already
 under way, or a confirmed restart, keeps its edit for settlement."
   (let ((info (niwa-engine-info request)))
-    (when (and (niwa-request-p request)
-               (plist-get info :niwa-native-edit)
+    (when (and (plist-get info :niwa-native-edit)
                (not (plist-get info :niwa-native-stop))
                (not (plist-get info :niwa-native-restart))
                (not (niwa-claude-code--native-restart-eligible-p request)))
@@ -625,8 +625,7 @@ under way, or a confirmed restart, keeps its edit for settlement."
 (defun niwa-claude-code--note-native-compaction (owner notification)
   "Forbid edits if NOTIFICATION reports compaction of OWNER's native history.
 The prompt may have left the current segment, so a restart cannot keep it."
-  (when (and (niwa-request-p owner)
-             (equal "_claude/sdkMessage" (alist-get 'method notification))
+  (when (and (equal "_claude/sdkMessage" (alist-get 'method notification))
              (let ((message (alist-get 'message (alist-get 'params notification))))
                (and (equal "system" (alist-get 'type message))
                     (equal "compact_boundary" (alist-get 'subtype message)))))
@@ -674,20 +673,21 @@ BOUNDARY returns reminder text, or nil, after each completed tool batch."
                 (dolist (warning warnings)
                   (niwa-reminders-queue-turn-event
                    buffer (plist-get warning :key) (plist-get warning :body) (plist-get warning :commit))))
-              (niwa-claude-code--drop-ineligible-edit request))
+              ;; A replacement spends the same next sample as a native continuation.
+              (when (and (niwa-agent-invocation-p request)
+                         (not (plist-get (niwa-engine-info request) :niwa-end-turn))
+                         (not (plist-get (niwa-engine-info request) :niwa-cancelled)))
+                (niwa-claude-code-agent-next-sample request t)))
             ;; A compaction hook means the prompt may have left this segment.
-            (when (and (equal "SessionStart" name) (niwa-request-p request))
+            (when (equal "SessionStart" name)
               (niwa-claude-code--forbid-native-edit request))))
          (decision
           (or
            ;; Before context preparation, so pending events ride the fresh prompt.
            (and (equal "PostToolBatch" name) (niwa-claude-code--native-restart-stop request))
            (progn
-            (when (and (niwa-agent-invocation-p request)
-                       (equal "PostToolBatch" name)
-                       (not (plist-get (niwa-engine-info request) :niwa-end-turn))
-                       (not (plist-get (niwa-engine-info request) :niwa-cancelled)))
-              (niwa-claude-code-agent-next-sample request t))
+            (when (equal "PostToolBatch" name)
+              (niwa-claude-code--drop-ineligible-edit request))
             (let ((reason (plist-get (niwa-engine-info request) :niwa-end-turn)))
               (if (or reason (if (niwa-request-p request)
                                  (niwa-request-cancelled-p request)

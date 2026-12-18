@@ -5,7 +5,7 @@
 ;; Keep message identities so streamed and consolidated duplicates do not add
 ;; cost twice.  The adapter's final prompt total remains terminal authority.
 ;;
-;; The opt-in model-directed meter (`niwa-compaction' t, root requests only)
+;; The opt-in model-directed meter (`niwa-compaction' t)
 ;; reuses those measured counters.  Its context is the input side of the
 ;; latest sample, never the adapter's `usage_update' `used' (which adds output
 ;; and falls back to 0 after compaction); that notification only supplies the
@@ -23,20 +23,25 @@
 Only the current prompt's rows may still receive cumulative updates.")
 
 (defvar-local niwa-claude-code-usage--meter nil
-  "Root meter state of this chat buffer, kept across requests and compaction.
+  "Meter state of this chat buffer, kept across requests and compaction.
 Earlier requests fold into :closed when the next begins.  The :current
 entry pairs the request ID with its latest counters, not their deltas.")
 
 (defun niwa-claude-code-usage--meter-buffer (owner)
   "Return OWNER's chat buffer when it is eligible for the Claude meter.
-Only an ordinary root request in an opted-in conversation qualifies: not a
-retained child and not an isolated native workload."
+Retained children need their own admission and an eligible Eval roster.
+Isolated native workloads never participate."
   (let ((info (niwa-engine-info owner)))
-    (when-let* (((niwa-request-p owner))
-                ((not (plist-get info :niwa-native-isolated)))
+    (when-let* (((not (plist-get info :niwa-native-isolated)))
                 (buffer (plist-get info :buffer))
                 ((buffer-live-p buffer))
-                ((eq t (buffer-local-value 'niwa-compaction buffer))))
+                ((eq t (buffer-local-value 'niwa-compaction buffer)))
+                ((or (niwa-request-p owner)
+                     (and (plist-get info :niwa-native-eval)
+                          (eq owner (buffer-local-value 'niwa--agent-invocation buffer))
+                          (niwa-request-p (plist-get info :niwa-request))
+                          (eq (plist-get info :niwa-request)
+                              (buffer-local-value 'niwa--current-request buffer))))))
       buffer)))
 
 (defmacro niwa-claude-code-usage--with-meter (owner &rest body)
@@ -44,9 +49,10 @@ retained child and not an isolated native workload."
   (declare (indent 1))
   `(when-let* ((buffer (niwa-claude-code-usage--meter-buffer ,owner)))
      (with-current-buffer buffer
-       (let ((meter niwa-claude-code-usage--meter))
+       (let ((meter niwa-claude-code-usage--meter)
+             (admission (if (niwa-request-p ,owner) ,owner (plist-get (niwa-engine-info ,owner) :niwa-request))))
          (unless meter
-           (setq meter (list :turn 0 :started (float-time (niwa-request-started-at ,owner)))))
+           (setq meter (list :turn 0 :started (float-time (niwa-request-started-at admission)))))
          (prog1 (progn ,@body)
            (setq niwa-claude-code-usage--meter meter))))))
 
@@ -71,7 +77,7 @@ NEW means this is the first observation of SAMPLE in the SDK usage table."
                      unless (natnump n) return nil
                      sum n)))
     (let* ((info (niwa-engine-info owner))
-           (id (niwa-request-id owner))
+           (id (niwa-request-id admission))
            (current (plist-get meter :current))
            (tokens (plist-get info :tokens-full))
            (complete (not (or (plist-get info :niwa-usage-pending)
