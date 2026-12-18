@@ -13,8 +13,10 @@ Goal confirmation is added.
 
 Read `sessions://current/goal` for the objective, status, reason, budget, known usage,
 elapsed time, settled-turn count, and accepted-plan address. It also works for
-inactive Goals without resuming them. An absent Goal returns `goal: null`;
-null budget and remaining-token fields mean unbounded. Its usage includes
+inactive Goals without resuming them. An absent Goal returns `goal: null`.
+Only `token_budget: null` means unbounded. `remaining_tokens` is null for
+an unbounded budget **or** incomplete usage. In the latter case `tokens_used`
+is null and `known_tokens_used` is a lower bound. Reported usage includes
 known usage of the current attributed turn, which can lag provider activity,
 and does not change durable accounting.
 An invalid accepted-plan address is reported as `plan_reference_error`, leaving

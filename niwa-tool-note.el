@@ -26,42 +26,29 @@
     :name "note-write"
     :description "Create or change workspace notes in one batch, without editing source code."
     :summary "Create, edit, tag, close, delete or send workspace notes."
-    :prompt "### When to use
-Leave findings on code or manage notes the user asks you to change.
-
-### When NOT to use
-Do not close or send notes unless the user asks. Creating a note does not
-send it. Inspect existing notes at workspace://notes/.
-
-### How to use
-Pass operations in order; one call performs one store sync. Create needs
-file_path and start_line (1-based); end_line is inclusive and defaults to
-start_line. Omit match for whole lines. To point at an expression or other
-exact text, set match to that case-sensitive text, including any line breaks,
-within the line range. If it appears more than once, supply occurrence (1-based).
-Text defaults to empty. Tags replace the whole tag list; [] clears.
-For other actions pass the open note's workspace://notes/UUID address as note.
-Use close to mark a note complete. Read-only callers can only create notes.
-On create, prepared_change captures an apply-patch-format suggestion
-without writing source; the user
-applies it. Hard path denials still apply, but preparation needs no approval.
-A batch failure reports completed operations; do not repeat those on retry.
-Send operations run together after the other operations and do not open a view."
+    :prompt "Create or manage workspace notes on code without editing source.
+Inspect open notes at workspace://notes/.
+Read-only callers can only create notes.
+Creating a note does not send it; a prepared change waits for the user to apply it.
+Hard path denials still apply, but preparation needs no approval.
+Do not close or send notes unless the user asks.
+Close marks a note complete; send dispatches a note conversation without opening a view.
+A batch failure reports completed effects; do not repeat them on retry."
     :handler #'niwa-tool-note-write
     :display-arg #'niwa-tool-note--target
-    :args ((operations array :required "Note operations, processed in order."
+    :args ((operations array :required "One or more operations in order, with sends dispatched together last."
                        :items (:type object
                                :required ["action"]
                                :properties
                                (:action (:type string :enum ["create" "edit" "close" "delete" "send"])
                                 :note (:type string :description "For existing notes only: workspace://notes/UUID from a receipt or inspection.")
-                                :file_path (:type string)
-                                :start_line (:type integer)
-                                :end_line (:type integer)
+                                :file_path (:type string :description "Required on create: source file to annotate.")
+                                :start_line (:type integer :description "Required on create: first line, starting at 1.")
+                                :end_line (:type integer :description "Inclusive last line, defaulting to start_line.")
                                 :match (:type string :description "Create only: exact case-sensitive text to anchor instead of whole lines; may span lines.")
-                                :occurrence (:type integer :description "Create only: 1-based position among exact matches in the line range.")
-                                :text (:type string)
-                                :tags (:type array :items (:type string))
+                                :occurrence (:type integer :description "Create only: required for repeated matches, counting from 1 within the line range.")
+                                :text (:type string :description "Defaults to empty on create.")
+                                :tags (:type array :items (:type string) :description "Replace all tags; [] clears them.")
                                 :prepared_change
                                 (:type string :description "Create only: an apply-patch-format suggestion, using ordinary source paths in this workspace. It waits for the user to apply; source is unchanged.")))))
     :groups (notes)))

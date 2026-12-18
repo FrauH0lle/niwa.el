@@ -27,7 +27,7 @@
   "Register the Skill tool."
   (niwa-define-tool
     :name "skill"
-    :description "Invoke a reusable prompt recipe (skill) by name."
+    :description "Prepare inline skill instructions or run a forked skill in a separate agent."
     :prompt-file "prompts/tools/skill.md"
     :handler #'niwa-skills--invoke-handler
     :args ((name string :required

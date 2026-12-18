@@ -500,16 +500,20 @@ semantics.  Ordinary keys prefer `niwa-KEY' and `niwa--KEY', then
 (defconst niwa-preset--short-read
   "Read a file or resource address such as `tools://`. Supports text and, \
 when available, images and PDFs. Text starts at line 1, with 2000 lines by \
-default and a 50 Ki character cap. Use `offset` and `limit` for files over \
-512 KB. Follow continuation hints for truncated lines or pages. \
+default and a 50 Ki character cap. Over 512 KiB, specify `offset` or \
+`limit`. Follow continuation hints for truncated lines or pages. \
+Inbox views, exact MCP resources and quota reads contact providers. \
 Manual: niwa://docs/tools/files.md."
   "Short read description for Standard.")
 
 (defconst niwa-preset--short-bash
-  "Run a Bash command in the session working directory. Returns stdout, \
-stderr and exit status. Long output may be shortened; follow the log link \
-for the rest. After `yield_time_ms` a running command returns an \
-`execution_id`, not a timeout. Root-owned completions wake an idle root. \
+  "Run Bash on the execution target in the session working directory. \
+A draft changes that directory, not access to the original checkout. \
+Shell backgrounding (`&`) is rejected. Output combines stdout and stderr; \
+exceeding the output limit (64 MiB by default) stops the command. \
+Follow the log link for omitted output. After `yield_time_ms` a running \
+command returns an `execution_id`, not a timeout. Root-owned completions \
+wake an idle root. \
 Use `execution-io` for output or input, `execution-stop` to stop, and the \
 shell command `timeout` for a deadline. Manual: niwa://docs/tools/execution.md."
   "Short bash description for the built-in presets.")
@@ -543,12 +547,13 @@ Manual: niwa://docs/tools/applypatch.md."
   "Evaluate one Emacs Lisp form. Live mode (default) runs in the editor. \
 Read `tools://` for available tools, `tools://NAME` for arguments and \
 `skill://` for skill descriptions. \
-If Read isn't native, use `(niwa-call-tool \"read\" :file_path \"tools://\")`. \
+If `read` isn't native, use `(niwa-call-tool \"read\" :file_path \"tools://\")`. \
 Call a deferred tool with `(niwa-call-tool \"NAME\" :ARG VALUE ...)`. \
 Use vectors for arrays, keyword plists for objects and `t` or `:json-false` \
-for booleans. Failures signal `niwa-tool-error`. Batch mode runs a separate \
-Emacs without the tool bridge. Lisp is unsandboxed; don't bypass a tool \
-denial. Manual: niwa://docs/tools/eval.md."
+for booleans. Tool errors signal `niwa-tool-error`; lookup misses can be \
+ordinary results. Batch mode runs a separate Emacs without the tool bridge. \
+Authorized Lisp can do work without a dedicated tool. Lisp is unsandboxed; \
+don't bypass a tool denial. Manual: niwa://docs/tools/eval.md."
   "Short eval description for the built-in presets.")
 
 (defconst niwa-preset--shared-catalog

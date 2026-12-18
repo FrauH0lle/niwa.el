@@ -178,7 +178,7 @@ PREVIOUS is the existing schedule when changing one."
   "Register the schedule tool."
   (niwa-define-tool
    :name "schedule"
-   :description "Create, change or cancel session wake-ups and workspace jobs."
+   :description "Schedule future turns. Canceling a workspace job deletes its run history."
    :prompt-file "prompts/tools/schedule.md"
    :handler #'niwa-tool-schedule--handle
    :display-arg (lambda (args)

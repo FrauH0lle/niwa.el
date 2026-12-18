@@ -1122,7 +1122,7 @@ wrap in `condition-case'."
       (if (and (not offset) (not limit))
           (let ((file-size (file-attribute-size (file-attributes path))))
             (when (> file-size (* 512 1024))
-              (error "File is too large (> 512 KB).  Use offset and limit to read specific portions"))
+              (error "File is too large (> 512 KiB).  Specify offset or limit"))
             (with-temp-buffer
               (niwa-pin-insert-file-contents path)
               (let ((line-truncated-p
@@ -1505,7 +1505,7 @@ Only ordinary unpaged reads consult the owner's READ-HINT function."
         ""
       (when (and (null offset) (null limit)
                  (> (string-bytes text) (* 512 1024)))
-        (error "Resource is too large (> 512 KB). Use offset and limit to read specific portions"))
+        (error "Resource is too large (> 512 KiB).  Specify offset or limit"))
       (with-temp-buffer
         (insert text)
         (let ((start-line (max 1 (or offset 1)))

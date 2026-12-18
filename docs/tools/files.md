@@ -214,7 +214,7 @@ in particular memory addresses reject binary/media reads.
 ## Text ranges and search limits
 
 read returns line numbers starting at 1 and defaults to at most 2000 lines.
-Files above 512 KiB need explicit range controls. Individual lines are truncated
+Text above 512 KiB needs `offset` or `limit`. Individual lines are truncated
 at 2000 characters and final text output at 50 Ki characters. Use a returned
 continuation offset when available; the end of a bounded result need not be
 the end of the file. Unchanged duplicate reads may be suppressed in a session;

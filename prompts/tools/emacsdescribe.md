@@ -1,4 +1,5 @@
 Inspect one exact name in the running Emacs.
+Missing symbols, documentation or recorded locations can return explanatory text rather than a tool error.
 Use `kind` to disambiguate a function, variable or library with the same name.
 `documentation` returns a docstring and `manual` looks up the symbol in Info; browse manuals at `info://`.
 `value` returns the variable's global default, not a buffer-local binding.

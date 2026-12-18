@@ -11,9 +11,8 @@ trivial style unless it obscures meaning or violates an explicit requirement.
 Return all qualifying findings; an empty findings list is valid.
 
 Use one finding per distinct issue. Explain the trigger and consequence in one
-concise paragraph. Quote only code needed to understand the issue. A suggestion
-block must contain concrete replacement code with correct indentation, not
-commentary. Locate findings in the diff with the shortest useful line range.
+concise paragraph. Quote only code needed to understand the issue.
+Locate findings in the diff with the shortest useful line range.
 
 Titles start with [P0], [P1], [P2], or [P3] and describe the needed correction.
 P0 is a universal release/operation blocker; P1 is urgent; P2 is normal priority;

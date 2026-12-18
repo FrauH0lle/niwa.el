@@ -50,8 +50,8 @@ and disposal.
   glob matches IDs. grep searches rows, without file filters.
 - `tools://` - Read for callable tools, glob for names or grep for a purpose.
   Read the returned link for current arguments and the native or live eval
-  route. Keep encoded names intact. On refusal refresh the list; discovery
-  neither runs tools nor grants access.
+  route. Keep encoded names intact. Discovery neither runs tools nor grants access.
+  `tools://agent-start` lists launch choices, not running agents.
 - `sessions://current/work/` - private files. `sessions://current/plans/` lists
   drafts, acceptance and execution state. Authorized peers can inspect plans
   via `sessions://SID/plans/`, not edit them or read private files. Use read,
@@ -84,6 +84,8 @@ and disposal.
   a pattern like `^sessions://[^ ]+  #\d+ \[pending\]`. Read or grep a returned
   task link for details. `task-write` takes integer IDs in your own session,
   never a peer's task link. Read `sessions://SID/goal` for usage and budget.
+  A null `token_budget` means unbounded; null `remaining_tokens` can also mean
+  unknown usage (`tokens_used` null, `known_tokens_used` a lower bound).
   Use `current` for your session. Saved progress is historical, not live.
 - `sessions://SID/agents/` - Read or grep live activity; glob paths like
   `root/review/*`. Only your own session links to results. read

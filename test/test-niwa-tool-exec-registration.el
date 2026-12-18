@@ -78,6 +78,9 @@
     (dolist (text '("runs inside the editor"
                     "separate unconfined `emacs -Q --batch` process"
                     "Call skill directly"
+                    "Authorized Lisp can do work without a dedicated tool"
+                    "Do not use eval to bypass a tool denial"
+                    "Lookup misses can be ordinary results"
                     "Arbitrary Lisp is not mediated by tool hooks"))
       (should (string-match-p (regexp-quote text) description)))))
 

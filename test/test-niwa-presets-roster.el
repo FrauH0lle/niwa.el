@@ -104,12 +104,15 @@
                      (niwa-roster-test--turn
                       "Which commands are running?"
                       (if minimal '(("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://\")")
+                                    ("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://agent-start\")")
                                     ("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://apply-patch\")"))
-                        '(("read" :file_path "tools://"))))))
+                        '(("read" :file_path "tools://") ("read" :file_path "tools://agent-start"))))))
           (should (equal (sort names #'string<)
                          (if minimal '("bash" "eval") '("apply-patch" "bash" "eval" "read"))))
           (should (string-search "tools://execution-io execution-io [live eval" result))
           (should (string-search "tools://skill skill [live eval" result))
+          (dolist (role '("worker" "explorer" "verifier" "reviewer"))
+            (should (string-search (concat "- " role ":") result)))
           (let ((patch (if minimal result
                          (plist-get (cl-find "apply-patch" schemas :key (lambda (s) (plist-get s :name))
                                              :test #'equal) :description))))
@@ -118,6 +121,8 @@
           (let ((description (plist-get (cl-find "eval" schemas :key (lambda (s) (plist-get s :name))
                                                   :test #'equal) :description)))
             (should (string-search "(niwa-call-tool \"read\" :file_path \"tools://\")" description))
+            (should (string-search "Authorized Lisp" description))
+            (should (string-search "don't bypass a tool denial" description))
             (should (string-search "skill://" description))))))))
 
 (niwa-deftest niwa-presets-roster-catalog (:quiet t)

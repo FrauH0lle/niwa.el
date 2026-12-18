@@ -4,7 +4,7 @@ Use that returned path for follow-ups with `send-message`.
 
 **General-purpose (omit `role`)**: the child inherits your effective instructions, tools, model policy and delegation capability.
 Choose a named role when its specialization fits the task.
-`tools://agent-start` lists current roles, defaults and tiers.
+`tools://agent-start` lists current roles, defaults and tiers; `sessions://current/agents/` lists existing agents.
 The child's role, instructions, tools and model settings are fixed at launch.
 
 `message` defines the complete assigned task; `context` defaults to `none`.

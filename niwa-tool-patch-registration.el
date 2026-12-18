@@ -18,7 +18,7 @@
   (niwa-define-tool
     :name "apply-patch"
     :description "Apply one patch that may add, update, delete, or move files."
-    :summary "Apply a multi-file patch."
+    :summary "Patch text files. Add and Move can overwrite existing files; Delete removes a whole file."
     :prompt-file "prompts/tools/applypatch.md"
     :handler #'niwa-tool-patch-handler
     :args ((patch string :required

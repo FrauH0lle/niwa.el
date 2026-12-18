@@ -21,7 +21,7 @@
   (niwa-define-tool
     :name "web-search"
     :description "Search the web with DuckDuckGo for titled result links and snippets."
-    :summary "Search the web for the top results to a query."
+    :summary "Send a query and optional domain filters to DuckDuckGo for web results."
     :prompt-file "prompts/tools/websearch.md"
     :handler #'niwa-tool-web--websearch
     :args ((query string :required

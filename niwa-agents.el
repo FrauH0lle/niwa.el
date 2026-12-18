@@ -658,8 +658,7 @@ Returns a cons (NAME . PLIST) suitable for the request-local role roster."
     long-running-work))
 
 (niwa-define-agent explorer
-  :description "Read-only codebase and web research with a structured report.
-Specify quick, moderate, or thorough in the task."
+  :description "Read-only codebase and web research; can delegate authorized implementation to a worker."
   :tools ((:tool ("niwa" "read")) (:tool ("niwa" "glob")) (:tool ("niwa" "grep"))
           (:discoverable read)
           (:discoverable code)

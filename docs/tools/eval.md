@@ -10,6 +10,7 @@ Arguments are keyword/value pairs.
 Use vectors for arrays, keyword plists for objects, and `t` or `:json-false` for booleans.
 The call waits for a result or yield, then returns the tool's Lisp value.
 Failure signals `niwa-tool-error` and stops evaluation unless handled with `condition-case`.
+Not every negative answer signals an error: `emacs-find` can return an empty string, and `emacs-describe`, `imenu` and xref tools can return a diagnostic instead of a match.
 
 Read `tools://` for the current catalog; glob matches names and grep searches summaries.
 Follow a returned link for arguments, restrictions and the calling route.

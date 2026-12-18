@@ -87,7 +87,7 @@
 
   (niwa-define-tool
    :name "eval"
-   :description "Evaluate Emacs Lisp and compose Niwa tools with niwa-call-tool in live mode."
+   :description "Run unsandboxed Emacs Lisp. Live mode can change editor state and compose Niwa tools with niwa-call-tool."
    :prompt-file "prompts/tools/eval.md"
    :handler #'niwa-tool-exec--eval
    :args ((expression string :required "One Emacs Lisp form. Use progn to sequence forms.")

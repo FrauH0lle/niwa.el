@@ -310,7 +310,7 @@ own Goal turn before continuation.  The rejection that reaches
   "Register Goal creation and completion tools."
   (niwa-define-tool
    :name "goal-create"
-   :description "Create a persistent goal only when explicitly requested."
+   :description "Start a persistent Goal that continues across turns, only when explicitly requested."
    :prompt-file "prompts/tools/goal-create.md"
    :handler #'niwa-tool-goal--handle-create
    :args ((objective string :required "Full requested outcome, nonblank.")
