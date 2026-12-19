@@ -126,6 +126,30 @@ references instead of guessing that their claim can be removed."
         (push generation protected)))
     (delete-dups protected)))
 
+(defun niwa-journal-gc--attempt-directories (root)
+  "Return capture attempt directories under ROOT with multiple generations.
+This inventory can only skip work.  Pruning re-lists each candidate and
+verifies its records under lock, including any outcome left without a claim."
+  (let* ((captures (file-name-concat (niwa-journal-store-state-directory root) "captures"))
+         (result (car (niwa-session-control-fs-run-program
+                       (list (list :op 'list-attempts :path captures)))))
+         (entries (unless (eq (plist-get result :status) 'absent)
+                    (niwa-session-control-fs-program-value result)))
+         (case-fold-search nil)
+         (pattern (concat "\\`f\\(" niwa-journal-store-hash-regexp "\\)/attempts/"
+                          "\\([0-9]\\{20\\}\\)\\.\\(?:claim\\|outcome\\)\\'"))
+         (seen (make-hash-table :test #'equal)) directories)
+    (dolist (entry entries directories)
+      (when (string-prefix-p "l" entry) (error "Symlink in capture inventory"))
+      (when (string-match pattern entry)
+        (let* ((id (match-string 1 entry))
+               (generation (match-string 2 entry))
+               (first (gethash id seen)))
+          (cond ((not first) (puthash id generation seen))
+                ((and (not (eq first t)) (not (equal first generation)))
+                 (puthash id t seen)
+                 (push (file-name-concat captures id "attempts") directories))))))))
+
 (defconst niwa-journal-gc--claim-pair-limit 200
   "Most obsolete claim and outcome pairs one batch deletes across directories.
 Tests bind it small to cross a batch boundary without hundreds of files.")
@@ -152,13 +176,11 @@ directories in one batch."
          (directories (list (cons (niwa-journal-store-claim-directory root 'mutation) (plist-get manifests :protected))
                             (cons (niwa-journal-store-claim-directory root 'digest-run) nil)
                             (cons (niwa-journal-store-claim-directory root 'consolidation) references))))
-    (dolist (directory (niwa-session-control-fs-list-directory
-                        (file-name-concat (niwa-journal-store-state-directory root) "captures") niwa-journal-store-id-regexp))
+    (dolist (directory (niwa-journal-gc--attempt-directories root))
+      (push (cons directory nil) directories))
+    (while (and directories (> remaining 0))
       (iter-yield nil)
-      (push (cons (file-name-concat directory "attempts") nil) directories))
-    (dolist (entry directories)
-      (iter-yield nil)
-      (when (and (> remaining 0) (niwa-session-control-fs-directory-p (car entry)))
+      (let ((entry (pop directories)))
         (niwa-memory-store--assert-owned mutation)
         (let ((count (iter-yield-from (niwa-journal-claim-prune (car entry) (cdr entry) remaining))))
           (cl-incf removed count)

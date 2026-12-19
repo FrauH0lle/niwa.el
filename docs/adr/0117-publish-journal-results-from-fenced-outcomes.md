@@ -404,9 +404,13 @@ only after progress reaches either limit. A shorter batch stops rather than
 feeding another scan with cleanup's own claim generations. A review's public
 timestamp can rule out expiry while its history window remains open; candidates
 still require the complete authenticated dependency checks.
-A fresh listing can rule out pruning in a directory that
-contains only the newest or referenced generations. It cannot authorize a deletion;
-candidates still require fresh claim/deadline checks and locked byte verification.
+A fresh listing can rule out pruning in a directory that contains only the
+newest or referenced generations. Checking every capture separately could use
+up the 120-second deadline before pruning even one pair. One pinned listing of
+attempt names now skips empty and single-generation histories. It includes
+outcomes because interrupted pruning can leave an outcome without its claim.
+Candidates still require a fresh directory listing, claim and deadline checks,
+and locked byte verification.
 Minimal coverage and retirement identities remain. Interactive decisions wait
 for this client's active cleanup batch to release its claims, bounded by its
 120-second lifetime and with quitting available. Bulk decisions defer further

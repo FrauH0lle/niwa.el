@@ -1591,6 +1591,21 @@ streams over stdin."
   ,test
   (test)
 
+  :doc "latest compares complete leaf bytes and refuses even an older matching link"
+  (let* ((root (make-temp-file "niwa-control-latest-" t))
+         (path (file-name-concat root "002.claim"))
+         (ops (list (list :op 'verify-latest :path path :content ".claim"))))
+    (unwind-protect
+        (progn
+          (write-region "" nil path nil 'silent)
+          (write-region "" nil (file-name-concat root "999.outcome") nil 'silent)
+          (should (eq 'ok (plist-get (car (niwa-session-control-fs-run-program ops)) :status)))
+          (write-region "" nil (file-name-concat root "003\n.claim") nil 'silent)
+          (should (eq 'mismatch (plist-get (car (niwa-session-control-fs-run-program ops)) :status)))
+          (make-symbolic-link path (file-name-concat root "001.claim"))
+          (should (eq 'failed (plist-get (car (niwa-session-control-fs-run-program ops)) :status))))
+      (delete-directory root t)))
+
   :doc "a partial latest-generation listing cannot authorize deletion"
   (let* ((root (make-temp-file "niwa-control-latest-" t))
          (path (file-name-concat root "001.eld"))

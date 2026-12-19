@@ -36,7 +36,10 @@ lock before exclusive creation, it prevents stale acquirers from recreating
 pruned generations. Publication collection holds the election lock across
 `verify`, `verify-latest` and deletion: a successor need not have pruned the
 old record. The latest check uses `find` rather than a glob so a failed
-directory read cannot authorize deletion.
+directory read cannot authorize deletion. It takes the bytewise maximum of
+NUL-delimited matching names on the target, ranking links first for rejection.
+This avoids a shell iteration per leaf on every ownership check. A failed
+enumeration invalidates the result even if it returned some names.
 `delete-empty-directory` uses native `rmdir`; nonempty
 directories remain untouched. Domain collectors choose retention and references.
 

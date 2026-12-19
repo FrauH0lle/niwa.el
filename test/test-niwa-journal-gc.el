@@ -6,6 +6,7 @@
 ;;; Code:
 (require 'helpers
          (file-name-concat (file-name-directory (or buffer-file-name load-file-name)) "helpers"))
+(require 'niwa-journal-claim)
 (require 'niwa-journal-cleanup)
 (require 'niwa-journal-gc)
 (require 'niwa-journal-worker)
@@ -35,9 +36,50 @@
       (sleep-for .002))
     (should-not (gethash root pending))))
 
+(niwa-deftest niwa-journal-gc--attempt-directories ()
+  ,test
+  (test)
+  :doc "an absent inventory is empty, but a failed traversal or a link stops collection"
+  (let* ((root (make-temp-file "niwa-attempt-list-" t))
+         (journal (niwa-journal-store-directory root))
+         (capture (file-name-concat (niwa-journal-store-state-directory journal) "captures" (format "%064x" 1))))
+    (unwind-protect
+        (progn
+          (should-not (niwa-journal-gc--attempt-directories journal))
+          (make-directory capture t)
+          (let ((niwa-session-control-fs--program-script
+                 (concat "find() { command find \"$@\"; return 1; }\n" niwa-session-control-fs--program-script)))
+            (should-error (niwa-journal-gc--attempt-directories journal) :type 'file-error))
+          (make-symbolic-link root (file-name-concat capture "attempts"))
+          (should-error (niwa-journal-gc--attempt-directories journal)))
+      (delete-directory root t))))
+
 (niwa-deftest niwa-journal-cleanup-coordination ()
   ,test
   (test)
+  :doc "skip per-capture ownership checks for empty and retained-only histories"
+  (let* ((root (make-temp-file "niwa-attempt-gc-" t))
+         (workspace (niwa-workspace--create :root root))
+         (captures (file-name-concat root ".niwa/state/journal/captures"))
+         (owned (symbol-function 'niwa-journal-claim-owned-p))
+         (checks 0))
+    (unwind-protect
+        (cl-letf (((symbol-function 'niwa-journal-claim-owned-p)
+                   (lambda (&rest claims) (cl-incf checks) (apply owned claims))))
+          (dotimes (i 32)
+            (let ((capture (file-name-concat captures (format "%064x" i))))
+              (make-directory capture t)
+              (when (zerop (% i 2))
+                (niwa-test-gc--write-expired-pairs (file-name-concat capture "attempts") 1))))
+          (let ((attempts (file-name-concat captures (format "%064x" 1) "attempts")))
+            (niwa-test-gc--write-expired-pairs attempts 2)
+            ;; An interrupted prune can leave just the old outcome.
+            (delete-file (file-name-concat attempts "00000000000000000001.claim"))
+            (should (equal '(:count 0 :more nil) (niwa-journal-cleanup-expired workspace t)))
+            (should (equal '("00000000000000000002.claim" "00000000000000000002.outcome")
+                           (directory-files attempts nil "^[0-9]")))
+            (should (< checks 32))))
+      (delete-directory root t)))
   :doc "drains two full batches and a partial batch of obsolete pairs without recall expiry"
   (let* ((root (make-temp-file "niwa-coordination-gc-" t))
          (workspace (niwa-workspace--create :root root))

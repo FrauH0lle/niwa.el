@@ -439,16 +439,15 @@ before the operation ran."
    "      ;;\n"
    "    verify-latest)\n"
    "      suffix=$payload\n"
-   "      test -n \"$suffix\" || exit 71\n"
-   ;; A glob can silently miss a successor on a directory read error.
    "      export LC_ALL=C\n"
-   "      set -o pipefail\n"
-   "      find -P . -mindepth 1 -maxdepth 1 -printf '%f\\0' |\n"
-   "        while IFS= read -r -d '' entry; do\n"
-   "          [[ $entry = *\"$suffix\" ]] || continue\n"
-   "          test ! -L \"$entry\" || exit 69\n"
-   "          if [[ $entry > \"$leaf\" ]]; then exit 72; fi\n"
-   "        done || exit $?\n"
+   "      [[ $suffix =~ ^[.a-zA-Z0-9_-]+$ ]] || exit 71\n"
+   ;; Rank links above all names, then compare only the maximum.  A shell
+   ;; loop per leaf dominates large histories; a glob can hide read errors.
+   "      latest=$(set -o pipefail\n"
+   "        find -P . -mindepth 1 -maxdepth 1 -name \"*$suffix\" \\( -type l -printf '1%f\\0' -o -printf '0%f\\0' \\) |\n"
+   "          sort -z | tail -z -n 1 | tr -d '\\0') || exit 67\n"
+   "      [[ -z $latest || $latest = 0* ]] || exit 69\n"
+   "      if [[ ${latest:1} > \"$leaf\" ]]; then exit 72; fi\n"
    "      ;;\n"
    ;; Proves a directory still holds exactly the entries once listed, so a
    ;; program can refuse to mutate after something was added or removed.
@@ -484,7 +483,7 @@ before the operation ran."
    "            printf '%s\\0' \"${entry:1}\"\n"
    "          done; } | base64 -w0) || exit 67\n"
    "      ;;\n"
-   "    stat-tree|stat-manifests)\n"
+   "    stat-tree|stat-manifests|list-attempts)\n"
    "      test ! -L \"$leaf\" || exit 69\n"
    "      test -e \"$leaf\" || exit 77\n"
    "      test -d \"$leaf\" || exit 68\n"
@@ -492,6 +491,12 @@ before the operation ran."
    "      cd -P -e -- /proc/self/fd/8 || exit 70\n"
    "      test \"$PWD\" = \"${parent%/}/$leaf\" || exit 70\n"
    "      export LC_ALL=C\n"
+   ;; Keep the remote inventory to attempt leaves and links, not metadata
+   ;; for every capture.  Never follow a link to discover candidates.
+   "      if test \"$op\" = list-attempts; then\n"
+   "        (set -o pipefail; find -P . -mindepth 1 -maxdepth 3 \\( -type l -o -path './*/attempts/*' \\) -printf '%y%P\\0' | base64 -w0) || exit 67\n"
+   "        exit 0\n"
+   "      fi\n"
    ;; A history listing needs timestamps, not the whole artifact tree.
    ;; Include links so the caller can reject them as for `list-directory'.
    "      if test \"$op\" = stat-manifests; then\n"
@@ -800,6 +805,7 @@ parent must not turn into a `Setting current directory' failure."
     (observation-time . "observation-clock")
     (list-directory . "list")
     (list-names . "list-names")
+    (list-attempts . "list-attempts")
     (stat-tree . "stat-tree")
     (stat-manifests . "stat-manifests")
     (verify-list . "verify-list")
@@ -824,7 +830,7 @@ parent must not turn into a `Setting current directory' failure."
   (pcase (plist-get op :op)
     ('read (decode-coding-string payload
                                  (or (plist-get op :coding) 'utf-8-unix)))
-    ((or 'list-directory 'list-names 'stat-tree 'stat-manifests) (split-string payload "\0" t))
+    ((or 'list-directory 'list-names 'list-attempts 'stat-tree 'stat-manifests) (split-string payload "\0" t))
     ('observation-time
      (unless (string-match-p "\\`[0-9]+\\.[0-9]+\\'" payload)
        (signal 'file-error (list "Target observation clock is unavailable" (plist-get op :path))))
