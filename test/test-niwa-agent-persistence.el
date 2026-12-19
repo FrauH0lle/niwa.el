@@ -14,6 +14,7 @@
 (require 'niwa-execution-target)
 (require 'niwa-reminders)
 (require 'niwa-session-artifacts)
+(require 'niwa-session-control-fs)
 (require 'niwa-session-durability)
 (require 'niwa-session-persistence)
 (require 'niwa-session-publication)
@@ -938,7 +939,7 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
         (kill-buffer root-buffer))
       (delete-directory root-dir t)))
 
-  :doc "hydrates a published remote transcript when the fixed cache is missing"
+  :doc "hashes remote transcripts in one batch and hydrates only on access without a fixed cache"
   (let* ((root-dir (make-temp-file "niwa-agent-remote-tree-" t))
          (session (niwa-agent-persistence-test--session root-dir))
          (root-buffer (generate-new-buffer " *agent-remote-root*"))
@@ -949,13 +950,20 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
            :role "default"
            :configuration (niwa-agent-persistence-test--configuration)
            :activity 'idle :conversation-location relative))
-         hydrated-buffer
-         seen)
+         (first (expand-file-name "000001.data" root-dir))
+         (second (expand-file-name "000002.data" root-dir))
+         (digest-a (secure-hash 'sha256 "first"))
+         (digest-b (secure-hash 'sha256 "second"))
+         hydrated-buffer programs seen)
     (unwind-protect
         (progn
           (setf (niwa-session-save-path session) root-dir
                 (niwa-session-agent-registry session)
-                (list (cons "/root/published" record)))
+                (list (cons "/root/published" record)
+                      (cons "/root/task" (niwa-agent-persistence-test--record)))
+                (niwa-session-publication session)
+                `(:artifacts ((,relative :published ,first :sha256 ,digest-a)
+                              ("agents/task.chat.org" :published ,second :sha256 ,digest-b))))
           (with-current-buffer root-buffer
             (org-mode)
             (setq-local niwa--session session)
@@ -964,13 +972,13 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
           (cl-letf (((symbol-function 'file-remote-p)
                      (lambda (path &optional _identification _connected)
                        (and (equal path root-dir) "/mock:")))
-                    ((symbol-function
-                      'niwa-session-artifacts-read-artifact)
-                     (lambda (seen-session logical committed-only)
-                       (should committed-only)
-                       (should (eq session seen-session))
-                       (should (equal relative logical))
-                       t))
+                    ((symbol-function 'niwa-session-control-fs-run-program)
+                     (lambda (ops)
+                       (push ops programs)
+                       `((:status ok :value (:sha256 ,digest-a))
+                         (:status ok :value (:sha256 ,digest-b)))))
+                    ((symbol-function 'niwa-session-artifacts-read-artifact)
+                     (lambda (&rest _) (ert-fail "Preflight transferred transcript contents")))
                     ((symbol-function 'niwa-agent-conversation-hydrate)
                      (lambda (invocation parent logical &optional inspection)
                        (setq seen
@@ -980,6 +988,7 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
                        hydrated-buffer)))
             (niwa-test--with-captured-messages nil
               (niwa-agent-persistence-preflight session)
+              (should (equal programs `(((:op file-hash :path ,first) (:op file-hash :path ,second)))))
               (should (= 0 (niwa-agent-persistence-restore-tree
                             session root-buffer nil)))
               (should-not seen)

@@ -17,6 +17,7 @@
 (require 'niwa-agents)
 (require 'niwa-execution-target)
 (require 'niwa-reminders)
+(require 'niwa-session-control-fs)
 (require 'niwa-structs)
 (require 'niwa-tool-registry)
 (require 'niwa-utilities)
@@ -37,13 +38,6 @@
                               &optional inspection))
 (autoload 'niwa-agent-conversation-hydrate
   "niwa-agent-conversation")
-
-;; `niwa-session-artifacts'
-(declare-function niwa-session-artifacts-read-artifact
-                  "niwa-session-artifacts"
-                  (session logical &optional committed-only))
-(autoload 'niwa-session-artifacts-read-artifact
-  "niwa-session-artifacts")
 
 (define-error 'niwa-agent-persistence-invalid-data
   "Invalid persisted agent data")
@@ -626,25 +620,40 @@ hydration."
 
 (defun niwa-agent-persistence-preflight (session)
   "Verify retained agents against SESSION's publication before taking a lease.
-Read the committed bytes even for idle agents, without opening buffers or
-running hooks.  Manifest membership alone cannot establish readability."
-  (dolist (entry (niwa-session-agent-registry session))
-    (let* ((record (cdr entry))
-           (relative (niwa-agent-record-conversation-location record))
-           (configuration (niwa-agent-record-configuration record)))
-      (condition-case err
-          (progn
-            (unless (niwa-agent-persistence-transcript-path-p relative (niwa-session-save-path session))
-              (error "Invalid retained agent conversation: %s" relative))
-            (unless (and (niwa-agent-configuration-p configuration)
-                         (niwa-agent-request-locals-p (niwa-agent-configuration-request-locals configuration)))
-              (error "Invalid retained agent configuration"))
-            ;; Use the same lazy tool registration and spec resolution as hydration.
-            (niwa-agent-invocation-create (niwa-agent-configuration-agent configuration))
-            (niwa-session-artifacts-read-artifact session relative t))
-        (error
-         (niwa-agent-persistence--refuse-restore
-          (format "%s: %s" (car entry) (error-message-string err))))))))
+Hash all transcripts in one target program.  Only hydration transfers bytes."
+  (let ((artifacts (plist-get (niwa-session-publication session) :artifacts))
+        checks path)
+    (condition-case err
+        (progn
+          (dolist (entry (niwa-session-agent-registry session))
+            (setq path (car entry))
+            (let* ((record (cdr entry))
+                   (relative (niwa-agent-record-conversation-location record))
+                   (configuration (niwa-agent-record-configuration record))
+                   (artifact (cdr (assoc relative artifacts))))
+              (unless (niwa-agent-persistence-transcript-path-p relative (niwa-session-save-path session))
+                (error "Invalid retained agent conversation: %s" relative))
+              (unless (and (niwa-agent-configuration-p configuration)
+                           (niwa-agent-request-locals-p (niwa-agent-configuration-request-locals configuration)))
+                (error "Invalid retained agent configuration"))
+              ;; Use the same lazy tool registration and spec resolution as hydration.
+              (niwa-agent-invocation-create (niwa-agent-configuration-agent configuration))
+              (unless artifact (error "Session artifact is not published: %s" relative))
+              (push (cons path artifact) checks)))
+          (when checks
+            (setq checks (nreverse checks)
+                  path (mapconcat #'car checks ", "))
+            (let ((results (niwa-session-control-fs-run-program
+                            (mapcar (lambda (check)
+                                      (list :op 'file-hash :path (plist-get (cdr check) :published)))
+                                    checks))))
+              (unless (length= results (length checks)) (error "Incomplete transcript digest results"))
+              (dolist (check checks)
+                (setq path (car check))
+                (let ((digest (plist-get (niwa-session-control-fs-program-value (pop results)) :sha256)))
+                  (unless (and digest (equal digest (plist-get (cdr check) :sha256)))
+                    (error "Published transcript failed verification")))))))
+      (error (niwa-agent-persistence--refuse-restore (format "%s: %s" path (error-message-string err)))))))
 
 (defun niwa-agent-persistence-restore-tree
     (session root-buffer readonly-p)

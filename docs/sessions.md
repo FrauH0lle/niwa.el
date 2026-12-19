@@ -3446,8 +3446,9 @@ references it from every other record; decoding copies each record's own. The `R
 bounded preview; history addresses use the retained transcript identity.
 
 Before acquiring a lease or running session hooks, resume validates retained
-identities, parent links and tool specs, and reads and verifies the published
-transcript bytes even for idle agents. A failure prevents opening the session
+identities, parent links and tool specs. One target-side batch verifies all
+published transcript digests, including idle agents, without transferring
+transcript contents. A failure prevents opening the session
 rather than publishing an incomplete registry.
 Resolve the reported problem, migrate the original session with the standalone
 script, or restore from backup before retrying.
