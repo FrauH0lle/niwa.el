@@ -773,6 +773,13 @@ Return nil when INVOCATION has no live conversation buffer."
         (cancel-timer timer))
       (setf (niwa-agent-invocation-transcript-save-timer invocation) nil))))
 
+(defun niwa-agent-conversation-resume (invocation)
+  "Transfer the retained transcript and its pending edits to INVOCATION."
+  (with-current-buffer (niwa-agent-invocation-buffer invocation)
+    ;; The next turn saves this same buffer; the old timer must not publish it.
+    (niwa-agent-conversation--cancel-save niwa--agent-invocation)
+    (setq-local niwa--agent-invocation invocation)))
+
 (defun niwa-agent-conversation-retire (invocation)
   "Retire fenced INVOCATION's local conversation without persisting it.
 The successor owns the durable transcript: cancel this producer's pending

@@ -1201,6 +1201,25 @@
 		   (should-not
 		    (niwa-agent-invocation-transcript-save-timer invocation))))
 
+(niwa-deftest niwa-agent-conversation-resume ()
+  (with-temp-buffer
+    (let* ((old (niwa-agent-invocation--create :buffer (current-buffer)))
+           (next (niwa-agent-invocation--create :buffer (current-buffer)))
+           (niwa-agent-conversation-save-debounce 60))
+      (setq-local niwa--agent-invocation old)
+      (insert "Pending edits")
+      (niwa-agent-conversation-save old t)
+      (let ((timer (niwa-agent-invocation-transcript-save-timer old)))
+        (unwind-protect
+            (progn
+              (should (memq timer timer-idle-list))
+              (niwa-agent-conversation-resume next)
+              (should-not (memq timer timer-idle-list))
+              (should-not (niwa-agent-invocation-transcript-save-timer old))
+              (should (eq niwa--agent-invocation next))
+              (should (buffer-modified-p)))
+          (niwa-agent-conversation--cancel-save old))))))
+
 (niwa-deftest niwa-agent-conversation-retire ()
   ,test
   (test)
