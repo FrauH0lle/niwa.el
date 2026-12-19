@@ -212,8 +212,9 @@ Bundled skills currently include:
   It adds no command or behaviour beyond the tool;
   see [schedule](tools.md#schedule).
 - `pair` — user-only pairing workflow. In Emacs, `$pair [instructions]` asks
-  for the partner model and, when supported, reasoning effort. `C-g` at
-  either prompt cancels the submission and leaves the draft editable. The
+  for the partner model and, when supported, reasoning effort. `C-g` or a
+  session abort at either prompt cancels the submission. The draft stays
+  editable, or a queued follow-up stays pending for another attempt. The
   partner is a general-purpose agent that works as an equal on the task.
 - `learn` — user-invocable durable write-back helper. Repository-derived
   contributor facts go to the nearest applicable `AGENTS.md`; reusable user,

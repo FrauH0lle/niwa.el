@@ -527,31 +527,36 @@ inline command that does not own policy records only the ignored field names."
                    (niwa-skill-source-file skill)))
            :test #'equal))
 
-(defun niwa-skills--read-partner (node origin)
-  "Read a partner model and effort for a directly selected NODE from ORIGIN."
+(defun niwa-skills--read-partner (node origin cancelled-p)
+  "Read a partner for NODE from ORIGIN while CANCELLED-P allows it."
   (let ((skill (plist-get node :skill)))
     (unless (and (eq origin 'user) (plist-get node :root)
                  (not inhibit-interaction) (eq (current-thread) main-thread)
                  (or (not (eq (niwa-skill-source skill) 'project))
                      (niwa-skill-project-trusted-p skill)))
       (user-error "Partner selection requires a direct, trusted skill invocation in Emacs")))
-  (let* ((candidates (or (niwa-model-candidates)
-                         (user-error "No registered gptel models")))
-         (label (completing-read "Partner model: " candidates nil t))
-         (model (or (plist-get (cdr (assoc label candidates)) :model)
-                    (user-error "No partner model selected")))
-         (efforts (niwa-model-supported-efforts model))
-         (effort (and efforts
-                      (completing-read "Partner effort: "
-                                       (cons "default" (mapcar #'symbol-name efforts))
-                                       nil t nil nil "default"))))
-    (prin1-to-string
-     (list :model (substring-no-properties label)
-           :effort (unless (equal effort "default")
-                     (cl-find effort efforts :key #'symbol-name :test #'equal))))))
+  (cl-flet ((choose (prompt choices &optional default)
+              ;; A guest can abort the submission while the minibuffer is open.
+              (prog1 (completing-read prompt choices nil t nil nil default)
+                (when (and cancelled-p (funcall cancelled-p))
+                  (signal 'quit nil)))))
+    (let* ((candidates (or (niwa-model-candidates)
+                           (user-error "No registered gptel models")))
+           (label (choose "Partner model: " candidates))
+           (model (or (plist-get (cdr (assoc label candidates)) :model)
+                      (user-error "No partner model selected")))
+           (efforts (niwa-model-supported-efforts model))
+           (effort (and efforts
+                        (choose "Partner effort: "
+                                (cons "default" (mapcar #'symbol-name efforts))
+                                "default"))))
+      (prin1-to-string
+       (list :model (substring-no-properties label)
+             :effort (unless (equal effort "default")
+                       (cl-find effort efforts :key #'symbol-name :test #'equal)))))))
 
 (cl-defun niwa-skills--preparation-plan
-    (roots origin &key skip-gates)
+    (roots origin &key skip-gates cancelled-p)
   "Return a fully validated dependency preparation plan for ROOTS.
 ROOTS is a list of plists containing :skill, :arguments, :role, and
 :policy-owner-p.  Resolve partner selections after validation, before any
@@ -748,7 +753,7 @@ body injection or hook runs."
               (setf (plist-get node :body)
                     (niwa-skills-preparation-fill-partner
                      (plist-get node :body)
-                     (lambda () (niwa-skills--read-partner node origin))))
+                     (lambda () (niwa-skills--read-partner node origin cancelled-p))))
             (quit (reject 'cancelled "Partner selection cancelled"))
             (error (reject 'partner-selection "%s" (error-message-string err)))))
         (list :status 'ok :roots roots :nodes order)))))
@@ -938,7 +943,7 @@ sanitized `UserPromptExpansion' hook decision."
 Each ROOT is a plist with :skill, :arguments, :role, :policy-owner-p, and an
 optional :display-callback.  CALLBACK receives one atomic aggregate outcome."
   (let ((plan (niwa-skills--preparation-plan
-               roots origin :skip-gates skip-gates)))
+               roots origin :skip-gates skip-gates :cancelled-p cancelled-p)))
     (if (not (eq (plist-get plan :status) 'ok))
         (progn
           (when-let* ((root (car roots)))

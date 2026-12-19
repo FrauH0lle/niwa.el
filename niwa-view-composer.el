@@ -1251,14 +1251,19 @@ This covers the interval before the prompt has been accepted and before
 (defun niwa-view--cancel-pending-submission ()
   "Cancel this view's pending hook or skill preparation, if any."
   (niwa-pending-inputs-cancel-resume)
-  (when niwa-view--prompt-hook-pending
-    (let ((release niwa-view--prompt-hook-on-block))
-      (niwa-prompt-submission-cancel niwa-view--prompt-hook-pending)
-      (setq niwa-view--prompt-hook-pending nil niwa-view--prompt-hook-on-block nil)
-      (when release (funcall release))))
-  (when niwa-view--pending-skill-submission
-    (setf (plist-get niwa-view--pending-skill-submission :cancelled) t)
-    (setq niwa-view--pending-skill-submission nil)))
+  (let ((token niwa-view--pending-skill-submission))
+    (when niwa-view--prompt-hook-pending
+      (let ((release niwa-view--prompt-hook-on-block))
+        (niwa-prompt-submission-cancel niwa-view--prompt-hook-pending)
+        (setq niwa-view--prompt-hook-pending nil niwa-view--prompt-hook-on-block nil)
+        (when release (funcall release))))
+    ;; The hook's release may already have finished this submission.
+    (when (and token (eq token niwa-view--pending-skill-submission))
+      (setf (plist-get token :cancelled) t)
+      (setq niwa-view--pending-skill-submission nil)
+      (when-let* (((buffer-live-p niwa--data-buffer))
+                  (release (plist-get token :on-block)))
+        (funcall release)))))
 
 
 (defun niwa-view--position-in-input-region-p (position)
@@ -2099,7 +2104,7 @@ ON-BUSY is as in `niwa-view--forward-input'."
              input :before-send before-send :after-insert after-insert
              :on-block on-block :on-busy on-busy
              :submitted-draft submitted-draft))
-        (let* ((token (list :cancelled nil))
+        (let* ((token (list :cancelled nil :on-block on-block))
                (submission
                 (list :token token
                       :input input
