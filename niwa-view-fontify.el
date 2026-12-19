@@ -371,7 +371,15 @@ buffer's font-lock refontification cycles."
            ;; Some modes (notably `diff-mode') require a terminating
            ;; newline to fontify the last line.  Exclude it from the result.
            (insert text "\n")
-           (funcall mode)
+           ;; A throwaway buffer needs no interactive commands.  In
+           ;; `python-mode' registering them scans the obarray per fence.
+           (let ((render-buffer (current-buffer))
+                 (register (symbol-function 'eldoc-add-command-completions)))
+             (cl-letf (((symbol-function 'eldoc-add-command-completions)
+                        (lambda (&rest names)
+                          (unless (eq render-buffer (current-buffer))
+                            (apply register names)))))
+               (funcall mode)))
            ;; A mode that installs its `font-lock-defaults' after something
            ;; in its body has already called `font-lock-set-defaults' leaves
            ;; the buffer wired to the stale defaults and fontifies nothing.

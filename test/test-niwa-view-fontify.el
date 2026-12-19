@@ -11,6 +11,7 @@
           (file-name-directory
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
+(require 'niwa-view-fontify)
 (require 'niwa-view-render)
 
 
@@ -129,6 +130,21 @@ The match depends on earlier lines in the same complete buffer."
                "late\n" 'niwa-view-test-late-mode)))
     (should (eq 'font-lock-keyword-face
                 (get-text-property 0 'font-lock-face text))))
+
+  :doc "leaves ElDoc registration to real Python buffers, even during setup"
+  (let ((eldoc-message-commands (obarray-make))
+        (command "python-indent-dedent-line-backspace")
+        registered)
+    (cl-letf (((symbol-function 'niwa-view-test-python-mode)
+               (lambda ()
+                 (python-mode)
+                 (setq registered (intern-soft command eldoc-message-commands))
+                 (with-temp-buffer (python-mode)))))
+      (let ((text (niwa-view--fontify-as
+                   "def f(): pass" 'niwa-view-test-python-mode)))
+        (should (get-text-property 0 'font-lock-face text))
+        (should-not registered)
+        (should (intern-soft command eldoc-message-commands)))))
 
   :doc "leaves Markdown text verbatim when no mode is available"
   (cl-letf (((symbol-function 'niwa-view--markdown-fontify-mode)
