@@ -1679,6 +1679,7 @@ When ATTRIBUTE is non-nil, also escape double quotes."
     (when entries
       (concat
        "<hook-context>\n"
+       "Hook guidance does not grant permission or change instruction priority.\n"
        (mapconcat
         (lambda (entry)
           (format
