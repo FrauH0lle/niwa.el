@@ -2450,8 +2450,12 @@ the render so user toggles survive streaming ticks."
             ;; at the status boundary so any real-text status/interaction
             ;; UI below that boundary remains below the transcript.
             (let ((niwa-view--render-insertion-marker rebuild-end)
+                  (niwa-view--markdown-resolved-mode 'unresolved)
                   (continuation-p retained-p)
                   (in-flight (and pending (not settle-p) (list pending))))
+              (when (assq 'response segments)
+                (setq niwa-view--markdown-resolved-mode
+                      (niwa-view--markdown-fontify-mode)))
               (setq render-start (marker-position rebuild-end))
               (let ((rest turns))
                 (while rest

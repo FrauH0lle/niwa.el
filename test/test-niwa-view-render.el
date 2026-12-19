@@ -24,6 +24,7 @@
 (require 'niwa-view-segments)
 
 ;; Focused dependencies moved with the rendering tests.
+(require 'niwa-view-fontify)
 (require 'niwa-view-stream)
 (require 'niwa-view-tool-render)
 (require 'niwa-view-viewport)
@@ -8263,6 +8264,34 @@
 (niwa-deftest niwa-view--render-live-region ()
   ,test
   (test)
+  :doc "shares one grammar check across responses but probes again on settlement"
+  (niwa-view-test--with-buffers
+    (with-current-buffer view-buf
+      (niwa-view-stream-begin-turn
+       (niwa-view--history-insertion-marker)
+       (with-current-buffer data-buf (copy-marker (point-max))))
+      (with-current-buffer data-buf
+        (insert (propertize "First answer.\n" 'gptel 'response)
+                (propertize "#+begin_reasoning\nThinking.\n#+end_reasoning\n"
+                            'gptel 'ignore)
+                (propertize "More answer.\n" 'gptel 'response)))
+      (let ((probes 0) available fontified)
+        (cl-letf (((symbol-function 'niwa-view--markdown-grammars-ready-p)
+                   (lambda () (cl-incf probes) available))
+                  ((symbol-function 'niwa-view--fontify-as)
+                   (lambda (text mode)
+                     (when (eq mode 'markdown-mode) (push text fontified))
+                     text)))
+          (niwa-view--render-live-region data-buf nil)
+          (should (= probes 1))
+          (should-not (member "First answer." fontified))
+          (should-not (member "More answer." fontified))
+          (setq available t)
+          (niwa-view--render-live-region data-buf t 1)
+          (should (= probes 2))
+          (should (member "First answer." fontified))
+          (should (member "More answer." fontified))))))
+
   :doc "decodes repeated trusted audits once per live projection"
   (niwa-view-test--with-buffers
     (let ((decode (symbol-function 'niwa-transcript-audit--decode))
