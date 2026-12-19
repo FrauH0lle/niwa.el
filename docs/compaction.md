@@ -71,8 +71,11 @@ If Claude compacts mid-turn, Niwa lets that turn continue natively without
 another context edit. On the next turn the model can edit again; a fresh
 conversation uses the retained summary and subsequent work, not the archive.
 
-An unconfirmed stop does not trigger a new prompt. If publishing the change
-fails, Niwa stops instead of sending without a durable history reference.
+An unconfirmed stop does not trigger a new prompt. If Claude reports a hook
+stop but Niwa cannot confirm the handoff, the turn ends with an error. A
+retained agent sends its parent one error result, not its unfinished reply.
+If publishing the change fails, Niwa stops instead of sending without a
+durable history reference.
 See [ADR 0142](adr/0142-edit-the-working-selection.md#claude-code) for the
 receipt and Retry boundaries. [Manual history recovery](sessions.md#external-conversation-references)
 is separate and does not start a turn.

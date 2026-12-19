@@ -765,7 +765,9 @@ Claude already acknowledged is no longer pending and stays delivered."
 
 (defun niwa-claude-code--complete-prompt (owner outcome)
   "Account for OWNER's native OUTCOME and prepare required context continuation."
-  (let ((outcome (niwa-claude-code-usage-complete owner outcome)))
+  ;; Accounting consumes the SDK terminal reason, even without a hook receipt.
+  (let ((hook-stopped (plist-get (niwa-engine-info owner) :niwa-claude-hook-stopped))
+        (outcome (niwa-claude-code-usage-complete owner outcome)))
     (when (niwa-agent-invocation-p owner)
       (niwa-goal-charge-agent-progress owner))
     (when (eq 'success (plist-get outcome :status))
@@ -777,7 +779,8 @@ Claude already acknowledged is no longer pending and stays delivered."
                     (plist-get (niwa-engine-info owner) :niwa-cancelled))
           (niwa-claude-code-agent-next-sample owner t)))
       (if (plist-get (niwa-engine-info owner) :niwa-native-stop)
-          (setq outcome (niwa-claude-code--native-restart-outcome owner outcome))
+          (setq outcome (niwa-claude-code--native-restart-outcome
+                         owner (plist-put outcome :hook-stopped hook-stopped)))
         (when-let* ((content (niwa-claude-code-context-next-prompt owner)))
           (niwa-claude-code--freeze-prompt-usage owner)
           (setq outcome (plist-put outcome :next-prompt content)))))

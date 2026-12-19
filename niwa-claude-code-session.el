@@ -200,9 +200,8 @@ edit and keep native history.  Only root edits notify the next root prompt.
 Otherwise publish the edit and detachment together, then return released history
 and content for a fresh conversation: history before the prompt, INPUT once,
 this turn's work.
-A confirmed stop that cannot restart, or a publication failure, signals: the
-stopped turn has no answer, so it must not settle as one, and no fresh prompt
-is sent."
+If the SDK reports a hook stop but the restart cannot proceed, signal an
+error: the stopped turn has no answer and must not settle as one."
   (let* ((info (niwa-engine-info request))
          (child (and (niwa-agent-invocation-p request) request))
          (scope (if child (niwa-agent-invocation-require-path child) "root")))
@@ -215,6 +214,8 @@ is sent."
         (unless (member niwa-claude-code--edit-missed-note (niwa-session-pending-reminders session))
           (niwa-session-enqueue-pending-reminder session niwa-claude-code--edit-missed-note))
         (niwa-session-ensure-reminder session (niwa-reminders-make-pending-events)))
+      (when (plist-get outcome :hook-stopped)
+        (error "Turn incomplete: Claude stopped at a hook but the context restart was not confirmed"))
       nil)
      (t
       (niwa-claude-code-history-barrier session)

@@ -25,7 +25,7 @@ output). A fresh conversation retires the reading, not the usage totals.
 | --- | --- |
 | Completed tool batch | Request a stop only for an eligible staged edit. Outstanding context, steering or compaction takes priority. |
 | Matching successful hook receipt → SDK `hook_stopped` → ACP `end_turn` | Revalidate ownership and source, then publish the selection and native detachment together. An ordinary reply can also end with `end_turn`; it must never replay the question. |
-| Stop not confirmed | Do not adopt, detach or launch a replacement. A successful turn can carry a missed-edit notice to the next prompt. |
+| Stop not confirmed | Do not adopt, detach or launch a replacement. If the SDK reports `hook_stopped` after our stop request, `end_turn` is not an answer: report an incomplete turn (one errored RESULT for a child). Otherwise preserve the ordinary outcome. The next root prompt can carry a missed-edit notice. |
 | Detachment published, replacement not yet sent | The saved selection supports excerpt recovery. Publish the new ID before dispatch. Neither a deferred save nor a queued batch authorizes a prompt. |
 | Replacement dispatched | Keep completed effects. Explicit root Retry of a failed replacement uses its selected input and discards only the failed replacement's prose and reasoning. |
 | Native compaction publishes a new segment | Continue natively for the rest of this turn. The original prompt is archived, even if the SDK boundary or compact hook was absent. A later turn can edit again using the new summary and tail. |
