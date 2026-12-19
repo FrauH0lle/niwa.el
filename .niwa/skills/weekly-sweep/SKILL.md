@@ -110,7 +110,8 @@ The architecture track runs this skill unattended, with the overrides in
   end their turn between requests: an agent waiting in `wait-for-mail` holds an
   active-turn slot. Send the next request only once
   `sessions://current/agents/` shows it idle;
-  mail to a running agent can be dropped. Every `wait-for-mail` uses a timeout of
+  mail to a running agent is queued until its next safe point, not dropped,
+  but may arrive later than intended. Every `wait-for-mail` uses a timeout of
   20 minutes or less.
 - Live `eval` belongs to the coordinator and returns only scalars or short
   strings. Backend objects carry credentials; never return or print them.
