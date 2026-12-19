@@ -76,8 +76,8 @@ Selecting a directory changes the working directory, not the execution target
 or the checks on protected Niwa state.
 The default role freezes its delegator's selection of context observations.
 A root child inherits the root's selection minus Goal and journal. Under both
-built-ins that leaves workspace guidance, environment and the child's own
-long-running work; Standard also includes the memory index. A child of a named
+built-ins that leaves workspace guidance, the memory index, environment and
+the child's own long-running work. A child of a named
 agent inherits that agent's selection instead. These observations arrive as
 context updates rather than system text.
 

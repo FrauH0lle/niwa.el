@@ -25,6 +25,7 @@
       (make-directory (file-name-concat root ".agents/memory") t)
       (write-region "- [Pref](pref.md) - PREF-MARK prefers tabs\n" nil
                     (file-name-concat root ".agents/memory/MEMORY.md") nil 'silent)
+      (write-region "PREF-BODY" nil (file-name-concat root ".agents/memory/pref.md") nil 'silent)
       (niwa-skills-test--write-skill (file-name-concat root ".niwa/skills") "fixture"
                                      "name: fixture\ndescription: SKILL-DESC" "Fixture body")
       (niwa-skills-install session buffer)
@@ -35,7 +36,8 @@
             (let ((first (send "First DECISION-ONE.")))
               (dolist (text '("RULE-ONE" "<env>"))
                 (should (= 1 (count text first))))
-              (should (= (if (eq ',preset 'niwa-standard) 1 0) (count "PREF-MARK" first)))
+              (should (= 1 (count "PREF-MARK" first)))
+              (should-not (string-search "PREF-BODY" first))
               (dolist (text '("SKILL-DESC" "## Skills" "## Tools"
                               "## Resources" "## Journal" "## Agent Choices"))
                 (should-not (string-search text first))))

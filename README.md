@@ -1485,7 +1485,7 @@ that can be checked into version control. `AGENTS.local.md` is loaded after
 `AGENTS.md` in each directory for private checkout-specific guidance.
 
 When a prompt profile selects memory, the first 200 lines of each configured
-memory index are included. Standard and worker select it; Minimal, explorer,
+memory index are included. Standard, Minimal and worker select it; explorer,
 verifier, reviewer and context-summary requests do not. The default
 memory roots are `.niwa/memory/`,
 `.agents/memory/`, `memory/` under `niwa-user-dir` (default

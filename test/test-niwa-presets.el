@@ -598,7 +598,7 @@
   (let ((niwa-preset--registry nil)
         (gptel--known-presets nil)
         (standard '(workspace-config memory environment active-goal goal-policy long-running-work))
-        (minimal '(workspace-config environment active-goal goal-policy long-running-work)))
+        (minimal '(workspace-config memory environment active-goal goal-policy long-running-work)))
     (niwa-tools-register)
     (niwa--define-presets)
     (with-temp-buffer

@@ -272,8 +272,9 @@ and its day, at the cost of running half an hour "early" in wall terms on one
 night a year. Firing a repeated wall time only once matches what a calendar
 entry means; firing twice would duplicate work with no request for it.
 
-Fresh workspace runs start without prior conversation history. Minimal omits
-automatic memory indexes; the run can still consult permitted memory and notes.
+Fresh workspace runs start without prior conversation history. Both presets
+include memory indexes so fresh runs can discover relevant topics without
+loading their bodies.
 Bound jobs opt into conversation continuity, keeping the session's normal
 engine and tool selection.
 

@@ -638,8 +638,8 @@ system instructions and automatic context:
   `niwa-unattended-default-preset` to nil selects Standard for new jobs.
   Neither setting changes how `agent-start` inherits from its caller.
 
-Both select workspace configuration, environment, active Goal and policy,
-and long-running work when applicable. Only Standard selects the memory index.
+Both select workspace configuration, the memory index, environment,
+active Goal and policy, and long-running work when applicable.
 Neither selects journal, skills, specialist listing or resource observations.
 `:context-components` sets `niwa-context-components`, the observations a root
 receives: `t` selects every retained component. The short native descriptions
@@ -670,7 +670,7 @@ The built-in selection is deliberate:
 | Consumer | Role/tone/context |
 | --- | --- |
 | Standard | Interactive role, objective, task policy, tone, progress, completion, references, memory use/save policy, skill policy, workspace config, memory index, environment, Goal, long-running work |
-| Minimal | Autonomous role, interactive task policy, skill policy, workspace config, environment, Goal, long-running work |
+| Minimal | Autonomous role, interactive task policy, skill policy, workspace config, memory index, environment, Goal, long-running work |
 | Worker | Worker role, task policy, report tone, memory use/save policy, tool orchestration, resources, workspace config, memory index, environment, skill policy, tools, skills, long-running work |
 | Explorer | Explorer role, task policy, report tone, tool orchestration, resources, workspace config, environment, skill policy, tools, skills |
 | Verifier | Verifier role, task policy, report tone, tool orchestration, resources, workspace config, environment, tools, long-running work |

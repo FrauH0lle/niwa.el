@@ -124,7 +124,7 @@
                                t "eval" :expression "(niwa-call-tool \"read\" :file_path \"niwa://presets/niwa-minimal\")")))
           (let ((via-eval (minimal)))
             (should (string-search "Roles: reviewer, verifier, explorer, worker" via-eval))
-            (should (string-search "Context: workspace-config, environment" via-eval)))
+            (should (string-search "Context: workspace-config, memory, environment" via-eval)))
           (setf (niwa-session-tool-catalog niwa--session) nil)
           (should (string-search "Roles: none" (minimal))))
         (should-not payloads)))))

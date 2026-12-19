@@ -134,10 +134,9 @@ The stable `memory-policy` owns relevance, authority, and freshness. The short
 including model-initiated saves. The manual owns format, routing, index updates,
 and forget semantics; Read retrieves it as `niwa://docs/memory.md`.
 
-Standard (`niwa-standard`), the interactive default, automatically delivers
+Standard (`niwa-standard`) and Minimal (`niwa-minimal`) automatically deliver
 visible roots and index excerpts as retained `context-memory` reminders on
-both engines. Minimal (`niwa-minimal`) omits automatic index delivery and
-does not check indexes for that purpose. A custom preset can select or omit
+both engines, not linked topic bodies. A custom preset can select or omit
 `memory` in `:context-components`. This selection does not change authorized
 explicit lookups through `memory://` or erase already delivered history.
 

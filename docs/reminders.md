@@ -323,8 +323,8 @@ system prefix. Each changed section delivers its complete current contents with
 an explicit notice that other previously supplied state remains applicable.
 Unchanged sections remain in retained history. Delivery is checked against actual
 selected history; missing current observations can be redelivered after compaction,
-filtering or restore. Standard selects `context-memory` for automatic delivery;
-Minimal does not. See [memory prompt inclusion](memory-curated.md#prompt-inclusion-and-delivery)
+filtering or restore. Both built-ins deliver `context-memory` automatically.
+See [memory prompt inclusion](memory-curated.md#prompt-inclusion-and-delivery)
 for index availability and role selection. Explicitly configured custom date
 reminders remain available. See
 [retained instruction context](architecture.md#retained-instruction-context).

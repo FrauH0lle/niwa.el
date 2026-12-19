@@ -7,8 +7,7 @@ selective by default: optional saves should preserve durable context useful to
 future work. Explicit user requests to save, forget, or ignore memory take
 precedence over package preferences about what is worth retaining.
 
-The interactive Standard preset delivers the curated index automatically;
-Minimal omits it. See
+Standard and Minimal deliver the curated index automatically. See
 [prompt inclusion and delivery](memory-curated.md#prompt-inclusion-and-delivery)
 for role selection and explicit lookups.
 

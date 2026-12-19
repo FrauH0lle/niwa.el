@@ -586,7 +586,7 @@ don't bypass a tool denial. Manual: niwa://docs/tools/eval.md."
                :refresh-buffer (current-buffer))))
   (niwa-define-preset niwa-minimal
     :description "Minimal: autonomous tasks with fewer native tools"
-    :context-components '(workspace-config environment active-goal goal-policy long-running-work)
+    :context-components '(workspace-config memory environment active-goal goal-policy long-running-work)
     :tools `((:tool "bash" :default-description ,niwa-preset--short-bash)
              (:tool ("niwa" "eval") :default-description ,niwa-preset--short-eval)
              ,@niwa-preset--shared-catalog)
