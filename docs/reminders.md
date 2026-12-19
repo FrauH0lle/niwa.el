@@ -288,6 +288,8 @@ audit record: it survives save and reload and is never sent to a provider.
 The gptel prompt says a request over the limit gets one automatic summary as
 a last resort. The [dispatcher](compaction.md#user-model) runs it once before
 refusing, because the model cannot edit a request that has not been sent.
+A switch to a model with a smaller window instead lets the current model
+[trim first](compaction.md#user-model) when its context does not fit.
 
 ### Context meter (opt-in)
 

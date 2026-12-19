@@ -165,8 +165,9 @@ earlier turns. An over-budget estimate
 records `context-refused` with the estimated and usable tokens, not a dispatch
 or a new usage baseline. That conversation then gets one automatic summary at
 target pressure, even with model-directed context, because the model cannot
-edit before its request is sent. This covers a switch to a model with a smaller
-window. The summary needs `niwa-compact-auto` and compactable history; a legacy
+edit before its request is sent. This is also the fallback after a switch to a
+model with a smaller window, which is checked first (below). The summary needs
+`niwa-compact-auto` and compactable history; a legacy
 gate summary that just ran for the same dispatch counts as that attempt. Once
 a request is sent, a later overflow in the same tool loop gets its own. The
 rebuilt request is checked again. If it still does not fit, or no summary can
@@ -175,6 +176,31 @@ the summary ran, was skipped or did not start, without consuming
 its reminders or undoing completed tools. The estimate is not a provider token
 count. Compact manually or use a larger window; the summary request must also
 fit its own budget.
+
+A root conversation's switch to a model or preset whose usable input is below
+both the current model's and the current context is settled at switch time.
+The context is the current engine's last meter reading, so a switch from
+Claude Code to gptel uses Claude's, else the transcript estimate. The model
+and preset menus, `/model` and a Note's settings ask once, in this order:
+trim first, where the current model gets one generated turn to bring its
+working context below 90% of the new limit with `(niwa-context-buffer)` and the
+switch follows when it settles; compact; or cancel. Compact between gptel
+models runs Niwa's summary after switching. From Claude Code, native history
+only becomes local at the first gptel request, so compact switches and that
+request's overflow summary (above) runs before sending; without
+`niwa-compact-auto` that choice is not offered. A Claude Code target compacts
+natively on its next request. Trimming needs model-directed context,
+so legacy compaction offers only compact or cancel. The trim turn is not Goal
+work: it is not charged to an active Goal, though the Goal continues on the
+new model once it settles. Stopping
+the trim turn keeps the old model, while a failed one still switches. A trim
+turn that cannot start, for example on a held model, switches at once and
+leaves no prompt when readiness refuses it. Another switch while the trim
+runs replaces the waiting one. A browser collaborator's change and batch Emacs
+ask no one: they trim when available and otherwise switch at once. A switch
+that fits, one during another running turn and new agents or scheduled
+sessions proceed without a question or extra turn. When trimming falls short,
+the overflow summary above remains.
 
 A retained agent whose turn ended this way is held: mail stays queued but
 neither `send-message` nor a wake starts it, so it cannot resend the same

@@ -63,7 +63,8 @@ Start BODY with :no-presets t when it defines its own parent preset."
 (defun niwa-roster-test--turn (prompt calls &optional compact origin job child-reply outcome)
   "Send PROMPT from ORIGIN, attempt CALLS after COMPACT, then stop JOB.
 ORIGIN is nil for the root, t for a wake-up, `goal' for an idle Goal
-continuation, a role to spawn or an idle agent's path for a follow-up.
+continuation, a role to spawn, an idle agent's path for a follow-up or a
+function that starts a generated root turn.
 CHILD-REPLY answers a nested agent request without running CALLS again.
 Expect root OUTCOME, defaulting to success.
 Return names, input, combined results,
@@ -141,6 +142,7 @@ schemas and individual tool replies in order."
               (not (niwa-agent-control-active-turn-p niwa--session)))))
          ((eq origin 'goal)
           (should (eq 'dispatched (niwa-goal-continue-if-idle niwa--session buffer))))
+         ((functionp origin) (funcall origin))
          (origin
             (let* ((now (niwa-schedule-now)) (niwa-schedule-clock (lambda () now)))
               (niwa-view--ensure buffer)

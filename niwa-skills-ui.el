@@ -42,6 +42,8 @@
 (declare-function niwa--run-session-start-hooks "niwa-chat" (source))
 (autoload 'niwa--dispatch-request "niwa-chat")
 (autoload 'niwa--run-session-start-hooks "niwa-chat")
+(declare-function niwa-model-switch "niwa-model-switch" (buffer provider switch &optional unattended))
+(autoload 'niwa-model-switch "niwa-model-switch")
 
 ;; `niwa-collaboration'
 (declare-function niwa-browser "niwa-collaboration" ())
@@ -356,13 +358,16 @@ current buffer belongs to a live session pair."
   (if (and args (not (string-blank-p args)))
       (let ((trimmed (string-trim args)))
         (if-let* ((provider (niwa-model-resolve-provider trimmed t)))
-            (let ((session niwa--session))
+            (let ((session niwa--session) (buffer (current-buffer)))
               (if session
-                  (niwa-model-set-session-provider
-                   session provider (current-buffer))
+                  (niwa-model-switch
+                   buffer provider
+                   (lambda ()
+                     (niwa-model-set-session-provider session provider buffer)
+                     (message "Model set to %s" trimmed)))
                 (setq-local gptel-backend (plist-get provider :backend)
-                            gptel-model (plist-get provider :model)))
-              (message "Model set to %s" trimmed))
+                            gptel-model (plist-get provider :model))
+                (message "Model set to %s" trimmed)))
           (let ((model (intern trimmed)))
             (setq-local gptel-model model)
             (message "Model set to %s" model))))

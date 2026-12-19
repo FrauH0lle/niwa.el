@@ -727,7 +727,10 @@ A hook that stops the turn pauses the Goal through here as well."
          (context (plist-get info :context))
          (buffer (plist-get info :buffer)))
     (when (and (not (plist-member info :niwa-goal-id))
-               (not (and (listp context) (eq (plist-get context :turn-trigger) 'scheduled-wake)))
+               ;; A wake-up or a model switch's trim turn is not Goal work.
+               (not (and (listp context)
+                         (memq (plist-get context :turn-trigger)
+                               '(scheduled-wake model-switch-trim))))
                (not (or (plist-get info :niwa-agent-invocation)
                         (niwa-tools--buffer-local-agent-invocation buffer)))
                (not (niwa-goal--context-summary-request-p info))

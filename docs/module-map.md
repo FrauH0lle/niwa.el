@@ -32,6 +32,7 @@ Data model
   niwa-journal-evidence.el  frozen completed transcript and bounded session working notes
   niwa-journal-pins.el      source-session and publication retention for captures
   niwa-models.el           model tier/provider resolution, context budget
+  niwa-model-switch.el     context fit when a model or preset switch shrinks the usable input
   niwa-model-resource.el   configured model links, capabilities and passive readiness
   niwa-model-defaults.el   default provider and per-role overrides (chat, Router, task, worker), remembered per-provider choices
   niwa-implementation-policy.el strict serializable implementation record, exact model resolution, current root policy

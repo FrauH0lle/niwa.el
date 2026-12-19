@@ -28,15 +28,22 @@ A present nil effort selects the provider default."
     (when (or buffer-read-only niwa-session--read-only-mode)
       (user-error "Note conversation is read-only"))
     (niwa-session-artifacts-assert-mutation-authority niwa--session data)
-    (when (plist-member settings :preset)
-      (niwa-preset-apply (plist-get settings :preset) data))
-    (when (plist-member settings :provider)
-      (niwa-model-set-session-provider
-       niwa--session (niwa-model-resolve-provider (plist-get settings :provider)) data))
-    (when (plist-member settings :effort)
-      (niwa-model-set-session-effort niwa--session (plist-get settings :effort) data))
-    (niwa-menu--refresh-plan-approval niwa--session))
-  (force-mode-line-update t))
+    (let ((session niwa--session)
+          (provider (if (plist-member settings :provider)
+                        (niwa-model-resolve-provider (plist-get settings :provider))
+                      (and (plist-member settings :preset)
+                           (niwa-model-switch-preset-provider (plist-get settings :preset))))))
+      (niwa-model-switch
+       data provider
+       (lambda ()
+         (when (plist-member settings :preset)
+           (niwa-preset-apply (plist-get settings :preset) data))
+         (when (plist-member settings :provider)
+           (niwa-model-set-session-provider session provider data))
+         (when (plist-member settings :effort)
+           (niwa-model-set-session-effort session (plist-get settings :effort) data))
+         (niwa-menu--refresh-plan-approval session)
+         (force-mode-line-update t))))))
 
 (defun niwa-note-settings--values (scope)
   "Return current settings owned by SCOPE."

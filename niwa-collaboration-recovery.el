@@ -29,6 +29,10 @@
 (declare-function niwa-coordination-approve-assignment-model
                   "niwa-coordination" (session provider))
 (autoload 'niwa-coordination-approve-assignment-model "niwa-coordination")
+(declare-function niwa-model-switch "niwa-model-switch" (buffer provider switch &optional unattended))
+(declare-function niwa-model-switch-preset-provider "niwa-model-switch" (name))
+(autoload 'niwa-model-switch "niwa-model-switch")
+(autoload 'niwa-model-switch-preset-provider "niwa-model-switch")
 
 ;; `niwa-collaboration'
 (declare-function niwa-collaboration--guest-text "niwa-collaboration" (value))
@@ -186,13 +190,17 @@ A nil BACKEND refreshes every owner."
             session buffer (or (niwa-collaboration--guest-text value)
                                (user-error "Empty session name"))))
           ("model"
-           (niwa-model-set-session-provider
-            session (or (cdr (assoc value (niwa-model-candidates)))
-                        (user-error "Model is unavailable"))
-            buffer)
-           (niwa-coordination-approve-assignment-model session value)
-           ;; The previous provider's login no longer gates this session.
-           (niwa-recovery-clear session "authentication"))
+           (let ((provider (or (cdr (assoc value (niwa-model-candidates)))
+                               (user-error "Model is unavailable"))))
+             ;; No Emacs user to ask: an oversized context is trimmed first.
+             (niwa-model-switch
+              buffer provider
+              (lambda ()
+                (niwa-model-set-session-provider session provider buffer)
+                (niwa-coordination-approve-assignment-model session value)
+                ;; The previous provider's login no longer gates this session.
+                (niwa-recovery-clear session "authentication"))
+              t)))
           ("effort"
            (let ((effort (and (stringp value)
                               (cl-find value (niwa-model-supported-efforts gptel-model)
@@ -205,7 +213,8 @@ A nil BACKEND refreshes every owner."
           ("preset"
            (let ((name (and (stringp value) (intern-soft value))))
              (unless (assq name niwa-preset--registry) (user-error "Preset is unavailable"))
-             (niwa-preset-apply name buffer)))
+             (niwa-model-switch buffer (niwa-model-switch-preset-provider name)
+                                (lambda () (niwa-preset-apply name buffer)) t)))
           ("history"
            (unless (member (or value "root")
                            (niwa-collaboration-recovery--recoverable-histories session))

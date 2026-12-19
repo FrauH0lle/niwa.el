@@ -695,7 +695,7 @@ is returned here."
 (defvar niwa-turn-settled-functions nil
   "Abnormal hook run in a root chat buffer once its turn settles.
 Each function receives the terminal outcome symbol, such as `success',
-`error' or `abort'.  A failing function is reported and does not stop
+`error' or `aborted'.  A failing function is reported and does not stop
 settlement.")
 
 (autoload 'niwa-schedule-settle-wake "niwa-schedule")

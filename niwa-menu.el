@@ -14,6 +14,10 @@
 (require 'niwa-cockpit)
 (require 'niwa-models)
 (autoload 'niwa-launch-preview "niwa-launch-policy")
+(declare-function niwa-model-switch "niwa-model-switch" (buffer provider switch &optional unattended))
+(declare-function niwa-model-switch-preset-provider "niwa-model-switch" (name))
+(autoload 'niwa-model-switch "niwa-model-switch")
+(autoload 'niwa-model-switch-preset-provider "niwa-model-switch")
 
 ;; `gptel'
 (declare-function gptel--model-name "ext:gptel" (model))
@@ -1470,11 +1474,14 @@ nothing to restore."
                   (niwa-coordination-approve-assignment-model session provider))
      :update
      (lambda (provider effort)
-       (niwa-model-set-session-provider
-        session (niwa-model-resolve-provider provider) buffer)
-       (niwa-model-set-session-effort session effort buffer)
-       (niwa-menu--refresh-plan-approval session)
-       (force-mode-line-update t)))))
+       (let ((provider (niwa-model-resolve-provider provider)))
+         (niwa-model-switch
+          buffer provider
+          (lambda ()
+            (niwa-model-set-session-provider session provider buffer)
+            (niwa-model-set-session-effort session effort buffer)
+            (niwa-menu--refresh-plan-approval session)
+            (force-mode-line-update t))))))))
 
 (defun niwa-menu--open-goal ()
   "Open the Goal cockpit surface."
@@ -1518,9 +1525,15 @@ nothing to restore."
                         niwa-preset--registry))
          (name (intern (completing-read "Preset: " names nil t))))
     (niwa-cockpit-call-in-data
-     (niwa-menu--context) #'niwa-preset-apply name)
-    (force-mode-line-update t)
-    (message "niwa: preset set to %s for this session" name)))
+     (niwa-menu--context)
+     (lambda ()
+       (let ((buffer (current-buffer)))
+         (niwa-model-switch
+          buffer (niwa-model-switch-preset-provider name)
+          (lambda ()
+            (niwa-preset-apply name buffer)
+            (force-mode-line-update t)
+            (message "niwa: preset set to %s for this session" name))))))))
 
 (defun niwa-menu--open-tools ()
   "Open the tools cockpit surface."
