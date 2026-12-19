@@ -149,16 +149,20 @@ Only compare recorded provenance; never open a path taken from PROOF."
     (unless (length= matches 1) (error "Unverified transcript evidence"))
     (car matches)))
 
+(defun niwa-history-search--restore (bytes)
+  "Restore verified transcript BYTES into the empty current buffer."
+  ;; Starting Org on populated storage scans the whole segment for settings.
+  (niwa--transcript-org-mode)
+  (insert (decode-coding-string bytes 'utf-8-unix))
+  (niwa-transcript-restore-properties))
+
 (defun niwa-history-search-restore-artifact (publication logical)
   "Restore verified LOGICAL from PUBLICATION into the empty current buffer."
-  (insert (decode-coding-string
-           (condition-case nil
-               (niwa-session-artifacts--read-published-artifact publication logical)
-             ;; Storage errors can name both the generation and the segment.
-             (error (error "Published conversation unavailable or failed verification")))
-           'utf-8-unix))
-  (niwa--transcript-org-mode)
-  (niwa-transcript-restore-properties))
+  (niwa-history-search--restore
+   (condition-case nil
+       (niwa-session-artifacts--read-published-artifact publication logical)
+     ;; Storage errors can name both the generation and the segment.
+     (error (error "Published conversation unavailable or failed verification")))))
 
 (defun niwa-history-search--private-start (data number)
   "Find the first position in segment NUMBER owned by the session in DATA.
@@ -378,9 +382,7 @@ For grep, project verified segments into DIRECTORY and yield their maps."
                     (unwind-protect
                         (progn
                           (with-current-buffer buffer
-                            (insert (decode-coding-string bytes 'utf-8-unix))
-                            (niwa--transcript-org-mode)
-                            (niwa-transcript-restore-properties))
+                            (niwa-history-search--restore bytes))
                           (iter-yield 'projection)
                           (with-current-buffer buffer
                             (push (niwa-history-search--turn-parts number data (and owner caller) t t) parts))
@@ -389,8 +391,9 @@ For grep, project verified segments into DIRECTORY and yield their maps."
                 (when (and (not (equal damaged-sid sid)) (= number (plist-get data :current-segment)))
                   (iter-yield 'temporary-preparation)
                   (let* ((name (niwa-resource-encode-component sid))
-                         (result (niwa-history-search--root-document
-                                  (concat "sessions://" name "/history/root") (apply #'append (nreverse parts))))
+                         (result (iter-yield-from
+                                  (niwa-history-search--root-document
+                                   (concat "sessions://" name "/history/root") (apply #'append (nreverse parts)))))
                          (coding-system-for-write 'utf-8-unix))
                     (write-region (cdar (plist-get result :resource-search-documents)) nil
                                   (file-name-concat directory "history" name) nil 'silent)
@@ -479,7 +482,7 @@ the same ID in PUBLICATION's LOGICAL segment, never search by text."
           (push (list id :incomplete) parts))))
     parts))
 
-(defun niwa-history-search--root-document (root parts)
+(iter-defun niwa-history-search--root-document (root parts)
   "Map visible lines of PARTS to ROOT and their verified exchanges."
   (let ((bad (make-hash-table :test #'equal))
         (base (concat (file-name-directory root) "turns/")) texts links)
@@ -489,12 +492,18 @@ the same ID in PUBLICATION's LOGICAL segment, never search by text."
       (when (and text (not (string-empty-p text)))
         (when texts (push root links))
         (push text texts)
-        (let ((target (if (and id (not (gethash id bad))) (concat base id) root)))
-          (dotimes (_ (1+ (cl-count ?\n text))) (push target links)))))
+        (let ((target (if (and id (not (gethash id bad))) (concat base id) root))
+              (start 0))
+          (push target links)
+          (while (setq start (string-search "\n" text start))
+            (push target links)
+            (cl-incf start)))
+        (iter-yield 'turn-links)))
     (let* ((result (niwa-resource-conversation-document root (string-join (nreverse texts) "\n\n")))
            (document (cdar (plist-get result :resource-search-maps))))
       ;; The first document selects link mode even when its transcript is empty.
       (plist-put document :turn-links (vconcat (nreverse links)))
+      (iter-yield 'snapshot)
       result)))
 
 (defun niwa-history-search--turn-results (base parts operation)
@@ -577,7 +586,8 @@ the same ID in PUBLICATION's LOGICAL segment, never search by text."
                               ((and turns (not (nth 3 components)))
                                (niwa-history-search--turn-results (concat root "/") (apply #'append (nreverse parts)) operation))
                               ((and (not turns) (eq operation 'grep))
-                               (niwa-history-search--root-document root (apply #'append (nreverse parts))))
+                               (iter-yield-from
+                                (niwa-history-search--root-document root (apply #'append (nreverse parts)))))
                               (t (string-join (nreverse parts) "\n\n")))
                       :head (plist-get publication :head)))))
 

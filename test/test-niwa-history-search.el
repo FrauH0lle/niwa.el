@@ -495,7 +495,8 @@ SEEN-SCRATCHES extended with this query's root."
          (native-helper (symbol-function 'niwa-execution-start-helper))
          (native-process (symbol-function 'make-process)))
     (unwind-protect
-        (dolist (phase '(discovery reads restoration projection temporary-preparation search))
+        (dolist (phase '(discovery reads restoration projection temporary-preparation
+                         turn-links snapshot search))
           (let* ((niwa-history-search--cache (make-hash-table :test #'equal))
                  (niwa-history-search--cache-bytes 0)
                  (before (directory-files temporary-file-directory nil "^niwa-history-search-"))
