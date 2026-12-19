@@ -6211,6 +6211,44 @@
         (should (string-search "2 system reminders (context-meter, date-change)"
                                (niwa-view-render-test--view-text)))))))
 
+(niwa-deftest niwa-view-steering-audit-hidden ()
+  (dolist (restored '(nil t))
+    (niwa-view-test--with-buffers
+      (niwa-view-test--insert-data data-buf "Plan the change.\n" nil)
+      (niwa-view-test--insert-data
+       data-buf "(:name \"wait-for-mail\" :args nil)\n\nUser steering received\n"
+       '(tool . "wait-mail"))
+      (niwa-view-test--insert-data
+       data-buf (concat (niwa-transcript-audit-steering "Steer this way") "\n") nil)
+      (niwa-view-test--insert-data data-buf "Steered.\n" 'response)
+      (with-current-buffer data-buf
+        (when restored
+          (let ((bounds (gptel--get-buffer-bounds)))
+            (set-text-properties (point-min) (point-max) nil)
+            (gptel--restore-props bounds)
+            (niwa-transcript-restore-properties t)))
+        (let ((record (car (niwa-transcript-audit-records (buffer-string) 'steering))))
+          (should (eq 'steering (plist-get record :type)))
+          (should (equal record (car (read-from-string (prin1-to-string record)))))))
+      (with-current-buffer view-buf
+        (niwa-view--full-rerender)
+        (let ((text (niwa-view-render-test--view-text)))
+          (should-not (string-search "hook audit" text))
+          (should-not (string-search "#<marker" text))
+          (should (string-search "Steer this way" text))
+          (should (string-search "Steered." text)))))))
+
+(niwa-deftest niwa-view-generic-hook-audit-omits-source ()
+  (with-temp-buffer
+    (insert "abc")
+    (let ((text (niwa-view--format-hook-audit-block
+                 (list :type 'unknown-kind :value 1
+                       :source (niwa-view-disclosure-source-range
+                                (current-buffer) 1 3))
+                 t)))
+      (should (string-search "(:type unknown-kind :value 1)" text))
+      (should-not (string-search "#<marker" text)))))
+
 (niwa-deftest niwa-view-mailbox-receipt-hidden ()
   (dolist (restored '(nil t))
     (dolist (placement '(response tool mailbox))
