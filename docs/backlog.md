@@ -483,13 +483,12 @@ already cached. Repeat each pair in both orders. Find when editing pays for
 itself by pricing cache hits, misses, output and any extra lookups separately.
 Compare actual summaries per completed task, not just threshold crossings.
 
-**Calibrate continuation estimates separately.** In 118 matched Astra root
-calls immediately before compaction (Dec 10–16), the estimate exceeded actual
-input by a median 51.6k tokens. Compare the full-request estimate with previous
-measured input plus request growth. For exact replay, also test previous
-measured input and output plus only the new material after replay. Check
-encrypted reasoning, images, prefix changes, missing usage and worst
-underestimates before changing admission.
+**Exact continuation replay remains open.** The [paired calibration](compaction.md#continuation-estimate-calibration)
+found more Codex undercounts with both alternatives. Existing logs lack
+complete request pairs with measured usage. On suitable approved recordings,
+verify prefix and output replay before adding only new material to previous
+input and output. Check encrypted reasoning, images, changed prefixes,
+missing usage and worst near-window deficits before changing admission.
 Hold the estimator fixed when comparing editing policies.
 
 ### Model-controlled execution and workflow

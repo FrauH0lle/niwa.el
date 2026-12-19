@@ -343,6 +343,93 @@ local `niwa-compact-estimation-image-token-estimate` heuristic. This estimate
 only decides whether to compact before a continuation request; the next
 provider-reported usage baseline remains authoritative.
 
+### Continuation estimate calibration
+
+Keep the full-request estimate. Both alternatives reduced mean absolute
+error on every model, but on Codex they turned many overestimates into
+undercounts. On GPT-6.3 Astra, for example, using request growth increased
+undercounts from 7 to 1,573 and the worst shortfall from 2,962 to 3,684
+tokens. The historical median excess of 51,626.5 tokens reproduces on the
+118 GPT-6.3 Astra root calls immediately before compaction on Dec 10–16,
+2026. That selected sample does not measure overflow risk.
+
+**What was replayed.** In 75 session logs (excluding backups), the shipped
+admission predicate reproduced all 15,369 root continuation decisions from
+recorded estimates, target and summary thresholds and eligibility: 15,128
+below threshold, 237 admitted and 4 above threshold with auto-compaction
+disabled. The recorded runtime revisions use the same media-aware chars/4
+estimator as `bd8f0dca`. This is decision replay, **not exact request
+replay**: [telemetry](telemetry.md#prompt-cache-efficiency) retains no
+request bodies. The gate also precedes final reminder injection. The ACP
+benchmark archives include Sonnet traces, tool exchanges and scripted
+usage but no complete provider request pairs with measured usage. Claude
+Code/ACP has no matched calls for any model, and agent calls have no
+corresponding root gate.
+
+**Matching.** In log order, match a non-compacting `compaction-threshold-evaluated`
+with a request ID to the preceding root finish and next root start/finish
+in the same session, request, backend and model. Match start to finish by
+call ID and check the gate baseline against the previous usage. Require
+successful, complete usage and positive input (uncached plus cached, not
+cumulative). Exclude ambiguous matches and an interleaved Sol turn with
+overlapping calls: adjacent estimates in that turn can differ by 70,885
+tokens across streams. Do not score missing or zero usage: 28 root finishes
+had no usage and four reported success with zero input. This leaves 14,785
+matched calls in 39 sessions, Nov 21–Dec 18, 2026.
+
+For a like-for-like comparison, require two consecutive matched gates and
+matched top-level tool completions (13,957 calls in 38 sessions):
+
+- **Full** is the recorded estimate `F` of the realized request at the gate.
+- **Growth** is previous measured input plus `F − previous F`.
+- **Results** is previous measured input and output plus the sum of
+  top-level `tool-finished` result characters divided by four, rounded down.
+  This proxy misses material outside the recorded strings. It does not
+  establish that the previous output was replayed exactly.
+
+Signed error is estimated minus measured input tokens per call; negative
+means undercount. Error columns show mean / nearest-rank p95, rounded to
+whole tokens. The last column counts underestimates and gives the largest
+deficit.
+
+| Engine / model | Paired calls | Estimate | Signed error | Absolute error | Under: count / tokens |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Codex gpt-6.3-astra | 9,251 | Full | +34,329 / +59,387 | 34,331 / 59,387 | 7 / 2,962 |
+| | | Growth | +813 / +1,573 | 866 / 1,583 | 1,573 / 3,684 |
+| | | Results | +196 / +891 | 352 / 1,056 | 2,301 / 3,455 |
+| Codex gpt-6.2-astra | 1,220 | Full | +26,216 / +65,166 | 26,368 / 65,166 | 21 / 19,358 |
+| | | Growth | +551 / +1,753 | 658 / 1,849 | 318 / 5,190 |
+| | | Results | +93 / +717 | 362 / 1,124 | 368 / 12,472 |
+| Codex gpt-6.2-sol | 3,366 | Full | +71,076 / +158,450 | 71,164 / 158,450 | 77 / 4,634 |
+| | | Growth | +782 / +1,725 | 855 / 1,745 | 654 / 4,621 |
+| | | Results | +123 / +597 | 306 / 998 | 738 / 4,683 |
+| DeepSeek deepseek-v4-flash | 120 | Full | −2,300 / −1,054 | 2,300 / 4,102 | 120 / 5,020 |
+| | | Growth | −103 / +470 | 216 / 947 | 104 / 1,134 |
+| | | Results | +115 / +995 | 363 / 1,012 | 33 / 1,423 |
+
+**What drove the worst misses.** Full can carry a deficit already present
+in the previous request. Growth removes that deficit but misses increases
+in token density or material not reflected in the gate delta. These are
+the observed differences, not tokenizer or payload diagnoses:
+
+| Model | Worst paired Full: previous deficit → current | Worst Growth: estimated → measured increase | Worst Results: estimated → measured increase |
+| --- | ---: | --- | --- |
+| 6.3 Astra | 2,946 → 2,962 | 4,232 → 7,916 (two reads and shell output) | 4,461 → 7,916 (same batch) |
+| 6.2 Astra | 19,403 → 19,358 | 13,989 → 19,179 (four reads and shell output) | 2,278 → 14,750 (seven wrapped WebFetch results) |
+| 6.2 Sol | 3,486 → 4,634 | 31,637 → 36,258 (tool search and four reads) | 31,575 → 36,258 (same batch) |
+| V4 Flash | 4,946 → 5,020 | 705 → 1,839 (wrapped tool result) | 186 → 1,609 (wrapped agent wait) |
+
+Including calls without a comparable predecessor raises the worst Full
+deficit to **19,403** on 6.2 Astra (217,074 estimated vs 236,477 measured;
+even the previous input was 233,884). The gate already exceeded 201,600
+but auto-compaction was disabled. No matched input exceeded its target's
+usable budget; the smallest margin was 10,884. This excludes the unsent
+originals of compacted requests and cannot bound future misses. Flash's
+128 matched calls reached only 53,724 of 980,000 usable tokens. Just 15
+paired calls across models had zero cached input; cache hits do not prove
+prefix identity. The logs cannot isolate encrypted reasoning, images,
+prefix edits or late additions, or validate a missing-usage fallback.
+
 ## Request flow
 
 The first automatic gate is installed as a gptel prompt transform. It
