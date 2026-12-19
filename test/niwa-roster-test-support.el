@@ -74,12 +74,14 @@ schemas and individual tool replies in order."
          (agent (or (niwa-agent-p origin) (stringp origin)))
          (niwa-coordination-test--answers '("Done"))
          (niwa-coordination-test--payloads nil)
-         (pending calls) (index 0) schemas input results system)
+         (pending calls) (index 0) schemas input results system caller)
     (cl-labels
         ((transport (fsm)
-           (let ((root (eq buffer (plist-get (gptel-fsm-info fsm) :buffer))))
+           (let* ((sender (plist-get (gptel-fsm-info fsm) :buffer))
+                  (root (eq buffer sender)))
+             (unless caller (setq caller sender))
              ;; A retained agent's result can wake the parent during settlement.
-             (if (or (and agent root) (and child-reply (not root)))
+             (if (or (and agent root) (and child-reply (not (eq caller sender))))
                  (let ((niwa-coordination-test--answers (list (if root "Received" child-reply))))
                    (niwa-coordination-test--transport fsm))
                (run-calls fsm))))

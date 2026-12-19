@@ -1541,7 +1541,10 @@ hooks:
                (lambda (n) (and (equal n "explorer") agent))))
       (let ((skill (niwa-skill--create
                     :name "demo" :context 'fork :agent "explorer")))
-        (should (eq agent (niwa-skills--build-fork-agent skill))))))
+        (let ((fork (niwa-skills--build-fork-agent skill)))
+          (should (equal (niwa-agent-name fork) (niwa-agent-name agent)))
+          (should (niwa-agent-tools-fixed-p fork))
+          (should-not (niwa-agent-tools-fixed-p agent))))))
 
   :doc "named-agent path returns nil for unknown agent"
   (cl-letf (((symbol-function 'niwa-agent-get) (lambda (_) nil)))
@@ -1626,7 +1629,8 @@ hooks:
     (should (equal "skill_demo" (plist-get dispatched :task-name)))
     (should (equal "prepared body" (plist-get dispatched :message)))
     (let ((keys (plist-get dispatched :keys)))
-      (should (eq agent (plist-get keys :agent)))
+      (should (equal (niwa-agent-name agent) (niwa-agent-name (plist-get keys :agent))))
+      (should (niwa-agent-tools-fixed-p (plist-get keys :agent)))
       (should (equal "none" (plist-get keys :context)))
       (should (equal '(:tier fast) (plist-get keys :model)))
       (should (eq 'high (plist-get keys :effort)))

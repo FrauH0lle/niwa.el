@@ -188,6 +188,7 @@ skills."
   (model-invocable-p t)
   (context 'inline)
   agent
+  (tools :unrestricted)
   (bridge-tools :unrestricted)
   model
   effort
@@ -549,11 +550,11 @@ entries are filtered out so they cannot shadow `$0'/`$1'/etc."
                         (string-match-p "\\`[0-9]+\\'" n)))
                   names)))
 
-(defun niwa-skills--parse-bridge-tools (plist source-file)
-  "Return PLIST's Eval bridge tool restriction for SOURCE-FILE."
-  (if (not (plist-member plist :bridge-tools))
+(defun niwa-skills--parse-tool-list (plist key source-file)
+  "Return PLIST's tool restriction at KEY for SOURCE-FILE."
+  (if (not (plist-member plist key))
       :unrestricted
-    (let ((value (plist-get plist :bridge-tools)))
+    (let ((value (plist-get plist key)))
       (unless (or (null value)
                   (and (listp value)
                        (cl-every (lambda (name)
@@ -561,8 +562,8 @@ entries are filtered out so they cannot shadow `$0'/`$1'/etc."
                                         (not (string-blank-p name))))
                                  value)))
         (user-error
-         "Malformed bridge-tools in %s: expected a list of tool names"
-         source-file))
+         "Malformed %s in %s: expected a list of tool names"
+         (substring (symbol-name key) 1) source-file))
       (delete-dups (copy-sequence value)))))
 
 (defun niwa-skills-intersect-bridge-tools (left right)
@@ -780,7 +781,10 @@ supplied, owns local warnings independently of persisted WORKSPACE state."
      :model-invocable-p (not (niwa-skills--coerce-bool disable-model nil))
      :context context
      :agent (and (stringp agent) agent)
-     :bridge-tools (niwa-skills--parse-bridge-tools plist source-file)
+     :tools (if (eq context 'fork)
+                (niwa-skills--parse-tool-list plist :tools source-file)
+              :unrestricted)
+     :bridge-tools (niwa-skills--parse-tool-list plist :bridge-tools source-file)
      :model (and model
                  (cond
                   ((stringp model) model)

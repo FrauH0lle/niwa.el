@@ -50,6 +50,7 @@
 
 ;; `niwa-agents'
 (declare-function niwa-agent--create "niwa-agents" (&rest args))
+(declare-function niwa-agent-for-skill "niwa-agents" (agent tools bridge named))
 (declare-function niwa-agent-get "niwa-agents" (name))
 (declare-function niwa-agent-invocation-hook-rules
                   "niwa-agents" (cl-x) t)
@@ -57,6 +58,7 @@
 (declare-function niwa-plan-read-only-p "niwa-agents"
                   (&optional session))
 (autoload 'niwa-agent--create "niwa-agents")
+(autoload 'niwa-agent-for-skill "niwa-agents")
 (autoload 'niwa-agent-get "niwa-agents")
 (autoload 'niwa-agent-invocation-hook-rules "niwa-agents")
 (autoload 'niwa-agent-name "niwa-agents")
@@ -1094,52 +1096,26 @@ contribute only instruction context."
                 outcome)))
    :origin origin :skip-gates skip-gates))
 
-(defun niwa-skills--build-parent-inherited-agent (skill)
-  "Build a synthetic `niwa-agent' for SKILL with no `agent' field.
-
-Captures the calling buffer's current gptel state at spawn time
-and returns a `niwa-agent' struct named `skill:<skill-name>'.
-The agent inherits the parent's system prompt directly; tools are
-inherited via the request-locals snapshot captured by
-`niwa-agent-exec-run' at dispatch time, which carries the
-calling buffer's `gptel-tools' through to the spawned agent
-buffer.
-"
-  (let* ((skill-name (niwa-skill-name skill))
-         (agent-name (concat "skill:" skill-name))
-         (parent-system (and (boundp 'gptel-system-prompt)
-                             gptel-system-prompt))
-         (agent
-          (niwa-agent--create
-           :name agent-name
-           :description (or (niwa-skill-description skill)
-                            (format "Parent-inherited fork of skill %s"
-                                    skill-name))
-           :tools nil
-           :system-prompt (or parent-system "")
-           :max-turns nil
-           :reminders nil)))
-    agent))
-
 (defun niwa-skills--build-fork-agent (skill)
-  "Return a `niwa-agent' struct to use for SKILL's fork dispatch.
-
-If SKILL declares an `agent' field, look it up in the registry
-and return that agent.  Returns nil for unknown agent names so
-the caller can produce an `unknown-agent' outcome.
-
-If SKILL does not declare an `agent' field, build a synthetic
-parent-inherited agent via
-`niwa-skills--build-parent-inherited-agent'.  The synthetic
-agent's name is `skill:<skill-name>'; system prompt is
-snapshotted from the calling buffer's `gptel-system-prompt';
-tools propagate through the spawn path's request-locals capture."
-  (let ((agent-name (niwa-skill-agent skill)))
-    (cond
-     ((and (stringp agent-name) (not (string-empty-p agent-name)))
-      (niwa-agent-get agent-name))
-     (t
-      (niwa-skills--build-parent-inherited-agent skill)))))
+  "Return SKILL's caller-bounded agent, or nil for an unknown role."
+  (let* ((name (niwa-skill-name skill))
+         (role (niwa-skill-agent skill))
+         (named (and role (not (string-empty-p role))))
+         (agent (if named (niwa-agent-get role)
+                  (niwa-agent--create
+                   :name (concat "skill:" name)
+                   :description (or (niwa-skill-description skill) name)
+                   :system-prompt (or (bound-and-true-p gptel-system-prompt) ""))))
+         (tools (niwa-skill-tools skill))
+         (bridge (niwa-skills-intersect-bridge-tools
+                  tools (niwa-skill-bridge-tools skill))))
+    (when agent
+      (niwa-agent-for-skill
+       agent tools (if niwa--current-request
+                       (niwa-skills-intersect-bridge-tools
+                        bridge (niwa-request-bridge-tools niwa--current-request))
+                     bridge)
+       named))))
 
 (defun niwa-skills--fork-task-name (session skill-name)
   "Return an unused retained-agent task name for SKILL-NAME in SESSION."

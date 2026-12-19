@@ -72,28 +72,26 @@
   (should (eq (niwa-skills--coerce-context "inline") 'inline))
   (should (eq (niwa-skills--coerce-context nil) 'inline)))
 
-(niwa-deftest niwa-skills--parse-bridge-tools ()
+(niwa-deftest niwa-skills--parse-tool-list ()
   ,test
   (test)
 
   :doc "distinguishes an omitted restriction from an explicit empty one"
-  (progn
+  (dolist (key '(:tools :bridge-tools))
     (should (eq :unrestricted
-                (niwa-skills--parse-bridge-tools nil "SKILL.md")))
-    (should (null
-             (niwa-skills--parse-bridge-tools
-              '(:bridge-tools nil) "SKILL.md"))))
+                (niwa-skills--parse-tool-list nil key "SKILL.md")))
+    (should (null (niwa-skills--parse-tool-list (list key nil) key "SKILL.md"))))
 
   :doc "normalizes a declared closed list"
   (should (equal '("read" "grep")
-                 (niwa-skills--parse-bridge-tools
-                  '(:bridge-tools ("read" "grep" "read")) "SKILL.md")))
+                 (niwa-skills--parse-tool-list
+                  '(:bridge-tools ("read" "grep" "read")) :bridge-tools "SKILL.md")))
 
   :doc "rejects scalar, blank, and non-string entries"
   (dolist (value '("read" ("read" "") ("read" bash)))
     (should-error
-     (niwa-skills--parse-bridge-tools
-      (list :bridge-tools value) "SKILL.md")
+     (niwa-skills--parse-tool-list
+      (list :bridge-tools value) :bridge-tools "SKILL.md")
      :type 'user-error)))
 
 (niwa-deftest niwa-skills-intersect-bridge-tools ()

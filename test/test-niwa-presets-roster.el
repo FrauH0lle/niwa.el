@@ -477,6 +477,51 @@
       (should (string-search "ask is not available" denied))))
   (preset) niwa-standard niwa-minimal)
 
+(niwa-deftest niwa-presets-roster-fork (:quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply ',preset)
+    (niwa-skills-test--write-skill
+     (file-name-concat root ".niwa/skills") "probe"
+     (concat "name: probe\ndescription: Check a file\ncontext: fork\n" ,restriction)
+     "Inspect fork-proof.txt")
+    (niwa-skills-install session buffer)
+    (write-region "parent access" nil (file-name-concat root "fork-proof.txt") nil 'silent)
+    (pcase-let ((`(,names ,input ,result . ,_)
+                 (niwa-roster-test--turn
+                  "$probe"
+                  (if (member "read" ',expected)
+                      '(("read" :file_path "fork-proof.txt"))
+                    '(("eval" :expression "(niwa-call-tool \"read\" :file_path \"fork-proof.txt\")"))))))
+      (should (string-search "Inspect fork-proof.txt" input))
+      (should (equal (sort names #'string<) ',expected))
+      (should (string-search "parent access" result))))
+  (preset restriction expected)
+  niwa-standard "" ("apply-patch" "bash" "eval" "read" "send-message")
+  niwa-minimal "" ("bash" "eval" "send-message")
+  niwa-standard "bridge-tools: []" ("apply-patch" "bash" "eval" "read")
+  niwa-standard "tools: [read, unknown]" ("read"))
+
+(niwa-deftest niwa-presets-roster-nested-fork (:quiet t)
+  (niwa-roster-test--with-engines
+    (niwa-preset-apply 'niwa-standard)
+    (niwa-skills-test--write-skill
+     (file-name-concat root ".niwa/skills") "probe"
+     (concat "name: probe\ndescription: Check a file\ncontext: fork\n" ,restriction) "Inspect a file")
+    (niwa-skills-install session buffer)
+    (let* ((broad (niwa-agent--create :name "broad" :description "Work" :system-prompt "Work."
+                                      :tools '((:tool "read") (:tool "eval") (:tool "bash"))))
+           (niwa-agent--registry (cons (cons "broad" broad) niwa-agent--registry))
+           (role (niwa-agent--create :name "checker" :description "Check" :system-prompt "Check."
+                                     :tools '((:tool "read") (:tool "skill"))))
+           (parent (niwa-roster-test--turn "Check" '(("skill" :name "probe")) nil role nil "Checked"))
+           (child (niwa-roster-test--turn "Check again" nil nil "/root/checker/skill_probe")))
+      (should (string-search "Checked" (nth 2 parent)))
+      (should (equal (sort (car parent) #'string<) '("note-write" "read" "send-message" "skill")))
+      (should (equal (sort (car child) #'string<) ',expected))))
+  (restriction expected)
+  "" ("note-write" "read" "send-message" "skill")
+  "agent: broad\ntools: [read, eval, bash, skill]" ("read"))
+
 (niwa-deftest niwa-presets-roster-plan (:quiet t)
   (dolist (preset '(niwa-standard niwa-minimal custom-plan))
     (niwa-roster-test--with-engines

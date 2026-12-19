@@ -116,6 +116,11 @@ Named roles get native send-message; a default child inherits its delegator's
 native tools and gets native send-message only when its inherited catalog permits
 send-message, so a request restriction never grants it.
 
+[Forked skills](skills.md#fork-tools) use the invoking conversation's tool
+grants as their ceiling on both gptel and Claude Code. A synthetic
+`skill:NAME` child inherits like a general-purpose agent, without automatic
+named-role extras. A skill's `tools` list or explicit role can narrow that set.
+
 `context` defaults to `none`, so the complete initial `message` is the
 child's sole assigned task and no parent dialogue is copied. Explicit `all`
 copies the complete effective parent conversation, and a positive decimal

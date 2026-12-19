@@ -32,6 +32,7 @@
 (declare-function gptel--model-name "ext:gptel-request" (model))
 (declare-function gptel-backend-name "ext:gptel-request" (cl-x) t)
 (declare-function gptel-backend-p "ext:gptel-request" (cl-x))
+(declare-function gptel-tool-description "ext:gptel-request" (cl-x) t)
 (defvar gptel-tools)
 
 ;; `niwa-hooks'
@@ -70,6 +71,7 @@
 (autoload 'niwa-tools--ctx-tool-catalog "niwa-tools")
 (autoload 'niwa-tools--buffer-context "niwa-tools")
 (autoload 'niwa-tools--eval-roster "niwa-tools")
+(autoload 'niwa-tools--listing-engine "niwa-tools")
 (autoload 'niwa-tools--permitted-inspections "niwa-tools")
 (autoload 'niwa-tools--restriction "niwa-tools")
 
@@ -81,6 +83,8 @@
   (name nil :type string)
   (description nil :type string)
   (tools nil :type list)
+  ;; A skill can bind tools before the model-dependent prompt freezes.
+  (tools-fixed-p nil :type boolean)
   (system-prompt nil :type (or string function))
   (context-components nil :type list)
   (max-turns nil :type (or null integer))
@@ -235,12 +239,27 @@ becomes native here too, but only when the inherited catalog permits it."
 
 (defun niwa-agent--declared-specs (agent)
   "Return AGENT's declared tool specs with user extras appended."
-  (if (niwa-agent-frozen-p agent)
+  (if (or (niwa-agent-frozen-p agent) (niwa-agent-tools-fixed-p agent))
       (niwa-agent-tools agent)
     (let* ((name (niwa-agent-name agent))
            (extras
             (alist-get (intern name) niwa-agent-extra-tool-specs)))
       (append (niwa-agent-tools agent) extras))))
+
+(defun niwa-agent--inherited-specs (restriction)
+  "Return the delegator's inspections and specialist specs under RESTRICTION.
+Resolve the delegator from the buffer, not an unrelated dynamic engine.
+Freeze membership, not transient Plan or Goal visibility."
+  (let* ((owner (niwa-tools--buffer-context))
+         (catalog (and owner (niwa-tools--ctx-tool-catalog owner)))
+         (roster (and catalog (niwa-tools--eval-roster
+                               owner :include-hidden t :restriction restriction))))
+    (append
+     (niwa-tools--permitted-inspections owner restriction)
+     (cl-loop for (path . _summary) in catalog
+              for tool = (niwa-tool-get (cadr path) (car path))
+              when (and tool (member (niwa-tool-call-name tool) roster))
+              collect (list :discoverable (list :tool (copy-tree path)))))))
 
 (defun niwa-agent--effective-specs (agent)
   "Return AGENT's tool specs merged with user-declared extras.
@@ -250,30 +269,15 @@ Combines `niwa-agent-tools' with any matching entry in
 the built-in set stays stable; user extras are appended.  An unfrozen
 default role also inherits the caller's effective specialist identities.
 Freezing these explicit specs preserves membership on later invocations."
-  (let* ((name (niwa-agent-name agent))
-         (base (niwa-agent--declared-specs agent)))
+  (let ((name (niwa-agent-name agent))
+        (base (niwa-agent--declared-specs agent)))
     ;; Restored frozen specs still need their lazy tool groups registered.
     (niwa-tool-ensure "note-write")
     (cond
-     ((niwa-agent-frozen-p agent) base)
+     ((or (niwa-agent-frozen-p agent) (niwa-agent-tools-fixed-p agent)) base)
      ((equal name "default")
-      ;; Preparation may finish from an async callback during another tool's
-      ;; dispatch.  Inherit from the delegating buffer, like request locals,
-      ;; not from that unrelated dynamic engine binding.
-      (let* ((owner (niwa-tools--buffer-context))
-             (catalog (and owner (niwa-tools--ctx-tool-catalog owner)))
-             ;; A later follow-up can leave Plan.  Freeze capability membership,
-             ;; not this turn's transient visibility; dispatch filters each turn.
-             (restriction (niwa-tools--restriction niwa--current-request))
-             (roster (and catalog (niwa-tools--eval-roster
-                                   owner :include-hidden t :restriction restriction))))
-        (append
-         base
-         (niwa-tools--permitted-inspections owner restriction)
-         (cl-loop for (path . _summary) in catalog
-                  for tool = (niwa-tool-get (cadr path) (car path))
-                  when (and tool (member (niwa-tool-call-name tool) roster))
-                  collect (list :discoverable (list :tool (copy-tree path)))))))
+      (append base (niwa-agent--inherited-specs
+                    (niwa-tools--restriction niwa--current-request))))
      (t
       (cl-delete-duplicates
        (append base
@@ -282,6 +286,50 @@ Freezing these explicit specs preserves membership on later invocations."
                (when (niwa-agent--specs-contain-tool-p base "agent-start")
                  niwa-agent--control-tool-specs))
        :test #'equal)))))
+
+(defun niwa-agent--fork-native-tools ()
+  "Return native grants from the invoking conversation's provider offer."
+  (let* ((engine (niwa-tools--listing-engine))
+         (info (and engine (niwa-engine-info engine)))
+         (admitted (mapcar #'niwa-tool-for-gptel (plist-get info :tools))))
+    ;; A composer fork owns a workflow request but no provider turn.
+    (if (or (not engine) (and (niwa-request-p engine) (not (plist-get info :backend))
+                              (not (plist-member info :tools))))
+        gptel-tools
+      ;; A projected inspection-only read is not an ordinary file grant.
+      (seq-filter (lambda (provider) (memq (niwa-tool-for-gptel provider) admitted))
+                  gptel-tools))))
+
+(defun niwa-agent-for-skill (agent tools bridge named)
+  "Return a copy of AGENT bounded by the caller, TOOLS and BRIDGE.
+NAMED means the skill also selects a role with its own tool grants."
+  (niwa-tool-ensure "send-message")
+  (let* ((fork (copy-niwa-agent agent))
+         (inherited (niwa-agent--inherited-specs bridge))
+         (role (and named (niwa-tool-resolve (niwa-agent--effective-specs agent))))
+         (permitted (and role (append (plist-get role :active)
+                                      (plist-get role :discoverable))))
+         specs catalog)
+    (dolist (spec inherited)
+      (let ((grant (if (eq (car spec) :discoverable) (cadr spec) spec)))
+        (if (eq (car grant) :inspect)
+            (when (and (or (not named) (member spec (plist-get role :inspections)))
+                       (or (eq tools :unrestricted)
+                           (member (format "inspect:%s" (cadr grant)) tools)))
+              (push spec specs))
+          (let* ((path (cadr grant)) (tool (niwa-tool-get (cadr path) (car path))))
+            (when (or (not named) (memq tool permitted))
+              (push (list path) catalog)
+              (push spec specs))))))
+    (dolist (provider (niwa-agent-default-native-tools catalog (niwa-agent--fork-native-tools)))
+      (when-let* ((tool (niwa-tool-for-gptel provider))
+                  ((or (not named) (memq tool permitted)))
+                  ((or (eq tools :unrestricted) (member (niwa-tool-call-name tool) tools))))
+        (push (list :tool (list (niwa-tool-category tool) (niwa-tool-name tool))
+                    :description (gptel-tool-description provider)) specs)))
+    (setf (niwa-agent-tools fork) (nreverse specs)
+          (niwa-agent-tools-fixed-p fork) t)
+    fork))
 
 (defun niwa-agent-has-tool-p (agent name)
   "Return non-nil if AGENT's effective grants include call NAME, even deferred."

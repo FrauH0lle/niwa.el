@@ -503,7 +503,7 @@ Current fields include:
 - `user-invocable`, `disable-model-invocation`
 - `bridge-tools`
 - `model`, `effort`
-- `context`, `agent`
+- `context`, `agent`, [`tools` (fork only)](#fork-tools)
 - `paths`
 - `hooks` (skill-scoped hooks active during invocation)
 
@@ -798,12 +798,27 @@ uses one fixed Git runner that disables pagers, replacement objects,
 filesystem monitors, external diffs, and text conversion. Tool selection comes
 from the agent's tool list, not request-scoped bash rules.
 
+## Fork tools
+
+With `context: fork`, the child inherits the invoking conversation's native
+tools, specialist catalog and inspection grants, not the root preset's.
+As for general-purpose delegation, `send-message` becomes native only if
+already permitted. Standard forks can read files directly; Minimal forks
+can read through eval. A parent without eval cannot give it to a fork.
+
+`tools: [read, grep]` limits the fork to those existing grants. Use exact
+tool names or `inspect:FAMILY` for inspections. Omit `tools` to inherit;
+`tools: []` leaves the fork without tools. An explicit `agent` also limits
+the fork to that role's grants. Neither field can add permission. These
+limits apply to the child, not body preparation or inline commands.
+
 ## eval bridge tools
 
 `bridge-tools` narrows live eval calls and deferred grants, including those
 promoted when eval is unavailable. Omission leaves the roster unchanged;
 `[]` excludes bridge calls and deferred grants, not independent native grants.
-Stacked skills intersect their lists with the request roster.
+Stacked skills intersect their lists with the request roster. A fork also
+intersects its deferred grants with the caller's and skill's `bridge-tools`.
 
 For [inspection grants](tools.md#inspection-grants), use `inspect:FAMILY`,
 for example `bridge-tools: [inspect:executions]` for deferred live status
