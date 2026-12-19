@@ -433,9 +433,11 @@ so backend parsers read its call metadata once and retain the entire result."
                                     (niwa-history--prepared-hash
                                      (buffer-substring position next)))))
                       (setq position next))))
-                (when selection
+                (setq groups (nreverse groups))
+                (when (and selection
+                           (niwa-working-context-applies-p groups selection buffer))
                   (let ((projected (niwa-working-context-project
-                                    selection (nreverse groups) (buffer-string))))
+                                    selection groups (buffer-string))))
                     (erase-buffer)
                     (insert projected))))
               prompt))

@@ -171,7 +171,7 @@ LIMIT excludes siblings in the current, still incomplete batch."
   "Return the latest native selection if GROUPS still match its source."
   (let* ((spans (niwa-transcript-audit-buffer-spans 'native-selection (niwa-working-context--begin)))
          (record (plist-get (car (last spans)) :record)))
-    (and record (niwa-working-context--matches-p groups record) record)))
+    (and record (niwa-working-context-applies-p groups record (current-buffer)) record)))
 
 (defun niwa-claude-code-history-commit-edit (request)
   "Record REQUEST's acknowledged selection before publishing detachment."

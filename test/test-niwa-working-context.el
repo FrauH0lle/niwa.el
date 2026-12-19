@@ -23,6 +23,7 @@
 (require 'niwa-reminders)
 (require 'niwa-tool-render-data)
 (require 'niwa-transcript-restore)
+(require 'niwa-utilities)
 (require 'niwa-working-context)
 (require 'niwa-workspace)
 
@@ -283,6 +284,25 @@
       (should-error (niwa-working-context--slots groups (list :keys '(("a" . "original"))
                                                              :slots (list slot)))))
     (should (equal (niwa-working-context--slots groups nil) '((0))))))
+
+(niwa-deftest niwa-working-context-applies-p
+  (:quiet t)
+  ,test
+  (test)
+  :doc "reports a stale selection once per buffer and segment"
+  (let ((groups '(((:id "a" :source-hash "h") 0 1) ((:id "b" :source-hash "changed") 1 2)))
+        (stale '(:keys (("a" . "h") ("b" . "old")) :slots ((0) (1))))
+        (reports 0))
+    (cl-letf (((symbol-function 'niwa-diagnostic-message)
+               (lambda (&rest _) (cl-incf reports))))
+      (with-temp-buffer
+        (should (niwa-working-context-applies-p groups '(:keys (("a" . "h"))) (current-buffer)))
+        (dotimes (_ 2)
+          (should-not (niwa-working-context-applies-p groups stale (current-buffer))))
+        (should (= 1 reports))
+        ;; Topic selection and rotation exclude the segment start silently.
+        (should-not (niwa-working-context-applies-p (cdr groups) stale (current-buffer)))
+        (should (= 1 reports))))))
 
 (provide 'test-niwa-working-context)
 ;;; test-niwa-working-context.el ends here

@@ -145,7 +145,7 @@ NATIVE allows Claude to check the same transcript boundary independently."
       ;; An edited batch can precede the first selectable one.  Rotation
       ;; can copy the receipt without copying even that first batch.
       (when (and record
-                 (if groups (niwa-working-context--matches-p groups record)
+                 (if groups (niwa-working-context-applies-p groups record (current-buffer))
                    (niwa-working-context-batch-span (car (plist-get record :keys)))))
         record))))
 
@@ -160,6 +160,24 @@ NATIVE allows Claude to check the same transcript boundary independently."
   (let ((keys (plist-get record :keys)))
     (equal keys (mapcar (lambda (g) (niwa-working-context--key (car g)))
                         (seq-take groups (length keys))))))
+
+(defvar-local niwa-working-context--stale nil
+  "First batch keys of segments whose stale selection was reported.")
+
+(defun niwa-working-context-applies-p (groups record owner)
+  "Return non-nil if RECORD still selects from GROUPS.
+Report a stale RECORD once per OWNER buffer and segment.  A missing first
+batch is expected: topic selection or rotation excluded the segment start."
+  (or (niwa-working-context--matches-p groups record)
+      (let ((first (car (plist-get record :keys))))
+        (when (and (member first (mapcar (lambda (g) (niwa-working-context--key (car g)))
+                                         groups))
+                   (not (member first (buffer-local-value 'niwa-working-context--stale owner))))
+          (with-current-buffer owner (push first niwa-working-context--stale))
+          (niwa-diagnostic-message
+           (niwa-diagnostic-scope owner)
+           "Saved working context no longer matches its transcript; using full history"))
+        nil)))
 
 (defun niwa-working-context--slots (groups record)
   "Validate RECORD against GROUPS and extend it with newly completed batches."
