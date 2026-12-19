@@ -7,6 +7,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'gptel)
+(require 'gptel-org)
 (require 'gptel-transient)
 (require 'niwa-session-persistence)
 (require 'helpers
@@ -16,6 +17,7 @@
                load-file-name
                byte-compile-current-file))
           "helpers"))
+(require 'niwa-chat)
 (require 'niwa-cockpit)
 (require 'niwa-gptel-bridge)
 (require 'niwa-hooks)
@@ -553,6 +555,39 @@
                      (niwa-gptel-bridge--tool-steer-advice
                       #'list 'calls nil info))))))
 
+(niwa-deftest niwa-gptel-bridge--entry-properties (:quiet t)
+  ,test
+  (test)
+  :doc "a composer send reads session settings, not a quoted Org subtree"
+  (let ((installed (advice-member-p #'niwa-gptel-bridge--steer-advice
+                                    'gptel-send--steer))
+        (org-use-property-inheritance t)
+        (org-global-properties '(("GPTEL_MODEL" . "foreign")))
+        (subtree "* Example\n:PROPERTIES:\n:GPTEL_MODEL: quoted\n:END:\nText\n"))
+    (unwind-protect
+        (progn
+          (niwa-gptel-bridge-install)
+          (niwa-gptel-bridge-test--with-buffers
+            (with-current-buffer data-buf
+              (should (eq (nth 3 (gptel-org--entry-properties)) 'foreign))
+              (insert subtree)
+              (should (eq (nth 3 (gptel-org--entry-properties)) 'quoted))
+              (cl-letf (((symbol-function 'gptel-request)
+                         (lambda (&rest _) (throw 'request-model gptel-model))))
+                (should
+                 (eq (catch 'request-model
+                       (niwa--dispatch-request
+                        nil (lambda ()
+                              (should (eq (nth 3 (gptel-org--entry-properties (point)))
+                                          'quoted))
+                              (with-temp-buffer
+                                (org-mode)
+                                (insert subtree)
+                                (should (eq (catch 'request-model (gptel-send)) 'quoted)))
+                              (gptel-send))))
+                     'gpt-5.5))))))
+      (unless installed (niwa-gptel-bridge-uninstall)))))
+
 (niwa-deftest niwa-gptel-bridge-install ()
   ,test
   (test)
@@ -582,6 +617,8 @@
         (progn
           (niwa-gptel-bridge-install)
           (niwa-gptel-bridge-uninstall)
+          (should-not (advice-member-p #'niwa-gptel-bridge--entry-properties
+                                       'gptel-org--entry-properties))
           (dolist (command '(gptel-send--steer gptel--suffix-steer))
             (should-not
              (advice-member-p #'niwa-gptel-bridge--steer-advice command)))

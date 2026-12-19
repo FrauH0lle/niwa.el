@@ -46,6 +46,11 @@
 (autoload 'niwa-view--send-root "niwa-view-composer")
 (defvar niwa-view--side-conversation-p)
 
+;; `org'
+(declare-function org-element-create "org-element-ast"
+                  (type &optional props &rest children))
+(defvar org-use-property-inheritance)
+
 ;; `transient'
 (defvar transient--prefix)
 (defvar transient-post-exit-hook)
@@ -110,8 +115,22 @@ OVERLAY and INFO identify the original gptel confirmation UI."
        "Use niwa's permission feedback or composer to steer")
     (funcall orig-fn calls overlay info)))
 
+(defun niwa-gptel-bridge--entry-properties (orig-fn &rest args)
+  "Call ORIG-FN with ARGS, using an empty Org entry for composer sends.
+Session settings live in buffer locals (ADR 0110).  Let gptel bind those
+defaults without searching the transcript for each setting or inheriting
+properties from a quoted heading.  Preserve explicit position lookups."
+  (if (and (null args)
+           (eq (bound-and-true-p niwa--dispatching) (current-buffer))
+           (buffer-live-p niwa--view-buffer))
+      (let ((org-use-property-inheritance nil))
+        (funcall orig-fn (org-element-create 'org-data)))
+    (apply orig-fn args)))
+
 (defun niwa-gptel-bridge-install ()
-  "Route native gptel steering through niwa's accepted-input path."
+  "Route gptel configuration and steering through the owning niwa session."
+  (advice-add 'gptel-org--entry-properties :around
+              #'niwa-gptel-bridge--entry-properties)
   (advice-add 'gptel-menu :before #'niwa-gptel-bridge--assert-menu-backend)
   (dolist (command '(gptel-send--steer gptel--suffix-steer))
     (advice-add command :around #'niwa-gptel-bridge--steer-advice))
@@ -119,7 +138,9 @@ OVERLAY and INFO identify the original gptel confirmation UI."
               :around #'niwa-gptel-bridge--tool-steer-advice))
 
 (defun niwa-gptel-bridge-uninstall ()
-  "Remove niwa's native gptel steering routing."
+  "Remove niwa's native gptel configuration and steering routing."
+  (advice-remove 'gptel-org--entry-properties
+                 #'niwa-gptel-bridge--entry-properties)
   (advice-remove 'gptel-menu #'niwa-gptel-bridge--assert-menu-backend)
   (dolist (command '(gptel-send--steer gptel--suffix-steer))
     (advice-remove command #'niwa-gptel-bridge--steer-advice))

@@ -1254,7 +1254,7 @@ automatic initiator; omit it for user-started turns."
      (or model-input (and hook-context stored-prompt)) trigger)))
 
 (defvar niwa--dispatching nil
-  "Non-nil while `niwa--dispatch-request' runs its local gptel send.
+  "Data buffer while `niwa--dispatch-request' runs its local gptel send.
 The `gptel-send' advice then passes through instead of dispatching again.")
 
 (defun niwa--dispatch-request (model-input local-send &optional native-input trigger)
@@ -1282,7 +1282,7 @@ The effective model and effort apply only to this request, not saved selection."
                      (assoc "root" (niwa-session-external-conversations niwa--session)))
             (niwa-claude-code-release-history niwa--session))
           (setq-local niwa--pending-model-input model-input)
-          (unwind-protect (let ((niwa--dispatching t))
+          (unwind-protect (let ((niwa--dispatching (current-buffer)))
                             (niwa-auth-assert-ready backend)
                             (funcall local-send))
             (setq-local niwa--pending-model-input nil))))
