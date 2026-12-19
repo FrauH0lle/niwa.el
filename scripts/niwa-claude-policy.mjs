@@ -21,7 +21,8 @@ async function sample(agent, { sessionId, message }, send) {
   const { query, models, activeTurn } = session ?? {};
   const selected = models?.currentModelId;
   if (!selected || session.queryClosed || typeof query?.getContextUsage !== 'function') return;
-  if (!seen.has(query)) seen.set(query, new Set());
+  // A new query's first read can precede its first inference and return a provisional window.
+  if (!seen.has(query)) return void seen.set(query, new Set([id]));
   const ids = seen.get(query);
   if (ids.has(id)) return;
   ids.add(id);

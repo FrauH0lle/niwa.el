@@ -85,10 +85,12 @@ with Node before the adapter's own entry point. The adapter has no policy
 feed, so the preload depends on the internal v1 forwarding path of
 `@agentclientprotocol/claude-agent-acp` 0.118.1. On the first top-level
 assistant frame per message ID in a query it forwards the frame and reads
-`getContextUsage({detail: 'summary'})` on that query. The adapter does not
-wait for the read. Niwa discards results after 250 ms. Reading before
-inference can return a provisional policy. Niwa never requests full detail
-for the meter.
+`getContextUsage({detail: 'summary'})` on that query, except for the query's
+first message ID. That read can precede the query's first inference and
+return a provisional policy, such as a 1M window, with no field marking it,
+so a fresh or resumed query leaves the denominator unknown until its second
+message. The adapter does not wait for the read. Niwa discards results after
+250 ms. Niwa never requests full detail for the meter.
 
 `_niwa/compactPolicy` reports the sample identity and policy fields, not
 prompt content. Require the same session, query and model, observed API
