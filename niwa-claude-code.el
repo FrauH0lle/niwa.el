@@ -70,6 +70,9 @@
 (declare-function niwa-goal-charge-agent-progress "niwa-goal" (fsm))
 (declare-function niwa-goal-tool-result-budget-warnings "niwa-goal" (session fsm))
 
+;; `niwa-working-context'
+(autoload 'niwa-working-context-failed-audit "niwa-working-context")
+
 ;; `niwa-reminders'
 (declare-function niwa-reminders-queue-turn-event "niwa-reminders" (buffer key body &optional commit))
 
@@ -619,7 +622,9 @@ under way, or a confirmed restart, keeps its edit for settlement."
                (not (plist-get info :niwa-native-stop))
                (not (plist-get info :niwa-native-restart))
                (not (niwa-claude-code--native-restart-eligible-p request)))
-      (setf (niwa-engine-info request) (plist-put info :niwa-native-edit nil))
+      (setf (niwa-engine-info request)
+            (plist-put (plist-put info :niwa-native-edit nil) :niwa-native-edit-failed
+                       (niwa-working-context-failed-audit "this tool boundary cannot restart the conversation" t)))
       (niwa-reminders-queue-turn-event
        (plist-get info :buffer) 'working-context
        "The working context edit did not apply. Context is unchanged."))))

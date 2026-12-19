@@ -6,6 +6,8 @@
 ;; Each original batch owns a slot between immutable messages.  A slot may
 ;; become empty, assistant text, or complete originals in a different order.
 ;; Only the selection is recorded, using the transcript's existing audit log.
+;; Each edit or refusal also leaves a `working-context-edit' audit row for the
+;; view; like every audit block it is never part of provider data.
 
 ;;; Code:
 
@@ -78,7 +80,8 @@ live Eval or a supported gptel payload keep automatic summaries."
   "Live Eval transaction, bound only in its owning worker.")
 
 (defvar-local niwa-working-context--pending nil
-  "Provisional (OWNER MARKER RECORD) until the next successful response.")
+  "Provisional (OWNER MARKER RECORD AUDIT) until the next successful response.
+RECORD is nil when only a failed edit's AUDIT row is pending.")
 
 (defun niwa-working-context--begin ()
   "Return the start of owned history, never an inherited transcript."
@@ -326,6 +329,7 @@ for recovering passages.  Both copies expire when this Eval finishes."
                       (niwa-working-context--owner info))
               (error "Working context request expired"))
             (unless native (niwa-working-context--splice tx info)))
+          (plist-put tx :audit (niwa-working-context--audit tx))
           (plist-put tx :native nil)
           (plist-put tx :info nil)
           (plist-put tx :visible nil)
@@ -333,6 +337,34 @@ for recovering passages.  Both copies expire when this Eval finishes."
       (error (plist-put result :status 'error)
              (plist-put result :result (error-message-string err)))))
   result)
+
+(defun niwa-working-context--audit (tx)
+  "Return the row describing TX's accepted edit, measured from its :visible text."
+  (let* ((visible (plist-get tx :visible)) (items (apply #'append (plist-get tx :new)))
+         (kept (cl-remove-if-not #'integerp items))
+         (size (lambda (items)
+                 (/ (apply #'+ (mapcar (lambda (i) (length (if (integerp i) (aref visible i) i))) items)) 4))))
+    (list :type 'working-context-edit :status 'applied
+          :engine (if (plist-get tx :native) 'claude-code 'gptel)
+          :kept (length kept) :removed (- (length visible) (length kept))
+          :condensed (cl-loop for old in (plist-get tx :slots) for new in (plist-get tx :new)
+                              count (and old (cl-some #'stringp new)
+                                         (not (cl-some (lambda (i) (memq i new)) old))))
+          :notes (length (cl-remove-if-not #'stringp items))
+          :before-tokens (funcall size (number-sequence 0 (1- (length visible))))
+          :after-tokens (funcall size items))))
+
+(defun niwa-working-context-failed-audit (reason &optional native)
+  "Return the row saying an edit on the NATIVE or gptel engine failed for REASON."
+  (list :type 'working-context-edit :status 'failed
+        :engine (if native 'claude-code 'gptel) :reason reason))
+
+(defun niwa-working-context-insert-audit (record)
+  "Append audit RECORD to the current transcript."
+  (save-excursion
+    (goto-char (point-max))
+    (let ((inhibit-read-only t))
+      (insert (niwa--format-hook-audit-record record)))))
 
 (defun niwa-working-context-note-messages (backend note)
   "Serialize NOTE as intermediate assistant text on BACKEND."
@@ -407,12 +439,17 @@ for recovering passages.  Both copies expire when this Eval finishes."
             (error "Stale working context edit"))
           (setq niwa-working-context--pending
                 (list (or niwa--agent-invocation niwa--current-request) (copy-marker end nil)
-                      (list :type 'working-context :keys keys :slots (plist-get tx :new))))
+                      (list :type 'working-context :keys keys :slots (plist-get tx :new))
+                      (plist-get tx :audit)))
           (plist-put (plist-get info :data) (car replacement) (cdr replacement)))
       (error
        (when (niwa-working-context--owner info)
          (niwa-reminders-queue-turn-event
-          (current-buffer) 'working-context "The working context edit did not apply. Context is unchanged."))
+          (current-buffer) 'working-context "The working context edit did not apply. Context is unchanged.")
+         ;; Without a selection, settlement records only the refusal row.
+         (setq niwa-working-context--pending
+               (list (or niwa--agent-invocation niwa--current-request) (copy-marker end nil) nil
+                     (niwa-working-context-failed-audit (error-message-string err)))))
        (niwa-diagnostic-message (niwa-diagnostic-scope (current-buffer))
                                 "Working context unchanged: %s" (error-message-string err))))))
 
@@ -437,19 +474,20 @@ An agent callback can settle with TERMINAL status before gptel enters DONE."
               ((eq (car pending) (or (plist-get info :niwa-agent-invocation)
                                      (plist-get info :niwa-request))))
               ((gptel-fsm-p fsm)))
-    (let ((marker (cadr pending)) (record (niwa-working-context-record)))
+    (let ((marker (cadr pending)) (selection (nth 2 pending)) (record (niwa-working-context-record)))
       (setq niwa-working-context--pending nil)
       (when (and (if terminal (eq terminal 'completed) (memq (gptel-fsm-state fsm) '(TPRE DONE)))
                  ;; A tool-limit stop can reach DONE without another dispatch.
                  (or (not niwa--agent-invocation) (plist-get info :niwa-history-start))
-                 (eq record (nth 2 pending))
+                 (or (not selection) (eq record selection))
                  (eq (car pending) (niwa-working-context--owner info))
                  (eq (marker-buffer marker) (current-buffer)) (> marker (point-min)))
         (save-excursion
           (goto-char marker)
           (let ((inhibit-read-only t))
-            (insert-before-markers (niwa--format-hook-audit-record record))))
-        (unless niwa--agent-invocation
+            (when selection (insert-before-markers (niwa--format-hook-audit-record selection)))
+            (insert-before-markers (niwa--format-hook-audit-record (nth 3 pending)))))
+        (unless (or niwa--agent-invocation (not selection))
           (let* ((data (plist-get info :data))
                  (items (plist-get data (niwa-history--message-key data)))
                  (retained (niwa-working-context--result-ids items)))
@@ -458,7 +496,7 @@ An agent callback can settle with TERMINAL status before gptel enters DONE."
                                  (member id retained))
                          (setf (niwa-file-interaction-read-offset entry) 'compacted)))
                      (niwa-session-touched-files niwa--session))))
-        (message "niwa: model edited its working context")))))
+        (when selection (message "niwa: model edited its working context"))))))
 
 (defun niwa-working-context-project (record groups text)
   "Project RECORD over GROUPS in TEXT, never copying properties from Eval."

@@ -279,6 +279,33 @@ When EXPANDED is non-nil, include each reminder's full body."
            "\n"))
         items "\n")))))
 
+(defun niwa-view--format-working-context-edit-audit (record expanded)
+  "Return the row for working-context edit RECORD, with details when EXPANDED."
+  (let* ((claude (eq (plist-get record :engine) 'claude-code))
+         (size (lambda (n) (if (>= n 1000) (format "~%dk" (round n 1000.0)) (format "~%d" n))))
+         (removed (plist-get record :removed)))
+    (if (eq (plist-get record :status) 'failed)
+        (let ((reason (replace-regexp-in-string "[\n\r]+" " " (or (plist-get record :reason) "unknown"))))
+          (concat (format "  ✂ context edit not applied: %s\n" reason)
+                  (when expanded
+                    (niwa-view-disclosure-indent-text "Context is unchanged.\n" 4))))
+      (concat
+       (format "  ✂ context edited: %d exchange%s removed · %s → %s tokens%s\n"
+               removed (if (= removed 1) "" "s")
+               (funcall size (plist-get record :before-tokens))
+               (funcall size (plist-get record :after-tokens))
+               (if claude " · fresh Claude conversation" ""))
+       (when expanded
+         (niwa-view-disclosure-indent-text
+          (format "Kept: %d · Removed: %d (%d condensed into notes) · Notes added: %d\nEstimated size: %s → %s tokens\n%s\n"
+                  (plist-get record :kept) removed (plist-get record :condensed)
+                  (plist-get record :notes)
+                  (funcall size (plist-get record :before-tokens))
+                  (funcall size (plist-get record :after-tokens))
+                  (if claude "Continues in a fresh Claude conversation after the confirmed stop."
+                    "Applies to the next request."))
+          4))))))
+
 (defun niwa-view--format-hook-audit-block (record expanded)
   "Return display text for hook audit RECORD.
 When EXPANDED is non-nil, include record details."
@@ -393,6 +420,8 @@ When EXPANDED is non-nil, include record details."
          "\n"))))
     ('injected-reminders
      (niwa-view--format-injected-reminders-audit record expanded))
+    ('working-context-edit
+     (niwa-view--format-working-context-edit-audit record expanded))
     (_
      (concat
       "  \u25c7 hook audit\n"

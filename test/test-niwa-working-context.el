@@ -24,6 +24,7 @@
 (require 'niwa-tool-render-data)
 (require 'niwa-transcript-restore)
 (require 'niwa-utilities)
+(require 'niwa-view-audit)
 (require 'niwa-working-context)
 (require 'niwa-workspace)
 
@@ -55,8 +56,8 @@
        #'gptel--display-tool-results (list (list tool (plist-get call :args) (plist-get call :result))) info))
     (goto-char (point-max))))
 
-(defun niwa-working-test--reopen ()
-  "Serialize Org, discard all properties, then restore and parse the selection."
+(defun niwa-working-test--reopen (&optional inspect)
+  "Serialize Org, discard all properties, restore, then run INSPECT or parse."
   (let ((text (buffer-string)) (backend gptel-backend) (session niwa--session))
     (with-temp-buffer
       (niwa--transcript-org-mode)
@@ -66,7 +67,7 @@
       (gptel--save-state)
       (set-text-properties (point-min) (point-max) nil)
       (niwa-transcript-restore-properties)
-      (niwa-working-test--parse))))
+      (funcall (or inspect #'niwa-working-test--parse)))))
 
 (niwa-deftest niwa-context-buffer
   (:quiet t)
@@ -161,6 +162,21 @@
               (progn
                 (should (equal items (niwa-working-test--parse)))
                 (should (niwa-transcript-audit-buffer-spans 'working-context))
+                (let* ((rows (lambda () (mapcar (lambda (span) (plist-get span :record))
+                                                (niwa-transcript-audit-buffer-spans 'working-context-edit))))
+                       (row (car (funcall rows))))
+                  ;; The row is an audit record: counted, rendered, restored, never provider text.
+                  (should (niwa-view-audit-displayed-p row))
+                  (should (equal (list 'applied 'gptel 1 0 1 1)
+                                 (mapcar (lambda (key) (plist-get row key))
+                                         '(:status :engine :removed :kept :notes :condensed))))
+                  (should (string-search "✂ context edited: 1 exchange removed"
+                                         (niwa-view--format-hook-audit-block row nil)))
+                  (should (string-search "Applies to the next request"
+                                         (niwa-view--format-hook-audit-block row t)))
+                  (should-not (string-search (niwa--hook-audit-record-payload row)
+                                             (prin1-to-string (niwa-working-test--parse))))
+                  (should (equal row (car (niwa-working-test--reopen rows)))))
                 (should (equal items (niwa-working-test--reopen)))
                 (let ((niwa-compaction 'legacy))
                   (should (string-search "opaque-old" (prin1-to-string (niwa-working-test--parse)))))
@@ -253,8 +269,15 @@
     (setq-local niwa--current-request (niwa-request--create))
     (let ((info (list :niwa-request niwa--current-request :niwa-edit '(:groups nil)
                       :niwa-history-start (point-marker) :data '(:messages []) :niwa-history-count 0)))
+      (insert "x")
       (niwa-working-context-adopt info (point))
       (should-not (plist-get info :niwa-edit))
+      ;; A refused edit settles into a visible row, never a selection record.
+      (niwa-working-context-settle (gptel-make-fsm :state 'DONE :info info) info)
+      (should-not (niwa-transcript-audit-buffer-spans 'working-context))
+      (let ((row (plist-get (car (niwa-transcript-audit-buffer-spans 'working-context-edit)) :record)))
+        (should (eq 'failed (plist-get row :status)))
+        (should (string-prefix-p "  ✂ context edit not applied: " (niwa-view--format-hook-audit-block row nil))))
       (let ((events (niwa-reminders--stage-turn-events (current-buffer))))
         (should (string-search "did not apply" (plist-get (car (plist-get events :entries)) :body))))
       (setq-local niwa--current-request (niwa-request--create))

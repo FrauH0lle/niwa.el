@@ -10,6 +10,7 @@
                            "niwa-engine-test-support"))
 (require 'niwa-claude-code-session)
 (require 'niwa-transcript-restore)
+(require 'niwa-view-audit)
 (require 'niwa-working-context)
 
 (niwa-deftest niwa-claude-code-history-groups ()
@@ -106,6 +107,13 @@
         (should (niwa-claude-code-history-commit-edit request))
         (should (string-prefix-p original (buffer-string))))
       (should-not (plist-get info :niwa-native-edit))
+      (let* ((rows (lambda () (mapcar (lambda (span) (plist-get span :record))
+                                      (niwa-transcript-audit-buffer-spans 'working-context-edit))))
+             (row (car (funcall rows))))
+        (should (equal (list 'applied 'claude-code 1 1)
+                       (mapcar (lambda (key) (plist-get row key)) '(:status :engine :removed :kept))))
+        (should (string-suffix-p "· fresh Claude conversation\n" (niwa-view--format-hook-audit-block row nil)))
+        (should-not (string-search (niwa--hook-audit-record-payload row) (funcall excerpt))))
       (should-not (niwa-claude-code-history-excerpt session nil before))
       (let ((tail (niwa-claude-code-history-excerpt session nil (point-max) start)))
         (should-not (string-search "ORIGINAL-QUESTION" tail))
@@ -129,6 +137,22 @@
       (insert "-EDITED")
       (should (string-search "DROP-ME-EDITED" (funcall excerpt)))
       (should-not (string-search "literal note" (funcall excerpt))))))
+
+(niwa-deftest niwa-claude-code--native-restart/refused-edit-row (:quiet t)
+  (niwa-engine-test--with-claude-session
+    (let ((rows (lambda () (mapcar (lambda (span) (plist-get (plist-get span :record) :reason))
+                                   (niwa-transcript-audit-buffer-spans 'working-context-edit)))))
+      ;; Without a confirmed stop the edit dies with the turn, visibly.
+      (setf (niwa-engine-info request) (plist-put (niwa-engine-info request) :niwa-native-edit '(:groups nil)))
+      (niwa-claude-code--native-restart request session buffer nil nil nil nil nil nil)
+      (should (equal '("the turn ended without a confirmed stop") (funcall rows)))
+      ;; A mid-turn refusal waits for the turn's end instead of editing a streaming transcript.
+      (setf (niwa-engine-info request)
+            (plist-put (plist-put (niwa-engine-info request) :buffer buffer) :niwa-native-edit '(:groups nil)))
+      (niwa-claude-code--drop-ineligible-edit request)
+      (should (= 1 (length (funcall rows))))
+      (niwa-claude-code--native-restart request session buffer nil nil nil nil nil nil)
+      (should (= 2 (length (funcall rows)))))))
 
 (provide 'test-niwa-claude-code-history-edit)
 ;;; test-niwa-claude-code-history-edit.el ends here

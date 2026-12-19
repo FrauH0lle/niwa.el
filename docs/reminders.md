@@ -277,6 +277,14 @@ displayed conversation. After acceptance, a read without a demonstrably
 retained result can return the file again. See [ADR 0142](adr/0142-edit-the-working-selection.md)
 for the receipt and recovery rules.
 
+Each edit leaves one collapsed row in the chat view, for roots and retained
+agents on both engines: `✂ context edited: 29 exchanges removed · ~173k → ~98k
+tokens`, with `· fresh Claude conversation` on Claude Code. Expanding it shows
+kept, removed and condensed counts, notes added and the estimated size of the
+editable exchanges before and after. An edit that does not apply shows
+`✂ context edit not applied: <reason>`. The row is a hidden `working-context-edit`
+audit record: it survives save and reload and is never sent to a provider.
+
 ### Context meter (opt-in)
 
 Set `niwa-compaction` to `t` before opening a chat to enable the meter.

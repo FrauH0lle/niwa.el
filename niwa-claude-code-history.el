@@ -191,7 +191,8 @@ LIMIT excludes siblings in the current, still incomplete batch."
     (niwa-working-context--slots current record)
     (save-excursion
       (goto-char (point-max))
-      (insert (niwa--format-hook-audit-record record)))
+      (insert (niwa--format-hook-audit-record record)
+              (niwa--format-hook-audit-record (plist-get tx :audit))))
     t))
 
 (defun niwa-claude-code-history--evidence (ranges directory)

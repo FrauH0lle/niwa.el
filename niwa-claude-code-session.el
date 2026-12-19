@@ -205,10 +205,17 @@ error: the stopped turn has no answer and must not settle as one."
   (let* ((info (niwa-engine-info request))
          (child (and (niwa-agent-invocation-p request) request))
          (scope (if child (niwa-agent-invocation-require-path child) "root")))
+    ;; A mid-turn refusal waits here: the transcript is still streaming.
+    (when-let* ((failed (plist-get info :niwa-native-edit-failed)))
+      (setf (niwa-engine-info request) (plist-put info :niwa-native-edit-failed nil))
+      (with-current-buffer buffer (niwa-working-context-insert-audit failed)))
     (cond
      ((not (plist-get info :niwa-native-edit)) nil)
      ((not (plist-get info :niwa-native-restart))
       (setf (niwa-engine-info request) (plist-put info :niwa-native-edit nil))
+      (with-current-buffer buffer
+        (niwa-working-context-insert-audit
+         (niwa-working-context-failed-audit "the turn ended without a confirmed stop" t)))
       ;; The turn is over; a turn event would not cross into the next admission.
       (unless child
         (unless (member niwa-claude-code--edit-missed-note (niwa-session-pending-reminders session))
