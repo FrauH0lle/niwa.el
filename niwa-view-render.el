@@ -3309,6 +3309,16 @@ Empty string when the turn contains only whitespace or markers."
                     :end last-end
                     :events events))))))
 
+(defun niwa-view--insert-hook-contexts (contexts data-buf)
+  "Insert CONTEXTS from `niwa-view--user-turn-hook-contexts' in DATA-BUF.
+Each disclosure is keyed by its block's source range, so the send-time
+echo and later transcript renders share its fold state."
+  (dolist (ctx contexts)
+    (niwa-view--insert-hook-context-block
+     (plist-get ctx :events)
+     (niwa-view-disclosure-source-range
+      data-buf (plist-get ctx :start) (plist-get ctx :end)))))
+
 (defun niwa-view--normalize-hook-context-events (value)
   "Return normalized hook context event entries from VALUE."
   (cond
@@ -3525,9 +3535,8 @@ decorations, which a plain-text fold would hide undecorated."
 
 (defun niwa-view--insert-user-input-fold (text &optional source)
   "Insert user input TEXT folded to an expandable one-line summary.
-SOURCE, when available, is the data-buffer range backing the turn so the
-fold state survives re-renders; the send-path echo has none and loses
-its fold state to the next full rerender, which re-folds from source."
+SOURCE, when available, is the data-buffer range from
+`niwa-view--user-input-source', so the fold state survives re-renders."
   (let ((start (point)))
     (insert (niwa-view--user-input-fold-summary text))
     (unless (eq (char-before) ?\n)
@@ -3545,6 +3554,14 @@ its fold state to the next full rerender, which re-folds from source."
          ,(niwa-view-disclosure-state-key source 'user-input-summary))))
     (niwa-view-render-add-display-properties
      start (point) 'user-input-summary)))
+
+(defun niwa-view--user-input-source (segments data-buf)
+  "Return the DATA-BUF range of the user text in SEGMENTS, or nil."
+  (when-let* ((user-segs (cl-remove-if-not
+                          (lambda (seg) (eq (car seg) 'user))
+                          segments)))
+    (niwa-view-disclosure-source-range
+     data-buf (cadr (car user-segs)) (caddr (car (last user-segs))))))
 
 (defun niwa-view-render-toggle-user-input ()
   "Toggle the folded user input section at point.
@@ -3735,15 +3752,7 @@ Use SHARED-DISPLAY text when it replaces the original prompt."
          ((and (null prompt-drawers)
                (niwa-view--user-input-fold-p text))
           (niwa-view--insert-user-input-fold
-           text
-           (when-let* ((user-segs
-                       (cl-remove-if-not
-                        (lambda (seg) (eq (car seg) 'user))
-                        segments)))
-             (niwa-view-disclosure-source-range
-              data-buf
-              (cadr (car user-segs))
-              (caddr (car (last user-segs)))))))
+           text (niwa-view--user-input-source segments data-buf)))
          (t
           (insert (if prompt-drawers
                       text
@@ -3753,11 +3762,7 @@ Use SHARED-DISPLAY text when it replaces the original prompt."
       ;; Decorate mailbox blocks that appear inside mixed user text.
       (niwa-view-mailbox-decorate text-start (point))
       (niwa-view--linkify-note-mentions-in-range text-start (point))
-      (dolist (ctx hook-contexts)
-        (niwa-view--insert-hook-context-block
-         (plist-get ctx :events)
-         (niwa-view-disclosure-source-range
-          data-buf (plist-get ctx :start) (plist-get ctx :end))))
+      (niwa-view--insert-hook-contexts hook-contexts data-buf)
       (dolist (audit hook-audits)
         (niwa-view--insert-hook-audit-block
          audit
@@ -5073,15 +5078,25 @@ marker at the end of the inserted block."
      (save-excursion
        (goto-char (niwa-view--history-insertion-marker))
        (niwa-view-render--with-boundaries-advancing
-         (let ((inhibit-read-only t)
-               (start (point))
-               (fold-start nil)
-               (guest-name (plist-get attribution :name))
-               (background
-                (eq (plist-get attribution :type) 'background-event))
-               (shared-display (niwa-transcript-audit-shared-context
-                                text (plist-get attribution :shared)))
-               user-end)
+         (let* ((inhibit-read-only t)
+                (start (point))
+                (fold-start nil)
+                (data niwa--data-buffer)
+                ;; The stored prompt keys the echo's folds as the transcript
+                ;; render will, so a fold opened now survives later redraws.
+                (segments (when (and user-source (buffer-live-p data))
+                            (with-current-buffer data
+                              (niwa-transcript-segments
+                               (car user-source) (cdr user-source)))))
+                (hook-contexts
+                 (and segments
+                      (niwa-view--user-turn-hook-contexts segments data)))
+                (guest-name (plist-get attribution :name))
+                (background
+                 (eq (plist-get attribution :type) 'background-event))
+                (shared-display (niwa-transcript-audit-shared-context
+                                 text (plist-get attribution :shared)))
+                user-end)
            (unless background (setq niwa-view--prompt-headers nil))
            (insert (propertize (cond
                                 (background "")
@@ -5100,25 +5115,24 @@ marker at the end of the inserted block."
                    (niwa-view--insert-shared-context shared-display user-source)))
             ((niwa-view--user-input-fold-p text)
              (setq fold-start (point))
-             (niwa-view--insert-user-input-fold text))
+             (niwa-view--insert-user-input-fold
+              text (niwa-view--user-input-source segments data)))
             (t
              (insert (niwa-view--fontify-as text 'markdown-mode))
              (unless (eq (char-before) ?\n)
                (insert "\n"))))
            (setq user-end (point))
-           (when-let* ((events (niwa-view--hook-context-events-from-text
-                                hook-context)))
-             (niwa-view--insert-hook-context-block events))
+           (if hook-contexts
+               (niwa-view--insert-hook-contexts hook-contexts data)
+             (when-let* ((events (niwa-view--hook-context-events-from-text
+                                  hook-context)))
+               (niwa-view--insert-hook-context-block events)))
            (dolist (audit hook-audits)
              (niwa-view--insert-hook-audit-block
               audit
               (plist-get audit :source)))
-           (let ((inline-skill
-                  (when (and user-source (buffer-live-p niwa--data-buffer))
-                    (with-current-buffer niwa--data-buffer
-                      (niwa-view--inline-skill-info
-                       (niwa-transcript-segments (car user-source) (cdr user-source))
-                       (current-buffer))))))
+           (let ((inline-skill (and segments
+                                    (niwa-view--inline-skill-info segments data))))
              (if inline-skill
                  (niwa-view--insert-skill-disclosures inline-skill)
                (let ((prompt-body (and (stringp prompt-summary-body)
