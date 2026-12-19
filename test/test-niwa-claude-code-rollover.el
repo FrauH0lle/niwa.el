@@ -115,13 +115,13 @@
 (defmacro niwa-claude-code-rollover-test--with (scripts &rest body)
   "Run BODY in an opted-in Claude fixture session.
 SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
-`effects', `trace', `hooks' and `send', which submits text and waits."
+`effects', `trace', `systems', `hooks' and `send', which submits text and waits."
   (declare (indent 1))
   `(niwa-engine-test--with-claude-session
      (let* ((effects (file-name-concat root "effects.log"))
             (trace (file-name-concat root "acp-trace.jsonl"))
             (process-environment (cons (concat "NIWA_ACP_TEST_TRACE=" trace) process-environment))
-            (scripts ,scripts)
+            (scripts ,scripts) systems
             (hooks 0))
        (niwa-tool-register
         (niwa-tool--create
@@ -138,7 +138,8 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
        (add-hook 'gptel-post-response-functions (lambda (&rest _) (cl-incf hooks)) nil t)
        (cl-letf (((symbol-function 'niwa-claude-code-launch)
                   (niwa-engine-test--claude-launch
-                   (lambda (_system _mcp _model _effort &optional _id hook)
+                   (lambda (system _mcp _model _effort &optional _id hook)
+                     (push system systems)
                      (let ((script (or (pop scripts) (error "Unscripted launch"))))
                        (list :meta (append `((hookCommand . ,hook) (fixtureSessionId . ,(car script)))
                                            (cdr script))))))))
@@ -288,6 +289,7 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
                                   (terminalReasons . t)))
             (cons "replacement" '((responseText . "ANSWER-Q2") (responseMessageId . "msg-q2")
                                   (terminalReasons . t))))
+    (setq-local gptel-system-prompt (niwa-system-build-prompt 'standard :retained t :refresh-buffer buffer))
     (send "QUESTION-Q0 first")
     (niwa-session-record-interaction session effects 'read 1 1 20)
     (setq hooks 0)
@@ -306,15 +308,16 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
     (let ((old (niwa-claude-code-rollover-test--prompts trace "original"))
           (fresh (niwa-claude-code-rollover-test--prompts trace "replacement"))
           (text (buffer-substring-no-properties (point-min) (point-max))))
-      ;; Each conversation's first opted-in prompt teaches the editor; the
-      ;; stopped prompt was sent once.
+      ;; Every launch carries the editor contract, never a root reminder.
+      (should (= 3 (length systems)))
+      (dolist (system systems)
+        (should (string-search "(niwa-context-buffer)" system)))
+      (dolist (prompt (append old fresh))
+        (should-not (string-search "Your working context is yours to manage" prompt)))
       (should (= 2 (length old)))
-      (should (string-search "(niwa-context-buffer)" (car old)))
       (should (= 1 (length fresh)))
       (setq fresh (car fresh))
-      (should (string-search "(niwa-context-buffer)" fresh
-                             (string-search "Niwa moved this request" fresh)))
-      (dolist (needle '("original conversation is preserved" "QUESTION-Q0" "ANSWER-Q0" "QUESTION-Q1" "End historical excerpt"
+      (dolist (needle '("QUESTION-Q0" "ANSWER-Q0" "QUESTION-Q1" "End historical excerpt"
                         "End of work on this request" "Niwa moved this request"))
         (ert-info ((format "once: %s" needle))
           (should (= 1 (niwa-claude-code-rollover-test--count needle fresh)))))
@@ -832,8 +835,11 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
             (should (= 3 (niwa-agent-invocation-turn-count invocation)))
             (should (equal (niwa-claude-code-rollover-test--opens trace)
                            '(("session/new" "parent") ("session/new" "child-old") ("session/new" "child-new"))))
-            (should (string-search "niwa-context-buffer"
-                                   (car (niwa-claude-code-rollover-test--prompts trace "child-old"))))
+            (dolist (id '("child-old" "child-new"))
+              (let ((prompt (car (niwa-claude-code-rollover-test--prompts trace id))))
+                (should (string-search "(niwa-context-buffer)" prompt))
+                (should (string-search "Native auto-compaction can still occur" prompt))
+                (should-not (string-search "no automatic summaries" prompt))))
             (let ((prompt (car (niwa-claude-code-rollover-test--prompts trace "child-new"))))
               (dolist (text '("PARENT-EVIDENCE" "CHILD-TASK" "MODEL-NOTE" "PENDING-MAIL"))
                 (should (= 1 (niwa-claude-code-rollover-test--count text prompt))))

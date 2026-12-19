@@ -248,6 +248,14 @@ Eval. User messages, harness guidance and the current batch are outside the
 copy. The editor requires Niwa's live Eval in the filtered request. Plan
 mode and segments with isolated shared-item turns do not get it.
 
+Following [Freehand's prompt](https://github.com/microsoft/FreeHand/blob/f0e2395f46d07c3b55b51c285fd200db9df9979c/src/freehand/prompt.md),
+an eligible root states this contract once in its system prompt
+(`prompts/system/context-management.md`): its working context is its own to
+manage, and the meter line follows each turn. Roots get no recurring
+editor reminder. Retained agents have no such prompt section, so an eligible
+agent receives a short reminder with the same responsibility and the
+engine-specific mechanics.
+
 A retained agent also needs its own persisted task boundary. On gptel the
 request must have an `input` or `messages` vector. Only the agent's own
 completed exchanges are editable. This option grants no tools: agents without
@@ -267,6 +275,9 @@ for the receipt and recovery rules.
 ### Context meter (opt-in)
 
 Set `niwa-compaction` to `t` before opening a chat to enable the meter.
+Its denominator is the usable input limit the request size check enforces
+(window minus response reserve), shown when the model declares a window or
+`niwa-model-context-limit` is set.
 The first request has no reading. Subsequent gptel requests, including tool
 continuations, end with [Freehand's status line](https://github.com/microsoft/FreeHand/blob/f0e2395f46d07c3b55b51c285fd200db9df9979c/src/freehand/runtime/agent.py#L1703-L1712):
 

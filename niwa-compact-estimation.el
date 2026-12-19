@@ -144,8 +144,12 @@ TPRE and DONE can observe the same usage object; count it once."
         (niwa-compact-estimation--add-usage (plist-get info :backend) model usage)
         (cl-incf (plist-get niwa-compact-estimation--usage-totals :turn))
         (setf (plist-get niwa-compact-estimation--usage-totals :context) (or input 0)
+              ;; The limit the request size check enforces, not the raw window.
               (plist-get niwa-compact-estimation--usage-totals :window)
-              (or (niwa-model-context-window model) niwa-model-context-limit))))))
+              (and (or (niwa-model-context-window model) niwa-model-context-limit)
+                   (niwa-model-usable-input-tokens
+                    (list :backend (plist-get info :backend) :model model
+                          :max-tokens gptel-max-tokens :request-params gptel--request-params))))))))
 
 (defun niwa-compact-estimation--file-local-variables-start ()
   "Return position where file-local variables block begins, or nil.

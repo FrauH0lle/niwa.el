@@ -95,6 +95,10 @@
 ;; `niwa-workspace-inbox-resource'
 (autoload 'niwa-workspace-inbox-resource-available-p "niwa-workspace-inbox-resource")
 
+;; `niwa-working-context'
+(defvar niwa-compaction)
+(autoload 'niwa-working-context-enabled-p "niwa-working-context")
+
 (defvar niwa-system--source-dir
   (niwa-library-source-directory (or load-file-name buffer-file-name))
   "Directory containing the niwa source files.")
@@ -787,6 +791,15 @@ possibly empty, selects those names instead; presets set it with
 (niwa-define-prompt-component skill-policy
   :file "prompts/system/skill-policy.md")
 
+(niwa-define-prompt-component context-management
+  :producer (lambda (context)
+              ;; Only a conversation that can edit its own context is told to.
+              (when-let* (((eq (bound-and-true-p niwa-compaction) t))
+                          (buffer (niwa-system-context-refresh-buffer context))
+                          ((buffer-live-p buffer))
+                          ((with-current-buffer buffer (niwa-working-context-enabled-p))))
+                (niwa-system-render-prompt-file "prompts/system/context-management.md"))))
+
 (niwa-define-prompt-component task-policy
   :file "prompts/system/task-policy.md")
 
@@ -821,13 +834,13 @@ possibly empty, selects those names instead; presets set it with
                 (progress :file "prompts/system/interactive-progress.md")
                 (completion :file "prompts/system/interactive-completion.md")
                 (references :file "prompts/system/interactive-references.md")
-                workspace-config memory environment))
+                context-management workspace-config memory environment))
 
 (niwa-define-prompt-profile minimal
   :workspace-aware t
   :components '((bash-role :file "prompts/system/bash.md")
                 (task-policy :file "prompts/system/interactive-task-policy.md")
-                workspace-config environment))
+                context-management workspace-config environment))
 
 
 ;;

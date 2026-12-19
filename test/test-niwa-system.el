@@ -23,6 +23,7 @@
 (require 'niwa-agents)
 (require 'niwa-journal-index)
 (require 'niwa-context-delivery)
+(require 'niwa-working-context)
 (require 'helpers
          (file-name-concat
           (file-name-directory
@@ -160,6 +161,22 @@
       (should-not (string-match-p (regexp-quote scheme) main)))
     (should-not (string-match-p "omp://" main))
     (should-error (niwa-system-build-prompt 'revise))))
+
+(niwa-deftest niwa-system-build-prompt/context-management ()
+  ,test
+  (test)
+  :doc "an eligible opt-in conversation is told to manage its context; others are not"
+  (with-temp-buffer
+    (dolist (case '((t t t) (t nil nil) (legacy t nil)))
+      (pcase-let ((`(,mode ,eligible ,expected) case))
+        (cl-letf (((symbol-function 'niwa-working-context-enabled-p) (lambda (&rest _) eligible)))
+          (let ((niwa-compaction mode))
+            (dolist (profile '(standard minimal))
+              (let ((prompt (niwa-system-build-prompt profile :retained t
+                                                      :refresh-buffer (current-buffer))))
+                (should (eq expected (and (string-search "Your working context is yours to manage" prompt)
+                                          (string-search "(niwa-context-buffer)" prompt)
+                                          t)))))))))))
 
 (niwa-deftest niwa-system-build-prompt/verdict-scope ()
   ,test

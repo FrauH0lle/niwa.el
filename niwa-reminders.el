@@ -632,6 +632,9 @@ missing marker signals rather than committing unrecorded guidance."
 NATIVE selects Claude's excerpt continuation after its eligibility check."
   ;; Plan and other request filters run after the prompt transforms.
   (when-let* (((eq (buffer-local-value 'niwa-compaction buffer) t))
+              ;; Roots carry this contract in their system prompt, as Freehand
+              ;; does; retained agents have no such section.
+              ((buffer-local-value 'niwa--agent-invocation buffer))
               ((eq (buffer-local-value 'niwa--agent-invocation buffer)
                    (plist-get info :niwa-agent-invocation)))
               ((not (plist-get info :niwa-shared-item)))
@@ -639,7 +642,8 @@ NATIVE selects Claude's excerpt continuation after its eligibility check."
                                (niwa-working-context-editable-payload-p (plist-get info :data)))))
               ((or native (with-current-buffer buffer (niwa-working-context-enabled-p info)))))
     (list :type 'working-context
-          :body (concat "In live eval, (niwa-context-buffer) returns an Org buffer of completed tool exchanges. "
+          :body (concat "Your working context is yours to manage; keep it focused as you work. "
+                        "In live eval, (niwa-context-buffer) returns an Org buffer of completed tool exchanges. "
                         "You can remove, shorten or reorder them and add notes. "
                         "The original conversation is preserved; (niwa-context-buffer t) gives the originals. "
                         (if native

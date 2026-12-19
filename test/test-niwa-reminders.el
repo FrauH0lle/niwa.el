@@ -2075,6 +2075,7 @@ this collapses both shapes to the delivered text."
   :doc "each tool continuation carries one new reading after all results, even after a baseline reset"
   (with-temp-buffer
     (let* ((niwa-compaction t) (niwa-model-context-limit 200000)
+           (niwa-model-reserve-tokens 20000) (gptel-max-tokens nil)
            (ws (niwa-workspace-get-or-create 'project "/tmp/p/" "/tmp/p/" "p"))
            (niwa--session (niwa-session-create "main" ws))
            (niwa--current-request (niwa-request--create :session niwa--session
@@ -2105,10 +2106,11 @@ this collapses both shapes to the delivered text."
       (let ((messages (plist-get (gptel--json-read-string (gptel--json-encode data)) :messages)))
         (should (= 9 (length messages)))
         (should (equal "last" (plist-get (aref messages 3) :content)))
-        (should (equal (concat "[harness] turn 1 | context 30,000 / 200,000 tokens | "
+        ;; The denominator is the usable limit the size check enforces.
+        (should (equal (concat "[harness] turn 1 | context 30,000 / 180,000 tokens | "
                                "total in 30,000 (cached 20,000) out 2,500 | $0.05 | 2.3 min elapsed")
                        (plist-get (aref messages 4) :content)))
-        (should (equal (concat "[harness] turn 2 | context 30,000 / 200,000 tokens | "
+        (should (equal (concat "[harness] turn 2 | context 30,000 / 180,000 tokens | "
                                "total in 60,000 (cached 40,000) out 5,000 | $0.10 | 2.3 min elapsed")
                        (plist-get (aref messages 8) :content))))
       (should (= 2 (length (niwa-transcript-audit-spans (buffer-string)))))

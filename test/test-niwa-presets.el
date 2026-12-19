@@ -570,7 +570,7 @@
            (files (seq-take report 7))
            (prompt (funcall (plist-get (gptel-get-preset 'niwa-standard) :system))))
       (should (equal '(role objective task-policy tone progress completion references
-                       workspace-config memory environment)
+                       context-management workspace-config memory environment)
                      (mapcar (lambda (c) (plist-get c :name)) report)))
       (should (equal (make-list 7 'file) (mapcar (lambda (c) (plist-get c :source)) files)))
       (should (= 7 (length (delete-dups

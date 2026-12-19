@@ -561,8 +561,10 @@
       (pcase-let ((`(,names ,input ,result ,_)
                    (niwa-roster-test--turn "$limited this file"
                                           '(("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://\")")))))
-        (should (string-search "Outline this file here" input))
-        (should-not (string-search "niwa-context-buffer" input))
+        ;; Plan filters Eval, not the root's static system prompt.
+        (let ((user (should (string-search "Outline this file here" input))))
+          (should (string-search "(niwa-context-buffer)" (substring input 0 user)))
+          (should-not (string-search "niwa-context-buffer" input user)))
         (should-not (member "eval" names))
         (should (string-search (if (eq engine 'acp) "lacks its admitted tool" "Unknown tool eval") result))
         (when (eq preset 'niwa-minimal) (should-not (string-search "tools://" result)))

@@ -452,6 +452,11 @@ Preserve full history, paired calls and results,
 and trusted instructions separately from model notes ([ADR 0142](adr/0142-edit-the-working-selection.md)).
 Claude Code owns its native history. Compare Freehand and Pi's compaction
 policies before changing defaults, especially for `gpt-6.3-astra`.
+
+- **Last-request cache hit rate in the meter.** The cumulative `cached` share
+  hides a recent cache invalidation, which is what matters when deciding
+  whether another edit pays off. Evaluate adding the previous request's hit
+  rate after the 2026-12-19 sweep; leave the line unchanged until then.
 Repeat the six gptel multi-release build tasks through ordinary Claude Code
 subscription ACP, pairing the native policy with optional fresh-session
 continuation from selected Org evidence. Keep the native window and allow
