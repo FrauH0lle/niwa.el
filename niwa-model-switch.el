@@ -137,8 +137,9 @@ UNATTENDED trims without asking."
                       context usable name trim
                       (cond (native "Switch; Claude compacts on the next request")
                               ;; Only the automatic overflow summary can run here.
-                              (deferred (and (bound-and-true-p niwa-compact-auto)
-                                             "Switch; the first request summarizes first"))
+                              (deferred (if (bound-and-true-p niwa-compact-auto)
+                                            "Switch; the first request summarizes first"
+                                          "Switch; an oversized first request stops until you compact"))
                             (t "Summarize the conversation, then switch")))
                      'cancel))
           ('trim

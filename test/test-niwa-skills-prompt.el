@@ -47,7 +47,7 @@
     (should (equal (concat "## Skills\n"
                            "Available skills; use one when it fits the task. Details: `skill://`.\n"
                            "Skills marked [read to use] cannot be started with `skill`, "
-                           "but you may read them at `skill://NAME` and follow them when they fit.\n"
+                           "but you may read them at their exact address from `skill://` and follow them when they fit.\n"
                            "- internal [read to use]: Child")
                    (niwa-skills-prompt-section session)))
     (setf (niwa-session-skills session) (list skill))

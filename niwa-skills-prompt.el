@@ -44,7 +44,7 @@
                                   (niwa-session-skills session))))
     (concat
      "## Skills\nAvailable skills; use one when it fits the task. Details: `skill://`.\n"
-     "Skills marked [read to use] cannot be started with `skill`, but you may read them at `skill://NAME` and follow them when they fit.\n"
+     "Skills marked [read to use] cannot be started with `skill`, but you may read them at their exact address from `skill://` and follow them when they fit.\n"
      (mapconcat
       (lambda (skill)
         (format "- %s%s: %s"

@@ -542,15 +542,17 @@ does not rewrite skill authors' instructions or grant additional authority.
 Standard selects the retained `skills` observation; Minimal uses on-demand
 discovery. The catalog invites using skills that fit the task; the on-demand
 `skill` tool explains how to honor explicit requests: use a supplied prepared
-body or invoke by canonical name. Only users can start user-only skills.
+body or invoke by canonical name. Skills marked `[read to use]` are read, not
+started.
 Reading guidance is not invocation.
 
 The compact catalog lists each enabled file-backed skill by
 canonical name and one-line description (up to 160 characters), not body.
 It includes dormant path-scoped skills. Entries the model cannot start, because
 of `disable-model-invocation` or a required skill, carry `[read to use]` in
-both the catalog and `skill://`: the model may read `skill://NAME` and follow
-it when it fits. Skills that neither user nor model can start get the same
+both the catalog and `skill://`: the model may read the exact
+`skill://NAME@SOURCE-KEY` address that `skill://` lists and follow it when it
+fits. Skills that neither user nor model can start get the same
 label, since they remain readable and can arrive as dependencies.
 Use `skill://` for full descriptions and exact addresses. A catalog match
 does not require invocation or change explicit user requests.

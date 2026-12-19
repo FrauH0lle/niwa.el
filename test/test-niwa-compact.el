@@ -480,7 +480,7 @@
   (test)
   :doc "stages the current-request reminder before realizing continuation data"
   (let ((chat-buf (generate-new-buffer " *niwa-compact-rebuild*"))
-        captured)
+        captured roster-seen)
     (unwind-protect
         (progn
           (with-current-buffer chat-buf
@@ -497,7 +497,11 @@
             (insert "Tool result\n"))
           (let ((fsm (gptel-make-fsm
                       :info (list :buffer chat-buf
-                                  :data 'old-data))))
+                                  :data 'old-data
+                                  :niwa-reminder-entries
+                                  (list '(:type agent-roster :body "changes"))
+                                  :niwa-reminder-commits
+                                  (list (lambda () (push 'changes roster-seen)))))))
             (cl-letf (((symbol-function 'gptel--create-prompt-buffer)
                        (lambda (&optional _prompt-end)
                          (let ((buf (generate-new-buffer
@@ -506,6 +510,10 @@
                              (org-mode)
                              (insert-buffer-substring chat-buf))
                            buf)))
+                      ((symbol-function 'niwa-tools-agent-roster)
+                       (lambda (_owner &optional full-p)
+                         (list :body (if full-p "whole" "changes")
+                               :commit (lambda () (push 'whole roster-seen)))))
                       ((symbol-function 'gptel--realize-query)
                        (lambda (realize-fsm)
                          (let ((prompt-buffer
@@ -527,7 +535,15 @@
                 (should (eq 'plan-mode (plist-get (cadr entries) :type)))
                 (should (string-match-p
                          "<proposed_plan>\n"
-                         (plist-get (cadr entries) :body))))
+                         (plist-get (cadr entries) :body)))
+                ;; The summary dropped the sent roster: only the whole one remains.
+                (should (equal '((:type agent-roster :body "whole"))
+                               (seq-filter (lambda (entry)
+                                             (eq (plist-get entry :type) 'agent-roster))
+                                           entries)))
+                ;; Commits run in order, so the whole roster's seen state wins.
+                (mapc #'funcall (plist-get (gptel-fsm-info fsm) :niwa-reminder-commits))
+                (should (eq 'whole (car roster-seen))))
               (should-not (string-match-p "<system-reminder>" captured))
               (with-current-buffer chat-buf
                 (should-not niwa-compact-target-current-request-reminder)))))

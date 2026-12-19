@@ -15,6 +15,12 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 - **Steer from the browser.** Let the browser send a steering message to a
   running turn, as Emacs can.
+- **`/btw` during a running Claude Code turn.** `/btw` forks settled native
+  history, so while the parent turn runs it refuses with "/btw needs settled,
+  current Claude history; finish a parent turn first"
+  (`niwa-claude-code-btw.el`). A side question is most useful exactly then.
+  Fork from the last settled history, or the current one up to the running
+  turn, so `/btw` works without waiting for the parent request to finish.
 - **Live acceptance of the tool-name cutover.** The model-facing tool renames
   (2026-12-17) were verified only with offline gptel and simulated ACP
   fixtures. Run representative turns against live gptel providers and the

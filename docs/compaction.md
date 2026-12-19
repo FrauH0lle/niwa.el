@@ -188,7 +188,8 @@ switch follows when it settles; compact; or cancel. Compact between gptel
 models runs Niwa's summary after switching. From Claude Code, native history
 only becomes local at the first gptel request, so compact switches and that
 request's overflow summary (above) runs before sending; without
-`niwa-compact-auto` that choice is not offered. A Claude Code target compacts
+`niwa-compact-auto` that choice only switches, and an oversized first request
+stops until the user compacts. A Claude Code target compacts
 natively on its next request. Trimming needs model-directed context,
 so legacy compaction offers only compact or cancel. The trim turn is not Goal
 work: it is not charged to an active Goal, though the Goal continues on the

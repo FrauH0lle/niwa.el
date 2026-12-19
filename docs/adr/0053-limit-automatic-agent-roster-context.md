@@ -22,4 +22,5 @@ inspectable; nothing is retired.
   idle) that were resent each turn and after compaction. Only active rows and
   idle children needing attention are listed, each with its state, and the rest
   become a count. A state change or count change is delivered compactly; an
-  agent going idle resends the count line, not the list.
+  agent going quietly idle resends the count line, not the list, and one with
+  an unread result or waking mail sends its changed row.

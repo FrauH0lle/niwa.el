@@ -77,10 +77,13 @@ submits without admitting the turn."
         (setq result (niwa-model-switch-test--run ?c))
         (should (funcall (plist-get result :switched)))
         (should (eq (not claude) (plist-get result :compacted)))
-        ;; Without automatic summaries nothing would summarize Claude's history.
+        ;; Without automatic summaries compact still switches; the user compacts.
         (let ((niwa-compact-auto nil))
           (setq result (niwa-model-switch-test--run ?q))
-          (should (equal (if claude '(?t ?q) '(?t ?c ?q)) (plist-get result :asked))))
+          (should (equal '(?t ?c ?q) (plist-get result :asked)))
+          (setq result (niwa-model-switch-test--run ?c))
+          (should (funcall (plist-get result :switched)))
+          (should (eq (not claude) (plist-get result :compacted))))
         ;; Trim: one turn on the old model, the switch when it settles.
         (setq result (niwa-model-switch-test--run ?t))
         (should (string-search "(niwa-context-buffer)" (plist-get result :submitted)))

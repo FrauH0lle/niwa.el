@@ -370,8 +370,10 @@ into one line such as `113 idle agents: read sessions://current/agents/`, omitte
 when there are none. Idle agents stay messageable and inspectable. Later WAIT
 boundaries in the turn send only rows whose state changed, including a child
 that became active again, and the line when the idle count changed; an agent
-going idle sends just that line, not the list. Native compaction restores the
-whole filtered roster. Peers and deeper descendants are not injected; Read
+going quietly idle sends just that line, not the list, while one that leaves an
+unread RESULT or waking mail sends its changed row. Native compaction and a
+gptel summary within a turn restore the whole filtered roster. Peers and
+deeper descendants are not injected; Read
 `sessions://current/agents/` for the full tree.
 
 A Goal runs in the root session conversation rather than through a special

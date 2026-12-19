@@ -99,6 +99,8 @@
 (declare-function niwa-tools--handle-steering-inject
                   "niwa-tools" (fsm &optional skip-compaction-gate))
 (autoload 'niwa-tools--handle-steering-inject "niwa-tools")
+(declare-function niwa-tools-agent-roster "niwa-tools" (owner &optional full-p))
+(autoload 'niwa-tools-agent-roster "niwa-tools")
 
 ;; `niwa-view-composer'
 (declare-function niwa-view--assert-live-tip
@@ -415,6 +417,16 @@ set already stored on FSM's info plist."
                 (niwa-reminders-stage-entry
                  fsm 'compact-file-references request-reminder))
               (niwa-reminders-stage-plan-mode fsm)
+              ;; The summary dropped the roster sent earlier: replace any staged
+              ;; change list with the whole current roster.
+              (setf (gptel-fsm-info fsm)
+                    (plist-put info :niwa-reminder-entries
+                               (seq-remove (lambda (entry)
+                                             (eq (plist-get entry :type) 'agent-roster))
+                                           (plist-get info :niwa-reminder-entries))))
+              (when-let* ((roster (niwa-tools-agent-roster fsm t)))
+                (niwa-reminders-stage-entry
+                 fsm 'agent-roster (plist-get roster :body) (plist-get roster :commit)))
               (with-current-buffer prompt-buffer
                 (when backend
                   (setq-local gptel-backend backend))

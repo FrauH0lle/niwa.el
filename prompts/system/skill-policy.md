@@ -4,7 +4,7 @@ Honor explicit skill requests.
 Unquoted `$SkillName` in user input is invocation syntax.
 Quoted, escaped, or Markdown-code `$SkillName` text is literal.
 Use the prepared body if supplied; otherwise call `skill` with its canonical `name` via the route in `tools://skill`.
-Only users can start user-only skills.
+Skills marked [read to use] cannot be started with `skill`; read their exact catalog address instead.
 
 Other skills are optional, even when a description or path matches.
 Search the skill catalog by purpose with grep and use the returned canonical names.
