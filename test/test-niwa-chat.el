@@ -7,6 +7,7 @@
 ;;; Code:
 
 (require 'niwa-chat)
+(require 'niwa-meter-pricing)
 (require 'niwa-session-catalog)
 (require 'niwa-collaboration-artifact-room)
 (require 'niwa-collaboration-owner)
@@ -895,6 +896,7 @@
 			(session (niwa-session-create "main" workspace root))
 		 notified-workspace
 		 probed-session
+		 pricing-buffer
 		 mutable-messages
 		 inspection-messages)
 		   (setf (niwa-session-plan-metadata session)
@@ -904,10 +906,12 @@
 			         (org-mode)
 			         (insert ":PROPERTIES:\n:GPTEL_MODEL: stale-model\n:END:\nTranscript\n")
 			         (set-buffer-modified-p nil)
-			 (setq-local niwa--session session)
+			 (setq-local niwa--session session niwa-compaction t)
 			   (cl-letf (((symbol-function
 				     'niwa-reminders-install-defaults)
 				    #'ignore)
+				   ((symbol-function 'niwa-meter-pricing-prepare)
+				    (lambda () (setq pricing-buffer (current-buffer))))
 				   ((symbol-function
 				     'niwa-preset--build-handlers)
 				    #'identity)
@@ -946,6 +950,7 @@
 			          (car (niwa-session-pending-reminders session))))
 			 (should (eq notified-workspace workspace))
 			 (should (eq probed-session session))
+			 (should (eq pricing-buffer (current-buffer)))
 				 (should-not (org-entry-get (point-min) "GPTEL_MODEL"))
 				 (should-not (buffer-modified-p))
 			 (should (memq #'niwa-tool-repair-pre-tool-call
@@ -974,9 +979,11 @@
 				     (org-mode)
 				     (insert ":PROPERTIES:\n:GPTEL_MODEL: stale-model\n:END:\nTranscript\n")
 				     (set-buffer-modified-p modified)
-				     (setq-local niwa--session session)
+				     (setq-local niwa--session session niwa-compaction t)
 				     (setq buffer-read-only t)
-                             (cl-letf (((symbol-function 'niwa-view--ensure) #'ignore))
+                             (cl-letf (((symbol-function 'niwa-view--ensure) #'ignore)
+                                       ((symbol-function 'niwa-meter-pricing-prepare)
+                                        (lambda () (ert-fail "Inspection must not fetch rates"))))
 				       (niwa-test--with-captured-messages inspection-messages
 				         (niwa--chat-buffer-init-common
 				          (current-buffer) workspace "resume" t)))

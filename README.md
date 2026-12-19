@@ -981,6 +981,11 @@ mode sends an estimated over-budget chat request. If manual compaction also
 exceeds its budget, use a larger context window. Set `(setq niwa-compaction 'legacy)`
 to restore the default on reopening.
 
+With this opt-in [context meter](docs/reminders.md#context-meter-opt-in),
+Niwa fetches public rates from models.dev in the background. The dollar
+field estimates API-equivalent cost, not subscription spend. Use
+`M-x niwa-context-meter-refresh-pricing` to refresh the weekly cache early.
+
 To carry out an accepted plan yourself, cycle **Execution** (`e`) in its approval
 card to **Buddy — Implement myself with notes**, then accept. The assistant reads
 the plan and code and creates one unsent note per step, anchored beside the

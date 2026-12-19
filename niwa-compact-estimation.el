@@ -11,6 +11,7 @@
 (require 'niwa-engine)
 
 (require 'cl-lib)
+(require 'niwa-meter-pricing)
 (require 'niwa-models)
 (require 'niwa-structs)
 (require 'niwa-telemetry)
@@ -60,43 +61,12 @@ token usage remains authoritative once a request has completed."
 
 (defvar niwa--agent-invocation)
 
-(defvar-local niwa-context-meter-pricing nil
-  "Benchmark pricing routes, each (BACKEND MODEL COST).
-BACKEND is the gptel backend object, MODEL its model symbol and COST
-a pinned models.dev cost plist in USD per million tokens.  No lookup
-or network access takes place during a request.")
-
 (defvar-local niwa-compact-estimation--usage-totals nil
   "Conversation meter totals and last measured input, independent of admission.
 The :started time is in seconds; :usd is nil once any cost is unknown.")
 
 (defvar-local niwa-compact-estimation--counted-usage nil
   "Last usage object counted, or its dispatch turn for a missing sample.")
-
-(defun niwa-context-meter-cost (usage cost)
-  "Price one gptel USAGE at COST in USD, or nil if unknown.
-COST is a models.dev cost plist, optionally with one context tier.
-Cache writes are already included in gptel's :input, reads are not."
-  (when-let* ((input (plist-get usage :input))
-              (cached (plist-get usage :cached))
-              (written (or (plist-get usage :cache) 0))
-              (output (plist-get usage :output))
-              ((and (cl-every #'natnump (list input cached written output))
-                    (<= written input))))
-    (when-let* ((tiers (plist-get cost :tiers)))
-      (let* ((higher (and (sequencep tiers) (= 1 (length tiers)) (seq-first tiers)))
-             (tier (plist-get higher :tier))
-             (limit (plist-get tier :size)))
-        (setq cost (and (equal (plist-get tier :type) "context")
-                        (natnump limit) (> limit 0)
-                        (if (> (+ input cached) limit) higher cost)))))
-    (cl-loop for count in (list (- input written) cached written output)
-             for key in '(:input :cache_read :cache_write :output)
-             for rate = (plist-get cost key)
-             when (and (> count 0) (not (and (numberp rate) (<= 0 rate) (< rate 1.0e+INF))))
-             return nil
-             when (> count 0) sum (* count rate) into total
-             finally return (and cost (/ total 1e6)))))
 
 (defun niwa-compact-estimation--add-usage (backend model usage)
   "Add USAGE for BACKEND and MODEL without changing the last root reading."
@@ -106,10 +76,8 @@ Cache writes are already included in gptel's :input, reads are not."
         (cl-incf (plist-get totals key) n)))
     (setf (plist-get totals :usd)
           (when-let* ((previous (plist-get totals :usd))
-                      (route (cl-find-if (lambda (row) (and (eq (car row) backend)
-                                                           (eq (cadr row) model)))
-                                         niwa-context-meter-pricing))
-                      (cost (niwa-context-meter-cost usage (nth 2 route))))
+                      (rates (niwa-meter-pricing-rates backend model))
+                      (cost (niwa-context-meter-cost usage rates)))
             ;; Freehand rounds the running total after each request.
             (string-to-number (format "%.6f" (+ previous cost)))))))
 

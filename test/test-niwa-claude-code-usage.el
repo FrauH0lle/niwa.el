@@ -7,6 +7,8 @@
 
 (require 'niwa-claude-code)
 (require 'niwa-claude-code-context)
+(require 'niwa-meter-pricing)
+(require 'niwa-reminders)
 (require 'niwa-engine-test-support
          (file-name-concat
           (file-name-directory (or load-file-name buffer-file-name)) "niwa-engine-test-support"))
@@ -127,11 +129,11 @@
 
 ;;; Model-directed meter
 
-(defun niwa-claude-code-usage-test--sample (id input write read output)
-  "Return SDK sample ID with INPUT, cache WRITE, READ and OUTPUT counts."
+(defun niwa-claude-code-usage-test--sample (id input write read output &optional model)
+  "Return SDK sample ID with INPUT, cache WRITE, READ and OUTPUT for MODEL."
   `((method . "_claude/sdkMessage")
     (params . ((message . ((type . "assistant")
-                          (message . ((id . ,id) (model . "sonnet")
+                          (message . ((id . ,id) (model . ,(or model "sonnet"))
                                       (usage . ((input_tokens . ,input)
                                                 (cache_creation_input_tokens . ,write)
                                                 (cache_read_input_tokens . ,read)
@@ -151,6 +153,60 @@
   "Complete REQUEST's prompt with adapter TOKENS."
   (cl-letf (((symbol-function 'niwa-claude-code-context-next-prompt) #'ignore))
     (niwa-claude-code--complete-prompt request (list :status 'success :tokens tokens))))
+
+(niwa-deftest niwa-claude-code-usage-request-cost (:quiet t)
+  (niwa-engine-test--with-claude-session
+    (setq-local niwa-compaction t)
+    (setf (niwa-engine-info request) (list :buffer buffer))
+    (let ((niwa-meter-pricing--table (make-hash-table :test #'equal))
+          (first (niwa-claude-code-usage-test--sample
+                  "a" 10000 4000 10000 5000 "claude-sonnet-4-6"))
+          (second (niwa-claude-code-usage-test--sample
+                   "b" 20000 0 0 10000 "claude-opus-4-6")))
+      (puthash '("anthropic" . "claude-sonnet-4-6")
+               '(:input 3 :cache_write 3.75 :cache_read 0.3 :output 15) niwa-meter-pricing--table)
+      (puthash '("anthropic" . "claude-opus-4-6") '(:input 5 :output 25) niwa-meter-pricing--table)
+      (niwa-claude-code-usage-test--observe request first first)
+      (should (= 0.123 (plist-get (cdr (niwa-claude-code-usage-meter-reading request)) :usd)))
+      ,test))
+  (test)
+
+  :doc "model-less deltas update, not duplicate, an SDK call; each model has its own rate"
+  (progn
+    (niwa-claude-code-usage-test--observe
+     request
+     `((method . "_claude/sdkMessage")
+       (params . ((message . ((type . "stream_event")
+                             (event . ((type . "message_start")
+                                       (message . ((id . "b") (model . "claude-opus-4-6")
+                                                   (usage . ((input_tokens . 20000)
+                                                             (cache_creation_input_tokens . 0)
+                                                             (cache_read_input_tokens . 0))))))))))))
+     '((method . "_claude/sdkMessage")
+       (params . ((message . ((type . "stream_event")
+                             (event . ((type . "message_delta")
+                                       (usage . ((output_tokens . 10000)))))))))))
+    (let ((sum (cdr (niwa-claude-code-usage-meter-reading request))))
+      (should (string-search " | $0.47 | " (niwa-reminders-context-meter-format sum))))
+    (niwa-claude-code-usage-test--observe request second)
+    (niwa-claude-code-usage-test--finish request nil)
+    (should (= 0.473 (plist-get (cdr (niwa-claude-code-usage-meter-reading request)) :usd))))
+
+  :doc "native continuations freeze priced samples but a later unresolved alias hides the total"
+  (progn
+    (niwa-claude-code-usage-test--finish request nil)
+    (niwa-claude-code--freeze-prompt-usage request)
+    (niwa-claude-code-usage-test--observe request second)
+    (should (= 0.473 (plist-get (cdr (niwa-claude-code-usage-meter-reading request)) :usd)))
+    (let ((next (niwa-request--create :id "next" :session session :started-at (current-time))))
+      (setf (niwa-engine-info next) (list :buffer buffer))
+      (niwa-claude-code-usage-test--observe next first)
+      (should (= 0.596 (plist-get (cdr (niwa-claude-code-usage-meter-reading next)) :usd)))
+      (niwa-claude-code-usage-test--observe
+       next (niwa-claude-code-usage-test--sample "unknown" 10 0 30 5 "opus") second)
+      (let ((line (niwa-reminders-context-meter-format (cdr (niwa-claude-code-usage-meter-reading next)))))
+        (should (string-search "total in" line))
+        (should-not (string-search "$" line))))))
 
 (niwa-deftest niwa-claude-code-usage-meter-reading (:quiet t)
   ,test
@@ -193,7 +249,7 @@
       (should (= (+ 10 2 20) (plist-get sum :input)))
       (should (= 80 (plist-get sum :cached)))
       (should (= 12 (plist-get sum :output)))
-      (should-not (plist-member sum :usd)))
+      (should-not (plist-get sum :usd)))
     ;; A bad window is dropped, never replaced by a guess.
     (niwa-claude-code-usage-test--observe
      request (niwa-claude-code-usage-test--window 0 0))

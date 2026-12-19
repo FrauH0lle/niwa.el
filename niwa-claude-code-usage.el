@@ -7,11 +7,13 @@
 ;;
 ;; The opt-in meter reuses the latest sample's input counters.  ACP reports
 ;; capacity, not when Claude will compact.  Only the same sample's resolved
-;; SDK policy supplies the denominator.  No estimates or prices.
+;; SDK policy supplies the denominator.  Price each sample at its own
+;; reported model's rates, never at the configured alias.
 
 ;;; Code:
 
 (require 'niwa-engine)
+(require 'niwa-meter-pricing)
 
 ;; `niwa-working-context'
 (defvar niwa-compaction)
@@ -54,9 +56,30 @@ Isolated native workloads never participate."
          (prog1 (progn ,@body)
            (setq niwa-claude-code-usage--meter meter))))))
 
+(defun niwa-claude-code-usage--sample-cost (row)
+  "Price the latest cumulative SDK counters in ROW, or return nil."
+  (when-let* ((rates (alist-get 'rates row))
+              (input (alist-get 'input_tokens row))
+              (writes (alist-get 'cache_creation_input_tokens row))
+              (cost (niwa-context-meter-cost
+                     (list :input (+ input writes) :cache writes
+                           :cached (alist-get 'cache_read_input_tokens row)
+                           :output (alist-get 'output_tokens row))
+                     rates)))
+    (string-to-number (format "%.6f" cost))))
+
+(defun niwa-claude-code-usage-request-cost (info)
+  "Sum INFO's frozen prompts and current samples, unless any lack a price."
+  (when-let* ((rows (plist-get info :niwa-claude-sample-usage))
+              (base (if (plist-member info :niwa-claude-usage-base)
+                        (plist-get info :niwa-claude-usd-base) 0.0)))
+    (cl-loop for (_ . row) in rows for usd = (alist-get 'usd row)
+             unless usd return nil
+             sum usd into total finally return (+ base total))))
+
 (defun niwa-claude-code-usage--fold (closed row)
   "Add ROW to CLOSED, keeping unknown totals unknown."
-  (cl-loop for key in '(:input :cached :output)
+  (cl-loop for key in '(:input :cached :output :usd)
            for old = (if closed (plist-get closed key) 0)
            for new = (plist-get row key)
            append (list key (and old new (+ old new)))))
@@ -96,6 +119,7 @@ SESSION and MODEL identify the native sample eligible for a policy read."
       (setf (plist-get meter :current)
             (list id :input (and complete (plist-get tokens :input))
                   :output (and complete (plist-get tokens :output))
+                  :usd (niwa-claude-code-usage-request-cost info)
                   :cached (and (plist-get info :niwa-claude-cached-known)
                                (not (plist-get info :niwa-usage-cached-gap))
                                (plist-get tokens :cached)))))))
@@ -139,7 +163,7 @@ measured sample re-arms the reading."
   "Return OWNER's undelivered meter as (TURN . SUM), or nil.
 SUM is the plist `niwa-reminders-context-meter-format' takes.  Nil without a
 new measured sample since the last delivery.  Totals are omitted, never
-guessed, once any request's counters were incomplete; no price exists."
+guessed, once any request's counters were incomplete or a price was unknown."
   (niwa-claude-code-usage--with-meter owner
     (let ((turn (plist-get meter :turn)) (context (plist-get meter :context)))
       (when (and (natnump context) (> turn (or (plist-get meter :delivered) 0)))
@@ -237,6 +261,13 @@ Cache creation contributes to normalized input; cached reads stay separate."
           (dolist (field '(input_tokens output_tokens cache_creation_input_tokens cache_read_input_tokens))
             (when-let* ((value (alist-get field usage)) ((natnump value)))
               (setf (alist-get field row) (max value (or (alist-get field row) 0)))))
+          (when-let* ((buffer (niwa-claude-code-usage--meter-buffer owner)))
+            ;; Deltas omit the model.  Pin even an unknown rate for this call.
+            (when-let* ((model (alist-get 'model sample)) ((stringp model))
+                        ((not (assq 'rates row))))
+              (setf (alist-get 'rates row)
+                    (with-current-buffer buffer (niwa-meter-pricing-rates 'claude-code model))))
+            (setf (alist-get 'usd row) (niwa-claude-code-usage--sample-cost row)))
           (setf (alist-get key rows nil nil #'equal) row)
           (let (tokens complete)
             (dolist (mapping '((:input input_tokens cache_creation_input_tokens)

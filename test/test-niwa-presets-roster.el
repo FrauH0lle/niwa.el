@@ -22,6 +22,7 @@
 (require 'niwa-goal)
 (require 'niwa-gptel-retry)
 (require 'niwa-hooks)
+(require 'niwa-meter-pricing)
 (require 'niwa-execution-test-helpers
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-execution-test-helpers"))
@@ -394,7 +395,8 @@
             (let ((id (niwa-session-session-id session)))
               (should-not (niwa-engine-test--release session buffer timers))
               (should-not (buffer-live-p buffer))
-              (setq buffer (should (niwa-session-persistence-resume-id workspace id)))
+              (cl-letf (((symbol-function 'niwa-meter-pricing-prepare) #'ignore))
+                (setq buffer (should (niwa-session-persistence-resume-id workspace id))))
               (set-buffer buffer)
               (should-not (eq niwa--session session))
               (setq session niwa--session)

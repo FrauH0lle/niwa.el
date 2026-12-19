@@ -538,6 +538,7 @@ the stop, which then never confirms a restart."
 (defun niwa-claude-code--freeze-prompt-usage (owner)
   "Fold OWNER's finished prompt usage into its base for the next native prompt."
   (let ((info (niwa-engine-info owner)))
+    (setq info (plist-put info :niwa-claude-usd-base (niwa-claude-code-usage-request-cost info)))
     (setq info (plist-put info :niwa-claude-usage-base (copy-sequence (plist-get info :tokens-full))))
     (setq info (plist-put info :niwa-claude-finished-samples
                           (append (mapcar #'car (plist-get info :niwa-claude-sample-usage))

@@ -315,16 +315,30 @@ until another sample, without resetting totals.
 Missing input counters suppress the reading; incomplete totals and unavailable
 prices are omitted. Isolated turns do not participate.
 
-For benchmarks, set buffer-local `niwa-context-meter-pricing` to a list of
-`(BACKEND MODEL COST)` rows for the exact gptel backend objects and model
-symbols, including the summary route. Use each model's `cost` object from
-one pinned [models.dev](https://models.dev/api.json) snapshot, decoded as a
-plist. `niwa-context-meter-cost` prices normalized gptel usage for both the
-meter and offline scoring. Reads are separate; writes are a subset of input.
-A single context tier applies to the whole request above its threshold.
-Niwa fetches no prices. If any call lacks a matching rate or complete usage,
-the cumulative dollar field disappears. These are estimates at the selected
-rates, not subscription debits or a live time-of-day tariff.
+The `| $0.42 |` field estimates cumulative **API-equivalent cost in USD**,
+not subscription spend or a live time-of-day tariff. Codex and OpenAI use
+OpenAI rates. Claude Code and the Anthropic API use Anthropic rates. For a
+Claude Code alias such as `opus` or `sonnet`, only the actual model ID on
+each SDK sample determines its price. Cache creation uses the write rate;
+cache hits use the read rate. A single context tier applies to the whole
+call above its threshold. One call without complete usage or a matching
+rate hides the dollar total for the rest of the conversation.
+
+Opening a metered chat loads `meter-pricing.eld` under `niwa-user-dir`.
+If missing or older than `niwa-context-meter-pricing-max-age-days` (default
+7), Niwa fetches the public [models.dev catalog](https://models.dev/api.json)
+asynchronously and saves only model IDs and token prices. No prompt or usage
+data goes to models.dev. Requests never wait for prices. A failed refresh
+leaves rates unknown, warns once and keeps the previous file. To refresh
+manually, run `M-x niwa-context-meter-refresh-pricing`.
+
+For benchmarks, a nonempty buffer-local `niwa-context-meter-pricing` replaces
+automatic pricing. Supply `(BACKEND MODEL COST)` rows for the exact gptel
+backend objects and model symbols, including the summary route, or use
+`claude-code` and the SDK model ID string. Use each model's `cost` object
+from one pinned snapshot, decoded as a plist. `niwa-context-meter-cost`
+prices normalized usage for both engines and offline scoring. Reads are
+separate; writes are a subset of normalized input.
 
 ### Changing prompt observations
 

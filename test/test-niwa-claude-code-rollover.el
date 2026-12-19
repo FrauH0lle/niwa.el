@@ -19,6 +19,7 @@
 (require 'niwa-claude-code-session)
 (require 'niwa-file-state)
 (require 'niwa-gptel-retry)
+(require 'niwa-meter-pricing)
 (require 'niwa-session-artifacts)
 (require 'niwa-session-codec)
 (require 'niwa-session-persistence)
@@ -136,7 +137,8 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
                    gptel-system-prompt "Rollover fixture"
                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "eval"))))
        (add-hook 'gptel-post-response-functions (lambda (&rest _) (cl-incf hooks)) nil t)
-       (cl-letf (((symbol-function 'niwa-claude-code-launch)
+       (cl-letf (((symbol-function 'niwa-meter-pricing-prepare) #'ignore)
+                 ((symbol-function 'niwa-claude-code-launch)
                   (niwa-engine-test--claude-launch
                    (lambda (system _mcp _model _effort &optional _id hook)
                      (push system systems)

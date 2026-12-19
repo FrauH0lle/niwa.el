@@ -1,0 +1,149 @@
+;;; niwa-meter-pricing.el --- API-equivalent context meter costs -*- lexical-binding: t -*-
+
+;;; Commentary:
+;; Chat setup hydrates the local rate table.  Usage accounting only consults
+;; memory, including when a refresh is pending or the model is unknown.
+
+;;; Code:
+
+(require 'gptel-request)
+(require 'json)
+(require 'niwa-utilities)
+
+;; `gptel-openai-oauth'
+(declare-function gptel-openai-oauth-p "ext:gptel-openai-oauth" (cl-x) t)
+
+;; `niwa-auth'
+(autoload 'niwa-auth--http "niwa-auth")
+
+(defcustom niwa-context-meter-pricing-max-age-days 7
+  "Age in days after which opening a metered chat refreshes API rates."
+  :type 'natnum
+  :group 'niwa)
+
+(defvar-local niwa-context-meter-pricing nil
+  "Pinned (BACKEND MODEL COST) rows replacing automatic meter pricing.
+Use the gptel backend object and model symbol, or `claude-code' and
+an exact SDK model ID string.  COST is a models.dev cost plist in USD
+per million tokens.  Unlisted routes remain unpriced.")
+
+(defvar niwa-meter-pricing--table nil
+  "Cost plists keyed by (PROVIDER . MODEL) strings.")
+(defvar niwa-meter-pricing--refreshing nil)
+
+(defun niwa-meter-pricing--file ()
+  "Return the machine-local price cache path."
+  (file-name-concat niwa-user-dir "meter-pricing.eld"))
+
+(defun niwa-meter-pricing--rates (object)
+  "Extract token rates from a models.dev cost or tier OBJECT."
+  (when (hash-table-p object)
+    (cl-loop for key in '(:input :output :cache_read :cache_write)
+             for rate = (gethash (substring (symbol-name key) 1) object)
+             when (and (numberp rate) (<= 0 rate) (< rate 1.0e+INF))
+             append (list key rate))))
+
+(defun niwa-meter-pricing--cost (object)
+  "Return supported token prices from OBJECT, or nil for unknown tiers."
+  (when-let* ((rates (niwa-meter-pricing--rates object))
+              ((plist-get rates :input)) ((plist-get rates :output)))
+    (if-let* ((tiers (gethash "tiers" object)))
+        (when-let* (((vectorp tiers)) ((= 1 (length tiers)))
+                    (higher (aref tiers 0))
+                    (prices (niwa-meter-pricing--rates higher))
+                    (tier (gethash "tier" higher)) ((hash-table-p tier))
+                    ((equal (gethash "type" tier) "context"))
+                    (size (gethash "size" tier)) ((natnump size)) ((> size 0)))
+          (plist-put rates :tiers (vector (plist-put prices :tier (list :type "context" :size size)))))
+      rates)))
+
+(defun niwa-meter-pricing--parse ()
+  "Read the catalog at point without interning remote provider or model IDs."
+  (let ((catalog (json-parse-buffer)) (table (make-hash-table :test #'equal)))
+    (dolist (provider '("openai" "anthropic"))
+      (when-let* ((entry (gethash provider catalog)) ((hash-table-p entry))
+                  (models (gethash "models" entry)) ((hash-table-p models)))
+        (maphash (lambda (id model)
+                   (when-let* (((hash-table-p model))
+                               (cost (niwa-meter-pricing--cost (gethash "cost" model))))
+                     (puthash (cons provider id) cost table)))
+                 models)))
+    (unless (hash-table-empty-p table) table)))
+
+;;;###autoload
+(defun niwa-context-meter-refresh-pricing ()
+  "Refresh the context meter's API rates asynchronously from models.dev."
+  (interactive)
+  (unless niwa-meter-pricing--refreshing
+    (let ((file (niwa-meter-pricing--file))
+          (default-directory user-emacs-directory))
+      (setq niwa-meter-pricing--refreshing t)
+      (niwa-auth--http
+       "https://models.dev/api.json" nil nil
+       (lambda (table status)
+         (setq niwa-meter-pricing--refreshing nil)
+         (if (and (eq status 200) table
+                  (condition-case nil
+                      (progn (niwa--write-private-data-file file table) t)
+                    (file-error nil)))
+             (setq niwa-meter-pricing--table table)
+           (setq niwa-meter-pricing--table nil)
+           (niwa--warn-once 'global 'meter-pricing
+                            "API rates unavailable; retry with M-x niwa-context-meter-refresh-pricing")))
+       nil #'niwa-meter-pricing--parse))))
+
+(defun niwa-meter-pricing-prepare ()
+  "Load fresh rates or start a background refresh at metered chat setup."
+  (unless (or niwa-context-meter-pricing niwa-meter-pricing--refreshing)
+    (let* ((file (niwa-meter-pricing--file))
+           (attrs (file-attributes file))
+           (table (and attrs
+                       (< (- (float-time) (float-time (file-attribute-modification-time attrs)))
+                          (* 86400 niwa-context-meter-pricing-max-age-days))
+                       (niwa--read-data-file file))))
+      (setq niwa-meter-pricing--table (and (hash-table-p table) (not (hash-table-empty-p table)) table))
+      (unless niwa-meter-pricing--table (niwa-context-meter-refresh-pricing)))))
+
+(defun niwa-meter-pricing-rates (backend model)
+  "Return pinned or cached token rates for BACKEND and MODEL, or nil."
+  (if niwa-context-meter-pricing
+      (nth 2 (cl-find-if (lambda (row) (and (eq (car row) backend) (equal (cadr row) model)))
+                         niwa-context-meter-pricing))
+    (when (and niwa-meter-pricing--table model)
+      (let ((provider
+             (cond ((eq backend 'claude-code) "anthropic")
+                   ((and (fboundp 'gptel-openai-oauth-p) (gptel-openai-oauth-p backend)) "openai")
+                   ((gptel-backend-p backend)
+                    (pcase (gptel-backend-host backend)
+                      ("api.openai.com" "openai")
+                      ("api.anthropic.com" "anthropic"))))))
+        (when provider
+          (gethash (cons provider (gptel--model-name model)) niwa-meter-pricing--table))))))
+
+(defun niwa-context-meter-cost (usage cost)
+  "Price normalized USAGE at COST in USD, or nil if unknown.
+COST is a models.dev cost plist, optionally with one context tier.
+Cache writes are already included in gptel's :input, reads are not."
+  (when-let* ((input (plist-get usage :input))
+              (cached (plist-get usage :cached))
+              (written (or (plist-get usage :cache) 0))
+              (output (plist-get usage :output))
+              ((and (cl-every #'natnump (list input cached written output))
+                    (<= written input))))
+    (when-let* ((tiers (plist-get cost :tiers)))
+      (let* ((higher (and (sequencep tiers) (= 1 (length tiers)) (seq-first tiers)))
+             (tier (plist-get higher :tier))
+             (limit (plist-get tier :size)))
+        (setq cost (and (equal (plist-get tier :type) "context")
+                        (natnump limit) (> limit 0)
+                        (if (> (+ input cached) limit) higher cost)))))
+    (cl-loop for count in (list (- input written) cached written output)
+             for key in '(:input :cache_read :cache_write :output)
+             for rate = (plist-get cost key)
+             when (and (> count 0) (not (and (numberp rate) (<= 0 rate) (< rate 1.0e+INF))))
+             return nil
+             when (> count 0) sum (* count rate) into total
+             finally return (and cost (/ total 1e6)))))
+
+(provide 'niwa-meter-pricing)
+;;; niwa-meter-pricing.el ends here

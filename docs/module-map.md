@@ -241,6 +241,7 @@ Chat / view
   niwa-session-control-fs.el   pinned target-side session control filesystem
   niwa-session-control-transfer.el  control-transfer state, drains, descriptors
   niwa-compact-estimation.el compaction token accounting and admission
+  niwa-meter-pricing.el    models.dev cache and API-equivalent pricing for both context meters
   niwa-compact-evidence.el transcript evidence and tool-safe truncation
   niwa-compact-target.el   root/agent archive and application transactions
   niwa-compact-run.el      async compaction retry/cancel/settlement
