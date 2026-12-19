@@ -264,16 +264,23 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   made the change in the browser instead, with the same trim, compact and
   cancel choices through the existing remote interaction form, and fall back
   to the unattended trim only when nobody answers.
-- **Agent request estimates jump far above the last meter reading.** In the
-  2026-12-19 sweep, eight retained gptel agents (Astra) hit 15 context-limit
-  rejections (252k usable). None followed a huge tool result (final batches
-  1-8k chars). Their last meter lines were only 42-68% of the limit, yet the
-  next estimate was far higher: lease-tramp 107k -> 386k and view-scaling
-  132k -> 426k on a short new task message, control-programs 152k -> 479k
-  after two successful trims. Find whether a new agent turn rebuilds the
-  request from untrimmed history, or the meter and estimator measure
-  different things. Mail also kept re-waking failed agents into the same
-  rejection (`perf-harness` five times).
+- **Confirm agent request estimates track the meter after the overflow fixes.**
+  In the 2026-12-19 sweep, eight retained gptel agents (Astra, 252k usable)
+  hit 15 context-limit rejections although their last meters read 42-68% of
+  the limit. Two causes were reproduced from the transcripts and fixed: the
+  size check charged replayed Responses `encrypted_content` from earlier turns
+  at chars/4 (perf-harness-3: ~140k phantom tokens), and a rewritten
+  `niwa-render-data` block invalidated recorded tool batches, so the next turn
+  replayed the untrimmed transcript (lease-tramp 107k -> 386k, control-programs
+  152k -> 479k). Mail no longer re-wakes an agent into the request that
+  overflowed, and a refused request gets one automatic summary first. In the
+  next sweep, compare `context-refused` estimates with the last meter; a gap
+  beyond chars/4 noise means another counted payload part remains.
+- **Tool results without a declared size limit skip the spill step.**
+  Output spilling applies only to tools declaring `max-result-size`; `read`,
+  `grep`, inbox, `wait-for-mail`, delegation and `skill` results enter a
+  request unbounded. The 2026-12-19 overflows came from estimate drift, not
+  from these, so bound them when a measured case appears.
 - **Working-context edit fails with "no longer matches request".** A sweep
   agent (`control-programs`) trimmed twice, then its third edit failed with
   this error although it fetched and edited in one form. Reproduce from its
