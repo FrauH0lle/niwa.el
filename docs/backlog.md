@@ -10,9 +10,8 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Inbox
 
-- resource addresses which point to a file should not display special mode, but open the file.
-  - Can we make the adresses available in Emacs, like find file and ssh://?
-- Usage also visible in browser
+- Make Usage also visible in browser
+- Get inspiration for prompts and instructions from deepseek superagent prototype
 
 - **Steer from the browser.** Let the browser send a steering message to a
   running turn, as Emacs can.
@@ -258,6 +257,13 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Defects
 
+- **Ask the browser user before a model switch trims.** A browser
+  collaborator's model or preset change that no longer fits the context
+  trims unattended (`niwa-model-switch`, 9f2b8450), because a
+  `read-multiple-choice` would ask whoever sits at Emacs. Ask the person who
+  made the change in the browser instead, with the same trim, compact and
+  cancel choices through the existing remote interaction form, and fall back
+  to the unattended trim only when nobody answers.
 - **Agent request estimates jump far above the last meter reading.** In the
   2026-12-19 sweep, eight retained gptel agents (Astra) hit 15 context-limit
   rejections (252k usable). None followed a huge tool result (final batches
