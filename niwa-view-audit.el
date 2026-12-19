@@ -117,7 +117,7 @@ transcript; only the view omits its row."
   (not (or (memq (plist-get record :type)
                  '(fork-point provider-tool-batch-start provider-tool-batch
                    execution-archive execution-completion
-                   mailbox-receipt steering))
+                   mailbox-receipt steering working-context native-selection))
            (and (eq (plist-get record :type) 'injected-reminders)
                 (plist-get record :items)
                 (cl-every (lambda (item) (eq (plist-get item :type) 'context-meter))

@@ -6249,6 +6249,14 @@
       (should (string-search "(:type unknown-kind :value 1)" text))
       (should-not (string-search "#<marker" text)))))
 
+(niwa-deftest niwa-view-audit-displayed-p/selections ()
+  ,test
+  (test)
+  :doc "saved working selections stay hidden; their edit row shows instead"
+  (dolist (type '(working-context native-selection))
+    (should-not (niwa-view-audit-displayed-p (list :type type))))
+  (should (niwa-view-audit-displayed-p '(:type working-context-edit :status applied))))
+
 (niwa-deftest niwa-view-mailbox-receipt-hidden ()
   (dolist (restored '(nil t))
     (dolist (placement '(response tool mailbox))
