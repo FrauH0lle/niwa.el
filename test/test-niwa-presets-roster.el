@@ -8,6 +8,9 @@
 (require 'niwa-roster-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-roster-test-support"))
+(require 'niwa-session-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-session-test-support"))
 (require 'niwa-agent-exec)
 (require 'niwa-agent-control)
 (require 'niwa-claude-code)
@@ -1272,6 +1275,47 @@ hooks:
           (should (eq allowed (and (string-search "niwa://quotas/" result) t)))
           (should (eq allowed (and (member "skill" names) t)))
           (should-not (member "InboxLookup" names)))))))
+
+;; Active children list with state, idle ones collapse to a count, and only changes resend.
+(niwa-deftest niwa-presets-roster-active-agents-only (:quiet t)
+  (niwa-roster-test--with-engines
+    (cl-flet ((agent (name activity &optional mail)
+                (let ((path (concat "/root/" name)))
+                  (cons path (niwa-agent-record--create
+                              :id (concat "id-" name) :path path
+                              :parent-path "/root" :role "worker"
+                              :conversation-location (concat "agents/" name ".chat.org")
+                              :activity activity
+                              :configuration (test-niwa-session-persistence--agent-configuration)
+                              :mailbox (when mail (list (list :type 'MAIL :wake t)))))))
+              (count (needle input)
+                (1- (length (split-string input (regexp-quote needle))))))
+      (let ((idle-line "idle agents: read sessions://current/agents/"))
+        (setf (niwa-session-agent-registry session)
+              (list (agent "run" 'running) (agent "mail" 'idle t)
+                    (agent "quiet1" 'idle) (agent "quiet2" 'idle)))
+        (let ((input (nth 1 (niwa-roster-test--turn "First." nil))))
+          (should (= 1 (count "`/root/run` (`worker`, running)" input)))
+          (should (= 1 (count "`/root/mail` (`worker`, idle, mail waiting)" input)))
+          (should (= 1 (count (concat "2 " idle-line) input)))
+          (should-not (string-search "/root/quiet" input)))
+        ;; An agent going idle resends no list, only the new count.
+        (setf (niwa-agent-record-activity
+               (cdr (assoc "/root/run" (niwa-session-agent-registry session))))
+              'idle)
+        (let ((input (nth 1 (niwa-roster-test--turn "Second." nil))))
+          (should (= 1 (count (concat "3 " idle-line) input)))
+          (should-not (string-search "/root/run" input)))
+        ;; Becoming active again is delivered; compaction restores the filtered whole.
+        (setf (niwa-agent-record-activity
+               (cdr (assoc "/root/quiet1" (niwa-session-agent-registry session))))
+              'waiting)
+        (let ((input (nth 1 (niwa-roster-test--turn "Third." nil t))))
+          (should (string-search "`/root/quiet1` (`worker`, waiting)" input))
+          (should-not (string-search "/root/quiet2" input))
+          (when (eq engine 'acp)
+            (should (string-search "`/root/mail` (`worker`, idle, mail waiting)" input))
+            (should (string-search (concat "2 " idle-line) input))))))))
 
 (provide 'test-niwa-presets-roster)
 ;;; test-niwa-presets-roster.el ends here

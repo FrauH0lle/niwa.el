@@ -1504,15 +1504,31 @@ unregistered child is a normal transient state, not an error."
            (niwa-agent-control--path-for-invocation session context)))))
 
 (defun niwa-agent-control-direct-children (session parent-path)
-  "Return sorted path and role references below PARENT-PATH in SESSION."
-  (sort
-   (cl-loop for (_path . record) in (niwa-session-agent-registry session)
-            when (equal parent-path
-                        (niwa-agent-record-parent-path record))
-            collect (list :path (niwa-agent-record-path record)
-                          :role (niwa-agent-record-role record)))
-   (lambda (a b)
-     (string-lessp (plist-get a :path) (plist-get b :path)))))
+  "Return sorted children of PARENT-PATH in SESSION.
+Each entry has `:path', `:role', `:activity' and, for an idle child that
+still needs attention, `:attention': `mail' for unread waking mail or
+`result' for its RESULT still unread by PARENT-PATH."
+  (let ((results (cl-loop for message in (niwa-agent-control--mailbox
+                                          session parent-path)
+                          when (eq (plist-get message :type) 'RESULT)
+                          collect (plist-get message :sender))))
+    (sort
+     (cl-loop for (_path . record) in (niwa-session-agent-registry session)
+              when (equal parent-path
+                          (niwa-agent-record-parent-path record))
+              collect (list :path (niwa-agent-record-path record)
+                            :role (niwa-agent-record-role record)
+                            :activity (niwa-agent-record-activity record)
+                            :attention
+                            (and (eq (niwa-agent-record-activity record) 'idle)
+                                 (cond
+                                  ((niwa-agent-control--waking-records record)
+                                   'mail)
+                                  ((member (niwa-agent-record-path record)
+                                           results)
+                                   'result)))))
+     (lambda (a b)
+       (string-lessp (plist-get a :path) (plist-get b :path))))))
 
 (defun niwa-agent-control--recovery-result-text (record)
   "Return RECORD's complete interrupted recovery payload."

@@ -69,10 +69,12 @@
                                  (plist-get (niwa-engine-info request) :error)))
                 (should (eq (if receipt 'success 'error)
                             (plist-get (niwa-engine-info request) :niwa-acp-outcome))))
-              (should (= (pcase receipt ('compact 2) ('nil 0) (_ 1))
+              (should (= (if receipt 2 0)
                          (niwa-engine-test--count-evidence "<agent-roster>")))
               (when receipt
-                (should (string-search "- `/root/reader` (`reader`)" (niwa-engine-test--evidence)))
+                ;; The unread result lists the idle child, then it collapses into the count.
+                (should (string-search "- `/root/reader` (`reader`, idle, result unread)" (niwa-engine-test--evidence)))
+                (should (string-search "1 idle agent: read sessions://current/agents/" (niwa-engine-test--evidence)))
                 (should (= 1 (niwa-engine-test--count-evidence "ROOT-ONLY-REMINDER"))))
               (should-not (string-search "CHILD-ONLY-REMINDER" (niwa-engine-test--evidence)))
               (should (= (if receipt 1 0) (how-many "^#\\+begin_tool" (point-min) (point-max)))))

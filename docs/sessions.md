@@ -1007,7 +1007,7 @@ counts as delivery.
   bytes or MIME type. Text receipts alone do not establish image delivery.
 - **Tool-batch hook.** After each native tool batch, a `PostToolBatch` hook
   carries selected observations changed since the last accepted snapshot,
-  queued turn events, newly available direct children and mail, but never
+  queued turn events, changed active direct children and mail, but never
   authored steering. It is received only by a successful SDK
   `hook_response` for that event whose output matches exactly. A receipt can trail the next tool boundary; that boundary leaves its
   updates queued.
@@ -1063,7 +1063,7 @@ failed native prompt is not retried.
 Native compaction keeps the static system prompt. A `SessionStart(compact)` hook
 restores, through the hook receipt, all current observations (including
 unchanged ones whose reminders compaction may have retired), user-placement
-selected text, the full direct-child roster, a child's current sample-limit
+selected text, the active direct-child roster, a child's current sample-limit
 guidance, active root Plan guidance, eligible accepted-plan references and the
 current contents of path instructions already learned by that conversation,
 broad to narrow with local overrides last. Removed files explicitly withdraw

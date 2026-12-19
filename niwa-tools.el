@@ -1380,10 +1380,21 @@ model-visible communication in conversation history."
       (when (and messages data)
         (niwa-tools-acknowledge-turn-mail ctx fsm messages)))))
 
+(defun niwa-tools--agent-roster-state (entry)
+  "Return ENTRY's roster state label, or nil while it is quietly idle."
+  (let ((activity (plist-get entry :activity))
+        (attention (plist-get entry :attention)))
+    (cond ((niwa-agent-control-active-activity-p activity) (symbol-name activity))
+          ((eq attention 'mail) "idle, mail waiting")
+          ((eq attention 'result) "idle, result unread"))))
+
 (defun niwa-tools-agent-roster (owner &optional full-p)
-  "Return OWNER's new direct children as reminder body and deferred commit.
-The engine commits the captured roster only after acknowledging delivery.
-With FULL-P, restore all direct children after context loss."
+  "Return OWNER's active direct children as reminder body and deferred commit.
+Only active children, and idle ones with waking mail or an unread result,
+get a row with their state; the rest collapse into one count line.  After
+the first delivery only changed rows and a changed count are sent.  The
+engine commits the captured roster only after acknowledging delivery.
+With FULL-P, restore the whole current roster after context loss."
   (when-let* ((ctx (niwa-tools--context-for owner))
               (session
                (if (niwa-session-p ctx)
@@ -1392,33 +1403,44 @@ With FULL-P, restore all direct children after context loss."
               (parent-path
                (niwa-agent-control-context-path ctx)))
     (let* ((info (niwa-engine-info owner))
-           (initialized-p
-            (and (not full-p) (plist-member info :niwa-agent-child-paths)))
-           (children
-            (niwa-agent-control-direct-children session parent-path))
-           (paths (mapcar (lambda (entry) (plist-get entry :path)) children))
-           (known (unless full-p (plist-get info :niwa-agent-child-paths)))
-           (new
-            (cl-remove-if
-             (lambda (entry)
-               (member (plist-get entry :path) known))
-             children)))
-      (when new
-        (list :body
-              (concat
-               "<agent-roster>\n"
-               (if initialized-p "New direct child agents:\n" "Direct child agents:\n")
-               (mapconcat
-                (lambda (entry)
-                  (format "- `%s` (`%s`)"
-                          (plist-get entry :path) (plist-get entry :role)))
-                new "\n")
-               "\n</agent-roster>")
-              :commit
-              (lambda ()
-                (setf (niwa-engine-info owner)
-                      (plist-put (niwa-engine-info owner)
-                                 :niwa-agent-child-paths paths))))))))
+           (seen (and (not full-p) (plist-get info :niwa-agent-roster-seen)))
+           (rows nil) (idle 0))
+      (dolist (entry (niwa-agent-control-direct-children session parent-path))
+        (if-let* ((state (niwa-tools--agent-roster-state entry)))
+            (push (list (plist-get entry :path) (plist-get entry :role) state)
+                  rows)
+          (cl-incf idle)))
+      (setq rows (nreverse rows))
+      (let* ((changed
+              (cl-remove-if
+               (lambda (row)
+                 (equal (nth 2 row) (cdr (assoc (car row) (car seen)))))
+               rows))
+             (count-changed (/= idle (or (cdr seen) 0))))
+        (when (or changed count-changed)
+          (list :body
+                (concat
+                 "<agent-roster>\n"
+                 (if seen "Direct child agent changes:\n" "Direct child agents:\n")
+                 (mapconcat
+                  (lambda (row)
+                    (format "- `%s` (`%s`, %s)"
+                            (nth 0 row) (nth 1 row) (nth 2 row)))
+                  changed "\n")
+                 (and changed (> idle 0) "\n")
+                 (and (> idle 0)
+                      (format "%d idle agent%s: read sessions://current/agents/"
+                              idle (if (= idle 1) "" "s")))
+                 "\n</agent-roster>")
+                :commit
+                (let ((state (cons (mapcar (lambda (row)
+                                             (cons (car row) (nth 2 row)))
+                                           rows)
+                                   idle)))
+                  (lambda ()
+                    (setf (niwa-engine-info owner)
+                          (plist-put (niwa-engine-info owner)
+                                     :niwa-agent-roster-seen state))))))))))
 
 (defun niwa-tools--handle-agent-roster-inject (fsm)
   "WAIT-state handler: expose direct children to FSM exactly once."

@@ -360,10 +360,19 @@ spawn the tree has no slot for fails at once as before. A delayed spawn's
 `niwa-admission-lag-gate` nil disables the gate; it is also inert while
 `niwa-telemetry-enabled` is nil, because no heartbeat runs.
 
-Before the first sample, the WAIT boundary injects only the caller's direct
-children as compact path and role references. Later WAIT boundaries add a
-child created in the same turn exactly once. Peers and deeper descendants are
-not injected; Read `sessions://current/agents/` for the full tree.
+Before the first sample, the WAIT boundary injects only the caller's active
+direct children, one row each with path, role and state, for example
+``- `/root/x` (`worker`, running)``. Active means `starting`, `running`,
+`waiting`, `permission-blocked` or `interaction-blocked`; an idle child is also
+listed while it has unread waking mail (`idle, mail waiting`) or a RESULT its
+parent has not read (`idle, result unread`). Every other direct child collapses
+into one line such as `113 idle agents: read sessions://current/agents/`, omitted
+when there are none. Idle agents stay messageable and inspectable. Later WAIT
+boundaries in the turn send only rows whose state changed, including a child
+that became active again, and the line when the idle count changed; an agent
+going idle sends just that line, not the list. Native compaction restores the
+whole filtered roster. Peers and deeper descendants are not injected; Read
+`sessions://current/agents/` for the full tree.
 
 A Goal runs in the root session conversation rather than through a special
 agent or phase machine. Child-agent turns are not Goal turns, but agents started

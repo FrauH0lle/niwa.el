@@ -698,9 +698,42 @@
                   :path "/root/alpha" :parent-path "/root"
                   :role "worker"))))
     (should
-     (equal '((:path "/root/alpha" :role "worker")
-              (:path "/root/zeta" :role "explorer"))
+     (equal '((:path "/root/alpha" :role "worker" :activity nil :attention nil)
+              (:path "/root/zeta" :role "explorer" :activity nil :attention nil))
             (niwa-agent-control-direct-children session "/root")))))
+
+(niwa-deftest niwa-agent-control-direct-children-attention ()
+  ,test
+  (test)
+  :doc "flags idle children with waking mail or a result unread by the parent"
+  (let ((session (niwa-agent-control-test--session)))
+    (setf (niwa-session-agent-registry session)
+          (list
+           (cons "/root/busy"
+                 (niwa-agent-record--create
+                  :path "/root/busy" :parent-path "/root" :role "worker"
+                  :activity 'running))
+           (cons "/root/mail"
+                 (niwa-agent-record--create
+                  :path "/root/mail" :parent-path "/root" :role "worker"
+                  :activity 'idle
+                  :mailbox (list (list :type 'MAIL :wake t))))
+           (cons "/root/done"
+                 (niwa-agent-record--create
+                  :path "/root/done" :parent-path "/root" :role "worker"
+                  :activity 'idle))
+           (cons "/root/quiet"
+                 (niwa-agent-record--create
+                  :path "/root/quiet" :parent-path "/root" :role "worker"
+                  :activity 'idle))))
+    (niwa-session--set-messages
+     session (list (list :type 'RESULT :sender "/root/done")))
+    (should (equal '(("/root/busy" running nil) ("/root/done" idle result)
+                     ("/root/mail" idle mail) ("/root/quiet" idle nil))
+                   (mapcar (lambda (e)
+                             (list (plist-get e :path) (plist-get e :activity)
+                                   (plist-get e :attention)))
+                           (niwa-agent-control-direct-children session "/root"))))))
 
 (niwa-deftest niwa-agent-control--rollback ()
   ,test

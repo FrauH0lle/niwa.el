@@ -1803,7 +1803,7 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
   (:vars ((gptel--known-backends nil)))
   ,test
   (test)
-  :doc "injects each new direct child once and never exposes grandchildren"
+  :doc "lists active direct children once, never grandchildren, and sends only changes"
   (let* ((session (niwa-tools-test--make-session))
          (buffer (generate-new-buffer " *mt-agent-roster*"))
          (data (list :messages (vector)))
@@ -1830,13 +1830,13 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
             (should (plist-get (gptel-fsm-info fsm) :niwa-reminder-entries)))
           (niwa-reminders--handle-inject fsm)
           (should (= 1 (length (plist-get data :messages))))
-          (should (equal '("/root/worker")
+          (should (equal '((("/root/worker" . "running")) . 0)
                          (plist-get (gptel-fsm-info fsm)
-                                    :niwa-agent-child-paths)))
+                                    :niwa-agent-roster-seen)))
           (let ((content
                  (plist-get (aref (plist-get data :messages) 0) :content)))
             (should (string-match-p "Direct child agents:" content))
-            (should (string-match-p "/root/worker.*worker" content))
+            (should (string-match-p "`/root/worker` (`worker`, running)" content))
             (should-not (string-match-p "/root/worker/review" content)))
           (niwa-tools--handle-agent-roster-inject fsm)
           (niwa-reminders--handle-inject fsm)
@@ -1850,19 +1850,13 @@ CTX may be a `niwa-session' or `niwa-agent-invocation'."
           (niwa-tools--handle-agent-roster-inject fsm)
           (niwa-reminders--handle-inject fsm)
           (should (= 2 (length (plist-get data :messages))))
-          (should (equal '("/root/explore" "/root/worker")
-                         (sort (copy-sequence
-                                (plist-get (gptel-fsm-info fsm)
-                                           :niwa-agent-child-paths))
-                               #'string<)))
-          (should
-           (string-match-p
-            "/root/explore.*explorer"
-            (plist-get (aref (plist-get data :messages) 1) :content)))
-          (should
-           (string-match-p
-            "New direct child agents:"
-            (plist-get (aref (plist-get data :messages) 1) :content))))
+          (should (equal '((("/root/worker" . "running")) . 1)
+                         (plist-get (gptel-fsm-info fsm)
+                                    :niwa-agent-roster-seen)))
+          (let ((content (plist-get (aref (plist-get data :messages) 1) :content)))
+            (should (string-match-p "Direct child agent changes:" content))
+            (should (string-match-p "1 idle agent: read sessions://current/agents/" content))
+            (should-not (string-match-p "/root/worker" content))))
       (kill-buffer buffer))
     ;; A freshly spawned child runs its first WAIT before its invocation is
     ;; published; the handler must skip instead of erroring.
