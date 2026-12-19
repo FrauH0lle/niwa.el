@@ -13,6 +13,7 @@
 (require 'niwa-execution)
 (require 'niwa-execution-process)
 (require 'niwa-system)
+(require 'wid-edit)
 (require 'helpers
          (file-name-concat
           (file-name-directory (or buffer-file-name load-file-name byte-compile-current-file))
@@ -93,6 +94,26 @@ KIND, YIELDED-AT, LAUNCHED, FINISHED and DESCRIPTION set its state."
           (should-not (niwa-execution-long-running-work session "/root")))
       (niwa-execution-teardown-session session)
       (delete-directory root t)))
+
+  :doc "rejects invalid customizations and warns once when sampling invalid Lisp settings"
+  (let* ((session (niwa-session--create))
+         (widget (widget-convert (get 'niwa-long-running-work-interval 'custom-type)))
+         (niwa--warn-once-table (make-hash-table :test #'equal))
+         warnings)
+    (should (widget-apply widget :match 1))
+    (niwa-execution-long-running-test--record session "job" "/root" :yielded-at 1000)
+    (cl-letf (((symbol-function 'display-warning)
+               (lambda (_type message &rest _) (push message warnings))))
+      (dolist (value '(0 -1 "5" 2.5 nil))
+        (should-not (widget-apply widget :match value))
+        (let ((niwa-long-running-work-interval value))
+          (cl-letf (((symbol-function 'float-time) (lambda () 1899)))
+            (should-not (niwa-execution-long-running-work session "/root")))
+          (cl-letf (((symbol-function 'float-time) (lambda () 1900)))
+            (should (string-search "running 15+ min"
+                                   (niwa-execution-long-running-work session "/root")))))))
+    (should (= 1 (length warnings)))
+    (should (string-search "niwa-long-running-work-interval" (car warnings))))
 
   :doc "is owner scoped, bounded, and omits queued, young, monitor and finished jobs"
   (let ((session (niwa-session--create)))

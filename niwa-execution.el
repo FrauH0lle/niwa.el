@@ -109,10 +109,18 @@ context.  The truncation marker names the artifact to read for the rest."
   :type 'integer
   :group 'niwa)
 
-(defcustom niwa-long-running-work-interval 15
+(defconst niwa-execution--default-work-interval 15
+  "Minutes between reminders when no valid interval is configured.")
+
+(defun niwa-execution--work-interval-p (value)
+  "Return non-nil if VALUE is a positive whole number of minutes."
+  (and (integerp value) (> value 0)))
+
+(defcustom niwa-long-running-work-interval niwa-execution--default-work-interval
   "Minutes between reminders about yielded bash and batch eval jobs.
-The minimum is one minute.  Reminders are checked at model samples only."
-  :type 'natnum
+Use a positive integer.  Reminders are checked at model samples only."
+  :type '(restricted-sexp :tag "Positive integer (minutes)"
+                          :match-alternatives (niwa-execution--work-interval-p))
   :group 'niwa)
 
 (defcustom niwa-execution-progress-delay 2
@@ -2168,7 +2176,13 @@ Round age since yield down to full `niwa-long-running-work-interval'
 steps.  The snapshot does not observe output or settle jobs."
   (when-let* ((state (niwa-session-execution-state session)))
     (let* ((now (float-time))
-           (minutes (max 1 niwa-long-running-work-interval))
+           (minutes (if (niwa-execution--work-interval-p niwa-long-running-work-interval)
+                        niwa-long-running-work-interval
+                      (niwa--warn-once
+                       'global 'niwa-long-running-work-interval
+                       "niwa-long-running-work-interval must be a positive integer; using %d minutes"
+                       niwa-execution--default-work-interval)
+                      niwa-execution--default-work-interval))
            (seconds (* 60 minutes))
            records)
       (maphash

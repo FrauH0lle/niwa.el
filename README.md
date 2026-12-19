@@ -1014,8 +1014,9 @@ display rendering.
 | Standard (`niwa-standard`) | Interactive chats, workspace chat and note conversations | `read`, `bash`, `apply-patch`, `eval` |
 | Minimal (`niwa-minimal`) | New tasks on the implicit `delegate` menu and new workspace schedules | `bash`, `eval` |
 
-Both offer the same permitted capabilities. Minimal reaches `read` and
-`apply-patch` through live `eval` and omits the automatic memory index.
+Both offer the same permitted capabilities and deliver the memory index.
+Minimal reaches `read` and `apply-patch` through live `eval` and discovers
+skills on demand. Standard also delivers a compact skill catalog.
 Launch limits and unattended restrictions still apply. `agent-start` without
 a role inherits its caller's setup rather than switching to Minimal.
 
