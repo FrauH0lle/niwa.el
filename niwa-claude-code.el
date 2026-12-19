@@ -14,6 +14,7 @@
 (require 'button)
 (require 'json)
 (require 'subr-x)
+(require 'url-util)
 (require 'niwa-claude-code-usage)
 (require 'niwa-engine)
 (require 'niwa-mcp)
@@ -859,6 +860,11 @@ asynchronously by each launch."
                  nil)
         (user-error (error-message-string err))))))
 
+(defconst niwa-claude-code--policy-script
+  (file-name-concat (niwa-library-source-directory (or load-file-name buffer-file-name))
+                    "scripts" "niwa-claude-policy.mjs")
+  "Node preload for the opt-in Claude meter.")
+
 (defun niwa-claude-code-launch (system mcp model effort &optional session-id hook-command)
   "Prepare an authenticated Claude ACP launch for SYSTEM and MCP servers.
 MODEL is the explicit Claude model name.  EFFORT is a supported effort symbol
@@ -877,6 +883,12 @@ Return the generic ACP launch plist; no model request is made here."
          (commands (niwa-claude-code--runtime-commands runtime))
          (cli (plist-get commands :cli))
          (adapter (plist-get commands :adapter))
+         (owner (or niwa--agent-invocation niwa--current-request))
+         (preload (and hook-command owner (bound-and-true-p niwa-compaction)
+                       (niwa-claude-code-usage-meter-launch owner)
+                       (file-readable-p niwa-claude-code--policy-script)
+                       (string-suffix-p "/@agentclientprotocol/claude-agent-acp/dist/index.js"
+                                        (file-truename adapter))))
          (process-environment (copy-sequence process-environment))
          (default-directory temporary-file-directory))
     (dolist (name niwa-claude-code--api-environment) (setenv name nil))
@@ -914,7 +926,12 @@ Return the generic ACP launch plist; no model request is made here."
                                     (SessionStart . [((matcher . "compact") (hooks . ,hooks))]))))))))
       (make-directory cwd t)
       (set-file-modes cwd #o700)
-      (list :command adapter :cwd cwd :environment process-environment
+      (list :command (if preload (plist-get commands :node) adapter)
+            :args (when preload
+                    (list "--import" (mapconcat #'url-hexify-string
+                                                (split-string niwa-claude-code--policy-script "/") "/")
+                          adapter))
+            :cwd cwd :environment process-environment
             :mcp mcp :session-id session-id
             :agent-name "Claude Code"
             :auth-hint "Run `claude auth login' in a terminal."

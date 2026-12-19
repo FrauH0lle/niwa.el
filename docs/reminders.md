@@ -293,10 +293,14 @@ top-level SDK samples and uses their input, cache creation and cache reads.
 In a live chat, repeated sample IDs in the same native session update the
 current prompt's counters but cannot count again on a later prompt. Another
 native session has its own IDs. Reported final prompt totals still apply.
-The adapter's `usage_update` supplies the window, not the reading: its `used`
-also includes output and can be a placeholder after compaction. Native
-compaction or a fresh conversation retires the reading until another sample,
-without resetting totals.
+The denominator is Claude's resolved automatic compaction threshold, not
+model capacity (`usage_update.size`). The adapter's `used` includes output
+and can be a placeholder after compaction. Neither value sets the meter.
+Replacing or resuming a query, receiving a configuration update (including
+a model change) or starting a new sample retires the denominator until a
+matching [policy read](compaction.md#working-selection-on-claude-code).
+Native compaction or a fresh conversation also retires the input reading
+until another sample, without resetting totals.
 Missing input counters suppress the reading; incomplete totals and unavailable
 prices are omitted. Isolated turns do not participate.
 

@@ -9,7 +9,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ANALYZER = Path("scripts/analyze-gptel-log.py")
+SCRIPTS = [Path("scripts/analyze-gptel-log.py"), Path("scripts/niwa-claude-policy.mjs")]
 
 
 class SkillPackagingTests(unittest.TestCase):
@@ -42,9 +42,10 @@ class SkillPackagingTests(unittest.TestCase):
             shutil.copytree(ROOT / "skills", skills)
             expected = {path for path in skills.rglob("*") if path.is_file()}
             self.assertTrue(any(p.name == "SKILL.md" for p in expected))
-            (stage / ANALYZER.parent).mkdir()
-            shutil.copyfile(ROOT / ANALYZER, stage / ANALYZER)
-            expected.add(stage / ANALYZER)
+            (stage / "scripts").mkdir()
+            for script in SCRIPTS:
+                shutil.copyfile(ROOT / script, stage / script)
+                expected.add(stage / script)
 
             env = {**os.environ, "HOME": str(home), "XDG_RUNTIME_DIR": str(home)}
             for name in ("CACHE", "CONFIG", "DATA", "STATE"):
@@ -65,10 +66,11 @@ class SkillPackagingTests(unittest.TestCase):
             )
             self.assertEqual(missing, [], "Bundled Skill files or dependencies missing from Eask")
 
-    def test_documented_straight_recipe_includes_analyzer(self):
+    def test_documented_straight_recipe_includes_scripts(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         recipe = readme.partition("(straight-use-package")[2].partition("```")[0]
         self.assertRegex(recipe, r'\("scripts"\s+[^()]*"scripts/analyze-gptel-log\.py"')
+        self.assertRegex(recipe, r'\("scripts"\s+[^()]*"scripts/niwa-claude-policy\.mjs"')
 
 
 if __name__ == "__main__":

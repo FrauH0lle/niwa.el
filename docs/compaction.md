@@ -80,6 +80,21 @@ See [ADR 0142](adr/0142-edit-the-working-selection.md#claude-code) for the
 receipt and Retry boundaries. [Manual history recovery](sessions.md#external-conversation-references)
 is separate and does not start a turn.
 
+For eligible root and child meters, Niwa preloads `scripts/niwa-claude-policy.mjs`
+with Node before the adapter's own entry point. The adapter has no policy
+feed, so the preload depends on the internal v1 forwarding path of
+`@agentclientprotocol/claude-agent-acp` 0.118.1. On the first top-level
+assistant frame per message ID in a query it forwards the frame and reads
+`getContextUsage({detail: 'summary'})` on that query (250 ms limit).
+Reading before inference can return a provisional policy. Niwa never
+requests full detail for the meter.
+
+`_niwa/compactPolicy` reports the sample identity and policy fields, not
+prompt content. Require the same session, query and model, observed API
+usage, enabled automatic compaction and exactly one buffer. The threshold
+plus that buffer must equal the raw token limit. A missing or incompatible
+adapter interface, timeout or invalid sample leaves the denominator unknown.
+
 ## Compaction flow
 
 The diagram follows automatic admission for a root session. Manual compaction starts explicitly

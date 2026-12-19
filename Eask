@@ -11,6 +11,7 @@
 (files :defaults
        '("native" "native/*.c" "native/*.eld")
        '("scripts" "scripts/niwa-mcp-stdio.py"
+         "scripts/niwa-claude-policy.mjs"
          "scripts/niwa-execution-spool.py" "scripts/niwa-pin.py"
          "scripts/analyze-gptel-log.py")
        '("agents" "agents/*.md")

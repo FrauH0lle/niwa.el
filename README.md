@@ -107,6 +107,7 @@ Github using [straight.el](https://github.com/radian-software/straight.el).
            :files ("*.el"
                    ("native" "native/*.c" "native/*.eld")
                    ("scripts" "scripts/niwa-mcp-stdio.py"
+                    "scripts/niwa-claude-policy.mjs"
                     "scripts/analyze-gptel-log.py")
                    "agents"
                    "prompts"

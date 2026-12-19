@@ -913,7 +913,8 @@ If KIND is non-nil, return that system notification instead."
       `((method . "_claude/sdkMessage")
         (params . ((message . ((type . "system") (subtype . ,kind))))))
     `((method . "_claude/sdkMessage")
-      (params . ((message . ((type . "assistant")
+      (params . ((sessionId . "native")
+                 (message . ((type . "assistant")
                             (message . ((id . ,id) (model . "sonnet")
                                         (usage . ((input_tokens . ,input)
                                                   (cache_creation_input_tokens . 0)
@@ -960,10 +961,14 @@ MODE is the buffer's `niwa-compaction'."
     (niwa-claude-code-usage-observe
      request '((method . "session/update")
                (params . ((update . ((sessionUpdate . "usage_update")
-                                     (size . 200000) (used . 99999999)))))))
+                                     (size . 1000000) (used . 99999999)))))))
     (let ((body (niwa-claude-code-context-test--meter-turn
-                 request (niwa-claude-code-context-test--sample "m1" 10 30 5))))
-      (should (string-search "[harness] turn 1 | context 40 / 200,000 tokens" body))
+                 request (niwa-claude-code-context-test--sample "m1" 10 30 5)
+                 '((method . "_niwa/compactPolicy")
+                   (params . ((sessionId . "native") (id . "m1") (model . "sonnet")
+                              (enabled . t) (sampled . t) (ahead . nil) (buffers . [33000])
+                              (raw . 400000) (threshold . 367000)))))))
+      (should (string-search "[harness] turn 1 | context 40 / 367,000 tokens" body))
       (should (eq 'hook (plist-get (plist-get (niwa-engine-info request)
                                               :niwa-claude-context-pending)
                                    :route)))
@@ -981,7 +986,7 @@ MODE is the buffer's `niwa-compaction'."
       (should (= 1 (niwa-engine-test--count-evidence "\\[harness\\] turn 1"))))
     (let ((body (niwa-claude-code-context-test--meter-turn
                  request (niwa-claude-code-context-test--sample "m2" 12 40 7))))
-      (should (string-search "[harness] turn 2 | context 52 / 200,000 tokens" body))
+      (should (string-search "[harness] turn 2 | context 52 tokens" body))
       (should (string-search "total in 92 (cached 70) out 12" body))
       (niwa-claude-code-context-observe
        request (niwa-claude-code-context-test--hook-receipt body))))

@@ -175,7 +175,7 @@
        child (niwa-claude-code-usage-test--sample "c1" 1 1 1 1))
       (should-not niwa-claude-code-usage--meter)))
 
-  :doc "context is the latest sample's input side; usage_update supplies only the window"
+  :doc "context is the latest input; usage_update supplies capacity, never policy"
   (niwa-engine-test--with-session
     (setq-local niwa-compaction t)
     (setf (niwa-engine-info request) (list :buffer buffer))
@@ -187,7 +187,8 @@
     (let ((sum (cdr (niwa-claude-code-usage-meter-reading request))))
       (should (= 2 (plist-get sum :turn)))
       (should (= 70 (plist-get sum :context)))
-      (should (= 200000 (plist-get sum :window)))
+      (should (= 200000 (plist-get sum :capacity)))
+      (should-not (plist-get sum :window))
       ;; Cache writes join input, as on gptel; reads stay separate.
       (should (= (+ 10 2 20) (plist-get sum :input)))
       (should (= 80 (plist-get sum :cached)))
@@ -196,7 +197,7 @@
     ;; A bad window is dropped, never replaced by a guess.
     (niwa-claude-code-usage-test--observe
      request (niwa-claude-code-usage-test--window 0 0))
-    (should-not (plist-get (cdr (niwa-claude-code-usage-meter-reading request)) :window)))
+    (should-not (plist-get (cdr (niwa-claude-code-usage-meter-reading request)) :capacity)))
 
   :doc "a first sample without any usage_update has no window and still measures"
   (niwa-engine-test--with-session
@@ -335,6 +336,103 @@
       (should-not (plist-get sum :input))
       (should-not (plist-get sum :cached))
       (should-not (plist-get sum :output)))))
+
+(niwa-deftest niwa-claude-code-usage--threshold ()
+  (let ((policy '((enabled . t) (sampled . t) (ahead . nil) (buffers . [33000])
+                  (raw . 400000) (threshold . 367000))))
+    ,test)
+  (test)
+
+  :doc "resolved automatic and explicit settings use the sampled threshold"
+  (dolist (raw '(400000 600000 1000000))
+    (should (= (- raw 33000)
+               (niwa-claude-code-usage--threshold
+                (append `((raw . ,raw) (threshold . ,(- raw 33000))) policy)))))
+
+  :doc "provisional, disabled, ambiguous and inconsistent policies stay unknown"
+  (dolist (bad '(((enabled . nil)) ((enabled . 1)) ((sampled . nil)) ((ahead . t))
+                 ((buffers . [])) ((buffers . [33000 33000])) ((buffers . "x"))
+                 ((raw . 400001)) ((raw . 1000001) (threshold . 967001))
+                 ((threshold . 367000.0)) ((threshold . 0) (raw . 33000))
+                 ((buffers . [-1]) (raw . 366999))))
+    (ert-info ((format "invalid=%S" bad))
+      (should-not (niwa-claude-code-usage--threshold (append bad policy)))))
+
+  :doc "every policy field is required"
+  (dolist (field policy)
+    (should-not (niwa-claude-code-usage--threshold (remq field policy)))))
+
+(niwa-deftest niwa-claude-code-usage-meter-launch (:quiet t)
+  (niwa-engine-test--with-session
+    (setq-local niwa-compaction t)
+    (setf (niwa-engine-info request) (list :buffer buffer))
+    (cl-labels ((sample (id model)
+                  (let* ((event (niwa-claude-code-usage-test--sample id 10 2 30 5))
+                         (params (alist-get 'params event)))
+                    (setf (alist-get 'sessionId (alist-get 'params event)) "native"
+                          (alist-get 'model (alist-get 'message (alist-get 'message params))) model)
+                    (niwa-claude-code-usage-observe request event)))
+                (policy (session id model)
+                  (niwa-claude-code-usage-observe
+                   request `((method . "_niwa/compactPolicy")
+                             (params . ((sessionId . ,session) (id . ,id) (model . ,model)
+                                        (enabled . t) (sampled . t) (ahead . nil)
+                                        (buffers . [33000]) (raw . 400000) (threshold . 367000))))))
+                (window () (plist-get (cdr (niwa-claude-code-usage-meter-reading request)) :window)))
+      (sample "one" "sonnet")
+      ,test))
+  (test)
+
+  :doc "only the current session, message ID and exact model qualify"
+  (progn
+    (policy "other" "one" "sonnet")
+    (policy "native" "old" "sonnet")
+    (policy "native" "one" "opus")
+    (should-not (window))
+    (policy "native" "one" "sonnet")
+    (niwa-claude-code-usage-observe request (niwa-claude-code-usage-test--window 1000000 0))
+    (should (= 367000 (window)))
+    (sample "two" "opus")
+    (policy "native" "one" "sonnet")
+    (should-not (window))
+    (policy "native" "two" "opus")
+    (should (= 367000 (window))))
+
+  :doc "resumption retires the policy before the next prompt, not the measured input"
+  (progn
+    (policy "native" "one" "sonnet")
+    (should (= 367000 (window)))
+    (should (niwa-claude-code-usage-meter-launch request))
+    (policy "native" "one" "sonnet")
+    (should-not (window))
+    (should (= 42 (plist-get (cdr (niwa-claude-code-usage-meter-reading request)) :context))))
+
+  :doc "the adapter can announce a model switch before another SDK sample"
+  (progn
+    (policy "native" "one" "sonnet")
+    (should (= 367000 (window)))
+    (niwa-claude-code-usage-observe
+     request '((method . "session/update")
+               (params . ((sessionId . "native")
+                          (update . ((sessionUpdate . "config_option_update")
+                                     (configOptions . [((category . "model") (currentValue . "opus"))])))))))
+    (policy "native" "one" "sonnet")
+    (should-not (window)))
+
+  :doc "a native boundary retires both readings until the next sample and its policy"
+  (progn
+    (policy "native" "one" "sonnet")
+    (should (= 367000 (window)))
+    (niwa-claude-code-usage-observe
+     request '((method . "_claude/sdkMessage")
+               (params . ((sessionId . "native")
+                          (message . ((type . "system") (subtype . "compact_boundary")))))))
+    (should-not (niwa-claude-code-usage-meter-reading request))
+    (sample "two" "sonnet")
+    (policy "native" "one" "sonnet")
+    (should-not (window))
+    (policy "native" "two" "sonnet")
+    (should (= 367000 (window)))))
 
 (provide 'test-niwa-claude-code-usage)
 ;;; test-niwa-claude-code-usage.el ends here

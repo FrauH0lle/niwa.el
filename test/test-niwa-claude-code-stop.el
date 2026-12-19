@@ -35,13 +35,15 @@
    `((type . "result") (subtype . "success") (terminal_reason . ,(or reason "hook_stopped"))
      (is_error . ,(if error t :json-false)))))
 
-(defun niwa-claude-code-stop-test--sample (id input output)
-  "Return the SDK assistant sample ID with INPUT and OUTPUT tokens."
-  (niwa-claude-code-stop-test--sdk
-   `((type . "assistant")
-     (message . ((id . ,id) (model . "sonnet")
-                 (usage . ((input_tokens . ,input) (cache_creation_input_tokens . 0)
-                           (cache_read_input_tokens . 0) (output_tokens . ,output))))))))
+(defun niwa-claude-code-stop-test--sample (id input output &optional session)
+  "Return SESSION's SDK assistant sample ID with INPUT and OUTPUT tokens."
+  (let ((event (niwa-claude-code-stop-test--sdk
+                `((type . "assistant")
+                  (message . ((id . ,id) (model . "sonnet")
+                              (usage . ((input_tokens . ,input) (cache_creation_input_tokens . 0)
+                                        (cache_read_input_tokens . 0) (output_tokens . ,output)))))))))
+    (setf (alist-get 'sessionId (alist-get 'params event)) session)
+    event))
 
 (defun niwa-claude-code-stop-test--usage-update ()
   "Return the adapter's usage update."
@@ -282,8 +284,13 @@ Each step is a notification or a function of the stop decision returning one."
      request :niwa-claude-observations '(old) :niwa-claude-input-commit #'ignore)
     (niwa-claude-code-stop-test--observe
      request (niwa-claude-code-stop-test--usage-update)
-     (niwa-claude-code-stop-test--sample "m1" 100 5)
-     (niwa-claude-code-stop-test--sample "m2" 100 5))
+     (niwa-claude-code-stop-test--sample "m1" 100 5 "old")
+     (niwa-claude-code-stop-test--sample "m2" 100 5 "old")
+     '((method . "_niwa/compactPolicy")
+       (params . ((sessionId . "old") (id . "m2") (model . "sonnet")
+                  (enabled . t) (sampled . t) (ahead . nil)
+                  (buffers . [33000]) (raw . 400000) (threshold . 367000)))))
+    (should (= 367000 (plist-get (cdr (niwa-claude-code-usage-meter-reading request)) :window)))
     (niwa-claude-code-stop-test--run request (niwa-claude-code-stop-test--clean-steps))
     ;; The recorded stopped prompt reports one sample's usage for two samples.
     (niwa-claude-code-stop-test--finish request)
@@ -293,7 +300,8 @@ Each step is a notification or a function of the stop decision returning one."
     (let ((info (niwa-engine-info request)))
       (should (= 200 (plist-get (plist-get info :niwa-claude-usage-base) :input)))
       (should (= 10 (plist-get (plist-get info :niwa-claude-usage-base) :output)))
-      (should (equal '("m2" "m1") (seq-take (plist-get info :niwa-claude-finished-samples) 2)))
+      (should (equal '(("old" . "m2") ("old" . "m1"))
+                     (seq-take (plist-get info :niwa-claude-finished-samples) 2)))
       (should-not (plist-get info :niwa-claude-sample-usage))
       (should-not (plist-get info :niwa-claude-prompt-usage))
       (should (plist-get info :niwa-usage-pending))
@@ -306,14 +314,17 @@ Each step is a notification or a function of the stop decision returning one."
       (should (plist-get info :niwa-native-edit)))
     ;; The stale context is retired; totals and the turn count are kept.
     (should-not (niwa-claude-code-usage-meter-reading request))
-    ;; The next prompt's sample adds to the base exactly once and re-arms the meter.
+    ;; The same ID counts again only in the new conversation, without the old policy.
     (niwa-claude-code-stop-test--observe
-     request (niwa-claude-code-stop-test--sample "m3" 40 2))
+     request (niwa-claude-code-stop-test--sample "m2" 100 5 "old")
+     (niwa-claude-code-stop-test--sample "m2" 40 2 "new")
+     (niwa-claude-code-stop-test--sample "m2" 40 2 "new"))
     (should (= 240 (plist-get (plist-get (niwa-engine-info request) :tokens-full) :input)))
     (let ((sum (cdr (niwa-claude-code-usage-meter-reading request))))
       (should (= 3 (plist-get sum :turn)))
       (should (= 40 (plist-get sum :context)))
-      (should (= 1000000 (plist-get sum :window)))
+      (should-not (plist-get sum :window))
+      (should-not (plist-get sum :capacity))
       (should (= 240 (plist-get sum :input)))
       (should (= 12 (plist-get sum :output)))
       (should (= 0 (plist-get sum :cached))))))

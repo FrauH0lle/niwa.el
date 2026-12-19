@@ -256,6 +256,51 @@
      (niwa-claude-code--wait
       (plist-get (niwa-claude-code-launch "system" [] "sonnet" 'high) :prepare-launch))))
 
+  :doc "only admitted opt-in meters preload the pinned npm adapter, on launch or resume"
+  (let ((node (executable-find "node")))
+    (skip-unless node)
+    (niwa-claude-code-test--with-cli
+      (let* ((package (file-name-concat directory "@agentclientprotocol" "claude-agent-acp"))
+             (dist (file-name-concat package "dist"))
+             (adapter (file-name-concat dist "index.js"))
+             (exec-path (cons (file-name-directory node) exec-path)))
+        (make-directory (file-name-concat dist "v1") t)
+        (copy-file (file-name-concat (file-name-directory niwa-claude-code-test--cli)
+                                     "claude-policy.mjs") adapter)
+        (set-file-modes adapter #o700)
+        (with-temp-file (file-name-concat dist "v1" "acp-agent.js")
+          (insert "export class ClaudeAcpAgent { async initialize(arg) { return arg; } }"))
+        (setq niwa-claude-code-adapter-executable adapter)
+        (dolist (mode '(legacy isolated root child unsupported))
+          (with-temp-file (file-name-concat package "package.json")
+            (insert (json-serialize `((type . "module") (name . "@agentclientprotocol/claude-agent-acp")
+                                      (version . ,(if (eq mode 'unsupported) "0.119.0" "0.118.1"))))))
+          (with-temp-buffer
+            (setq-local niwa-compaction (if (eq mode 'legacy) 'legacy t)
+                        niwa--current-request (niwa-request--create :id "req" :started-at (current-time))
+                        niwa--agent-invocation (and (eq mode 'child) (niwa-agent-invocation--create)))
+            (let ((owner (or niwa--agent-invocation niwa--current-request)))
+              (setf (niwa-engine-info owner)
+                    (list :buffer (current-buffer) :niwa-native-isolated (eq mode 'isolated)
+                          :niwa-request niwa--current-request :niwa-native-eval t))
+              (let* ((launch (niwa-claude-code-launch "system" [] "sonnet" 'low
+                                                      (and (eq mode 'child) "native") "hook"))
+                     (args (plist-get launch :args)))
+                (if (memq mode '(legacy isolated))
+                    (progn (should-not args) (should (equal adapter (plist-get launch :command))))
+                  (should (equal node (plist-get launch :command)))
+                  (should (equal "--import" (car args)))
+                  (let ((frames (with-temp-buffer
+                                  (let ((status (apply #'call-process node nil t nil
+                                                       (append args (list (symbol-name mode))))))
+                                    (ert-info ((buffer-string)) (should (equal 0 status))))
+                                  (acp--parse-json (buffer-string)))))
+                    (mapc (lambda (frame) (niwa-claude-code-usage-observe owner frame)) frames)
+                    (let ((reading (cdr (niwa-claude-code-usage-meter-reading owner))))
+                      (should (= 42 (plist-get reading :context)))
+                      (should (equal (unless (eq mode 'unsupported) 367000)
+                                     (plist-get reading :window)))))))))))))
+
   :doc "API authentication cannot silently substitute for a subscription"
   (niwa-claude-code-test--with-cli
     (setenv "NIWA_TEST_AUTH_METHOD" "api-key")

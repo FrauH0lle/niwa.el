@@ -5,11 +5,9 @@
 ;; Keep message identities so streamed and consolidated duplicates do not add
 ;; cost twice.  The adapter's final prompt total remains terminal authority.
 ;;
-;; The opt-in model-directed meter (`niwa-compaction' t)
-;; reuses those measured counters.  Its context is the input side of the
-;; latest sample, never the adapter's `usage_update' `used' (which adds output
-;; and falls back to 0 after compaction); that notification only supplies the
-;; window.  Unknown counters stay unknown: no estimate, no price.
+;; The opt-in meter reuses the latest sample's input counters.  ACP reports
+;; capacity, not when Claude will compact.  Only the same sample's resolved
+;; SDK policy supplies the denominator.  No estimates or prices.
 
 ;;; Code:
 
@@ -63,14 +61,23 @@ Isolated native workloads never participate."
            for new = (plist-get row key)
            append (list key (and old new (+ old new)))))
 
-(defun niwa-claude-code-usage--meter-request (owner &optional sample row new)
+(defun niwa-claude-code-usage--meter-request (owner &optional sample row new session model)
   "Replace OWNER's request totals and update the latest SAMPLE from ROW.
-NEW means this is the first observation of SAMPLE in the SDK usage table."
+NEW means the first observation of SAMPLE in the SDK usage table.
+SESSION and MODEL identify the native sample eligible for a policy read."
   (niwa-claude-code-usage--with-meter owner
     (when new
       (cl-incf (plist-get meter :turn))
-      (setf (plist-get meter :last-id) sample))
+      (setf (plist-get meter :last-id) sample
+            (plist-get meter :policy-key) nil
+            (plist-get meter :threshold) nil))
     (when (and sample (equal sample (plist-get meter :last-id)))
+      (when (and (stringp session) (not (string-empty-p session))
+                 (stringp model) (not (string-empty-p model)))
+        (let ((key (list session sample model)))
+          (unless (equal key (plist-get meter :policy-key))
+            (setf (plist-get meter :policy-key) key
+                  (plist-get meter :threshold) nil))))
       (setf (plist-get meter :context)
             (cl-loop for key in '(input_tokens cache_creation_input_tokens cache_read_input_tokens)
                      for n = (alist-get key row)
@@ -92,20 +99,40 @@ NEW means this is the first observation of SAMPLE in the SDK usage table."
                                (not (plist-get info :niwa-usage-cached-gap))
                                (plist-get tokens :cached)))))))
 
-(defun niwa-claude-code-usage--meter-window (owner notification)
-  "Record OWNER's context window from an adapter `usage_update' NOTIFICATION."
-  (let ((update (alist-get 'update (alist-get 'params notification))))
-    (when (equal "usage_update" (alist-get 'sessionUpdate update))
-      (let ((size (alist-get 'size update)))
-        (niwa-claude-code-usage--with-meter owner
-          (setq meter (plist-put meter :window (and (natnump size) (> size 0) size))))))))
+(defun niwa-claude-code-usage-meter-launch (owner)
+  "Retire query-local policy and capacity if OWNER uses the meter.
+Return non-nil to request sampling on the new or resumed query."
+  (niwa-claude-code-usage--with-meter owner
+    (setf (plist-get meter :policy-key) nil
+          (plist-get meter :threshold) nil
+          (plist-get meter :capacity) nil)
+    t))
+
+(defun niwa-claude-code-usage--threshold (params)
+  "Return a resolved auto-compaction threshold from PARAMS, or nil."
+  (when-let* (((eq t (alist-get 'enabled params)))
+              ((eq t (alist-get 'sampled params)))
+              ((not (alist-get 'ahead params t)))
+              (buffers (alist-get 'buffers params))
+              ((vectorp buffers)) ((= 1 (length buffers)))
+              (buffer (aref buffers 0))
+              (raw (alist-get 'raw params))
+              (threshold (alist-get 'threshold params))
+              ((cl-every (lambda (n) (and (integerp n) (< 0 n) (<= n 1000000)))
+                         (list raw threshold buffer)))
+              ((= raw (+ threshold buffer))))
+    threshold))
 
 (defun niwa-claude-code-usage-meter-compacted (owner)
   "Retire OWNER's pre-compaction context reading, keeping totals and turns.
 The adapter's own post-compaction figure can be a 0 fallback; the next
 measured sample re-arms the reading."
   (niwa-claude-code-usage--with-meter owner
-    (setq meter (plist-put (plist-put meter :context nil) :last-id nil))))
+    (setf (plist-get meter :context) nil
+          (plist-get meter :last-id) nil
+          (plist-get meter :capacity) nil
+          (plist-get meter :policy-key) nil
+          (plist-get meter :threshold) nil)))
 
 (defun niwa-claude-code-usage-meter-reading (owner)
   "Return OWNER's undelivered meter as (TURN . SUM), or nil.
@@ -116,7 +143,8 @@ guessed, once any request's counters were incomplete; no price exists."
     (let ((turn (plist-get meter :turn)) (context (plist-get meter :context)))
       (when (and (natnump context) (> turn (or (plist-get meter :delivered) 0)))
         (cons turn (append (list :turn turn :context context
-                                 :window (plist-get meter :window)
+                                 :window (plist-get meter :threshold)
+                                 :capacity (plist-get meter :capacity)
                                  :started (plist-get meter :started))
                            (niwa-claude-code-usage--fold
                             (plist-get meter :closed) (cdr (plist-get meter :current)))))))))
@@ -132,32 +160,50 @@ guessed, once any request's counters were incomplete; no price exists."
            do (setq target (plist-put target key (+ value (or (plist-get base key) 0)))))
   target)
 
-(defun niwa-claude-code-usage--replayed-p (info session id)
-  "Record new sample ID or report a replay from a prior prompt in SESSION.
+(defun niwa-claude-code-usage--replayed-p (info key)
+  "Record a new (SESSION . ID) KEY or report a replay from a prior prompt.
 INFO identifies the owning transcript, which survives an adapter reconnect."
-  (when-let* (((stringp session)) (buffer (plist-get info :buffer)) ((buffer-live-p buffer)))
+  (when-let* (((stringp (car key))) (buffer (plist-get info :buffer)) ((buffer-live-p buffer)))
     (with-current-buffer buffer
       (unless niwa-claude-code-usage--samples
         (setq niwa-claude-code-usage--samples (make-hash-table :test #'equal)))
-      (let ((key (cons session id)))
-        (prog1 (gethash key niwa-claude-code-usage--samples)
-          (puthash key t niwa-claude-code-usage--samples))))))
+      (prog1 (gethash key niwa-claude-code-usage--samples)
+        (puthash key t niwa-claude-code-usage--samples)))))
 
 (defun niwa-claude-code-usage-observe (owner notification)
   "Record live top-level SDK sample usage from NOTIFICATION for OWNER.
 Only nonnegative counters establish known usage.  Partial deltas retain prior
 fields, and replayed or older snapshots cannot reduce a sample's counters.
 Cache creation contributes to normalized input; cached reads stay separate."
-  (niwa-claude-code-usage--meter-window owner notification)
+  (let ((params (alist-get 'params notification)))
+    (pcase (alist-get 'method notification)
+      ("session/update"
+       (let ((update (alist-get 'update params)))
+         (pcase (alist-get 'sessionUpdate update)
+           ("usage_update"
+            (niwa-claude-code-usage--with-meter owner
+              (let ((size (alist-get 'size update)))
+                (setf (plist-get meter :capacity) (and (natnump size) (> size 0) size)))))
+           ;; The adapter publishes a whole config, not the changed field.
+           ;; Its model alias need not equal the model on the SDK sample.
+           ("config_option_update" (niwa-claude-code-usage-meter-launch owner)))))
+      ("_niwa/compactPolicy"
+       (niwa-claude-code-usage--with-meter owner
+         (when (equal (plist-get meter :policy-key)
+                      (list (alist-get 'sessionId params) (alist-get 'id params)
+                            (alist-get 'model params)))
+           (setf (plist-get meter :threshold) (niwa-claude-code-usage--threshold params)))))))
   (when (equal "_claude/sdkMessage" (alist-get 'method notification))
-    (let* ((message (alist-get 'message (alist-get 'params notification)))
+    (let* ((params (alist-get 'params notification))
+           (session (alist-get 'sessionId params))
+           (message (alist-get 'message params))
            (type (alist-get 'type message))
            (event (alist-get 'event message))
            (kind (alist-get 'type event))
            (info (niwa-engine-info owner))
            (rows (plist-get info :niwa-claude-sample-usage))
            (current (plist-get info :niwa-claude-sample-id))
-           sample id usage noted new entry)
+           sample id usage key row new entry)
       (unless (alist-get 'parent_tool_use_id message)
         (cond
          ((and (equal type "stream_event") (equal kind "message_start"))
@@ -172,6 +218,8 @@ Cache creation contributes to normalized input; cached reads stay separate."
          ((equal type "result")
           (setq info (plist-put info :niwa-claude-hook-stopped
                                 (equal "hook_stopped" (alist-get 'terminal_reason message)))))
+         ((and (equal type "system") (equal "init" (alist-get 'subtype message)))
+          (niwa-claude-code-usage-meter-launch owner))
          ;; Native compaction, however triggered, retires the measured context.
          ((and (equal type "system") (equal "compact_boundary" (alist-get 'subtype message)))
           (niwa-claude-code-usage-meter-compacted owner))
@@ -179,17 +227,16 @@ Cache creation contributes to normalized input; cached reads stay separate."
           (setq sample (alist-get 'message message))
           (unless (equal "<synthetic>" (alist-get 'model sample))
             (setq id (alist-get 'id sample) usage (alist-get 'usage sample)))))
+        (setq key (and id (cons session id)))
         (when (and (stringp id) (not (string-empty-p id))
-                   (not (member id (plist-get info :niwa-claude-finished-samples)))
-                   (or (setq entry (assoc id rows))
-                       (not (niwa-claude-code-usage--replayed-p
-                             info (alist-get 'sessionId (alist-get 'params notification)) id))))
-          (let ((row (cdr entry)))
-            (setq new (not entry))
-            (dolist (key '(input_tokens output_tokens cache_creation_input_tokens cache_read_input_tokens))
-              (when-let* ((value (alist-get key usage)) ((natnump value)))
-                (setf (alist-get key row) (max value (or (alist-get key row) 0)))))
-            (setf (alist-get id rows nil nil #'equal) row))
+                   (not (member key (plist-get info :niwa-claude-finished-samples)))
+                   (or (setq entry (assoc key rows))
+                       (not (niwa-claude-code-usage--replayed-p info key))))
+          (setq new (not entry) row (cdr entry))
+          (dolist (field '(input_tokens output_tokens cache_creation_input_tokens cache_read_input_tokens))
+            (when-let* ((value (alist-get field usage)) ((natnump value)))
+              (setf (alist-get field row) (max value (or (alist-get field row) 0)))))
+          (setf (alist-get key rows nil nil #'equal) row)
           (let (tokens complete)
             (dolist (mapping '((:input input_tokens cache_creation_input_tokens)
                                (:output output_tokens) (:cached cache_read_input_tokens)
@@ -216,13 +263,12 @@ Cache creation contributes to normalized input; cached reads stay separate."
             (when (plist-member info :niwa-claude-usage-base)
               (let ((base (plist-get info :niwa-claude-usage-base)))
                 (setq tokens (niwa-claude-code-usage--add-base (copy-sequence base) base tokens))))
-            (setq info (plist-put info :tokens-full tokens)
-                  noted t)))
+            (setq info (plist-put info :tokens-full tokens))))
         (setf (niwa-engine-info owner)
               (plist-put (plist-put info :niwa-claude-sample-id current)
                          :niwa-claude-sample-usage rows))
-        (when noted
-          (niwa-claude-code-usage--meter-request owner id (alist-get id rows nil nil #'equal) new))))))
+        (when (or new entry)
+          (niwa-claude-code-usage--meter-request owner id row new session (alist-get 'model sample)))))))
 
 (defun niwa-claude-code-usage-complete (owner outcome)
   "Merge native prompt totals from OUTCOME into OWNER's request usage.

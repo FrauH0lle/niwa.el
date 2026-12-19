@@ -19,7 +19,10 @@ Niwa cannot splice Claude's native history. Instead, a successful edit in
 root or retained-agent live Eval can continue the same Niwa turn in a **new** conversation.
 Native automatic compaction stays enabled. The [meter](../reminders.md#context-meter-opt-in)
 uses top-level SDK input counters, not the adapter's `used` (which includes
-output). A fresh conversation retires the reading, not the usage totals.
+output). Model capacity can exceed the automatic compaction threshold.
+Show only a [resolved threshold](../compaction.md#working-selection-on-claude-code)
+from the same query, model and sample. Omit the denominator rather than
+substituting capacity. A fresh conversation retires the reading, not the usage totals.
 
 | Boundary | Decision |
 | --- | --- |
