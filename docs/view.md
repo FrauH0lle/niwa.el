@@ -52,7 +52,10 @@ authoritative transcript.
   gptel metadata.
 - **View buffer**: `niwa-view-mode`. Holds `niwa--data-buffer`,
   compact Markdown-rendered turns, and the status and interaction zones at its
-  end. It does not hold an editable draft.
+  end. It does not hold an editable draft and is `buffer-read-only`, including
+  the tail after the last rendered element; renderers bind `inhibit-read-only`
+  and an inline field (patch feedback) opts in with the `inhibit-read-only`
+  text property.
 - **Composer buffer**: `niwa-composer-mode`. Its first line is the read-only
   rail (Plan badge, request activity, and pending actions). Below it are the input
   prefix and one editable draft per view, with its own caret, undo, history,

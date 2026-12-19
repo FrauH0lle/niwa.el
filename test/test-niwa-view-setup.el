@@ -76,7 +76,7 @@
       (should (niwa-view-transcript-tail-marker))
       (should (derived-mode-p 'niwa-surface-mode))
       (should (derived-mode-p 'niwa-view-mode))
-      (should-not buffer-read-only))
+      (should buffer-read-only))
     (with-current-buffer data-buf
       (should (eq niwa--view-buffer view-buf))
       (should (eq (local-key-binding (kbd "C-c C-o"))

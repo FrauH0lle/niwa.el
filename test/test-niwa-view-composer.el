@@ -893,7 +893,7 @@ Pass VIEW explicitly to composer bounds used inside BODY."
       (should (eq buffer-invisibility-spec t))
       (should (invisible-p (point-min)))
       (niwa-view-composer-set-historical-visible t)
-      (should-not buffer-read-only)
+      (should buffer-read-only)
       (should-not (buffer-local-value 'buffer-read-only (niwa-view-composer-buffer)))
       (should (eq buffer-invisibility-spec t))
       (should (invisible-p (point-min)))
@@ -938,7 +938,7 @@ Pass VIEW explicitly to composer bounds used inside BODY."
                        (plist-get niwa-view--armed-session-fork
                                   :fork-point-id)))
         (should (= (point) (point-max)))
-        (should-not buffer-read-only)
+        (should buffer-read-only)
         (should-not (buffer-local-value 'buffer-read-only (niwa-view-composer-buffer)))
         (should (equal "> existing\nmultiline draft"
                        (niwa-view-composer-draft-text nil t)))
@@ -3479,7 +3479,8 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
               (niwa-view-composer-insert "Please use $al"
                                              (niwa-view-composer-draft-start))
               (niwa-view-test--complete-skill "alpha")
-              (insert "for details"))
+              (with-current-buffer (niwa-view-composer-buffer)
+                (insert "for details")))
             (niwa-view-test--write-skill
              user-skills "alpha"
              "name: alpha\ndescription: User alpha\ncontext: inline\n"
@@ -6931,5 +6932,19 @@ Each spec is (NAME CONTEXT BODY &optional EXTRA-FRONTMATTER)."
                 (should (eq engine dispatched))
                 (should (eq trusted (file-exists-p marker))))
             (delete-directory root t)))))))
+
+(niwa-deftest niwa-view/tail-is-read-only
+  (:doc "rejects typing at the transcript tail while the composer stays editable")
+  (niwa-view-test--with-buffers
+    (with-current-buffer view-buf
+      (let ((before (buffer-string)))
+        (dolist (pos (list (point-max) (point-min)))
+          (goto-char pos)
+          (should-error (self-insert-command 1 ?x) :type 'buffer-read-only)
+          (should-error (insert "ddas asd") :type 'buffer-read-only))
+        (should (equal (buffer-string) before))))
+    (niwa-view-composer-test--in-composer view-buf
+      (insert "draft")
+      (should (string-suffix-p "draft" (buffer-string))))))
 
 ;;; test-niwa-view-composer.el ends here

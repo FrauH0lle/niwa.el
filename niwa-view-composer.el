@@ -1025,8 +1025,6 @@ VIEW defaults to the current buffer.  This does not display the composer."
 
 (defun niwa-view-composer-set-historical-visible (visible)
   "Show the live composer when VISIBLE, otherwise hide and lock it."
-  (unless niwa-view--agent-transcript-p
-    (setq buffer-read-only (not visible)))
   (when-let* ((composer (niwa-view-composer-buffer)))
     (let ((view (current-buffer)))
       (with-current-buffer composer

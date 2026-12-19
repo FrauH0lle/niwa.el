@@ -642,8 +642,7 @@
            (niwa-preset--registry '((team :settings nil)))
            applied-buffer)
       (with-current-buffer view-buf
-        (goto-char (point-max))
-        (insert "> draft\nsecond line"))
+        (niwa-view-test--insert-composer-draft "> draft\nsecond line"))
       (cl-letf (((symbol-function 'completing-read)
                  (lambda (&rest _) "team"))
                 ((symbol-function 'niwa-preset-apply)
@@ -657,8 +656,8 @@
       (should (eq 'team (niwa-session-preset-name session)))
       (should-not (niwa-session-preset-name other))
       (with-current-buffer view-buf
-        (should (string-suffix-p "> draft\nsecond line"
-                                 (buffer-string)))))))
+        (should (equal "> draft\nsecond line"
+                       (niwa-view-composer-draft-text)))))))
 
 (niwa-deftest niwa-menu--header ()
   ,test

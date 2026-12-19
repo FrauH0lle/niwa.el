@@ -503,7 +503,7 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
       (with-current-buffer view
         (goto-char (point-min))
         (should (search-forward "It is the selected code." nil t))
-        (should-error (insert "not editable") :type 'text-read-only)
+        (should-error (insert "not editable") :type 'buffer-read-only)
         (niwa-view-composer-insert "A reply without the minibuffer"))
       (with-current-buffer source
         (should (equal "outside-before\nselected code\noutside-after\n" (buffer-string))))))
@@ -541,8 +541,7 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
            (view (niwa-note-send note)))
       (niwa-note-conversation-test--answer (car sent) "A retained answer.")
       (with-current-buffer view
-        (goto-char (point-max))
-        (insert "Draft still here")
+        (niwa-view-composer-insert "Draft still here")
         (call-interactively (key-binding (kbd "C-c C-z"))))
       (should (buffer-live-p view))
       (should (eq source (window-buffer (selected-window))))
@@ -552,7 +551,7 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
       (should (= 1 (length sent)))
       (with-current-buffer view
         (should (string-search "A retained answer." (buffer-string)))
-        (should (string-suffix-p "Draft still here" (buffer-string))))))
+        (should (equal "Draft still here" (niwa-view-composer-draft-text))))))
   :doc "source menu sends a note without installing plain-letter source bindings"
   (niwa-note-conversation-test--with-source
     (niwa-note-create "Menu question?")
@@ -1979,8 +1978,7 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
            (counter (lambda (&rest _) (cl-incf syncs)))
            outcome)
       (switch-to-buffer view)
-      (goto-char (point-max))
-      (insert "> main draft\ncontinued")
+      (niwa-view-composer-insert "> main draft\ncontinued" nil view)
       (let ((text (buffer-string)) (position (point))
             (window (selected-window)) (start (window-start)))
         (advice-add 'niwa-instruction-store-sync :before counter)

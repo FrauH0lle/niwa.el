@@ -523,7 +523,8 @@ independently of the product's primitive change hooks."
   :doc "pending summary text-property keys execute instead of Evil delete"
   (niwa-evil-test--buffer
     (niwa-view-mode)
-    (insert (propertize "pending entry\n" 'keymap niwa-view--pending-inputs-map))
+    (let ((inhibit-read-only t))
+      (insert (propertize "pending entry\n" 'keymap niwa-view--pending-inputs-map)))
     (goto-char 1)
     (let (calls)
       (cl-letf (((symbol-function 'niwa-pending-inputs-drop-at-point)
@@ -541,7 +542,8 @@ independently of the product's primitive change hooks."
            (action (lambda () (interactive) (cl-incf calls)))
            (map (niwa-view--display-fragment-keymap
                  (define-keymap "g" action "k" action))))
-      (insert (propertize "card\nsecond\n" 'keymap map))
+      (let ((inhibit-read-only t))
+        (insert (propertize "card\nsecond\n" 'keymap map)))
       (goto-char 1)
       (niwa-evil-test--keys "g r K")
       (should (= calls 2))
@@ -570,17 +572,18 @@ independently of the product's primitive change hooks."
   (niwa-evil-test--buffer
     (niwa-view-mode)
     (evil-normal-state)
-    (insert "card\nsecond\n")
+    (let ((inhibit-read-only t)) (insert "card\nsecond\n"))
     (let (calls)
       (cl-letf (((symbol-function 'niwa-view-control-transfer-grant)
                  (lambda () (interactive) (push 'grant calls)))
                 ((symbol-function 'niwa-view-control-transfer-keep)
                  (lambda () (interactive) (push 'keep calls))))
         (dotimes (_ 2)
-          (add-text-properties
-           1 (point-max)
-           (list 'keymap (niwa-view--display-fragment-keymap
-                          niwa-view--control-transfer-map)))
+          (let ((inhibit-read-only t))
+            (add-text-properties
+             1 (point-max)
+             (list 'keymap (niwa-view--display-fragment-keymap
+                            niwa-view--control-transfer-map))))
           (goto-char 1)
           (niwa-evil-test--keys "g r K j g g")
           (should (= (point) 1)))

@@ -1481,7 +1481,8 @@
           (should (eq niwa-view--agent-handle-map
                       (get-text-property (point) 'keymap)))
           (let ((before (buffer-string)))
-            (should-error (insert "  ") :type 'text-read-only)
+            (let ((buffer-read-only nil))
+              (should-error (insert "  ") :type 'text-read-only))
             (should (equal before (buffer-string)))))))))
 
 (niwa-deftest niwa-view--agent-source-present-p

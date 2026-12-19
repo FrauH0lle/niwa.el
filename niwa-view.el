@@ -749,6 +749,10 @@ and request progress row.  An editable view owns a separate composer buffer.
       (adaptive-wrap-prefix-mode -1))
     (when (bound-and-true-p visual-wrap-prefix-mode)
       (visual-wrap-prefix-mode -1)))
+  ;; The view never holds a draft (the composer buffer does), so text
+  ;; properties alone would leave the tail after the last element writable.
+  ;; Renderers bind `inhibit-read-only'.
+  (setq buffer-read-only t)
   ;; Stock PGTK presents the whole frame for each redisplay.
   (niwa-present-ensure (selected-frame))
   ;; View projection uses several independent symbolic invisibility categories.

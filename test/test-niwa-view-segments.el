@@ -516,7 +516,7 @@ SEGMENT.  RESPONSE-BOUND-LENGTH may simulate a stale persisted response end."
       (should (string-search "Live answer" (buffer-string)))
       (should-not (string-search "Viewing archived segment"
                                  (buffer-string)))
-      (should-not buffer-read-only)
+      (should buffer-read-only)
       (should-not (buffer-local-value 'buffer-read-only (niwa-view-composer-buffer)))
       (should (equal draft (niwa-view-composer-draft-text)))
       (should (= point-offset (niwa-view-segments-test--draft-offset))))))
@@ -666,8 +666,9 @@ SEGMENT.  RESPONSE-BOUND-LENGTH may simulate a stale persisted response end."
                       (get-text-property (1- label-end) 'keymap)))
           (cl-loop for pos from start below after do
                    (goto-char pos)
-                   (should-error (insert "x") :type 'text-read-only)
-                   (should-error (delete-char 1) :type 'text-read-only))
+                   (let ((buffer-read-only nil))
+                     (should-error (insert "x") :type 'text-read-only)
+                     (should-error (delete-char 1) :type 'text-read-only)))
           (cl-loop for pos from label-end below after do
                    (should-not (get-text-property pos 'mouse-face))
                    (should-not (get-text-property pos 'keymap)))

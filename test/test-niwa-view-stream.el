@@ -1569,7 +1569,8 @@ streaming that text before the completion arrives."
                      do (goto-char pos)
                      (should (eq 'text-read-only
                                  (car (condition-case err
-                                          (progn (insert "x") '(inserted))
+                                          (let ((buffer-read-only nil))
+                                            (insert "x") '(inserted))
                                         (text-read-only err))))))
             (should (equal before (buffer-string))))
           (should (equal "> keep\nthis" (niwa-view-composer-draft-text)))))))
@@ -6546,7 +6547,7 @@ streaming that text before the completion arrives."
   (:doc "Dots ignore other windows not actually displaying the indicator.")
   (niwa-view-stream-test--with-buffers
     (with-current-buffer view-buf
-      (insert "Working...")
+      (let ((inhibit-read-only t)) (insert "Working..."))
       (let* ((target (cons (copy-marker (point-min))
                            (copy-marker (point-max))))
              (visible-frame (selected-frame))

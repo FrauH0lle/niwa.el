@@ -214,6 +214,8 @@ OPERATION owns TARGET and is retained as interaction metadata."
       (niwa-patch-review--insert-propertized
        (concat "      " (or (plist-get target :feedback-draft) "") "\n")
        'read-only nil
+       ;; The view is `buffer-read-only'; this text property lets the field edit.
+       'inhibit-read-only t
        'field target
        'keymap niwa-patch-review-feedback-map
        'help-echo "C-c C-c stages feedback; C-c C-k cancels"
