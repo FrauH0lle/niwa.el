@@ -13,6 +13,7 @@
 (require 'niwa-journal-worker)
 (require 'niwa-session-publication)
 (require 'niwa-session-control-fs)
+(require 'niwa-session-durability)
 (require 'niwa-transport)
 
 (defmacro test-niwa-collection--with-session (&rest body)
@@ -111,6 +112,38 @@
             (should-not (plist-get plan :marked))
             (should-not (plist-get plan :operations)))
         (niwa-session-control-fs-write-file path bytes))))
+  :doc "a forced takeover fences deletion even when predecessor pruning fails"
+  (test-niwa-collection--with-session
+    (let* ((directory (niwa-session-save-path session))
+           (summaries (niwa-session-publication-generation-summaries directory))
+           (plan (niwa-session-publication-collection-plan session summaries))
+           (lease (niwa-session-lease session))
+           (leases (niwa-session-durability--lease-path directory))
+           (path (niwa-session-durability-record-generation-path
+                  leases (plist-get lease :generation)))
+           (run (symbol-function 'niwa-session-control-fs-run-program))
+           (niwa-session-control-fs--async-wait nil) delivered)
+      (should (niwa-session-publication-collect-step session plan))
+      (should (niwa-session-publication-collect-step session plan))
+      (should (= 3 (length (plist-get plan :operations))))
+      (let ((niwa-session-durability--client-id (make-string 64 ?b)))
+        (cl-letf (((symbol-function 'yes-or-no-p) #'always)
+                  ((symbol-function 'niwa-session-control-fs-run-program)
+                   (lambda (operations &rest args)
+                     ;; Omit only the optional prune from the real election.
+                     (apply run (remove (list :op 'delete-file :path path :optional t)
+                                        operations) args))))
+          (should (niwa-session-durability-lease-acquire directory "*successor*" nil nil t)))
+        (let ((head (niwa-session-durability--strict-lease-head leases)))
+          (should (eq 'active (plist-get head :status)))
+          (should (> (plist-get head :generation) (plist-get lease :generation)))))
+      (should (equal (plist-get lease :bytes) (niwa-session-control-fs-read-file path)))
+      (should (eq 'pending (niwa-session-publication-collect-step
+                            session plan (lambda (err) (push err delivered)))))
+      (should (niwa-session-control-fs-wait-async))
+      (should (equal delivered '(nil)))
+      (should (equal summaries (niwa-session-publication-generation-summaries directory)))
+      (should (plist-get plan :proof-failed))))
   :doc "only an unchanged target lease lets an asynchronous deletion proceed"
   (dolist (release '(t nil))
     (test-niwa-collection--with-session

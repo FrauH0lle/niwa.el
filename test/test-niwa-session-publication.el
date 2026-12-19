@@ -1111,10 +1111,13 @@ and its segment path."
                       (seq-filter (lambda (entry) (eq event (plist-get entry :event)))
                                   (niwa-session-telemetry-pending session)))))
        (setf (niwa-session-telemetry-pending session) nil)
-       (niwa-session-publication-publish
-        session (list (list :path (file-name-concat session-dir "session.meta.eld")
-                            :content content :commit-marker t))
-        t)
+       ;; Even a program shorter than one millisecond must be counted.
+       (let ((now (float-time)))
+         (cl-letf (((symbol-function 'float-time) (lambda (&optional _) now)))
+           (niwa-session-publication-publish
+            session (list (list :path (file-name-concat session-dir "session.meta.eld")
+                                :content content :commit-marker t))
+            t)))
        ;; One publication event carrying its input size, and the target
        ;; programs it ran attributed to the watched session.
        (let ((publication (funcall events 'session-publication)))
@@ -1126,7 +1129,8 @@ and its segment path."
        (let ((programs (funcall events 'control-program)))
          (should programs)
          (should (cl-every (lambda (entry)
-                             (and (symbolp (plist-get entry :kind))
+                             (and (zerop (plist-get entry :duration-ms))
+                                  (symbolp (plist-get entry :kind))
                                   (natnump (plist-get entry :operation-count))))
                            programs)))))))
 
@@ -1281,18 +1285,32 @@ and its segment path."
      (let* ((older (plist-get (niwa-session-publication session) :head))
             (root (file-name-concat directory ".publications")))
        (test-niwa-session-persistence--publish-generation session directory segment "Next\n" 2)
+       (test-niwa-session-persistence--publish-generation session directory segment "Last\n" 3)
        (let* ((newer (plist-get (niwa-session-publication session) :head))
               (time (time-add (current-time) 5)))
          ;; History is ordered by the manifest, not directory activity.
          (set-file-times (file-name-concat directory older) time)
          (set-file-times (file-name-directory (file-name-concat directory newer)) (time-add time 5))
          (make-directory (file-name-concat root "generation-00000000000000000000"))
-         (let ((summaries (niwa-session-publication-generation-summaries directory)))
+         (let ((attributes (symbol-function 'file-attributes)) (stats 0) summaries)
+           (cl-letf (((symbol-function 'file-attributes)
+                      (lambda (path &rest args)
+                        (when (string-suffix-p "/manifest.eld" path) (cl-incf stats))
+                        (apply attributes path args))))
+             (setq summaries (niwa-session-publication-generation-summaries directory)))
+           (should (zerop stats))
            (should (equal older (plist-get (car summaries) :head)))
            (should (member newer (mapcar (lambda (row) (plist-get row :head)) summaries)))
            (should (time-equal-p (file-attribute-modification-time
                                   (file-attributes (file-name-concat directory older)))
                                  (plist-get (car summaries) :time))))
+         ;; Set the local target directly: TRAMP rounds away the fraction.
+         (let ((before-epoch (time-convert '(-1 . 2) 'list)))
+           (set-file-times (file-local-name (file-name-concat directory newer)) before-epoch)
+           (should (time-equal-p
+                    before-epoch
+                    (plist-get (car (last (niwa-session-publication-generation-summaries directory)))
+                               :time))))
          (make-symbolic-link root (file-name-concat root "unexpected"))
          (should-error (niwa-session-publication-generation-summaries directory) :type 'file-error))))))
 
@@ -1308,8 +1326,17 @@ and its segment path."
         session session-dir segment "Turn one\n" 1)
        (test-niwa-session-persistence--publish-generation
         session session-dir segment "Turn two\n" 2)
-       (let ((summaries
-              (niwa-session-publication-generation-summaries session-dir)))
+       (let ((read-file (symbol-function 'niwa-session-control-fs-read-file))
+             reads summaries)
+         (cl-letf (((symbol-function 'niwa-session-control-fs-read-file)
+                    (lambda (path &rest args)
+                      (when (string-suffix-p "/manifest.eld" path) (push path reads))
+                      (apply read-file path args))))
+           (setq summaries (niwa-session-publication-generation-summaries session-dir))
+           (should (equal summaries (niwa-session-publication-generation-summaries session-dir))))
+         (should (equal (nreverse reads)
+                        (mapcar (lambda (row) (file-name-concat session-dir (plist-get row :head)))
+                                summaries)))
          (should (> (length summaries) 1))
          (should (= 1 (cl-count-if
                        (lambda (summary)
@@ -1603,7 +1630,10 @@ and its segment path."
                       (let* ((verbs (mapcar (lambda (op) (plist-get op :op)) operations))
                              (deleted (cl-count 'delete-directory verbs)))
                         (when (> deleted 0)
-                          (should (equal '(verify list-directory before-time verify-list)
+                          (should (equal (car args)
+                                         (niwa-session-durability--lease-lock-directory
+                                          (niwa-session-durability--lease-path directory))))
+                          (should (equal '(verify verify-latest before-time verify-list)
                                          (seq-take verbs 4)))
                           (push deleted batches)))
                       (apply original operations args))))

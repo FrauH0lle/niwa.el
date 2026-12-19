@@ -1401,14 +1401,17 @@ this bound are summarized from their file facts alone."
     (dolist (entry entries)
       (unless (string-match "\\`f\\(-?[0-9]+\\)\\.\\([0-9]+\\) " entry)
         (signal 'file-error (list "Invalid manifest or link in publication history" root)))
-      ;; Keep nanosecond order even for two publications in one microsecond.
+      ;; GNU find prints floor seconds plus a nonnegative fraction, even
+      ;; before the epoch.  Keep integer ticks for nanosecond ordering.
       (let* ((fraction (match-string 2 entry))
-             (ticks (string-to-number (concat (match-string 1 entry) fraction)))
+             (scale (expt 10 (length fraction)))
+             (ticks (+ (* (string-to-number (match-string 1 entry)) scale)
+                       (string-to-number fraction)))
              (path (substring entry (match-end 0))))
         (when (string-match "\\`\\(generation-[0-9a-f]+\\)/manifest\\.eld\\'" path)
           (push (list :name (match-string 1 path)
                       :head (concat ".publications/" path)
-                      :time (time-convert (cons ticks (expt 10 (length fraction))) 'list))
+                      :time (time-convert (cons ticks scale) 'list))
                 generations))))
     (sort
      generations

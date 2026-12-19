@@ -2577,16 +2577,15 @@ bytes so the next renewal observes the target instead of assuming."
     (session operations callback)
   "Run OPERATIONS behind SESSION's ownership proof, then call CALLBACK.
 
-As `niwa-session-durability-run-owned-program', through
-`niwa-session-control-fs-run-program-async': where the target allows it
-nothing waits for the program.  CALLBACK receives the RESULTS of OPERATIONS,
+Hold the election lock across both proofs and OPERATIONS.  A successor
+can leave the exact predecessor bytes behind when pruning fails, so the
+generation must also be latest before any operation runs.
+CALLBACK receives the RESULTS of OPERATIONS,
 or nil when this client knows no committed bytes or the proof failed, and
 ERROR for a program that failed as a whole.
 
-The callback can run inside another remote command, so it changes nothing
-but the remembered bytes: a failed proof, or a newer generation in the
-listing, strips them from the lease -- when it still carries the bytes the
-program proved -- and the next renewal observes the target instead of
+A failed proof strips the remembered bytes only if they still match
+the ones checked, so the next renewal observes the target instead of
 assuming."
   (let* ((lease (niwa-session-lease session))
          (bytes (plist-get lease :bytes))
@@ -2595,33 +2594,25 @@ assuming."
     (if (not (and session-dir bytes (natnump generation)
                   (eq 'owned (plist-get lease :state))))
         (funcall callback nil nil)
-      (let ((directory (niwa-session-durability--lease-path session-dir)))
+      (let* ((directory (niwa-session-durability--lease-path session-dir))
+             (path (niwa-session-durability-record-generation-path directory generation)))
         (niwa-session-control-fs-run-program-async
          (append
-          (list (list :op 'verify
-                      :path (niwa-session-durability-record-generation-path
-                             directory generation)
-                      :content bytes)
-                (list :op 'list-directory :path directory :optional t))
+          (list (list :op 'verify :path path :content bytes)
+                (list :op 'verify-latest :path path :content ".eld"))
           operations)
          (lambda (results error)
-           (let* ((proof (car results))
-                  (listing (cadr results))
-                  (proved (eq 'ok (plist-get proof :status)))
-                  (superseded
-                   (and proved
-                        (eq 'ok (plist-get listing :status))
-                        (> (niwa-session-durability--newest-generation
-                            (plist-get listing :value))
-                           generation))))
-             (when (and (not error) (or (not proved) superseded)
+           (let ((proved (and (eq 'ok (plist-get (car results) :status))
+                              (eq 'ok (plist-get (cadr results) :status)))))
+             (when (and (not error) (not proved)
                         (equal bytes (plist-get (niwa-session-lease session)
                                                 :bytes)))
                (setf (niwa-session-lease session)
                      (niwa-session-durability--strip-assumption
                       (niwa-session-lease session))))
              (funcall callback (and proved (cddr results)) error)))
-         (niwa-diagnostic-scope session))))))
+         (niwa-diagnostic-scope session)
+         (niwa-session-durability--lease-lock-directory directory))))))
 
 
 ;;

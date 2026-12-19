@@ -33,7 +33,11 @@ existing ancestor reports a conflict and does not stop the program.
 `verify-latest` rejects a claim candidate when the pinned parent contains a
 lexicographically newer leaf with the requested suffix. Used inside the claim
 lock before exclusive creation, it prevents stale acquirers from recreating
-pruned generations. `delete-empty-directory` uses native `rmdir`; nonempty
+pruned generations. Publication collection holds the election lock across
+`verify`, `verify-latest` and deletion: a successor need not have pruned the
+old record. The latest check uses `find` rather than a glob so a failed
+directory read cannot authorize deletion.
+`delete-empty-directory` uses native `rmdir`; nonempty
 directories remain untouched. Domain collectors choose retention and references.
 
 `hash` and `verify-hash` hash a regular leaf on the target through a descriptor

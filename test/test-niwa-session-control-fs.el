@@ -1591,6 +1591,23 @@ streams over stdin."
   ,test
   (test)
 
+  :doc "a partial latest-generation listing cannot authorize deletion"
+  (let* ((root (make-temp-file "niwa-control-latest-" t))
+         (path (file-name-concat root "001.eld"))
+         (niwa-session-control-fs--program-script
+          (concat "find() { printf '001.eld\\0'; return 1; }\n"
+                  niwa-session-control-fs--program-script)))
+    (unwind-protect
+        (progn
+          (write-region "owner" nil path nil 'silent)
+          (let ((results (niwa-session-control-fs-run-program
+                          (list (list :op 'verify-latest :path path :content ".eld")
+                                (list :op 'delete-file :path path)) root)))
+            (should (eq 'failed (plist-get (car results) :status)))
+            (should (eq 'skipped (plist-get (cadr results) :status)))
+            (should (file-exists-p path))))
+      (delete-directory root t)))
+
   :doc "inline writes and mode changes never follow a replaced temporary pathname"
   (let* ((root (make-temp-file "niwa-control-temp-race-" t))
          (outside (make-temp-file "niwa-control-temp-victim-" t))

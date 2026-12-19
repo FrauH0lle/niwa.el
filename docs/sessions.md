@@ -2347,10 +2347,12 @@ only their own read. On local and direct-async targets, retained manifest
 reads and retained directory listings run in the background. A cancelled
 job lets its read drain without scheduling more work. Otherwise the next
 step checks for input, publication activity and a moved head again, without
-another full idle wait when the editor stayed idle. A deleting step is one program
-whose first operations prove, on the target, this client's lease generation
-bytes, a target clock before the lease expiry, and the planned journal pin
-directory's exact entries and pin bytes. On targets that support direct-async
+another full idle wait when the editor stayed idle. Each deleting program
+holds the lease election lock from proof through deletion. It checks this
+client's exact lease bytes **and** that no newer generation exists, since
+a takeover can leave predecessor bytes behind. It also checks the target
+clock before lease expiry and the planned journal pin directory's exact
+entries and pin bytes. On targets that support direct-async
 spawns that program runs in the background; the job waits for it, and its
 report continues the job from a timer outside any remote command. A failed
 proof deletes nothing, ends the plan, and reports `proof-failed`. A journal
