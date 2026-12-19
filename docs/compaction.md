@@ -348,7 +348,7 @@ provider-reported usage baseline remains authoritative.
 Keep the full-request estimate. Both alternatives reduced mean absolute
 error on every model, but on Codex they turned many overestimates into
 undercounts. On GPT-6.3 Astra, for example, using request growth increased
-undercounts from 7 to 1,573 and the worst shortfall from 2,962 to 3,684
+undercounts from 7 to 1,580 and the worst shortfall from 2,962 to 3,684
 tokens. The historical median excess of 51,626.5 tokens reproduces on the
 118 GPT-6.3 Astra root calls immediately before compaction on Dec 10–16,
 2026. That selected sample does not measure overflow risk.
@@ -374,16 +374,29 @@ successful, complete usage and positive input (uncached plus cached, not
 cumulative). Exclude ambiguous matches and an interleaved Sol turn with
 overlapping calls: adjacent estimates in that turn can differ by 70,885
 tokens across streams. Do not score missing or zero usage: 28 root finishes
-had no usage and four reported success with zero input. This leaves 14,785
+had no usage and four reported success with zero input. This leaves 14,798
 matched calls in 39 sessions, Nov 21–Dec 18, 2026.
 
+To reproduce the table, point the offline replay at a snapshot of the
+sessions directory. It reads all `20*/telemetry-log.eld` directly below
+that directory, not migration backups or nested copies. The figures here
+use the 75 logs through Dec 18; later records change the sample. The Lisp
+reader resolves shared request IDs (`#1="…"` and `#1#`) before matching.
+
+```sh
+emacs -Q --batch -l benchmark/niwa-continuation-calibration.el \
+  --eval '(niwa-continuation-calibration "/path/to/sessions")'
+```
+
 For a like-for-like comparison, require two consecutive matched gates and
-matched top-level tool completions (13,957 calls in 38 sessions):
+matched tool completions (13,979 calls in 38 sessions). Exclude tools with
+a parent ID. Match receipts and finishes by tool-use ID, or by name and
+count when IDs are absent. Unmarked nested work can inflate the proxy.
 
 - **Full** is the recorded estimate `F` of the realized request at the gate.
 - **Growth** is previous measured input plus `F − previous F`.
 - **Results** is previous measured input and output plus the sum of
-  top-level `tool-finished` result characters divided by four, rounded down.
+  matched `tool-finished` result characters divided by four, rounded down.
   This proxy misses material outside the recorded strings. It does not
   establish that the previous output was replayed exactly.
 
@@ -394,9 +407,9 @@ deficit.
 
 | Engine / model | Paired calls | Estimate | Signed error | Absolute error | Under: count / tokens |
 | --- | ---: | --- | ---: | ---: | ---: |
-| Codex gpt-6.3-astra | 9,251 | Full | +34,329 / +59,387 | 34,331 / 59,387 | 7 / 2,962 |
-| | | Growth | +813 / +1,573 | 866 / 1,583 | 1,573 / 3,684 |
-| | | Results | +196 / +891 | 352 / 1,056 | 2,301 / 3,455 |
+| Codex gpt-6.3-astra | 9,273 | Full | +34,330 / +59,386 | 34,332 / 59,386 | 7 / 2,962 |
+| | | Growth | +812 / +1,572 | 866 / 1,583 | 1,580 / 3,684 |
+| | | Results | +196 / +891 | 352 / 1,056 | 2,314 / 3,455 |
 | Codex gpt-6.2-astra | 1,220 | Full | +26,216 / +65,166 | 26,368 / 65,166 | 21 / 19,358 |
 | | | Growth | +551 / +1,753 | 658 / 1,849 | 318 / 5,190 |
 | | | Results | +93 / +717 | 362 / 1,124 | 368 / 12,472 |
