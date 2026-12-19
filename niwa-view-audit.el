@@ -110,12 +110,17 @@
 
 (defun niwa-view-audit-displayed-p (record)
   "Return non-nil when hook audit RECORD has a row of its own in the view.
-Provider bookkeeping, fork points, execution archives and mailbox receipts
-stay hidden."
-  (not (memq (plist-get record :type)
-             '(fork-point provider-tool-batch-start provider-tool-batch
-               execution-archive execution-completion
-               mailbox-receipt))))
+Provider bookkeeping, fork points, execution archives, mailbox receipts and
+injections of only the context meter stay hidden.  The record itself stays in
+the transcript; only the view omits its row."
+  (not (or (memq (plist-get record :type)
+                 '(fork-point provider-tool-batch-start provider-tool-batch
+                   execution-archive execution-completion
+                   mailbox-receipt))
+           (and (eq (plist-get record :type) 'injected-reminders)
+                (plist-get record :items)
+                (cl-every (lambda (item) (eq (plist-get item :type) 'context-meter))
+                          (plist-get record :items))))))
 
 (defun niwa-view--hook-audit-records-from-text
     (text &optional type data-buf source-start)

@@ -6178,6 +6178,39 @@
       (should-not (string-search "hook audit" (niwa-view-render-test--view-text)))
       (should-not (string-search "hidden-call" (niwa-view-render-test--view-text))))))
 
+(niwa-deftest niwa-view-meter-only-reminders-hidden ()
+  ,test
+  (test)
+  :doc "a meter-only injection renders no row; with other reminders it stays listed"
+  (let ((meter '(:type injected-reminders :phase turn-start
+                 :items ((:type context-meter :body "Context: 10%"))))
+        (mixed '(:type injected-reminders :phase turn-start
+                 :items ((:type context-meter :body "Context: 10%")
+                         (:type date-change :body "today")))))
+    (niwa-view-test--with-buffers
+      (niwa-view-test--insert-data data-buf "Continue\n" nil)
+      (niwa-view-test--insert-data
+       data-buf (niwa--format-hook-audit-record meter) 'niwa-hook-audit)
+      (niwa-view-test--insert-data data-buf "Done.\n" 'response)
+      (with-current-buffer view-buf
+        (niwa-view--full-rerender)
+        (should-not (string-search "system reminder"
+                                   (niwa-view-render-test--view-text))))
+      ;; The hidden record stays in the transcript.
+      (with-current-buffer data-buf
+        (should (equal (list meter)
+                       (niwa-transcript-audit-records
+                        (buffer-string) 'injected-reminders)))))
+    (niwa-view-test--with-buffers
+      (niwa-view-test--insert-data data-buf "Continue\n" nil)
+      (niwa-view-test--insert-data
+       data-buf (niwa--format-hook-audit-record mixed) 'niwa-hook-audit)
+      (niwa-view-test--insert-data data-buf "Done.\n" 'response)
+      (with-current-buffer view-buf
+        (niwa-view--full-rerender)
+        (should (string-search "2 system reminders (context-meter, date-change)"
+                               (niwa-view-render-test--view-text)))))))
+
 (niwa-deftest niwa-view-mailbox-receipt-hidden ()
   (dolist (restored '(nil t))
     (dolist (placement '(response tool mailbox))

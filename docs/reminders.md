@@ -159,7 +159,10 @@ session segments. Compaction can summarize or retire obsolete guidance.
 The view renders it as one grouped collapsed row -- `◇ N system
 reminders (labels…)` -- above the user turn for turn-start injections
 and inline in the assistant turn for mid-turn injections, expanding to
-per-entry bodies. Inline `<system-reminder>` text (fork disclosures and the btw boundary) keeps the single-block
+per-entry bodies. An injection of only the `context-meter` renders no row, since the
+meter rides every turn; with other reminders the row stays and lists the meter.
+The hidden record remains in the transcript and the model still receives the
+meter. Inline `<system-reminder>` text (fork disclosures and the btw boundary) keeps the single-block
 `◇ System reminder (N lines)` row.
 
 ## Agent requests
