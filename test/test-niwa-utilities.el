@@ -1863,10 +1863,10 @@ rejects trailing binary operators"
       (remove-hook 'pre-command-hook #'niwa--gc-note-input)
       (when (timerp niwa--gc-timer) (niwa--ui-timer-cancel niwa--gc-timer))))
 
-  :doc "keeps the typing floor when other tuning resets the threshold before commands"
+  :doc "keeps both floors across threshold resets and live heap growth"
   (let ((gc-cons-threshold 800000)
         (niwa-gc-cons-threshold-while-busy (* 64 1024 1024))
-        (niwa-gc-cons-threshold-while-typing (* 256 1024 1024))
+        (niwa-gc-cons-threshold-while-typing nil)
         (noninteractive nil)
         (niwa--gc-holds (make-hash-table :test #'eq))
         (niwa--gc-restore nil)
@@ -1876,26 +1876,31 @@ rejects trailing binary operators"
         (niwa--gc-timer nil)
         ;; Like `gcmh-set-high-threshold', installed at the default depth.
         (pre-command-hook (list (lambda () (setq gc-cons-threshold (* 64 1024 1024)))))
-        (maintained 0))
+        (post-gc-hook nil)
+        live)
     (unwind-protect
         (cl-letf (((symbol-function 'current-idle-time) (lambda () nil))
-                  ((symbol-function 'niwa--gc-live-bytes) (lambda () (* 100 1024 1024))))
-          (niwa--gc-hold 'work #'always)
-          (advice-add 'niwa--gc-maintain :before (lambda () (cl-incf maintained))
-                      '((name . test-count)))
-          (unwind-protect
-              (dotimes (_ 3)
+                  ((symbol-function 'niwa--gc-live-bytes) (lambda () live)))
+          (dolist (floor '(256 64))
+            (setq niwa-gc-cons-threshold-while-typing (and (= floor 256) (* 256 1024 1024))
+                  live (* 32 1024 1024))
+            (niwa--gc-hold 'work #'always)
+            (cl-letf (((symbol-function 'niwa--gc-maintain)
+                       (lambda () (ert-fail "Unexpected maintenance"))))
+              (dolist (mib '(32 128 384))
+                (unless (= mib 32)
+                  (setq live (* mib 1024 1024))
+                  ;; A collection inside a batch must update the outer hold.
+                  (niwa--with-gc-batched (run-hooks 'post-gc-hook)))
                 (run-hooks 'pre-command-hook)
-                ;; The reset threshold no longer decides: a collection waits
-                ;; for the larger of it and the percentage of the live heap.
+                ;; Emacs counts half of new allocation as live.  At the
+                ;; floor, the percentage must meet it but not exceed it.
                 (should (= (* 64 1024 1024) gc-cons-threshold))
-                (should (>= (* gc-cons-percentage 100 1024 1024) (* 256 1024 1024))))
-            (advice-remove 'niwa--gc-maintain 'test-count))
-          ;; The floor is already applied; commands do not re-run maintenance.
-          (should (= 0 maintained))
-          (niwa--gc-release 'work)
-          (should (= 0.1 gc-cons-percentage))
-          (should-not (memq #'niwa--gc-note-input pre-command-hook)))
+                (should (= (* gc-cons-percentage (+ mib (/ floor 2))) floor))))
+            (niwa--gc-release 'work)
+            (should (= 0.1 gc-cons-percentage))
+            (should-not post-gc-hook)
+            (should-not (memq #'niwa--gc-note-input pre-command-hook))))
       (when (timerp niwa--gc-timer) (niwa--ui-timer-cancel niwa--gc-timer))))
 
   :doc "raises only the threshold when the runtime reports no heap breakdown"
@@ -2509,7 +2514,7 @@ CAPTURE, when non-nil, is called with the stub's arguments."
   :doc "raises the percentage trigger and never lowers it"
   (let ((gc-cons-percentage 0.1))
     (niwa--with-gc-batched
-      (should (>= gc-cons-percentage 0.5)))
+      (should (= gc-cons-percentage 0.5)))
     (should (= gc-cons-percentage 0.1)))
   (let ((gc-cons-percentage 0.8))
     (niwa--with-gc-batched

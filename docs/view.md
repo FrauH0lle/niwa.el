@@ -2279,8 +2279,7 @@ restore the reader immediately; the source window's original scroll is also
 restored when input ends.
 
 The allocation-heavy chokepoints run with garbage collection batched
-(`niwa--with-gc-batched`, a direct `gc-cons-threshold` and
-`gc-cons-percentage` binding with no external GC-tuning dependency): scheduled
+(`niwa--with-gc-batched`, with no external GC-tuning dependency): scheduled
 full and incremental transcript flushes, session save transactions, exclusive
 transport sections, every tool-pipeline step chain, and the whole gptel
 stream filter/cleanup advice. An unattended session otherwise runs at
@@ -2288,7 +2287,10 @@ whatever low threshold the user's idle GC tuning left behind, paying many
 long collections inside a single redraw or settlement. Both GC criteria must
 be satisfied: on a large heap the percentage term can exceed the batched
 absolute threshold, so raising that threshold alone may leave collection
-frequency unchanged.
+frequency unchanged. Batches raise the byte threshold to at least 64 MiB
+and the percentage to at least 0.5. When a hold already manages the
+percentage, batches leave it alone so an adjustment made during collection
+survives the batch.
 Direct full projection does not add that binding; its collection cadence
 depends on the caller's GC settings.
 
@@ -2317,8 +2319,13 @@ the last second, `niwa-gc-cons-threshold-while-typing` (256 MB by default,
 nil to disable) raises the floor further; the first command after a pause
 raises it at once. A collection waits until allocation exceeds both
 `gc-cons-threshold` and `gc-cons-percentage` of the live heap, so each floor is
-applied to both: the percentage is the floor divided by the heap live after the
-last collection. The threshold alone did not hold. gcmh resets it to its own
+applied to both. Emacs 31 estimates the live heap as the last collection's
+live bytes plus half the allocation since then. At a percentage of 2 or
+more, this moving target can prevent collection indefinitely. To meet the
+byte floor `F`, niwa uses `F / (live + F/2)` (at most 1.99), refreshed after
+each collection as well as on maintenance. This targets allocation, not
+RSS; the heap breakdown is approximate and higher user settings still win.
+The threshold alone did not hold. gcmh resets it to its own
 value in `pre-command-hook` before every command; once deferred allocation had
 passed that value, the next allocation collected before any later hook could
 raise it again, and scrolling during a request stalled for 130 ms every few
