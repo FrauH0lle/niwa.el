@@ -669,8 +669,8 @@ The built-in selection is deliberate:
 
 | Consumer | Role/tone/context |
 | --- | --- |
-| Standard | Interactive role, objective, task policy, tone, progress, completion, references, memory use/save policy, workspace config, memory index, environment, Goal, long-running work |
-| Minimal | Autonomous role, interactive task policy, workspace config, environment, Goal, long-running work |
+| Standard | Interactive role, objective, task policy, tone, progress, completion, references, memory use/save policy, skill policy, workspace config, memory index, environment, Goal, long-running work |
+| Minimal | Autonomous role, interactive task policy, skill policy, workspace config, environment, Goal, long-running work |
 | Worker | Worker role, task policy, report tone, memory use/save policy, tool orchestration, resources, workspace config, memory index, environment, skill policy, tools, skills, long-running work |
 | Explorer | Explorer role, task policy, report tone, tool orchestration, resources, workspace config, environment, skill policy, tools, skills |
 | Verifier | Verifier role, task policy, report tone, tool orchestration, resources, workspace config, environment, tools, long-running work |

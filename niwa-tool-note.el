@@ -32,7 +32,7 @@ Read-only callers can only create notes.
 Creating a note does not send it; a prepared change waits for the user to apply it.
 Hard path denials still apply, but preparation needs no approval.
 Do not close or send notes unless the user asks.
-Close marks a note complete; send dispatches a note conversation without opening a view.
+Close marks a note complete; send starts or reuses a note conversation without opening a view.
 A batch failure reports completed effects; do not repeat them on retry."
     :handler #'niwa-tool-note-write
     :display-arg #'niwa-tool-note--target

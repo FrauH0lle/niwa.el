@@ -813,14 +813,14 @@ possibly empty, selects those names instead; presets set it with
                 (progress :file "prompts/system/interactive-progress.md")
                 (completion :file "prompts/system/interactive-completion.md")
                 (references :file "prompts/system/interactive-references.md")
-                memory-policy memory-save-policy
+                memory-policy memory-save-policy skill-policy
                 workspace-config memory environment))
 
 (niwa-define-prompt-profile minimal
   :workspace-aware t
   :components '((bash-role :file "prompts/system/bash.md")
                 (task-policy :file "prompts/system/interactive-task-policy.md")
-                workspace-config environment))
+                skill-policy workspace-config environment))
 
 
 ;;

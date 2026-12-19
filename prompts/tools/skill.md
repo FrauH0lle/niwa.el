@@ -4,5 +4,6 @@ Dormant skills can be called by name; disabled and user-only skills cannot be st
 A user-only skill already prepared in this conversation can return its saved guidance without running again.
 
 Preparation expands arguments and required dependencies and reports missing prerequisites or inapplicable settings.
+Even inline preparation can run skill-authored shell or Elisp through normal permission checks.
 An inline skill returns instructions; a fork runs in a separate agent and returns its report.
 Live Eval delivers the skill result even when the expression returns something else.

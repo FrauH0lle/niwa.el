@@ -100,17 +100,25 @@
     (niwa-roster-test--with-engines
       (niwa-preset-apply preset)
       (let ((minimal (eq preset 'niwa-minimal)))
-        (pcase-let ((`(,names ,_ ,result ,schemas)
+        (pcase-let ((`(,names ,input ,result ,schemas ,replies)
                      (niwa-roster-test--turn
                       "Which commands are running?"
                       (if minimal '(("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://\")")
                                     ("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://agent-start\")")
-                                    ("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://apply-patch\")"))
-                        '(("read" :file_path "tools://") ("read" :file_path "tools://agent-start"))))))
+                                    ("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://apply-patch\")")
+                                    ("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://skill\")"))
+                        '(("read" :file_path "tools://") ("read" :file_path "tools://agent-start")
+                          ("read" :file_path "tools://skill"))))))
           (should (equal (sort names #'string<)
                          (if minimal '("bash" "eval") '("apply-patch" "bash" "eval" "read"))))
           (should (string-search "tools://execution-io execution-io [live eval" result))
           (should (string-search "tools://skill skill [live eval" result))
+          (let ((contract (car (last replies))))
+            (dolist (policy '("Honor explicit skill requests" "Reuse guidance within the task, the skill's scope"))
+              (should (string-search policy input))
+              (should-not (string-search policy contract)))
+            (dolist (text (list (car replies) contract))
+              (should (string-search "skill-authored shell or Elisp through normal permission checks" text))))
           (dolist (role '("worker" "explorer" "verifier" "reviewer"))
             (should (string-search (concat "- " role ":") result)))
           (let ((patch (if minimal result

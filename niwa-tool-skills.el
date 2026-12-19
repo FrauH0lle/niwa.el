@@ -27,7 +27,7 @@
   "Register the Skill tool."
   (niwa-define-tool
     :name "skill"
-    :description "Prepare inline skill instructions or run a forked skill in a separate agent."
+    :description "Prepare inline or fork a skill; preparation can run skill-authored shell or Elisp through normal permission checks."
     :prompt-file "prompts/tools/skill.md"
     :handler #'niwa-skills--invoke-handler
     :args ((name string :required
