@@ -96,6 +96,10 @@
                 (dotimes (_ 2) (fire))
                 (niwa-test--await 10 "Two due firings did not settle to one unread record"
                   (eq 'coalesced (plist-get (car (last (niwa-workspace-schedule-runs workspace id))) :outcome)))
+                ;; A wake offered during abort is reoffered after settlement.
+                (niwa-test--await 10 "Busy turn did not receive the queued wake offer"
+                  (not (niwa-session-mail-notifications session)))
+                (should (niwa-turn-busy-p buffer))
                 (should (equal '("BUSY-CADENCE")
                                (mapcar (lambda (r) (plist-get r :payload))
                                        (niwa-agent-control-context-mailbox session))))
@@ -103,8 +107,7 @@
                 (setq niwa-coordination-test--answers '("Busy cadence answer"))
                 (niwa-abort buffer)
                 (niwa-test--await 10 "Busy turn did not abort" (not (niwa-turn-busy-p buffer)))
-                ;; An aborted turn does not automatically offer work.  The
-                ;; unread mail must survive closing and wake on a cold restore.
+                ;; Previously offered mail must survive closing and wake on a cold restore.
                 (should-not (seen "BUSY-CADENCE"))
                 (close)
                 (should-not (niwa-session-control-transfer-root-buffer-for-id sid))
