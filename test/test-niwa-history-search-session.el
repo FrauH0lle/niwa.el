@@ -521,6 +521,40 @@
                                 (if data (niwa-tool-render-data-format data id) ""))
                         'gptel (cons 'tool id)))))
 
+(niwa-deftest niwa-history-search-start/workspace-media-eviction (:quiet t)
+  ,test
+  (test)
+  :doc "workspace grep agrees with a fresh projection after media eviction"
+  (let* ((root (make-temp-file "niwa-history-media-" t))
+         (workspace (test-niwa-session-persistence--make-workspace root))
+         (niwa-history-search--cache (make-hash-table :test #'equal))
+         (niwa-history-search--cache-bytes 0)
+         (niwa-tool-media--store nil)
+         (text (with-temp-buffer
+                 (insert "Read this image.\n\n")
+                 (test-niwa-history-session--tool
+                  "read" '(:file_path "diagram.png")
+                  (niwa-tool-media-attach-result
+                   "Visible result" '((:kind image :mime "image/png" :data "QUJD"))
+                   nil (format "read-%d" (point))))
+                 (buffer-string)))
+         (source (test-niwa-history-search--source workspace "media" text))
+         (args '(:path "workspace://history/" :pattern "image/png" :output_mode "content")))
+    (unwind-protect
+        (cl-flet ((search-media () (plist-get (test-niwa-history-search--query workspace 'grep args) :result)))
+          (should (string-search "MIME image/png" (search-media)))
+          (setq niwa-tool-media--store nil)
+          (let* ((warm (search-media))
+                 (niwa-history-search--cache (make-hash-table :test #'equal))
+                 (niwa-history-search--cache-bytes 0)
+                 (fresh (search-media)))
+            (should-not (string-search "MIME image/png" fresh))
+            (should (equal warm fresh))))
+      (test-niwa-session-persistence--release-and-kill (cdr source) (car source))
+      (niwa-execution-teardown-all)
+      (delete-directory root t)
+      (niwa-workspace-clear-registry))))
+
 (niwa-deftest niwa-history-search--archive-parts
   (:doc "Only the live owner reuses a verified prefix, across live edits but not rotation or rewrite")
   (let* ((root (make-temp-file "niwa-history-prefix-" t))

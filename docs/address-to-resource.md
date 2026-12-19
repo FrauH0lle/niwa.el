@@ -596,7 +596,7 @@ non-owner projections, keyed by source identity, publication head and freshly
 read SHA-256. Current-root grep can retain one archived prefix in its owning
 live root buffer only. It always rebuilds the live segment. Rotation, changed
 archive digests, archived exchange metadata or fork boundaries invalidate the
-prefix. References to mutable media files preclude reuse. Neither cache
+prefix. Both caches skip projections with media references. Neither cache
 substitutes for checking authority or verifying the published bytes on every
 search.
 Canonical filtering excludes hidden notes, reasoning and provider/bounds

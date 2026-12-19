@@ -407,7 +407,8 @@ For grep, project verified segments into DIRECTORY and yield their maps."
                           (iter-yield 'projection)
                           (with-current-buffer buffer
                             (push (niwa-history-search--turn-parts number data (and owner caller) t t) parts))
-                          (unless owner (niwa-history-search--remember key proof (car parts))))
+                          (unless (or owner (string-search niwa-tool-media--data-open bytes))
+                            (niwa-history-search--remember key proof (car parts))))
                       (kill-buffer buffer)))))
                 (when (and (not (equal damaged-sid sid)) (= number (plist-get data :current-segment)))
                   (iter-yield 'temporary-preparation)
