@@ -331,6 +331,12 @@ reminders remain available. See
 
 ### Runtime status and event reminders
 
+- **Long-running work:** at the next model sample after each full
+  `niwa-long-running-work-interval` since yield (default 15 minutes), a
+  running bash or batch eval job shows its age rounded down to that step.
+  Each conversation sees up to five of its own jobs. Unchanged listings
+  stay in history; finishing the last listed job clears the observation
+  when none remain. No timer, poll or wake is scheduled.
 - **Task nudge:** when open session work has not been written for the stale
   interval (eight turns by default), the root receives task summaries
   with full owner paths. The reminder distinguishes retained children's tasks

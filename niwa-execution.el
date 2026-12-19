@@ -109,6 +109,12 @@ context.  The truncation marker names the artifact to read for the rest."
   :type 'integer
   :group 'niwa)
 
+(defcustom niwa-long-running-work-interval 15
+  "Minutes between reminders about yielded bash and batch eval jobs.
+The minimum is one minute.  Reminders are checked at model samples only."
+  :type 'natnum
+  :group 'niwa)
+
 (defcustom niwa-execution-progress-delay 2
   "Seconds before a managed bash execution publishes live progress."
   :type 'number
@@ -2158,14 +2164,17 @@ after WAIT-MS while the process remains live."
 
 (defun niwa-execution-long-running-work (session owner)
   "Describe SESSION's still-running bash and batch eval yielded to OWNER.
-Report only executions yielded at least five minutes ago.  The snapshot
-contains no clock readings or output and does not observe or settle jobs."
+Round age since yield down to full `niwa-long-running-work-interval'
+steps.  The snapshot does not observe output or settle jobs."
   (when-let* ((state (niwa-session-execution-state session)))
-    (let ((cutoff (- (float-time) 300)) records)
+    (let* ((now (float-time))
+           (minutes (max 1 niwa-long-running-work-interval))
+           (seconds (* 60 minutes))
+           records)
       (maphash
        (lambda (_id record)
          (when-let* ((yielded-at (niwa-execution--record-yielded-at record))
-                     ((<= yielded-at cutoff))
+                     ((>= (- now yielded-at) seconds))
                      ((memq (niwa-execution--record-kind record) '(bash eval)))
                      ((eq (niwa-execution--lifecycle-state record) 'running))
                      ((equal (niwa-execution--origin-owner
@@ -2186,10 +2195,11 @@ contains no clock readings or output and does not observe or settle jobs."
                                  "[[:cntrl:]<>`]+" " "
                                  (substring-no-properties
                                   description 0 (min (length description) 72)))))))
-              (format "- `%s` (%s)%s"
+              (format "- `%s` (%s, running %d+ min)%s"
                       (niwa-execution--record-execution-id record)
                       (if (eq (niwa-execution--record-kind record) 'eval)
                           "batch eval" "bash")
+                      (* minutes (floor (- now (niwa-execution--record-yielded-at record)) seconds))
                       (if (and label (not (string-empty-p label)))
                           (concat ": " label) ""))))
           (seq-take records 5) "\n")

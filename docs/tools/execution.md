@@ -29,7 +29,9 @@ the producing execution retains its output for inspection.
 
 Standard, Minimal, and the worker, verifier, and reviewer roles include a
 reminder at the next model sample when an owned bash command or batch eval is
-still running five minutes after yielding. Time spent queued does not count.
+still running after `niwa-long-running-work-interval` minutes since yield
+(default 15, minimum 1). Time spent queued does not count. Each listed job's
+age advances in whole intervals: `running 15+ min`, `running 30+ min`, and so on.
 Independent note conversations can receive the same reminder for their own jobs.
 The reminder lists at most five handles and updates only when the listing
 changes; it contains no output, does not wake an idle session, and does not
