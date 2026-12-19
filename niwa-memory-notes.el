@@ -897,11 +897,13 @@ failure to write it never blocks the review."
   (when-let* ((configured (niwa-memory-notes-directory workspace))
               ((file-directory-p configured)))
     (condition-case nil
-        (let ((read-eval nil) (read-circle nil))
-          (car (read-from-string
-                (niwa-session-control-fs-read-file
-                 (niwa-memory-notes--observation-path (file-truename configured))
-                 'utf-8-unix (* 256 1024)))))
+        ;; Read the remote file first: `read-circle' bound around TRAMP's
+        ;; first connection setup spins it forever.
+        (let ((text (niwa-session-control-fs-read-file
+                     (niwa-memory-notes--observation-path (file-truename configured))
+                     'utf-8-unix (* 256 1024)))
+              (read-eval nil) (read-circle nil))
+          (car (read-from-string text)))
       (error nil))))
 
 (defun niwa-memory-notes-record-hold (workspace directory relative reason)

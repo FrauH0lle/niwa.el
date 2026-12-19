@@ -141,7 +141,7 @@
 (defun niwa-coordination-snapshot-file (file &optional missing marker)
   "Read one current list from FILE, returning MISSING only on proved absence.
 With an initialization MARKER, its presence makes a missing FILE an error."
-  (let ((remote-file-name-inhibit-cache t) (read-circle nil))
+  (let ((remote-file-name-inhibit-cache t))
     (with-temp-buffer
       (condition-case err
           (progn
@@ -150,7 +150,9 @@ With an initialization MARKER, its presence makes a missing FILE an error."
             (if (and marker (file-remote-p file))
                 (progn (insert (niwa-session-control-fs-read-file file)) (goto-char (point-min)))
               (insert-file-contents file))
-            (let ((store (read (current-buffer))))
+            ;; Bind `read-circle' only here: bound around the remote read it
+            ;; spins TRAMP's first connection setup forever.
+            (let ((store (let ((read-circle nil)) (read (current-buffer)))))
               (skip-chars-forward " \t\r\n")
               (unless (and (eobp) (proper-list-p store)) (error "Invalid workspace store"))
               store))

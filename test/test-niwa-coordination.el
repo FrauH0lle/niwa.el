@@ -1018,6 +1018,8 @@
               (let ((proofs 0))
                 (cl-letf (((symbol-function 'niwa-session-control-fs-run-program)
                            (lambda (ops &optional lock)
+                             ;; A nil `read-circle' around a cold TRAMP connection spins its setup.
+                             (should read-circle)
                              (when (eq 'list-names (plist-get (car ops) :op)) (cl-incf proofs))
                              (funcall run ops lock))))
                   (should-not (niwa-coordination-snapshot target)))
