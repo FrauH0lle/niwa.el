@@ -2519,23 +2519,25 @@ Markdown rendering adds small view-only affordances:
 - resource addresses, bare, in inline code, or as a Markdown link target, are
   buttons. A click resolves them; a redraw never does. The exception is
   `artifact://` in prose or Markdown: old output used the same spelling.
-  Generated catalog links open the item in the viewer or show the selected
-  file list or file in a read-only buffer. `sessions://SID/agents/root/PATH` previews the owner's
-  result or status.
+  Generated catalog links open the exact item in the viewer. Subresources
+  such as saved versions and file lists open as read-only previews.
+  `sessions://SID/agents/root/PATH` previews the owner's result or status.
   `sessions://SID/history/root[/PATH]` opens a read-only projection at the
   cited line, leaving historical prose inert.
   `sessions://SID/plans/` shows a read-only preview;
   `workspace://work/`, `sessions://current/work/` and `memory://` files open for editing; and
   `sessions://SID/executions/output/`, `skill://` and packaged `niwa://docs/`
-  files open read-only. Visits reuse existing file buffers without changing
-  their editability. `niwa://` discovery, documentation directories and `info://`
+  files open read-only. Ordinary visits reuse existing file buffers without
+  changing their editability. Published remote output opens in a separate
+  read-only inspection buffer at the logical filename, not the cached copy.
+  `niwa://` discovery, documentation directories and `info://`
   listings and nodes open in a read-only preview. Neither these previews nor
-  manual links select the other window. grep citations open at the matching line.
+  manual links select the other window. File citations use absolute line
+  numbers and widen an existing buffer only if the target is outside the restriction.
   `workspace://notes/UUID` links and rendered `@note:N` mentions jump to the
   open note in its source buffer. UUID links to retained closed notes and
   links from `workspace://notes/` preview the note document instead. Other
-  listings with no backing file report that
-  there is nothing to open. `mcp://` addresses stay text.
+  virtual listings open as read-only previews. `mcp://` addresses stay text.
 
 Markdown links, local images, paths, and fenced source-panel projection are
 isolated in `niwa-view-markdown.el`, deferred target path verification in

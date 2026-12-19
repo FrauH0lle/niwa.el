@@ -2500,9 +2500,11 @@ errors before any content or handler is reached."
       (unless session "Conversation history requires a session"))
      ((plist-get data :output-p)
       (when unavailable "Session output unavailable or not published; Read sessions://current/executions/output/"))
+     ((and (eq scheme 'workspace) (plist-get data :workspace)
+           (member components '(nil ("worktrees")))) nil)
      ((memq scheme '(workspace sessions))
       (unless (and session (niwa-session-workspace session))
-        "Workspace discovery requires a session workspace"))
+        "Open this address from its owning conversation"))
      ((and (eq scheme 'artifact) (null session))
       (format "%s resources require a session"
               (capitalize (symbol-name scheme))))
@@ -2534,6 +2536,15 @@ errors before any content or handler is reached."
 (defun niwa-resource-attempt-address (attempt)
   "Return ATTEMPT's authored address."
   (plist-get (gethash attempt niwa-resource--attempt-table) :address))
+
+(defun niwa-resource-attempt-output-logical (attempt)
+  "Return the logical artifact name for a remote output file ATTEMPT."
+  (when-let* ((data (gethash attempt niwa-resource--attempt-table))
+              ((plist-get data :output-p))
+              (path (plist-get data :physical-path))
+              ((file-remote-p path))
+              (handle (nthcdr 3 (plist-get data :components))))
+    (apply #'file-name-concat "tool-results" handle)))
 
 (defun niwa-resource-attempt-write-check (attempt)
   "Return a freshness check for ATTEMPT's workspace or memory write target.

@@ -14,7 +14,7 @@
 (autoload 'niwa-resource-completions "niwa-resource-capf")
 
 ;; `niwa-view-markdown'
-(defvar niwa-view--catalog-origin)
+(autoload 'niwa-view-resource-origin "niwa-view-markdown")
 (autoload 'niwa-view--visit-resource "niwa-view-markdown")
 
 ;; `niwa-workspace'
@@ -27,11 +27,14 @@
 (defun niwa-find-file--handler (operation name &optional directory _predicate)
   "Handle filename OPERATION for resource NAME in DIRECTORY during Find File."
   (pcase operation
-    ;; Substitution drops the prefix through //; expansion collapses it to /.
-    ((or 'substitute-in-file-name 'expand-file-name) name)
+    ;; Return the bare address before Emacs records it in file-name-history.
+    ('substitute-in-file-name (string-remove-prefix niwa-find-file--directory name))
+    ('expand-file-name name)
     ((or 'file-name-completion 'file-name-all-completions)
-     (when (buffer-live-p niwa-find-file--origin)
-       (with-current-buffer niwa-find-file--origin
+     (when-let* (((buffer-live-p niwa-find-file--origin))
+                 (origin (with-current-buffer niwa-find-file--origin (niwa-view-resource-origin)))
+                 ((buffer-live-p origin)))
+       (with-current-buffer origin
          (let* ((prefix (string-remove-prefix niwa-find-file--directory directory))
                 (token (concat prefix name)))
            (when (and (not niwa-find-file--workspace) (not niwa--session)
@@ -50,19 +53,15 @@
 
 (defun niwa-find-file--read ()
   "Read Find File arguments, accepting addresses with or without the prefill."
-  (let* ((niwa-find-file--origin (or (bound-and-true-p niwa-view--catalog-origin)
-                                    (bound-and-true-p niwa--data-buffer) (current-buffer)))
+  (let* ((niwa-find-file--origin (current-buffer))
          (niwa-find-file--directory
           (if insert-default-directory
               (minibuffer-maybe-quote-filename (abbreviate-file-name default-directory)) ""))
          (niwa-find-file--workspace nil)
-         (regexp (concat "\\`\\(?:" (regexp-quote niwa-find-file--directory) "\\)?\\("
-                         (regexp-opt (mapcar #'symbol-name niwa-resource-supported-schemes)) "://\\)"))
-         (file-name-handler-alist (cons (cons regexp #'niwa-find-file--handler) file-name-handler-alist))
-         (args (find-file-read-args "Find file: " (confirm-nonexistent-file-or-buffer))))
-    (if (string-match regexp (car args))
-        (list (substring-no-properties (car args) (match-beginning 1)))
-      args)))
+         (regexp (concat "\\`\\(?:" (regexp-quote niwa-find-file--directory) "\\)?"
+                         (regexp-opt (mapcar #'symbol-name niwa-resource-supported-schemes)) "://"))
+         (file-name-handler-alist (cons (cons regexp #'niwa-find-file--handler) file-name-handler-alist)))
+    (find-file-read-args "Find file: " (confirm-nonexistent-file-or-buffer))))
 
 (defun niwa-find-file-around (original filename &optional wildcards)
   "Visit a resource FILENAME or pass it and WILDCARDS to ORIGINAL."

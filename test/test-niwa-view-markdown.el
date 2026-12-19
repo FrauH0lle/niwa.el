@@ -325,7 +325,7 @@
             (should-not (string-search package text))))
       (delete-directory package t)))
   :doc "resource clicks decode the same identity as tool addresses"
-  (dolist (entry '(("artifact://%61b12/view.png" . "ab12")
+  (dolist (entry '(("artifact://%61b12" . "ab12")
                    ;; Browser-made items are UUIDs.
                    ("artifact://4f6e1c2a-77b0-4c1e-9d61-0a6b5e2f9c11" .
                     "4f6e1c2a-77b0-4c1e-9d61-0a6b5e2f9c11")))
@@ -338,11 +338,32 @@
           (should-not (next-button (point-min) t))
           (niwa-view--visit-resource (car entry)))
         (should (equal (cdr entry) opened)))))
+  :doc "an artifact version previews the saved text, not the current browser item"
+  (let* ((root (make-temp-file "niwa-link-" t))
+         (workspace (niwa-workspace--create :root root :type 'project :id "versions"))
+         (file (file-name-concat (niwa-artifact-store-artifact-directory workspace "page") "index.html"))
+         preview)
+    (unwind-protect
+        (with-temp-buffer
+          (setq-local niwa--session (niwa-session--create :workspace workspace))
+          (niwa-artifact-store-create-meta workspace "page" "index.html" 'html "Page")
+          (with-temp-file file (insert "first\nsaved\n"))
+          (niwa-artifact-store-save-version workspace "page")
+          (with-temp-file file (insert "changed"))
+          (cl-letf (((symbol-function 'display-buffer) (lambda (buf &rest _) (setq preview buf)))
+                    ((symbol-function 'niwa-browser-open-item) (lambda (&rest _) (ert-fail "Opened parent"))))
+            (niwa-view--visit-resource "artifact://page/versions/1:2" t)
+            (with-current-buffer preview
+              (should buffer-read-only)
+              (should (looking-at-p "saved")))))
+      (when (buffer-live-p preview) (kill-buffer preview))
+      (delete-directory root t)))
   :doc "malformed logical resource links fail before opening a destination"
   (dolist (address '("sessions://current/agents/root/review/../other"
                      "sessions://current/agents/root/review#/bad~2escape"
                      "sessions://current/history/root/%72eview/"
-                     "artifact://ab12/../other"))
+                     "artifact://ab12/../other"
+                     "artifact://ab12/unknown"))
     (with-temp-buffer
       (insert (format "[Open](%s)" address))
       (niwa-view--decorate-markdown-in-range (point-min) (point-max))

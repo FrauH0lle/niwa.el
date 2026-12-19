@@ -483,15 +483,14 @@ Omit result links under LIMITED inspection."
                     (list (cons "session/agents" (plist-put doc :links (vconcat (cons base (mapcar #'car hits))))))))
           text)))))
 
-(defun niwa-workspace-resource--worktrees (caller operation)
-  "List CALLER's Git worktrees and resident roots for OPERATION."
-  (let* ((workspace (niwa-session-workspace caller))
-         (entries (niwa-worktree-entries (niwa-workspace-root workspace)))
-         (allowed (niwa-coordination-external-task-ids caller))
+(defun niwa-workspace-resource--worktrees (workspace caller operation)
+  "List WORKSPACE's Git worktrees and roots visible to CALLER for OPERATION."
+  (let* ((entries (niwa-worktree-entries (niwa-workspace-root workspace)))
+         (allowed (and caller (niwa-coordination-external-task-ids caller)))
          (roots (make-hash-table :test #'equal)))
     (unless entries
       (signal 'niwa-resource-unavailable '("Git worktree listing unavailable for this workspace")))
-    (dolist (session (niwa-tool-ui--workspace-roots workspace))
+    (dolist (session (and caller (niwa-tool-ui--workspace-roots workspace)))
       (when (and (or (not allowed) (member (niwa-session-session-id session) allowed))
                  (not (niwa-workspace-resource--checkout-unavailable
                        caller (niwa-session-execution-target session))))
@@ -499,7 +498,8 @@ Omit result links under LIMITED inspection."
                     (path (plist-get entry :path)))
           (push (niwa-workspace-resource--link (niwa-session-session-id session)) (gethash path roots)))))
     (let ((text (string-join
-                 (cons (format "Git worktrees observed %s; live sessions here" (format-time-string "%FT%T%z"))
+                 (cons (format "Git worktrees observed %s%s" (format-time-string "%FT%T%z")
+                               (if caller "; live sessions here" ""))
                        (cl-loop for entry in entries
                                 for path = (plist-get entry :path)
                                 collect (format "%s  %s  HEAD %s  %s"
@@ -689,8 +689,9 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
 
 (defun niwa-workspace-resource-execute (operation scheme components session context)
   "Run OPERATION on SCHEME and COMPONENTS for the calling SESSION and CONTEXT."
-  (let* ((workspace (niwa-session-workspace session))
-         (target (niwa-session-execution-target session))
+  (let* ((workspace (if session (niwa-session-workspace session) (plist-get context :workspace)))
+         (target (if session (niwa-session-execution-target session)
+                   (niwa-execution-target-create (niwa-workspace-root workspace))))
          (root (niwa-execution-target-native-path target (niwa-workspace-root workspace))))
     (cond
      ((and (eq scheme 'sessions) (equal (cadr components) "agents"))
@@ -708,23 +709,25 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
       (niwa-workspace-inbox-resource-execute operation components session (plist-get context :limited-read)))
      ((equal (car components) "requests") (niwa-workspace-resource--requests session (cadr components) operation))
      ((equal (car components) "outbox") (niwa-outbox-resource-execute operation session (cadr components)))
-     (components (niwa-workspace-resource--worktrees session operation))
+     (components (niwa-workspace-resource--worktrees workspace session operation))
      (t
-      (format (concat "Workspace: %s\nProject root: %s\nExecution target: %s\n"
-                      "Live observation: %s\nworkspace://worktrees/ - Git worktrees\n"
-                      "workspace://history/ - Saved workspace conversations\n%s"
-                      "workspace://notes/ - Marked-code notes\n"
-                      "workspace://outbox/ - Outgoing items and receipts\n"
-                      "workspace://work/ - Temporary shared working files and handoffs\n"
-                      "sessions:// - Workspace roots and mail targets%s%s")
-              (or (niwa-workspace-name workspace) root) root
-              (niwa-execution-target-label target) (format-time-string "%FT%T%z")
-              (if (niwa-resource-root-caller-p context)
-                  "workspace://requests/ - Your private delegated requests\n" "")
-              (if (niwa-workspace-resource-schedules-p session) "\nworkspace://schedules/ - Workspace jobs" "")
-              (if (niwa-workspace-inbox-resource-available-p session)
-                  (concat "\nworkspace://connections/ - Accepted connections and capabilities"
-                          "\nworkspace://inbox/ - Stored receipts and threads") ""))))))
+      (concat
+       (format "Workspace: %s\nProject root: %s\nExecution target: %s\nLive observation: %s\n"
+               (or (niwa-workspace-name workspace) root) root
+               (niwa-execution-target-label target) (format-time-string "%FT%T%z"))
+       "workspace://worktrees/ - Git worktrees\n"
+       "workspace://work/ - Temporary shared working files and handoffs\n"
+       (if (not session) "Open from a conversation for session-specific resources."
+         (concat "workspace://history/ - Saved workspace conversations\n"
+                 (when (niwa-resource-root-caller-p context)
+                   "workspace://requests/ - Your private delegated requests\n")
+                 "workspace://notes/ - Marked-code notes\n"
+                 "workspace://outbox/ - Outgoing items and receipts\n"
+                 "sessions:// - Workspace roots and mail targets"
+                 (when (niwa-workspace-resource-schedules-p session) "\nworkspace://schedules/ - Workspace jobs")
+                 (when (niwa-workspace-inbox-resource-available-p session)
+                   (concat "\nworkspace://connections/ - Accepted connections and capabilities"
+                           "\nworkspace://inbox/ - Stored receipts and threads")))))))))
 
 (provide 'niwa-workspace-resource)
 ;;; niwa-workspace-resource.el ends here

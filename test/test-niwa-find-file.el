@@ -65,13 +65,21 @@
     (unwind-protect
         (save-window-excursion
           (make-directory (file-name-directory file))
-          (with-temp-file file (insert "first\nsecond\n"))
+          (with-temp-file file (insert "first\nsecond\nthird\n"))
           (setq buffer (niwa-find-file-around #'find-file "niwa://docs/manual.md"))
           (should (equal buffer-file-name file))
           (should buffer-read-only)
           (read-only-mode -1)
           (insert "edit")
-          (should (eq buffer (niwa-find-file-around #'find-file "niwa://docs/manual.md:2")))
+          (forward-line 1)
+          (narrow-to-region (point) (point-max))
+          (should (eq buffer (niwa-find-file-around #'find-file "niwa://docs/manual.md#L2-L3")))
+          (should (looking-at-p "second"))
+          (should (buffer-narrowed-p))
+          (niwa-find-file-around #'find-file "niwa://docs/manual.md:1-2,3")
+          (should-not (buffer-narrowed-p))
+          (should (= 1 (line-number-at-pos)))
+          (niwa-find-file-around #'find-file "niwa://docs/manual.md:2")
           (should (= 2 (line-number-at-pos)))
           (should-not buffer-read-only)
           (should (buffer-modified-p)))
@@ -79,6 +87,23 @@
         (with-current-buffer buffer (set-buffer-modified-p nil))
         (kill-buffer buffer))
       (delete-directory niwa-resource--source-dir t)))
+  :doc "ordinary buffers discover workspace resources without assuming a session"
+  (let ((root (make-temp-file "niwa-find-root-" t)) shown)
+    (unwind-protect
+        (save-window-excursion
+          (with-temp-buffer
+            (setq-local niwa--workspace (niwa-workspace--create :root root))
+            (should (equal (sort (mapcar #'car (niwa-resource-completions "workspace://" niwa--workspace)) #'string<)
+                           '("workspace://work/" "workspace://worktrees/")))
+            (niwa-find-file-around #'find-file "workspace://")
+            (setq shown (get-buffer "*workspace://*"))
+            (with-current-buffer shown
+              (should (string-search root (buffer-string)))
+              (should (string-search "workspace://work/" (buffer-string)))
+              (should-not (string-search "workspace://requests/" (buffer-string))))
+            (should-error (niwa-find-file-around #'find-file "workspace://history/") :type 'user-error)))
+      (when (buffer-live-p shown) (kill-buffer shown))
+      (delete-directory root t)))
   :doc "ordinary paths and foreign schemes pass through, rejected resources never fall back"
   (with-temp-buffer
     (dolist (name '("ordinary.txt" "ssh://host/path" "/ssh:host:/path" "*.el"))

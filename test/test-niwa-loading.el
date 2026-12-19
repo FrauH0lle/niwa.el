@@ -80,7 +80,7 @@ or outlived two minutes (STATUS `timeout', OUTPUT as captured so far)."
                                       (load ,fixture nil t)
                                       (niwa-test-loading ',scenario ,state))))))
                   (append (mapcar (lambda (scenario) (list (funcall run scenario)))
-                                  '(commands stop-shares installation handoff-progress
+                                  '(commands stop-shares installation find-file handoff-progress
                                     request-progress artifacts gptel chat chat-in-directory
                                     tools renderers live-execution claude worker-teardown
                                     native-btw lobby room notes note-lifecycle))

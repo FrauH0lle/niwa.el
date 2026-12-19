@@ -43,7 +43,7 @@
 (declare-function niwa-resource-parse-address "niwa-resource" (address))
 (declare-function niwa-resource-prepare "niwa-resource" (operation address context))
 (autoload 'niwa-resource-execute "niwa-resource")
-(autoload 'niwa-resource-output-p "niwa-resource")
+(autoload 'niwa-resource-attempt-output-logical "niwa-resource")
 (autoload 'niwa-resource-parse-address "niwa-resource")
 (autoload 'niwa-resource-prepare "niwa-resource")
 
@@ -226,6 +226,58 @@ Both sources consulted here are already in memory."
       (when-let* ((publication (niwa-session-publication session)))
         (and (assoc logical (plist-get publication :artifacts)) t))))
 
+(defconst niwa-view--line-ref-atom-regexp
+  "\\(?:#L\\|L\\)?[1-9][0-9]*"
+  "Regexp matching one line number atom in a file reference.")
+
+(defconst niwa-view--line-ref-regexp
+  (concat niwa-view--line-ref-atom-regexp
+          "\\(?:-" niwa-view--line-ref-atom-regexp "\\)?")
+  "Regexp matching one line or line-range reference.")
+
+(defconst niwa-view--line-ref-list-regexp
+  (concat niwa-view--line-ref-regexp
+          "\\(?:," niwa-view--line-ref-regexp "\\)*")
+  "Regexp matching comma-separated line references.")
+
+(defconst niwa-view--direct-line-ref-list-regexp
+  (concat "#L[1-9][0-9]*"
+          "\\(?:-" niwa-view--line-ref-atom-regexp "\\)?"
+          "\\(?:," niwa-view--line-ref-regexp "\\)*")
+  "Regexp matching line references that immediately follow a path.")
+
+(defconst niwa-view--line-ref-suffix-regexp
+  (concat "\\(?:"
+          ":\\(" niwa-view--line-ref-list-regexp "\\)"
+          "\\|\\(" niwa-view--direct-line-ref-list-regexp "\\)"
+          "\\)")
+  "Regexp matching a file-reference line suffix.")
+
+(defun niwa-view--line-ref-start-line (text)
+  "Return the first line number in line reference TEXT, or nil."
+  (save-match-data
+    (when (and (stringp text)
+               (string-match
+                "\\`\\(?:#L\\|L\\)?\\([1-9][0-9]*\\)\\(?:-\\(?:#L\\|L\\)?[1-9][0-9]*\\)?\\'"
+                text))
+      (string-to-number (match-string 1 text)))))
+
+(defun niwa-view--line-ref-list-start-line (text)
+  "Return the first line number in line reference list TEXT, or nil."
+  (when-let* ((first (car (split-string (or text "") "," t))))
+    (niwa-view--line-ref-start-line first)))
+
+(defun niwa-view--goto-citation (line &optional window)
+  "Go to absolute LINE, widening only if necessary, and update WINDOW."
+  (let ((position (save-restriction
+                    (widen)
+                    (goto-char (point-min))
+                    (forward-line (1- line))
+                    (point))))
+    (unless (<= (point-min) position (point-max)) (widen))
+    (goto-char position)
+    (when window (set-window-point window position))))
+
 (defun niwa-view--linkify-path-action (button)
   "Open the file or published session artifact referenced by BUTTON."
   (let ((path (button-get button 'niwa-view-path))
@@ -243,10 +295,7 @@ Both sources consulted here are already in memory."
                   (find-file-other-window path)))))
       (when (and line (integerp line) (> line 0))
         (with-current-buffer buffer
-          (goto-char (point-min))
-          (forward-line (1- line))
-          (when-let* ((window (get-buffer-window buffer t)))
-            (set-window-point window (point))))))))
+          (niwa-view--goto-citation line (get-buffer-window buffer t)))))))
 
 (defconst niwa-view--link-action-properties
   '(keymap nil
@@ -269,17 +318,23 @@ Trailing sentence punctuation is not part of the address.")
 (defvar-local niwa-view--catalog-origin nil
   "Buffer whose caller context applies to nested discovery links.")
 
+(defun niwa-view-resource-origin ()
+  "Return the caller buffer for resource visits and completion."
+  (or niwa-view--catalog-origin niwa--data-buffer (current-buffer)))
+
 (defun niwa-view--visit-resource (address &optional here)
   "Open ADDRESS on demand, visiting files in the current window if HERE."
-  (let ((origin (or niwa-view--catalog-origin (bound-and-true-p niwa--data-buffer) (current-buffer)))
+  (let ((origin (niwa-view-resource-origin))
         (catalog niwa-view--catalog-origin)
         (scope (niwa-diagnostic-scope (current-buffer))) line)
     (unless (buffer-live-p origin)
       (niwa-diagnostic-user-error scope "The originating conversation is closed"))
-    ;; Strip grep's citation before decoding.  A literal colon is encoded as %3A.
-    (when (string-match "\\`\\([^:]+://[^:#]*\\):\\([1-9][0-9]*\\)\\(?::\\|\\'\\)" address)
-      (setq line (string-to-number (match-string 2 address))
-            address (match-string 1 address)))
+    ;; Split before decoding; escaped colons and JSON pointer fragments are data.
+    (when (string-match (concat "\\`[^:]+://[^:#]*\\(" niwa-view--line-ref-suffix-regexp
+                                "\\)\\(?::\\|\\'\\)") address)
+      (let ((start (match-beginning 1)))
+        (setq line (niwa-view--line-ref-list-start-line (or (match-string 2 address) (match-string 3 address)))
+              address (substring address 0 start))))
     (setq address
           (condition-case err
               (plist-get (niwa-resource-parse-address address) :canonical)
@@ -291,8 +346,7 @@ Trailing sentence punctuation is not part of the address.")
       (niwa-diagnostic-user-error scope "Use read %s to fetch account-wide subscription quotas" address))
      ((and (not catalog) (not line) (string-match "\\`workspace://notes/\\([^/]+\\)\\'" address))
       (niwa-view--visit-note (match-string 1 address) address))
-     ((and (string-match "\\`artifact://\\([a-zA-Z0-9_-]+\\)\\(?:/\\|\\'\\)" address)
-           (not (string-match-p "\\`artifact://[^/]+/files\\(?:/\\|\\'\\)" address)))
+     ((and (not line) (string-match "\\`artifact://\\([a-zA-Z0-9_-]+\\)\\'" address))
       (with-current-buffer origin
         (let* ((id (match-string 1 address))
                (workspace (and niwa--session (niwa-session-workspace niwa--session))))
@@ -306,27 +360,21 @@ Trailing sentence punctuation is not part of the address.")
           (cond (here (pop-to-buffer-same-window buffer))
                 ((and window (not (string-prefix-p "niwa://docs/" address))) (select-window window)))
           (when line
-            (with-current-buffer buffer
-              (goto-char (point-min))
-              (forward-line (1- line))
-              (when window (set-window-point window (point)))))
+            (with-current-buffer buffer (niwa-view--goto-citation line window)))
           buffer))))))
 
-(defun niwa-view--resource-file-buffer (path address)
-  "Return the file buffer for resolved PATH and canonical ADDRESS."
+(defun niwa-view--resource-file-buffer (path address attempt)
+  "Return the file buffer for PATH and canonical ADDRESS resolved by ATTEMPT."
   (unless (file-exists-p path)
     (error "Nothing to open for %s" address))
   (let ((editable (string-match-p "\\`\\(?:workspace://work/\\|sessions://[^/]+/work/\\|memory://\\)" address)))
-    (cond
-     ((and (niwa-resource-output-p address) (file-remote-p (niwa-session-save-path niwa--session))
-           (not (string-suffix-p ".log.gz" path)))
-      (let ((handle (nthcdr 3 (plist-get (niwa-resource-parse-address address) :components))))
-        (niwa-session-artifacts-find-artifact-noselect
-         niwa--session (concat "tool-results/" (string-join handle "/")) t)))
-     (t (let* ((read-only (not (or editable (find-buffer-visiting path))))
-               (buffer (find-file-noselect path)))
-          (when read-only (with-current-buffer buffer (read-only-mode 1)))
-          buffer)))))
+    (if-let* ((logical (and (not (string-suffix-p ".log.gz" path))
+                            (niwa-resource-attempt-output-logical attempt))))
+        (niwa-session-artifacts-find-artifact-noselect niwa--session logical t)
+      (let* ((read-only (not (or editable (find-buffer-visiting path))))
+             (buffer (find-file-noselect path)))
+        (when read-only (with-current-buffer buffer (read-only-mode 1)))
+        buffer))))
 
 (defun niwa-view--visit-note (identity label)
   "Jump to open note IDENTITY, or preview a retained UUID document.
@@ -408,32 +456,34 @@ Resolution waits for the click, so a redraw does no note lookup."
                         (erase-buffer)
                         (insert text)
                         (when canonical (decorate canonical))
-                        (goto-char (point-min))
-                        (when (and line canonical) (forward-line (1- line)))
+                        (if (and line canonical) (niwa-view--goto-citation line)
+                          (goto-char (point-min)))
                         (set-buffer-modified-p nil)))))
                 (failed (reason) (show (niwa-diagnostic-format scope "%s" reason))))
       (condition-case err
-          (niwa-resource-execute
-           (niwa-resource-prepare 'read address (list :session niwa--session :buffer origin :workspace workspace))
-           (lambda (target canonical)
-             (if (stringp target)
-                 (niwa-view--resource-file-buffer target canonical)
-               (open-preview)
-               (cond
-                ((plist-get target :shared-view)
-                 (niwa-tool-editing-view
-                  (plist-get target :shared-view)
-                  (lambda (view)
-                    (if-let* ((text (plist-get view :text))) (show text canonical)
-                      (failed (or (plist-get view :error) "No text preview available"))))))
-                ((plist-get target :history-caller)
-                 (niwa-history-search-start
-                  (lambda (result)
-                    (if (eq (plist-get result :status) 'error)
-                        (failed (plist-get result :result))
-                      (show (plist-get result :result) canonical))) nil target))
-                (t (show (plist-get target :result) canonical)))
-               nil)))
+          (let ((attempt (niwa-resource-prepare 'read address (list :session niwa--session :buffer origin
+                                                                    :workspace workspace))))
+            (niwa-resource-execute
+             attempt
+             (lambda (target canonical)
+               (if (stringp target)
+                   (niwa-view--resource-file-buffer target canonical attempt)
+                 (open-preview)
+                 (cond
+                  ((plist-get target :shared-view)
+                   (niwa-tool-editing-view
+                    (plist-get target :shared-view)
+                    (lambda (view)
+                      (if-let* ((text (plist-get view :text))) (show text canonical)
+                        (failed (or (plist-get view :error) "No text preview available"))))))
+                  ((plist-get target :history-caller)
+                   (niwa-history-search-start
+                    (lambda (result)
+                      (if (eq (plist-get result :status) 'error)
+                          (failed (plist-get result :result))
+                        (show (plist-get result :result) canonical))) nil target))
+                  (t (show (plist-get target :result) canonical)))
+                 nil))))
         (error (failed (error-message-string err))
                (niwa-diagnostic-user-error scope "%s" (error-message-string err)))))))
 
@@ -446,47 +496,6 @@ Resolution waits for the click, so a redraw does no note lookup."
             (string-match-p (concat "\\`" niwa-view--resource-address-regexp) url))
         (niwa-view--visit-resource url)
       (browse-url url))))
-
-(defconst niwa-view--line-ref-atom-regexp
-  "\\(?:#L\\|L\\)?[1-9][0-9]*"
-  "Regexp matching one line number atom in a file reference.")
-
-(defconst niwa-view--line-ref-regexp
-  (concat niwa-view--line-ref-atom-regexp
-          "\\(?:-" niwa-view--line-ref-atom-regexp "\\)?")
-  "Regexp matching one line or line-range reference.")
-
-(defconst niwa-view--line-ref-list-regexp
-  (concat niwa-view--line-ref-regexp
-          "\\(?:," niwa-view--line-ref-regexp "\\)*")
-  "Regexp matching comma-separated line references.")
-
-(defconst niwa-view--direct-line-ref-list-regexp
-  (concat "#L[1-9][0-9]*"
-          "\\(?:-" niwa-view--line-ref-atom-regexp "\\)?"
-          "\\(?:," niwa-view--line-ref-regexp "\\)*")
-  "Regexp matching line references that immediately follow a path.")
-
-(defconst niwa-view--line-ref-suffix-regexp
-  (concat "\\(?:"
-          ":\\(" niwa-view--line-ref-list-regexp "\\)"
-          "\\|\\(" niwa-view--direct-line-ref-list-regexp "\\)"
-          "\\)")
-  "Regexp matching a file-reference line suffix.")
-
-(defun niwa-view--line-ref-start-line (text)
-  "Return the first line number in line reference TEXT, or nil."
-  (save-match-data
-    (when (and (stringp text)
-               (string-match
-                "\\`\\(?:#L\\|L\\)?\\([1-9][0-9]*\\)\\(?:-\\(?:#L\\|L\\)?[1-9][0-9]*\\)?\\'"
-                text))
-      (string-to-number (match-string 1 text)))))
-
-(defun niwa-view--line-ref-list-start-line (text)
-  "Return the first line number in line reference list TEXT, or nil."
-  (when-let* ((first (car (split-string (or text "") "," t))))
-    (niwa-view--line-ref-start-line first)))
 
 (define-button-type 'niwa-view-image-button
   'face nil)

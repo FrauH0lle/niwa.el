@@ -964,7 +964,9 @@ bare prefix remains usable until an explicit resource operation resolves it.
 After `niwa-install`, Emacs Find File (`C-x C-f`) accepts addresses in any
 buffer, with or without the suggested directory. Type the scheme including
 `://` and press `TAB` to complete from the same metadata as the composer.
-`workspace://work/` uses the invoking buffer's workspace. Session-relative
+`workspace://` uses the invoking buffer's workspace. Outside a conversation
+it offers `workspace://work/` and `workspace://worktrees/` without listing
+live sessions. Session-relative
 addresses require the owning chat; a catalog retains its originating buffer.
 The filename handler is active only in the Find File prompt, not while
 saving, deleting or performing arbitrary file operations. `niwa-uninstall`
@@ -973,8 +975,9 @@ restores ordinary Find File behavior.
 Find File and [transcript buttons](view.md) use the same read resolution
 and containment checks. Rendering does not resolve addresses. Physical
 files open in normal visiting buffers; virtual results such as history,
-catalogs and published plans remain previews. A `:LINE` citation selects
-the matching line; encode literal colons as `%3A`. A missing resource never
+catalogs and published plans remain previews. A citation such as `:42`,
+`:42-45` or `#L42` selects the first cited line. Encode literal colons as
+`%3A` and literal hashes as `%23`. A missing resource never
 starts a new file. MCP content and subscription quotas require explicit Read.
 
 ## Execution target and Plan mode
