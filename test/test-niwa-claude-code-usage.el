@@ -366,8 +366,8 @@
   (niwa-engine-test--with-session
     (setq-local niwa-compaction t)
     (setf (niwa-engine-info request) (list :buffer buffer))
-    (cl-labels ((sample (id model)
-                  (let* ((event (niwa-claude-code-usage-test--sample id 10 2 30 5))
+    (cl-labels ((sample (id model &optional input)
+                  (let* ((event (niwa-claude-code-usage-test--sample id (or input 10) 2 30 5))
                          (params (alist-get 'params event)))
                     (setf (alist-get 'sessionId (alist-get 'params event)) "native"
                           (alist-get 'model (alist-get 'message (alist-get 'message params))) model)
@@ -416,8 +416,15 @@
                (params . ((sessionId . "native")
                           (update . ((sessionUpdate . "config_option_update")
                                      (configOptions . [((category . "model") (currentValue . "opus"))])))))))
+    (sample "one" "sonnet" 12)
     (policy "native" "one" "sonnet")
-    (should-not (window)))
+    (should-not (window))
+    (let ((reading (niwa-claude-code-usage-meter-reading request)))
+      (should (= 1 (car reading)))
+      (should (= 44 (plist-get (cdr reading) :context))))
+    (sample "two" "opus")
+    (policy "native" "two" "opus")
+    (should (= 367000 (window))))
 
   :doc "a native boundary retires both readings until the next sample and its policy"
   (progn

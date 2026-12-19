@@ -76,7 +76,8 @@ SESSION and MODEL identify the native sample eligible for a policy read."
                  (stringp model) (not (string-empty-p model)))
         (let ((key (list session sample model)))
           (unless (equal key (plist-get meter :policy-key))
-            (setf (plist-get meter :policy-key) key
+            ;; Replays can refine counters, never re-arm a retired policy.
+            (setf (plist-get meter :policy-key) (and new key)
                   (plist-get meter :threshold) nil))))
       (setf (plist-get meter :context)
             (cl-loop for key in '(input_tokens cache_creation_input_tokens cache_read_input_tokens)
