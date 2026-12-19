@@ -1184,6 +1184,13 @@ conversation's optional execution directory, never a resource grant."
                                (niwa-agent-runtime--insert-prompt
                                 invocation buffer description (plist-get turn :prompt)
                                 context-snapshot retained-p (plist-get turn :audits) token)))
+              ;; Keep the local directive inheritable.  Only this agent's
+              ;; frozen system prompt carries its own editor contract.
+              (unless frozen-configuration
+                (with-current-buffer buffer
+                  (let ((child (niwa-agent-invocation-agent invocation)))
+                    (setf (niwa-agent-system-prompt child)
+                          (niwa-system-agent-prompt (niwa-agent-system-prompt child))))))
               (when (and pending-hook-context on-hook-context)
                 (funcall on-hook-context nil))
               ;; Only an external engine sends the turn as one text; gptel

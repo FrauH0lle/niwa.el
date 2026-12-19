@@ -150,8 +150,8 @@ user attachment."
       names (niwa-system--make-context
              (niwa-session-workspace session)
              (niwa-conversation-working-directory session) session (current-buffer)))
-     (when-let* (((niwa-claude-code-history-editable-p owner))
-                 (editor (niwa-reminders--working-context (current-buffer) (niwa-engine-info owner) t)))
+     (when-let* (((and child (niwa-claude-code-history-editable-p owner)))
+                 (editor (niwa-reminders--working-context (niwa-engine-info owner) t)))
        (list (cons 'working-context (plist-get editor :body)))))))
 
 (defun niwa-claude-code-context-system (owner system &optional selected resumed)

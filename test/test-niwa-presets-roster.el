@@ -31,6 +31,7 @@
 (require 'niwa-skills-invoke)
 (require 'niwa-session-persistence)
 (require 'niwa-subscription-usage-provider)
+(require 'niwa-system)
 (require 'niwa-tool-render-data)
 (require 'niwa-transcript-restore)
 (require 'niwa-workspace-inbox)
@@ -480,23 +481,27 @@
   (preset) niwa-standard niwa-minimal)
 
 (niwa-deftest niwa-presets-roster-fork (:quiet t)
-  (niwa-roster-test--with-engines
-    (niwa-preset-apply ',preset)
-    (niwa-skills-test--write-skill
-     (file-name-concat root ".niwa/skills") "probe"
-     (concat "name: probe\ndescription: Check a file\ncontext: fork\n" ,restriction)
-     "Inspect fork-proof.txt")
-    (niwa-skills-install session buffer)
-    (write-region "parent access" nil (file-name-concat root "fork-proof.txt") nil 'silent)
-    (pcase-let ((`(,names ,input ,result . ,_)
-                 (niwa-roster-test--turn
-                  "$probe"
-                  (if (member "read" ',expected)
-                      '(("read" :file_path "fork-proof.txt"))
-                    '(("eval" :expression "(niwa-call-tool \"read\" :file_path \"fork-proof.txt\")"))))))
-      (should (string-search "Inspect fork-proof.txt" input))
-      (should (equal (sort names #'string<) ',expected))
-      (should (string-search "parent access" result))))
+  (let ((niwa-compaction t))
+    (niwa-roster-test--with-engines
+      (niwa-preset-apply ',preset)
+      (niwa-skills-test--write-skill
+       (file-name-concat root ".niwa/skills") "probe"
+       (concat "name: probe\ndescription: Check a file\ncontext: fork\n" ,restriction)
+       "Inspect fork-proof.txt")
+      (niwa-skills-install session buffer)
+      (write-region "parent access" nil (file-name-concat root "fork-proof.txt") nil 'silent)
+      (pcase-let ((`(,names ,input ,result . ,_)
+                   (niwa-roster-test--turn
+                    "$probe"
+                    (if (member "read" ',expected)
+                        '(("read" :file_path "fork-proof.txt"))
+                      '(("eval" :expression "(niwa-call-tool \"read\" :file_path \"fork-proof.txt\")"))))))
+        (if (member "eval" names)
+            (should (string-search "(niwa-context-buffer)" input))
+          (should-not (string-search "(niwa-context-buffer)" input)))
+        (should (string-search "Inspect fork-proof.txt" input))
+        (should (equal (sort names #'string<) ',expected))
+        (should (string-search "parent access" result)))))
   (preset restriction expected)
   niwa-standard "" ("apply-patch" "bash" "eval" "read" "send-message")
   niwa-minimal "" ("bash" "eval" "send-message")
@@ -564,8 +569,12 @@
                    (niwa-roster-test--turn "$limited this file"
                                           '(("eval" :expression "(niwa-call-tool \"read\" :file_path \"tools://\")")))))
         ;; Plan filters Eval, not the root's static system prompt.
-        (let ((user (should (string-search "Outline this file here" input))))
-          (should (string-search "(niwa-context-buffer)" (substring input 0 user)))
+        (let* ((user (should (string-search "Outline this file here" input)))
+               (system (substring input 0 user)))
+          (should (string-search "(niwa-context-buffer)" system))
+          (if (eq engine 'gptel)
+              (should (string-search "There are no automatic summaries; oversized requests stop before sending." system))
+            (should-not (string-search "automatic summaries" system)))
           (should-not (string-search "niwa-context-buffer" input user)))
         (should-not (member "eval" names))
         (should (string-search (if (eq engine 'acp) "lacks its admitted tool" "Unknown tool eval") result))
@@ -842,6 +851,45 @@ hooks:
         (should (= 1 (cl-count "skill" names :test #'equal)))
         (should (string-search "Explicit native guidance" reply))
         (should (string-search "Native: call skill directly." result))))))
+
+(niwa-deftest niwa-presets-roster-agent-context (:quiet t)
+  (dolist (case '(worker inherited explorer legacy plan))
+    (let ((niwa-compaction (if (eq case 'legacy) 'legacy t)))
+      (niwa-roster-test--with-engines
+        (niwa-preset-apply 'niwa-standard)
+        (when (eq case 'plan) (niwa-plan-mode-enter session))
+        (let* ((role (pcase case
+                       ('inherited (niwa-agent-default))
+                       ('explorer (niwa-agent-get "explorer"))
+                       (_ (niwa-agent-get "worker"))))
+               (turn (niwa-roster-test--turn "CHILD-TASK" nil nil role))
+               (input (cadr turn))
+               (task (should (string-search "CHILD-TASK" input)))
+               (editor "(niwa-context-buffer)"))
+          (if (memq case '(explorer plan))
+              (should-not (member "eval" (car turn)))
+            (should (member "eval" (car turn))))
+          (if (memq case '(worker inherited))
+              (let ((pos (should (string-search editor input))))
+                (should (< pos task))
+                (if (eq engine 'gptel)
+                    (should (string-search "There are no automatic summaries; oversized requests stop before sending."
+                                           (substring input 0 task)))
+                  (should-not (string-search "automatic summaries" input)))
+                (should-not (string-search editor input (1+ pos))))
+            (should-not (string-search editor input))))))))
+
+(niwa-deftest niwa-presets-roster-frozen-agent-context (:quiet t)
+  ;; Simulate an eligible agent frozen before the editor section was added.
+  (let ((niwa-compaction t))
+    (niwa-roster-test--with-engines
+      (niwa-preset-apply 'niwa-standard)
+      (cl-letf (((symbol-function 'niwa-system-agent-prompt) #'identity))
+        (let* ((input (cadr (niwa-roster-test--turn "CHILD-TASK" nil nil (niwa-agent-get "worker"))))
+               (task (should (string-search "CHILD-TASK" input)))
+               (editor (should (string-search "(niwa-context-buffer)" input))))
+          (should (> editor task))
+          (should-not (string-search "(niwa-context-buffer)" input (1+ editor))))))))
 
 (niwa-deftest niwa-presets-roster-roles (:quiet t)
   (dolist (role '("worker" "explorer"))

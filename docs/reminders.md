@@ -249,18 +249,20 @@ copy. The editor requires Niwa's live Eval in the filtered request. Plan
 mode and segments with isolated shared-item turns do not get it.
 
 Following [Freehand's prompt](https://github.com/microsoft/FreeHand/blob/f0e2395f46d07c3b55b51c285fd200db9df9979c/src/freehand/prompt.md),
-an eligible root states this contract once in its system prompt
-(`prompts/system/context-management.md`): its working context is its own to
-manage, and the meter line follows each turn. Roots get no recurring
-editor reminder. Retained agents have no such prompt section, so an eligible
-agent receives a short reminder with the same responsibility and the
-engine-specific mechanics.
+eligible roots and retained agents get the `context-management` component
+once in their system prompt, not as a recurring editor reminder. It explains
+how to manage completed exchanges with live Eval and how the harness reports
+usage. Claude Code gets the fresh-conversation caveat instead of the gptel
+request limit warning. An eligible agent whose frozen prompt lacks the
+section still gets a short reminder at turn start.
 
-A retained agent also needs its own persisted task boundary. On gptel the
-request must have an `input` or `messages` vector. Only the agent's own
-completed exchanges are editable. This option grants no tools: agents without
-live Eval or with unsupported payloads get neither the editor nor a fresh
-meter reading.
+At launch a retained agent needs its own persisted task boundary, live Eval
+in its effective roster and an editable transcript. Niwa checks the child,
+not the delegator, even for default roles and skill forks. It freezes the
+result for the agent's lifetime. On gptel, only known `input` or `messages`
+providers qualify at launch. Dispatch still checks the actual payload and
+filtered tools. This option grants no tools: agents without live Eval or
+with unsupported payloads get neither the editor nor a fresh meter reading.
 
 On Claude Code, edits can start a [fresh native conversation](compaction.md#working-selection-on-claude-code)
 with selected text evidence. Native compaction can still occur.

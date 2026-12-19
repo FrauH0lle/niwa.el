@@ -76,7 +76,7 @@ its runtime canceller owns the transport without creating a gptel FSM."
                           :niwa-agent-invocation invocation)))
       (let ((model (gptel--model-name gptel-model))
             (effort gptel-reasoning-effort)
-            (system gptel-system-prompt)
+            (system (niwa-agent-system-prompt (niwa-agent-invocation-agent invocation)))
             (tools (niwa-tools-native-roster invocation)))
         (setf (niwa-engine-info invocation)
               (plist-put (niwa-engine-info invocation) :niwa-native-eval

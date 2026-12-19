@@ -27,6 +27,13 @@ and Goal observations are delivered according to
 profile's selection. Authored inline components remain in the system prompt.
 Changing a retained role contract requires a new agent.
 
+The `context-management` component belongs to the conversation that can edit
+its history. Retained agents defer it until their own task boundary, engine,
+Plan restrictions and tool roster are known at launch. Eligible agents freeze
+it alongside the role, including the native continuation rules on Claude Code.
+Default agents and skill forks inherit instructions, not the delegator's
+[editor eligibility](../reminders.md#working-context-opt-in).
+
 The `standard` profile uses seven interactive Markdown components: role,
 objective, task policy, tone, progress, completion and references. A tone
 change need not replace progress updates, reporting or clickable references.
@@ -128,6 +135,10 @@ out of other workspaces without changing tool registration or dispatch.
 
 ## Decision history
 
+- **Retained agents moved editor guidance into the system prompt.** The
+  reminder-only design left agents reaching the usable request limit during
+  long sweeps. Like roots, agents now keep this responsibility outside the
+  editable history. Only usage readings need recurring delivery.
 - **The lean interactive prompt was split in December 2026.** A single coding
   role mixed tool inventory, strategy and communication. It duplicated native
   tool definitions and made an ordinary discussion sound like an implementation

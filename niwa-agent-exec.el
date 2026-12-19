@@ -406,7 +406,8 @@ MODEL-POLICY may supply a tuple already validated before spawn admission."
               (niwa-agent-exec--policy-for-invocation
                agent-type invocation)))
          (gptel-model (or (plist-get policy :model) gptel-model))
-         (gptel-backend (or (plist-get policy :backend) gptel-backend)))
+         (gptel-backend (or (plist-get policy :backend) gptel-backend))
+         (niwa-system--defer-context-management t))
     (gptel-with-preset
      (niwa-agent-exec--request-preset agent-type invocation)
      (let* ((request-locals
@@ -556,7 +557,7 @@ Returns the native FSM or external invocation handle."
                        :fsm fsm
                        :stream gptel-stream
                        :callback wrapped
-                       :system gptel-system-prompt
+                       :system (niwa-agent-system-prompt (niwa-agent-invocation-agent invocation))
                        :transforms
                        (list
                         ;; gptel replaces INFO, then can enter WAIT and even

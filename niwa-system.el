@@ -97,6 +97,7 @@
 
 ;; `niwa-working-context'
 (defvar niwa-compaction)
+(autoload 'niwa-working-context-agent-engine "niwa-working-context")
 (autoload 'niwa-working-context-enabled-p "niwa-working-context")
 
 (defvar niwa-system--source-dir
@@ -791,14 +792,33 @@ possibly empty, selects those names instead; presets set it with
 (niwa-define-prompt-component skill-policy
   :file "prompts/system/skill-policy.md")
 
+(defvar niwa-system--defer-context-management nil
+  "Non-nil while freezing inheritable instructions in the delegator.")
+
 (niwa-define-prompt-component context-management
   :producer (lambda (context)
-              ;; Only a conversation that can edit its own context is told to.
-              (when-let* (((eq (bound-and-true-p niwa-compaction) t))
+              (when-let* (((not niwa-system--defer-context-management))
+                          ((eq (bound-and-true-p niwa-compaction) t))
                           (buffer (niwa-system-context-refresh-buffer context))
                           ((buffer-live-p buffer))
-                          ((with-current-buffer buffer (niwa-working-context-enabled-p))))
-                (niwa-system-render-prompt-file "prompts/system/context-management.md"))))
+                          (engine (with-current-buffer buffer
+                                    (if niwa--agent-invocation
+                                        (niwa-working-context-agent-engine gptel-backend gptel-tools)
+                                      (when (niwa-working-context-enabled-p)
+                                        (if (niwa-engine-external-p gptel-backend) 'claude-code 'gptel))))))
+                (concat (niwa-system-render-prompt-file "prompts/system/context-management.md")
+                        (niwa-system-render-prompt-file
+                         (if (eq engine 'claude-code)
+                             "prompts/system/context-claude-code.md"
+                           "prompts/system/context-meter.md"))))))
+
+(defun niwa-system-agent-prompt (base)
+  "Finish BASE in the initialized child transcript, never in its delegator."
+  (if (eq niwa-compaction t)
+      (niwa-system--join-parts
+       base (niwa-system-build-prompt '(:workspace-aware nil :components (context-management))
+                                      :session niwa--session :refresh-buffer (current-buffer)))
+    base))
 
 (niwa-define-prompt-component task-policy
   :file "prompts/system/task-policy.md")

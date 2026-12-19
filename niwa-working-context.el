@@ -84,6 +84,26 @@ live Eval or a supported gptel payload keep automatic summaries."
   "Return the start of owned history, never an inherited transcript."
   (if niwa--agent-invocation (niwa-compact-evidence-agent-task-heading) (point-min)))
 
+(defun niwa-working-context--live-eval-p (tools)
+  "Return non-nil if TOOLS offer Niwa's live Eval."
+  (when-let* ((tool (niwa-tool-get "eval" "niwa")))
+    (cl-find tool tools :key #'niwa-tool-for-gptel)))
+
+(defun niwa-working-context-agent-engine (backend tools)
+  "Return the editor engine for a new agent with frozen BACKEND and TOOLS.
+The task boundary must already exist.  Before serialization only advertise
+known input/messages providers or Claude's native editor.  Dispatch still
+checks the actual payload and filtered roster."
+  (when (and niwa--agent-invocation (niwa-working-context-enabled-p nil t)
+             (niwa-working-context--live-eval-p tools))
+    (cond
+     ((niwa-engine-external-p backend)
+      (and (fboundp 'niwa-claude-code-backend-p) (niwa-claude-code-backend-p backend) 'claude-code))
+     ((cl-some (lambda (pred) (and (fboundp pred) (funcall pred backend)))
+               '(gptel-openai-p gptel-openai-responses-p gptel-anthropic-p
+                 gptel-ollama-p gptel-bedrock-p))
+      'gptel))))
+
 (defun niwa-working-context-enabled-p (&optional info native)
   "Return non-nil for an eligible transcript without isolated shared turns.
 With INFO, also require Niwa's live Eval in the filtered gptel roster.
@@ -101,8 +121,7 @@ NATIVE allows Claude to check the same transcript boundary independently."
                          (niwa-working-context-editable-payload-p (plist-get info :data))))
                 (niwa-working-context--begin)))
        (or (not info)
-           (when-let* ((tool (niwa-tool-get "eval" "niwa")))
-             (cl-find tool (plist-get info :tools) :key #'niwa-tool-for-gptel)))
+           (niwa-working-context--live-eval-p (plist-get info :tools)))
        (not (niwa-shared-conversation-ranges))))
 
 (defun niwa-working-context--key (record)

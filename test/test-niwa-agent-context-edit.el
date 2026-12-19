@@ -260,7 +260,8 @@
   :doc "meter is local, follows completed calls, and does not advance the root reminder"
   (with-temp-buffer
     (let* ((fsm (niwa-agent-context-test--start "/root/a")) (info (gptel-fsm-info fsm))
-           (meter (niwa-reminders-make-context-meter)) (data (plist-get info :data)))
+           (meter (niwa-reminders-make-context-meter)) (data (plist-get info :data))
+           (niwa-model-context-limit 272000) (niwa-model-reserve-tokens 20000) (gptel-max-tokens nil))
       (setf (niwa-session-reminders niwa--session) (list meter))
       (niwa-reminders--handle-inject fsm)
       (should (string-search "niwa-context-buffer" (prin1-to-string data)))
@@ -277,7 +278,7 @@
       (let* ((items (plist-get data :input)) (n (length items)))
         (should (equal "one" (plist-get (aref items (- n 2)) :call_id)))
         (should (equal "developer" (plist-get (aref items (1- n)) :role)))
-        (should (string-search "[harness] turn 1 | context 127" (prin1-to-string items))))
+        (should (string-search "[harness] turn 1 | context 127 / 252,000" (prin1-to-string items))))
       (should-not (niwa-reminder-last-fired meter))))
   :doc "release before or after DONE counts the final sample once for an idle follow-up"
   (dolist (early '(nil t))
@@ -353,7 +354,6 @@
              (should (string-search "Visible evidence" wire))
              (should-not (string-search "UNOWNED-EDITOR" wire)))))
         (should-not (niwa-working-context-enabled-p info))
-        (should-not (niwa-reminders--working-context (current-buffer) info))
         (niwa-compact-estimation--accumulate-usage info 'fixture 99)
         (should-not niwa-compact-estimation--usage-totals)))))
 

@@ -39,6 +39,7 @@
 (autoload 'niwa-history-reminder-messages "niwa-history")
 
 ;; `niwa-agents'
+(declare-function niwa-agent-system-prompt "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-agent
                   "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-agent-id
@@ -627,20 +628,17 @@ missing marker signals rather than committing unrecorded guidance."
       (let ((niwa-reminders--current-chat-buffer buffer))
         (plist-put (niwa-reminders--collect-from (list meter) turn session) :turn turn)))))
 
-(defun niwa-reminders--working-context (buffer info &optional native)
-  "Return editor guidance for BUFFER if INFO still offers Niwa's live Eval.
-NATIVE selects Claude's excerpt continuation after its eligibility check."
-  ;; Plan and other request filters run after the prompt transforms.
-  (when-let* (((eq (buffer-local-value 'niwa-compaction buffer) t))
-              ;; Roots carry this contract in their system prompt, as Freehand
-              ;; does; retained agents have no such section.
-              ((buffer-local-value 'niwa--agent-invocation buffer))
-              ((eq (buffer-local-value 'niwa--agent-invocation buffer)
-                   (plist-get info :niwa-agent-invocation)))
+(defun niwa-reminders--working-context (info &optional native)
+  "Return guidance for an eligible agent whose frozen prompt lacks it.
+INFO describes the request.  NATIVE means Claude already checked eligibility."
+  (when-let* ((inv niwa--agent-invocation)
+              ((eq inv (plist-get info :niwa-agent-invocation)))
               ((not (plist-get info :niwa-shared-item)))
+              (agent (niwa-agent-invocation-agent inv))
+              ((not (string-search "Your working context is yours to manage."
+                                   (or (niwa-agent-system-prompt agent) ""))))
               ((or native (and (not (niwa-engine-external-p (plist-get info :backend)))
-                               (niwa-working-context-editable-payload-p (plist-get info :data)))))
-              ((or native (with-current-buffer buffer (niwa-working-context-enabled-p info)))))
+                               (niwa-working-context-enabled-p info)))))
     (list :type 'working-context
           :body (concat "Your working context is yours to manage; keep it focused as you work. "
                         "In live eval, (niwa-context-buffer) returns an Org buffer of completed tool exchanges. "
@@ -666,7 +664,7 @@ before any transcript receipt or consumption is committed."
          ;; or complete tool results.  Never split calls from their results.
          (turn-start (not (plist-get info :niwa-reminders-wait-seen))))
     (when (and data (buffer-live-p buffer))
-      (let* ((editor (and turn-start (niwa-reminders--working-context buffer info)))
+      (let* ((editor (and turn-start (with-current-buffer buffer (niwa-reminders--working-context info))))
              (events (niwa-reminders--stage-turn-events buffer))
              (meter (and (eq (buffer-local-value 'niwa-compaction buffer) t)
                          (niwa-reminders--stage-meter buffer info)))
