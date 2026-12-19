@@ -900,7 +900,7 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
           (test-niwa-session-persistence--release-and-kill restored session))))))
 
 (niwa-deftest niwa-agent-control-settle/claude-context-publication (:quiet t)
-  (dolist (stage '(detach replacement))
+  (dolist (stage '(detach replacement detach-hook))
     (ert-info ((symbol-name stage))
       (niwa-claude-code-rollover-test--with
           (list (cons "child-old" niwa-claude-code-rollover-test--child-stop)
@@ -928,8 +928,8 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
                            (let ((ref (cdr (assoc path (niwa-session-external-conversations session)))))
                              (when (and (not recovering)
                                         (or failed
-                                            (if (eq stage 'detach) (eq 'unstarted (plist-get ref :state))
-                                              (equal "child-new" (plist-get ref :id)))))
+                                            (if (eq stage 'replacement) (equal "child-new" (plist-get ref :id))
+                                              (eq 'unstarted (plist-get ref :state)))))
                                (setq failed t)
                                (error "Fixture blocked %s" stage)))
                            (apply commit args))))
@@ -945,10 +945,24 @@ SCRIPTS lists (FIXTURE-ID . META) for each launch in order.  BODY sees
                 (should (niwa-session-pending-publication session))
                 (should-not (niwa-agent-invocation-runtime-settled-p invocation))
                 (setq recovering t)
+                (when (eq stage 'detach-hook)
+                  (with-current-buffer (niwa-agent-invocation-buffer invocation)
+                    (let* (ran (hook (lambda () (setq ran t) (error "Fixture terminal save"))))
+                      (add-hook 'before-save-hook hook nil t)
+                      (unwind-protect
+                          (progn
+                            (niwa-session-publication-retry session)
+                            (niwa-test--await 5 "Terminal hook did not run" ran))
+                        (remove-hook 'before-save-hook hook t))))
+                  (should-not (niwa-session-pending-publication session))
+                  (should (niwa-agent-control-active-turn-p session))
+                  (should-not (cl-find 'RESULT (niwa-session-messages session)
+                                       :key (lambda (message) (plist-get message :type)))))
                 (niwa-session-publication-retry session)
                 (niwa-test--await 5 "Publication recovery stranded the child"
                   (niwa-agent-invocation-runtime-settled-p invocation))
                 (should-not (niwa-agent-control-active-turn-p session))
+                (should-error (niwa-session-publication-retry session) :type 'user-error)
                 (should (eq 'errored (niwa-agent-record-settled-outcome record)))
                 (should (= 1 (cl-count 'RESULT (niwa-session-messages session)
                                        :key (lambda (message) (plist-get message :type)))))

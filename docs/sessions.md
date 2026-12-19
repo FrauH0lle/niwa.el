@@ -1847,6 +1847,11 @@ If publication is queued reentrantly while a live publisher is being released,
 lease release converts the queued and preceding uncommitted batches into the
 same pending-recovery state instead of deleting their staged sources.
 
+`niwa-session-publication-retry` also schedules pending agent settlements.
+If an agent's save hook failed before publication, fix the hook and run the
+command again in the live session. It retries the staged terminal response
+without sending another prompt, even when no publication batch remains.
+
 An incomplete portable-project Rewind rollback has a stronger recovery boundary. Before
 the failure is reported, its local repair directory is copied into a unique
 directory below the session's target-side `.recovery/` control tree and a

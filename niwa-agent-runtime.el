@@ -646,22 +646,24 @@ unwinds, so a transient write failure does not hold the turn's slot."
             (unless (eq 'niwa-session-publication-pending (car err))
               (niwa-diagnostic-warning
                (niwa-diagnostic-scope session) 'niwa
-               (format "Settlement retry of %s failed: %s"
+               (format "Settlement retry of %s failed: %s; retry with M-x niwa-session-publication-retry"
                        (or (niwa-agent-invocation-path invocation) "unknown")
                        (error-message-string err))
                :warning))))))
      nil 0)))
 
 (defun niwa-agent-runtime-retry-settlements (session)
-  "Re-arm terminal deliveries held by SESSION's recovered publication.
+  "Re-arm SESSION's pending terminal deliveries and return non-nil if any.
 Only a staged terminal response needs settlement.  A string still waits
 for yielded execution, and a committed transaction already owns delivery."
-  (dolist (entry (niwa-session-agent-registry session))
-    (when-let* ((invocation (niwa-agent-record-invocation (cdr entry)))
-                (pending (niwa-agent-invocation-runtime-pending-response invocation))
-                ((and (listp pending) (plist-member pending :response))))
-      (niwa-agent-runtime--retry-settlement
-       invocation (plist-get pending :response) (plist-get pending :event)))))
+  (let (scheduled)
+    (dolist (entry (niwa-session-agent-registry session) scheduled)
+      (when-let* ((invocation (niwa-agent-record-invocation (cdr entry)))
+                  (pending (niwa-agent-invocation-runtime-pending-response invocation))
+                  ((and (listp pending) (plist-member pending :response))))
+        (when (niwa-agent-runtime--retry-settlement
+               invocation (plist-get pending :response) (plist-get pending :event))
+          (setq scheduled t))))))
 
 (defun niwa-agent-runtime-queue-execution-completion
     (context owner body &optional meta acknowledgement)

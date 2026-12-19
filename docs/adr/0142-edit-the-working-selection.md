@@ -55,7 +55,9 @@ invocation owns the sample limit, pending mail, cancellation and final RESULT
 across both conversations. An interrupted handoff can resume from the saved
 selection on the next follow-up without resending the original task as new work.
 After a blocked publication recovers, retry pending terminal settlement,
-not the replacement prompt. The terminal checkpoint publishes the restored
+not the replacement prompt. If a save hook fails before a new publication
+exists, `niwa-session-publication-retry` can retry the staged settlement
+alone. The terminal checkpoint publishes the restored
 native reference and the single parent RESULT together.
 
 ### gptel

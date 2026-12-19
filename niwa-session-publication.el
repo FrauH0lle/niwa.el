@@ -2836,7 +2836,8 @@ inspect the session before retrying" head))
      (t batches))))
 
 (defun niwa-session-publication-retry (&optional session onto-replacement)
-  "Retry SESSION's pending critical publication.
+  "Retry SESSION's pending critical publication and agent settlements.
+An agent save hook can fail before there is a publication to replay.
 The execution target must still be the incarnation acknowledged before the
 failure; ONTO-REPLACEMENT, interactively a prefix argument, deliberately
 replays onto a replaced target instead.  A head that landed without local
@@ -2856,9 +2857,11 @@ it held refuses."
         (puthash session (cons (car claim) t)
                  niwa-session-publication--auto-retries)))
     (unwind-protect
-        (prog1 (niwa-session-publication--recover session onto-replacement scope)
-          (when (niwa-session-agent-registry session)
-            (niwa-agent-runtime-retry-settlements session)))
+        (let* ((publication (niwa-session-publication--recover session onto-replacement scope))
+               (scheduled (and (niwa-session-agent-registry session)
+                               (niwa-agent-runtime-retry-settlements session))))
+          (or publication scheduled
+              (niwa-diagnostic-user-error scope "Session has no pending publication")))
       (unless inherited
         (puthash session
                  (cons (car (gethash session niwa-session-publication--auto-retries))
@@ -2896,8 +2899,7 @@ retry with a prefix argument to replay it onto the replacement"))
         (niwa-session-publication session))
     (niwa-with-diagnostic-errors scope
       (niwa-session-recovery-refresh session))
-    (let ((pending (or (niwa-session-pending-publication session)
-                       (niwa-diagnostic-user-error scope "Session has no pending publication"))))
+    (when-let* ((pending (niwa-session-pending-publication session)))
       (when (plist-get pending :manual-recovery-marker)
         (niwa-diagnostic-user-error scope
          "Pending transaction requires manual recovery at %s"
