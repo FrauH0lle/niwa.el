@@ -1106,7 +1106,6 @@ and its segment path."
                       (niwa-session-artifacts-build-sidecar session (current-buffer))))
             (niwa-telemetry--lag-windows
              (list (list session :request-id "request-1" :until nil :counts nil)))
-            (niwa-session-control-fs--measure-min-ms 0)
             (events (lambda (event)
                       (seq-filter (lambda (entry) (eq event (plist-get entry :event)))
                                   (niwa-session-telemetry-pending session)))))

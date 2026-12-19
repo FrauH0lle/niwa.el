@@ -45,8 +45,11 @@
 ;; `niwa-session-durability'
 (declare-function niwa-session-durability-call-with-reserved-lease
                   "niwa-session-durability" (session function))
+(declare-function niwa-session-durability-call-outside-transaction
+                  "niwa-session-durability" (function))
 (declare-function niwa-session-durability-lease-owned-p "niwa-session-durability" (session &optional now))
 (autoload 'niwa-session-durability-call-with-reserved-lease "niwa-session-durability")
+(autoload 'niwa-session-durability-call-outside-transaction "niwa-session-durability")
 (autoload 'niwa-session-durability-lease-owned-p "niwa-session-durability")
 ;; The transaction scope is a macro over variables its lazy owners define.
 (eval-when-compile (require 'niwa-session-durability))
@@ -402,10 +405,8 @@ Return non-nil only when the ready marker was newly created."
   (niwa-journal-pins-retain
    session-dir
    (plist-get capture :id)
-   (and (plist-get capture :head) (list (plist-get capture :head))))
-  (niwa-session-control-fs-create-file
-   (niwa-journal-capture-file workspace (plist-get capture :id) "ready")
-   "ready\n"))
+   (and (plist-get capture :head) (list (plist-get capture :head)))
+   (niwa-journal-capture-file workspace (plist-get capture :id) "ready")))
 
 (defun niwa-journal-capture--freeze-policy ()
   "Freeze serializable journal selection in the current root buffer."
@@ -510,6 +511,35 @@ are read, so a worker needs no source mutation authority."
                                   :source-directory (plist-get record :source-directory)))
                           pending))))))))
 
+(defun niwa-journal-capture--create-unless-marked (workspace id markers name text &optional read-back)
+  "Create NAME with TEXT in WORKSPACE capture ID unless it has MARKERS.
+Return nil when closed, t on creation or conflict.  With READ-BACK return
+the validated descriptor instead, including a concurrent creator's bytes."
+  (let ((results
+         (niwa-session-control-fs-run-program
+          (append (mapcar (lambda (marker)
+                            (list :op 'absent :path (niwa-journal-capture-file workspace id marker)))
+                          markers)
+                  (list (list :op 'create :path (niwa-journal-capture-file workspace id name)
+                              :content text))
+                  (when read-back (list (niwa-journal-capture--read-operation workspace id)))))))
+    (catch 'closed
+      (dolist (_ markers)
+        (let ((guard (pop results)))
+          (when (eq 'mismatch (plist-get guard :status))
+            ;; An absence guard refuses links too.  Preserve the probe's error
+            ;; for a malformed marker; a vanished marker cannot admit a write.
+            (niwa-session-control-fs-path-exists-p (plist-get guard :path))
+            (throw 'closed nil))
+          (niwa-session-control-fs-program-value guard)))
+      (let ((creation (pop results)))
+        (if (eq (plist-get creation :status) 'conflict)
+            (setq results nil) ; the required create skipped the read
+          (niwa-session-control-fs-program-value creation))
+        (or (not read-back)
+            (niwa-journal-capture-read workspace id (car results))
+            (error "Journal capture descriptor is missing"))))))
+
 (defun niwa-journal-capture--publish (session prepared)
   "Publish and pin PREPARED while SESSION's source mutation authority is held."
   (when prepared
@@ -518,16 +548,16 @@ are read, so a worker needs no source mutation authority."
            (id (plist-get capture :id))
            (pending (plist-get prepared :pending))
            (ids (append (plist-get (plist-get capture :metadata) :turn-ids) nil)))
-      (unless (niwa-journal-capture--closed-p workspace id)
-        (when (plist-get prepared :new)
-          ;; Descriptor and evidence still share one exclusive publication.
+      (if (plist-get prepared :new)
           (let ((text (json-serialize capture)))
             (when (> (string-bytes text) niwa-journal-store--entry-max-bytes)
               (error "Capture exceeds its storage limit"))
             (niwa-session-control-fs-make-directory (niwa-journal-capture--directory workspace id) t)
-            (niwa-session-control-fs-create-file
-             (niwa-journal-capture-file workspace id "capture.json") text))
-          (setq capture (niwa-journal-capture-read workspace id)))
+            (setq capture (niwa-journal-capture--create-unless-marked
+                           workspace id '("retired" "discard.json") "capture.json" text t)))
+        (when (niwa-journal-capture--closed-p workspace id)
+          (setq capture nil)))
+      (when capture
         (when (niwa-journal-capture--ready workspace capture (niwa-session-save-path session))
           (niwa-telemetry-record
            session 'journal-capture-queued :capture-id id :trigger 'checkpoint
@@ -543,11 +573,9 @@ are read, so a worker needs no source mutation authority."
                              (niwa-session-save-path session)))
                      (cl-every (lambda (turn-id) (member turn-id ids))
                                (plist-get (plist-get old :metadata) :turn-ids))
-                     (not (niwa-session-control-fs-path-exists-p
-                           (niwa-journal-capture-file workspace (plist-get old :id) "seal.json"))))
-            (niwa-session-control-fs-create-file
-             (niwa-journal-capture-file workspace (plist-get old :id) "retired")
-             (format "superseded by %s\n" id))
+                     (niwa-journal-capture--create-unless-marked
+                      workspace (plist-get old :id) '("seal.json") "retired"
+                      (format "superseded by %s\n" id)))
             (niwa-journal-pins-release
              (niwa-journal-capture-source-directory workspace old) (plist-get old :id))))
         capture))))
@@ -622,11 +650,15 @@ cancellation never publishes or calls CALLBACK."
                     (superseded nil)
                     ((not owned) (error "Checkpoint source changed during preparation"))
                     (t
-                     (niwa-session-artifacts-assert-mutation-authority session buffer)
-                     (niwa-session-durability-call-with-reserved-lease
-                      session (lambda ()
-                                (niwa-journal-capture--publish
-                                 session (plist-get result :prepared))))))
+                     ;; A sentinel can interrupt a different transaction.
+                     (niwa-session-durability-call-outside-transaction
+                      (lambda ()
+                        (niwa-session-durability-with-transaction
+                          (niwa-session-artifacts-assert-mutation-authority session buffer)
+                          (niwa-session-durability-call-with-reserved-lease
+                           session (lambda ()
+                                     (niwa-journal-capture--publish
+                                      session (plist-get result :prepared)))))))))
                  (error (list :error (error-message-string err))))))))))
      (start)
      (unless settled

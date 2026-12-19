@@ -2697,7 +2697,8 @@ The clock and recovery cells, commit riders, final
 commit, and process function are all nil, so arbitrary code called back from
 inside a job or timer opens its own transactions.  Callers, to audit
 whenever these cells change: the publication acknowledgement in
-`niwa-session-publication--job-complete', and
+`niwa-session-publication--job-complete', the checkpoint callback in
+`niwa-journal-capture-checkpoint-start', and
 `niwa-agent-control-notify', `niwa-agent-control--flush-notifications',
 and `niwa-session-control-transfer-taken-over'."
   (dlet ((niwa-session-durability--transaction-clock nil)

@@ -1332,8 +1332,7 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
       (niwa-instruction-store-flush t)
       ;; A recently settled session can still receive control-program telemetry.
       (let ((niwa-telemetry-enabled t)
-            (niwa-telemetry--lag-windows (list (list session)))
-            (niwa-session-control-fs--measure-min-ms 0))
+            (niwa-telemetry--lag-windows (list (list session))))
         (should (= 1 (niwa-session-persistence-cleanup-expired workspace t)))
         (should-not (file-directory-p path))))))
 

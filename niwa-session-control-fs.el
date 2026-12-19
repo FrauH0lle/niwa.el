@@ -1307,11 +1307,6 @@ commit the write rides behind."
            (file-error (niwa-session-control-fs--inline-source op))))))
    operations))
 
-(defvar niwa-session-control-fs--measure-min-ms 20
-  "Shortest synchronous program, in milliseconds, recorded as telemetry.
-Pause attribution needs only programs long enough to be seen; recording
-every five-second transfer poll would drown them.")
-
 (defvar niwa-session-control-fs--helper-enabled nil
   "Non-nil inside a synchronous workflow that owns a reusable carrier.")
 (defvar niwa-session-control-fs--local-helper nil
@@ -1580,15 +1575,14 @@ Each result carries
 `:status' from the shared vocabulary -- `ok', `conflict', `absent',
 `mismatch', `failed', `skipped' -- so a caller reproduces the nil-versus-
 signal contract of the single-operation wrappers per operation."
-  ;; A synchronous program blocks the editor for its whole round trip,
-  ;; so a long one is worth attributing to a pause.
+  ;; Short programs also add up to a pause during a watched request.
   ;; Its waits run timers, and a lockless program is often a durable
   ;; operation's read before it takes locks.  Idle work started there would
   ;; nest inside that operation, so it queues as it does under the locks.
   (niwa-transport-call-in-section
    (lambda ()
      (niwa-telemetry-measure
-      nil 'control-program niwa-session-control-fs--measure-min-ms
+      nil 'control-program 0
       (lambda () (niwa-session-control-fs--run-program operations lock-directory))
       :kind (plist-get (car operations) :op)
       :operation-count (length operations)))))

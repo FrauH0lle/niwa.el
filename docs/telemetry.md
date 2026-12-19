@@ -287,8 +287,8 @@ cancellation releases the fence and leaves the machine retryable.
   apart from collection because persistence defers collection past its own
   extent, into whatever runs next. A save contains its publication and
   programs, so these durations nest. A target program has no session of its
-  own: it is recorded only into the sessions the lag heartbeat is watching,
-  and only when it blocked for 20 ms or more. Nothing is measured while a
+  own: each synchronous call, including calls under 20 ms, is recorded
+  only into the sessions the lag heartbeat is watching. Nothing is measured while a
   measurement is being recorded, since a remote session appends telemetry
   through the same programs;
 - `publication-collection` when a collection job ends, with `:outcome`

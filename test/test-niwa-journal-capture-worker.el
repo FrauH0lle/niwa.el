@@ -9,6 +9,73 @@
          (file-name-concat
           (file-name-directory (or buffer-file-name load-file-name byte-compile-current-file))
           "niwa-journal-test-support"))
+(require 'niwa-journal-worker)
+(require 'niwa-session-control-fs)
+(require 'niwa-session-durability)
+
+(niwa-deftest niwa-journal-capture-checkpoint-start/publication (:quiet t)
+  ;; Hold a real preparation at its handoff.  Changes after that read must
+  ;; still stop the specific writes that depended on it.
+  (dolist (change '(nil discarded conflicting-pin sealed lost-lease))
+    (niwa-test-journal-capture--with-portable-session
+     (lambda (session buffer)
+       (niwa-test-journal-capture--turn session buffer "First" "One")
+       (let* ((workspace (niwa-session-workspace session))
+              (source (niwa-session-save-path session))
+              (old (car (niwa-journal-capture-list workspace)))
+              (run (symbol-function 'niwa-session-control-fs-run-program))
+              (calls 0) prepared finish cancel (result :waiting))
+         (should (plist-get old :head))
+         (let ((niwa-journal-enabled nil))
+           (niwa-test-journal-capture--turn session buffer "Second" "Two"))
+         (unwind-protect
+             (cl-letf (((symbol-function 'niwa-journal-worker-start)
+                        (lambda (ws op payload callback)
+                          (should (eq op 'capture-prepare))
+                          (setq prepared (niwa-journal-capture-prepare-child ws payload)
+                                finish callback)
+                          nil)))
+               (setq cancel (niwa-journal-capture-checkpoint-start
+                             session buffer (lambda (value) (setq result value))))
+               (let* ((capture (plist-get (plist-get prepared :prepared) :capture))
+                      (id (plist-get capture :id))
+                      (ready (niwa-journal-capture-file workspace id "ready")))
+                 (should (eq :waiting result))
+                 (should-not (file-exists-p ready))
+                 (pcase change
+                   ('discarded
+                    (make-directory (file-name-directory ready) t)
+                    (niwa-session-control-fs-create-file
+                     (niwa-journal-capture-file workspace id "discard.json") "{}"))
+                   ('conflicting-pin (niwa-journal-pins-retain source id nil))
+                   ('sealed (should (niwa-journal-capture-seal session buffer 'session-end)))
+                   ('lost-lease
+                    (niwa-session-persistence-lock-release source session)
+                    (let ((niwa-session-durability--client-id (make-string 64 ?b)))
+                      (should (niwa-session-durability-lease-acquire source "another")))))
+                 (cl-letf (((symbol-function 'niwa-session-control-fs-run-program)
+                            (lambda (ops &optional lock)
+                              (when (seq-some (lambda (op)
+                                                (string-match-p "/\\(captures\\|\\.journal-pins\\)/?"
+                                                                (plist-get op :path))) ops)
+                                (cl-incf calls))
+                              (funcall run ops lock))))
+                   (funcall finish prepared))
+                 (pcase change
+                   ((or 'discarded 'conflicting-pin 'lost-lease)
+                    (if (eq change 'discarded) (should-not result) (should (plist-get result :error)))
+                    (should-not (file-exists-p ready))
+                    (should (equal (list old) (niwa-journal-capture-list workspace))))
+                   (_
+                    (should (equal id (plist-get result :id)))
+                    (should (file-exists-p ready))
+                    (let ((heads (niwa-journal-pins-heads source)))
+                      (should (member (plist-get capture :head) heads))
+                      (if (eq change 'sealed)
+                          (should (member (plist-get old :head) heads))
+                        (should-not (member (plist-get old :head) heads))
+                        (should (<= 1 calls 5))))))))
+           (when cancel (funcall cancel))))))))
 
 (niwa-deftest niwa-journal-capture-checkpoint-start ()
   ,test

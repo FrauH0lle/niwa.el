@@ -55,24 +55,47 @@ Malformed pins signal an error so collection cannot silently delete evidence."
   "Return validated publication heads retained by the pin at PATH."
   (niwa-journal-pins--parse path (niwa-session-control-fs-read-file path)))
 
-(defun niwa-journal-pins-retain (session-dir capture-id heads)
+(defun niwa-journal-pins-retain (session-dir capture-id heads &optional ready)
   "Pin source SESSION-DIR and immutable HEADS for CAPTURE-ID.
 HEADS may be nil for a file session whose evidence is captured separately.
 The caller must own the source session's mutation authority and have frozen
 its capture descriptor before retaining the source.  Repeating the same pin
-is harmless; a conflicting pin is never replaced."
+is harmless; a conflicting pin is never replaced.  If READY is a marker
+path, create it after the pin and return whether the marker was new."
   (unless (and (proper-list-p heads)
                (cl-every (lambda (head)
                            (and (stringp head)
                                 (string-match-p niwa-journal-pins--head-regexp head)))
                          heads))
     (error "Invalid journal source publication heads"))
-  (let ((path (niwa-journal-pins--path session-dir capture-id)))
-    (niwa-session-control-fs-make-directory (file-name-directory path) t)
-    (unless (niwa-session-control-fs-create-or-verify
-             path (json-serialize (list :capture-id capture-id :heads (vconcat heads))))
-      (error "Conflicting journal evidence pin"))
-    capture-id))
+  (let* ((path (niwa-journal-pins--path session-dir capture-id))
+         (content (json-serialize (list :capture-id capture-id :heads (vconcat heads))))
+         (together (and ready (equal (file-remote-p ready) (file-remote-p path))))
+         ;; A required create stops before READY on *any* pin conflict.
+         (results (niwa-session-control-fs-run-program
+                   (append (list (list :op 'make-directory :path (niwa-journal-pins--directory session-dir)
+                                       :optional t)
+                                 (list :op 'create :path path :content content))
+                           (when together (list (list :op 'create :path ready :content "ready\n"))))))
+         (directory (pop results))
+         (pin (pop results)))
+    (unless (memq (plist-get directory :status) '(absent conflict))
+      (niwa-session-control-fs-program-value directory))
+    (pcase (plist-get pin :status)
+      ('absent
+       (niwa-session-control-fs-make-directory (file-name-directory path) t)
+       (unless (niwa-session-control-fs-create-or-verify path content)
+         (error "Conflicting journal evidence pin")))
+      ('conflict
+       (unless (equal content (niwa-session-control-fs-read-file path nil (1+ (string-bytes content))))
+         (error "Conflicting journal evidence pin")))
+      (_ (niwa-session-control-fs-program-value pin)))
+    (cond
+     ((not ready) capture-id)
+     ((or (not together) (not (eq 'ok (plist-get pin :status))))
+      (niwa-session-control-fs-create-file ready "ready\n"))
+     ((eq 'conflict (plist-get (car results) :status)) nil)
+     (t (niwa-session-control-fs-program-value (car results)) t))))
 
 (defun niwa-journal-pins-release (session-dir capture-id)
   "Release CAPTURE-ID's source pin below SESSION-DIR.
