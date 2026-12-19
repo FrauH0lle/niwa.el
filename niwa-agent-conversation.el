@@ -773,11 +773,16 @@ Return nil when INVOCATION has no live conversation buffer."
         (cancel-timer timer))
       (setf (niwa-agent-invocation-transcript-save-timer invocation) nil))))
 
-(defun niwa-agent-conversation-resume (invocation)
-  "Transfer the retained transcript and its pending edits to INVOCATION."
+(defun niwa-agent-conversation-resume (invocation &optional token)
+  "Transfer the retained transcript to INVOCATION.
+Pending debounced edits are saved first under TOKEN, the caller's
+publication gate ownership."
   (with-current-buffer (niwa-agent-invocation-buffer invocation)
-    ;; The next turn saves this same buffer; the old timer must not publish it.
-    (niwa-agent-conversation--cancel-save niwa--agent-invocation)
+    ;; The old timer must not publish after the handoff, and a follow-up that
+    ;; fails before its first save must not leave the edits unsaved.
+    (when (and (niwa-agent-invocation-p niwa--agent-invocation)
+               (niwa-agent-invocation-transcript-save-timer niwa--agent-invocation))
+      (niwa-agent-conversation-save niwa--agent-invocation nil token))
     (setq-local niwa--agent-invocation invocation)))
 
 (defun niwa-agent-conversation-retire (invocation)

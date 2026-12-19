@@ -78,7 +78,7 @@
 (declare-function niwa-agent-conversation-refresh
                   "niwa-agent-conversation" (invocation))
 (declare-function niwa-agent-conversation-resume
-                  "niwa-agent-conversation" (invocation))
+                  "niwa-agent-conversation" (invocation &optional token))
 (declare-function niwa-agent-conversation-retire
                   "niwa-agent-conversation" (invocation))
 (declare-function niwa-agent-conversation-save
@@ -1152,7 +1152,7 @@ conversation's optional execution directory, never a resource grant."
           (progn
             (setf (niwa-agent-invocation-transcript-relative-path invocation)
                   retained-transcript)
-            (niwa-agent-conversation-resume invocation))
+            (niwa-agent-conversation-resume invocation token))
         (niwa-agent-runtime--setup-transcript invocation buffer))
       (setf (niwa-agent-invocation-ownership-epoch invocation)
             (niwa-session-ownership-epoch session))

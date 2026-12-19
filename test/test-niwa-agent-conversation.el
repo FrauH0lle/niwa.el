@@ -1205,20 +1205,28 @@
   (with-temp-buffer
     (let* ((old (niwa-agent-invocation--create :buffer (current-buffer)))
            (next (niwa-agent-invocation--create :buffer (current-buffer)))
-           (niwa-agent-conversation-save-debounce 60))
+           (niwa-agent-conversation-save-debounce 60)
+           writes)
       (setq-local niwa--agent-invocation old)
       (insert "Pending edits")
       (niwa-agent-conversation-save old t)
       (let ((timer (niwa-agent-invocation-transcript-save-timer old)))
-        (unwind-protect
-            (progn
-              (should (memq timer timer-idle-list))
-              (niwa-agent-conversation-resume next)
-              (should-not (memq timer timer-idle-list))
-              (should-not (niwa-agent-invocation-transcript-save-timer old))
-              (should (eq niwa--agent-invocation next))
-              (should (buffer-modified-p)))
-          (niwa-agent-conversation--cancel-save old))))))
+        (cl-letf (((symbol-function 'niwa-agent-conversation--write)
+                   (lambda (invocation token) (push (list invocation token) writes))))
+          (unwind-protect
+              (progn
+                (should (memq timer timer-idle-list))
+                (niwa-agent-conversation-resume next 'gate)
+                (should-not (memq timer timer-idle-list))
+                (should-not (niwa-agent-invocation-transcript-save-timer old))
+                (should (eq niwa--agent-invocation next))
+                ;; Pending edits are written now, under the caller's gate.
+                (should (equal writes (list (list old 'gate))))
+                ;; Without a pending save, the handoff writes nothing.
+                (niwa-agent-conversation-resume
+                 (niwa-agent-invocation--create :buffer (current-buffer)))
+                (should (= (length writes) 1)))
+            (niwa-agent-conversation--cancel-save old)))))))
 
 (niwa-deftest niwa-agent-conversation-retire ()
   ,test

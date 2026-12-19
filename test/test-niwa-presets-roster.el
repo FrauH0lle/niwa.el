@@ -514,11 +514,13 @@
 
 (niwa-deftest niwa-presets-roster-default-name-reserved ()
   (let ((niwa-agent--registry (copy-tree niwa-agent--registry)))
-    (should (string-search
-             "reserved"
-             (cadr (should-error
-                    (eval '(niwa-define-agent default :description "Role named default") t)
-                    :type 'user-error))))
+    ;; An uninterned symbol has the same registry name.
+    (dolist (name (list 'default (make-symbol "default")))
+      (should (string-search
+               "reserved"
+               (cadr (should-error
+                      (eval `(niwa-define-agent ,name :description "Role named default") t)
+                      :type 'user-error)))))
     (should-not (niwa-agent-get "default"))))
 
 (niwa-deftest niwa-presets-roster-nested-fork (:quiet t)
