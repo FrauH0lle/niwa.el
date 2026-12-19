@@ -27,6 +27,7 @@
 (require 'niwa-agent-control)
 (require 'niwa-skills-ui)
 (require 'niwa-session-control-transfer)
+(require 'niwa-session-control-fs)
 (require 'niwa-session-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-session-test-support"))
@@ -1001,6 +1002,36 @@
   (niwa-coordination-test--unavailable-coordination-store t 'request)
   :doc "an outstanding-request lookup protects a store written before the marker existed"
   (niwa-coordination-test--unavailable-coordination-store t 'outstanding))
+
+(niwa-deftest niwa-coordination-snapshot/absence (:quiet t)
+  (niwa-coordination-test--with-workspace
+    (niwa-test--ensure-mock-tramp-method)
+    (let* ((remote (niwa-workspace--create :root (concat "/niwamock:localhost:"
+                                                        (niwa-workspace-root workspace))))
+           (file (niwa-coordination--file workspace))
+           (marker (niwa-coordination--initialization-marker workspace))
+           (run (symbol-function 'niwa-session-control-fs-run-program)))
+      (unwind-protect
+          (progn
+            (make-directory (file-name-directory marker) t)
+            (dolist (target (list workspace remote))
+              (let ((proofs 0))
+                (cl-letf (((symbol-function 'niwa-session-control-fs-run-program)
+                           (lambda (ops &optional lock)
+                             (when (eq 'list-names (plist-get (car ops) :op)) (cl-incf proofs))
+                             (funcall run ops lock))))
+                  (should-not (niwa-coordination-snapshot target)))
+                (should (= proofs 1))))
+            ;; Neither a missing directory nor an earlier empty observation
+            ;; may hide an initialized store that has since disappeared.
+            (write-region "initialized\n" nil marker nil 'silent)
+            (dolist (target (list workspace remote)) (should-error (niwa-coordination-snapshot target)))
+            (make-directory (file-name-directory file) t)
+            (write-region "(:chat-id \"fresh\")" nil file nil 'silent)
+            (should (equal '(:chat-id "fresh") (niwa-coordination-snapshot remote)))
+            (write-region "(:chat-id \"fresh\") junk" nil file nil 'silent)
+            (should-error (niwa-coordination-snapshot remote)))
+        (tramp-cleanup-connection (tramp-dissect-file-name (niwa-coordination--file remote)))))))
 
 (niwa-deftest niwa-coordination-report/retention-ignores-cached-tramp-absence ()
   (niwa-coordination-test--with-workspace

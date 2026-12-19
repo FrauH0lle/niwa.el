@@ -73,8 +73,10 @@
 (declare-function niwa-session-control-fs-call-with-locks "niwa-session-control-fs"
                   (directories function))
 (autoload 'niwa-session-control-fs-call-with-locks "niwa-session-control-fs")
-(declare-function niwa-session-control-fs-prove-absent "niwa-session-control-fs" (path))
-(autoload 'niwa-session-control-fs-prove-absent "niwa-session-control-fs")
+(declare-function niwa-session-control-fs-paths-absent "niwa-session-control-fs" (paths))
+(autoload 'niwa-session-control-fs-paths-absent "niwa-session-control-fs")
+(declare-function niwa-session-control-fs-read-file "niwa-session-control-fs" (path &optional coding-system max-bytes))
+(autoload 'niwa-session-control-fs-read-file "niwa-session-control-fs")
 (defvar niwa-session-control-fs--lock-budget)
 (declare-function niwa-session-control-fs-lock-session-run "niwa-session-control-fs"
                   (session operations))
@@ -136,20 +138,29 @@
          (list (niwa-coordination--lock-directory workspace))
          (lambda (owner) (niwa-coordination--ensure-initialized workspace owner)))))))
 
-(defun niwa-coordination-snapshot-file (file &optional missing)
-  "Read one current list from FILE, returning MISSING only on proved absence."
+(defun niwa-coordination-snapshot-file (file &optional missing marker)
+  "Read one current list from FILE, returning MISSING only on proved absence.
+With an initialization MARKER, its presence makes a missing FILE an error."
   (let ((remote-file-name-inhibit-cache t) (read-circle nil))
     (with-temp-buffer
       (condition-case err
           (progn
-            (insert-file-contents file)
+            ;; Avoid TRAMP's sequence of stat and transfer commands on every
+            ;; provider dispatch.  Keep the cheap local read process-free.
+            (if (and marker (file-remote-p file))
+                (progn (insert (niwa-session-control-fs-read-file file)) (goto-char (point-min)))
+              (insert-file-contents file))
             (let ((store (read (current-buffer))))
               (skip-chars-forward " \t\r\n")
               (unless (and (eobp) (proper-list-p store)) (error "Invalid workspace store"))
               store))
         ;; TRAMP also signals file-missing for inaccessible files.
-        (file-missing (if (niwa-session-control-fs-prove-absent file) missing
-                        (signal (car err) (cdr err))))))))
+        ((file-missing niwa-session-control-fs-absent)
+         (let ((absent (niwa-session-control-fs-paths-absent (delq nil (list file marker)))))
+           (unless (car absent) (signal (car err) (cdr err)))
+           (when (and marker (not (cadr absent)))
+             (error "Initialized coordination store is unavailable"))
+           missing))))))
 
 (defvar niwa-coordination--completion-index (make-hash-table :weakness 'key)
   "Local route identities observed outside the composer, keyed by workspace.")
@@ -186,18 +197,16 @@
           (list :allowed (and (gethash (niwa-session-session-id target) external) external)
                 :chat-id (plist-get (cdr entry) :chat-id)
                 :requests (seq-take (gethash (niwa-session-session-id session) (plist-get (cdr entry) :requests)) 100))))
-       ((and (niwa-session-control-fs-prove-absent file)
-             (niwa-session-control-fs-prove-absent (niwa-coordination--initialization-marker workspace)))
+       ((equal '(t t) (niwa-session-control-fs-paths-absent
+                       (list file (niwa-coordination--initialization-marker workspace))))
         '(:allowed nil))))))
 
 (defun niwa-coordination-snapshot (workspace)
   "Read WORKSPACE's coordination plist without creating an initialization marker."
   (let* ((file (niwa-coordination--file workspace))
          (identity (niwa-coordination-local-identity file))
-         (store (niwa-coordination-snapshot-file file :missing)))
-    (if (eq store :missing)
-        (unless (niwa-session-control-fs-prove-absent (niwa-coordination--initialization-marker workspace))
-          (error "Initialized coordination store is unavailable"))
+         (store (niwa-coordination-snapshot-file file :missing (niwa-coordination--initialization-marker workspace))))
+    (unless (eq store :missing)
       (unless (and store (plistp store)
                    (cl-loop for (key value . rest) on store by #'cddr
                             always (and (not (plist-member rest key))

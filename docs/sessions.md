@@ -2326,6 +2326,8 @@ it, and steps run only while no publication is in flight. Only the lease owner
 publishes and each new generation carries its manifest, so nothing new is ever
 a deletion candidate. Each job ends with a `publication-collection` telemetry
 event.
+The initial history listing gets generation names and manifest modification
+times in one target program, avoiding a TRAMP round trip per generation.
 After a complete scan, retained manifests are read up to 64 per program,
 validated, and mark their exact referenced files. All obsolete manifests are
 retired before any unreferenced payloads are removed, so interruption cannot
@@ -2340,8 +2342,12 @@ was deleted until the load stopped.
 Up to eight
 marking, enumeration, or synchronous deletion steps share the same 50 ms
 slice budget; an asynchronous deletion ends the slice immediately.
-Steps that read manifests or list generations
-check local state and cost only their own read. A deleting step is one program
+Steps that read manifests or list generations check local state and cost
+only their own read. On local and direct-async targets, retained manifest
+reads and retained directory listings run in the background. A cancelled
+job lets its read drain without scheduling more work. Otherwise the next
+step checks for input, publication activity and a moved head again, without
+another full idle wait when the editor stayed idle. A deleting step is one program
 whose first operations prove, on the target, this client's lease generation
 bytes, a target clock before the lease expiry, and the planned journal pin
 directory's exact entries and pin bytes. On targets that support direct-async

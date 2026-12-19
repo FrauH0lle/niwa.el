@@ -46,7 +46,7 @@ PREVIOUS is a display snapshot.  Fault instrumentation runs in the real child."
                                   (defvar niwa-test-scan-checks 0)
                                   ,(when (eq (car fault) 'unrunnable)
                                      '(setq niwa-session-control-fs--program-script
-                                            (replace-regexp-in-string "    stat-tree)" "    disabled-stat-tree)"
+                                            (replace-regexp-in-string "stat-tree" "disabled-stat-tree"
                                                                       niwa-session-control-fs--program-script t t)))
                                   (advice-add
                                    'niwa-session-control-fs--run-program :around

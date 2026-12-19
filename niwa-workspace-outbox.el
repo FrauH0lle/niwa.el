@@ -60,7 +60,7 @@
 (declare-function niwa-coordination-workspace-chat-id "niwa-coordination" (workspace))
 (declare-function niwa-coordination--session-buffer "niwa-coordination" (workspace id))
 (declare-function niwa-coordination-mail-seen-p "niwa-coordination" (buffer mail-id))
-(declare-function niwa-coordination-snapshot-file "niwa-coordination" (file &optional missing))
+(declare-function niwa-coordination-snapshot-file "niwa-coordination" (file &optional missing marker))
 (autoload 'niwa-coordination-snapshot-file "niwa-coordination")
 (declare-function niwa-collaboration-notify-history-changed
                   "niwa-collaboration" (data-buffer))

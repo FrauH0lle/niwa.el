@@ -12,6 +12,7 @@
 (require 'niwa-session-collection)
 (require 'niwa-journal-worker)
 (require 'niwa-session-publication)
+(require 'niwa-session-control-fs)
 (require 'niwa-transport)
 
 (defmacro test-niwa-collection--with-session (&rest body)
@@ -66,9 +67,108 @@
         (niwa-session-collection-schedule session)
         (should (eq job (gethash session niwa-session-collection--jobs)))))))
 
+(niwa-deftest niwa-session-publication-collect-step/async-reads (:quiet t)
+  ,test
+  (test)
+  :doc "mark and retained listings yield and reject overlapping steps"
+  (test-niwa-collection--with-session
+    (let* ((directory (niwa-session-save-path session))
+           (niwa-session-publication-keep-recent-generations 4)
+           (summaries (niwa-session-publication-generation-summaries directory))
+           (plan (niwa-session-publication-collection-plan session summaries))
+           (niwa-session-control-fs--async-wait nil)
+           delivered)
+      (cl-flet ((done (err) (push err delivered)))
+        ;; Marking holds the plan until the actual carrier delivers.
+        (should (eq 'pending (niwa-session-publication-collect-step session plan #'done)))
+        (should-error (niwa-session-publication-collect-step session plan))
+        (should (niwa-session-control-fs-wait-async))
+        (should (equal delivered '(nil)))
+        (should (niwa-session-publication-collect-step session plan))
+        ;; The same holds for listing retained directories.
+        (should (eq 'pending (niwa-session-publication-collect-step session plan #'done)))
+        (should (niwa-session-control-fs-wait-async))
+        (should (equal delivered '(nil nil)))
+        (should-not (niwa-session-publication-collect-step session plan)))))
+  :doc "a broken retained manifest reports one asynchronous failure and cannot authorize deletion"
+  (test-niwa-collection--with-session
+    (let* ((directory (niwa-session-save-path session))
+           (summaries (niwa-session-publication-generation-summaries directory))
+           (plan (niwa-session-publication-collection-plan session summaries))
+           (niwa-session-control-fs--async-wait nil)
+           (path (file-name-concat directory (plist-get plan :head)))
+           (bytes (niwa-session-control-fs-read-file path)) delivered)
+      (unwind-protect
+          (progn
+            (niwa-session-control-fs-write-file path "(:broken")
+            (should (eq 'pending (niwa-session-publication-collect-step
+                                  session plan (lambda (err) (push err delivered)))))
+            (should-not delivered)
+            (should (niwa-session-control-fs-wait-async))
+            (should (equal '(error) (mapcar #'car delivered)))
+            (should (string-match-p "Retained publication is unreadable"
+                                    (error-message-string (car delivered))))
+            (should-not (plist-get plan :marked))
+            (should-not (plist-get plan :operations)))
+        (niwa-session-control-fs-write-file path bytes))))
+  :doc "only an unchanged target lease lets an asynchronous deletion proceed"
+  (dolist (release '(t nil))
+    (test-niwa-collection--with-session
+      (let* ((directory (niwa-session-save-path session))
+             (summaries (niwa-session-publication-generation-summaries directory))
+             (plan (niwa-session-publication-collection-plan session summaries))
+             (niwa-session-control-fs--async-wait nil) delivered)
+        (cl-flet ((done (err) (push err delivered)))
+          (should (eq 'pending (niwa-session-publication-collect-step session plan #'done)))
+          (should (niwa-session-control-fs-wait-async))
+          (should (niwa-session-publication-collect-step session plan))
+          (should (plist-get plan :operations))
+          ;; Leave the editor's owned lease stale.  Only the target proof
+          ;; in the deleting program can see this release.
+          (when release (niwa-session-durability-lease-release directory))
+          (should (eq 'owned (plist-get (niwa-session-lease session) :state)))
+          (should (eq 'pending (niwa-session-publication-collect-step session plan #'done)))
+          (should (niwa-session-control-fs-wait-async))
+          (should (equal delivered '(nil nil)))
+          (should (eq release (plist-get plan :proof-failed)))
+          (if release
+              (should (equal summaries (niwa-session-publication-generation-summaries directory)))
+            (should (> (plist-get plan :deleted-files) 0))
+            (should (= 1 (length (niwa-session-publication--generation-names directory))))))))))
+
 (niwa-deftest niwa-session-collection-cancel (:quiet t)
   ,test
   (test)
+  :doc "a mark completing after lease release cannot rearm or delete"
+  (test-niwa-collection--with-session
+    (let* ((directory (niwa-session-save-path session))
+           (job (gethash session niwa-session-collection--jobs))
+           (niwa-session-control-fs--async-wait nil)
+           (summaries (niwa-session-publication-generation-summaries directory)))
+      (setf (plist-get job :plan) (niwa-session-publication-collection-plan session summaries))
+      (niwa-session-collection--step session job)
+      (should (plist-get job :pending))
+      (niwa-session-durability-lease-release directory session)
+      (should (niwa-session-control-fs-wait-async))
+      (should-not (gethash session niwa-session-collection--jobs))
+      (should-not (plist-get job :timer))
+      (should (equal summaries (niwa-session-publication-generation-summaries directory)))))
+  :doc "closing the root drains a pending read without reviving collection"
+  (test-niwa-collection--with-session
+    (let* ((directory (niwa-session-save-path session))
+           (job (gethash session niwa-session-collection--jobs))
+           (niwa-session-control-fs--async-wait nil)
+           (summaries (niwa-session-publication-generation-summaries directory)))
+      (setf (plist-get job :plan) (niwa-session-publication-collection-plan session summaries))
+      (niwa-session-collection--step session job)
+      (should (eq 'read (plist-get job :pending)))
+      (should (niwa-session-control-fs-async-busy-p directory))
+      (kill-buffer buffer)
+      (should-not (gethash session niwa-session-collection--jobs))
+      (should (niwa-session-control-fs-wait-async))
+      (should-not (niwa-session-control-fs-async-busy-p directory))
+      (should-not (plist-get job :timer))
+      (should (equal summaries (niwa-session-publication-generation-summaries directory)))))
   :doc "lease release cancels the timer and releases scan state"
   (test-niwa-collection--with-session
     (niwa-session-collection-schedule session)

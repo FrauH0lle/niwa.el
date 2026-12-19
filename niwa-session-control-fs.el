@@ -480,7 +480,7 @@ before the operation ran."
    "            printf '%s\\0' \"${entry:1}\"\n"
    "          done; } | base64 -w0) || exit 67\n"
    "      ;;\n"
-   "    stat-tree)\n"
+   "    stat-tree|stat-manifests)\n"
    "      test ! -L \"$leaf\" || exit 69\n"
    "      test -e \"$leaf\" || exit 77\n"
    "      test -d \"$leaf\" || exit 68\n"
@@ -488,6 +488,12 @@ before the operation ran."
    "      cd -P -e -- /proc/self/fd/8 || exit 70\n"
    "      test \"$PWD\" = \"${parent%/}/$leaf\" || exit 70\n"
    "      export LC_ALL=C\n"
+   ;; A history listing needs timestamps, not the whole artifact tree.
+   ;; Include links so the caller can reject them as for `list-directory'.
+   "      if test \"$op\" = stat-manifests; then\n"
+   "        (set -o pipefail; find -P . -mindepth 1 -maxdepth 2 \\( -type l -o -name manifest.eld \\) -printf '%y%T@ %P\\0' | base64 -w0) || exit 67\n"
+   "        exit 0\n"
+   "      fi\n"
    "      (set -o pipefail; find -P . -printf '%y\\0%p\\0%D\\0%i\\0%s\\0%T@\\0%C@\\0%m\\0%U\\0%G\\0' | base64 -w0) || exit 67\n"
    "      ;;\n"
    "    tree-size)\n"
@@ -791,6 +797,7 @@ parent must not turn into a `Setting current directory' failure."
     (list-directory . "list")
     (list-names . "list-names")
     (stat-tree . "stat-tree")
+    (stat-manifests . "stat-manifests")
     (verify-list . "verify-list")
     (tree-size . "tree-size")
     (file-hash . "hash")
@@ -813,7 +820,7 @@ parent must not turn into a `Setting current directory' failure."
   (pcase (plist-get op :op)
     ('read (decode-coding-string payload
                                  (or (plist-get op :coding) 'utf-8-unix)))
-    ((or 'list-directory 'list-names 'stat-tree) (split-string payload "\0" t))
+    ((or 'list-directory 'list-names 'stat-tree 'stat-manifests) (split-string payload "\0" t))
     ('observation-time
      (unless (string-match-p "\\`[0-9]+\\.[0-9]+\\'" payload)
        (signal 'file-error (list "Target observation clock is unavailable" (plist-get op :path))))
@@ -2171,15 +2178,27 @@ left different content.  CODING-SYSTEM defaults to UTF-8."
   "Return non-nil only if a successful listing proves PATH is absent.
 A missing-looking parent must itself be proved absent; other failures
 propagate rather than authorizing deletion or pruning."
-  (let* ((path (directory-file-name path))
-         (parent (directory-file-name (file-name-directory path))))
-    (unless (equal parent path)
-      (condition-case err
-          (not (member (file-name-nondirectory path)
-                       (niwa-session-control-fs--run-1 'list-names parent)))
-        (niwa-session-control-fs-absent
-         (or (niwa-session-control-fs-prove-absent parent)
-             (signal (car err) (cdr err))))))))
+  (car (niwa-session-control-fs-paths-absent (list path))))
+
+(defun niwa-session-control-fs-paths-absent (paths)
+  "Prove absence as in `niwa-session-control-fs-prove-absent', in PATHS order.
+List all parents on the same target in one program, reusing an ancestor's
+listing only within that observation."
+  (let* ((paths (mapcar #'directory-file-name paths))
+         (parents (delete-dups
+                   (cl-loop for path in paths
+                            for parent = (directory-file-name (file-name-directory path))
+                            unless (equal path parent) collect parent)))
+         (listings (cl-pairlis parents (niwa-session-control-fs--optional-batch 'list-names parents))))
+    (cl-labels ((absent (path)
+                  (let ((parent (directory-file-name (file-name-directory path))))
+                    (unless (equal parent path)
+                      (if-let* ((result (cdr (assoc parent listings))))
+                          (or (and (eq 'absent (plist-get result :status)) (absent parent))
+                              (not (member (file-name-nondirectory path)
+                                           (niwa-session-control-fs-program-value result))))
+                        (niwa-session-control-fs-prove-absent path))))))
+      (mapcar #'absent paths))))
 
 (defun niwa-session-control-fs-paths-exist (paths)
   "Return, in PATHS order, whether each target path exists.

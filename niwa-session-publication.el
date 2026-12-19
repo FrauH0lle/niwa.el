@@ -1392,22 +1392,26 @@ this bound are summarized from their file facts alone."
 (defun niwa-session-publication--generation-names (session-dir)
   "Return SESSION-DIR's published generation directory names, newest first."
   (let* ((root (file-name-concat session-dir ".publications"))
-         (paths (niwa-session-control-fs-list-directory
-                 root "\\`generation-[0-9a-f]+\\'")))
+         ;; A separate `file-attributes' per manifest is a round trip on TRAMP.
+         (result (car (niwa-session-control-fs-run-program
+                       (list (list :op 'stat-manifests :path root)))))
+         (entries (unless (eq 'absent (plist-get result :status))
+                    (niwa-session-control-fs-program-value result)))
+         generations)
+    (dolist (entry entries)
+      (unless (string-match "\\`f\\(-?[0-9]+\\)\\.\\([0-9]+\\) " entry)
+        (signal 'file-error (list "Invalid manifest or link in publication history" root)))
+      ;; Keep nanosecond order even for two publications in one microsecond.
+      (let* ((fraction (match-string 2 entry))
+             (ticks (string-to-number (concat (match-string 1 entry) fraction)))
+             (path (substring entry (match-end 0))))
+        (when (string-match "\\`\\(generation-[0-9a-f]+\\)/manifest\\.eld\\'" path)
+          (push (list :name (match-string 1 path)
+                      :head (concat ".publications/" path)
+                      :time (time-convert (cons ticks (expt 10 (length fraction))) 'list))
+                generations))))
     (sort
-     (delq nil
-           (mapcar
-            (lambda (path)
-              (let* ((name (file-name-nondirectory
-                            (directory-file-name path)))
-                     (manifest (file-name-concat path "manifest.eld"))
-                     (attributes (file-attributes manifest)))
-                (when attributes
-                  (list :name name
-                        :head (file-name-concat
-                               ".publications" name "manifest.eld")
-                        :time (file-attribute-modification-time attributes)))))
-            paths))
+     generations
      (lambda (left right)
        ;; Target filesystems report coarse timestamps, so publishes inside
        ;; one second would otherwise order arbitrarily from run to run.
@@ -1682,6 +1686,23 @@ published about three generations a second while steps ran about once a
 second.  Marking one manifest and deleting eight entries per step fell
 behind, and nothing was deleted until the load stopped.")
 
+(defun niwa-session-publication--collect-read (session plan operations callback settle)
+  "Read OPERATIONS for SESSION's PLAN, passing results to SETTLE.
+Only PLAN changes in the callback.  As with deletion, return `pending'
+until CALLBACK receives an error or nil."
+  (if (not callback)
+      (progn (funcall settle (niwa-session-control-fs-run-program operations)) t)
+    (setf (plist-get plan :in-flight) 'read)
+    (niwa-session-control-fs-run-program-async
+     operations
+     (lambda (results failure)
+       (setf (plist-get plan :in-flight) nil)
+       (funcall callback
+                (or failure (condition-case err (progn (funcall settle results) nil)
+                              (error err)))))
+     (niwa-diagnostic-scope session))
+    (if (plist-get plan :in-flight) 'pending t)))
+
 (defun niwa-session-publication-collect-step (session plan &optional callback)
   "Advance SESSION's collection PLAN by one bounded step.
 Read up to `niwa-session-publication--collection-batch' retained
@@ -1694,8 +1715,9 @@ collection owner, which reports them and discards the plan.
 A deleting step is one program that proves this client's lease generation,
 its unexpired deadline on the target clock, and the unchanged journal pin set
 before it deletes, through
-`niwa-session-durability-run-owned-program-async'.  Where that program runs
-in the background this returns `pending' and CALLBACK later receives ERROR,
+`niwa-session-durability-run-owned-program-async'.  Where that program or
+a batch of read operations runs in the background this returns `pending'
+and CALLBACK later receives ERROR,
 nil once PLAN has advanced; the callback can run inside another remote
 command.  A failed proof ends PLAN quietly, since collection is rescheduled
 from a fresh plan.  Without CALLBACK the program runs synchronously and its
@@ -1739,23 +1761,23 @@ failure signals here."
                               (niwa-session-control-fs-physical-path
                                (niwa-session-publication--publication-path directory head)))
                             heads)))
-        ;; One program reads the batch; marking one manifest per step fell
-        ;; behind a session publishing several generations a second.
-        (cl-mapc
-         (lambda (head path manifest)
-           (unless manifest (error "Retained publication is unreadable: %s" head))
-           (setq manifest (niwa-session-publication--validate-manifest manifest path))
-           ;; Validation fixes every path below .publications, so qualification
-           ;; needs no repeated file-handler dispatch for thousands of entries.
-           (dolist (relative (cons head (mapcar (lambda (entry)
-                                                 (plist-get (cdr entry) :published))
-                                               (plist-get manifest :artifacts))))
-             (let ((file (concat root relative)))
-               (puthash file t keep)
-               (puthash (file-name-directory file) t keep))))
-         heads paths (niwa-session-durability--read-records paths))
-        (setf (plist-get plan :heads) (nthcdr (length heads) (plist-get plan :heads))))
-      t)
+        (niwa-session-publication--collect-read
+         session plan (niwa-session-durability--read-operations paths) callback
+         (lambda (results)
+           (cl-mapc
+            (lambda (head path manifest)
+              (unless manifest (error "Retained publication is unreadable: %s" head))
+              (setq manifest (niwa-session-publication--validate-manifest manifest path))
+              ;; Validation fixes every path below .publications, so qualification
+              ;; needs no repeated file-handler dispatch for thousands of entries.
+              (dolist (relative (cons head (mapcar (lambda (entry)
+                                                    (plist-get (cdr entry) :published))
+                                                  (plist-get manifest :artifacts))))
+                (let ((file (concat root relative)))
+                  (puthash file t keep)
+                  (puthash (file-name-directory file) t keep))))
+            heads paths (niwa-session-durability--parse-records results))
+           (setf (plist-get plan :heads) (nthcdr (length heads) (plist-get plan :heads)))))))
      ((not (plist-get plan :marked))
       ;; Artifact-only directories have no manifest and are absent from the
       ;; history scan.  They still need collection when their last user goes.
@@ -1837,33 +1859,35 @@ failure signals here."
                               (list :op 'delete-directory :path directory))
                             unreferenced)
                     (plist-get plan :directories)
-                    (seq-difference (plist-get plan :directories) unreferenced)))
+                    (seq-difference (plist-get plan :directories) unreferenced))
+              t)
           ;; Most retained directories hold only a few immutable artifacts.
           ;; Listing each in its own target process made an otherwise clean
           ;; real session spend half a second rescanning them per job.
-          (let* ((directories
+          (let ((directories
                   (seq-take (seq-filter
                              (lambda (directory)
                                (gethash (file-name-as-directory directory) keep))
                              (plist-get plan :directories))
-                            niwa-session-publication--collection-batch))
-                 (results (niwa-session-control-fs-run-program
-                           (mapcar (lambda (directory)
-                                     (list :op 'list-directory :path directory :optional t))
-                                   directories)))
-                 operations)
-            (cl-mapc
-             (lambda (directory result)
-               (unless (eq (plist-get result :status) 'absent)
-                 (dolist (name (niwa-session-control-fs-program-value result))
-                   (let ((file (file-name-concat directory name)))
-                     (unless (gethash file keep)
-                       (push (list :op 'delete-file :path file) operations))))))
-             directories results)
-            (setf (plist-get plan :operations) (nreverse operations)
-                  (plist-get plan :directories)
-                  (seq-difference (plist-get plan :directories) directories)))))
-      t))))
+                            niwa-session-publication--collection-batch)))
+            (niwa-session-publication--collect-read
+             session plan (mapcar (lambda (directory)
+                                    (list :op 'list-directory :path directory :optional t))
+                                  directories)
+             callback
+             (lambda (results)
+               (let (operations)
+                 (cl-mapc
+                  (lambda (directory result)
+                    (unless (eq (plist-get result :status) 'absent)
+                      (dolist (name (niwa-session-control-fs-program-value result))
+                        (let ((file (file-name-concat directory name)))
+                          (unless (gethash file keep)
+                            (push (list :op 'delete-file :path file) operations))))))
+                  directories results)
+                 (setf (plist-get plan :operations) (nreverse operations)
+                       (plist-get plan :directories)
+                       (seq-difference (plist-get plan :directories) directories))))))))))))
 
 (defun niwa-session-publication-read-batch (directories listings)
   "Observe current publications for DIRECTORIES using fresh lease LISTINGS.

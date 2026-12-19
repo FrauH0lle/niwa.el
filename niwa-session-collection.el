@@ -173,15 +173,20 @@ Cache observations only; the editor still checks authority and pins at deletion.
                         :warning)))))
 
 (defun niwa-session-collection--resumed (session job error)
-  "Continue JOB for SESSION after a deleting program, reporting ERROR."
+  "Continue JOB for SESSION after a background program, reporting ERROR."
   (when (eq job (gethash session niwa-session-collection--jobs))
-    (plist-put job :pending nil)
-    (if (not error)
-        (niwa-session-collection--arm session job)
-      (niwa-session-collection--finish session job 'failed)
-      (niwa-diagnostic-warning (niwa-diagnostic-scope session) 'niwa
-                       (format "Could not collect published generations: %s"
-                               (error-message-string error)) :warning))))
+    (let ((read-p (eq 'read (plist-get job :pending))))
+      (plist-put job :pending nil)
+      (cond
+       (error
+        (niwa-session-collection--finish session job 'failed)
+        (niwa-diagnostic-warning (niwa-diagnostic-scope session) 'niwa
+                                 (format "Could not collect published generations: %s"
+                                         (error-message-string error)) :warning))
+       ;; Waiting a full second after every mark lets new publications
+       ;; continually preempt the sweep.  Recheck input and ownership now.
+       ((and read-p (current-idle-time)) (niwa-session-collection--step session job))
+       (t (niwa-session-collection--arm session job))))))
 
 (defun niwa-session-collection--step (session job)
   "Advance JOB by a bounded slice, preserving SESSION's live ownership."
@@ -290,16 +295,18 @@ Cache observations only; the editor still checks authority and pins at deletion.
                                 (not (input-pending-p)))
                       (cl-incf count)
                       (pcase (niwa-session-publication-collect-step
-                            session (plist-get job :plan)
-                            (lambda (error)
-                              ;; A background program reports from a sentinel,
-                              ;; perhaps inside another remote command.
-                              (if (plist-get job :pending)
-                                  (niwa-transport-run-at-time
-                                   0 #'niwa-session-collection--resumed session job error)
-                                (setq failure error))))
-                      ('pending (plist-put job :pending t))
-                      ('nil (niwa-session-collection--finish session job 'completed))
+                              session (plist-get job :plan)
+                              (lambda (error)
+                                ;; A cancelled job lets the read drain without
+                                ;; scheduling another slice on a closed root.
+                                (when (eq job (gethash session niwa-session-collection--jobs))
+                                  (if (plist-get job :pending)
+                                      (niwa-transport-run-at-time
+                                       0 #'niwa-session-collection--resumed session job error)
+                                    (setq failure error)))))
+                        ('pending (plist-put job :pending
+                                             (or (plist-get (plist-get job :plan) :in-flight) t)))
+                        ('nil (niwa-session-collection--finish session job 'completed))
                         (_ (when failure (signal (car failure) (cdr failure))))))
                     (when (and (eq job (gethash session niwa-session-collection--jobs))
                                (not (plist-get job :pending)))

@@ -14,6 +14,7 @@
 (require 'niwa-journal-pins)
 (require 'niwa-session-checkpoint)
 (require 'niwa-session-artifacts)
+(require 'niwa-session-control-fs)
 
 (niwa-deftest niwa-session-publication--files-sha256 ()
   ,test
@@ -1273,6 +1274,28 @@ and its segment path."
               (entry (cdr (assoc "file-history/unused-0" (plist-get old :artifacts)))))
          (should (equal "retained bytes" (niwa-session-control-fs-read-file (plist-get entry :published)))))))))
 
+(niwa-deftest niwa-session-publication-generation-summaries/times ()
+  (test-niwa-session-publication--with-published
+   "publication-times" "niwa-publication-times-" ?b
+   (lambda (session directory segment)
+     (let* ((older (plist-get (niwa-session-publication session) :head))
+            (root (file-name-concat directory ".publications")))
+       (test-niwa-session-persistence--publish-generation session directory segment "Next\n" 2)
+       (let* ((newer (plist-get (niwa-session-publication session) :head))
+              (time (time-add (current-time) 5)))
+         ;; History is ordered by the manifest, not directory activity.
+         (set-file-times (file-name-concat directory older) time)
+         (set-file-times (file-name-directory (file-name-concat directory newer)) (time-add time 5))
+         (make-directory (file-name-concat root "generation-00000000000000000000"))
+         (let ((summaries (niwa-session-publication-generation-summaries directory)))
+           (should (equal older (plist-get (car summaries) :head)))
+           (should (member newer (mapcar (lambda (row) (plist-get row :head)) summaries)))
+           (should (time-equal-p (file-attribute-modification-time
+                                  (file-attributes (file-name-concat directory older)))
+                                 (plist-get (car summaries) :time))))
+         (make-symbolic-link root (file-name-concat root "unexpected"))
+         (should-error (niwa-session-publication-generation-summaries directory) :type 'file-error))))))
+
 (niwa-deftest niwa-session-publication-generation-summaries ()
   ,test
   (test)
@@ -1625,6 +1648,10 @@ and its segment path."
            (progn
              (niwa-session-control-fs-write-file path "(:broken")
              (should-error (niwa-session-publication-collect-step session plan))
+             (let ((niwa-session-control-fs--async-wait t) delivered)
+               (should (eq t (niwa-session-publication-collect-step
+                               session plan (lambda (err) (push err delivered)))))
+               (should (equal '(error) (mapcar #'car delivered))))
              (should-not (plist-get plan :marked))
              (should-not (plist-get plan :operations))
              (should (= (length summaries)
