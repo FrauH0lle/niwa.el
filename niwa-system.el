@@ -411,6 +411,14 @@ round trip per file to discover."
    roots
    "\n"))
 
+(defun niwa-system-memory-guidance (session)
+  "Return brief guidance for SESSION's retained or requested memory index."
+  (concat "Memory is context, not proof or permission. Read relevant topics and verify changeable facts.\n"
+          "If asked to ignore memory, neither use nor mention it.\n"
+          (if (niwa-coordination-externally-triggered-p session)
+              "Project memory is read-only in this Inbox-triggered task."
+            "Before changing memory or its index, read `niwa://docs/memory.md`.")))
+
 (defun niwa-system--memory-context-prompt (workspace &optional session)
   "Return WORKSPACE memory indexes visible to SESSION, or nil with no news."
   (let* ((roots (niwa-system--memory-roots workspace session))
@@ -813,14 +821,13 @@ possibly empty, selects those names instead; presets set it with
                 (progress :file "prompts/system/interactive-progress.md")
                 (completion :file "prompts/system/interactive-completion.md")
                 (references :file "prompts/system/interactive-references.md")
-                memory-policy memory-save-policy skill-policy
                 workspace-config memory environment))
 
 (niwa-define-prompt-profile minimal
   :workspace-aware t
   :components '((bash-role :file "prompts/system/bash.md")
                 (task-policy :file "prompts/system/interactive-task-policy.md")
-                skill-policy workspace-config environment))
+                workspace-config environment))
 
 
 ;;

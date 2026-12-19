@@ -151,14 +151,17 @@ A nil ID starts without acknowledged observations."
     context-memory context-journal context-resources context-agent-choices context-long-running-work)
   "Observation types not worth delivering while empty and never delivered.")
 
-(defun niwa-context-delivery--format (name body)
-  "Return the retained observation text for section NAME with BODY."
+(defun niwa-context-delivery--format (name body &optional session)
+  "Return the retained observation text for section NAME with BODY in SESSION."
   (let ((title (capitalize (replace-regexp-in-string "-" " " (symbol-name name)))))
     (if (memq name '(workspace-config goal-policy))
         (format "Current %s context (supersedes earlier %s observations):\n%s"
                 name name body)
-      (format "## %s\nThis updates only %s; all other previously supplied state remains applicable. This section replaces earlier %s state and remains valid until updated.\n\n%s"
+      (format "## %s\nThis updates only %s; all other previously supplied state remains applicable. This section replaces earlier %s state and remains valid until updated.\n\n%s%s"
               title title title
+              (if (and (eq name 'memory) (not (equal body niwa-context-delivery--empty-body)))
+                  (concat (niwa-system-memory-guidance session) "\n\n")
+                "")
               (replace-regexp-in-string "\\`## [^\n]+\n+" "" body)))))
 
 (defun niwa-context-delivery-unchanged-p (observation previous)
@@ -186,7 +189,7 @@ Each section replaces only its earlier state; omitted sections stay applicable."
             (body (if (and value (not (string-blank-p value)))
                       value niwa-context-delivery--empty-body)))
        (cons (intern (format "context-%s" name))
-             (niwa-context-delivery--format name body))))
+             (niwa-context-delivery--format name body (niwa-system-context-session context)))))
    (cl-remove-if-not
     (lambda (name) (memq (if (eq name 'agent-choices) 'tools name) names))
     '(workspace-config goal-policy environment active-goal tools agent-choices

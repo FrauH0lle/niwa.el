@@ -536,7 +536,11 @@ guidance must be retrieved before relying on its omitted details. This policy
 does not rewrite skill authors' instructions or grant additional authority.
 
 Standard selects the retained `skills` observation; Minimal uses on-demand
-discovery. The compact catalog lists each enabled file-backed skill by
+discovery. Both the catalog and the on-demand `skill` tool explain how to
+honor explicit requests: use a supplied prepared body or invoke by canonical
+name. Only users can start user-only skills. Reading guidance is not invocation.
+
+The compact catalog lists each enabled file-backed skill by
 canonical name and one-line description (up to 160 characters), not body.
 It includes dormant path-scoped skills and labels invocation restrictions.
 Use `skill://` for full descriptions and exact addresses. A catalog match

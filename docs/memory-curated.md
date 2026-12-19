@@ -129,18 +129,20 @@ actual approval boundary.
 
 ## Prompt inclusion and delivery
 
-The stable `memory-policy` owns relevance, authority, and freshness. The short
-`memory-save-policy` requires reading this manual before any memory mutation,
-including model-initiated saves. The manual owns format, routing, index updates,
-and forget semantics; Read retrieves it as `niwa://docs/memory.md`.
-
 Standard (`niwa-standard`) and Minimal (`niwa-minimal`) automatically deliver
 visible roots and index excerpts as retained `context-memory` reminders on
-both engines, not linked topic bodies. A custom preset can select or omit
+both engines, not linked topic bodies. A short note beside the index treats
+memory as prior context, not proof or permission, and honors requests to
+ignore it. It points to `niwa://docs/memory.md`, which must be read before
+any memory mutation, including model-initiated saves.
+
+A custom preset can select or omit
 `memory` in `:context-components`. This selection does not change authorized
 explicit lookups through `memory://` or erase already delivered history.
 
-A missing or blank index contributes no excerpt. If there are no excerpts
+A missing or blank index contributes no excerpt. An explicit `memory://` read
+also returns guidance for configured roots, even before the first save.
+If there are no excerpts
 or errors, normal delivery skips the reminder until there is something to
 report. When a previously delivered index becomes empty or is removed, an
 update supersedes the earlier contents without rewriting prior messages.

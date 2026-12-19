@@ -5,9 +5,11 @@ Status: accepted. Catalog transport follows [ADR 0115](0115-retain-delivered-con
 ## Current decision
 
 Skills are discoverable capabilities, with explicit invocation and preparation
-boundaries. A stable system component explains user invocation, optional
-selection, and guidance lifetime. The retained Skills observation lists
-available names and short descriptions. The searchable `skill://` catalog
+boundaries. Standard’s optional retained Skills observation lists names and
+short descriptions. It and the on-demand `skill` tool explain explicit invocation
+and optional selection. Minimal relies on the tool. Worker and explorer retain
+their static skill policy (see [ADR 0070](0070-compose-system-prompts-from-ordered-profiles.md)).
+The searchable `skill://` catalog
 includes each enabled source once, with
 its canonical name, description and exact address. Disabled model invocation
 limits preparation, not discovery. read inspects source; skill prepares and

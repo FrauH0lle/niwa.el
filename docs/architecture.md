@@ -629,8 +629,8 @@ system instructions and automatic context:
 
 - **Standard** (`niwa-standard`) is the default for interactive and workspace
   chats. The `implement` action maps to it. Its seven
-  `prompts/system/interactive-*.md` files render as paragraphs without headings,
-  followed by memory policy. `/prompt` shows component names, order and sources.
+  `prompts/system/interactive-*.md` files render as paragraphs without headings.
+  `/prompt` shows component names, order and sources.
 - **Minimal** (`niwa-minimal`) uses an autonomous role (`prompts/system/bash.md`)
   and the same interactive task policy. It is the default for new tasks on the implicit
   [delegate menu](tools.md#delegate) and, independently, new
@@ -670,8 +670,8 @@ The built-in selection is deliberate:
 
 | Consumer | Role/tone/context |
 | --- | --- |
-| Standard | Interactive role, objective, task policy, tone, progress, completion, references, memory use/save policy, skill policy, workspace config, memory index, environment, skills, Goal, long-running work |
-| Minimal | Autonomous role, interactive task policy, skill policy, workspace config, memory index, environment, Goal, long-running work |
+| Standard | Interactive role, objective, task policy, tone, progress, completion, references, workspace config, memory index, environment, skills, Goal, long-running work |
+| Minimal | Autonomous role, interactive task policy, workspace config, memory index, environment, Goal, long-running work |
 | Worker | Worker role, task policy, report tone, memory use/save policy, tool orchestration, resources, workspace config, memory index, environment, skill policy, tools, skills, long-running work |
 | Explorer | Explorer role, task policy, report tone, tool orchestration, resources, workspace config, environment, skill policy, tools, skills |
 | Verifier | Verifier role, task policy, report tone, tool orchestration, resources, workspace config, environment, tools, long-running work |
@@ -884,14 +884,15 @@ triggers, verification requirements, and documentation discovery. Detailed
 setup, upstream checkout, code-style and test procedures live in
 [development.md](development.md).
 
-The system memory-save policy requires Read of `niwa://docs/memory.md` before
-explicit or model-initiated memory mutations. The manual owns root selection,
-frontmatter, index maintenance and forget semantics.
+Read `niwa://docs/memory.md` before any explicit or model-initiated memory
+mutation. The manual owns root selection, frontmatter, index maintenance
+and forget semantics.
 
-The retained Skills observation lists names and short descriptions.
+The retained Skills observation lists names and short descriptions. It and
+the on-demand `skill` tool explain [skill invocation](skills.md).
 At `skill://`, read lists enabled sources and grep searches descriptions, including
 dormant and user-only guidance. Skill preparation remains a separate action.
-Stable invocation policy applies even with an empty catalog.
+An empty catalog does not change invocation rules.
 
 The [specialist listing](tools.md#discovery-and-stable-native-tools) names
 tools callable through live eval but not offered natively, within the listing
@@ -995,10 +996,10 @@ Memory indexes are read from configured `.niwa/memory/` and
 `.agents/memory/` roots, both workspace-local and user-global. The first
 200 lines of each present `MEMORY.md` are included when a profile selects
 the `memory` data component, with an absolute modification-date annotation.
-Stable `memory-policy` governs use; Standard and worker also select
-`memory-save-policy` before the changing data. This short policy requires
-retrieving the memory manual before mutations. Buddy receives no saving
-procedure. Unchanged indexes do not rewrite this section at midnight. Durable memory bodies live in linked topic files under the
+Standard and Minimal carry brief trust, opt-out and manual guidance with
+that index. Worker selects both `memory-policy` and `memory-save-policy`;
+Buddy selects only the use policy. Unchanged indexes do not rewrite this
+section at midnight. Durable memory bodies live in linked topic files under the
 same root, using `user`, `feedback`, `project`, or `reference`
 frontmatter. `MEMORY.md` should contain one-line links only.
 LLM-writable. See [curated memory](memory-curated.md) for the full layout, save

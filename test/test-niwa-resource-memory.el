@@ -43,6 +43,8 @@
          (topic "caf%C3%A9%20%23%25.md"))
     (unwind-protect
         (progn
+          (should (string-search "niwa://docs/memory.md"
+                                 (test-niwa-resource-memory--call context 'read "memory://")))
           (dolist (dir niwa-memory-dirs)
             (make-directory (file-name-concat root dir) t)
             (with-temp-file (file-name-concat root dir "MEMORY.md")

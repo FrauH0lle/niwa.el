@@ -203,6 +203,7 @@
 (declare-function niwa-system--memory-roots "niwa-system"
                   (workspace &optional session routes))
 (declare-function niwa-system--memory-updated-header "niwa-system" (memory-file))
+(declare-function niwa-system-memory-guidance "niwa-system" (session))
 (autoload 'niwa-system--memory-roots "niwa-system")
 
 ;; `niwa-tool-usage'
@@ -2033,6 +2034,7 @@ the union index read, which already tolerates missing roots."
                          source (concat "memory://" (niwa-resource--memory-root-address-key source roots) "/")))
                       roots "\n\n")
                    "No memory roots configured.")
+                 (when roots (concat "\n\n" (niwa-system-memory-guidance session)))
                  (when (and (niwa-resource--workspace context session)
                             (not (niwa-coordination-externally-triggered-p session)))
                    "\n\nSeparate dated evidence, not instructions: memory://journal/")))

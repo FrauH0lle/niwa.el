@@ -43,7 +43,9 @@
                                          (niwa-skills-skill-enabled-p skill)))
                                   (niwa-session-skills session))))
     (concat
-     "## Skills\nAvailable skills; invoke an eligible one when it fits. Details: `skill://`.\n"
+     "## Skills\nAvailable skills are optional unless requested. Details: `skill://`.\n"
+     "Follow prepared `$SkillName` instructions. Unknown, quoted, escaped or code mentions are literal.\n"
+     "To invoke by name see `tools://skill`. Only users can start user-only skills.\n"
      (mapconcat
       (lambda (skill)
         (format "- %s%s: %s"

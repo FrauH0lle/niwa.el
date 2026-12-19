@@ -15,7 +15,7 @@ use this mechanism. The isolated context-summary generator owns a fixed prompt.
 
 Role, tone, shared task policy, and memory use/save policy are separate
 components. Main owns the general collaboration tone; worker, explorer, and
-verifier share a reporting tone. Main and worker select memory saving guidance.
+verifier share a reporting tone. Worker selects both memory policies.
 Buddy selects memory context and use policy without saving instructions. The
 save policy requires retrieving `niwa://docs/memory.md` before mutations; that
 manual owns root selection, frontmatter, and index maintenance.
@@ -31,8 +31,11 @@ The `standard` profile uses seven interactive Markdown components: role,
 objective, task policy, tone, progress, completion and references. A tone
 change need not replace progress updates, reporting or clickable references.
 The `minimal` profile pairs `bash.md` with the same interactive task policy.
-Both receive workspace configuration and environment observations; `standard`
-also includes memory guidance and the memory index. Deferring a tool does not
+Both receive workspace configuration, environment and the memory index with
+brief trust, opt-out and manual guidance. The on-demand `skill` tool and
+Standard's optional skill catalog carry invocation rules. Neither preset selects
+`memory-policy`, `memory-save-policy` or `skill-policy` as static sections.
+Deferring a tool does not
 remove its consequences. The autonomous role needs the same authorization boundary,
 including what to do when a required approval cannot be requested.
 
@@ -177,3 +180,7 @@ out of other workspaces without changing tool registration or dispatch.
   and research; the inspect-before-changing and citation rules cover documents
   as well as code. A preset or per-workspace role option was not added, because
   wording alone removed the assumption and every code rule still applies.
+- **Root presets moved guidance beside the relevant context.** Standard used
+  static memory use and save policies, and both presets used a static skill
+  policy. Keeping short instructions with the index, catalog and tool avoids
+  repeating full policies on requests that do not need them.

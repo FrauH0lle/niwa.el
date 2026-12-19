@@ -111,11 +111,12 @@
               (let ((first (send "Use relevant preferences.")))
                 (should (string-search heading first))
                 (should (string-search "FIXTURE-STANDARD" first))
+                (should (string-search "ignore memory, neither use nor mention it" first))
                 (should-not (string-search "FIXTURE-TOPIC-BODY" first))
                 (should (> probes 0))
                 (should (equal reads (list index))))
-              (should (string-search "ignore memory, do not apply, cite, compare against, or mention"
-                                     (niwa-system-build-prompt 'standard :retained t :session session)))
+              (should-not (string-search "ignore memory"
+                                         (niwa-system-build-prompt 'standard :retained t :session session)))
               (let ((second (nth 1 (niwa-roster-test--turn "Continue unchanged." nil))))
                 (should (= (if (eq engine 'acp) 0 1)
                            (1- (length (split-string second "FIXTURE-STANDARD")))))
@@ -203,6 +204,8 @@
               (dolist (role '(nil worker))
                 (let ((memory (stage role)))
                   (should (string-search "PROJECT-INDEX" memory))
+                  (should (string-search "read-only in this Inbox-triggered task" memory))
+                  (should-not (string-search "niwa://docs/memory.md" memory))
                   (should-not (string-search "GLOBAL-INDEX" memory))
                   (should-not (string-search escape memory)))))))
       (delete-directory root t))))

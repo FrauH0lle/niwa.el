@@ -34,13 +34,15 @@
           (cl-flet ((send (prompt) (nth 1 (niwa-roster-test--turn prompt nil)))
                     (count (needle input) (1- (length (split-string input (regexp-quote needle))))))
             (let ((first (send "First DECISION-ONE.")))
-              (dolist (text '("RULE-ONE" "<env>"))
+              (dolist (text '("RULE-ONE" "<env>" "not proof or permission" "niwa://docs/memory.md"))
                 (should (= 1 (count text first))))
               (should (= 1 (count "PREF-MARK" first)))
               (should-not (string-search "PREF-BODY" first))
-              (dolist (text '("## Skills" "fixture: SKILL-DESC"))
+              (dolist (text '("## Skills" "fixture: SKILL-DESC" "optional unless requested"
+                              "Unknown, quoted, escaped or code mentions are literal" "tools://skill"))
                 (should (= (if (eq ',preset 'niwa-standard) 1 0) (count text first))))
-              (dolist (text '("Fixture body" "## Tools"
+              (dolist (text '("## Persistent memory" "## How to save memories" "### How to use skills"
+                              "Fixture body" "## Tools"
                               "## Resources" "## Journal" "## Agent Choices"))
                 (should-not (string-search text first))))
             ;; Unchanged observations are retained, not sent again.
