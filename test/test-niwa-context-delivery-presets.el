@@ -38,7 +38,9 @@
                 (should (= 1 (count text first))))
               (should (= 1 (count "PREF-MARK" first)))
               (should-not (string-search "PREF-BODY" first))
-              (dolist (text '("SKILL-DESC" "## Skills" "## Tools"
+              (dolist (text '("## Skills" "fixture: SKILL-DESC"))
+                (should (= (if (eq ',preset 'niwa-standard) 1 0) (count text first))))
+              (dolist (text '("Fixture body" "## Tools"
                               "## Resources" "## Journal" "## Agent Choices"))
                 (should-not (string-search text first))))
             ;; Unchanged observations are retained, not sent again.
@@ -46,6 +48,7 @@
               (if (eq engine 'acp)
                   (should-not (string-search "<system-reminder>" second))
                 (should (string-search "DECISION-ONE" second))
+                (should (= (if (eq ',preset 'niwa-standard) 1 0) (count "SKILL-DESC" second)))
                 (should (= 1 (count "<env>" second)))
                 (should (= 1 (count "RULE-ONE" second)))
                 (should (< (string-search "<env>" second) (string-search "Second." second)))))
@@ -63,7 +66,9 @@
             (niwa-preset-apply 'niwa-test-indexes)
             (let ((custom (send "Fourth.")))
               (should (= 1 (count "PREF-UPDATED" custom)))
-              (should-not (string-search "SKILL-DESC" custom))))
+              ;; Switching presets does not erase gptel's retained history.
+              (should (= (if (and (eq ',preset 'niwa-standard) (not (eq engine 'acp))) 1 0)
+                         (count "SKILL-DESC" custom)))))
         (niwa-tool-render-data-uninstall-provider-adapter))))
   (preset) niwa-standard niwa-minimal)
 

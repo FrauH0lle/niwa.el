@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 
-;; Owns the catalog pointer and optional path-discovery notices.
+;; Owns the compact catalog and optional path-discovery notices.
 ;; Catalog delivery uses retained context observations; path notices use
 ;; turn events and buffer-local activation hooks.
 
@@ -35,14 +35,25 @@
 ;;; Catalog discovery
 
 (defun niwa-skills-prompt-section (session &optional buffer)
-  "Advertise discovery for SESSION, refreshing dirty roots in BUFFER."
+  "List available skills for SESSION, refreshing dirty roots in BUFFER."
   (when (buffer-live-p buffer)
     (niwa-skills-ensure-fresh buffer session))
-  (when (cl-some (lambda (skill)
-                   (and (niwa-skill-source-file skill)
-                        (niwa-skills-skill-enabled-p skill)))
-                 (niwa-session-skills session))
-    "## Skills\nRead `skill://` for descriptions and available instructions."))
+  (when-let* ((skills (seq-filter (lambda (skill)
+                                    (and (niwa-skill-source-file skill)
+                                         (niwa-skills-skill-enabled-p skill)))
+                                  (niwa-session-skills session))))
+    (concat
+     "## Skills\nAvailable skills; invoke an eligible one when it fits. Details: `skill://`.\n"
+     (mapconcat
+      (lambda (skill)
+        (format "- %s%s: %s"
+                (niwa-skill-name skill)
+                (cond ((niwa-skills--model-visible-p skill) "")
+                      ((niwa-skill-user-invocable-p skill) " [user-only]")
+                      (t " [no model invocation]"))
+                (niwa-skills--truncate-text
+                 (string-join (split-string (or (niwa-skill-description skill) "")) " ") 160)))
+      skills "\n"))))
 
 ;;
 ;;; Conditional activation reminders
@@ -72,7 +83,7 @@ notice throttle, not skill activation, invocation, or authority state.")
   "Queue optional discovery of SKILLS matching PATH in BUFFER's SESSION.
 Each skill has its own coalescing key, so observing another path cannot erase
 a different skill's notice.  Acknowledgement belongs to BUFFER and commits
-only after delivery.  Path notices do not change the catalog pointer."
+only after delivery.  Path notices do not change the catalog."
   (with-current-buffer buffer
     (when (and skills (niwa-tools-resource-route "skill"))
       (dolist (skill skills)

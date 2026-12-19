@@ -143,7 +143,7 @@
                     ("eval" :expression "(niwa-call-tool \"read\" :file_path \"niwa://presets/niwa-minimal\")")))))
       (should (equal names '("bash" "eval")))
       (should (string-search "Native: read, bash, apply-patch, eval" standard))
-      (should (string-search "Context: workspace-config, memory, environment" standard))
+      (should (string-search "Context: workspace-config, memory, environment, skills" standard))
       (should (string-search "Native: bash, eval" minimal))
       (should (string-search "Context: workspace-config, memory, environment" minimal))
       (should (eq 'niwa-minimal (niwa-session-preset-name session))))))

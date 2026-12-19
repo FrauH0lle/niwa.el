@@ -597,7 +597,7 @@
   :doc "selects context observations by preset and restores them on switch"
   (let ((niwa-preset--registry nil)
         (gptel--known-presets nil)
-        (standard '(workspace-config memory environment active-goal goal-policy long-running-work))
+        (standard '(workspace-config memory environment skills active-goal goal-policy long-running-work))
         (minimal '(workspace-config memory environment active-goal goal-policy long-running-work)))
     (niwa-tools-register)
     (niwa--define-presets)

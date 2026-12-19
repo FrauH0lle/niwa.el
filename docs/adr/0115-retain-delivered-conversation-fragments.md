@@ -83,9 +83,9 @@ encoded metadata. Provider cache retention and serving remain external limits.
 
 ## Decision history
 
-- **Skills now retains a catalog pointer, not individual descriptions.**
-  On-demand discovery replaces the budgeted roster (ADR 0008); keeping the
-  observation identity lets the pointer supersede previously delivered lists.
+- **Skills retains a compact catalog again.** The interim pointer required
+  a lookup to recognize relevant skills (ADR 0008). Keeping the observation
+  identity lets the catalog supersede previously delivered pointers.
 
 - **Ephemeral reminders to retained delivery:** installed lifecycle measurements
   found six changed history boundaries and five cached-token drops across eight

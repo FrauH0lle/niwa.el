@@ -35,18 +35,22 @@
 (niwa-deftest niwa-skills-prompt-section ()
   ,test
   (test)
-  :doc "even dormant or user-only sources warrant only a short discovery pointer"
+  :doc "list dormant and user-only sources without paths or activation churn"
   (let* ((session (niwa-skills-test--make-session))
-         (skill (niwa-skill--create :name "helper" :description "Private description"
+         (skill (niwa-skill--create :name "helper" :description "Short\n description"
                                     :source-file "/tmp/helper/SKILL.md"
                                     :model-invocable-p nil :path-patterns '("*.el"))))
     (setf (niwa-session-skills session) (list skill))
     (let ((section (niwa-skills-prompt-section session)))
-      (should (equal "## Skills\nRead `skill://` for descriptions and available instructions."
-                     section))
+      (should (string-search "Available skills" section))
+      (should (string-suffix-p "- helper [user-only]: Short description" section))
+      (should-not (string-search "/tmp" section))
       (niwa-skills-maybe-activate session "sample.el")
       (should (niwa-skill-active-p skill))
       (should (equal section (niwa-skills-prompt-section session)))
+      (setf (niwa-skill-description skill) (make-string 200 ?x))
+      (should (string-suffix-p (concat ": " (make-string 157 ?x) "...")
+                               (niwa-skills-prompt-section session)))
       (setf (niwa-skill-enabled-p skill) nil)
       (should-not (niwa-skills-prompt-section session))))
   :doc "plain guidance does not bypass explicit preparation"

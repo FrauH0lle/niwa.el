@@ -6,8 +6,9 @@ Status: accepted. Catalog transport follows [ADR 0115](0115-retain-delivered-con
 
 Skills are discoverable capabilities, with explicit invocation and preparation
 boundaries. A stable system component explains user invocation, optional
-selection, and guidance lifetime. A retained Skills observation points to
-`skill://`. The searchable catalog includes each enabled source once, with
+selection, and guidance lifetime. The retained Skills observation lists
+available names and short descriptions. The searchable `skill://` catalog
+includes each enabled source once, with
 its canonical name, description and exact address. Disabled model invocation
 limits preparation, not discovery. read inspects source; skill prepares and
 invokes it. Neither discovery nor inspection proves invocation.
@@ -60,7 +61,12 @@ prepared body and dependency names independent of provider reminder wrappers.
 
 ## Decision history
 
-- **A catalog pointer replaces the budgeted retained roster and `ListSkills`.**
+- **Compact descriptions replace the pointer in selected observations.**
+  A pointer alone required a lookup before the model could recognize a fit.
+  Standard now shows purposes without loading bodies. Minimal keeps discovery
+  on demand. Dormant and user-only entries remain discoverable in both.
+
+- **A catalog pointer previously replaced the budgeted retained roster and `ListSkills`.**
   Short purposes
   omitted details and hid dormant and user-only guidance. Searching metadata
   on demand allows discovery without sending every entry or invoking it.

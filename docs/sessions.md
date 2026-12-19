@@ -27,7 +27,8 @@ It filters only the `journal`, `active-goal` and `goal-policy` prompt components
 The session uses ordinary editing tools, with bash targeted at the Note draft
 and source patches prepared for Note Apply. Both built-ins select project
 instructions, the memory index, environment and long-running work.
-Custom presets may select tool, skill and resource observations.
+Standard also selects the compact skill catalog. Custom presets may select
+tool, skill and resource observations.
 The conversation excludes journal digests, another chat's history,
 unrelated notes, the workspace-wide changed-file reminder, the active Goal and
 Goal policy. Explicit note/ref mentions in the note text expand once at send time; the

@@ -203,12 +203,12 @@
             (niwa-reminders--handle-inject fsm)
             (let ((body (plist-get (car (last (append (plist-get data :messages) nil)))
                                    :content)))
-              (should-not (string-search "Inspect fixture state." body))
+              (should-not (string-search "Fixture guidance." body))
               (should (string-search "## Skills\n" body))
               (dolist (text '("## Environment\n" "## Tools\n"
                               "## Journal\n" "## Resources\n" "`sessions://`" "<env>"
                               "Unreviewed digests: 1" "journal lesson"
-                              "Read `skill://` for descriptions and available instructions."))
+                              "fixture: Inspect fixture state."))
                 (should (string-search text body)))
               (should-not (string-match-p "## [^\n]+\n+## " body))
               (should-not (string-search "## Memory" body)))

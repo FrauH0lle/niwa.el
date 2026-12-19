@@ -329,6 +329,11 @@ for index availability and role selection. Explicitly configured custom date
 reminders remain available. See
 [retained instruction context](architecture.md#retained-instruction-context).
 
+Standard also delivers `context-skills`: available names and short descriptions,
+not skill bodies. Changes to the visible catalog refresh just that section.
+Minimal keeps [skill discovery](skills.md#catalog-delivery) on demand. Neither
+selection changes explicit invocation rules.
+
 ### Runtime status and event reminders
 
 - **Long-running work:** at the next model sample after each full

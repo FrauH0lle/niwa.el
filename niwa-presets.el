@@ -572,8 +572,9 @@ don't bypass a tool denial. Manual: niwa://docs/tools/eval.md."
   ;; `:context-components' resolves only once its variable is defined.
   (require 'niwa-system)
   (niwa-define-preset niwa-standard
-    :description "Standard: interactive work with the memory index"
-    :context-components '(workspace-config memory environment active-goal goal-policy long-running-work)
+    :description "Standard: interactive work with the memory index and skill catalog"
+    :context-components '(workspace-config memory environment skills
+                          active-goal goal-policy long-running-work)
     :tools `((:tool ("niwa" "read") :default-description ,niwa-preset--short-read)
              (:tool "bash" :default-description ,niwa-preset--short-bash)
              (:tool ("niwa" "apply-patch") :default-description ,niwa-preset--short-applypatch)

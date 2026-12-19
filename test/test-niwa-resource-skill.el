@@ -241,7 +241,11 @@
                                (funcall call "read" :file_path address)))))
     (should (string-search "not model-invocable" (funcall call "skill" :name "niwa:demo")))
     (should (equal catalog (funcall call "read" :file_path "skill://")))
-    (should-not (string-search "agents:demo" (niwa-skills-prompt-section session))))
+    (let ((section (niwa-skills-prompt-section session)))
+      (should (string-search "agents:demo: Dormant purpose" section))
+      (should (string-search "niwa:demo [user-only]: Local purpose" section))
+      (should-not (string-search "secret-body" section))
+      (should-not (string-search root section))))
   :doc "search logical names and purposes, not bodies; follow hits into one package"
   (let* ((address (string-trim (funcall call "glob" :pattern "agents:*" :path "skill://")))
          (page (funcall call "read" :file_path "skill://" :offset 1 :limit 1)))

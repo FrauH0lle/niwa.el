@@ -77,7 +77,8 @@ or the checks on protected Niwa state.
 The default role freezes its delegator's selection of context observations.
 A root child inherits the root's selection minus Goal and journal. Under both
 built-ins that leaves workspace guidance, the memory index, environment and
-the child's own long-running work. A child of a named
+the child's own long-running work. Standard also passes the compact skill
+catalog. A child of a named
 agent inherits that agent's selection instead. These observations arrive as
 context updates rather than system text.
 
@@ -421,7 +422,7 @@ per-section inclusion flags and no automatic skills inference: selecting
 The built-ins all receive scoped `AGENTS.md` / `AGENTS.local.md` and
 environment context without inheriting the main coding-assistant role. Worker
 also receives memory; Explorer, verifier, and reviewer do not. Worker and
-Explorer select the `skill://` catalog pointer and expose `skill`;
+Explorer select the compact skill catalog and expose `skill`;
 verifier and reviewer remain skill-free. Worker, Explorer, and verifier share
 the reporting tone, while reviewer relies on its strict output contract.
 

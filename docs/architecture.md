@@ -640,7 +640,8 @@ system instructions and automatic context:
 
 Both select workspace configuration, the memory index, environment,
 active Goal and policy, and long-running work when applicable.
-Neither selects journal, skills, specialist listing or resource observations.
+Standard also selects the compact skill catalog. Neither selects journal,
+specialist listing or resource observations.
 `:context-components` sets `niwa-context-components`, the observations a root
 receives: `t` selects every retained component. The short native descriptions
 and manual links appear in both gptel requests and Claude Code's MCP schemas;
@@ -669,7 +670,7 @@ The built-in selection is deliberate:
 
 | Consumer | Role/tone/context |
 | --- | --- |
-| Standard | Interactive role, objective, task policy, tone, progress, completion, references, memory use/save policy, skill policy, workspace config, memory index, environment, Goal, long-running work |
+| Standard | Interactive role, objective, task policy, tone, progress, completion, references, memory use/save policy, skill policy, workspace config, memory index, environment, skills, Goal, long-running work |
 | Minimal | Autonomous role, interactive task policy, skill policy, workspace config, memory index, environment, Goal, long-running work |
 | Worker | Worker role, task policy, report tone, memory use/save policy, tool orchestration, resources, workspace config, memory index, environment, skill policy, tools, skills, long-running work |
 | Explorer | Explorer role, task policy, report tone, tool orchestration, resources, workspace config, environment, skill policy, tools, skills |
@@ -887,8 +888,8 @@ The system memory-save policy requires Read of `niwa://docs/memory.md` before
 explicit or model-initiated memory mutations. The manual owns root selection,
 frontmatter, index maintenance and forget semantics.
 
-The retained Skills observation points to `skill://` instead of enumerating
-skills. Read lists enabled sources; grep searches descriptions, including
+The retained Skills observation lists names and short descriptions.
+At `skill://`, read lists enabled sources and grep searches descriptions, including
 dormant and user-only guidance. Skill preparation remains a separate action.
 Stable invocation policy applies even with an empty catalog.
 

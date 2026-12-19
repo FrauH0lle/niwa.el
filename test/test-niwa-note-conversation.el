@@ -628,7 +628,7 @@ With EXPOSE-INPUT, Apply removes the ignore rule for a checkout-only file."
       (should (eq 'niwa-standard (niwa-session-preset-name session)))
       (niwa-note-conversation-test--answer (car sent) "An answer.")
       (with-current-buffer data
-        (should (equal '(workspace-config memory environment long-running-work)
+        (should (equal '(workspace-config memory environment skills long-running-work)
                        (niwa-system-context-components session)))
         (niwa-define-preset note-test-base
           :description "Custom base" :system "CUSTOM-BASE-SYSTEM"

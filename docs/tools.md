@@ -721,7 +721,7 @@ it from the receiving conversation's catalog, so an agent sees its own
 specialists. Retained observations use that conversation's admitted engine and
 actual native tool set, including current root Goal attribution; an unrelated
 callback's engine cannot replace the recipient's context.
-It is delivered like the skill catalog pointer: only when it changes, under
+It is delivered like the compact skill catalog: only when it changes, under
 a budget of `niwa-tools-listing-budget` (default 2%) of the model's context
 window. Tools beyond the budget are counted, not revoked.
 

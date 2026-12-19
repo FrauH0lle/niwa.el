@@ -16,7 +16,7 @@ with direct reference, file, and MCP mentions; skill resolution remains in the
 skill modules.
 `niwa-turn.el` owns the canonical terminal transaction shared by
 ordinary responses and direct fork completion.
-`niwa-skills-prompt.el` owns the catalog pointer, event-shaped reminders,
+`niwa-skills-prompt.el` owns the compact catalog, event-shaped reminders,
 and path-activation notices. `niwa-skills-ui.el` owns local commands, the
 skills cockpit, command/skill completion, font-lock, and send-dispatch
 composition.
@@ -533,9 +533,12 @@ applicability determine when guidance ends or is replaced. Missing or changed
 guidance must be retrieved before relying on its omitted details. This policy
 does not rewrite skill authors' instructions or grant additional authority.
 
-The retained Skills observation says “Read `skill://` for descriptions and
-available instructions.” It changes with availability, not individual entries.
-The catalog includes dormant path-scoped skills and user-only guidance.
+Standard selects the retained `skills` observation; Minimal uses on-demand
+discovery. The compact catalog lists each enabled file-backed skill by
+canonical name and one-line description (up to 160 characters), not body.
+It includes dormant path-scoped skills and labels invocation restrictions.
+Use `skill://` for full descriptions and exact addresses. A catalog match
+does not require invocation or change explicit user requests.
 `disable-model-invocation` blocks model preparation, not discovery or reading.
 Explicit invocation is independent of path activity.
 
@@ -544,7 +547,7 @@ conversation that observed the path. Each Skill-capable conversation gets its
 own optional notice, even if a sibling already discovered the same skill.
 Per-skill keys preserve matches across multi-file calls. Notices acknowledge
 delivery only after the request payload exists; cancellation allows a later
-matching observation to retry. Path notices never change the catalog pointer. Agent delivery cannot
+matching observation to retry. Path notices never change the catalog. Agent delivery cannot
 acknowledge for the root or another agent. Retained Skills observations are
 acknowledged only when their trusted messages are present in the outgoing payload.
 
@@ -982,7 +985,7 @@ either native or through live eval.
 
 ## Catalog delivery
 
-The catalog pointer replaces earlier Skills observations. A stable system
+The current catalog supersedes earlier Skills observations. A stable system
 component owns invocation syntax, optionality and guidance lifetime, even
 when the catalog is empty. Changes to individual entries do not rewrite
 the system prefix or require a separate persisted skills-delta acknowledgement.
