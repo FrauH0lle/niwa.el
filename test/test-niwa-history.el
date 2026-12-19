@@ -454,7 +454,43 @@
                                records)))
         (should (equal '((:role "tool" :content "exact result"))
                        (append (plist-get (cadr records) :messages) nil))))
-      (should (string-search "Rendered result." (buffer-string))))))
+      (should (string-search "Rendered result." (buffer-string)))))
+  :doc "delivery reparses only the changed suffix unless an edit went unobserved"
+  (dolist (silent-edit '(nil t))
+    (with-temp-buffer
+      (niwa--transcript-org-mode)
+      (setq-local niwa--session (niwa-session--create) niwa-compaction t)
+      (insert "Task.\n")
+      (dolist (id '("old" "previous" "current"))
+        (insert (propertize
+                 (concat "#+begin_tool bash\n(:name \"bash\" :args (:command \"pwd\"))\n\noutput\n"
+                         (niwa-tool-render-data-format '(:status running) id)
+                         "#+end_tool\n")
+                 'gptel (cons 'tool id)) "\n"))
+      (niwa-transcript-normalize-properties)
+      (add-hook 'after-change-functions #'gptel--inherit-stickiness nil t)
+      (let* ((position (copy-marker
+                        (car (niwa-tool-render-data-segment-bounds "current"))))
+             (info (list :buffer (current-buffer) :position position
+                         :backend (gptel--make-openai) :model 'fixture
+                         :data (list :messages []) :tool-use '((:id "current")))))
+        (when silent-edit
+          (with-silent-modifications (put-text-property 1 2 'gptel 'response)))
+        (niwa-reminders--write-injection-record
+         info (current-buffer) '((:type fixture :body "Guidance")) 'mid-turn)
+        (should (eq 'niwa-hook-audit (get-text-property (1- position) 'gptel)))
+        (niwa-history-note-dispatch info)
+        (let ((inhibit-modification-hooks t))
+          (should (niwa-tool-render-data-update
+                   (current-buffer) "current" '(:status success)))
+          (set-marker position (point-max))
+          (plist-put (plist-get info :data) :messages [(:role "tool" :content "output")])
+          (niwa-history-record-tool-batch info))
+        (let ((restart (niwa-transcript-cache-restart
+                        niwa-transcript--normalization-cache)))
+          (if silent-edit
+              (should (= restart (point-min)))
+            (should (> restart (point-min)))))))))
 
 (niwa-deftest niwa-history--provider
   ()

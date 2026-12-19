@@ -608,8 +608,11 @@ missing marker signals rather than committing unrecorded guidance."
           (niwa--split-open-reasoning-before-user-input info)
           (save-excursion
             (goto-char marker)
-            (insert (niwa--format-hook-audit-record
-                     (niwa-reminders--injection-record entries phase)))
+            ;; The receipt owns its role, not the following gptel segment.
+            (let ((after-change-functions
+                   (remq 'gptel--inherit-stickiness after-change-functions)))
+              (insert (niwa--format-hook-audit-record
+                       (niwa-reminders--injection-record entries phase))))
             (set-marker marker (point))))
         (error "Missing reminder transcript insertion marker")))))
 

@@ -10,6 +10,7 @@
 
 (require 'cl-lib)
 (require 'niwa-transcript-audit)
+(require 'niwa-transcript-source)
 (require 'niwa-utilities)
 (require 'niwa-working-context)
 
@@ -122,13 +123,18 @@ The source digest prevents replay after edits or partial context selection."
                              (insert text)
                              (niwa-transcript-normalize-properties)
                              (niwa-history--prepared-hash (buffer-string)))
-                           :messages (cl-subseq messages count))))
-        (save-excursion
-          (goto-char end)
-          (insert (niwa--format-hook-audit-record record))
-          (set-marker end (point))
-          (goto-char start)
-          (insert opening))
+                           :messages (cl-subseq messages count)))
+             (closing (niwa--format-hook-audit-record record)))
+        ;; gptel displays results with modification hooks inhibited.
+        (niwa-transcript-source-call-with-change
+         start end
+         (lambda ()
+           (save-excursion
+             (goto-char end)
+             (insert closing)
+             (set-marker end (point))
+             (goto-char start)
+             (insert opening))))
         (when (niwa-working-context-enabled-p)
           ;; The source digest uses normalized Org roles, even before autosave.
           (niwa-transcript-normalize-properties)

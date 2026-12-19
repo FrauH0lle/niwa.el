@@ -16,6 +16,7 @@
 (require 'niwa-structs)
 (require 'niwa-tool-media)
 (require 'niwa-transcript-audit)
+(require 'niwa-transcript-source)
 (require 'niwa-history)
 (require 'niwa-utilities)
 
@@ -554,17 +555,18 @@ persisted with the transcript while the provider scrubber keeps it model-hidden.
                            (niwa-tool-render-data-without-owner (caddr block))))
                      (render-data
                       (niwa-tool-render-data--plist-merge existing updates))
-                     (inhibit-modification-hooks t)
                      (inhibit-read-only t))
-                (if block
-                    (niwa-tool-render-data-patch-block
-                     (car block) (cadr block) render-data)
-                  (goto-char end)
-                  (insert
-                   (propertize
-                    (niwa-tool-render-data-format
-                     render-data tool-use-id)
-                    'gptel (get-text-property beg 'gptel))))
+                (niwa-transcript-source-call-with-change
+                 (or (car block) end) (or (cadr block) end)
+                 (lambda ()
+                   (if block
+                       (niwa-tool-render-data-patch-block
+                        (car block) (cadr block) render-data)
+                     (goto-char end)
+                     (insert
+                      (propertize
+                       (niwa-tool-render-data-format render-data tool-use-id)
+                       'gptel (get-text-property beg 'gptel))))))
                 t))))
         (when-let* ((location
                      (niwa-tool-render-data--nested-call-location
