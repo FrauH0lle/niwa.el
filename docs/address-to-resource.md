@@ -966,16 +966,20 @@ buffer, with or without the suggested directory. Type the scheme including
 `://` and press `TAB` to complete from the same metadata as the composer.
 `workspace://` uses the invoking buffer's workspace. Outside a conversation
 it offers `workspace://work/` and `workspace://worktrees/` without listing
-live sessions. Session-relative
-addresses require the owning chat; a catalog retains its originating buffer.
+live sessions. Session-relative addresses require the owning chat; a catalog
+retains its originating buffer and caller restrictions.
 The filename handler is active only in the Find File prompt, not while
 saving, deleting or performing arbitrary file operations. `niwa-uninstall`
 restores ordinary Find File behavior.
 
 Find File and [transcript buttons](view.md) use the same read resolution
 and containment checks. Rendering does not resolve addresses. Physical
-files open in normal visiting buffers; virtual results such as history,
-catalogs and published plans remain previews. A citation such as `:42`,
+files open in normal visiting buffers. Directories display resource listings,
+not Dired. Recursive private work, plan and local output previews stop at
+1,000 filesystem entries; use a narrower address or Read for larger trees.
+Virtual results such as history, catalogs and published plans remain previews.
+Find File previews `artifact://ID` without launching the browser.
+A citation such as `:42`,
 `:42-45` or `#L42` selects the first cited line. Encode literal colons as
 `%3A` and literal hashes as `%23`. A missing resource never
 starts a new file. MCP content and subscription quotas require explicit Read.

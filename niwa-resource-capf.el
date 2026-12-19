@@ -426,7 +426,7 @@ HISTORY is a session transcript prefix when completing conversations."
               scheme (plist-get metadata :shared-root)
               (string-remove-prefix niwa-resource-shared-work-address token)
               metadata niwa-resource-shared-work-address))
-            ((or workspace (and session (niwa-session-workspace session)))
+            (t
              (let ((root-caller
                     (and session
                          (with-current-buffer buffer
@@ -437,13 +437,8 @@ HISTORY is a session transcript prefix when completing conversations."
                  (seq-take
                   (seq-filter
                    (lambda (entry) (string-prefix-p token (car entry)))
-                   (append '(("workspace://worktrees/" . " [Git worktrees]")
-                             ("workspace://work/" . " [workspace working files]"))
-                           (when session
-                             '(("workspace://history/" . " [saved workspace conversations]")
-                               ("workspace://notes/" . " [marked-code notes]")
-                               ("workspace://outbox/" . " [outgoing items and receipts]")))
-                           (when root-caller '(("workspace://requests/" . " [private requests]")))
+                   (append (mapcar (lambda (row) (cons (car row) (format " [%s]" (cdr row))))
+                                   (niwa-resource-workspace-entries session root-caller))
                            (when session (niwa-resource-capf--schedules token session))
                            (when session
                              (mapcar (lambda (link) (cons link " [workspace]"))

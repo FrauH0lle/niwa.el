@@ -132,15 +132,6 @@ Only compressed execution logs can survive takeover outside the manifest."
       (error "Missing or oversized session output"))
     file))
 
-(defun niwa-session-output--published-path (session handle)
-  "Resolve HANDLE to verified storage for an immediate read-only SESSION visit."
-  (when-let* ((entry (assoc handle (niwa-session-output-entries session))))
-    (if-let* ((logical (cdr entry)))
-        (let ((source (niwa-session-output--source session logical)))
-          (niwa-session-artifacts-read-artifact session logical)
-          source)
-      (file-name-concat (niwa-session-save-path session) "tool-results" (concat handle ".gz")))))
-
 (defun niwa-session-output-local-proofs (session handle)
   "Return migrated proofs relative to the local view of SESSION's HANDLE."
   (let ((prefix (if (string-empty-p handle) "" (concat handle "/")))
@@ -156,14 +147,21 @@ Only compressed execution logs can survive takeover outside the manifest."
             (puthash key proof proofs)))))
     (unless (hash-table-empty-p proofs) proofs)))
 
-(defun niwa-session-output-resolve (session handle path async)
+(defun niwa-session-output-resolve (session handle path async &optional inspect)
   "Resolve SESSION output HANDLE at PATH, rechecking migrated evidence.
-ASYNC handlers borrow their own view, so pass them the logical path."
+ASYNC handlers borrow their own view, so pass them the logical path.
+For published output, INSPECT returns a buffer from the verified read
+rather than returning a storage path for a second read."
   (let* ((bindings (unless async
                      (cl-remove-if-not (lambda (item) (equal (plist-get item :handle) handle))
                                        (niwa-session-output-bindings session))))
+         (remote (and (not async) (file-remote-p path)))
+         (entry (and remote (assoc handle (niwa-session-output-entries session))))
+         (logical (cdr entry))
          (source (cond (async path)
-                       ((file-remote-p path) (niwa-session-output--published-path session handle))
+                       (logical (niwa-session-output--source session logical))
+                       (entry (concat path ".gz"))
+                       (remote nil)
                        (t (niwa-execution-spool-physical-path path)))))
     (when (or (not bindings)
               (and source (file-regular-p source) (not (file-symlink-p source))
@@ -174,7 +172,9 @@ ASYNC handlers borrow their own view, so pass them the logical path."
                                       (eq (string-suffix-p ".gz" source) (plist-get item :compressed))
                                       (equal digest (plist-get item :sha256))))
                                bindings))))
-      source)))
+      (cond ((not logical) source)
+            (inspect (niwa-session-artifacts-find-artifact-noselect session logical t))
+            (t (niwa-session-artifacts-read-artifact session logical) source)))))
 
 (defun niwa-session-output-with-view (session handle operation callback executor)
   "Run EXECUTOR on verified SESSION output HANDLE for OPERATION.

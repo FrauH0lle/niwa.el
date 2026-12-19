@@ -1452,20 +1452,22 @@ content, not a read failure.\n</system-reminder>"
                 niwa--session filename 'read dedup-offset limit))
              content)))))))))
 
-(defun niwa-tool-fs-read--resource-directory (path address k)
-  "Call K with a logical listing for resource ADDRESS rooted at PATH."
-  (condition-case err
-      (if (string-prefix-p "workspace://work/" address)
-          (funcall k (niwa-working-note-files-listing path address))
-        (niwa-tool-fs-read-list-directory
-       path
-       (lambda (listing)
-         (pcase-let ((`(,entries . ,truncated) listing))
-           (funcall k (niwa-tool-fs-read--resource-listing
-                       path address entries truncated))))))
-    (error
-     (error "Cannot read resource %s: %s"
-            address (error-message-string err)))))
+(defun niwa-tool-fs-read-resource-directory (path address k &optional fail)
+  "Call K with a logical listing for resource ADDRESS rooted at PATH.
+If provided, call FAIL with a synchronous or asynchronous error."
+  (let ((niwa-tool-fs-read--fail (or fail niwa-tool-fs-read--fail))
+        (niwa-tool-fs-read--resource-address address))
+    (condition-case err
+        (if (string-prefix-p "workspace://work/" address)
+            (funcall k (niwa-working-note-files-listing path address))
+          (niwa-tool-fs-read-list-directory
+           path
+           (lambda (listing)
+             (pcase-let ((`(,entries . ,truncated) listing))
+               (funcall k (niwa-tool-fs-read--resource-listing path address entries truncated))))))
+      (error
+       (if fail (funcall fail err)
+         (error "Cannot read resource %s: %s" address (error-message-string err)))))))
 
 (defun niwa-tool-fs-read--resource-listing (path address entries truncated)
   "Return resource ADDRESS's listing of ENTRIES under PATH, TRUNCATED or not."
@@ -1636,7 +1638,7 @@ from a private copy the read releases."
       (error "Memory resources only support text reads"))
     (let ((niwa-tool-fs-read--resource-address address))
       (if (file-directory-p path)
-          (niwa-tool-fs-read--resource-directory path address k)
+          (niwa-tool-fs-read-resource-directory path address k)
         (let ((read-args (copy-sequence args)))
           (plist-put read-args :file_path path)
           (niwa-tool-fs-read--file read-args k)))))))

@@ -165,7 +165,7 @@ Like TRAMP, return cached data unless `remote-file-name-inhibit-cache' is t."
            (root-result (plist-get (niwa-resource-execute
                                    (niwa-resource-prepare 'read "workspace://work/" (list :session session))) :result))
            descendant)
-      (niwa-tool-fs-read--resource-directory directory "workspace://work/nested" (lambda (text) (setq descendant text)))
+      (niwa-tool-fs-read-resource-directory directory "workspace://work/nested" (lambda (text) (setq descendant text)))
       (should (string-search "workspace://work/nested/a%20b.MD\tage=14.00d" root-result))
       (should (string-search "age-ready; capture/application safety checks pending heading=Actual heading" descendant))
       (should (string-search "data.json\tage=" descendant))
@@ -196,7 +196,7 @@ Like TRAMP, return cached data unless `remote-file-name-inhibit-cache' is t."
     (let ((root-result (plist-get (niwa-resource-execute
                                   (niwa-resource-prepare 'read "workspace://work/" (list :session session))) :result))
           descendant)
-      (niwa-tool-fs-read--resource-directory directory "workspace://work/nested" (lambda (text) (setq descendant text)))
+      (niwa-tool-fs-read-resource-directory directory "workspace://work/nested" (lambda (text) (setq descendant text)))
       (dolist (listing (list root-result descendant))
         (dolist (name '("payload.txt" "payload.json"))
           (should (string-search (concat "workspace://work/nested/" name "\tage=14.00d") listing)))

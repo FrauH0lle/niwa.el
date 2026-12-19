@@ -41,6 +41,8 @@
                                (partial (concat prefix "two"))
                                (completed (try-completion partial table)))
                           (should (equal completed (concat prefix "two%20words.el")))
+                          (should (test-completion completed table #'file-exists-p))
+                          (should-not (test-completion (concat completed "x") table #'file-exists-p))
                           (should (equal (all-completions partial table) '("two%20words.el")))
                           (should-not (find-file-name-handler "https://example.invalid/" 'file-name-completion))
                           (should-not (find-buffer-visiting file))
@@ -81,6 +83,9 @@
           (should (= 1 (line-number-at-pos)))
           (niwa-find-file-around #'find-file "niwa://docs/manual.md:2")
           (should (= 2 (line-number-at-pos)))
+          (narrow-to-region (point-min) (line-beginning-position 2))
+          (niwa-find-file-around #'find-file "niwa://docs/manual.md:3")
+          (should (looking-at-p "third"))
           (should-not buffer-read-only)
           (should (buffer-modified-p)))
       (when (buffer-live-p buffer)
@@ -95,14 +100,69 @@
             (setq-local niwa--workspace (niwa-workspace--create :root root))
             (should (equal (sort (mapcar #'car (niwa-resource-completions "workspace://" niwa--workspace)) #'string<)
                            '("workspace://work/" "workspace://worktrees/")))
-            (niwa-find-file-around #'find-file "workspace://")
-            (setq shown (get-buffer "*workspace://*"))
+            (cl-letf (((symbol-function 'display-buffer) (lambda (buf &rest _) (setq shown buf))))
+              (niwa-find-file-around #'find-file "workspace://"))
             (with-current-buffer shown
               (should (string-search root (buffer-string)))
               (should (string-search "workspace://work/" (buffer-string)))
               (should-not (string-search "workspace://requests/" (buffer-string))))
             (should-error (niwa-find-file-around #'find-file "workspace://history/") :type 'user-error)))
       (when (buffer-live-p shown) (kill-buffer shown))
+      (delete-directory root t)))
+  :doc "subdirectories show the canonical listing instead of opening Dired"
+  (let* ((root (make-temp-file "niwa-find-nested-" t))
+         (dir (file-name-concat root ".niwa" "shared" "nested")) shown)
+    (unwind-protect
+        (with-temp-buffer
+          (setq-local niwa--workspace (niwa-workspace--create :root root))
+          (make-directory dir t)
+          (with-temp-file (file-name-concat dir "a b.md") (insert "# Heading\n"))
+          (cl-letf (((symbol-function 'display-buffer) (lambda (buf &rest _) (setq shown buf))))
+            (niwa-find-file-around #'find-file "workspace://work/nested/"))
+          (with-current-buffer shown
+            (should (derived-mode-p 'special-mode))
+            (should (string-search "workspace://work/nested/a%20b.md" (buffer-string)))
+            (should (string-search "heading=Heading" (buffer-string)))))
+      (when (buffer-live-p shown) (kill-buffer shown))
+      (delete-directory root t)))
+  :doc "remote completion retains static workspace choices without detecting a remote project"
+  (with-temp-buffer
+    (let ((default-directory "/ssh:example.invalid:/project/")
+          (niwa-workspace-functions (list (lambda () (ert-fail "Probed remote workspace"))))
+          (niwa-find-file--origin (current-buffer))
+          (niwa-find-file--directory "")
+          (niwa-find-file--workspace nil)
+          (niwa-find-file--candidates nil))
+      (dolist (cached (list nil (niwa-workspace--create :root default-directory)))
+        (setq-local niwa--workspace cached)
+        (should (equal (sort (niwa-find-file--handler 'file-name-all-completions "" "workspace://") #'string<)
+                       '("work/" "worktrees/")))
+        (should (eq cached niwa-find-file--workspace)))))
+  :doc "non-root callers cannot open private requests through Find File"
+  (with-temp-buffer
+    (setq-local niwa--session (niwa-session--create :workspace (niwa-workspace--create :root default-directory))
+                niwa--current-request (niwa-request--create :session niwa--session :origin "/root/worker"))
+    (should (string-search "Private requests are available only to /root"
+                           (error-message-string
+                            (should-error (niwa-find-file-around #'find-file "workspace://requests/")
+                                          :type 'user-error)))))
+  :doc "recursive previews count directories against their budget without truncating Read"
+  (let* ((root (make-temp-file "niwa-find-preview-" t))
+         (dir (file-name-concat root "local" "nested"))
+         (session (niwa-session--create :workspace (niwa-workspace--create :root root)
+                                        :session-id "owner" :save-path root))
+         (address "sessions://current/work/"))
+    (unwind-protect
+        (progn
+          (make-directory dir t)
+          (with-temp-file (file-name-concat dir "note.md") (insert "text"))
+          (should-error (niwa-resource-execute
+                         (niwa-resource-prepare 'read address (list :session session :preview-limit 1)))
+                        :type 'niwa-resource-unavailable)
+          (dolist (limit '(nil 2))
+            (let* ((context (list :session session :preview-limit limit))
+                   (result (niwa-resource-execute (niwa-resource-prepare 'read address context))))
+              (should (string-search "work/nested/note.md" (plist-get result :result))))))
       (delete-directory root t)))
   :doc "ordinary paths and foreign schemes pass through, rejected resources never fall back"
   (with-temp-buffer

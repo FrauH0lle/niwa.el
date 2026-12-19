@@ -15,14 +15,13 @@
 
 ;; `niwa-view-markdown'
 (autoload 'niwa-view-resource-origin "niwa-view-markdown")
+(autoload 'niwa-view-resource-workspace "niwa-view-markdown")
 (autoload 'niwa-view--visit-resource "niwa-view-markdown")
-
-;; `niwa-workspace'
-(autoload 'niwa-workspace-detect "niwa-workspace")
 
 (defvar niwa-find-file--origin nil)
 (defvar niwa-find-file--directory nil)
 (defvar niwa-find-file--workspace nil)
+(defvar niwa-find-file--candidates nil)
 
 (defun niwa-find-file--handler (operation name &optional directory _predicate)
   "Handle filename OPERATION for resource NAME in DIRECTORY during Find File."
@@ -30,6 +29,8 @@
     ;; Return the bare address before Emacs records it in file-name-history.
     ('substitute-in-file-name (string-remove-prefix niwa-find-file--directory name))
     ('expand-file-name name)
+    ;; Confirm only an offered completion; the visit still checks availability.
+    ('file-exists-p (assoc (string-remove-prefix niwa-find-file--directory name) niwa-find-file--candidates))
     ((or 'file-name-completion 'file-name-all-completions)
      (when-let* (((buffer-live-p niwa-find-file--origin))
                  (origin (with-current-buffer niwa-find-file--origin (niwa-view-resource-origin)))
@@ -37,19 +38,18 @@
        (with-current-buffer origin
          (let* ((prefix (string-remove-prefix niwa-find-file--directory directory))
                 (token (concat prefix name)))
-           (when (and (not niwa-find-file--workspace) (not niwa--session)
-                      (string-match-p "\\`\\(?:workspace\\|memory\\)://" token)
-                      (not (file-remote-p default-directory)))
-             (setq niwa-find-file--workspace (or niwa--workspace (niwa-workspace-detect))))
+           (unless niwa-find-file--workspace
+             (setq niwa-find-file--workspace (niwa-view-resource-workspace token t)))
+           (setq niwa-find-file--candidates (niwa-resource-completions token niwa-find-file--workspace))
            (let ((candidates
                   (mapcar (lambda (entry) (string-remove-prefix prefix (car entry)))
-                          (niwa-resource-completions token niwa-find-file--workspace))))
+                          niwa-find-file--candidates)))
              (if (eq operation 'file-name-completion)
                  (try-completion name candidates)
                candidates))))))))
 
 (put 'niwa-find-file--handler 'operations
-     '(substitute-in-file-name expand-file-name file-name-completion file-name-all-completions))
+     '(substitute-in-file-name expand-file-name file-exists-p file-name-completion file-name-all-completions))
 
 (defun niwa-find-file--read ()
   "Read Find File arguments, accepting addresses with or without the prefill."
@@ -58,6 +58,7 @@
           (if insert-default-directory
               (minibuffer-maybe-quote-filename (abbreviate-file-name default-directory)) ""))
          (niwa-find-file--workspace nil)
+         (niwa-find-file--candidates nil)
          (regexp (concat "\\`\\(?:" (regexp-quote niwa-find-file--directory) "\\)?"
                          (regexp-opt (mapcar #'symbol-name niwa-resource-supported-schemes)) "://"))
          (file-name-handler-alist (cons (cons regexp #'niwa-find-file--handler) file-name-handler-alist)))

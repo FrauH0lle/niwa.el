@@ -715,15 +715,10 @@ Only accept a unique trusted receipt adjacent to the exact message envelope."
        (format "Workspace: %s\nProject root: %s\nExecution target: %s\nLive observation: %s\n"
                (or (niwa-workspace-name workspace) root) root
                (niwa-execution-target-label target) (format-time-string "%FT%T%z"))
-       "workspace://worktrees/ - Git worktrees\n"
-       "workspace://work/ - Temporary shared working files and handoffs\n"
+       (mapconcat (lambda (row) (concat (car row) " - " (cdr row) "\n"))
+                  (niwa-resource-workspace-entries session (niwa-resource-root-caller-p context)))
        (if (not session) "Open from a conversation for session-specific resources."
-         (concat "workspace://history/ - Saved workspace conversations\n"
-                 (when (niwa-resource-root-caller-p context)
-                   "workspace://requests/ - Your private delegated requests\n")
-                 "workspace://notes/ - Marked-code notes\n"
-                 "workspace://outbox/ - Outgoing items and receipts\n"
-                 "sessions:// - Workspace roots and mail targets"
+         (concat "sessions:// - Workspace roots and mail targets"
                  (when (niwa-workspace-resource-schedules-p session) "\nworkspace://schedules/ - Workspace jobs")
                  (when (niwa-workspace-inbox-resource-available-p session)
                    (concat "\nworkspace://connections/ - Accepted connections and capabilities"

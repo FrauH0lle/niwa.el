@@ -43,7 +43,7 @@
 (declare-function niwa-resource-parse-address "niwa-resource" (address))
 (declare-function niwa-resource-prepare "niwa-resource" (operation address context))
 (autoload 'niwa-resource-execute "niwa-resource")
-(autoload 'niwa-resource-attempt-output-logical "niwa-resource")
+(autoload 'niwa-resource-error-message "niwa-resource")
 (autoload 'niwa-resource-parse-address "niwa-resource")
 (autoload 'niwa-resource-prepare "niwa-resource")
 
@@ -73,6 +73,12 @@
 (declare-function niwa-tool-editing-view "niwa-tool-editing" (components callback &optional search))
 (autoload 'niwa-tool-editing-view "niwa-tool-editing")
 
+;; `niwa-tool-fs-read'
+(autoload 'niwa-tool-fs-read-resource-directory "niwa-tool-fs-read")
+
+;; `niwa-turn'
+(autoload 'niwa-current-origin "niwa-turn")
+
 ;; `niwa-utilities'
 (autoload 'niwa-diagnostic-format "niwa-utilities")
 (autoload 'niwa-diagnostic-scope "niwa-utilities")
@@ -96,6 +102,7 @@
 
 ;; `niwa-workspace'
 (autoload 'niwa-workspace "niwa-workspace")
+(autoload 'niwa-workspace-detect "niwa-workspace")
 
 (require 'niwa-mention-bindings)
 (require 'niwa-view-path)
@@ -274,7 +281,9 @@ Both sources consulted here are already in memory."
                     (goto-char (point-min))
                     (forward-line (1- line))
                     (point))))
-    (unless (<= (point-min) position (point-max)) (widen))
+    (unless (and (<= (point-min) position)
+                 (or (< position (point-max)) (= (point-max) (1+ (buffer-size)))))
+      (widen))
     (goto-char position)
     (when window (set-window-point window position))))
 
@@ -309,9 +318,8 @@ Both sources consulted here are already in memory."
   "Text properties that make rendered text act like a link.")
 
 (defconst niwa-view--resource-address-regexp
-  (concat "\\(?:\\(?:skill\\|memory\\|niwa\\|info\\|workspace\\|sessions\\|tools\\)://"
-          "[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]"
-          "\\|\\(?:niwa\\|info\\|workspace\\|sessions\\|memory\\|tools\\)://\\)")
+  (concat "\\(?:skill\\|memory\\|niwa\\|info\\|workspace\\|sessions\\|tools\\)://"
+          "\\(?:[^][ \t\n`'\"()<>{}]*[^][ \t\n`'\"()<>{}.,;:!?]\\)?")
   "Regexp matching a resource address the view can open.
 Trailing sentence punctuation is not part of the address.")
 
@@ -322,8 +330,15 @@ Trailing sentence punctuation is not part of the address.")
   "Return the caller buffer for resource visits and completion."
   (or niwa-view--catalog-origin niwa--data-buffer (current-buffer)))
 
-(defun niwa-view--visit-resource (address &optional here)
-  "Open ADDRESS on demand, visiting files in the current window if HERE."
+(defun niwa-view-resource-workspace (address &optional completing)
+  "Find ADDRESS's workspace without remote probes when COMPLETING."
+  (when (and (not niwa--session) (string-match-p "\\`\\(?:workspace\\|memory\\)://" address))
+    (if completing
+        (or niwa--workspace (unless (file-remote-p default-directory) (niwa-workspace-detect)))
+      (niwa-workspace))))
+
+(defun niwa-view--visit-resource (address &optional find-file-p)
+  "Open ADDRESS.  FIND-FILE-P visits files in place and previews virtual items."
   (let ((origin (niwa-view-resource-origin))
         (catalog niwa-view--catalog-origin)
         (scope (niwa-diagnostic-scope (current-buffer))) line)
@@ -346,7 +361,7 @@ Trailing sentence punctuation is not part of the address.")
       (niwa-diagnostic-user-error scope "Use read %s to fetch account-wide subscription quotas" address))
      ((and (not catalog) (not line) (string-match "\\`workspace://notes/\\([^/]+\\)\\'" address))
       (niwa-view--visit-note (match-string 1 address) address))
-     ((and (not line) (string-match "\\`artifact://\\([a-zA-Z0-9_-]+\\)\\'" address))
+     ((and (not find-file-p) (not line) (string-match "\\`artifact://\\([a-zA-Z0-9_-]+\\)\\'" address))
       (with-current-buffer origin
         (let* ((id (match-string 1 address))
                (workspace (and niwa--session (niwa-session-workspace niwa--session))))
@@ -355,26 +370,23 @@ Trailing sentence punctuation is not part of the address.")
            (and workspace (eq (niwa-artifact-backend-kind workspace id) 'html) "artifact")))))
      (t
       (when-let* ((buffer (with-current-buffer origin (niwa-view--display-resource address line))))
-        (let ((window (if here (selected-window)
+        (let ((window (if find-file-p (selected-window)
                         (display-buffer buffer '(nil (inhibit-same-window . t))))))
-          (cond (here (pop-to-buffer-same-window buffer))
+          (cond (find-file-p (pop-to-buffer-same-window buffer))
                 ((and window (not (string-prefix-p "niwa://docs/" address))) (select-window window)))
           (when line
             (with-current-buffer buffer (niwa-view--goto-citation line window)))
           buffer))))))
 
-(defun niwa-view--resource-file-buffer (path address attempt)
-  "Return the file buffer for PATH and canonical ADDRESS resolved by ATTEMPT."
+(defun niwa-view--resource-file-buffer (path address)
+  "Return the file buffer for PATH and canonical ADDRESS."
   (unless (file-exists-p path)
     (error "Nothing to open for %s" address))
-  (let ((editable (string-match-p "\\`\\(?:workspace://work/\\|sessions://[^/]+/work/\\|memory://\\)" address)))
-    (if-let* ((logical (and (not (string-suffix-p ".log.gz" path))
-                            (niwa-resource-attempt-output-logical attempt))))
-        (niwa-session-artifacts-find-artifact-noselect niwa--session logical t)
-      (let* ((read-only (not (or editable (find-buffer-visiting path))))
-             (buffer (find-file-noselect path)))
-        (when read-only (with-current-buffer buffer (read-only-mode 1)))
-        buffer))))
+  (let* ((editable (string-match-p "\\`\\(?:workspace://work/\\|sessions://[^/]+/work/\\|memory://\\)" address))
+         (read-only (not (or editable (find-buffer-visiting path))))
+         (buffer (find-file-noselect path)))
+    (when read-only (with-current-buffer buffer (read-only-mode 1)))
+    buffer))
 
 (defun niwa-view--visit-note (identity label)
   "Jump to open note IDENTITY, or preview a retained UUID document.
@@ -419,9 +431,7 @@ Resolution waits for the click, so a redraw does no note lookup."
 (defun niwa-view--display-resource (address &optional line)
   "Return a file buffer for ADDRESS, or preview a virtual result at LINE."
   (let* ((origin (current-buffer))
-         (workspace (and (not niwa--session)
-                         (string-match-p "\\`\\(?:workspace\\|memory\\)://" address)
-                         (niwa-workspace)))
+         (workspace (niwa-view-resource-workspace address))
          (scope (niwa-diagnostic-scope (or workspace origin))) preview)
     (cl-labels ((open-preview ()
                   (setq preview (generate-new-buffer (format "*%s*" address)))
@@ -461,29 +471,40 @@ Resolution waits for the click, so a redraw does no note lookup."
                         (set-buffer-modified-p nil)))))
                 (failed (reason) (show (niwa-diagnostic-format scope "%s" reason))))
       (condition-case err
-          (let ((attempt (niwa-resource-prepare 'read address (list :session niwa--session :buffer origin
-                                                                    :workspace workspace))))
-            (niwa-resource-execute
-             attempt
-             (lambda (target canonical)
-               (if (stringp target)
-                   (niwa-view--resource-file-buffer target canonical attempt)
-                 (open-preview)
-                 (cond
-                  ((plist-get target :shared-view)
-                   (niwa-tool-editing-view
-                    (plist-get target :shared-view)
-                    (lambda (view)
-                      (if-let* ((text (plist-get view :text))) (show text canonical)
-                        (failed (or (plist-get view :error) "No text preview available"))))))
-                  ((plist-get target :history-caller)
-                   (niwa-history-search-start
-                    (lambda (result)
-                      (if (eq (plist-get result :status) 'error)
-                          (failed (plist-get result :result))
-                        (show (plist-get result :result) canonical))) nil target))
-                  (t (show (plist-get target :result) canonical)))
-                 nil))))
+          (pcase-let* ((context (list :session niwa--session :buffer origin :workspace workspace
+                                      :invocation niwa--agent-invocation :origin (niwa-current-origin)
+                                      :inspect-output t :preview-limit 1000))
+                       ;; Bound discovery and remote verification, not native file hooks.
+                       (`(,target . ,canonical)
+                        (with-timeout (5 (error "Resource lookup timed out: %s" address))
+                          (niwa-resource-execute (niwa-resource-prepare 'read address context) #'cons))))
+            (cond
+             ((bufferp target) target)
+             ((and (stringp target) (not (file-directory-p target)))
+              (condition-case failure
+                  (niwa-view--resource-file-buffer target canonical)
+                (error (error "%s" (niwa-resource-error-message failure canonical (list target))))))
+             (t
+              (open-preview)
+              (cond
+               ((stringp target)
+                (niwa-tool-fs-read-resource-directory
+                 target canonical (lambda (text) (show text canonical))
+                 (lambda (failure) (failed (niwa-resource-error-message failure canonical (list target))))))
+               ((plist-get target :shared-view)
+                (niwa-tool-editing-view
+                 (plist-get target :shared-view)
+                 (lambda (view)
+                   (if-let* ((text (plist-get view :text))) (show text canonical)
+                     (failed (or (plist-get view :error) "No text preview available"))))))
+               ((plist-get target :history-caller)
+                (niwa-history-search-start
+                 (lambda (result)
+                   (if (eq (plist-get result :status) 'error)
+                       (failed (plist-get result :result))
+                     (show (plist-get result :result) canonical))) nil target))
+               (t (show (plist-get target :result) canonical)))
+              nil)))
         (error (failed (error-message-string err))
                (niwa-diagnostic-user-error scope "%s" (error-message-string err)))))))
 

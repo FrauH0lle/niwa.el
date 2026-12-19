@@ -352,6 +352,11 @@
           (with-temp-file file (insert "changed"))
           (cl-letf (((symbol-function 'display-buffer) (lambda (buf &rest _) (setq preview buf)))
                     ((symbol-function 'niwa-browser-open-item) (lambda (&rest _) (ert-fail "Opened parent"))))
+            (niwa-view--visit-resource "artifact://page" t)
+            (with-current-buffer preview
+              (should buffer-read-only)
+              (should (string-search "artifact://page" (buffer-string))))
+            (kill-buffer preview)
             (niwa-view--visit-resource "artifact://page/versions/1:2" t)
             (with-current-buffer preview
               (should buffer-read-only)
@@ -379,6 +384,7 @@
         (should-not opened))))
   :doc "encoded working files reuse the edited buffer and jump to a Markdown citation"
   (let* ((root (make-temp-file "niwa-resource-link-" t))
+         (niwa-resource--shared-accesses (make-hash-table :test #'equal))
          (workspace (niwa-workspace--create :root root))
          (file (file-name-concat root ".niwa" "shared" "note:2.el"))
          buffer)
@@ -409,6 +415,12 @@
         (with-current-buffer buffer (set-buffer-modified-p nil))
         (kill-buffer buffer))
       (delete-directory root t)))
+  :doc "skill catalogs are clickable in prose and Markdown"
+  (with-temp-buffer
+    (insert "skill:// and [skills](skill://)")
+    (niwa-view--decorate-markdown-in-range (point-min) (point-max))
+    (dolist (button (list (button-at (point-min)) (next-button (point-min))))
+      (should (equal "skill://" (button-get button 'niwa-view-url)))))
   :doc "bare resource buttons dispatch working files and history, but not old artifact prose"
   (with-temp-buffer
     (insert "See `sessions://current/work/notes.md`, sessions://here/history/root/review and artifact://ab12/view.png.\n"
