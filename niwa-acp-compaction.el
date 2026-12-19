@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'niwa-engine)
+(require 'niwa-claude-code-usage)
 (require 'niwa-compact-evidence)
 (require 'niwa-compact-target)
 (require 'niwa-execution-transcript)
@@ -26,8 +27,24 @@
 ;; `niwa-view-redraw'
 (declare-function niwa-view--full-rerender "niwa-view-redraw")
 
-(defun niwa-acp-compaction--apply (owner state summary)
-  "Replace OWNER's compacted history according to STATE and SUMMARY."
+(defvar-local niwa-acp-compaction--rotations nil
+  "Applied (SESSION-ID . COMPACTION-ID) pairs in this live transcript.
+These identify repeated lifecycle events, not summaries reissued under new IDs.")
+
+(defun niwa-acp-compaction--applied (owner state key)
+  "Retire OWNER's STATE and KEY once the transcript replacement must not repeat."
+  (push key niwa-acp-compaction--rotations)
+  (plist-put state :terminal "completed")
+  (plist-put state :chunks nil)
+  (set-marker (plist-get state :start) nil)
+  ;; Settlement reads these markers even if publication or cleanup fails.
+  (set-marker (plist-get (niwa-engine-info owner) :position) (point-max) (current-buffer))
+  (dolist (field '(:tracking-marker :reasoning-marker :tool-marker :reasoning-block))
+    (setf (niwa-engine-info owner)
+          (plist-put (niwa-engine-info owner) field nil))))
+
+(defun niwa-acp-compaction--apply (owner state summary key)
+  "Replace OWNER's history with SUMMARY from STATE, recording applied KEY."
   (let* ((info (niwa-engine-info owner))
          (root-p (niwa-request-p owner))
          (session (if root-p (niwa-request-session owner)
@@ -43,10 +60,23 @@
                               (gptel-backend-name backend) "External agent"))
                   summary))
     (if root-p
-        (progn
-          (niwa-session-artifacts-rotate-segment
-           session (current-buffer) summary
-           :tail-text tail :archive-text (niwa-execution-transcript-archive-text plan))
+        (let ((bounds (mapcar (lambda (marker) (cons marker (marker-position marker)))
+                              (delq nil (list start (plist-get info :position)
+                                              (plist-get info :tracking-marker))))))
+          (unless (niwa-session-artifacts-rotate-segment
+                   session (current-buffer) summary :tail-text tail
+                   :archive-text (niwa-execution-transcript-archive-text plan)
+                   :after-rewrite
+                   (lambda (retained)
+                     (if (not retained)
+                         ;; Erasure also collapsed the post-response bounds.
+                         (pcase-dolist (`(,marker . ,position) bounds)
+                           (set-marker marker position))
+                       (niwa-acp-compaction--applied owner state key)
+                       (setf (niwa-engine-info owner)
+                             (plist-put (niwa-engine-info owner) :niwa-native-no-edit t))
+                       (niwa-claude-code-usage-meter-compacted owner))))
+            (error "Native compaction did not publish a successor segment"))
           (niwa-execution-transcript-commit-archive (current-buffer) plan)
           ;; As after local compaction: the summary replaced file contents.
           (when-let* ((reminder (niwa-compact-target-file-reference-reminder-body
@@ -58,23 +88,31 @@
         (setq target (plist-put target :execution-archive-plan plan))
         (setq target (plist-put target :native-history-record
                                 (plist-get info :niwa-claude-history)))
+        (setq target (plist-put target :after-rewrite
+                                (lambda () (niwa-acp-compaction--applied owner state key))))
         (niwa-compact-target-call target :apply summary tail nil nil t 0)
-        (niwa-compact-target-call target :complete t)))
-    ;; Rotation replaces the buffer and collapses old stream markers.  Resume
-    ;; insertion after the retained text, as gptel's own compaction does.
-    (set-marker (plist-get info :position) (point-max) (current-buffer))
-    (dolist (key '(:tracking-marker :reasoning-marker :tool-marker :reasoning-block))
-      (setf (niwa-engine-info owner)
-            (plist-put (niwa-engine-info owner) key nil)))
-    (when (buffer-live-p niwa--view-buffer)
-      (with-current-buffer niwa--view-buffer (niwa-view--full-rerender)))))
+        (niwa-compact-target-call target :complete t)))))
 
-(defun niwa-acp-compaction-observe (owner update)
-  "Apply an ACP compaction UPDATE for admitted OWNER in its owning buffer.
-Completed identities remain recorded for this turn so terminal enrichment cannot
-rotate twice. A terminal summary supersedes streamed chunks when both arrive."
+(defun niwa-acp-compaction--finish (owner state summary key)
+  "Apply SUMMARY and redraw OWNER's retained replacement for STATE and KEY."
+  (let (failure)
+    (condition-case err
+        (niwa-acp-compaction--apply owner state summary key)
+      ((error quit) (setq failure err)))
+    ;; A secondary display error must not mask a publication failure or quit.
+    (unwind-protect
+        (when (and (plist-get state :terminal) (buffer-live-p niwa--view-buffer))
+          (with-current-buffer niwa--view-buffer (niwa-view--full-rerender)))
+      (when failure (signal (car failure) (cdr failure))))))
+
+(defun niwa-acp-compaction-observe (owner session-id update &optional flush)
+  "Apply native SESSION-ID's compaction UPDATE in admitted OWNER's buffer.
+Ignore terminal enrichment and already applied IDs across prompt resumes.
+Call FLUSH with OWNER only for a live lifecycle update, before taking markers.
+A terminal summary supersedes streamed chunks when both arrive."
   (let* ((info (niwa-engine-info owner))
          (id (alist-get 'compactionId update))
+         (key (cons session-id id))
          (kind (alist-get 'sessionUpdate update))
          (status (alist-get 'status update))
          (states (plist-get info :niwa-acp-compactions))
@@ -83,7 +121,7 @@ rotate twice. A terminal summary supersedes streamed chunks when both arrive."
       (error "Isolated compaction cannot replace root history"))
     (unless (and (stringp id) (not (string-empty-p id)))
       (error "ACP compaction has no identity"))
-    (unless (plist-get state :terminal)
+    (unless (or (plist-get state :terminal) (member key niwa-acp-compaction--rotations))
       (cond
        ((equal kind "compaction_summary_chunk")
         (when state
@@ -93,6 +131,7 @@ rotate twice. A terminal summary supersedes streamed chunks when both arrive."
               (error "ACP compaction summary is not text"))
             (plist-put state :chunks (cons (alist-get 'text content) (plist-get state :chunks))))))
        ((equal kind "compaction_update")
+        (when flush (funcall flush owner))
         (unless state
           (when (cl-some (lambda (entry) (not (plist-get (cdr entry) :terminal))) states)
             (error "ACP reported overlapping compactions"))
@@ -119,10 +158,7 @@ rotate twice. A terminal summary supersedes streamed chunks when both arrive."
                     (apply #'concat (reverse (plist-get state :chunks))))))
              (when (string-empty-p (string-trim summary))
                (error "Agent completed compaction without a retained summary"))
-             (niwa-acp-compaction--apply owner state summary)
-             (plist-put state :terminal status)
-             (plist-put state :chunks nil)
-             (set-marker (plist-get state :start) nil)))
+             (niwa-acp-compaction--finish owner state summary key)))
           (_ (error "Unknown ACP compaction status: %s" status))))))))
 
 (provide 'niwa-acp-compaction)

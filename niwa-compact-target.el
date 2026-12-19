@@ -498,6 +498,10 @@ HOOK-AUDITS are stored beside SUMMARY.  Return the recovery archive path."
       (plist-put record :input-boundary
                  (cons 0 (- (point-max)
                             (niwa-session-artifacts-content-start (current-buffer))))))
+    ;; Save failure leaves the rewritten child buffer in place.  Retry the
+    ;; save, not the rewrite, even if an after-save hook signals.
+    (when-let* ((after-rewrite (plist-get target :after-rewrite)))
+      (funcall after-rewrite))
     (unless (niwa-agent-conversation-save invocation)
       (error "Could not persist compacted agent transcript"))
     (setf (niwa-session-workspace-instruction-hashes session)

@@ -194,6 +194,7 @@
 (declare-function niwa-session-publication-discard-rolled-back
                   "niwa-session-publication" (session &optional failure))
 (declare-function niwa-session-publication-logical-path-p "niwa-session-publication" (path))
+(declare-function niwa-session-publication-pending-checkpoint-p "niwa-session-publication" (session checkpoint))
 (declare-function niwa-session-publication-prune-committed "niwa-session-publication" (session artifacts))
 (declare-function niwa-session-publication-publish "niwa-session-publication" (session artifacts &optional require-commit prepared token))
 (declare-function niwa-session-publication-retry-pending "niwa-session-publication" (session))
@@ -209,6 +210,8 @@
 (autoload 'niwa-session-publication-discard-rolled-back
   "niwa-session-publication")
 (autoload 'niwa-session-publication-logical-path-p
+  "niwa-session-publication")
+(autoload 'niwa-session-publication-pending-checkpoint-p
   "niwa-session-publication")
 (autoload 'niwa-session-publication-prune-committed
   "niwa-session-publication")
@@ -281,7 +284,7 @@
 (autoload 'so-long-inhibit "so-long")
 
 (defvar niwa-session-artifacts-require-agent-commit-p nil
-  "Non-nil while an acknowledged agent mutation requires immediate commit.")
+  "Non-nil for agent mutations and native history saves requiring immediate commit.")
 
 ;;
 ;;; Buffer persistence
@@ -1626,7 +1629,7 @@ ignored."
   "Sessions whose checkpoint bytes and metadata are being prepared.")
 
 (defvar niwa-session-artifacts--terminal-sessions nil
-  "Sessions with tentative terminal registry and RESULT state.")
+  "Sessions with tentative terminal registry, RESULT or native history state.")
 
 (defun niwa-session-artifacts-call-with-checkpoint (session function)
   "Call FUNCTION while excluding nested SESSION transcript checkpoint writers.
@@ -2883,7 +2886,7 @@ CHECKPOINT carries the identities and root fields frozen with these segments."
 
 (cl-defun niwa-session-artifacts-rotate-segment
     (session buffer summary &key tail-text pending-text archive-text
-             truncated-tail-p)
+             truncated-tail-p after-rewrite)
   "Finalize SESSION's current segment and start a new one with SUMMARY.
 
 Advance SESSION's segment number and build the successor in a temporary
@@ -2897,6 +2900,9 @@ properties.  ARCHIVE-TEXT contains durable hidden records replacing
 execution rows removed by compaction.  PENDING-TEXT is an
 inserted-but-unsent prompt region.
 TRUNCATED-TAIL-P is recorded as segment metadata when non-nil.
+Call AFTER-REWRITE in BUFFER with t for a retained successor (including
+pending publication) or nil after restoring the predecessor.  This is not
+a save receipt.
 
 Requires SESSION to have a `save-path' (i.e., to have been lazily
 materialized).  Returns the new segment's absolute path on success,
@@ -2910,14 +2916,16 @@ nil if SESSION is not yet materialized."
          (niwa-session-artifacts--rotate-segment
           session buffer summary :tail-text tail-text :pending-text pending-text
           :archive-text archive-text :truncated-tail-p truncated-tail-p
+          :after-rewrite after-rewrite
           :acknowledged (niwa-session-artifacts--acknowledged-mail session)))))))
 
 (cl-defun niwa-session-artifacts--rotate-segment
     (session buffer summary &key tail-text pending-text archive-text
-             truncated-tail-p acknowledged)
+             truncated-tail-p acknowledged after-rewrite)
   "Perform SESSION's guarded segment rotation in BUFFER using SUMMARY.
 TAIL-TEXT, PENDING-TEXT, ARCHIVE-TEXT and TRUNCATED-TAIL-P describe the
-successor segment.  ACKNOWLEDGED mail IDs no longer need replay evidence."
+successor segment.  ACKNOWLEDGED mail IDs no longer need replay evidence.
+AFTER-REWRITE observes the retained or restored buffer."
   (when (niwa-session-save-path session)
     (with-current-buffer buffer
       ;; 1. Save the current segment before replacing the buffer body.
@@ -3036,7 +3044,8 @@ successor segment.  ACKNOWLEDGED mail IDs no longer need replay evidence."
                   (niwa-session-artifacts--publish-remote-segment-transition
                    session buffer old-segment old-publish-text
                    new-segment new-text checkpoint)
-                  (setq committed t))
+                  (setq committed t)
+                  (when after-rewrite (funcall after-rewrite t)))
                 (niwa-telemetry-record
                  session 'segment-rotation-stage :stage 'new-published
                  :new-segment (niwa-session-current-segment session))
@@ -3067,6 +3076,14 @@ successor segment.  ACKNOWLEDGED mail IDs no longer need replay evidence."
                                    (plist-get (niwa-session-checkpoint-project session nil)
                                               :current-segment))))
                    (progn
+                     ;; A visit hook can fail after commit.  An unrelated
+                     ;; pending batch does not prove this rewrite was staged.
+                     (when (and after-rewrite (not committed)
+                                (or (niwa-session-publication-pending-checkpoint-p session checkpoint)
+                                    (equal (1+ old-current-segment)
+                                           (plist-get (niwa-session-checkpoint-project session nil)
+                                                      :current-segment))))
+                       (funcall after-rewrite t))
                      (when pending-position
                        (let ((modified (buffer-modified-p)))
                          (goto-char pending-position)
@@ -3087,6 +3104,7 @@ successor segment.  ACKNOWLEDGED mail IDs no longer need replay evidence."
                  (let ((inhibit-read-only t))
                    (erase-buffer)
                    (insert old-text))
+                 (when after-rewrite (funcall after-rewrite nil))
                  (niwa-session-artifacts--set-visited-segment-file
                   old-segment)
                  (goto-char (min old-point (point-max)))

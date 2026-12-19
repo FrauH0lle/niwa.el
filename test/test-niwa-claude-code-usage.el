@@ -125,5 +125,216 @@
     (should (= 10 (plist-get (plist-get (niwa-engine-info owner) :tokens-full) :input)))
     (should (= 5 (plist-get (plist-get (niwa-engine-info owner) :tokens-full) :output)))))
 
+;;; Model-directed meter
+
+(defun niwa-claude-code-usage-test--sample (id input write read output)
+  "Return SDK sample ID with INPUT, cache WRITE, READ and OUTPUT counts."
+  `((method . "_claude/sdkMessage")
+    (params . ((message . ((type . "assistant")
+                          (message . ((id . ,id) (model . "sonnet")
+                                      (usage . ((input_tokens . ,input)
+                                                (cache_creation_input_tokens . ,write)
+                                                (cache_read_input_tokens . ,read)
+                                                (output_tokens . ,output)))))))))))
+
+(defun niwa-claude-code-usage-test--window (size used)
+  "Return the adapter's `usage_update' for SIZE and USED."
+  `((method . "session/update")
+    (params . ((update . ((sessionUpdate . "usage_update") (size . ,size) (used . ,used)))))))
+
+(defun niwa-claude-code-usage-test--observe (request &rest notifications)
+  "Feed NOTIFICATIONS to REQUEST like the ACP observer."
+  (dolist (notification notifications)
+    (niwa-claude-code-usage-observe request notification)))
+
+(defun niwa-claude-code-usage-test--finish (request tokens)
+  "Complete REQUEST's prompt with adapter TOKENS."
+  (cl-letf (((symbol-function 'niwa-claude-code-context-next-prompt) #'ignore))
+    (niwa-claude-code--complete-prompt request (list :status 'success :tokens tokens))))
+
+(niwa-deftest niwa-claude-code-usage-meter-reading (:quiet t)
+  ,test
+  (test)
+
+  :doc "only an opted-in root request measures; everything else keeps no state"
+  (niwa-engine-test--with-session
+    (dolist (mode '(legacy nil t isolated))
+      (setq niwa-claude-code-usage--meter nil)
+      (setq-local niwa-compaction (if (eq mode 'isolated) t mode))
+      (setf (niwa-engine-info request)
+            (list :buffer buffer :niwa-native-isolated (eq mode 'isolated)))
+      (niwa-claude-code-usage-test--observe
+       request (niwa-claude-code-usage-test--sample "m1" 10 2 30 5))
+      (ert-info ((format "mode=%S" mode))
+        (should (eq (and (eq mode t) t) (and (niwa-claude-code-usage-meter-reading request) t)))
+        (should (eq (and (eq mode t) t) (and niwa-claude-code-usage--meter t)))))
+    ;; A retained child has no request owner.
+    (setq niwa-claude-code-usage--meter nil)
+    (let ((child (gptel-make-fsm :info (list :buffer buffer))))
+      (niwa-claude-code-usage-test--observe
+       child (niwa-claude-code-usage-test--sample "c1" 1 1 1 1))
+      (should-not niwa-claude-code-usage--meter)))
+
+  :doc "context is the latest sample's input side; usage_update supplies only the window"
+  (niwa-engine-test--with-session
+    (setq-local niwa-compaction t)
+    (setf (niwa-engine-info request) (list :buffer buffer))
+    (niwa-claude-code-usage-test--observe
+     request
+     (niwa-claude-code-usage-test--window 200000 123456789)
+     (niwa-claude-code-usage-test--sample "m1" 10 2 30 5)
+     (niwa-claude-code-usage-test--sample "m2" 20 0 50 7))
+    (let ((sum (cdr (niwa-claude-code-usage-meter-reading request))))
+      (should (= 2 (plist-get sum :turn)))
+      (should (= 70 (plist-get sum :context)))
+      (should (= 200000 (plist-get sum :window)))
+      ;; Cache writes join input, as on gptel; reads stay separate.
+      (should (= (+ 10 2 20) (plist-get sum :input)))
+      (should (= 80 (plist-get sum :cached)))
+      (should (= 12 (plist-get sum :output)))
+      (should-not (plist-member sum :usd)))
+    ;; A bad window is dropped, never replaced by a guess.
+    (niwa-claude-code-usage-test--observe
+     request (niwa-claude-code-usage-test--window 0 0))
+    (should-not (plist-get (cdr (niwa-claude-code-usage-meter-reading request)) :window)))
+
+  :doc "a first sample without any usage_update has no window and still measures"
+  (niwa-engine-test--with-session
+    (setq-local niwa-compaction t)
+    (setf (niwa-engine-info request) (list :buffer buffer))
+    (niwa-claude-code-usage-test--observe
+     request (niwa-claude-code-usage-test--sample "m1" 10 0 30 5))
+    (let ((sum (cdr (niwa-claude-code-usage-meter-reading request))))
+      (should (= 40 (plist-get sum :context)))
+      (should-not (plist-get sum :window))))
+
+  :doc "unknown cached reads stay nil instead of becoming 0"
+  (niwa-engine-test--with-session
+    (setq-local niwa-compaction t)
+    (setf (niwa-engine-info request) (list :buffer buffer))
+    (niwa-claude-code-usage-test--observe
+     request '((method . "_claude/sdkMessage")
+               (params . ((message . ((type . "assistant")
+                                     (message . ((id . "no-read") (model . "sonnet")
+                                                 (usage . ((input_tokens . 7)
+                                                           (cache_creation_input_tokens . 1)
+                                                           (output_tokens . 5)))))))))))
+    (niwa-claude-code-usage-test--finish request '(:input 8 :output 5))
+    (should-not (niwa-claude-code-usage-meter-reading request))
+    (niwa-claude-code-usage-test--observe
+     request (niwa-claude-code-usage-test--sample "m2" 3 0 4 1))
+    (let ((sum (cdr (niwa-claude-code-usage-meter-reading request))))
+      (should (= 7 (plist-get sum :context)))
+      (should (= 11 (plist-get sum :input)))
+      (should (= 6 (plist-get sum :output)))
+      (should-not (plist-get sum :cached))))
+
+  :doc "replays do not add turns or totals, delivery is once per new sample"
+  (niwa-engine-test--with-session
+    (setq-local niwa-compaction t)
+    (setf (niwa-engine-info request) (list :buffer buffer))
+    (let ((first (niwa-claude-code-usage-test--sample "m1" 10 0 30 5)))
+      (niwa-claude-code-usage-test--observe request first first)
+      (niwa-claude-code-usage-test--finish request '(:input 10 :cached 30 :output 5 :cache 0))
+      (let ((reading (niwa-claude-code-usage-meter-reading request)))
+        (should (= 1 (plist-get (cdr reading) :turn)))
+        (should (= 10 (plist-get (cdr reading) :input)))
+        (niwa-claude-code-usage-meter-delivered request (car reading))
+        (should-not (niwa-claude-code-usage-meter-reading request))
+        ;; A late duplicate of the delivered sample is not a new reading.
+        (niwa-claude-code-usage-test--observe request first)
+        (niwa-claude-code-usage-test--finish request '(:input 10 :cached 30 :output 5 :cache 0))
+        (should-not (niwa-claude-code-usage-meter-reading request)))))
+
+  :doc "a long request cannot revive an earlier reading after compaction"
+  (niwa-engine-test--with-session
+    (setq-local niwa-compaction t)
+    (setf (niwa-engine-info request) (list :buffer buffer))
+    (dotimes (i 65)
+      (niwa-claude-code-usage-observe
+       request (niwa-claude-code-usage-test--sample (number-to-string i) 10 0 2 1)))
+    (niwa-claude-code-usage-meter-compacted request)
+    (niwa-claude-code-usage-observe request (niwa-claude-code-usage-test--sample "0" 10 0 2 1))
+    (should-not (niwa-claude-code-usage-meter-reading request))
+    (niwa-claude-code-usage-observe request (niwa-claude-code-usage-test--sample "new" 30 1 4 2))
+    (let ((sum (cdr (niwa-claude-code-usage-meter-reading request))))
+      (should (= 66 (plist-get sum :turn)))
+      (should (= 35 (plist-get sum :context)))
+      (should (= 681 (plist-get sum :input)))))
+
+  :doc "totals accumulate over requests without reset, compaction or double count"
+  (niwa-engine-test--with-session
+    (setq-local niwa-compaction t)
+    (setf (niwa-engine-info request) (list :buffer buffer))
+    (niwa-claude-code-usage-test--observe
+     request (niwa-claude-code-usage-test--sample "m1" 10 0 30 5))
+    (niwa-claude-code-usage-test--finish request '(:input 10 :cached 30 :output 5 :cache 0))
+    (let ((second (niwa-request--create :id "second" :session session
+                                        :started-at (current-time))))
+      (setf (niwa-engine-info second) (list :buffer buffer))
+      (niwa-claude-code-usage-test--observe
+       second (niwa-claude-code-usage-test--sample "m2" 4 0 40 6))
+      (niwa-claude-code-usage-meter-compacted second)
+      (should-not (niwa-claude-code-usage-meter-reading second))
+      ;; A replay of the retired pre-compaction sample cannot revive its context.
+      (niwa-claude-code-usage-test--observe
+       second (niwa-claude-code-usage-test--sample "m2" 4 0 40 6))
+      (should-not (niwa-claude-code-usage-meter-reading second))
+      (niwa-claude-code-usage-test--observe
+       second (niwa-claude-code-usage-test--sample "m3" 3 0 8 2))
+      (niwa-claude-code-usage-test--finish second '(:input 7 :cached 48 :output 8 :cache 0))
+      (let ((sum (cdr (niwa-claude-code-usage-meter-reading second))))
+        (should (= 3 (plist-get sum :turn)))
+        (should (= 11 (plist-get sum :context)))
+        (should (= 17 (plist-get sum :input)))
+        (should (= 78 (plist-get sum :cached)))
+        (should (= 13 (plist-get sum :output))))))
+
+  :doc "resumed SDK samples cannot revive context or enter another request's usage"
+  (niwa-engine-test--with-session
+    (setq-local niwa-compaction t)
+    (let ((old (niwa-claude-code-usage-test--sample "a" 10 0 1 5))
+          (fresh (niwa-claude-code-usage-test--sample "b" 20 0 1 10))
+          (second (niwa-request--create :id "second" :session session :started-at (current-time))))
+      (dolist (sample (list old fresh))
+        (setf (alist-get 'sessionId (alist-get 'params sample)) "native"))
+      (setf (niwa-engine-info request) (list :buffer buffer)
+            (niwa-engine-info second) (list :buffer buffer))
+      (niwa-claude-code-usage-test--observe request old)
+      (niwa-claude-code-usage-test--finish request nil)
+      (niwa-claude-code-usage-meter-compacted request)
+      (niwa-claude-code-usage-test--observe second old)
+      (should-not (niwa-claude-code-usage-meter-reading second))
+      (niwa-claude-code-usage-test--observe second fresh fresh old)
+      (niwa-claude-code-usage-test--finish second nil)
+      (let ((sum (cdr (niwa-claude-code-usage-meter-reading second))))
+        (should (= 2 (plist-get sum :turn)))
+        (should (= 21 (plist-get sum :context)))
+        (should (= 30 (plist-get sum :input)))
+        (should (= 2 (plist-get sum :cached)))
+        (should (= 15 (plist-get sum :output))))
+      (setf (alist-get 'sessionId (alist-get 'params old)) "other")
+      (niwa-claude-code-usage-test--observe second old)
+      (should (= 3 (car (niwa-claude-code-usage-meter-reading second))))))
+
+  :doc "missing counters leave context unknown and incomplete totals omitted"
+  (niwa-engine-test--with-session
+    (setq-local niwa-compaction t)
+    (setf (niwa-engine-info request) (list :buffer buffer))
+    ;; Cache counters absent: neither a context nor complete totals.
+    (niwa-claude-code-usage-test--observe
+     request '((method . "_claude/sdkMessage")
+               (params . ((message . ((type . "assistant")
+                                     (message . ((id . "partial") (model . "sonnet")
+                                                 (usage . ((input_tokens . 7) (output_tokens . 5)))))))))))
+    (should-not (niwa-claude-code-usage-meter-reading request))
+    (niwa-claude-code-usage-test--observe
+     request (niwa-claude-code-usage-test--sample "m2" 5 0 6 1))
+    (let ((sum (cdr (niwa-claude-code-usage-meter-reading request))))
+      (should (= 11 (plist-get sum :context)))
+      (should-not (plist-get sum :input))
+      (should-not (plist-get sum :cached))
+      (should-not (plist-get sum :output)))))
+
 (provide 'test-niwa-claude-code-usage)
 ;;; test-niwa-claude-code-usage.el ends here

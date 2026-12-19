@@ -10,13 +10,16 @@
 ;; what that native conversation last received.  Native compaction retires
 ;; those reminders, so restoration delivers all current observations again.
 ;; Receipts reach the transcript as the shared typed injection record and mail
-;; blocks, never as wire markers.
+;; blocks, never as wire markers.  The opt-in model-directed meter rides the
+;; same batches: one measured reading per new sample, consumed only by receipt.
 
 ;;; Code:
 
 (require 'niwa-agent-control)
 (require 'niwa-agents)
 (require 'niwa-engine)
+(require 'niwa-claude-code-usage)
+(require 'niwa-claude-code-history)
 (require 'niwa-context-delivery)
 (require 'niwa-gptel-stream-bridge)
 (require 'niwa-tools)
@@ -142,10 +145,14 @@ user attachment."
          (names (if child
                     (niwa-agent-context-components (niwa-agent-invocation-agent owner))
                   (niwa-system-context-components session))))
-    (niwa-context-delivery--observations
-     names (niwa-system--make-context
-            (niwa-session-workspace session)
-            (niwa-conversation-working-directory session) session (current-buffer)))))
+    (append
+     (niwa-context-delivery--observations
+      names (niwa-system--make-context
+             (niwa-session-workspace session)
+             (niwa-conversation-working-directory session) session (current-buffer)))
+     (when-let* (((niwa-claude-code-history-editable-p owner))
+                 (editor (niwa-reminders--working-context (current-buffer) (niwa-engine-info owner) t)))
+       (list (cons 'working-context (plist-get editor :body)))))))
 
 (defun niwa-claude-code-context-system (owner system &optional selected resumed)
   "Compose OWNER's native system prompt from SYSTEM and SELECTED context.
@@ -217,6 +224,16 @@ find what it received."
   "Return typed reminder entries for selected OBSERVATIONS."
   (mapcar (lambda (item) (list :type (car item) :body (cdr item))) observations))
 
+(defun niwa-claude-code-context--meter (owner)
+  "Return OWNER's measured meter as (:entries ENTRIES :commits COMMITS), or nil.
+Eligibility and missing data are the usage owner's: nothing is invented, and
+the commit consumes the reading only after Claude acknowledged its batch."
+  (when-let* ((reading (niwa-claude-code-usage-meter-reading owner))
+              (line (niwa-reminders-context-meter-format (cdr reading))))
+    (list :entries (list (list :type 'context-meter :body line))
+          :commits (list (lambda ()
+                           (niwa-claude-code-usage-meter-delivered owner (car reading)))))))
+
 (defun niwa-claude-code-context--native-id (info)
   "Return INFO's resumable native conversation ID, or nil for isolated turns."
   (plist-get (plist-get info :niwa-claude-history) :id))
@@ -231,6 +248,7 @@ find what it received."
 An oversized update requires a prompt continuation, never a preview accepted
 as full restoration.  Compaction retires earlier observation reminders, so
 every current observation is delivered again."
+  (niwa-claude-code-usage-meter-compacted owner)
   (let* ((info (niwa-engine-info owner))
          (selected (plist-get info :niwa-claude-selected-context))
          (selected-text (and (eq 'user (plist-get selected :mode))
@@ -362,10 +380,12 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
              (roster (and context (niwa-tools-agent-roster owner)))
              (reminders (when prompt-p (niwa-reminders-collect owner)))
              (steering (unless pending (niwa-claude-code-context--steering owner)))
+             (meter (unless pending (niwa-claude-code-context--meter owner)))
              (entries (append (niwa-claude-code-context--observation-entries changed)
                               (plist-get events :entries)
                               (plist-get extra :entries)
                               (plist-get reminders :entries)
+                              (plist-get meter :entries)
                               (plist-get steering :entries)
                               (when roster (list (list :type 'agent-roster :body (plist-get roster :body)))))))
         (when (and pending entries)
@@ -419,6 +439,7 @@ EXTRA is an optional plist of further typed `:entries' and their `:commits'."
                                      :commits (append (and entries (plist-get events :commits))
                                                       (plist-get extra :commits)
                                                       (plist-get reminders :commits)
+                                                      (plist-get meter :commits)
                                                       (plist-get steering :commits)
                                                       (when roster (list (plist-get roster :commit))))
                                      :route (cond (prompt-p 'prompt) (overflow 'continuation) (t 'hook))

@@ -168,7 +168,10 @@ consolidated snapshots update one sample rather than charging it repeatedly.
 Cache creation contributes to normalized input, while cache reads remain
 separate. Only reported nonnegative counters establish known usage. Final
 prompt totals replace the corresponding streamed totals; absent final fields
-retain known progress. The adapter's context-occupancy updates and cumulative
+retain known progress. A `hook_stopped` result can report just the last sample,
+so for that prompt Niwa keeps the larger of each observed and reported counter
+before charging the Goal or starting another prompt. The adapter's
+context-occupancy updates and cumulative
 model quota rows are not additional charges. These metrics do not measure
 subscription allowance or establish an exact monetary cost.
 

@@ -56,12 +56,18 @@ the adapter's stdout; the announcement follows that text there.")
       (plist-put info :niwa-acp-reasoning nil)
       (gptel-curl--stream-insert-response '(reasoning . t) info))))
 
+(defun niwa-acp-turn--flush (request)
+  "Finish REQUEST's pending stream text and reasoning before a transcript boundary."
+  (niwa-gptel-stream-bridge--flush-gptel-stream-insert-batch (niwa-engine-info request))
+  (niwa-acp-turn--close-reasoning request))
+
 (defun niwa-acp-turn--event (request notification)
   "Publish owned ACP NOTIFICATION for REQUEST once.
 Tool notifications are observations; only the MCP endpoint executes tools."
   (let* ((inhibit-read-only t)
          (info (niwa-engine-info request))
-         (update (alist-get 'update (alist-get 'params notification)))
+         (params (alist-get 'params notification))
+         (update (alist-get 'update params))
          (kind (alist-get 'sessionUpdate update))
          (content (alist-get 'content update)))
     (when (member kind '("agent_message_chunk" "agent_thought_chunk"))
@@ -71,13 +77,12 @@ Tool notifications are observations; only the MCP endpoint executes tools."
         (setf (niwa-engine-info request)
               (setq info (plist-put info :niwa-native-message-id id)))))
     (when (member kind '("compaction_update" "compaction_summary_chunk"))
-      (when (equal kind "compaction_update")
-        (niwa-gptel-stream-bridge--flush-gptel-stream-insert-batch info)
-        (niwa-acp-turn--close-reasoning request))
       ;; The adapter owns an ephemeral fork's compaction.  Its local side
       ;; transcript is inspection-only and must never rotate durable segments.
-      (unless (and (niwa-request-p request) (niwa-request-ephemeral-p request))
-        (niwa-acp-compaction-observe request update)))
+      (if (and (niwa-request-p request) (niwa-request-ephemeral-p request))
+          (when (equal kind "compaction_update") (niwa-acp-turn--flush request))
+        (niwa-acp-compaction-observe request (alist-get 'sessionId params) update
+                                     #'niwa-acp-turn--flush)))
     (when (and (member kind '("agent_message_chunk" "agent_thought_chunk"))
                (equal "text" (alist-get 'type content)))
       (let ((text (alist-get 'text content)))
@@ -136,9 +141,7 @@ A stop decision cannot be hidden by another hook's block decision."
 
 (defun niwa-acp-turn--tool-result (request tool args id outcome)
   "Publish TOOL's ARGS and OUTCOME with native ID in REQUEST's transcript."
-  (niwa-gptel-stream-bridge--flush-gptel-stream-insert-batch
-   (niwa-engine-info request))
-  (niwa-acp-turn--close-reasoning request)
+  (niwa-acp-turn--flush request)
   (let* ((info (niwa-engine-info request))
          ;; The gptel renderer looks up IDs by name.  Give it exactly this
          ;; completed call, so identical parallel calls retain their own IDs.
@@ -149,9 +152,12 @@ A stop decision cannot be hidden by another hook's block decision."
           (plist-put render-info :tool-use
                      (list (list :name (niwa-tool-name tool) :id id
                                  :args args :result result))))
-    (gptel--display-tool-results
-     (list (list (niwa-tool-gptel-tool tool) args result))
-     render-info)
+    ;; Like streamed replies, tool output is owned by this turn.  The first
+    ;; insertion after rotation can fall inside the summary's trailing space.
+    (let ((inhibit-read-only t))
+      (gptel--display-tool-results
+       (list (list (niwa-tool-gptel-tool tool) args result))
+       render-info))
     (dolist (key '(:tracking-marker :tool-marker))
       (setq info (plist-put info key (plist-get render-info key))))
     (setf (niwa-engine-info request) info)))
@@ -194,6 +200,10 @@ Its optional :complete-prompt callback receives REQUEST and each normalized
 prompt outcome, returning that outcome with cumulative usage and optionally
 :next-prompt content.  A successful continuation keeps this admission open;
 only the final prompt settles the turn.  Cancellation and boundary stops win.
+Its optional :restart-prompt callback receives REQUEST and a successful final
+outcome, and may return content for a fresh native conversation in the same
+admission.  LAUNCH then runs again with the same tool endpoint and READY
+receives the new identity; the turn still settles once.
 READY receives the retained conversation ID before the prompt
 is sent; it may persist that identity or signal to prevent dispatch.
 TERMINAL receives the normalized outcome before the terminal transaction saves
@@ -258,6 +268,8 @@ for it; duplicate or late continuations cannot start a cancelled turn."
            (if root-p (niwa-request-cancelled-p request)
              (or (and admission (niwa-request-cancelled-p admission))
                  (plist-get (niwa-engine-info request) :niwa-cancelled))))
+         (can-prompt ()
+           (and (not finished) (owned) (not (cancelled))))
          (hold (complete)
            ;; A tool or hook in niwa, with its permission prompt, is no stall;
            ;; it may have side effects, so the prompt is no longer replayable.
@@ -360,6 +372,7 @@ for it; duplicate or late continuations cannot start a cancelled turn."
                              (with-current-buffer buffer (funcall (cadr operation)))
                            (when-let* ((reject (caddr operation)))
                              (funcall reject))))
+                     (quit (finish '(:status interrupted)))
                      (error (finish (list :status 'error :message (error-message-string err))))))
                (setq draining nil))
              ;; The loop leaves work behind only for a turn it no longer owns.
@@ -408,12 +421,94 @@ for it; duplicate or late continuations cannot start a cancelled turn."
                    (setq outcome (plist-put outcome :status 'interrupted)))
                  (when-let* ((complete (plist-get configuration :complete-prompt)))
                    (setq outcome (funcall complete request outcome)))
-                 (if (and (eq 'success (plist-get outcome :status))
-                          (plist-get outcome :next-prompt)
-                          (not (cancelled))
-                          (not (plist-get (niwa-engine-info request) :niwa-end-turn)))
-                     (prompt (plist-get outcome :next-prompt) outcome)
-                   (finish outcome))) t))))
+                 (let ((open (and (eq 'success (plist-get outcome :status))
+                                  (not (cancelled))
+                                  (not (plist-get (niwa-engine-info request) :niwa-end-turn)))))
+                   (cond
+                    ((and open (plist-get outcome :next-prompt))
+                     (prompt (plist-get outcome :next-prompt) outcome))
+                    ((and open (plist-get configuration :restart-prompt) (owned))
+                     ;; Complete the old native reply before the owner appends
+                     ;; its record, so nothing of it lands after the record.
+                     (niwa-acp-turn--flush request)
+                     (if-let* ((content (funcall (plist-get configuration :restart-prompt)
+                                                 request outcome))
+                                ((can-prompt)))
+                         (restart content)
+                       (finish outcome)))
+                    (t (finish outcome))))) t))))
+         (restart (content)
+           ;; The finished prompt left the old connection idle; closing it
+           ;; settles nothing.  Text streams after the owner's record.
+           (let ((old connection))
+             (setq connection nil)
+             (niwa-acp-close old))
+           (let ((info (niwa-engine-info request)))
+             (if-let* ((marker (plist-get info :tracking-marker)))
+                 (set-marker marker (point-max))
+               (setf (niwa-engine-info request)
+                     (plist-put info :tracking-marker (copy-marker (point-max))))))
+           (connect content))
+         (connect (content)
+           ;; LAUNCH runs again for a restart, against the same tool endpoint.
+           (setq configuration
+                 (funcall launch (vector (niwa-mcp-configuration server))
+                          (niwa-mcp-hook-command server)))
+           (unless (plist-get (niwa-engine-info request) :niwa-native-isolated)
+             (setq configuration (plist-put configuration :compaction t)))
+           (setq configuration
+                 (plist-put (plist-put configuration :busy-p (lambda () (> holds 0)))
+                            :stall-observer #'show-stall))
+           (setq configuration
+                 (plist-put configuration :send-observer
+                            (lambda (resend)
+                              ;; Every physical session/prompt, including the
+                              ;; automatic OAuth-contention resend.
+                              (apply #'note 'acp-prompt-send :resend (and resend t)
+                                     send-context)
+                              (setq last-send (float-time))
+                              ;; Queued after the abandoned attempt's events.
+                              (enqueue (lambda () (if resend (retract-attempt) (mark-attempt)))
+                                       t))))
+           (setq configuration
+                 (plist-put configuration :exit-observer
+                            (lambda (process)
+                              (note 'acp-process-exit
+                                    :adapter-exit-code (and (eq 'exit (process-status process))
+                                                            (process-exit-status process))
+                                    :adapter-signal (and (eq 'signal (process-status process))
+                                                         (process-exit-status process))))))
+           (unless (or finished (not (owned)))
+             (setq connection
+                   (niwa-acp-open
+                    configuration
+                    (lambda (active)
+                      (condition-case err
+                          (unless
+                              (niwa-transport-run-when-idle
+                               dispatch-key dispatch-target
+                               (lambda ()
+                                 (condition-case err
+                                     (if (or finished (not (owned)))
+                                         (niwa-acp-close active)
+                                       (with-current-buffer buffer
+                                         (when ready
+                                           (funcall ready (niwa-acp-session-id active))))
+                                       (when (can-prompt)
+                                         (let ((input (if (functionp content)
+                                                          (with-current-buffer buffer (funcall content))
+                                                        content)))
+                                           ;; Context preparation can itself yield to cancellation.
+                                           (if (can-prompt)
+                                               (prompt input)
+                                             (finish '(:status interrupted))))))
+                                   (quit (finish '(:status interrupted)))
+                                   (error (finish (list :status 'error :message (error-message-string err))))))
+                               (lambda () (finish '(:status interrupted))))
+                            (finish '(:status interrupted)))
+                        (error (finish (list :status 'error :message (error-message-string err))))))
+                    (lambda (message code)
+                      (finish (list :status 'error :code code :message message)))))))
          (finish (outcome)
            (when (and (not finished) (eq 'success (plist-get outcome :status)))
              (when-let* ((check (plist-get configuration :check-context)))
@@ -440,9 +535,7 @@ for it; duplicate or late continuations cannot start a cancelled turn."
                (setq closing-tools nil))
              (when (owned)
                (with-current-buffer buffer
-                 (niwa-gptel-stream-bridge--flush-gptel-stream-insert-batch
-                  (niwa-engine-info request))
-                 (niwa-acp-turn--close-reasoning request)
+                 (niwa-acp-turn--flush request)
                  (let* ((info (niwa-engine-info request))
                         (status (if (or (cancelled)
                                         (eq 'interrupted (plist-get outcome :status)))
@@ -668,60 +761,7 @@ for it; duplicate or late continuations cannot start a cancelled turn."
                                       (when-let* (((eq 'hook (plist-get diagnostic :kind)))
                                                   (release (plist-get configuration :release-lost-hook)))
                                         (funcall release request diagnostic)))))
-                              (setq configuration
-                                    (funcall launch (vector (niwa-mcp-configuration server))
-                                             (niwa-mcp-hook-command server)))
-                              (unless (plist-get (niwa-engine-info request) :niwa-native-isolated)
-                                (setq configuration (plist-put configuration :compaction t)))
-                              (setq configuration
-                                    (plist-put (plist-put configuration :busy-p (lambda () (> holds 0)))
-                                               :stall-observer #'show-stall))
-                              (setq configuration
-                                    (plist-put configuration :send-observer
-                                               (lambda (resend)
-                                                 ;; Every physical session/prompt, including the
-                                                 ;; automatic OAuth-contention resend.
-                                                 (apply #'note 'acp-prompt-send :resend (and resend t)
-                                                        send-context)
-                                                 (setq last-send (float-time))
-                                                 ;; Queued after the abandoned attempt's events.
-                                                 (enqueue (lambda () (if resend (retract-attempt) (mark-attempt)))
-                                                          t))))
-                              (setq configuration
-                                    (plist-put configuration :exit-observer
-                                               (lambda (process)
-                                                 (note 'acp-process-exit
-                                                       :adapter-exit-code (and (eq 'exit (process-status process))
-                                                                               (process-exit-status process))
-                                                       :adapter-signal (and (eq 'signal (process-status process))
-                                                                            (process-exit-status process))))))
-                              (unless (or finished (not (owned)))
-                                (setq connection
-                                      (niwa-acp-open
-                                       configuration
-                                       (lambda (active)
-                                         (condition-case err
-                                             (unless
-                                                 (niwa-transport-run-when-idle
-                                                  dispatch-key dispatch-target
-                                                  (lambda ()
-                                                    (condition-case err
-                                                        (if (or finished (not (owned)))
-                                                            (niwa-acp-close active)
-                                                          (with-current-buffer buffer
-                                                            (when ready
-                                                              (funcall ready (niwa-acp-session-id active))))
-                                                          (when (and (not finished) (owned)
-                                                                     (not (cancelled)))
-                                                            (prompt (if (functionp content)
-                                                                        (with-current-buffer buffer (funcall content))
-                                                                      content))))
-                                                      (error (finish (list :status 'error :message (error-message-string err))))))
-                                                  (lambda () (finish '(:status interrupted))))
-                                               (finish '(:status interrupted)))
-                                           (error (finish (list :status 'error :message (error-message-string err))))))
-                                       (lambda (message code)
-                                         (finish (list :status 'error :code code :message message)))))))
+                              (connect content))
                           (error (finish (list :status 'error :message (error-message-string err))))
                           (quit (finish '(:status interrupted)) (signal (car err) (cdr err))))))))
         (condition-case err

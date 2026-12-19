@@ -10,6 +10,15 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Inbox
 
+- Messages like "  ● Background command "Run expanded native rollover regressions" failed (exit code 1)  [Show result]" can get interleaved with normal responses
+- resource addresses which point to a file should not display special mode, but open the file.
+  - Can we make the adresses available in Emacs, like find file and ssh://?
+- Usage also visible in browser
+
+The Lean rollout also owns tool-name acceptance.
+
+- **Steer from the browser.** Let the browser send a steering message to a
+  running turn, as Emacs can.
 - **Live acceptance of the tool-name cutover.** The model-facing tool renames
   (2026-12-17) were verified only with offline gptel and simulated ACP
   fixtures. Run representative turns against real providers and the real
@@ -232,6 +241,25 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   records per-message routing. Idea "per-message hand-back" from DeepSeek's
   dsh-superagent-prototype.
 
+## Browser verification
+
+- **Run complete browser integration in CI.** Add a dedicated Chromium job
+  for the full shared-editor suite and live local browser, relay and remote
+  artifact scenarios. Exercise HTML **Discuss** under the actual response
+  headers from Emacs and the rebuilt relay. Fail the job on missing prerequisites.
+- **Split independent browser scenarios.** Give phone and desktop layouts,
+  reconnect recovery and pending decisions independently runnable tests. Keep
+  ordered steps together only when the transition is what the test proves.
+  Verify that an early failure no longer masks later changed assertions.
+- **Automate installed-package acceptance.** Provide one command that installs
+  the Eask archive in isolation, starts a cold Emacs daemon outside the checkout
+  and exercises `/browser` through its autoloads. Verify packaged viewer assets,
+  chat and HTML without Node on the host path, and listener shutdown on stop.
+- **Consolidate browser checks.** Give local development and CI one browser
+  runner with affected and full modes. Report the suites selected, fall back
+  to the full set for unmapped browser changes, and use the same commands in
+  the development and scoped check instructions.
+
 ## Defects
 
 - **Work that stalls the main thread long enough to have caused OOMs.**
@@ -267,19 +295,19 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   can reproduce the symptom, but the original cause is unknown. On recurrence,
   capture whether that variable is set at creation and compare `git ls-files`
   with it unset immediately after creation and after bootstrap.
-- **Order-dependent view test.** `niwa-view--buffer-substring-filter/test@6`
-  fails with `(wrong-type-argument integer-or-marker-p nil)` in the
-  partitioned affected tier selected by a `docs/backlog.md` change (2026-12-06,
-  worker 4, failed twice in a row). It passes when its file runs alone, so a
-  test that runs earlier in the same worker probably leaves state behind. Find
-  the leaking test and make the case independent of order.
-  Not reproduced on 2026-12-12: 7 runs of all 1,110 cases at `1760d1c5`,
-  4 runs of all 983 cases at `dff7b191`, all 72 predecessor-target pairs of
-  the reconstructed worker 4 in fresh Emacs processes, and 2,093 instrumented
-  reruns after single predecessors passed. Removing the `Home` button
-  property yields the reported error, but no real predecessor does. Without
-  the original partition file and backtrace, wait for a recurrence and keep
-  its `N-partition.json`.
+- **Graphical view failures.** Two cases fail in the graphical test run on
+  both master `26632c23` and the tool-name cutover (2026-12-17): a stale
+  draft-wake assertion and a short-draft composer height. Decide whether
+  the assertions or the behavior are wrong.
+- **Journal concurrency flake.** A journal process-concurrency test failed
+  once in a full run (2026-12-17) and did not recur under stress. The test
+  now reports the competing client's output; capture it on recurrence.
+- **Closed sessions keep runaway publication history.** Collection runs only
+  for an open session after it publishes. A session that published 8,570
+  generations on 2026-12-02, before the bounded collector (`1042d400`), still
+  holds 17 GB in `.publications` because it has not been collected since.
+  Collect closed sessions too, for example on open or from a command, with
+  the same retention and proof rules.
 - **Unidentified lock holder behind idle stalls.** On 2026-12-12 an
   idle-scheduled task froze the event loop 29 times for up to 17 s while
   another process held a control lock. Scheduled background work now tries

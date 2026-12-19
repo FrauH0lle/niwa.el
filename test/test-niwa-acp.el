@@ -147,6 +147,26 @@
       (await (lambda () completions))
       (should (= 1 (length completions)))))
 
+  :doc "a continuation never inherits notifications already buffered after the previous response"
+  (dolist (acp-drain-time-budget '(nil 0))
+    (niwa-acp-test--with-connection nil
+      (let (events first second)
+        (niwa-acp-prompt
+         connection [((type . "text") (text . "buffered-after-response"))] #'ignore
+         (lambda (outcome)
+           (setq first outcome)
+           (niwa-acp-prompt
+            connection [((type . "text") (text . "finish-buffered-line"))]
+            (lambda (event)
+              (when-let* ((update (alist-get 'update (alist-get 'params event))))
+                (push (alist-get 'sessionUpdate update) events)))
+            (lambda (result) (setq second result)))))
+        (await (lambda () second))
+        (should (eq 'success (plist-get first :status)))
+        (should (eq 'success (plist-get second :status)))
+        (should (member "agent_message_chunk" events))
+        (should-not (member "usage_update" events)))))
+
   :doc "command-list refreshes are not progress; text deltas are"
   (dolist (case '(("periodic:commands" 2 1) ("periodic:text" 1 0)))
     (ert-info ((car case))

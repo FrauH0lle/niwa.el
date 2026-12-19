@@ -31,9 +31,19 @@ and stopping commands remain live archive records even without an open view;
 their terminal events replace those records when the commands finish. The
 composer draft survives the view rebuild.
 
-A terminal summary supersedes streamed summary chunks. Duplicate terminal
-updates cannot publish another segment. Failed or cancelled compaction leaves
-the transcript intact; completion without a usable summary fails the turn
+A terminal summary supersedes streamed summary chunks. The live transcript
+remembers applied compaction IDs by native session, so repeating the same
+completion after a reconnect cannot archive the next question. History received
+during session setup is not prompt output. A replay first received during a
+prompt with a different ID is indistinguishable from a new compaction, and
+the ID guard does not survive closing the buffer.
+
+A local save error remains visible. If the root successor is committed or
+staged for publication retry, or a child buffer has already been rewritten,
+retry the save, not the compaction. A staged successor is not a committed
+segment until publication succeeds. A rolled-back rotation can be applied again.
+An agent reporting failed or cancelled compaction leaves the transcript
+intact; completion without a usable summary fails the turn
 visibly. The summary is labelled as Claude-authored and may refer to context
 delivered through hooks. Publication does not itself acknowledge delivery of
 instructions: [native context restoration](sessions.md#native-context-delivery)
@@ -46,6 +56,26 @@ Native event ordering and cancellation follow
 [ADR 0123](adr/0123-keep-turn-authority-in-mevedel.md); late callbacks cannot
 rotate a replacement request's transcript. Isolated text
 workloads have no transcript segments and do not advertise this capability.
+
+### Working selection on Claude Code
+
+With `niwa-compaction` set to `t`, an eligible root model can use
+[live Eval](reminders.md#working-context-opt-in) to select completed tool
+exchanges and add notes. After a confirmed stop at a tool boundary, Niwa
+continues that request in a fresh Claude conversation in the same chat.
+The question and its images travel with selected text evidence, not the
+original tool images. Earlier Reads can return their contents again.
+The transcript keeps omitted results. A fresh conversation can lose cached
+input and does not disable Claude's own automatic compaction.
+If Claude compacts mid-turn, Niwa lets that turn continue natively without
+another context edit. On the next turn the model can edit again; a fresh
+conversation uses the retained summary and subsequent work, not the archive.
+
+An unconfirmed stop does not trigger a new prompt. If publishing the change
+fails, Niwa stops instead of sending without a durable history reference.
+See [ADR 0142](adr/0142-edit-the-working-selection.md#claude-code) for the
+receipt and Retry boundaries. [Manual history recovery](sessions.md#external-conversation-references)
+is separate and does not start a turn.
 
 ## Compaction flow
 

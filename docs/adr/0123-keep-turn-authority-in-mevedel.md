@@ -77,11 +77,25 @@ when the native prompt ends before another tool boundary. A native turn cannot p
 held boundary the way a gptel state machine waits, so steering still held when
 the turn succeeds becomes the first follow-ups.
 
+The [opt-in working selection](0142-edit-the-working-selection.md#claude-code)
+is a different stop: only an acknowledged edit stop lets the root replace
+the connection within one admission. The tool endpoint and turn owner stay
+the same. The replacement's insertion and Retry boundary follows the saved
+selection; post-response hooks still cover the whole turn and run once.
+
 External history changes what the transcript can faithfully reconstruct.
 Claude compaction publishes a successor transcript segment; selected context
-must be acknowledged again before subsequent tools. Cross-engine continuation
+must be acknowledged again before subsequent tools. Settlement follows the
+live transcript even on publication failure or quit. Restoring a predecessor
+also restores the response bounds: erasing the buffer collapses markers and
+would let settlement delete earlier turns' timing records. A retained rewrite
+resets insertion after its tail and rebuilds the summary disclosure, without
+treating a pending publication as committed. Cross-engine continuation
 uses the effective segment and labels a new native conversation as excerpt
-continuation. Same-machine resume retains native identity, including direct
+continuation. A detachment checkpoint retains fork coordinates, not an active
+conversation. Treating it as another engine change on every gptel turn would
+repeatedly clear attachment and instruction receipts.
+Same-machine resume retains native identity, including direct
 acquisition of a released or expired lease from an already open read-only view.
 Cooperative transfer and forced takeover from a live owner carry native
 identities the same way; the next send's installation check refuses history
@@ -100,6 +114,9 @@ their native-history restriction. These constraints are documented in
 than hidden behind a transcript copy that claims exact model-history
 equivalence.
 
+ACP tool results, like streamed replies, are writes by the admitted turn.
+The renderer can insert the first result inside a new summary's trailing
+whitespace. Treating that as a manual edit incorrectly blocked native resume.
 Raw transcript edits mark the owning root or child native history divergent;
 continuation requires explicit excerpt recovery. Recovery reads the effective
 summary from its canonical root or child bounds and includes it once as labelled
@@ -112,8 +129,8 @@ diagnostic buffer retains only the most recent 65,536 characters.
 
 Connection ownership includes the protocol library's deferred drains and
 watchdogs. A connection-local filter holds timers the library schedules while a
-TRAMP operation is on the stack and arms them when it returns; outside one the
-filter runs unchanged. Watchdogs validate their captured identity before
+TRAMP operation is on the stack and arms them when it returns; outside one
+the timers run normally. Watchdogs validate their captured identity before
 closing the connection, so a retired timer restored from a suspended list cannot
 close a healthy conversation. MCP calls and hook decisions arrive synchronously
 on their socket while ACP frames wait for the library's drain timer. Before
@@ -392,6 +409,22 @@ through later compaction.
   `timer-list` around the whole filter; `cancel-timer` then reached only the
   temporary list, so cancelled ACP timers fired anyway. Retention now applies
   only while a TRAMP operation is nested, moving filter timers to a held list.
+- **Prompt ownership:** the same session ID can span several sends. A subprocess
+  reproduced this ordering even with a single write:
+
+  ```text
+  ACP process filter                 Queue drain
+  receives A's result and update
+                                     A's result starts B
+                                     A's update reaches B's handler
+  ```
+
+  Niwa now records decoded frame identities in a weak set for each send.
+  A notification must match both that set and the native session. An unfinished
+  line belongs to the send active when its first bytes reached the filter, not
+  the one active at its newline. Command announcements remain connection state.
+  This is a local ordering guarantee: ACP does not identify the originating
+  prompt of an unseen notification first received after the next send.
 - **Cancellation:** cancellation first discarded every notification after
   abort, losing final usage the agent had acknowledged and a native compaction
   it had completed. Reported events and terminal accounting now survive
@@ -465,7 +498,18 @@ through later compaction.
 - **Native summary segments:** restoration hooks alone left the transcript with
   all pre-compaction history, which continuing through gptel would revive as
   raw turns. Native compaction events now publish Claude's retained summary as
-  a segment.
+  a segment. Waiting for all save hooks to return let a hook error hide an
+  already applied rotation. The live transcript now remembers the native
+  session and compaction IDs when root rotation retains the successor. If
+  rotation signals, the committed segment or the exact checkpoint retained
+  for retry proves the rewrite; the live counter does not. Waiting only for
+  commit let a replay rotate a recovered segment a second time. A child's
+  in-place rewrite survives a save error, so
+  it records the IDs before saving. Neither guard suppresses the error or
+  acknowledges a failed save. Repeated completion metadata cannot rotate again
+  or close a newer reasoning block. Setup replay is outside the active prompt;
+  this does not identify a summary first received under a new ID during a
+  prompt or preserve IDs after reopening.
 - **Cross-engine continuation:** an initial blanket guard refused switching
   engines once history existed; the user rejected it. Effective native
   compaction segments and gptel's reasoning-safe projection provide a usable

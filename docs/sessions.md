@@ -852,12 +852,12 @@ continuation while leaving the transcript readable.
 `M-x niwa-claude-code-recover-history` explicitly detaches an unavailable
 root or retained-child native reference. It requires mutation authority, a
 writable session, no active root or child turns, and no active Goal. It
-persists the detachment before returning; a failed publication restores the
-previous reference and context acknowledgements in memory. Uncertain target
-publication still requires the ordinary publication recovery before new work.
-Transcripts, tool effects and
-chronology remain intact. No native process or Goal continuation starts from
-this command. The next normal root send or child follow-up starts a new native
+persists the detachment before returning. If the save fails before publication
+and no recovery is pending, Niwa restores the previous reference and context
+acknowledgements. A committed detachment survives interruption during cleanup.
+Uncertain publication requires recovery before new work. Transcripts, tool
+effects and chronology remain intact. This command starts no native process or
+Goal continuation. The next normal root send or child follow-up starts a new native
 conversation from labelled current-transcript evidence, never an exact resume.
 Until the replacement native identity is published, a failed startup keeps
 that excerpt continuation for the retry.
@@ -889,8 +889,9 @@ turns resume the new native ID. This also applies when a request-only workload
 policy changes engines while the saved selection remains different.
 
 Engine transitions invalidate root mention deduplication and path-instruction
-acknowledgements. Known paths remain persisted with a nil hash until their
-complete current content reaches the new engine's receipt boundary. This keeps
+acknowledgements once. Later gptel turns keep their own receipts even when
+the session retains a native detachment checkpoint. Known paths keep a nil hash
+until their complete current content reaches the new engine's receipt boundary. This keeps
 nested instructions available across startup failure and reopen. Child
 acknowledgements remain independent. Current guidance and memory use the normal
 gptel payload rule or Claude system/prompt receipt, not the previous engine's

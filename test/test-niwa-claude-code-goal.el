@@ -275,7 +275,7 @@
                                       `((hookCommand . ,hook)
                                         (sdkBeforeBatches . [[((type . "assistant")
                                                                (parent_tool_use_id . nil)
-                                                               (message . ((id . "child-sample")
+                                                               (message . ((id . ,(format "child-sample-%d" launches))
                                                                            (usage . ((input_tokens . 40)
                                                                                      (cache_creation_input_tokens . 10)
                                                                                      (cache_read_input_tokens . 500)

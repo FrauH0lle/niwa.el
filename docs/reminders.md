@@ -254,6 +254,9 @@ exchanges are editable. This option grants no tools: agents restricted from
 live Eval, agents using unsupported payloads and native Claude children get
 neither the editor nor a fresh meter reading.
 
+On Claude Code, edits can start a [fresh native conversation](compaction.md#working-selection-on-claude-code)
+with selected text evidence. Native compaction can still occur.
+
 On gptel, only `input` and `messages` support editing, not Gemini's `contents`.
 Keep a whole exchange intact to preserve its tool identity. Other text is
 an assistant note. A successful edit affects the next request, not the
@@ -279,10 +282,23 @@ conversation replays its retained footers but starts new counters.
 
 `turn` counts model responses in that conversation, not user prompts. `context`
 reports its previous input including cache hits, not output or a forecast. A shorter
-prompt therefore shows up one request later. Missing input reads as zero;
+prompt therefore shows up one request later. On gptel, missing input reads as zero;
 the window appears only when declared or configured. Compaction summaries
 add to totals without advancing the turn or changing the reading. The
 admission estimate is independent. Elapsed time starts at the first request.
+
+Claude Code delivers the latest measured reading as a reminder at prompt
+submission or a tool-batch hook. Only a receipt marks it delivered. It counts
+top-level SDK samples and uses their input, cache creation and cache reads.
+In a live chat, repeated sample IDs in the same native session update the
+current prompt's counters but cannot count again on a later prompt. Another
+native session has its own IDs. Reported final prompt totals still apply.
+The adapter's `usage_update` supplies the window, not the reading: its `used`
+also includes output and can be a placeholder after compaction. Native
+compaction or a fresh conversation retires the reading until another sample,
+without resetting totals.
+Missing input counters suppress the reading; incomplete totals and unavailable
+prices are omitted. Isolated turns do not participate.
 
 For benchmarks, set buffer-local `niwa-context-meter-pricing` to a list of
 `(BACKEND MODEL COST)` rows for the exact gptel backend objects and model

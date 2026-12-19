@@ -13,6 +13,40 @@ available in either strategy for root gptel chats. A retained gptel agent
 bypasses automatic summaries only when its own request qualifies for the
 editor. The final input limit still applies, including on the first request.
 
+### Claude Code
+
+Niwa cannot splice Claude's native history. Instead, a successful edit in
+root live Eval can continue the same Niwa turn in a **new** conversation.
+Native automatic compaction stays enabled. The [meter](../reminders.md#context-meter-opt-in)
+uses top-level SDK input counters, not the adapter's `used` (which includes
+output). A fresh conversation retires the reading, not the usage totals.
+
+| Boundary | Decision |
+| --- | --- |
+| Completed tool batch | Request a stop only for an eligible staged edit. Outstanding context, steering or compaction takes priority. |
+| Matching successful hook receipt → SDK `hook_stopped` → ACP `end_turn` | Revalidate ownership and source, then publish the selection and native detachment together. An ordinary reply can also end with `end_turn`; it must never replay the question. |
+| Stop not confirmed | Do not adopt, detach or launch a replacement. A successful turn can carry a missed-edit notice to the next prompt. |
+| Detachment published, replacement not yet sent | The saved selection supports excerpt recovery. Publish the new ID before dispatch. Neither a deferred save nor a queued batch authorizes a prompt. |
+| Replacement dispatched | Keep completed effects. Explicit Retry of a failed replacement uses its selected input and discards only the failed replacement's prose and reasoning. |
+| Native compaction publishes a new segment | Continue natively for the rest of this turn. The original prompt is archived, even if the SDK boundary or compact hook was absent. A later turn can edit again using the new summary and tail. |
+
+Both saves require synchronous commit. Drain prior writes before changing the
+native reference and refuse unrelated pending recovery. Exclude nested sidecar
+writes: a sidecar alone could detach Claude while the saved transcript still
+lacks the selection. A cleanup failure after a known commit
+is diagnostic: rolling back the live selection would disagree with a cold
+reopen. An interruption or unresolved publication stops the turn. Keep the
+selection with its detachment if recovery may still publish them; recovery
+does not send the prompt. Draining saves and assembling context can both run
+cancellation callbacks. Recheck ownership after the drain before installing
+the native ID and after prompt assembly before recording dispatch.
+
+The replacement receives labelled earlier evidence, the original user blocks
+including images, and selected work on this request. Historical tools are text,
+not live calls or image replay. Regenerate current editor and meter guidance
+rather than quoting old readings. The transcript and native files are not
+rewritten to match the selection. This is not a segment rotation.
+
 ### gptel
 
 Root chats and eligible retained agents can use live Eval to edit disposable
@@ -68,3 +102,8 @@ tool batches a child owns. The persisted task path now bounds the child's
 history, and the live invocation identifies the request that can accept an
 edit. This lets retained gptel agents edit their own selection without
 granting Eval or changing inherited history.
+
+Claude initially received only the meter because it owns its history. The
+adapter exposes a distinct SDK termination reason for intentional hook stops.
+That makes a guarded fresh conversation possible without editing native files
+or enabling slash commands. It does not establish a quality or cost advantage.

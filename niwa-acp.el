@@ -27,6 +27,37 @@
 (defconst niwa-acp--auth-required -32000
   "ACP v1 JSON-RPC code for auth_required.")
 
+(defvar niwa-acp--incoming nil
+  "Current send's frame set, bound only inside its acp.el process filter.")
+
+(defun niwa-acp--remember-frame (object)
+  "Remember decoded OBJECT before acp.el queues it for later routing.
+The preceding response can start another prompt during that same drain."
+  (when niwa-acp--incoming
+    (puthash object t niwa-acp--incoming))
+  object)
+
+(advice-add 'acp--parse-json :filter-return #'niwa-acp--remember-frame)
+
+(defun niwa-acp--owned-filter (connection filter)
+  "Keep each frame with the send active at its first byte on CONNECTION.
+FILTER owns JSON parsing and buffering, including any unfinished line."
+  (let (partial)
+    (lambda (process input)
+      (niwa-transport-call-with-retained-timers
+       (lambda ()
+         (let* ((niwa-acp--incoming (plist-get (niwa-acp-active connection) :frames))
+                (owner (or niwa-acp--incoming 'idle)))
+           (when (and partial (not (eq partial owner)))
+             ;; Only split a chunk when the line straddles a send boundary.
+             (let* ((end (string-search "\n" input))
+                    (niwa-acp--incoming nil))
+               (funcall filter process (substring input 0 (and end (1+ end))))
+               (setq input (and end (substring input (1+ end))))))
+           (when input
+             (setq partial (unless (or (string-empty-p input) (string-suffix-p "\n" input)) owner))
+             (unless (string-empty-p input) (funcall filter process input)))))))))
+
 (defvar niwa-acp--auth-expiry-warned (make-hash-table :test #'equal)
   "Pairs of expiry reader and timestamp already warned about this Emacs session.")
 
@@ -450,6 +481,8 @@ immediately."
                  (alist-get 'availableCommands update))
            (niwa-acp--ready connection))
          (when-let* ((turn (niwa-acp-active connection))
+                     (frames (plist-get turn :frames))
+                     ((gethash notification frames))
                      (params (alist-get 'params notification))
                      ((equal (alist-get 'sessionId params)
                              (niwa-acp-session-id connection))))
@@ -484,7 +517,7 @@ immediately."
                      (process-environment (or (plist-get launch :environment) process-environment))
                      (initialize (acp-make-initialize-request
                                   :protocol-version 1
-                                  :client-info '((name . "niwa") (version . "0.11.0")))))
+                                  :client-info '((name . "niwa") (version . "0.12.0")))))
                  (when (plist-get launch :compaction)
                    (setf (alist-get 'session (alist-get 'clientCapabilities (alist-get :params initialize)))
                          `((compaction . ,(make-hash-table :test #'equal)))))
@@ -502,10 +535,7 @@ immediately."
                        (add-hook 'after-change-functions #'niwa-acp--trim-stderr t t)))
                    (let ((filter (process-filter process))
                          (sentinel (process-sentinel process)))
-                     (set-process-filter
-                      process (lambda (process input)
-                                (niwa-transport-call-with-retained-timers
-                                 (lambda () (funcall filter process input)))))
+                     (set-process-filter process (niwa-acp--owned-filter connection filter))
                      (set-process-sentinel
                       process (lambda (process event)
                                 (funcall sentinel process event)
@@ -688,6 +718,7 @@ ends the turn with an error."
               (when-let* ((timer (plist-get turn :stall-timer))) (cancel-timer timer))
               (plist-put turn :progress-at (float-time))
               (arm niwa-provider-stall-timeout))
+             (plist-put turn :frames (make-hash-table :test #'eq :weakness 'key))
              (niwa-acp--send connection request #'settle #'failed)))
          (settle (response)
           (let ((reason (alist-get 'stopReason response)))

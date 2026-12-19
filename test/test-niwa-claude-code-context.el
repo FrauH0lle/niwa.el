@@ -5,9 +5,17 @@
 
 ;;; Code:
 
+(require 'niwa-acp-compaction)
+(require 'niwa-acp-turn)
+(require 'niwa-agent-exec)
 (require 'niwa-pending-inputs)
+(require 'niwa-claude-code)
 (require 'niwa-claude-code-context)
+(require 'niwa-execution-transcript)
 (require 'niwa-mentions)
+(require 'niwa-session-artifacts)
+(require 'niwa-session-checkpoint)
+(require 'niwa-session-publication)
 (require 'niwa-tools)
 
 (require 'niwa-engine-test-support
@@ -895,6 +903,334 @@
                request `((method . "_claude/sdkMessage")
                          (params (message (type . "user")
                                           (message (role . "user") (content . ,content)))))))))))))
+
+;;; Model-directed meter
+
+(defun niwa-claude-code-context-test--sample (id input read output &optional kind)
+  "Return SDK sample ID with INPUT, cache READ and OUTPUT token counts.
+If KIND is non-nil, return that system notification instead."
+  (if kind
+      `((method . "_claude/sdkMessage")
+        (params . ((message . ((type . "system") (subtype . ,kind))))))
+    `((method . "_claude/sdkMessage")
+      (params . ((message . ((type . "assistant")
+                            (message . ((id . ,id) (model . "sonnet")
+                                        (usage . ((input_tokens . ,input)
+                                                  (cache_creation_input_tokens . 0)
+                                                  (cache_read_input_tokens . ,read)
+                                                  (output_tokens . ,output))))))))))))
+
+(defun niwa-claude-code-context-test--meter-turn (request &rest notifications)
+  "Observe NOTIFICATIONS for REQUEST, then return the next boundary body or nil."
+  (dolist (notification notifications)
+    (niwa-claude-code-usage-observe request notification))
+  (niwa-claude-code-context-prepare request))
+
+(defmacro niwa-claude-code-context-test--with-meter (mode &rest body)
+  "Run BODY in a session whose native observations were already delivered.
+MODE is the buffer's `niwa-compaction'."
+  (declare (indent 1))
+  `(niwa-engine-test--with-session
+     (insert "Question?\n\n")
+     (setq-local niwa-compaction ,mode)
+     (setf (niwa-engine-info request) (list :buffer buffer :position (point-max-marker)))
+     (niwa-claude-code-context-system request "sys")
+     (let ((body (niwa-claude-code-context-prepare request)))
+       (when body
+         (niwa-claude-code-context-observe
+          request (niwa-claude-code-context-test--hook-receipt body))))
+     ,@body))
+
+(niwa-deftest niwa-claude-code-context-meter (:quiet t)
+  ,test
+  (test)
+
+  :doc "only the opt-in root meters; the native default delivers nothing extra"
+  (dolist (mode '(legacy nil t))
+    (niwa-claude-code-context-test--with-meter mode
+      (niwa-claude-code-usage-observe
+       request (niwa-claude-code-context-test--sample "m1" 10 30 5))
+      (let ((body (niwa-claude-code-context-prepare request)))
+        (ert-info ((format "mode=%S" mode))
+          (should (eq (eq mode t) (and body (string-search "[harness] turn 1" body) t)))
+          (unless (eq mode t) (should-not body))))))
+
+  :doc "measured line waits for the hook receipt and is delivered once per sample"
+  (niwa-claude-code-context-test--with-meter t
+    (niwa-claude-code-usage-observe
+     request '((method . "session/update")
+               (params . ((update . ((sessionUpdate . "usage_update")
+                                     (size . 200000) (used . 99999999)))))))
+    (let ((body (niwa-claude-code-context-test--meter-turn
+                 request (niwa-claude-code-context-test--sample "m1" 10 30 5))))
+      (should (string-search "[harness] turn 1 | context 40 / 200,000 tokens" body))
+      (should (eq 'hook (plist-get (plist-get (niwa-engine-info request)
+                                              :niwa-claude-context-pending)
+                                   :route)))
+      ;; Submission is not delivery: the reading survives an unacknowledged batch.
+      (should-not (niwa-claude-code-context-prepare request))
+      (should (niwa-claude-code-usage-meter-reading request))
+      (niwa-claude-code-context-observe
+       request (niwa-claude-code-context-test--hook-receipt body))
+      (should-not (niwa-claude-code-usage-meter-reading request))
+      (should (= 1 (niwa-engine-test--count-evidence "\\[harness\\] turn 1")))
+      ;; A duplicate receipt and a boundary without a new sample add nothing.
+      (niwa-claude-code-context-observe
+       request (niwa-claude-code-context-test--hook-receipt body))
+      (should-not (niwa-claude-code-context-prepare request))
+      (should (= 1 (niwa-engine-test--count-evidence "\\[harness\\] turn 1"))))
+    (let ((body (niwa-claude-code-context-test--meter-turn
+                 request (niwa-claude-code-context-test--sample "m2" 12 40 7))))
+      (should (string-search "[harness] turn 2 | context 52 / 200,000 tokens" body))
+      (should (string-search "total in 92 (cached 70) out 12" body))
+      (niwa-claude-code-context-observe
+       request (niwa-claude-code-context-test--hook-receipt body))))
+
+  :doc "a late receipt acknowledges only its own sample, not the next reading"
+  (niwa-claude-code-context-test--with-meter t
+    (let ((first (niwa-claude-code-context-test--meter-turn
+                  request (niwa-claude-code-context-test--sample "m1" 10 30 5))))
+      (should (string-search "[harness] turn 1" first))
+      (should-not (niwa-claude-code-context-test--meter-turn
+                   request (niwa-claude-code-context-test--sample "m2" 12 40 7)))
+      (niwa-claude-code-context-observe request (niwa-claude-code-context-test--hook-receipt first))
+      (let ((second (niwa-claude-code-context-prepare request)))
+        (should (string-search "[harness] turn 2 | context 52 tokens" second))
+        (niwa-claude-code-context-observe request (niwa-claude-code-context-test--hook-receipt first))
+        (should (equal 2 (car (niwa-claude-code-usage-meter-reading request))))
+        (should-not (niwa-claude-code-context-prepare request))
+        (niwa-claude-code-context-observe request (niwa-claude-code-context-test--hook-receipt second))
+        (should-not (niwa-claude-code-usage-meter-reading request))
+        (should (= 1 (niwa-engine-test--count-evidence "\\[harness\\] turn 2"))))))
+
+  :doc "native defaults leave the ordinary prompt bytes unchanged after a measured sample"
+  (dolist (mode '(legacy nil))
+    (niwa-claude-code-context-test--with-meter mode
+      (let* ((content [((type . "text") (text . "Continue.\n"))])
+             (before (json-serialize content)))
+        (niwa-claude-code-usage-observe request (niwa-claude-code-context-test--sample "m1" 10 30 5))
+        (should (equal before (json-serialize (niwa-claude-code-context-prompt request content))))
+        (should-not niwa-claude-code-usage--meter))))
+
+  :doc "a receipted hook batch cannot veto the next edit"
+  (niwa-claude-code-context-test--with-meter t
+    (niwa-claude-code-usage-observe
+     request (niwa-claude-code-context-test--sample "m1" 10 30 5))
+    (let* ((event '(:hook_event_name "PostToolBatch"))
+           (reply (niwa-claude-code--control request event))
+           (body (plist-get (plist-get reply :hookSpecificOutput) :additionalContext)))
+      (should (string-search "turn 1" body))
+      (should (niwa-claude-code--hook-carried request))
+      (niwa-claude-code-context-observe request (niwa-claude-code-context-test--hook-receipt body))
+      (should-not (plist-get (niwa-engine-info request) :niwa-claude-context-pending))
+      (setf (niwa-engine-info request)
+            (plist-put (niwa-engine-info request) :niwa-native-edit '(:staged t)))
+      (should (eq :json-false (plist-get (niwa-claude-code--control request event) :continue)))
+      (should (plist-get (niwa-engine-info request) :niwa-native-stop))))
+
+  :doc "a cancelled turn leaves the reading undelivered and redelivers it exactly once"
+  (niwa-claude-code-context-test--with-meter t
+    (let ((body (niwa-claude-code-context-test--meter-turn
+                 request (niwa-claude-code-context-test--sample "m1" 10 30 5))))
+      (should (string-search "turn 1" body))
+      ;; Dead-turn settlement discards the unacknowledged batch.
+      (setf (niwa-engine-info request)
+            (plist-put (niwa-engine-info request) :niwa-claude-context-pending nil))
+      (let ((again (niwa-claude-code-context-prepare request)))
+        (should (string-search "turn 1" again))
+        (niwa-claude-code-context-observe
+         request (niwa-claude-code-context-test--hook-receipt again)))
+      (should-not (niwa-claude-code-context-prepare request))))
+
+  :doc "compaction retires the stale context but keeps totals and never resets turns"
+  (dolist (retire '(restore boundary))
+    (niwa-claude-code-context-test--with-meter t
+      (let ((body (niwa-claude-code-context-test--meter-turn
+                   request (niwa-claude-code-context-test--sample "m1" 10 30 5))))
+        (niwa-claude-code-context-observe
+         request (niwa-claude-code-context-test--hook-receipt body)))
+      (niwa-claude-code-usage-observe
+       request (niwa-claude-code-context-test--sample "m2" 20 60 5))
+      (ert-info ((format "retire=%S" retire))
+        (if (eq retire 'restore)
+            (niwa-claude-code-context-restore request)
+          (niwa-claude-code-usage-observe
+           request (niwa-claude-code-context-test--sample nil nil nil nil "compact_boundary")))
+        (should-not (niwa-claude-code-usage-meter-reading request))
+        ;; The adapter's 0 fallback cannot become a reading.
+        (niwa-claude-code-usage-observe
+         request '((method . "session/update")
+                   (params . ((update . ((sessionUpdate . "usage_update")
+                                         (size . 200000) (used . 0)))))))
+        (should-not (niwa-claude-code-usage-meter-reading request))
+        (let ((sum (cdr (progn
+                          (niwa-claude-code-usage-observe
+                           request (niwa-claude-code-context-test--sample "m3" 3 9 1))
+                          (niwa-claude-code-usage-meter-reading request)))))
+          (should (= 3 (plist-get sum :turn)))
+          (should (= 12 (plist-get sum :context)))
+          (should (= 33 (plist-get sum :input)))
+          (should (= 99 (plist-get sum :cached)))
+          (should (= 11 (plist-get sum :output)))))))
+
+  :doc "ACP-only rotation retires the reading once, not on failure or duplicate completion"
+  (niwa-claude-code-context-test--with-meter t
+    (let ((completed '((sessionUpdate . "compaction_update") (compactionId . "rotate")
+                       (status . "completed") (summary . [((type . "text") (text . "Retained"))]))))
+      (niwa-claude-code-usage-observe request (niwa-claude-code-context-test--sample "m1" 12 30 5))
+      (niwa-acp-compaction-observe request "native" '((sessionUpdate . "compaction_update")
+                                                      (compactionId . "abandoned") (status . "failed")))
+      (should (= 42 (plist-get (cdr (niwa-claude-code-usage-meter-reading request)) :context)))
+      (niwa-acp-compaction-observe request "native" completed)
+      (should (= 2 (niwa-session-current-segment session)))
+      (should-not (niwa-claude-code-usage-meter-reading request))
+      (niwa-claude-code-usage-observe request (niwa-claude-code-context-test--sample "m2" 3 9 1))
+      ;; A late terminal enrichment must not interrupt the next reasoning block.
+      (setf (niwa-engine-info request) (plist-put (niwa-engine-info request) :niwa-acp-reasoning t))
+      (niwa-acp-turn--event request `((params (sessionId . "native") (update . ,completed))))
+      (should (plist-get (niwa-engine-info request) :niwa-acp-reasoning))
+      (let ((sum (cdr (niwa-claude-code-usage-meter-reading request))))
+        (should (= 2 (plist-get sum :turn)))
+        (should (= 12 (plist-get sum :context)))
+        (should (= 15 (plist-get sum :input)))
+        (should (= 39 (plist-get sum :cached)))
+        (should (= 6 (plist-get sum :output))))))
+
+  :doc "retry only an unpublished rotation, never one whose archive cleanup failed"
+  (niwa-claude-code-context-test--with-meter t
+    (let ((update '((sessionUpdate . "compaction_update") (compactionId . "retry")
+                    (status . "completed") (summary . [((type . "text") (text . "Published"))]))))
+      (niwa-claude-code-usage-observe request (niwa-claude-code-context-test--sample "m1" 12 30 5))
+      (cl-letf (((symbol-function 'niwa-session-artifacts-rotate-segment) #'ignore))
+        (should-error (niwa-acp-compaction-observe request "native" update)))
+      (should (= 42 (plist-get (cdr (niwa-claude-code-usage-meter-reading request)) :context)))
+      (cl-letf (((symbol-function 'niwa-execution-transcript-commit-archive)
+                 (lambda (&rest _) (error "Fixture cleanup failed"))))
+        (should-error (niwa-acp-compaction-observe request "native" update)))
+      (should (= 2 (niwa-session-current-segment session)))
+      (should-not (niwa-claude-code-usage-meter-reading request))
+      (niwa-acp-compaction-observe request "native" update)
+      (should (= 2 (niwa-session-current-segment session)))
+      (niwa-acp-compaction-observe request "native" '((sessionUpdate . "compaction_update")
+                                                      (compactionId . "next") (status . "failed")))))
+
+  :doc "a visited-file hook failure after commit cannot repeat a native rotation"
+  (niwa-claude-code-context-test--with-meter t
+    (let ((update '((sessionUpdate . "compaction_update") (compactionId . "hook")
+                    (status . "completed") (summary . [((type . "text") (text . "Published"))]))))
+      (niwa-claude-code-usage-observe request (niwa-claude-code-context-test--sample "m1" 12 30 5))
+      (let ((after-set-visited-file-name-hook (list (lambda () (error "Fixture after visit")))))
+        (should-error (niwa-acp-compaction-observe request "native" update)))
+      (should (= 2 (niwa-session-current-segment session)))
+      (should-not (niwa-claude-code-usage-meter-reading request))
+      (should (plist-get (niwa-engine-info request) :niwa-native-no-edit))
+      (niwa-acp-compaction-observe request "native" update)
+      (should (= 2 (niwa-session-current-segment session)))))
+
+  :doc "a rolled-back successor leaves its event retryable with the original tail"
+  (niwa-claude-code-context-test--with-meter t
+    (niwa-acp-compaction-observe request "native" '((sessionUpdate . "compaction_update")
+                                                    (compactionId . "rollback") (status . "in_progress")))
+    (goto-char (point-max))
+    (insert (propertize "Output during compaction.\n" 'gptel 'response))
+    (let ((update '((sessionUpdate . "compaction_update") (compactionId . "rollback")
+                    (status . "completed") (summary . [((type . "text") (text . "Retry summary"))])))
+          (before (buffer-string)) observed)
+      (niwa-claude-code-usage-observe request (niwa-claude-code-context-test--sample "m1" 12 30 5))
+      (cl-letf (((symbol-function 'niwa-session-publication--stage-artifacts)
+                 (lambda (&rest _)
+                   (setq observed (niwa-session-current-segment session))
+                   (error "Fixture staging failure"))))
+        (should-error (niwa-acp-compaction-observe request "native" update)))
+      (should (= 2 observed))
+      (should-not (niwa-session-pending-publication session))
+      (should (= 1 (niwa-session-current-segment session)))
+      (should (equal before (buffer-string)))
+      (should-not niwa-acp-compaction--rotations)
+      (should (niwa-claude-code-usage-meter-reading request))
+      (niwa-acp-compaction-observe request "native" update)
+      (should (= 2 (niwa-session-current-segment session)))
+      (should (string-search "Retry summary" (buffer-string)))
+      (should (= 1 (how-many "Output during compaction" (point-min) (point-max))))
+      (should-not (string-search "Question?" (buffer-string)))))
+
+  :doc "a staged successor retries publication, not the native rotation"
+  (dolist (failure '(error quit))
+    (niwa-claude-code-context-test--with-meter t
+      (let ((update '((sessionUpdate . "compaction_update") (compactionId . "pending")
+                      (status . "completed") (summary . [((type . "text") (text . "Staged summary"))])))
+            (head (plist-get (niwa-session-publication session) :head)))
+        (niwa-claude-code-usage-observe request (niwa-claude-code-context-test--sample "m1" 12 30 5))
+        (cl-letf (((symbol-function 'niwa-session-publication--commit-marker-publication)
+                   (lambda (&rest _) (signal failure '("Fixture publication failure")))))
+          (should (eq failure
+                      (condition-case nil
+                          (niwa-acp-compaction-observe request "native" update)
+                        (niwa-session-publication-pending 'error)
+                        (quit 'quit)))))
+        (should (niwa-session-pending-publication session))
+        (should (equal head (plist-get (niwa-session-publication session) :head)))
+        (should (= 1 (plist-get (niwa-session-checkpoint-project session nil) :current-segment)))
+        (should (= 2 (niwa-session-current-segment session)))
+        (should (string-search "Staged summary" (buffer-string)))
+        (should-not (niwa-session-publication-pending-checkpoint-p
+                     session (niwa-session-checkpoint-capture session "/root")))
+        (niwa-session-publication-retry session)
+        (should-not (niwa-session-pending-publication session))
+        (should (= 2 (plist-get (niwa-session-checkpoint-project session nil) :current-segment)))
+        (should (equal (buffer-string)
+                       (decode-coding-string (niwa-session-artifacts-read-artifact
+                                              session "segment-0002.chat.org" t) 'utf-8-unix)))
+        (niwa-acp-compaction-observe request "native" update)
+        (should (= 2 (niwa-session-current-segment session)))
+        (should-not (niwa-claude-code-usage-meter-reading request)))))
+
+  :doc "missing usage delivers no line and consumes nothing"
+  (niwa-claude-code-context-test--with-meter t
+    (should-not (niwa-claude-code-context-prepare request))
+    (niwa-claude-code-usage-observe
+     request '((method . "_claude/sdkMessage")
+               (params . ((message . ((type . "assistant")
+                                     (message . ((id . "bare") (model . "sonnet")))))))))
+    (should-not (niwa-claude-code-context-prepare request))
+    (should-not (plist-get (niwa-engine-info request) :niwa-claude-context-pending))))
+
+(niwa-deftest niwa--send-request/claude-context-meter (:quiet t)
+  (dolist (mode '(t legacy))
+    (niwa-engine-test--with-claude-session
+      :file-workspace t
+      (let ((file (file-name-concat root "evidence.txt")))
+        (write-region "Evidence" nil file nil 'silent)
+        (setq-local niwa-compaction mode
+                    gptel-system-prompt "Meter fixture"
+                    gptel-tools (list (niwa-tool-gptel-tool (niwa-tool-ensure "read"))))
+        (cl-letf (((symbol-function 'niwa-claude-code-launch)
+                   (niwa-engine-test--claude-launch
+                    (lambda (_system mcp _model _effort &optional id hook)
+                      (list :observe
+                            (lambda (owner notification)
+                              ;; The adapter streams a sample's usage before announcing its tool.
+                              (let ((update (alist-get 'update (alist-get 'params notification))))
+                                (when (equal "tool_call" (alist-get 'sessionUpdate update))
+                                  (niwa-claude-code-usage-observe
+                                   owner (niwa-claude-code-context-test--sample
+                                          (alist-get 'toolCallId update)
+                                          (if (equal "read-1" (alist-get 'toolCallId update)) 10 12)
+                                          30 5))))
+                              (niwa-claude-code--observe owner notification))
+                            :meta `((hookCommand . ,hook) (promptAcknowledgement . t)
+                                    (responseText . "Completed")
+                                    (toolBatches . [[((name . "read") (id . "read-1") (args . ((file_path . ,file))))]
+                                                    [((name . "read") (id . "read-2") (args . ((file_path . ,file))))]])))))))
+          (insert "Measure the context")
+          (niwa--send-request "Measure the context")
+          (niwa-test--await 5 "Meter turn did not settle" (not (niwa-turn-busy-p buffer)))
+          (ert-info ((format "mode=%S" mode))
+            (should (eq 'success (plist-get (niwa-engine-info request) :niwa-acp-outcome)))
+            (should (= (if (eq mode t) 1 0)
+                       (niwa-engine-test--count-evidence "\\[harness\\] turn 1 | context 40 tokens")))
+            (should (= (if (eq mode t) 1 0)
+                       (niwa-engine-test--count-evidence "\\[harness\\] turn 2 | context 42 tokens")))))))))
 
 (provide 'test-niwa-claude-code-context)
 ;;; test-niwa-claude-code-context.el ends here

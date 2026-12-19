@@ -972,8 +972,10 @@ configured default. Claude Code shows **compact provider** and refuses
 `/compact`. Continue chatting; Claude compacts its own history automatically.
 
 For experimental [model-directed context](docs/reminders.md#working-context-opt-in),
-set `(setq niwa-compaction t)` before opening a gptel chat. **Compact manual** means
-`/compact` remains available but automatic summaries are off. Neither
+set `(setq niwa-compaction t)` before opening a chat. Claude Code can continue
+an edit in a [fresh native conversation](docs/compaction.md#working-selection-on-claude-code)
+without disabling native compaction. On gptel, **compact manual** means
+`/compact` remains available but automatic summaries are off. Neither gptel
 mode sends an estimated over-budget chat request. If manual compaction also
 exceeds its budget, use a larger context window. Set `(setq niwa-compaction 'legacy)`
 to restore the default on reopening.

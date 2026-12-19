@@ -33,6 +33,11 @@
 (declare-function niwa-agent-invocation-runtime-settled-p "niwa-agents" (cl-x) t)
 (declare-function niwa-agent-invocation-transcript-relative-path "niwa-agents" (cl-x) t)
 
+;; `niwa-claude-code-history'
+(autoload 'niwa-claude-code-history-editable-p "niwa-claude-code-history")
+(autoload 'niwa-claude-code-history-groups "niwa-claude-code-history")
+(autoload 'niwa-claude-code-history-selection "niwa-claude-code-history")
+
 ;; `niwa-compact-evidence'
 (autoload 'niwa-compact-evidence-agent-task-heading "niwa-compact-evidence")
 
@@ -55,9 +60,10 @@
 (autoload 'niwa-tool-get "niwa-tool-registry")
 
 (defcustom niwa-compaction 'legacy
-  "Context strategy for gptel root sessions and eligible retained agents.
+  "Context strategy for root sessions and eligible retained gptel agents.
 Set to t before opening a session to enable the experimental context meter
-and working selection with live Eval.  Claude Code keeps native compaction.
+and working selection with live Eval.  Claude Code can continue an edit
+in a fresh native conversation and keeps native automatic compaction.
 On gptel, this replaces automatic summaries with the live Eval editor;
 `legacy' uses ordinary history and `niwa-compact-auto'.  Manual compaction
 and request size checks apply to both gptel strategies.  Agents without
@@ -167,10 +173,14 @@ for recovering passages.  Both copies expire when this Eval finishes."
     (or (plist-get tx key)
         (with-current-buffer (plist-get info :buffer)
           (unless (plist-get tx :groups)
-            (let* ((limit (plist-get info :niwa-history-start))
+            (let* ((native (plist-get tx :native))
+                   (limit (if native (or (plist-get info :niwa-native-edit-limit) (plist-get info :position))
+                            (plist-get info :niwa-history-start)))
                    (text (buffer-substring (niwa-working-context--begin) limit))
-                   (groups (niwa-working-context--groups text))
-                   (record (niwa-working-context-record groups)))
+                   (groups (if native (niwa-claude-code-history-groups nil limit)
+                             (niwa-working-context--groups text)))
+                   (record (if native (niwa-claude-code-history-selection groups)
+                             (niwa-working-context-record groups))))
               (unless groups (error "No completed tool exchanges yet"))
               (plist-put tx :groups groups)
               (plist-put tx :visible (vconcat (mapcar (lambda (g) (niwa-working-context--visible text g)) groups)))
@@ -229,13 +239,17 @@ for recovering passages.  Both copies expire when this Eval finishes."
                     (niwa-working-context-enabled-p (and invocation (gptel-fsm-info engine)))
                     (gptel-fsm-info engine)))
          (niwa-working-context--eval
-          (and info (not (plist-get info :niwa-shared-item))
+          (if (and (not invocation) request (eq engine request)
+                   (niwa-claude-code-history-editable-p request))
+              (let ((context (niwa-request-context request)))
+                (list :info context :native request :start (plist-get context :niwa-claude-history)))
+            (and info (not (plist-get info :niwa-shared-item))
                (eq invocation (plist-get info :niwa-agent-invocation))
                (eq (current-buffer) (plist-get info :buffer))
                (eq (or invocation request) (niwa-working-context--owner info))
                (markerp (plist-get info :niwa-history-start))
                (eq (marker-buffer (plist-get info :niwa-history-start)) (current-buffer))
-               (list :info info :start (plist-get info :niwa-history-start))))
+               (list :info info :start (plist-get info :niwa-history-start)))))
          (tx niwa-working-context--eval))
     (unwind-protect
         (let ((result (funcall evaluate)))
@@ -259,18 +273,22 @@ for recovering passages.  Both copies expire when this Eval finishes."
   (when-let* ((tx (plist-get result :niwa-edit)) (info (plist-get tx :info)))
     (cl-remf result :niwa-edit)
     (condition-case err
-        (progn
+        (let* ((native (plist-get tx :native))
+               (key (if native :niwa-native-edit :niwa-edit)))
           (unless (and (buffer-live-p (plist-get info :buffer))
-                       (eq (plist-get tx :start) (plist-get info :niwa-history-start))
-                       (not (plist-get info :niwa-edit)))
+                       (eq (plist-get tx :start) (plist-get info (if native :niwa-claude-history :niwa-history-start)))
+                       (not (plist-get info key)))
             (error "Working context changed; retry the edit"))
           (with-current-buffer (plist-get info :buffer)
-            (unless (niwa-working-context--owner info)
+            (unless (if native (and (eq info (niwa-request-context native))
+                                    (niwa-claude-code-history-editable-p native))
+                      (niwa-working-context--owner info))
               (error "Working context request expired"))
-            (niwa-working-context--splice tx info))
+            (unless native (niwa-working-context--splice tx info)))
+          (plist-put tx :native nil)
           (plist-put tx :info nil)
           (plist-put tx :visible nil)
-          (plist-put info :niwa-edit tx))
+          (plist-put info key tx))
       (error (plist-put result :status 'error)
              (plist-put result :result (error-message-string err)))))
   result)

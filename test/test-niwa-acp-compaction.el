@@ -5,12 +5,18 @@
 
 ;;; Code:
 
+(require 'niwa-acp-compaction)
 (require 'niwa-claude-code)
+(require 'niwa-session-publication)
+(require 'niwa-view)
 
 (require 'niwa-engine-test-support
          (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
                            "niwa-engine-test-support"))
 (require 'niwa-claude-code-session)
+(require 'niwa-compact-test-support
+         (file-name-concat (file-name-directory (or load-file-name buffer-file-name))
+                           "niwa-compact-test-support"))
 
 (niwa-deftest niwa--send-request/native-compaction (:quiet t)
   (niwa-engine-test--with-claude-session
@@ -46,6 +52,169 @@
             (with-current-buffer archive
               (should (string-search "ARCHIVED RESPONSE" (buffer-string))))
           (kill-buffer archive))))))
+
+(niwa-deftest niwa--send-request/native-compaction-failure (:quiet t)
+  (dolist (retained '(nil t))
+    (dolist (failure '(error quit))
+      (ert-info ((format "Retained %S, %S" retained failure))
+        (niwa-engine-test--with-claude-session
+          (let* ((view (generate-new-buffer " *compaction settlement*"))
+                 (fault (if retained 'niwa-session-publication--commit-marker-publication
+                          'niwa-session-publication--stage-artifacts))
+                 (publish (symbol-function fault))
+                 (events [((sessionUpdate . "agent_message_chunk")
+                           (content . ((type . "text") (text . "Current response"))))
+                          ((sessionUpdate . "compaction_update") (compactionId . "fault")
+                           (status . "completed")
+                           (summary . [((type . "text") (text . "New summary"))]))])
+                 fired response suffix)
+            (unwind-protect
+                (progn
+                  (setq-local gptel-system-prompt "Compaction fixture" gptel-tools nil)
+                  (insert (niwa-tool-render-data-format
+                           '(:kind request-summary :started-at 123.0 :elapsed-seconds 7)))
+                  (niwa--insert-user-turn "Current question")
+                  (niwa-view--setup view buffer)
+                  (let ((gptel-post-response-functions
+                         (list (lambda (start end)
+                                 (setq response (buffer-substring-no-properties start end)
+                                       suffix (buffer-substring-no-properties end (point-max))))
+                               #'niwa-view-stream-render-response)))
+                    (cl-letf (((symbol-function 'niwa-claude-code-launch)
+                               (niwa-engine-test--claude-launch
+                                (lambda (&rest _) (list :meta `((compactionEvents . ,events))))))
+                              ((symbol-function fault)
+                               (lambda (&rest args)
+                                 (if (or fired (/= 2 (niwa-session-current-segment session)))
+                                     (apply publish args)
+                                   (setq fired t)
+                                   (signal failure '("Fixture publication fault"))))))
+                      (niwa--send-request "Current question")
+                      (niwa-test--await 5 "Compaction fault stranded turn" (not (niwa-turn-busy-p buffer)))))
+                  (should fired)
+                  (should (eq (if (eq failure 'quit) 'aborted 'error)
+                              (plist-get (niwa-engine-info request) :niwa-acp-outcome)))
+                  (should (= (if retained 2 1) (niwa-session-current-segment session)))
+                  (should (= (if retained 1 2) (how-many ":kind request-summary" (point-min) (point-max))))
+                  (should (string-search (if retained "New summary" ":started-at 123.0") (buffer-string)))
+                  (should (equal (if retained "" "Current response") response))
+                  (should (equal (if retained "" "\n") suffix))
+                  (with-current-buffer view
+                    (when retained
+                      (goto-char (point-min))
+                      (should (search-forward "conversation compacted" nil t))
+                      (niwa-view-toggle-section))
+                    (should (string-search (if retained "New summary" "Current response") (buffer-string))))
+                  (when retained
+                    (should (niwa-session-pending-publication session))
+                    (should-not (kill-buffer view))
+                    (niwa-session-publication-retry session)
+                    (should (string-search "New summary" (niwa-session-artifacts-read-artifact
+                                                          session "segment-0002.chat.org" t))))
+                  (should (kill-buffer view)))
+              (when (buffer-live-p view)
+                (kill-buffer view)))))))))
+
+(niwa-deftest niwa--send-request/native-compaction-resume (:quiet t)
+  (niwa-engine-test--with-claude-session
+    (let (resumed)
+      (setq-local gptel-system-prompt "Compaction replay fixture" gptel-tools nil)
+      (cl-letf (((symbol-function 'niwa-claude-code-launch)
+                 (niwa-engine-test--claude-launch
+                  (lambda (_system _mcp _model _effort &optional id _hook)
+                    (setq resumed id)
+                    (list :meta '((compactionEvents .
+                                   [((sessionUpdate . "compaction_update") (compactionId . "same")
+                                     (status . "completed")
+                                     (summary . [((type . "text") (text . "First summary"))]))])))))))
+        (dolist (prompt '("Before rotation" "After rotation"))
+          (goto-char (point-max))
+          (niwa--insert-user-turn prompt)
+          (niwa--send-request prompt)
+          (niwa-test--await 5 "Compaction replay did not settle" (not (niwa-turn-busy-p buffer)))
+          (should (string-search (concat "answer:" prompt) (buffer-string)))))
+      (should resumed)
+      (should (= 2 (niwa-session-current-segment session)))
+      (should (string-search "answer:Before rotation" (buffer-string))))))
+
+(niwa-deftest niwa--send-request/native-compaction-load (:quiet t)
+  (niwa-engine-test--with-claude-session
+    (let ((process-environment (cons "NIWA_ACP_TEST_MISSING_CAP=resume" process-environment))
+          loaded)
+      (setq-local gptel-system-prompt "Load replay fixture" gptel-tools nil)
+      (cl-letf (((symbol-function 'niwa-claude-code-launch)
+                 (niwa-engine-test--claude-launch
+                  (lambda (_system _mcp _model _effort &optional id _hook)
+                    (setq loaded id)
+                    (list :meta `(,@(when id '((replayOnLoad . t)))
+                                  (compactionEvents .
+                                   [((sessionUpdate . "compaction_update")
+                                     (compactionId . ,(if id "persisted-uuid" "live-id"))
+                                     (status . "completed")
+                                     (summary . [((type . "text") (text . "Same summary"))]))])))))))
+        (dolist (prompt '("Original" "Follow-up"))
+          (goto-char (point-max))
+          (niwa--insert-user-turn prompt)
+          (niwa--send-request prompt)
+          (niwa-test--await 5 "Load replay did not settle" (not (niwa-turn-busy-p buffer)))
+          (ert-info ((format "%s: %s" prompt (plist-get (niwa-engine-info request) :error)))
+            (should (string-search (concat "answer:" prompt) (buffer-string))))
+          (should (= 2 (niwa-session-current-segment session)))))
+      (should loaded)
+      (should (string-search "answer:Original" (buffer-string))))))
+
+(niwa-deftest niwa-acp-compaction-observe/child-save-hook (:quiet t)
+  (test-niwa-compact--with-persisted-agent
+      (agent-buffer invocation session canonical-path parent-buffer)
+    (with-current-buffer parent-buffer (niwa-session-artifacts-save session parent-buffer t))
+    (test-niwa-compact--insert-agent-task invocation "original" "Preserve the task.")
+    (insert (propertize "Old response.\n" 'gptel 'response))
+    (should (niwa-agent-conversation-save invocation))
+    (setf (niwa-engine-info invocation) (list :buffer agent-buffer :position (point-max-marker)))
+    (let ((update '((sessionUpdate . "compaction_update") (compactionId . "child")
+                    (status . "completed") (summary . [((type . "text") (text . "New summary"))]))))
+      (let ((after-save-hook (list (lambda () (error "Fixture after save")))))
+        (should-error (niwa-acp-compaction-observe invocation "native" update)))
+      (should (string-search "New summary" (niwa-session-artifacts-read-artifact
+                                            session (niwa-agent-invocation-transcript-relative-path invocation) t)))
+      (should (member '("native" . "child") niwa-acp-compaction--rotations))
+      (goto-char (point-max))
+      (insert (propertize "Fresh response after the save error.\n" 'gptel 'response))
+      (niwa-acp-compaction-observe invocation "native" update)
+      (should (= 1 (how-many "New summary" (point-min) (point-max))))
+      (should (string-search "Fresh response after the save error." (buffer-string))))))
+
+(niwa-deftest niwa-acp-compaction-observe/child-pending (:quiet t)
+  (test-niwa-compact--with-persisted-agent
+      (agent-buffer invocation session canonical-path parent-buffer)
+    (with-current-buffer parent-buffer (niwa-session-artifacts-save session parent-buffer t))
+    (test-niwa-compact--insert-agent-task invocation "original" "Preserve the task.")
+    (insert (propertize "Old response.\n" 'gptel 'response))
+    (should (niwa-agent-conversation-save invocation))
+    (setf (niwa-engine-info invocation) (list :buffer agent-buffer :position (point-max-marker)))
+    (let ((path (niwa-agent-invocation-transcript-relative-path invocation))
+          (publish (symbol-function 'niwa-session-publication--commit-marker-publication))
+          (update '((sessionUpdate . "compaction_update") (compactionId . "child")
+                    (status . "completed") (summary . [((type . "text") (text . "Pending summary"))]))))
+      (cl-letf (((symbol-function 'niwa-session-publication--commit-marker-publication)
+                 (lambda (&rest args)
+                   (if (with-current-buffer agent-buffer (string-search "Pending summary" (buffer-string)))
+                       (error "Fixture child publication failure")
+                     (apply publish args)))))
+        (should-error (niwa-acp-compaction-observe invocation "native" update)))
+      (should (niwa-session-pending-publication session))
+      (should (buffer-modified-p))
+      (should (string-search "Old response." (niwa-session-artifacts-read-artifact session path t)))
+      (should (string-search "Pending summary" (buffer-string)))
+      (niwa-session-publication-retry session)
+      (should-not (niwa-session-pending-publication session))
+      (should (equal (buffer-string)
+                     (decode-coding-string (niwa-session-artifacts-read-artifact session path t) 'utf-8-unix)))
+      (should (niwa-agent-conversation-save invocation))
+      (should-not (buffer-modified-p))
+      (let ((head (plist-get (niwa-session-publication session) :head)))
+        (niwa-acp-compaction-observe invocation "native" update)
+        (should (equal head (plist-get (niwa-session-publication session) :head)))))))
 
 (niwa-deftest niwa--send-request/native-compaction-guards (:quiet t)
   (dolist (isolated '(t nil))

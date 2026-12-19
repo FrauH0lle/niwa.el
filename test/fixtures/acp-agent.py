@@ -37,6 +37,14 @@ def announce(tool_id):
                                             "toolCallId": tool_id}}}), flush=True)
 
 
+def terminal_result(reason):
+    # The CLI's raw SDK result ends each query, after hook receipts and
+    # before the prompt reply.
+    print(json.dumps({"jsonrpc": "2.0", "method": "_claude/sdkMessage", "params": {
+        "sessionId": session_id, "message": {"type": "result", "subtype": "success",
+                                             "is_error": False, "terminal_reason": reason}}}), flush=True)
+
+
 def compact():
     for update in compaction_events:
         print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {
@@ -81,6 +89,7 @@ crash_after_tool = False
 drop_bridge = False
 reply_barrier = None
 late_announcement = False
+terminal_reasons = False
 hook_timeout = None
 suppress_response_on_stop = False
 expected_image = None
@@ -135,7 +144,7 @@ for line in sys.stdin:
             capabilities = {"resume": {}}
             if history_root:
                 capabilities.update({"fork": {}, "delete": {}})
-                capabilities.pop(os.getenv("NIWA_ACP_TEST_MISSING_CAP"), None)
+            capabilities.pop(os.getenv("NIWA_ACP_TEST_MISSING_CAP"), None)
             reply(request_id, {"protocolVersion": 1, "agentInfo": {"name": "fixture-agent"},
                 "authMethods": [{"id": "sso", "name": "Browser sign-in"}, {"id": "backup"}],
                 "agentCapabilities": {
@@ -198,6 +207,7 @@ for line in sys.stdin:
                 compaction_events = params.get("_meta", {}).get("compactionEvents", [])
                 compaction_before_batch = params.get("_meta", {}).get("compactionBeforeBatch")
                 late_announcement = params.get("_meta", {}).get("lateAnnouncement", False)
+                terminal_reasons = params.get("_meta", {}).get("terminalReasons", False)
                 if compaction_events and not client_compaction:
                     print(json.dumps({"jsonrpc": "2.0", "id": request_id,
                                       "error": {"code": -32603, "message": "Compaction capability was not advertised"}}), flush=True)
@@ -212,6 +222,10 @@ for line in sys.stdin:
                             "sessionUpdate": "available_commands_update", "availableCommands": commands}}}), flush=True)
                 if inspection and inspection.get("advertise") == "before":
                     advertise()
+                if params.get("_meta", {}).get("replayOnLoad"):
+                    assert method == "session/load" and compaction_events
+                    compact()
+                    compaction_events = []
                 reply(request_id, {**session_info, "sessionId": session_id})
                 if inspection and inspection.get("advertise") == "after":
                     time.sleep(0.02)
@@ -272,6 +286,16 @@ for line in sys.stdin:
                 response_text = script.get("responseText", "continued after full context")
             prompt_number += 1
             prompt = params["prompt"][0]["text"]
+            if prompt == "buffered-after-response":
+                terminal = {"jsonrpc": "2.0", "id": request_id, "result": {"stopReason": "end_turn"}}
+                stale = {"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": session_id, "update": {"sessionUpdate": "usage_update", "size": 999}}}
+                # One complete stale frame, another waiting for its final newline.
+                print(json.dumps(terminal), json.dumps(stale), json.dumps(stale),
+                      sep="\n", end="", flush=True)
+                continue
+            if prompt == "finish-buffered-line":
+                print(flush=True)
             if compaction_before_batch is None:
                 compact()
             if prompt_acknowledgement:
@@ -600,6 +624,8 @@ for line in sys.stdin:
                     bridge.wait(timeout=5)
                 if not (stopped and suppress_response_on_stop):
                     chunk(response_text or "workload complete")
+                if terminal_reasons:
+                    terminal_result("hook_stopped" if stopped else "completed")
                 reply(request_id, prompt_response)
                 reply(request_id, prompt_response)
             elif prompt.startswith(("read:", "read-stall:")):
@@ -643,6 +669,8 @@ for line in sys.stdin:
                     chunk(prompt)
                 else:
                     chunk(response_text)
+                if terminal_reasons:
+                    terminal_result("completed")
                 reply(request_id, prompt_response)
                 reply(request_id, prompt_response)
         elif method == "session/cancel" and pending is not None:

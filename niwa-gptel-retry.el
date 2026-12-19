@@ -53,9 +53,13 @@
 (autoload 'niwa-claude-code-history-unresumable-p "niwa-claude-code-history")
 
 ;; `niwa-claude-code-session'
+(declare-function niwa-claude-code-history-barrier "niwa-claude-code-session" (session))
+(declare-function niwa-claude-code-publish-history "niwa-claude-code-session" (session buffer &optional settled))
 (declare-function niwa-claude-code-reset-root-delivery "niwa-claude-code-session" (session))
 (declare-function niwa-claude-code-send
-                  "niwa-claude-code-session" (&optional model-input model-policy prepared-input))
+                  "niwa-claude-code-session" (&optional model-input model-policy prepared-input trigger))
+(autoload 'niwa-claude-code-history-barrier "niwa-claude-code-session")
+(autoload 'niwa-claude-code-publish-history "niwa-claude-code-session")
 (autoload 'niwa-claude-code-reset-root-delivery "niwa-claude-code-session")
 (autoload 'niwa-claude-code-send "niwa-claude-code-session")
 
@@ -73,9 +77,7 @@
 
 ;; `niwa-session-artifacts'
 (declare-function niwa-session-artifacts-content-start "niwa-session-artifacts" (buffer))
-(declare-function niwa-session-artifacts-save "niwa-session-artifacts" (session &optional buffer require-commit))
 (autoload 'niwa-session-artifacts-content-start "niwa-session-artifacts")
-(autoload 'niwa-session-artifacts-save "niwa-session-artifacts")
 
 ;; `niwa-view'
 (declare-function niwa-view-rerender "niwa-view" (&optional buffer))
@@ -138,7 +140,8 @@ a fresh allowance.  Claude Code and background requests are unaffected."
               (list :original fsm :request fsm :external-history t
                     :history-id (plist-get (plist-get info :niwa-claude-history) :id)
                     :before-history (copy-tree (plist-get info :niwa-native-before-history))
-                    :output-start (marker-position (plist-get info :position))
+                    :output-start (marker-position (or (plist-get info :niwa-retry-output-start)
+                                                       (plist-get info :position)))
                     :prompt (plist-get info :niwa-retry-prompt)
                     :transcript-input (plist-get info :niwa-retry-transcript-input)
                     :input (plist-get info :niwa-retry-input)
@@ -226,13 +229,14 @@ BUFFER owns the callback; FAILURE-ID preserves the same logical turn."
          (pending (niwa-session-pending-reminders session))
          (plan (cl-find 'plan-reference reminders :key #'niwa-reminder-type))
          (fired (and plan (niwa-reminder-last-fired plan)))
-         installed committed)
+         installed retain-history)
     (let ((complete
      (lambda (histories diagnosis cleanup)
        (condition-case err
            (progn
              (when diagnosis (error "%s" diagnosis))
              (unless (buffer-live-p buffer) (error "Retry buffer closed during native preparation"))
+             (niwa-claude-code-history-barrier session)
              (with-current-buffer buffer
                (unless (and (eq request niwa--current-request)
                             (not (niwa-request-cancelled-p request))
@@ -259,11 +263,13 @@ BUFFER owns the callback; FAILURE-ID preserves the same logical turn."
                (let ((head (plist-get (niwa-session-publication session) :head)))
                  (condition-case publish-error
                      (progn
-                       (unless (niwa-session-artifacts-save session buffer t)
-                         (error "Native Retry identity did not publish"))
-                       (setq committed t))
-                   (error
-                    (setq committed (not (equal head (plist-get (niwa-session-publication session) :head))))
+                       (niwa-claude-code-publish-history session buffer t)
+                       (setq retain-history t))
+                   ((error quit)
+                    ;; Recovery may still publish the fork: do not delete it.
+                    (setq retain-history
+                          (or (niwa-session-pending-publication session)
+                              (not (equal head (plist-get (niwa-session-publication session) :head)))))
                     (signal (car publish-error) (cdr publish-error)))))
                (niwa-prompt-index-reopen request)
                (niwa-gptel-retry--discard-external-output (plist-get failure :output-start))
@@ -274,10 +280,10 @@ BUFFER owns the callback; FAILURE-ID preserves the same logical turn."
                                         (plist-get failure :model-policy)
                                         (copy-tree (plist-get failure :input) t))))
          ((error quit)
-          (unless committed (funcall cleanup))
+          (unless retain-history (funcall cleanup))
           (when (buffer-live-p buffer)
             (with-current-buffer buffer
-              (when (and (not committed) installed
+              (when (and (not retain-history) installed
                          (eq installed (alist-get "root" (niwa-session-external-conversations session) nil nil #'equal)))
                 (setf (alist-get "root" (niwa-session-external-conversations session) nil nil #'equal)
                       (copy-tree (cdr (assoc "root" previous)))
@@ -286,7 +292,7 @@ BUFFER owns the callback; FAILURE-ID preserves the same logical turn."
                       (niwa-session-reminders session) reminders
                       (niwa-session-pending-reminders session) pending)
                 (when plan (setf (niwa-reminder-last-fired plan) fired)))
-              (when (and (not committed) (eq request niwa--current-request))
+              (when (and (not retain-history) (eq request niwa--current-request))
                 (setq niwa-gptel-retry--failure failure))
               (when (eq request niwa--current-request) (niwa-request-end))
               (when (buffer-live-p niwa--view-buffer) (niwa-view-rerender niwa--view-buffer))))

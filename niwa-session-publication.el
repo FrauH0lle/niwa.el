@@ -2061,6 +2061,14 @@ batch whose written artifacts name local `:source' files."
    (lambda (artifact) (plist-get artifact :commit-marker))
    (plist-get batch :artifacts)))
 
+(defun niwa-session-publication-pending-checkpoint-p (session checkpoint)
+  "Return non-nil if SESSION retained this exact CHECKPOINT for retry."
+  (and checkpoint
+       (cl-some (lambda (batch)
+                  (eq checkpoint (plist-get (niwa-session-publication--batch-marker batch)
+                                            :checkpoint)))
+                (plist-get (niwa-session-pending-publication session) :batches))))
+
 (defun niwa-session-publication--deduplicate-artifacts (artifacts)
   "Return session-local ARTIFACTS in last-write-wins order."
   (let ((seen (make-hash-table :test #'equal))
