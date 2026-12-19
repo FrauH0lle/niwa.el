@@ -849,6 +849,12 @@ entries, including former directive turns in old sessions.
 An installation/machine mismatch or missing native history prevents
 continuation while leaving the transcript readable.
 
+At startup, Claude Code deletes native transcripts under `~/.claude/projects/`
+older than `cleanupPeriodDays` (30 days by default). Raise this setting to
+keep native histories longer. Niwa keeps its own transcript and never prunes
+Claude conversations. If Claude Code deleted the native history, run
+`M-x niwa-claude-code-recover-history` before continuing the session.
+
 `M-x niwa-claude-code-recover-history` explicitly detaches an unavailable
 root or retained-child native reference. It requires mutation authority, a
 writable session, no active root or child turns, and no active Goal. It

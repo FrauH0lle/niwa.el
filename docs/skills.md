@@ -65,6 +65,10 @@ unavailable in browsers. The host rechecks selections at queued delivery. See
 
 ## Discovery
 
+Niwa keeps all 16 bundled skills in `skills/` and all four project skills in
+`.niwa/skills/`: none share a name, so there is no duplicate to remove.
+Global and plugin skills are separately owned and were left unchanged.
+
 Skills are scanned from configured user/project/managed/plugin dirs plus
 bundled skills under `skills/` when `niwa-skills-include-bundled` is
 non-nil. The bundled `frontend` skill preserves product UI guidance outside

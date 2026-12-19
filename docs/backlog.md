@@ -15,15 +15,14 @@ Remove items when they are implemented, obsolete, or no longer valuable.
   - Can we make the adresses available in Emacs, like find file and ssh://?
 - Usage also visible in browser
 
-The Lean rollout also owns tool-name acceptance.
-
 - **Steer from the browser.** Let the browser send a steering message to a
   running turn, as Emacs can.
 - **Live acceptance of the tool-name cutover.** The model-facing tool renames
   (2026-12-17) were verified only with offline gptel and simulated ACP
-  fixtures. Run representative turns against real providers and the real
-  Claude Code CLI, a remote handoff, and the migration on real closed
-  sessions. Check that models find and call the new names without retries.
+  fixtures. Run representative turns against live gptel providers and the
+  Claude Code CLI. Check that models find and call the new names without
+  retries. Test a remote handoff and migrate original closed sessions, not
+  just fixtures or copies.
 - **From an annotated screenshot to a draft PR/MR.** Give a vision-capable
   model the actual issue image, not just its URL. Test “move this button here”
   with an arrow marking the target. Verify the change in a browser on desktop
@@ -154,9 +153,7 @@ The Lean rollout also owns tool-name acceptance.
   report-only workflow on a real deployment, such as Dependabot PR triage.
   The earlier prototype's pilot found model-only filtering unreliable: give
   the session bounded inputs and base-aware CI results. Recheck the
-  providers' subscription terms before relying on unattended use. Unattended
-  sessions are the first candidates for lean guidance and tools; see
-  [Work-mode tool sets](#work-mode-tool-sets). Design references:
+  providers' subscription terms before relying on unattended use. Design references:
   [Building always-on agents](https://claude.com/resources/articles/building-always-on-agents)
   and [Exploring super agent design](https://ghost.p2lab.com/exploring-super-agent-design/).
 - **Reviewed publication: merge approval and GitLab.** Reviewed draft PRs for
@@ -333,7 +330,8 @@ The Lean rollout also owns tool-name acceptance.
 
 ## Harness guidance and work-mode tool sets
 
-Claimed for the Lean rollout (2026-12-18), including the experiments below.
+Defer the harness, repository and context benchmarks until after the weekly
+sweep. Use evidence from the sweep for the [context default](#context-default).
 
 Follow-ups from the Freehand paper ([arXiv 2612.02442v2](https://arxiv.org/abs/2612.02442v2),
 Dec 2026). Freehand gives the model a descriptive prompt of about 200 words,
@@ -413,40 +411,15 @@ summaries available for comparison until recovery is proven.
 
 ### Guidance audit
 
-**Rewrite all niwa-authored model instructions in Pi and Freehand's style.**
-Review the actual text delivered across system prompts, presets, agent roles,
-tool and parameter descriptions, results, errors, reminders, hooks, skills,
-manuals and recovery messages. Ask what breaks without each instruction.
-Delete unnecessary guidance outright, even if most of it goes. Rewrite the
-rest as brief facts about capabilities, constraints and consequences. Leave
-strategy to the model. Preserve user instructions and enforce permissions in
-the harness. Compare verified outcomes, cost and interruptions on realistic
-tasks, including tool discovery, recovery and multi-turn work.
+Compare the revised guidance with the previous version on matched, realistic
+multi-turn tasks. The revisions cover all 29 tool descriptions, system and
+role prompts, reminders and recovery guidance. Check verified outcomes,
+collaboration, specialist discovery and recovery. Count interruptions,
+reminders, extra turns, `execution-io` polls and total cost. The earlier
+single-turn trials cannot establish how the guidance works interactively.
 
-Measure the reminders delivered per task and the extra turns that follow
-them, then apply the deletion test to base prompt components and recurring
-reminders. Evidence from the paper: Claude Code injects 38-199 reminders per
-task, roughly doubling model turns. Codex's system prompt alone caused false
-refusals of a benign task in 10 of 10 runs. Codex averages 11.6 terminal polls
-per task, against 0 for Freehand. Also count `execution-io` polls per task, to
-confirm that wake-on-completion keeps models from polling.
-
-Measured 2026-12-12 over 76 Terminal-Bench trials (single-turn tasks only):
-no reminder arrived after the first request, and only 3 WriteStdin polls
-occurred in 13 `implement` trials, all after the model chose a 1-second yield.
-So reminder cadence and polling guidance stay unchanged. The `implement`
-preset's first request is 9,997 tokens larger than the lean preset's, and that
-fixed prefix explains the whole cost gap. The cuts the data supported are
-applied (2026-12-12): empty first deliveries were skipped, the Skills roster
-used aliases, the Tools list kept names only and Resources detail moved to
-the resource manual; first-delivery reminder text fell from 5,041 to
-2,165 characters in a fixture session. After simplifying shared task policy
-and main tone, check interactive and skill-using tasks for lost collaboration,
-verification and specialist discovery through `tools://` and `niwa://docs/`.
-
-**Skill discovery in the lean presets.** During approved evaluation, check
-unaided discovery, real fork dispatch and continued use of guidance after
-compaction on both engines. Distinguish tool availability from actual use.
+Review bundled skills for usefulness and show the user which workflows rely
+on each candidate for removal. The user decides what to remove.
 
 ### Model-directed context pruning
 
@@ -476,6 +449,11 @@ continuation from selected Org evidence. Keep the native window and allow
 extra turns. Verify delivery, terminal acknowledgement and no repeated effects.
 Measure whether edits avoid native compaction; report fallback and mixed
 runs separately without treating compaction itself as failure.
+
+**Live Claude Code child acceptance.** Exercise a retained agent's context
+edit through real ACP. Check that the replacement conversation uses only the
+child's selected history, queued mail survives and the parent receives one
+result. Test cancellation and recovery after reopening the session.
 
 Check that the next continuation, later sends and emergency summaries use
 the same active view. A repeated `read` must not refer the model to contents
@@ -516,16 +494,16 @@ guidance, permissions, resource limits and process cleanup fixed.
 
 ### Context meter
 
-**First prerequisite for the [full benchmark](#model-directed-context-pruning).**
-Match [Freehand's meter](https://github.com/microsoft/FreeHand/blob/f0e2395f46d07c3b55b51c285fd200db9df9979c/src/freehand/runtime/agent.py#L1703-L1712)
-before trying variants. Verify the [opt-in meter](reminders.md#context-meter-opt-in)
-in successive requests, including the one-request lag after edits, cumulative
-cost and cache accounting, recovery and compaction. Use the same rates for the
-meter and scoring without maintaining a second price list. Check Claude Code's
-native ACP cost reports separately, including when they arrive and reset.
+The [opt-in meter](reminders.md#context-meter-opt-in) ships on both engines.
+Before the [full benchmark](#model-directed-context-pruning), verify live
+readings across edits, recovery and compaction. On gptel, check the one-request
+lag and reconcile cached input and cumulative cost with offline scoring.
 
-Deviate only for a documented reason. Before enabling by default, check task
-completion, premature stops, compaction frequency and cost on long jobs.
+On Claude Code, verify that root and child readings show the matching SDK
+automatic compaction threshold, not model capacity. Check that stale or
+unavailable policy leaves the denominator unknown, including after a model
+change or restart. Check when native ACP costs arrive and reset. Measure task
+completion, premature stops, compactions and cost on long jobs.
 
 ### Resource inventory and naming
 
@@ -539,24 +517,21 @@ and missed resources against a common catalog with identical access checks.
 
 ### Discover skills and tools through resources
 
-Assess spontaneous discovery through `skill://` and `tools://` on tasks that
-name neither skills nor tools. On both engines, verify `implement` is listed
-with `disable-model-invocation: true`. Compare the old and clarified catalog
-labels on matched coding tasks. Score discovery, reading and actual use of
-the guidance separately from attempted invocation. Check specialist discovery,
+On live gptel and Claude Code sessions with Standard and Minimal, test
+unaided discovery through `skill://` and `tools://` on tasks that name no
+skills or tools. Compare old and clarified catalog labels. Include `implement`
+as a user-only skill and verify that models can list but not invoke it.
+Score discovery, reading and actual use separately. Verify real fork dispatch
+and continued use of guidance after compaction. Track specialist discovery,
 recovery, task success, cost, latency and interruptions.
 
-### Work-mode tool sets
+### Context default
 
-Decided 2026-12-18: retire Full. Make today's Lean the standard interactive
-preset and Minimal the default for delegated tasks and schedules. Keep the
-same permitted capabilities with different native tools. Preserve explicit
-choices, launch limits and unattended restrictions. Migrate saved references
-and check the watchdog, Router, Plan, agents and custom presets.
-
-Check ACP support separately. After verified long-task recovery, switch the
-context default and retire automatic summaries together. Keep manual recovery.
-Do not select different strategies by model tier.
+Keep automatic summaries as the gptel default until weekly-sweep evidence
+shows reliable recovery on long tasks. Check Claude Code separately through
+ACP. Switch the default to model-directed context and retire Niwa's automatic
+summaries together only after acceptance. Preserve manual recovery and use
+one policy across model tiers.
 
 ## Hook extensions
 
