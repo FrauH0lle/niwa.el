@@ -10,6 +10,7 @@
 (require 'niwa-coordination)
 (require 'niwa-memory-notes)
 (require 'niwa-goal)
+(require 'niwa-hooks)
 (require 'niwa-memory-store)
 (require 'niwa-mentions)
 (require 'niwa-pipeline)
@@ -871,9 +872,14 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
                                      :settled-result (or evidence "(:tool \"ListExecutions\")")
                                      :conversation-location (concat "agents/" name ".chat.org"))))))
 
-(defun niwa-migration-test--write-roles (source head old session roles)
-  "Publish frozen ROLES in SESSION under OLD's format at SOURCE's HEAD."
+(defun niwa-migration-test--write-roles (source head old session roles &optional active)
+  "Publish ROLES in SESSION under OLD's format at SOURCE's HEAD, first role optionally ACTIVE."
   (niwa-migration-test--set-roles session roles)
+  (when active
+    (let ((record (cdar (niwa-session-agent-registry session))))
+      (setf (niwa-agent-record-activity record) 'running
+            (niwa-agent-record-settled-outcome record) nil
+            (niwa-agent-record-settled-result record) nil)))
   (let* ((file (file-name-concat source head))
          (manifest (niwa-migrate-session--read file))
          (entry (cdr (assoc "session.meta.eld" (plist-get manifest :artifacts))))
@@ -893,6 +899,7 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
     (niwa-migration-test--write-roles
      source head old session
      '(("worker" ((:discoverable (:tool ("niwa" "ToolCall"))) (:tool ("niwa" "read"))
+                  (:tool "ToolCall") (:discoverable (:tool ToolCall))
                   ToolCall (:group ToolCall) (:discoverable ToolCall))
         (("niwa" "ToolCall") ("niwa" "read")))
        ("custom" ((:tool ("niwa" "ToolCall")) (:tool "ToolCall")) (("other" "ToolCall")))))
@@ -914,18 +921,57 @@ Each role supplies name, specs, native paths, optional evidence and hooks."
       (let ((before (niwa-migration-test--tree destination)))
         (should (eq 'current (plist-get (cdar (niwa-migrate-sessions destination)) :status)))
         (should (equal before (niwa-migration-test--tree destination))))))
-  :doc "an unknown tool prevents restore before any publication or file change"
-  (niwa-migration-test--with-source niwa-session-codec-format-version
-    (setf (niwa-session-current-segment session) 1
-          (niwa-session-working-directory session) root)
-    (niwa-migration-test--write-roles source head old session '(("bad" nil (("niwa" "MissingTool"))) ("good")))
-    (let* ((before (niwa-migration-test--tree source))
-           (err (should-error (niwa-session-persistence-restore source nil nil (niwa-session-workspace session))
-                              :type 'user-error)))
-      (dolist (text '("/root/bad" "MissingTool" "migrate-sessions.el" "backup"))
-        (should (string-search text (error-message-string err))))
-      (should (equal head (plist-get (niwa-session-publication-read source) :head)))
-      (should (equal before (niwa-migration-test--tree source)))))
+  :doc "a migrated exact ToolCall selector no longer breaks idle agent invocation"
+  (niwa-migration-test--with-source "v0.11.0"
+    (niwa-migration-test--write-roles source head old session
+                                     '(("worker" ((:tool "ToolCall")) (("niwa" "ToolCall")))))
+    (niwa-migrate-session-copy source destination)
+    (let* ((saved (niwa-session-persistence-load-sidecar
+                   (plist-get (niwa-session-publication-read destination head) :sidecar)))
+           (restored (niwa-session-codec-deserialize saved (niwa-session-workspace session)))
+           (record (cdar (niwa-session-agent-registry (plist-get restored :session))))
+           (agent (niwa-agent-configuration-agent (niwa-agent-record-configuration record))))
+      (should-not (niwa-agent-tools agent))
+      (should (niwa-agent-invocation-create agent))))
+  :doc "refuse bad agents before SessionStart, lease acquisition or publication"
+  (dolist (fault '(native spec unpublished missing checksum))
+    (niwa-migration-test--with-source niwa-session-codec-format-version
+      (setf (niwa-session-current-segment session) 1
+            (niwa-session-working-directory session) root)
+      (niwa-migration-test--write-roles
+       source head old session
+       (pcase fault
+         ('native '(("bad" nil (("niwa" "MissingTool"))) ("good")))
+         ('spec '(("bad" ((:tool "ToolCall")))))
+         (_ '(("bad"))))
+       (eq fault 'checksum))
+      (let* ((file (file-name-concat source head))
+             (manifest (niwa-migrate-session--read file))
+             (relative (concat (file-name-directory head) "000003.data"))
+             (data (file-name-concat source relative)))
+        (unless (eq fault 'unpublished)
+          (with-temp-file data (insert "* Agent Task: bad\n"))
+          (push (list "agents/bad.chat.org" :published relative :sha256 (niwa-migrate-session--hash data))
+                (plist-get manifest :artifacts))
+          (niwa-migrate-session--write file manifest)
+          (pcase fault
+            ('missing (delete-file data))
+            ('checksum (with-temp-file data (insert "corrupt"))))))
+      (let* ((before (niwa-migration-test--tree source))
+             (lease (niwa-migrate-session--read lease-file))
+             started
+             (niwa-session-start-hook (list (lambda () (setq started t))))
+             (err (should-error (niwa-session-persistence-restore source nil nil (niwa-session-workspace session))
+                                :type 'user-error)))
+        (should-not started)
+        (should (equal head (plist-get (niwa-session-publication-read source) :head)))
+        (should (equal lease (niwa-migrate-session--read lease-file)))
+        (should (equal before (niwa-migration-test--tree source)))
+        (dolist (text (list "/root/bad" "migrate-sessions.el" "backup"
+                            (pcase fault
+                              ('native "MissingTool") ('spec "ToolCall") ('unpublished "not published")
+                              ('missing "000003.data") ('checksum "failed verification"))))
+          (should (string-search text (error-message-string err)))))))
   :doc "rename only the selected preset and preserve restricted frozen roles and prose"
   (niwa-migration-test--with-source "v0.11.0"
     (setf (niwa-session-preset-name session) 'niwa-lean)

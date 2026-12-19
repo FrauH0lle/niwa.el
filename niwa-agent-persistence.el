@@ -39,10 +39,10 @@
   "niwa-agent-conversation")
 
 ;; `niwa-session-artifacts'
-(declare-function niwa-session-artifacts-artifact-present-p
+(declare-function niwa-session-artifacts-read-artifact
                   "niwa-session-artifacts"
                   (session logical &optional committed-only))
-(autoload 'niwa-session-artifacts-artifact-present-p
+(autoload 'niwa-session-artifacts-read-artifact
   "niwa-session-artifacts")
 
 (define-error 'niwa-agent-persistence-invalid-data
@@ -624,77 +624,49 @@ hydration."
             (setf (niwa-agent-record-conversation-buffer record) buffer)
             buffer))))))
 
+(defun niwa-agent-persistence-preflight (session)
+  "Verify retained agents against SESSION's publication before taking a lease.
+Read the committed bytes even for idle agents, without opening buffers or
+running hooks.  Manifest membership alone cannot establish readability."
+  (dolist (entry (niwa-session-agent-registry session))
+    (let* ((record (cdr entry))
+           (relative (niwa-agent-record-conversation-location record))
+           (configuration (niwa-agent-record-configuration record)))
+      (condition-case err
+          (progn
+            (unless (niwa-agent-persistence-transcript-path-p relative (niwa-session-save-path session))
+              (error "Invalid retained agent conversation: %s" relative))
+            (unless (and (niwa-agent-configuration-p configuration)
+                         (niwa-agent-request-locals-p (niwa-agent-configuration-request-locals configuration)))
+              (error "Invalid retained agent configuration"))
+            ;; Use the same lazy tool registration and spec resolution as hydration.
+            (niwa-agent-invocation-create (niwa-agent-configuration-agent configuration))
+            (niwa-session-artifacts-read-artifact session relative t))
+        (error
+         (niwa-agent-persistence--refuse-restore
+          (format "%s: %s" (car entry) (error-message-string err))))))))
+
 (defun niwa-agent-persistence-restore-tree
     (session root-buffer readonly-p)
-  "Restore SESSION's retained identities below ROOT-BUFFER.
-Idle conversations remain on disk until their first access.
-
-Invalid or missing conversations prevent restore.  Unless READONLY-P,
+  "Hydrate SESSION's preflighted active agents below ROOT-BUFFER.
+Idle conversations remain on disk until their first access.  Unless READONLY-P,
 recover active turns as interrupted without dispatching a provider request.
 Return the number of recovered records."
-  (let* ((save-path (niwa-session-save-path session))
-         (records
-          (sort (copy-sequence (niwa-session-agent-registry session))
-                (lambda (left right)
-                  (< (length (split-string (car left) "/" t))
-                     (length (split-string (car right) "/" t))))))
-         accepted)
-    (dolist (entry records)
-      (let* ((record (cdr entry))
-             (path (niwa-agent-record-path record))
-             (parent (niwa-agent-record-parent-path record))
-             (relative
-              (niwa-agent-record-conversation-location record))
-             buffer)
-        (condition-case err
-            (progn
-              (unless (and (or (equal parent "/root")
-                               (assoc parent accepted))
-                           (niwa-agent-persistence-transcript-path-p
-                            relative save-path)
-                           (niwa-session-artifacts-artifact-present-p
-                            session relative))
-                (signal 'niwa-agent-persistence-invalid-data
-                        (list (format "Invalid retained agent conversation: %s"
-                                      path))))
-              (let ((configuration (niwa-agent-record-configuration record)))
-                (unless (and (niwa-agent-configuration-p configuration)
-                             (niwa-agent-request-locals-p
-                              (niwa-agent-configuration-request-locals configuration)))
-                  (signal 'niwa-agent-persistence-invalid-data
-                          (list (format "Invalid retained agent configuration: %s" path))))
-                ;; Recovery needs partial responses from abandoned active turns.
-                ;; Settled identities need only their durable registry until access.
-                (unless (eq (niwa-agent-record-activity record) 'idle)
-                  (setq buffer
-                        (niwa-agent-persistence-ensure-conversation
-                         session record root-buffer readonly-p)))
-                (when (and (not readonly-p)
-                           (not (eq (niwa-agent-record-activity record)
-                                    'idle)))
-                  (when-let* ((entry
-                               (assoc
-                                (niwa-agent-record-id record)
-                                (niwa-session-agent-transcripts session))))
-                    (let ((metadata (copy-sequence (cdr entry))))
-                      (setf (plist-get metadata :status) 'aborted
-                            (plist-get metadata :reason)
-                            "Interrupted during session recovery")
-                      (setcdr entry metadata))))
-                (setf (niwa-agent-record-conversation-buffer record) buffer
-                      (niwa-agent-record-invocation record) nil)
-                (when readonly-p
-                  (setf (niwa-agent-record-activity record) 'idle
-                        (niwa-agent-record-blockers record) nil))
-                (push entry accepted)))
-          ((niwa-agent-persistence-invalid-data file-error)
-           (when (buffer-live-p buffer)
-             (with-current-buffer buffer
-               (set-buffer-modified-p nil))
-             (kill-buffer buffer))
-           (niwa-agent-persistence--refuse-restore
-            (format "%s: %s" path (error-message-string err)))))))
-    (if readonly-p 0 (niwa-agent-control-recover-interrupted session))))
+  (dolist (entry (niwa-session-agent-registry session))
+    (let ((record (cdr entry)))
+      (unless (eq (niwa-agent-record-activity record) 'idle)
+        (niwa-agent-persistence-ensure-conversation session record root-buffer readonly-p)
+        (unless readonly-p
+          (when-let* ((transcript (assoc (niwa-agent-record-id record) (niwa-session-agent-transcripts session))))
+            (let ((metadata (copy-sequence (cdr transcript))))
+              (setf (plist-get metadata :status) 'aborted
+                    (plist-get metadata :reason) "Interrupted during session recovery")
+              (setcdr transcript metadata)))))
+      (setf (niwa-agent-record-invocation record) nil)
+      (when readonly-p
+        (setf (niwa-agent-record-activity record) 'idle
+              (niwa-agent-record-blockers record) nil))))
+  (if readonly-p 0 (niwa-agent-control-recover-interrupted session)))
 
 (provide 'niwa-agent-persistence)
 

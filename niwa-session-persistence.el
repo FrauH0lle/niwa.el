@@ -51,6 +51,8 @@
 (autoload 'niwa-agent-conversation-save "niwa-agent-conversation")
 
 ;; `niwa-agent-persistence'
+(declare-function niwa-agent-persistence-preflight "niwa-agent-persistence" (session))
+(autoload 'niwa-agent-persistence-preflight "niwa-agent-persistence")
 (declare-function niwa-agent-persistence-restore-tree "niwa-agent-persistence" (session root-buffer readonly-p))
 (autoload 'niwa-agent-persistence-restore-tree "niwa-agent-persistence")
 
@@ -1565,6 +1567,8 @@ mentions-shown reset to empty hash tables on load."
                              (equal background-id (niwa-session-session-id owner))
                              (eq workspace (niwa-session-workspace owner)))
                   (user-error "Session is not addressable in this workspace")))))
+           ;; Even failed chat setup can autosave on buffer teardown.
+           (_agents (unless live (niwa-agent-persistence-preflight session)))
            (cwd-retargeted-p
             (when (and (not live)
                        (not (memq (niwa-session-note-conversation session) '(discarding discarded)))

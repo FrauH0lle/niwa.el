@@ -2816,7 +2816,8 @@ states are preserved. Resume and the session picker use the flag, not the
 preset, to identify note conversations.
 
 This step removes the retired `("niwa" "ToolCall")` path from frozen agent
-roles and their `gptel-tools` lists, preserving custom group selectors. Its
+roles and their `gptel-tools` lists. It also removes explicit `(:tool "ToolCall")`
+selectors bound to that path, but preserves custom group selectors. Its
 replacement, `niwa-call-tool` inside live `eval`, requires broader authority,
 so migration never grants `eval`. Roles without `eval` or another call route
 may lose access to deferred tools. If an earlier migrator already marked a
@@ -3444,8 +3445,10 @@ printed with `print-circle`, carries each agent type's configuration once and
 references it from every other record; decoding copies each record's own. The `RESULT` mailbox remains a
 bounded preview; history addresses use the retained transcript identity.
 
-If any retained identity, parent link or required transcript fails validation,
-resume refuses to open the session rather than publish an incomplete registry.
+Before acquiring a lease or running session hooks, resume validates retained
+identities, parent links and tool specs, and reads and verifies the published
+transcript bytes even for idle agents. A failure prevents opening the session
+rather than publishing an incomplete registry.
 Resolve the reported problem, migrate the original session with the standalone
 script, or restore from backup before retrying.
 

@@ -13,6 +13,7 @@
 (require 'niwa-agents)
 (require 'niwa-execution-target)
 (require 'niwa-reminders)
+(require 'niwa-session-artifacts)
 (require 'niwa-session-durability)
 (require 'niwa-session-persistence)
 (require 'niwa-session-publication)
@@ -862,9 +863,10 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
             (setq-local niwa--session session)
             (setq-local niwa--workspace
                         (niwa-session-workspace session)))
-          (should-error (niwa-agent-persistence-restore-tree session root-buffer nil) :type 'user-error)
+          (should-error (niwa-agent-persistence-preflight session) :type 'user-error)
           (should (equal '("/root/valid" "/root/escaping") (mapcar #'car (niwa-session-agent-registry session))))
           (setf (niwa-session-agent-registry session) (list (cons "/root/valid" valid)))
+          (niwa-agent-persistence-preflight session)
           (should (zerop (niwa-agent-persistence-restore-tree session root-buffer nil)))
           (should-not (niwa-agent-record-conversation-buffer valid))
           (should (eq configuration (niwa-agent-record-configuration valid))))
@@ -963,8 +965,9 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
                      (lambda (path &optional _identification _connected)
                        (and (equal path root-dir) "/mock:")))
                     ((symbol-function
-                      'niwa-session-artifacts-artifact-present-p)
-                     (lambda (seen-session logical)
+                      'niwa-session-artifacts-read-artifact)
+                     (lambda (seen-session logical committed-only)
+                       (should committed-only)
                        (should (eq session seen-session))
                        (should (equal relative logical))
                        t))
@@ -976,6 +979,7 @@ Each entry is (RELATIVE . CONTENT), or (RELATIVE . :delete) to remove it."
                              (generate-new-buffer " *agent-published*"))
                        hydrated-buffer)))
             (niwa-test--with-captured-messages nil
+              (niwa-agent-persistence-preflight session)
               (should (= 0 (niwa-agent-persistence-restore-tree
                             session root-buffer nil)))
               (should-not seen)
