@@ -316,6 +316,20 @@ The Lean rollout also owns tool-name acceptance.
   deferred task (`niwa-transport--idle-attempt>...`) and count active turns.
   When contended retries or a stall reappear in telemetry, identify the
   holder and check whether it holds the lock longer than it needs to.
+- **Saved-history search stalls a long session.** On 2026-12-19 a session
+  with 82 archived transcript segments spent 13-25% of its CPU in history
+  search (`niwa-history-search--turn-parts`, prompt collection and
+  per-segment projection), all of it on the main thread. One root `grep`
+  over saved history ran about 65 s. The earlier 13% sample came before that
+  grep, so another caller is unidentified. Make the search incremental,
+  cached per segment, or yielding, and find the other caller.
+- **Synchronous control programs block the event loop.** Sampling the same
+  Emacs from `/proc` (2026-12-19) found it blocked in synchronous child-pipe
+  reads 14-26% of wall time, with control-fs `take_lock` bash programs and
+  `emacs --batch` workers as the children caught. The CPU profiler cannot
+  see this time, and `control-program` telemetry records only some of these
+  calls. Measure every synchronous control program, then batch, cache or
+  make the frequent ones asynchronous.
 
 ## Harness guidance and work-mode tool sets
 
