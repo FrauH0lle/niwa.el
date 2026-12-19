@@ -9,6 +9,7 @@
           (file-name-directory
            (or buffer-file-name load-file-name byte-compile-current-file))
           "helpers"))
+(require 'gptel)
 (require 'niwa-utilities)
 (require 'niwa-view)
 (require 'niwa-view-agent)
@@ -761,10 +762,12 @@ render would see once gptel has written the batch."
         (when (buffer-live-p buffer)
           (kill-buffer buffer))))))
 
-(defun niwa-view-stream-test--check-mid-turn-breadcrumb (threshold expected)
+(defun niwa-view-stream-test--check-mid-turn-breadcrumb
+    (threshold expected &optional mid-word)
   "Check a completion during a running turn with group THRESHOLD.
 EXPECTED is the view text that must show the completion once, before the
-turn's later text, live and after reconstruction."
+turn's later text, live and after reconstruction.  With MID-WORD, start
+streaming that text before the completion arrives."
   (niwa-view-stream-test--with-buffers
     (let ((session (niwa-session--create :name "mid-turn-breadcrumb"))
           (niwa-view-tool-group-collapse-threshold threshold)
@@ -795,6 +798,8 @@ turn's later text, live and after reconstruction."
                          :tracking-marker tracking))
         (setq-local niwa--current-request
                     (niwa-request--create :fsm (gptel-make-fsm :info info))))
+      (when mid-word
+        (gptel-curl--stream-insert-response "Both che" info))
       (with-current-buffer view-buf
         (niwa-view-render-live-update data-buf)
         (niwa-view-test--insert-composer-draft draft 4))
@@ -840,13 +845,8 @@ turn's later text, live and after reconstruction."
         (with-current-buffer data-buf
           (should (= 1 (length (niwa-transcript-audit-records
                                (buffer-string) 'execution-breadcrumb)))))
-        (with-current-buffer data-buf
-          (save-excursion
-            (goto-char tracking)
-            (let ((start (point)))
-              (insert "Both checks are done.")
-              (put-text-property start (point) 'gptel 'response)
-              (set-marker tracking (point)))))
+        (gptel-curl--stream-insert-response
+         (if mid-word "cks are done." "Both checks are done.") info)
         (niwa-view-render-live-update data-buf)
         (let ((visible (buffer-substring-no-properties
                         (point-min) (niwa-view-transcript-tail))))
@@ -965,7 +965,10 @@ turn's later text, live and after reconstruction."
   (niwa-view-stream-test--check-mid-turn-breadcrumb 1 "1 command completed")
   :doc "an ungrouped mid-turn completion is one line before later text"
   (niwa-view-stream-test--check-mid-turn-breadcrumb
-   0 "Background command \"make slow\" completed (exit code 0) · main  [Show result]"))
+   0 "Background command \"make slow\" completed (exit code 0) · main  [Show result]")
+  :doc "a completion during prose precedes the whole response live and on replay"
+  (niwa-view-stream-test--check-mid-turn-breadcrumb
+   0 "Background command \"make slow\" completed (exit code 0) · main  [Show result]" t))
 
 (niwa-deftest niwa-view-stream-terminal-breadcrumb-projection ()
   ,test

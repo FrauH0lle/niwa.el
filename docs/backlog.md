@@ -10,7 +10,6 @@ Remove items when they are implemented, obsolete, or no longer valuable.
 
 ## Inbox
 
-- Messages like "  ● Background command "Run expanded native rollover regressions" failed (exit code 1)  [Show result]" can get interleaved with normal responses
 - resource addresses which point to a file should not display special mode, but open the file.
   - Can we make the adresses available in Emacs, like find file and ssh://?
 - Usage also visible in browser

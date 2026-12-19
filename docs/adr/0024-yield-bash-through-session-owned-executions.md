@@ -30,7 +30,7 @@ The initiating execution row owns output and execution status. Successful empty-
 polls do not add visible rows; actual input, stops, and failed control operations
 remain visible, and all tool results remain model-visible and inspectable in
 execution history. An execution that actually yielded gets one durable
-completion breadcrumb at its original row, independent of whether completion
+completion breadcrumb linked to its original row, independent of whether completion
 was collected by polling or delivered through a mailbox. It is the one visible
 completion line, worded like a notice (`● Background command "Run tests"
 completed (exit code 0)  [Show result]`, `● Background Eval completed`, `● Monitor "ticker" stopped · 2
@@ -44,14 +44,10 @@ The breadcrumb links to the original row or retained evidence and does not
 duplicate output. Inside an activity run it folds into that run's group as a
 counted completion rather than a line of its own: standalone breadcrumbs
 stacked up beside the groups they belonged to, several per turn, while the
-original rows already showed each outcome. The record stays durable, because
-it marks when the model learned of a completion it may react to. While the
-receiving transcript's turn runs, the record goes where that turn's
-response currently ends, so the turn's later output follows it; an idle
-transcript receives it at its end. Appending at the end during a running turn
-put every completion behind the turn's final answer: one session stacked
-twelve completions, emitted over eighty minutes, just before the next prompt,
-where no activity group could count them. Running
+original rows already showed each outcome. The durable record keeps the
+completion time. During a turn it goes at the response marker, or immediately
+before the assistant text still streaming there. An idle transcript receives
+it at its end. Running
 background commands and monitors are listed transiently in the view's
 background-work panel, together with active agents; finished items leave it.
 Activating a row expands one local bounded inspector; transcript navigation,
@@ -173,6 +169,13 @@ on elapsed time or on whether a view happened to be open. Distinct executions
 of the same command remain independently navigable.
 
 ## Decision history
+
+- **Keep streaming responses intact (2026-12).** Appending completions at
+  transcript end once stacked twelve notices from eighty minutes of work
+  after the final answer, outside their activity groups. Inserting at the
+  live response marker fixed that but could split a word across a notice
+  and turn one answer into two assistant messages on replay. Placing the
+  notice before the current response block preserves both grouping and text.
 
 - **Separate live status from retained output (2026-12-16).** A completed
   log outlives the managed record, and a saved PDF never had one. Keep

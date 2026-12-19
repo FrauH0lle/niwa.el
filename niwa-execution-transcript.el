@@ -219,12 +219,11 @@ TOKEN authorizes only the current publication preparation."
         t))))
 
 (defun niwa-execution-transcript--record-breadcrumb (event)
-  "Record one chronological completion for terminal yielded EVENT.
+  "Record one completion for terminal yielded EVENT.
 The event's execution identity is absent for foreground commands.  This
 record carries no output copy: the tool row and retained artifact own it.
-While the transcript's turn runs, the record goes where its response
-currently ends, so the turn's later output follows it; an idle transcript
-receives it at its end.
+During a turn, place it at the response marker or before any prose still
+streaming there.  An idle transcript receives it at its end.
 
 The record reaches disk with the transcript's next checkpoint, like the
 running turn's own output: the in-flight checkpoint while a request runs,
@@ -251,7 +250,7 @@ stall per yielded command on a long session."
           (unless (niwa-execution-transcript--breadcrumb-present-p record)
             (let* ((text (niwa--format-hook-audit-record record))
                    (active-position
-                    (niwa--insert-at-active-response data-buffer text)))
+                    (niwa--insert-at-active-response data-buffer text t)))
               (unless active-position
                 (save-excursion
                   (goto-char (point-max))

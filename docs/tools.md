@@ -1316,8 +1316,8 @@ unchanged agent `RESULT`. This starts no model request. Passive progress/view
 subscribers cannot acknowledge delivery, and finished records never appear in
 live execution listings.
 
-Only commands that actually yielded produce a completion breadcrumb, which sits
-at the original command row. The one line names the command and terminal
+Only commands that actually yielded produce a completion breadcrumb. The
+one line names the command and terminal
 outcome (completed, failed, stopped, or timed out) and links to the original
 bash result; it has no expandable output copy or second metadata summary.
 Foreground completions produce none. The durable

@@ -1712,12 +1712,13 @@ so later response insertion happens after the synthetic user turn."
      ((niwa--live-buffer-marker-p tracking buffer) tracking)
      ((niwa--live-buffer-marker-p position buffer) position))))
 
-(defun niwa--insert-at-active-response (buffer text)
+(defun niwa--insert-at-active-response (buffer text &optional before-prose)
   "Insert TEXT at BUFFER's running response position and return its start.
-Text the turn received earlier, including batched stream chunks, stays
-before TEXT, and an open reasoning block closes first; the turn's later
-output follows it.  Return nil without inserting when BUFFER has no
-running turn or its response has no live marker there."
+Flush batched chunks and close open reasoning first.  With BEFORE-PROSE,
+insert before the contiguous assistant text currently streaming, so later
+chunks extend the same response.  Otherwise insert after all output so far.
+Return nil without inserting when BUFFER has no running turn or its
+response has no live marker there."
   (when-let* (((buffer-live-p buffer))
               (turn-owner (niwa-reminders-turn-owner buffer))
               (owner (if (niwa-request-p turn-owner)
@@ -1737,9 +1738,14 @@ running turn or its response has no live marker there."
           (when-let* ((marker (niwa--active-response-marker info buffer)))
             (save-excursion
               (goto-char marker)
+              (when (and before-prose (not (bobp))
+                         (eq (get-text-property (1- (point)) 'gptel) 'response))
+                (goto-char (previous-single-property-change
+                            (point) 'gptel nil (point-min))))
               (prog1 (point)
                 (insert text)
-                (set-marker marker (point))))))))))
+                (when (< marker (point))
+                  (set-marker marker (point)))))))))))
 
 (defun niwa--split-open-reasoning-before-user-input (info)
   "Close INFO's open reasoning block before injecting user input."

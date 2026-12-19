@@ -64,6 +64,18 @@
         (should (= (+ start 6) (plist-get info :tracking-marker))))
       (gptel-curl--stream-insert-response " after" info)
       (should (equal "beforeRECORD after\n" (buffer-string)))))
+  :doc "inserts notices in arrival order before prose without rewinding the stream"
+  (with-temp-buffer
+    (org-mode)
+    (let ((info (list :buffer (current-buffer) :position (point-marker))))
+      (setq-local niwa--current-request
+                  (niwa-request--create :fsm (gptel-make-fsm :info info)))
+      (gptel-curl--stream-insert-response "one" info)
+      (should (= (point-min) (niwa--insert-at-active-response (current-buffer) "A" t)))
+      (gptel-curl--stream-insert-response " two" info)
+      (should (= (1+ (point-min)) (niwa--insert-at-active-response (current-buffer) "B" t)))
+      (gptel-curl--stream-insert-response " three" info)
+      (should (equal "ABone two three\n" (buffer-string)))))
   :doc "leaves an idle transcript unchanged"
   (with-temp-buffer
     (insert "settled\n")

@@ -252,9 +252,9 @@ conversation state only in view overlays or text properties.
 
 Agent terminal results and bash completions remain distinct. Expanding an agent
 notice reveals its final answer, and the agent path opens its transcript.
-A yielded execution keeps its compact completion breadcrumb at the original
-command row, identifying the command and terminal outcome and linking to its
-output. It is the only completion line: the transcript's own delivery of that
+A yielded execution gets a compact completion breadcrumb identifying the
+command and terminal outcome and linking to the original row's output.
+It is the only completion line: the transcript's own delivery of that
 completion renders nothing. A transcript receiving another owner's completion,
 such as a parent receiving a child's, shows an expandable notice from the
 mailbox record instead. A command that finished before yielding has no
@@ -1011,10 +1011,11 @@ operations do not disappear. A command's failed exit is attributed
 to the command instead of to its successful input or poll. A terminal event
 of an idle transcript projects its durable breadcrumb into an open current view
 immediately, without waiting for a full rerender. During a running turn the
-breadcrumb is recorded at the turn's response position, and the live tail's
-next incremental render shows it in place, folded into its activity group when
-one forms. Views opened later reconstruct it from the
-transcript. Source-backed disclosure choices and reader/composer positions
+breadcrumb goes at the response marker unless assistant text is streaming
+there. In that case it goes just before the whole text block, never between
+chunks of the same response. The next incremental render shows it in place,
+folded into its activity group when one forms. Views opened later reconstruct
+it from the transcript. Source-backed disclosure choices and reader/composer positions
 survive progress and completion. Folding a turn retains its projected
 breadcrumb for retry deduplication. Deduplication against older segments reads
 each archive once per view and rereads it only when its published hash, staged

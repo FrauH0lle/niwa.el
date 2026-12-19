@@ -417,16 +417,10 @@ only through a publication, never a plain file under the save path."
                              (plist-get (plist-get (car spans) :record)
                                         :execution-id)))
               (goto-char (point-min))
-              (should (< (search-forward "Checkpointed.")
-                         (search-forward " Unsaved batch.")
-                         (plist-get (car spans) :start)))
+              (should (< (plist-get (car spans) :end)
+                         (search-forward "Checkpointed. Unsaved batch.")))
               (should (eq 'response
-                          (get-text-property (match-beginning 0) 'gptel)))
-              ;; gptel's trailing newline remains after the record; the
-              ;; completion is at the active response, not the disk tail.
-              (should (< (niwa-transcript--audit-block-end
-                          (current-buffer) (plist-get (car spans) :end))
-                         (point-max))))))
+                          (get-text-property (1- (point)) 'gptel))))))
       (when info
         (niwa-gptel-stream-bridge--flush-gptel-stream-insert-batch info))
       (unless installed
@@ -447,7 +441,7 @@ only through a publication, never a plain file under the save path."
     (should (buffer-modified-p))
     (should (= 1 (length (niwa-transcript-audit-records
                           (buffer-string) 'execution-breadcrumb)))))
-  :doc "places a mid-turn completion where it finished, before later output"
+  :doc "a completion between chunks never splits a streaming response"
   (with-temp-buffer
     (org-mode)
     (let ((info (list :buffer (current-buffer) :position (point-marker)))
@@ -457,17 +451,16 @@ only through a publication, never a plain file under the save path."
                                 :state completed :outcome success))))
       (setq-local niwa--current-request
                   (niwa-request--create :fsm (gptel-make-fsm :info info)))
-      (gptel-curl--stream-insert-response "Earlier text." info)
+      (gptel-curl--stream-insert-response "Check the regres" info)
       (niwa-execution-transcript--record-breadcrumb event)
       (niwa-execution-transcript--record-breadcrumb event)
-      (gptel-curl--stream-insert-response " Later text." info)
+      (gptel-curl--stream-insert-response "sions." info)
       (let ((spans (niwa-transcript-audit-buffer-spans
                     'execution-breadcrumb)))
         (should (= 1 (length spans)))
         (goto-char (point-min))
-        (should (< (search-forward "Earlier text.")
-                   (plist-get (car spans) :start)
-                   (search-forward " Later text."))))))
+        (should (< (plist-get (car spans) :end)
+                   (search-forward "Check the regressions."))))))
   :doc "places a forwarded child completion at the parent's running response"
   (with-temp-buffer
     (org-mode)
@@ -485,9 +478,8 @@ only through a publication, never a plain file under the save path."
                         'execution-breadcrumb))))
         (should (equal "/root/worker" (plist-get (plist-get span :record) :owner)))
         (goto-char (point-min))
-        (should (< (search-forward "Parent text.")
-                   (plist-get span :start)
-                   (search-forward " Parent later."))))))
+        (should (< (plist-get span :end)
+                   (search-forward "Parent text. Parent later."))))))
   :doc "places an agent's mid-turn completion at the agent's response"
   (with-temp-buffer
     (org-mode)
@@ -510,7 +502,7 @@ only through a publication, never a plain file under the save path."
         (should (< (search-forward "Agent text.")
                    (plist-get span :start)
                    (search-forward "unrelated tail"))))))
-  :doc "checkpoints a mid-turn completion at the response marker"
+  :doc "checkpoints a mid-turn completion before the uninterrupted response"
   (let* ((path (make-temp-file "niwa-execution-breadcrumb-mid-"))
          (buffer (find-file-noselect path))
          (session (niwa-session--create :name "breadcrumb-mid")))
@@ -534,19 +526,18 @@ only through a publication, never a plain file under the save path."
             (should (buffer-modified-p))
             (let ((span (car (niwa-transcript-audit-buffer-spans
                               'execution-breadcrumb))))
-              (should (= (niwa-transcript--audit-block-end
-                          buffer (plist-get span :end))
-                         (niwa--active-response-marker info buffer)))
-              (should (< (plist-get span :end) (point-max))))
+              (should (equal "Running."
+                             (buffer-substring-no-properties
+                              (niwa-transcript--audit-block-end
+                               buffer (plist-get span :end))
+                              (niwa--active-response-marker info buffer)))))
             ;; The next ordinary save writes the record before later output.
             (gptel-curl--stream-insert-response " Later." info)
             (write-region (point-min) (point-max) path nil 'silent)
             (with-temp-buffer
               (insert-file-contents path)
               (let ((record (string-search "niwa-hook-audit" (buffer-string))))
-                (should (< (string-search "Running." (buffer-string))
-                           record
-                           (string-search " Later." (buffer-string))))))
+                (should (< record (string-search "Running. Later." (buffer-string))))))
             (set-buffer-modified-p nil)))
       (when (buffer-live-p buffer)
         (with-current-buffer buffer
