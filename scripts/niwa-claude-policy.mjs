@@ -5,6 +5,12 @@ import { pathToFileURL } from 'node:url';
 
 const seen = new WeakMap();
 
+function hasApiUsage(usage) {
+  return !!usage && typeof usage === 'object' && !Array.isArray(usage) &&
+    ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']
+      .every(key => Number.isSafeInteger(usage[key]) && usage[key] >= 0);
+}
+
 async function sample(agent, { sessionId, message }, send) {
   const { id, model } = message.message ?? {};
   if (!sessionId || message.session_id !== sessionId || message.parent_tool_use_id ||
@@ -34,7 +40,7 @@ async function sample(agent, { sessionId, message }, send) {
     send('_niwa/compactPolicy', {
       sessionId, id, model,
       enabled: usage.isAutoCompactEnabled === true,
-      sampled: !!usage.apiUsage && typeof usage.apiUsage === 'object' && !Array.isArray(usage.apiUsage),
+      sampled: hasApiUsage(usage.apiUsage),
       ahead: !!usage.autoWindowAhead,
       raw: usage.rawMaxTokens, threshold: usage.autoCompactThreshold,
       buffers: usage.categories.filter(c => c.kind === 'buffer').map(c => c.tokens),
@@ -60,10 +66,9 @@ async function install() {
       const send = client.extNotification.bind(client);
       Reflect.set(client, 'extNotification', (method, params) => {
         const sent = send(method, params);
-        if (method !== '_claude/sdkMessage' || params?.message?.type !== 'assistant')
-          return sent;
-        // Never swallow the adapter's own transport errors.
-        return Promise.all([sent, sample(this, params, send).catch(() => {})]).then(([result]) => result);
+        if (method === '_claude/sdkMessage' && params?.message?.type === 'assistant')
+          sample(this, params, send).catch(() => {});
+        return sent;
       });
     }
     return initialize.apply(this, args);

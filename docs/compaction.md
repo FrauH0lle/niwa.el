@@ -85,15 +85,19 @@ with Node before the adapter's own entry point. The adapter has no policy
 feed, so the preload depends on the internal v1 forwarding path of
 `@agentclientprotocol/claude-agent-acp` 0.118.1. On the first top-level
 assistant frame per message ID in a query it forwards the frame and reads
-`getContextUsage({detail: 'summary'})` on that query (250 ms limit).
-Reading before inference can return a provisional policy. Niwa never
-requests full detail for the meter.
+`getContextUsage({detail: 'summary'})` on that query. The adapter does not
+wait for the read. Niwa discards results after 250 ms. Reading before
+inference can return a provisional policy. Niwa never requests full detail
+for the meter.
 
 `_niwa/compactPolicy` reports the sample identity and policy fields, not
 prompt content. Require the same session, query and model, observed API
-usage, enabled automatic compaction and exactly one buffer. The threshold
-plus that buffer must equal the raw token limit. A missing or incompatible
-adapter interface, timeout or invalid sample leaves the denominator unknown.
+usage, enabled automatic compaction and exactly one buffer. The SDK's input,
+output, cache read and cache creation counts must all be nonnegative integers.
+The threshold plus the buffer must equal the raw token limit. A missing or
+incompatible adapter interface, timeout or invalid sample leaves the denominator
+unknown. After a model switch, duplicate frames can update token counts but
+only a new sample can restore the denominator.
 
 ## Compaction flow
 
