@@ -99,6 +99,7 @@
           (niwa-skills-include-bundled t)
           (niwa-skills-check-for-modifications nil)
           (input "$pair inspect ${NIWA_PARTNER}")
+          (readable (symbol-function 'file-readable-p))
           prompts sent blocked)
       (unwind-protect
           (progn
@@ -107,11 +108,20 @@
             (with-current-buffer view
               (niwa-view-composer-insert input)
               (pcase-dolist (`(,action ,at)
-                             '((quit "Partner model: ") (quit "Partner effort: ")
+                             '((abort manifest)
+                               (quit "Partner model: ") (quit "Partner effort: ")
                                (abort "Partner model: ") (abort "Partner effort: ")
                                (send nil)))
                 (setq blocked 0 prompts nil)
-                (cl-letf (((symbol-function 'completing-read)
+                (cl-letf (((symbol-function 'file-readable-p)
+                           (lambda (file)
+                             (when (and (eq at 'manifest)
+                                        (string-suffix-p "/pair/SKILL.md" file))
+                               (with-current-buffer view
+                                 (when niwa-view--pending-skill-submission
+                                   (niwa-view-abort))))
+                             (funcall readable file)))
+                          ((symbol-function 'completing-read)
                            (lambda (prompt collection &rest _)
                              (push prompt prompts)
                              (when (equal prompt at)
@@ -128,9 +138,10 @@
                                            :model-input))))
                   (should-not niwa-view--pending-skill-submission)
                   (should (equal (nreverse prompts)
-                                 (if (equal at "Partner model: ")
-                                     '("Partner model: ")
-                                   '("Partner model: " "Partner effort: "))))
+                                 (pcase at
+                                   ('manifest nil)
+                                   ("Partner model: " '("Partner model: "))
+                                   (_ '("Partner model: " "Partner effort: ")))))
                   (unless (eq action 'send)
                     (should (= 1 blocked))
                     (should-not sent)

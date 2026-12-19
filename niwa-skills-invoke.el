@@ -535,11 +535,14 @@ inline command that does not own policy records only the ignored field names."
                  (or (not (eq (niwa-skill-source skill) 'project))
                      (niwa-skill-project-trusted-p skill)))
       (user-error "Partner selection requires a direct, trusted skill invocation in Emacs")))
-  (cl-flet ((choose (prompt choices &optional default)
-              ;; A guest can abort the submission while the minibuffer is open.
-              (prog1 (completing-read prompt choices nil t nil nil default)
+  (cl-labels ((check-active ()
                 (when (and cancelled-p (funcall cancelled-p))
-                  (signal 'quit nil)))))
+                  (signal 'quit nil)))
+              (choose (prompt choices &optional default)
+                ;; Both manifest reads and the minibuffer can yield to an abort.
+                (check-active)
+                (prog1 (completing-read prompt choices nil t nil nil default)
+                  (check-active))))
     (let* ((candidates (or (niwa-model-candidates)
                            (user-error "No registered gptel models")))
            (label (choose "Partner model: " candidates))
