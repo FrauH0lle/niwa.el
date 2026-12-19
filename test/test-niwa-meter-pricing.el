@@ -25,10 +25,10 @@
       \"input\":3,\"cache_write\":3.75,\"cache_read\":0.3,\"output\":15}}}},
     \"other\":{\"models\":{\"gpt-5.4\":{\"cost\":{\"input\":0,\"output\":0}}}}}")
 
-(defun niwa-meter-pricing-test--parse (parser)
-  "Run PARSER on the example catalog."
+(defun niwa-meter-pricing-test--parse (parser &optional catalog)
+  "Run PARSER on CATALOG or the example catalog."
   (with-temp-buffer
-    (insert niwa-meter-pricing-test--catalog)
+    (insert (or catalog niwa-meter-pricing-test--catalog))
     (goto-char (point-min))
     (funcall parser)))
 
@@ -69,9 +69,32 @@
                                  :model 'gpt-5.4 :tokens '(:input 80 :cached 21 :output 10))))
     (should (= 0.000462 (plist-get niwa-compact-estimation--usage-totals :usd)))
     (should (= 1 calls))
+    (setq niwa-meter-pricing--table nil)
     (niwa-meter-pricing-prepare)
     (should (= 2 calls))
     (should-not niwa-meter-pricing--table))
+
+  :doc "chat setup refreshes an incomplete cache without replacing active rates"
+  (let ((old niwa-meter-pricing--table) (partial (niwa--read-data-file file)))
+    (remhash '("openai" . "gpt-5.4") partial)
+    (niwa--write-private-data-file file partial)
+    (niwa-meter-pricing-prepare)
+    (should (= 2 calls))
+    (should (eq old niwa-meter-pricing--table)))
+
+  :doc "a 200 response needs usable models from both providers before replacing rates"
+  (let ((old niwa-meter-pricing--table)
+        (saved (with-temp-buffer (insert-file-contents file) (buffer-string))))
+    (niwa-test--with-captured-diagnostics nil
+      (dolist (provider '("anthropic" "openai"))
+        (dolist (bad '(nil "false" "{}" "{\"models\":{}}" "{\"models\":{\"bad\":{\"cost\":{}}}}"))
+          (let ((catalog (json-parse-string niwa-meter-pricing-test--catalog)))
+            (if bad (puthash provider (json-parse-string bad) catalog)
+              (remhash provider catalog))
+            (niwa-context-meter-refresh-pricing)
+            (funcall callback (niwa-meter-pricing-test--parse parser (json-serialize catalog)) 200)
+            (should (eq old niwa-meter-pricing--table))
+            (should (equal saved (with-temp-buffer (insert-file-contents file) (buffer-string)))))))))
 
   :doc "manual refresh failures warn once and leave the last good file untouched"
   (let ((old (niwa--read-data-file file)) warnings)
@@ -82,7 +105,7 @@
           (funcall callback nil code))))
     (should (= 3 calls))
     (should (= 1 (length warnings)))
-    (should-not niwa-meter-pricing--table)
+    (should (= 2 (hash-table-count niwa-meter-pricing--table)))
     (should (equal (gethash '("openai" . "gpt-5.4") old)
                    (gethash '("openai" . "gpt-5.4") (niwa--read-data-file file))))))
 

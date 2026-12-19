@@ -192,6 +192,28 @@
     (niwa-claude-code-usage-test--finish request nil)
     (should (= 0.473 (plist-get (cdr (niwa-claude-code-usage-meter-reading request)) :usd))))
 
+  :doc "terminal corrections keep the reported counts but invalidate the price across continuations"
+  (progn
+    (niwa-claude-code-usage-test--finish request '(:input 14000 :cache 4000 :cached 10000 :output 5000))
+    (niwa-claude-code--freeze-prompt-usage request)
+    (niwa-claude-code-usage-test--observe request second)
+    (should (= 0.473 (niwa-claude-code-usage-request-cost (niwa-engine-info request))))
+    (niwa-claude-code-usage-test--finish request '(:output 20000))
+    (let ((sum (cdr (niwa-claude-code-usage-meter-reading request))))
+      (should (= 25000 (plist-get sum :output)))
+      (should-not (plist-get sum :usd)))
+    (niwa-claude-code--freeze-prompt-usage request)
+    (niwa-claude-code-usage-test--observe
+     request (niwa-claude-code-usage-test--sample "c" 20000 0 0 10000 "claude-opus-4-6"))
+    (should-not (plist-get (cdr (niwa-claude-code-usage-meter-reading request)) :usd)))
+
+  :doc "an adapter correction to the write share alone also invalidates the price"
+  (progn
+    (niwa-claude-code-usage-test--finish request '(:input 14000 :cache 5000))
+    (let ((sum (cdr (niwa-claude-code-usage-meter-reading request))))
+      (should (= 14000 (plist-get sum :input)))
+      (should-not (plist-get sum :usd))))
+
   :doc "native continuations freeze priced samples but a later unresolved alias hides the total"
   (progn
     (niwa-claude-code-usage-test--finish request nil)

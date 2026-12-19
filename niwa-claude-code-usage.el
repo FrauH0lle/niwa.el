@@ -69,8 +69,15 @@ Isolated native workloads never participate."
     (string-to-number (format "%.6f" cost))))
 
 (defun niwa-claude-code-usage-request-cost (info)
-  "Sum INFO's frozen prompts and current samples, unless any lack a price."
+  "Sum INFO's priced samples only when they account for the reported totals."
   (when-let* ((rows (plist-get info :niwa-claude-sample-usage))
+              (prompt (plist-get info :niwa-claude-prompt-usage))
+              (totals (plist-get info :tokens-full))
+              ;; Terminal corrections cannot be attributed to individual models.
+              ((cl-loop with prior = (plist-get info :niwa-claude-usage-base)
+                        for (key count) on prompt by #'cddr
+                        always (equal (+ count (or (plist-get prior key) 0))
+                                      (plist-get totals key))))
               (base (if (plist-member info :niwa-claude-usage-base)
                         (plist-get info :niwa-claude-usd-base) 0.0)))
     (cl-loop for (_ . row) in rows for usd = (alist-get 'usd row)

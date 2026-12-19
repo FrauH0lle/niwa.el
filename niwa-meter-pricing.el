@@ -31,6 +31,8 @@ per million tokens.  Unlisted routes remain unpriced.")
   "Cost plists keyed by (PROVIDER . MODEL) strings.")
 (defvar niwa-meter-pricing--refreshing nil)
 
+(defconst niwa-meter-pricing--providers '("openai" "anthropic"))
+
 (defun niwa-meter-pricing--file ()
   "Return the machine-local price cache path."
   (file-name-concat niwa-user-dir "meter-pricing.eld"))
@@ -57,18 +59,26 @@ per million tokens.  Unlisted routes remain unpriced.")
           (plist-put rates :tiers (vector (plist-put prices :tier (list :type "context" :size size)))))
       rates)))
 
+(defun niwa-meter-pricing--complete-p (table)
+  "Return non-nil if TABLE has prices from every supported provider."
+  (and (hash-table-p table)
+       (cl-every (lambda (provider)
+                   (cl-loop for key being the hash-keys of table
+                            thereis (equal (car-safe key) provider)))
+                 niwa-meter-pricing--providers)))
+
 (defun niwa-meter-pricing--parse ()
   "Read the catalog at point without interning remote provider or model IDs."
   (let ((catalog (json-parse-buffer)) (table (make-hash-table :test #'equal)))
-    (dolist (provider '("openai" "anthropic"))
+    (dolist (provider niwa-meter-pricing--providers)
       (when-let* ((entry (gethash provider catalog)) ((hash-table-p entry))
                   (models (gethash "models" entry)) ((hash-table-p models)))
         (maphash (lambda (id model)
-                   (when-let* (((hash-table-p model))
+                   (when-let* (((not (string-blank-p id))) ((hash-table-p model))
                                (cost (niwa-meter-pricing--cost (gethash "cost" model))))
                      (puthash (cons provider id) cost table)))
                  models)))
-    (unless (hash-table-empty-p table) table)))
+    (when (niwa-meter-pricing--complete-p table) table)))
 
 ;;;###autoload
 (defun niwa-context-meter-refresh-pricing ()
@@ -87,9 +97,8 @@ per million tokens.  Unlisted routes remain unpriced.")
                       (progn (niwa--write-private-data-file file table) t)
                     (file-error nil)))
              (setq niwa-meter-pricing--table table)
-           (setq niwa-meter-pricing--table nil)
            (niwa--warn-once 'global 'meter-pricing
-                            "API rates unavailable; retry with M-x niwa-context-meter-refresh-pricing")))
+                            "Cannot refresh API rates; retry with M-x niwa-context-meter-refresh-pricing")))
        nil #'niwa-meter-pricing--parse))))
 
 (defun niwa-meter-pricing-prepare ()
@@ -101,8 +110,9 @@ per million tokens.  Unlisted routes remain unpriced.")
                        (< (- (float-time) (float-time (file-attribute-modification-time attrs)))
                           (* 86400 niwa-context-meter-pricing-max-age-days))
                        (niwa--read-data-file file))))
-      (setq niwa-meter-pricing--table (and (hash-table-p table) (not (hash-table-empty-p table)) table))
-      (unless niwa-meter-pricing--table (niwa-context-meter-refresh-pricing)))))
+      (if (niwa-meter-pricing--complete-p table)
+          (setq niwa-meter-pricing--table table)
+        (niwa-context-meter-refresh-pricing)))))
 
 (defun niwa-meter-pricing-rates (backend model)
   "Return pinned or cached token rates for BACKEND and MODEL, or nil."

@@ -322,15 +322,17 @@ Claude Code alias such as `opus` or `sonnet`, only the actual model ID on
 each SDK sample determines its price. Cache creation uses the write rate;
 cache hits use the read rate. A single context tier applies to the whole
 call above its threshold. One call without complete usage or a matching
-rate hides the dollar total for the rest of the conversation.
+rate hides the dollar total for the rest of the conversation. This also
+applies when Claude's final prompt totals differ from the priced samples.
 
 Opening a metered chat loads `meter-pricing.eld` under `niwa-user-dir`.
 If missing or older than `niwa-context-meter-pricing-max-age-days` (default
 7), Niwa fetches the public [models.dev catalog](https://models.dev/api.json)
 asynchronously and saves only model IDs and token prices. No prompt or usage
-data goes to models.dev. Requests never wait for prices. A failed refresh
-leaves rates unknown, warns once and keeps the previous file. To refresh
-manually, run `M-x niwa-context-meter-refresh-pricing`.
+data goes to models.dev. Requests never wait for prices. A failed refresh,
+including a catalog without usable rates for both providers, warns once and
+keeps the previous file and rates. Without a usable cache, prices remain
+unknown. To refresh manually, run `M-x niwa-context-meter-refresh-pricing`.
 
 For benchmarks, a nonempty buffer-local `niwa-context-meter-pricing` replaces
 automatic pricing. Supply `(BACKEND MODEL COST)` rows for the exact gptel
