@@ -610,7 +610,26 @@
         (should (equal standard (niwa-system-context-components)))
         (niwa-define-preset all-context :parents (niwa-standard) :context-components t)
         (niwa-preset-apply 'all-context)
-        (should (equal niwa-system-retained-components (niwa-system-context-components)))))))
+        (should (equal niwa-system-retained-components (niwa-system-context-components))))))
+  :doc "keeps a model chosen under the restored preset and drops it on a switch"
+  (let ((niwa-preset--registry nil)
+        (gptel--known-presets nil))
+    (niwa-tools-register)
+    (niwa--define-presets)
+    (with-temp-buffer
+      (setq-local niwa--session (niwa-session--create :name "test" :preset-name 'niwa-standard
+                                                      :model-provider "Codex:gpt"
+                                                      :reasoning-effort 'high))
+      (cl-letf (((symbol-function 'niwa-agents--setup-for-request) #'ignore))
+        ;; Resume reapplies the saved preset; the model chosen under it stays.
+        (niwa-preset-restore-session niwa--session)
+        (should (equal "Codex:gpt" (niwa-session-model-provider niwa--session)))
+        (should (eq 'high (niwa-session-reasoning-effort niwa--session)))
+        ;; A switch must not leave the old model for resume to restore over it.
+        (niwa-preset-apply 'niwa-minimal)
+        (should (eq 'niwa-minimal (niwa-session-preset-name niwa--session)))
+        (should-not (niwa-session-model-provider niwa--session))
+        (should-not (niwa-session-reasoning-effort niwa--session))))))
 
 (niwa-deftest niwa-preset--variable-for-key
   ()

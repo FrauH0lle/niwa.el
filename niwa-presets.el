@@ -408,8 +408,13 @@ read at teardown, so one selected during the request wins."
       (apply #'gptel-make-preset name (append gptel-keys (list :post post))))))
 
 (defun niwa-preset-apply (name &optional buffer)
-  "Apply niwa preset NAME buffer-locally to BUFFER and its session."
+  "Apply niwa preset NAME buffer-locally to BUFFER and its session.
+Switching the session to another preset drops the model and effort chosen
+under the previous one, which resume would otherwise restore over NAME's."
   (with-current-buffer (or buffer (current-buffer))
+    (when (and niwa--session (not (eq name (niwa-session-preset-name niwa--session))))
+      (niwa-session-set-model-provider niwa--session nil)
+      (niwa-session-set-reasoning-effort niwa--session nil))
     (gptel--apply-preset
      name (lambda (symbol value)
             (set (make-local-variable symbol) value)))))
