@@ -919,20 +919,24 @@ parent must not turn into a `Setting current directory' failure."
           payload
           (if (plist-get op :optional) "1" "0"))))
 
-(defun niwa-session-control-fs--insert-program-request (fields)
-  "Insert FIELDS as a stdin request, with a byte length before each payload.
-A trailing NUL proves a complete field before a streamed write commits.
-The request is assembled in a buffer rather than as a string: a
-request-sized string, and then its encoded copy, used to double every large
-payload before it reached the target.  The buffer's own representation is
-already the UTF-8 the target reads, raw bytes included, so it is sent
-unconverted."
+(defun niwa-session-control-fs--insert-program-request (fields &optional pipe)
+  "Insert FIELDS in an empty buffer, with a byte length before each payload.
+For PIPE, frame the whole request with its wire byte count and an end marker.
+Encode fields individually so large ASCII payloads need no encoded copy."
+  (set-buffer-multibyte nil)
   (dolist (row fields)
     (let ((payload (nth 3 row)))
       (dolist (field (list (nth 0 row) (nth 1 row) (nth 2 row) (nth 4 row)
                            (number-to-string (string-bytes payload))
                            payload))
-        (insert field 0)))))
+        (insert (if (= (length field) (string-bytes field)) field
+                  (encode-coding-string field 'utf-8-unix)) 0))))
+  (when pipe
+    (let ((size (buffer-size)))
+      (insert "end" 0)
+      (save-excursion
+        (goto-char (point-min))
+        (insert (number-to-string size) 0)))))
 
 (defun niwa-session-control-fs--write-program-request (fields file)
   "Write FIELDS to FILE as a stdin request.
@@ -946,8 +950,13 @@ See `niwa-session-control-fs--insert-program-request'."
 
 (defconst niwa-session-control-fs--pipe-bootstrap
   (concat "IFS= read -r -d '' script || exit 70; "
-          "exec \"$0\" -p -c \"trap 'exec 7<&-; timeout 20 cat >/dev/null || :' EXIT; "
-          "$script\" niwa-session-control-fs \"$@\" 2>/dev/null")
+          "IFS= read -r -d '' size && [[ $size =~ ^[0-9]+$ ]] || exit 71; "
+          "request=$(mktemp) || exit 71; "
+          "exec 8<\"$request\" 9>\"$request\" || exit 71; "
+          "rm -f -- \"$request\" || exit 71; "
+          "dd bs=65536 iflag=count_bytes,fullblock count=\"$size\" status=none >&9 || exit 71; "
+          "IFS= read -r -d '' marker && [[ $marker == end ]] || exit 71; "
+          "exec \"$0\" -p -c \"$script\" niwa-session-control-fs \"$@\" <&8 8<&- 9>&- 2>/dev/null")
   "Command line that reads the program script from stdin and runs it.
 
 TRAMP bounds a direct-async command line by the target's PIPE_BUF, so the
@@ -958,8 +967,9 @@ as on the request-file carrier -- the script ships its diagnostics in its own
 record -- and because the wait never drains a separate stderr pipe, which a
 chatty target could otherwise fill until it blocks.
 
-A failed proof can skip a large trailing write.  Release the lock before
-draining unread input on EXIT, so a broken pipe cannot mask the refusal.")
+Stage the request in an unlinked file before taking locks or running any
+operation.  The marker after the counted bytes distinguishes a complete
+request from a short `dd' read without waiting for EOF.")
 
 (defun niwa-session-control-fs--pipe-capable-p (remote)
   "Return non-nil when REMOTE programs may stream their request over a pipe.
@@ -1673,7 +1683,7 @@ LOCK-DIRECTORY is its optional target-side lock."
             (progn
               (when pipe
                 (with-current-buffer pipe
-                  (niwa-session-control-fs--insert-program-request fields)))
+                  (niwa-session-control-fs--insert-program-request fields t)))
               (when input
                 (niwa-session-control-fs--write-program-request
                  fields input))
@@ -2110,7 +2120,7 @@ block Emacs writing the program to a pipe.  Oversized requests fail closed."
                              0)
                      (niwa-session-control-fs--send-request-buffer process))
                    (with-temp-buffer
-                     (niwa-session-control-fs--insert-program-request fields)
+                     (niwa-session-control-fs--insert-program-request fields t)
                      (niwa-session-control-fs--send-request-buffer process))
                    (niwa-session-control-fs--send-eof process))
                  process)))

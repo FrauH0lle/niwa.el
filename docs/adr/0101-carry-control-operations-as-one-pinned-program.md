@@ -80,7 +80,9 @@ switch to stdin above 24 KiB total, including in quit-inhibited callbacks.
 Too-large and non-ASCII requests travel as UTF-8 bytes on stdin of the
 same process. Where direct-async spawns qualify (single-hop ssh or scp), a
 private channel carries a short bootstrap command. Its stdin carries the
-NUL-terminated script, then the request; both use 1024-character pipe writes.
+NUL-terminated script, then the request byte count, request and `end` marker.
+The count and marker are NUL-terminated. Both script and request use writes
+of at most 1024 characters.
 Synchronous and asynchronous carriers share the same bounded-write seam under
 the existing remote-operation guard. Quitting an asynchronous dispatch tears
 down its child and buffers, reports the failed program, and propagates quit.
@@ -195,10 +197,11 @@ Even short lines back up on the shared PTY as the total grows. In eight
 compiled trials per carrier on a single-hop SSH target, a lease publication
 with three 32 KiB payloads took a median 388 ms as arguments and 140 ms by
 direct pipe. An empty-payload program still favored arguments. A one-shot
-pipe does not wait on a reusable helper. If a proof stops the program early,
-the shell releases the directory lock and drains leftover input on exit
-(`timeout 20 cat`), preserving the original status. Otherwise a broken pipe
-can hide the refusal while the sender is still writing a skipped payload.
+pipe does not wait on a reusable helper. The bootstrap stages the counted
+bytes in a private, unlinked file and verifies the marker before starting the
+program. A cut transfer cannot run a prefix of the batch. A failed proof can
+skip a large trailing write without breaking the sender's pipe or waiting for
+EOF on exit, which previously blocked the editor for up to 20 seconds.
 
 The target requires Linux descriptor facilities, Bash, stat, and base64; locked
 programs also require flock, and content hashing and blob verbs require

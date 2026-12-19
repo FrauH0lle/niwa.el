@@ -2097,6 +2097,31 @@ streams over stdin."
             (should (equal binary (buffer-string)))))
       (delete-directory root t)))
 
+  :doc "a pipe cut during the second write cannot commit the first"
+  (let* ((root (make-temp-file "niwa-control-cut-pipe-" t))
+         (first (file-name-concat root "first"))
+         (second (file-name-concat root "second"))
+         (niwa-session-control-fs--stage-local nil)
+         (send (symbol-function 'niwa-session-control-fs--send-request-buffer)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'niwa-session-control-fs--pipe-capable-p)
+                   (lambda (_) t))
+                  ((symbol-function 'niwa-session-control-fs--send-request-buffer)
+                   (lambda (process)
+                     (save-restriction
+                       (goto-char (point-min))
+                       (when (search-forward root nil t)
+                         (narrow-to-region (point-min) (- (point-max) 8192)))
+                       (funcall send process)))))
+          (should-error
+           (niwa-session-control-fs-run-program
+            (list (list :op 'write :path first :content "first")
+                  (list :op 'write :path second :content (make-string 32768 ?x))))
+           :type 'file-error)
+          (should-not (file-exists-p first))
+          (should-not (file-exists-p second)))
+      (delete-directory root t)))
+
   :doc "a truncated streamed field cannot replace or create a destination"
   (let* ((root (make-temp-file "niwa-control-truncated-stream-" t))
          (path (file-name-concat root "target"))
