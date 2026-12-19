@@ -71,12 +71,12 @@ SEEN-SCRATCHES extended with this query's root."
          (scratches (plist-get counts :scratches)))
     (dotimes (index 6)
       (should (string-search (format "canary-%d" index) text)))
-    ;; Admission and late delivery each check the coordination store once.
+    ;; Admission and late delivery each batch the store and marker absence checks.
     (let* ((home (file-name-concat root ".niwa"))
-           (state (file-name-concat home "state")))
-      (should (equal (plist-get counts :other)
-                     (mapcar (lambda (path) (list (list :op 'list-names :path path)))
-                             (list state home state home)))))
+           (state (file-name-concat home "state"))
+           (check (list (list :op 'list-names :path state :optional t)
+                        (list :op 'list-names :path home :optional t))))
+      (should (equal (plist-get counts :other) (list check check))))
     (should (<= (plist-get counts :source) source-budget))
     (should (= 1 (length scratches)))
     (should-not (member (car scratches) seen-scratches))
